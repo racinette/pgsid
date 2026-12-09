@@ -21,7 +21,7 @@ fn path_min_distance(current: Float8Value, candidate: Float8Value, first: bool) 
     let mut condition_flavor_19_4: i32 = unresolved_flavor; if let Float8Value::Unknown = candidate { if condition_flavor_19_4 < 1 { condition_flavor_19_4 = 1; }; }; if let Float8Value::Unimplemented = candidate { condition_flavor_19_4 = 2; }; if candidate == Float8Value::Unknown || candidate == Float8Value::Unimplemented {
         return float8_unresolved(condition_flavor_19_4);
     };
-    if first || sql__pg_catalog__float8lt__vp07(candidate, current) == BoolValue::Value(true) {
+    if first || sql__pg_catalog__float8lt__vp07(candidate.clone(), current.clone()) == BoolValue::Value(true) {
         return candidate;
     };
     current
@@ -65,7 +65,7 @@ pub fn sql__pg_catalog__dist_ppath__e16q(point: PointValue, input: PathValue) ->
                 previous = index - 1;
             };
             let segment = path_segment(path.points[previous], path.points[index]);
-            let distance = sql__pg_catalog__dist_sp__3dia(segment, point);
+            let distance = sql__pg_catalog__dist_sp__3dia(segment, point.clone());
             result = path_min_distance(result, distance, have_min == false);
             if let Float8Value::Error(error) = result {
                 return Float8Value::Error(error);

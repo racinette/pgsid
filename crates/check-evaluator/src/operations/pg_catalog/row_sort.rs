@@ -205,6 +205,9 @@ pub(crate) fn row_sort_equal(input: Int4Value) -> bool {
 
 // One step, given the comparison of the pair it names and how many leading keys compared equal.
 pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: Int4Value) -> RowSortPayload {
+    let middle = row_sort_middle(&input);
+    let end = row_sort_end(&input);
+    let required = row_sort_needs_pair(&input);
     let mut state = input.state;
     let mut error = input.error;
     let mut run = input.run;
@@ -214,9 +217,6 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
     let mut output = input.output;
     let mut phase = input.phase;
     let mut tie = input.tie;
-    let middle = row_sort_middle(&input);
-    let end = row_sort_end(&input);
-    let required = row_sort_needs_pair(&input);
     let order = input.order;
     let mut buffer = input.buffer;
     let mut ties = input.ties;
@@ -224,10 +224,6 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
     if state == 1 {
         let mut comparison: i32 = 0;
         if required {
-            if let Int4Value::Error(failed) = compared {
-                state = -2;
-                error = failed;
-            };
             if compared == Int4Value::Unknown {
                 state = 3;
             };
@@ -236,6 +232,10 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
             };
             if let Int4Value::Value(value) = compared {
                 comparison = value;
+            };
+            if let Int4Value::Error(failed) = compared {
+                state = -2;
+                error = failed;
             };
         };
         if state == 1 {
@@ -332,7 +332,7 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
 // How the sort ended: zero once sorted, or the failure or the undecided comparison that ended it.
 pub(crate) fn row_sort_status(input: &RowSortPayload) -> Int4Value {
     if input.state == -2 {
-        return Int4Value::Error(input.error);
+        return Int4Value::Error(input.error.clone());
     };
     if input.state == 3 {
         return Int4Value::Unknown;

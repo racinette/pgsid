@@ -152,7 +152,7 @@ struct DatetimeTemplateParsed {
     numeric_zone: bool,
     abbreviation: TimezoneLookup,
     error: u32,
-    message: &'static str,
+    message: String,
     unknown: bool,
     // Whether an unknown parse waits on database context (1) or on a missing computation (2).
     flavor: i32,
@@ -161,7 +161,7 @@ struct DatetimeTemplateParsed {
 fn datetime_template_failure(error: u32) -> DatetimeTemplateParsed {
     datetime_template_failure_message(error, "")
 }
-fn datetime_template_failure_message(error: u32, message: &'static str) -> DatetimeTemplateParsed {
+fn datetime_template_failure_message(error: u32, message: &str) -> DatetimeTemplateParsed {
     DatetimeTemplateParsed {
         day: 0i64,
         clock: 0i64,
@@ -170,7 +170,7 @@ fn datetime_template_failure_message(error: u32, message: &'static str) -> Datet
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
         error: error,
-        message: message,
+        message: message.to_owned(),
         unknown: false,
         flavor: 0,
     }
@@ -184,7 +184,7 @@ fn datetime_template_unknown(flavor: i32) -> DatetimeTemplateParsed {
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
         error: 0,
-        message: "",
+        message: String::new(),
         unknown: true,
         flavor: flavor,
     }
@@ -789,9 +789,10 @@ fn datetime_template_parse(
         fields[24].value,
         date_mode,
         false,
+        input,
     );
     if let Int8Value::Error(error) = day {
-        return datetime_template_failure_message(error.state, error.message);
+        return datetime_template_failure_message(error.state, error.message.as_str());
     };
     let ms = (fields[10].value as i64) * 1000i64;
     if jsonpath_template_calendar_fits(ms) == false {
@@ -834,7 +835,7 @@ fn datetime_template_parse(
                 abbreviation_spelling.as_str(),
             ),
             error: 0,
-            message: "",
+            message: String::new(),
             unknown: false,
             flavor: 0,
         };
@@ -940,7 +941,7 @@ pub fn sql__pg_catalog__to_date__643t(
         default_profile,
     );
     if parsed.error > 0 {
-        return DateValue::Error(make_sql_error_message(parsed.error, parsed.message));
+        return DateValue::Error(make_sql_error_message(parsed.error, parsed.message.as_str()));
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;
@@ -948,7 +949,10 @@ pub fn sql__pg_catalog__to_date__643t(
         return date_unresolved(parsed_flavor);
     };
     if parsed.day < -2451545i64 || parsed.day >= 2145031949i64 {
-        return DateValue::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return DateValue::Error(make_sql_error_message(
+            JSONPATH_TEMPLATE_RANGE,
+            "date out of range",
+        ));
     };
     make_date_value(parsed.day as i32)
 }
@@ -956,7 +960,7 @@ pub fn sql__pg_catalog__to_date__643t(
 fn datetime_template_instant(parsed: &DatetimeTemplateParsed, session: &str) -> TimestamptzValue {
     let unresolved_flavor: i32 = 0;
     if parsed.error > 0 {
-        return TimestamptzValue::Error(make_sql_error_message(parsed.error, parsed.message));
+        return TimestamptzValue::Error(make_sql_error_message(parsed.error, parsed.message.as_str()));
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;

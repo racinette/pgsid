@@ -30,7 +30,7 @@ fn polygon_direction(left: PolygonValue, right: PolygonValue, mode: i32) -> Bool
             let b_path = PathPayload { closed: true, points: b.points };
             let first = polygon_path_bounds(a_bounds, &a_path);
             let second = polygon_path_bounds(b_bounds, &b_path);
-            let status = box_pair_status(first, second);
+            let status = box_pair_status(first.clone(), second.clone());
             if status != BoolValue::Value(true) { return status; };
             if let BoxValue::Value(x) = first {
                 if let BoxValue::Value(y) = second {
@@ -75,7 +75,7 @@ fn polygon_paths_overlap(
         let mut j: usize = 0;
         while j < b.points.len() {
             let second = path_segment(b.points[before_j], b.points[j]);
-            let crossing = sql__pg_catalog__lseg_intersect__ovab(first, second);
+            let crossing = sql__pg_catalog__lseg_intersect__ovab(first.clone(), second);
             if crossing != BoolValue::Value(false) { return crossing; };
             before_j = j;
             j += 1;
@@ -113,7 +113,7 @@ fn polygon_touched_segment(
         if contains != BoolValue::Value(false) { return contains; };
         return make_bool_value(true);
     };
-    let first = segment_contains_point(segment, PointValue::Value(edge_start));
+    let first = segment_contains_point(segment.clone(), PointValue::Value(edge_start));
     if first == BoolValue::Value(true) {
         return polygon_segment_inside(b, edge_start, polygon, start);
     };
@@ -138,9 +138,9 @@ fn polygon_segment_inside(a: PointPayload, b: PointPayload, polygon: &PathPayloa
         let edge_start = polygon.points[previous];
         let edge_end = polygon.points[index];
         let edge = path_segment(edge_start, edge_end);
-        let first = segment_contains_point(edge, PointValue::Value(a));
+        let first = segment_contains_point(edge.clone(), PointValue::Value(a));
         if first != BoolValue::Value(false) && first != BoolValue::Value(true) { return first; };
-        let second = segment_contains_point(edge, PointValue::Value(b));
+        let second = segment_contains_point(edge.clone(), PointValue::Value(b));
         if second != BoolValue::Value(false) && second != BoolValue::Value(true) { return second; };
         if first == BoolValue::Value(true) {
             if second == BoolValue::Value(true) { return make_bool_value(true); };
@@ -148,7 +148,7 @@ fn polygon_segment_inside(a: PointPayload, b: PointPayload, polygon: &PathPayloa
         } else if second == BoolValue::Value(true) {
             result = polygon_touched_segment(b, a, edge_start, edge_end, polygon, index + 1);
         } else {
-            let point = segment_intersection(segment, edge);
+            let point = segment_intersection(segment.clone(), edge);
             if let PointValue::Error(error) = point { return BoolValue::Error(error); };
             let mut condition_flavor_151_12: i32 = unresolved_flavor; if let PointValue::Unknown = point { if condition_flavor_151_12 < 1 { condition_flavor_151_12 = 1; }; }; if let PointValue::Unimplemented = point { condition_flavor_151_12 = 2; }; if point == PointValue::Unknown || point == PointValue::Unimplemented { return bool_unresolved(condition_flavor_151_12); };
             if let PointValue::Value(crossing) = point {
@@ -164,7 +164,7 @@ fn polygon_segment_inside(a: PointPayload, b: PointPayload, polygon: &PathPayloa
     }
     if result != BoolValue::Value(true) { return result; };
     if intersection == false {
-        let center = lseg_midpoint(segment);
+        let center = lseg_midpoint(segment.clone());
         if let PointValue::Error(error) = center { return BoolValue::Error(error); };
         if let PointValue::Value(point) = center { return closed_path_contains(point, polygon); };
         let mut local_flavor_168_8: i32 = unresolved_flavor; if let PointValue::Unknown = center { if local_flavor_168_8 < 1 { local_flavor_168_8 = 1; }; }; if let PointValue::Unimplemented = center { local_flavor_168_8 = 2; }; if let BoolValue::Unknown = result { if local_flavor_168_8 < 1 { local_flavor_168_8 = 1; }; }; if let BoolValue::Unimplemented = result { local_flavor_168_8 = 2; }; if let LsegValue::Unknown = segment { if local_flavor_168_8 < 1 { local_flavor_168_8 = 1; }; }; if let LsegValue::Unimplemented = segment { local_flavor_168_8 = 2; }; return bool_unresolved(local_flavor_168_8);

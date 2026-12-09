@@ -115,7 +115,12 @@ fn timezone_fixed_offset(name: &str) -> Int4Value {
     }
     let hour = read_timezone_number(&text, index, 167);
     if hour.valid == false {
-        return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+        return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "time zone \"",
+            name,
+            "\" not recognized",
+        ));
     }
     index = hour.next;
     let mut minute: i32 = 0;
@@ -124,7 +129,12 @@ fn timezone_fixed_offset(name: &str) -> Int4Value {
         index += 1;
         let number = read_timezone_number(&text, index, 59);
         if number.valid == false {
-            return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+            return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "time zone \"",
+            name,
+            "\" not recognized",
+        ));
         }
         minute = number.value;
         index = number.next;
@@ -132,7 +142,12 @@ fn timezone_fixed_offset(name: &str) -> Int4Value {
             index += 1;
             let number = read_timezone_number(&text, index, 60);
             if number.valid == false {
-                return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+                return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "time zone \"",
+            name,
+            "\" not recognized",
+        ));
             }
             second = number.value;
             index = number.next;

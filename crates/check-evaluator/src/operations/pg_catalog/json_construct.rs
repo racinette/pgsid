@@ -5,7 +5,7 @@ fn json_build_key(input: JsonbInput) -> TextValue {
     if let JsonbInput::Null = input {
         return TextValue::Error(make_sql_error_message(JSON_BUILD_NULL_KEY, "null value not allowed for object key"));
     };
-    jsonb_build_key(input)
+    jsonb_build_key(input, 1)
 }
 
 fn json_build_layout(
@@ -167,23 +167,25 @@ pub(crate) fn prepare_json_record_pending(
     let mut error = make_sql_error(0);
     let fields: Vec<ArrayElement> = Vec::new();
     let values: Vec<JsonbInput> = Vec::new();
-    if let CompositeValue::Error(value) = input {
+    if let CompositeValue::Null = input {
+        state = 0;
+    };
+    if let BoolValue::Null = pretty {
+        state = 0;
+    };
+    let input_error = input.clone();
+    if let CompositeValue::Error(value) = input_error {
         state = -2;
         error = value;
     };
-    if let BoolValue::Error(value) = pretty {
+    let pretty_error = pretty.clone();
+    if let BoolValue::Error(value) = pretty_error {
         if state != -2 {
             state = -2;
             error = value;
         };
     };
-    if state != -2 {
-        if let CompositeValue::Null = input {
-            state = 0;
-        };
-        if let BoolValue::Null = pretty {
-            state = 0;
-        };
+    if state != -2 && state != 0 {
         if let CompositeValue::Value(value) = input {
             if let BoolValue::Value(_flag) = pretty {
                 return JsonRecordInputPayload {

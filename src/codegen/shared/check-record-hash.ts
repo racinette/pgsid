@@ -4,6 +4,7 @@ import { recordFieldHashSupport, recordPhysicalHashSupport } from './check-hash-
 export { recordFieldHashSupport } from './check-hash-context.js'
 
 export interface RecordHashField {
+  identity: string
   type: string | null
   signature: string | null
   availability: number
@@ -25,6 +26,7 @@ export function recordHashLayouts(type: string, extended: boolean): RecordHashLa
             fields: layout.fields.map((field) => {
               const support = recordFieldHashSupport(field.type, extended)
               return {
+                identity: field.unknown ? 'unknown' : field.type,
                 type: field.type,
                 signature: field.unknown ? null : support.signature,
                 availability: field.unknown ? 0 : support.availability,
@@ -42,6 +44,7 @@ export function recordHashLayouts(type: string, extended: boolean): RecordHashLa
       fields: definition.fields.map((field) => {
         const support = recordPhysicalHashSupport(profile, field.type, extended)
         return {
+          identity: field.type,
           type: compositeFieldType(profile, field.type),
           signature: support.signature,
           availability: support.availability,

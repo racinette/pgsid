@@ -25,7 +25,11 @@ pub(crate) fn quote_literal_output(input: TextValue, sql_text: bool) -> TextValu
     if let TextValue::Value(text) = input {
         let bytes = text_build_octets(text.as_str());
         if quote_literal_capacity(bytes, sql_text) == false {
-            return TextValue::Error(make_sql_error(TEXT_QUOTE_ALLOCATION_ERROR));
+            let mut size = bytes * 2i64 + 4i64;
+            if sql_text {
+                size = bytes * 2i64 + 7i64;
+            };
+            return TextValue::Error(sql_error_palloc(TEXT_QUOTE_ALLOCATION_ERROR, size));
         }
         let characters: Vec<char> = text.chars().collect();
         let mut escaped = false;

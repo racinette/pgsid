@@ -1,16 +1,25 @@
 const CONTAINER_BINARY_MISSING_SEND_ERROR: u32 = 6822435;
 
-pub(crate) fn array_binary_initial(input: &ArrayOutputPayload, support: i32) -> ByteaValue {
+pub(crate) fn array_binary_initial(
+    input: &ArrayOutputPayload,
+    support: i32,
+    element_type: &str,
+) -> ByteaValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return ByteaValue::Error(input.error);
+        return ByteaValue::Error(input.error.clone());
     };
     if input.state == 0 {
         return ByteaValue::Null;
     };
     if input.state == 1 {
         if support == 0 {
-            return ByteaValue::Error(make_sql_error(CONTAINER_BINARY_MISSING_SEND_ERROR));
+            return ByteaValue::Error(sql_error_with_text(
+                CONTAINER_BINARY_MISSING_SEND_ERROR,
+                "no binary output function available for type ",
+                element_type,
+                "",
+            ));
         };
         if support < 0 {
             return bytea_unresolved(unresolved_flavor);
@@ -26,7 +35,12 @@ pub(crate) fn array_binary_initial(input: &ArrayOutputPayload, support: i32) -> 
     bytea_unresolved(array_output_flavor(input.state, unresolved_flavor))
 }
 
-pub(crate) fn container_binary_missing(input: ArrayElement, absent: bool, catalog: bool) -> ByteaValue {
+pub(crate) fn container_binary_missing(
+    input: ArrayElement,
+    absent: bool,
+    catalog: bool,
+    type_name: &str,
+) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = input { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = input { unresolved_flavor = 2; };
@@ -42,7 +56,12 @@ pub(crate) fn container_binary_missing(input: ArrayElement, absent: bool, catalo
         return bytea_unresolved(condition_flavor_41_7);
     };
     if absent {
-        return ByteaValue::Error(make_sql_error(CONTAINER_BINARY_MISSING_SEND_ERROR));
+        return ByteaValue::Error(sql_error_with_text(
+            CONTAINER_BINARY_MISSING_SEND_ERROR,
+            "no binary output function available for type ",
+            type_name,
+            "",
+        ));
     };
     // An element type or enum definition left uncaptured is held in the deployment's catalog.
     if catalog {
@@ -113,8 +132,13 @@ fn container_binary_word(value: i64) -> ByteaValue {
 
 // array_send's header once the element type's OID is known: the dimension count, whether the
 // array carries a null bitmap, the element type, and each dimension's length and lower bound.
-pub(crate) fn array_binary_header(input: &ArrayOutputPayload, support: i32, element_oid: i64) -> ByteaValue {
-    let initial = array_binary_initial(input, support);
+pub(crate) fn array_binary_header(
+    input: &ArrayOutputPayload,
+    support: i32,
+    element_oid: i64,
+    element_type: &str,
+) -> ByteaValue {
+    let initial = array_binary_initial(input, support, element_type);
     if element_oid < 0i64 || input.state != 1 || support <= 0 {
         return initial;
     };
@@ -125,7 +149,7 @@ pub(crate) fn array_binary_header(input: &ArrayOutputPayload, support: i32, elem
         index += 1;
     }
     let mut flag = ByteaValue::Unspecified(4);
-    let bitmap_state = input.null_bitmap;
+    let bitmap_state = input.null_bitmap.clone();
     if let BoolValue::Value(bitmap) = bitmap_state {
         let mut bit: i64 = 0i64;
         if bitmap {

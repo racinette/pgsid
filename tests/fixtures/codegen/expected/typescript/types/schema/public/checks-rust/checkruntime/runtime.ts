@@ -119,7 +119,7 @@ export type TimestampValue = {
 export function makeTimestampValue(value: bigint): TimestampValue {
     value = langruntime.checkedI64(value);
     if (timestampMicrosecondsValid(value) === false) {
-        return { kind: "Error", value: makeSqlError(timestampFieldOverflow) };
+        return { kind: "Error", value: makeSqlErrorMessage(timestampFieldOverflow, "timestamp out of range") };
     }
     return { kind: "Value", value: value };
 }
@@ -152,7 +152,7 @@ export function timestamptzNull(): TimestamptzValue {
 export function makeTimestamptzValue(value: bigint): TimestamptzValue {
     value = langruntime.checkedI64(value);
     if (timestampMicrosecondsValid(value) === false) {
-        return { kind: "Error", value: makeSqlError(timestampFieldOverflow) };
+        return { kind: "Error", value: makeSqlErrorMessage(timestampFieldOverflow, "timestamp out of range") };
     }
     return { kind: "Value", value: value };
 }
@@ -207,7 +207,7 @@ export function makeDateValue(value: number): DateValue {
     value = langruntime.checkedI32(value);
     if (!(value === langruntime.checkedSignedSubtract(langruntime.checkedSignedNegate(2147483647), 1)) && !(value === 2147483647)) {
         if (value < langruntime.checkedSignedNegate(2451545) || value >= 2145031949) {
-            return { kind: "Error", value: makeSqlError(dateFieldOverflow) };
+            return { kind: "Error", value: makeSqlErrorMessage(dateFieldOverflow, "date out of range") };
         }
     }
     return { kind: "Value", value: value };
@@ -467,10 +467,6 @@ export interface SqlError {
 }
 export function equalSqlError(left: SqlError, right: SqlError): boolean {
     return left.state === right.state && left.message === right.message;
-}
-export function makeSqlError(state: number): SqlError {
-    state = langruntime.checkedIndex(state);
-    return { state: state, message: "" };
 }
 export function makeSqlErrorMessage(state: number, message: string): SqlError {
     state = langruntime.checkedIndex(state);
@@ -4088,16 +4084,24 @@ function jsonbStorageBounds(low: bigint, high: bigint): JsonbStorageSize {
     }
     return { low: a, high: b, reachable: true };
 }
-function jsonbStorageDecision(size: JsonbStorageSize): BoolValue {
+function jsonbStorageDecisionKind(size: JsonbStorageSize, isObject: boolean): BoolValue {
     size = copyJsonbStorageSize(size);
+    isObject = langruntime.checkedBool(isObject);
     const unresolvedFlavor: number = 0;
     if (size.low > jsonbStorageLimit) {
-        return { kind: "Error", value: makeSqlError(jsonbStorageError) };
+        if (isObject) {
+            return { kind: "Error", value: makeSqlErrorMessage(jsonbStorageError, "total size of jsonb object elements exceeds the maximum of 268435455 bytes") };
+        }
+        return { kind: "Error", value: makeSqlErrorMessage(jsonbStorageError, "total size of jsonb array elements exceeds the maximum of 268435455 bytes") };
     }
     if (size.high > jsonbStorageLimit) {
         return boolUnresolved(resolutionContext(unresolvedFlavor));
     }
     return { kind: "Value", value: true };
+}
+function jsonbStorageDecision(size: JsonbStorageSize): BoolValue {
+    size = copyJsonbStorageSize(size);
+    return jsonbStorageDecisionKind(size, false);
 }
 function jsonbStringStorageDecision(low: bigint, high: bigint): BoolValue {
     low = langruntime.checkedI64(low);
@@ -4356,7 +4360,8 @@ function jsonbStorageLayout(source: JsonbPayload): JsonbStorageSize {
 export function jsonbStorageAdmission(source: JsonbPayload): BoolValue {
     try {
         source = copyJsonbPayload(source);
-        return jsonbStorageDecision(jsonbStorageLayout(source));
+        const isObject: boolean = source.root < source.nodes.length && langruntime.indexStruct(source.nodes, langruntime.checkedIndex(source.root), copyJsonbNode).kind === 6;
+        return jsonbStorageDecisionKind(jsonbStorageLayout(source), isObject);
     }
     catch (cause) {
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
@@ -5417,7 +5422,6 @@ export function arrayElementFromXml(input: XmlValue): ArrayElement {
         unresolvedFlavor = langruntime.checkedI32(1);
     }
     if (input.kind === "NonNull") {
-        const knowledge: XmlKnowledge = input.value;
         if (unresolvedFlavor < 1) {
             unresolvedFlavor = langruntime.checkedI32(1);
         }

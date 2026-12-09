@@ -48,13 +48,104 @@ fn oid_alias_read(input: TextValue, dash: bool, grammar: i32, soft: bool) -> Oid
         if outcome == 2 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "expected a left parenthesis")); };
         if outcome == 7 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "expected a right parenthesis")); };
         if outcome == 8 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "improper type name")); };
-        if outcome == 3 || outcome == 4 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_TYPE)); };
+        if outcome == 4 {
+            return OidValue::Error(sql_error_with_text(
+                OID_ALIAS_INVALID_TYPE,
+                "invalid type name \"",
+                text.as_str(),
+                "\"",
+            ));
+        };
+        if outcome == 3 {
+            if grammar != 2 {
+                let mut name_end = chars.len();
+                if grammar == 1 {
+                    let mut q = false;
+                    let mut pos: usize = 0;
+                    while pos < chars.len() && name_end == chars.len() {
+                        if chars[pos] == '"' {
+                            q = q == false;
+                        } else if chars[pos] == '(' && q == false {
+                            name_end = pos;
+                        };
+                        pos += 1;
+                    }
+                };
+                let joined = oid_alias_qualified_name(text.as_str(), 0, name_end);
+                return OidValue::Error(sql_error_with_text(
+                    OID_ALIAS_INVALID_TYPE,
+                    "improper qualified name (too many dotted names): ",
+                    joined.as_str(),
+                    "",
+                ));
+            };
+            return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_TYPE));
+        };
+        if outcome == 9 {
+            return OidValue::Error(make_sql_error_message(
+                OID_ALIAS_INVALID_TYPE,
+                "unterminated /* comment",
+            ));
+        };
+        if outcome == 10 {
+            return OidValue::Error(make_sql_error_message(
+                OID_ALIAS_INVALID_TYPE,
+                "syntax error at end of input",
+            ));
+        };
+        if outcome == 11 {
+            return OidValue::Error(make_sql_error_message(
+                OID_ALIAS_INVALID_TYPE,
+                "zero-length delimited identifier at or near \"\\\"\\\"\"",
+            ));
+        };
         if outcome == 5 { return OidValue::Error(make_sql_error_message(OID_ALIAS_OPERATOR_ARGUMENTS, "too many arguments")); };
         if outcome == 6 { return oid_unresolved(2); };
     };
     // A name resolves through the deployment's catalog, and a three-part name through the
     // current database's name.
     oid_unresolved(resolution_context(unresolved_flavor))
+}
+
+fn oid_alias_qualified_name(text: &str, start: usize, end: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = start;
+    while index < end && oid_input_space(chars[index]) { index += 1; };
+    let mut output = String::new();
+    let mut first_part = true;
+    while index < end {
+        if first_part == false { output.push('.'); };
+        first_part = false;
+        if chars[index] == '"' {
+            index += 1;
+            let mut closed = false;
+            while index < end && closed == false {
+                if chars[index] == '"' {
+                    if index + 1 < end && chars[index + 1] == '"' {
+                        output.push('"');
+                        index += 2;
+                    } else {
+                        closed = true;
+                        index += 1;
+                    };
+                } else {
+                    output.push(chars[index]);
+                    index += 1;
+                };
+            }
+        } else {
+            while index < end && chars[index] != '.' && oid_input_space(chars[index]) == false {
+                output.push(chars[index].to_ascii_lowercase());
+                index += 1;
+            }
+        };
+        while index < end && oid_input_space(chars[index]) { index += 1; };
+        if index < end && chars[index] == '.' {
+            index += 1;
+            while index < end && oid_input_space(chars[index]) { index += 1; };
+        };
+    }
+    output
 }
 
 // The server's identifier list splitter: a part is a quoted name with doubled quotes, or text up
@@ -193,7 +284,7 @@ fn oid_alias_type_read(text: &str) -> i32 {
                     cursor += 1;
                 };
             }
-            if nesting > 0 { return 3; };
+            if nesting > 0 { return 9; };
             stripped.push(' ');
         } else {
             if ch == '\'' { return 6; };
@@ -220,7 +311,7 @@ fn oid_alias_type_read(text: &str) -> i32 {
         index += 1;
     }
     if first == ' ' {
-        if commented { return 3; };
+        if commented { return 10; };
         return 4;
     };
     let code = first as i32;
@@ -239,7 +330,7 @@ fn oid_alias_type_read(text: &str) -> i32 {
             // A quoted name runs to a quote that is not doubled; an empty one is a lexer error.
             if index + 2 >= chars.len() || chars[index + 2] != '"' {
                 if index + 1 < chars.len() && chars[index + 1] == '"' {
-                    return 3;
+                    return 11;
                 };
             };
             index += 1;
@@ -483,7 +574,15 @@ pub fn sql__pg_catalog__regclass__wqix(input: TextValue) -> OidValue {
         let chars: Vec<char> = text.chars().collect();
         let parts = oid_alias_name_parts(text.as_str(), 0, chars.len());
         if parts < 1 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_NAME, "invalid name syntax")); };
-        if parts > 3 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_TYPE)); };
+        if parts > 3 {
+            let joined = oid_alias_qualified_name(text.as_str(), 0, chars.len());
+            return OidValue::Error(sql_error_with_text(
+                OID_ALIAS_INVALID_TYPE,
+                "improper qualified name (too many dotted names): ",
+                joined.as_str(),
+                "",
+            ));
+        };
     };
     // A relation name resolves through the deployment's catalog and search path.
     oid_unresolved(resolution_context(unresolved_flavor))

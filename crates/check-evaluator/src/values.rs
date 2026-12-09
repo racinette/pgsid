@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int2Value {
     Unknown,
     Unimplemented,
@@ -77,7 +77,7 @@ pub fn int2_to_int8(value: Int2Value) -> Int8Value {
     int8_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int4Value {
     Unknown,
     Unimplemented,
@@ -86,7 +86,7 @@ pub enum Int4Value {
     Error(SqlError),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int8Value {
     Unknown,
     Unimplemented,
@@ -103,7 +103,7 @@ fn timestamp_microseconds_valid(value: i64) -> bool {
         || (value >= -211813488000000000i64 && value < 9223371331200000000i64)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimestampValue {
     Unknown,
     Unimplemented,
@@ -120,7 +120,10 @@ pub fn timestamp_null() -> TimestampValue {
 
 pub fn make_timestamp_value(value: i64) -> TimestampValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestampValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
+        return TimestampValue::Error(make_sql_error_message(
+            TIMESTAMP_FIELD_OVERFLOW,
+            "timestamp out of range",
+        ));
     }
     TimestampValue::Value(value)
 }
@@ -155,7 +158,7 @@ pub fn timestamp_from_case_guard(value: CheckOutcome) -> TimestampValue {
     timestamp_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimestamptzValue {
     Unknown,
     Unimplemented,
@@ -172,7 +175,10 @@ pub fn timestamptz_null() -> TimestamptzValue {
 
 pub fn make_timestamptz_value(value: i64) -> TimestamptzValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestamptzValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
+        return TimestamptzValue::Error(make_sql_error_message(
+            TIMESTAMP_FIELD_OVERFLOW,
+            "timestamp out of range",
+        ));
     }
     TimestamptzValue::Value(value)
 }
@@ -213,7 +219,7 @@ pub struct EnumPayload {
     pub label_oid: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum EnumValue {
     Unknown,
     Unimplemented,
@@ -266,7 +272,7 @@ pub fn enum_from_case_guard(value: CheckOutcome) -> EnumValue {
     enum_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DateValue {
     Unknown,
     Unimplemented,
@@ -284,7 +290,10 @@ pub fn date_null() -> DateValue {
 pub fn make_date_value(value: i32) -> DateValue {
     if value != -2147483647 - 1 && value != 2147483647 {
         if value < -2451545 || value >= 2145031949 {
-            return DateValue::Error(make_sql_error(DATE_FIELD_OVERFLOW));
+            return DateValue::Error(make_sql_error_message(
+                DATE_FIELD_OVERFLOW,
+                "date out of range",
+            ));
         }
     }
     DateValue::Value(value)
@@ -330,7 +339,7 @@ pub enum TextValue {
     NonNull,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct XmlKnowledge {
     pub document: BoolValue,
     pub content: BoolValue,
@@ -402,8 +411,8 @@ pub fn make_xml_knowledge(document: BoolValue, content: BoolValue) -> XmlValue {
     if let BoolValue::Value(_) = content { valid_content = true; };
     if valid_document == false || valid_content == false { return xml_unresolved(unresolved_flavor); };
     if document == BoolValue::Value(true) && content == BoolValue::Value(false) { return xml_unresolved(unresolved_flavor); };
-    let mut actual_document = document;
-    let mut actual_content = content;
+    let mut actual_document = document.clone();
+    let mut actual_content = content.clone();
     if document == BoolValue::Value(true) { actual_content = BoolValue::Value(true); };
     if content == BoolValue::Value(false) { actual_document = BoolValue::Value(false); };
     XmlValue::NonNull(XmlKnowledge { document: actual_document, content: actual_content })
@@ -416,13 +425,14 @@ pub fn make_xml_non_null(document: BoolValue) -> XmlValue {
 pub fn xml_is_null(input: XmlValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
+    if let XmlValue::Error(error) = input { return BoolValue::Error(error); };
     if let XmlValue::NonNull(knowledge) = input {
         let checked = make_xml_knowledge(knowledge.document,knowledge.content);
         let mut condition_flavor_427_8: i32 = unresolved_flavor; if let XmlValue::Unknown = checked { if condition_flavor_427_8 < 1 { condition_flavor_427_8 = 1; }; }; if let XmlValue::Unknown = checked { return bool_unresolved(condition_flavor_427_8); }; let mut condition_flavor_427_91: i32 = unresolved_flavor; if let XmlValue::Unimplemented = checked { condition_flavor_427_91 = 2; }; if let XmlValue::Unimplemented = checked { return bool_unresolved(condition_flavor_427_91); };
+        return BoolValue::Value(false);
     };
-    if let XmlValue::Error(error) = input { return BoolValue::Error(error); };
     let mut condition_flavor_430_4: i32 = unresolved_flavor; if let XmlValue::Unknown = input { if condition_flavor_430_4 < 1 { condition_flavor_430_4 = 1; }; }; if let XmlValue::Unknown = input { return bool_unresolved(condition_flavor_430_4); }; let mut condition_flavor_430_85: i32 = unresolved_flavor; if let XmlValue::Unimplemented = input { condition_flavor_430_85 = 2; }; if let XmlValue::Unimplemented = input { return bool_unresolved(condition_flavor_430_85); };
     if let XmlValue::Null = input { return BoolValue::Value(true); };
     BoolValue::Value(false)
@@ -495,7 +505,7 @@ pub fn make_bool_value(value: bool) -> BoolValue {
     BoolValue::Value(value)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
     True,
     False,
@@ -505,7 +515,7 @@ pub enum CheckOutcome {
     Error(SqlError),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct CheckEvaluationResult { pub outcome: CheckOutcome, pub reason: i32 }
 
 pub fn make_check_evaluation_result(outcome: CheckOutcome, reason: i32) -> CheckEvaluationResult { CheckEvaluationResult {outcome,reason} }
@@ -597,24 +607,462 @@ pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
 
 // An error the server raises: its SQLSTATE, and the message the server gives with it; empty where
 // the error came from elsewhere with its SQLSTATE alone, which then reads as that SQLSTATE's.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,
-    pub message: &'static str,
+    pub message: String,
 }
 
 pub fn make_sql_error(state: u32) -> SqlError {
-    SqlError { state: state, message: "" }
+    SqlError { state: state, message: String::new() }
 }
 
 // The error a raising site gives: its SQLSTATE and the message the server's report there prints.
-pub fn make_sql_error_message(state: u32, message: &'static str) -> SqlError {
+pub fn make_sql_error_message(state: u32, message: &str) -> SqlError {
+    SqlError { state: state, message: message.to_owned() }
+}
+
+pub fn make_sql_error_owned(state: u32, message: String) -> SqlError {
     SqlError { state: state, message: message }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct SqlErrorDescription<'a> {
-    pub message: &'a str,
+fn sql_error_digit_char(digit: i32) -> char {
+    if digit == 0 { return '0'; };
+    if digit == 1 { return '1'; };
+    if digit == 2 { return '2'; };
+    if digit == 3 { return '3'; };
+    if digit == 4 { return '4'; };
+    if digit == 5 { return '5'; };
+    if digit == 6 { return '6'; };
+    if digit == 7 { return '7'; };
+    if digit == 8 { return '8'; };
+    '9'
+}
+
+pub fn sql_error_i64_text(value: i64) -> String {
+    if value == 0i64 {
+        return "0".to_owned();
+    };
+    let mut digits: Vec<char> = Vec::new();
+    let mut current = value;
+    let negative = current < 0i64;
+    while current != 0i64 {
+        let mut remainder = current % 10i64;
+        if remainder < 0i64 {
+            remainder = 0i64 - remainder;
+        };
+        digits.push(sql_error_digit_char(remainder as i32));
+        current = current / 10i64;
+    }
+    let mut output = String::new();
+    if negative {
+        output.push('-');
+    };
+    let mut index = digits.len();
+    while index > 0 {
+        index = index - 1;
+        output.push(digits[index]);
+    }
+    output
+}
+
+pub fn sql_error_char_text(character: char) -> String {
+    let mut output = String::new();
+    output.push(character);
+    output
+}
+
+pub fn sql_error_invalid_input(type_name: &str, value: &str) -> SqlError {
+    let mut message = "invalid input syntax for type ".to_owned();
+    message.push_str(type_name);
+    message.push_str(": \"");
+    message.push_str(value);
+    message.push('"');
+    SqlError { state: SQL_ERROR_INVALID_TEXT_REPRESENTATION, message: message }
+}
+
+pub fn sql_error_with_text(state: u32, prefix: &str, middle: &str, suffix: &str) -> SqlError {
+    let mut message = prefix.to_owned();
+    message.push_str(middle);
+    message.push_str(suffix);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_two_texts(
+    state: u32,
+    p1: &str,
+    t1: &str,
+    p2: &str,
+    t2: &str,
+    p3: &str,
+) -> SqlError {
+    let mut message = p1.to_owned();
+    message.push_str(t1);
+    message.push_str(p2);
+    message.push_str(t2);
+    message.push_str(p3);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_i64(state: u32, prefix: &str, number: i64, suffix: &str) -> SqlError {
+    let text = sql_error_i64_text(number);
+    let mut message = prefix.to_owned();
+    message.push_str(text.as_str());
+    message.push_str(suffix);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_two_i64(
+    state: u32,
+    p1: &str,
+    n1: i64,
+    p2: &str,
+    n2: i64,
+    p3: &str,
+) -> SqlError {
+    let first = sql_error_i64_text(n1);
+    let second = sql_error_i64_text(n2);
+    let mut message = p1.to_owned();
+    message.push_str(first.as_str());
+    message.push_str(p2);
+    message.push_str(second.as_str());
+    message.push_str(p3);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_text_i64(
+    state: u32,
+    p1: &str,
+    t1: &str,
+    p2: &str,
+    n1: i64,
+    p3: &str,
+) -> SqlError {
+    let number = sql_error_i64_text(n1);
+    let mut message = p1.to_owned();
+    message.push_str(t1);
+    message.push_str(p2);
+    message.push_str(number.as_str());
+    message.push_str(p3);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_i64_text(
+    state: u32,
+    p1: &str,
+    n1: i64,
+    p2: &str,
+    t1: &str,
+    p3: &str,
+) -> SqlError {
+    let number = sql_error_i64_text(n1);
+    let mut message = p1.to_owned();
+    message.push_str(number.as_str());
+    message.push_str(p2);
+    message.push_str(t1);
+    message.push_str(p3);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_palloc(state: u32, size: i64) -> SqlError {
+    sql_error_with_i64(state, "invalid memory alloc request size ", size, "")
+}
+
+pub fn sql_error_two_digits(value: i32) -> String {
+    let text = sql_error_i64_text(value as i64);
+    if value >= 0 && value < 10 {
+        let mut padded = "0".to_owned();
+        padded.push_str(text.as_str());
+        return padded;
+    };
+    text
+}
+
+pub fn sql_error_lower_ascii(value: &str) -> String {
+    let chars: Vec<char> = value.chars().collect();
+    let mut output = String::new();
+    let mut index: usize = 0;
+    while index < chars.len() {
+        output.push(chars[index].to_ascii_lowercase());
+        index += 1;
+    }
+    output
+}
+
+pub fn sql_error_unit_not_recognized(state: u32, unit: &str, type_name: &str) -> SqlError {
+    let lowered = sql_error_lower_ascii(unit);
+    sql_error_with_two_texts(
+        state,
+        "unit \"",
+        lowered.as_str(),
+        "\" not recognized for type ",
+        type_name,
+        "",
+    )
+}
+
+pub fn sql_error_unit_not_supported(state: u32, unit: &str, type_name: &str) -> SqlError {
+    let lowered = sql_error_lower_ascii(unit);
+    sql_error_with_two_texts(
+        state,
+        "unit \"",
+        lowered.as_str(),
+        "\" not supported for type ",
+        type_name,
+        "",
+    )
+}
+
+pub fn sql_error_chars_text(chars: Vec<char>) -> String {
+    let mut output = String::new();
+    let mut index: usize = 0;
+    while index < chars.len() {
+        output.push(chars[index]);
+        index += 1;
+    }
+    output
+}
+
+fn sql_error_starts_with(text: &str, prefix: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let target: Vec<char> = prefix.chars().collect();
+    if chars.len() < target.len() {
+        return false;
+    };
+    let mut index: usize = 0;
+    while index < target.len() {
+        if chars[index] != target[index] {
+            return false;
+        };
+        index += 1;
+    }
+    true
+}
+
+fn sql_error_slice_from(text: &str, start: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut output = String::new();
+    let mut index = start;
+    while index < chars.len() {
+        output.push(chars[index]);
+        index += 1;
+    }
+    output
+}
+
+fn sql_error_format_ident(ident: &str) -> String {
+    let chars: Vec<char> = ident.chars().collect();
+    let mut simple = chars.len() > 0;
+    let mut index: usize = 0;
+    while index < chars.len() {
+        let code = chars[index] as i32;
+        let is_lower = code >= 97 && code <= 122;
+        let is_digit = code >= 48 && code <= 57;
+        let is_under = code == 95;
+        let is_dollar = code == 36;
+        if index == 0 {
+            if is_lower == false && is_under == false {
+                simple = false;
+            };
+        } else if is_lower == false && is_digit == false && is_under == false && is_dollar == false {
+            simple = false;
+        };
+        index += 1;
+    }
+    if simple {
+        return ident.to_owned();
+    };
+    let mut quoted = String::new();
+    quoted.push('"');
+    index = 0;
+    while index < chars.len() {
+        if chars[index] == '"' {
+            quoted.push('"');
+        };
+        quoted.push(chars[index]);
+        index += 1;
+    }
+    quoted.push('"');
+    quoted
+}
+
+fn sql_error_format_enum_type(text: &str, start: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut schema = String::new();
+    let mut name = String::new();
+    let mut count: i32 = 0;
+    let mut pos = start;
+    while pos < chars.len() {
+        if chars[pos] == '"' {
+            pos += 1;
+            let mut item = String::new();
+            let mut done = false;
+            while pos < chars.len() && done == false {
+                if chars[pos] == '\\' && pos + 1 < chars.len() {
+                    pos += 1;
+                    item.push(chars[pos]);
+                    pos += 1;
+                } else if chars[pos] == '"' {
+                    done = true;
+                    pos += 1;
+                } else {
+                    item.push(chars[pos]);
+                    pos += 1;
+                };
+            }
+            if count == 0 {
+                schema = item;
+            } else if count == 1 {
+                name = item;
+            };
+            count = count + 1;
+        } else {
+            pos += 1;
+        };
+    }
+    if count == 2 {
+        let formatted_name = sql_error_format_ident(name.as_str());
+        if schema.as_str() == "public" {
+            return formatted_name;
+        };
+        let mut output = sql_error_format_ident(schema.as_str());
+        output.push('.');
+        output.push_str(formatted_name.as_str());
+        return output;
+    };
+    text.to_owned()
+}
+
+pub fn sql_error_format_type(type_name: &str) -> String {
+    if sql_error_starts_with(type_name, "array:") {
+        let inner = sql_error_slice_from(type_name, 6);
+        let mut output = sql_error_format_type(inner.as_str());
+        output.push_str("[]");
+        return output;
+    };
+    if sql_error_starts_with(type_name, "enum:[") {
+        return sql_error_format_enum_type(type_name, 6);
+    };
+    if type_name == "pg_catalog.int2" { return "smallint".to_owned(); };
+    if type_name == "pg_catalog.int4" { return "integer".to_owned(); };
+    if type_name == "pg_catalog.int8" { return "bigint".to_owned(); };
+    if type_name == "pg_catalog.bool" { return "boolean".to_owned(); };
+    if type_name == "pg_catalog.float4" { return "real".to_owned(); };
+    if type_name == "pg_catalog.float8" { return "double precision".to_owned(); };
+    if type_name == "pg_catalog.bpchar" { return "character".to_owned(); };
+    if type_name == "pg_catalog.varchar" || type_name == "pg_catalog.\"varchar\"" {
+        return "character varying".to_owned();
+    };
+    if type_name == "pg_catalog.time" || type_name == "pg_catalog.\"time\"" {
+        return "time without time zone".to_owned();
+    };
+    if type_name == "pg_catalog.timetz" || type_name == "pg_catalog.\"timetz\"" {
+        return "time with time zone".to_owned();
+    };
+    if type_name == "pg_catalog.timestamp" || type_name == "pg_catalog.\"timestamp\"" {
+        return "timestamp without time zone".to_owned();
+    };
+    if type_name == "pg_catalog.timestamptz" || type_name == "pg_catalog.\"timestamptz\"" {
+        return "timestamp with time zone".to_owned();
+    };
+    if type_name == "pg_catalog.varbit" { return "bit varying".to_owned(); };
+    if type_name == "pg_catalog.bit" || type_name == "pg_catalog.\"bit\"" {
+        return "bit".to_owned();
+    };
+    if type_name == "pg_catalog.\"numeric\"" { return "numeric".to_owned(); };
+    if type_name == "pg_catalog.\"interval\"" { return "interval".to_owned(); };
+    if type_name == "pg_catalog.\"char\"" { return "\"char\"".to_owned(); };
+    if sql_error_starts_with(type_name, "pg_catalog.") {
+        return sql_error_slice_from(type_name, 11);
+    };
+    if sql_error_starts_with(type_name, "public.") {
+        return sql_error_slice_from(type_name, 7);
+    };
+    type_name.to_owned()
+}
+
+pub fn sql_error_builtin_oid_type_name(oid: i64) -> String {
+    if oid == 16i64 { return "boolean".to_owned(); };
+    if oid == 17i64 { return "bytea".to_owned(); };
+    if oid == 18i64 { return "\"char\"".to_owned(); };
+    if oid == 19i64 { return "name".to_owned(); };
+    if oid == 20i64 { return "bigint".to_owned(); };
+    if oid == 21i64 { return "smallint".to_owned(); };
+    if oid == 22i64 { return "int2vector".to_owned(); };
+    if oid == 23i64 { return "integer".to_owned(); };
+    if oid == 24i64 { return "regproc".to_owned(); };
+    if oid == 25i64 { return "text".to_owned(); };
+    if oid == 26i64 { return "oid".to_owned(); };
+    if oid == 27i64 { return "tid".to_owned(); };
+    if oid == 28i64 { return "xid".to_owned(); };
+    if oid == 29i64 { return "cid".to_owned(); };
+    if oid == 30i64 { return "oidvector".to_owned(); };
+    if oid == 114i64 { return "json".to_owned(); };
+    if oid == 142i64 { return "xml".to_owned(); };
+    if oid == 600i64 { return "point".to_owned(); };
+    if oid == 601i64 { return "lseg".to_owned(); };
+    if oid == 602i64 { return "path".to_owned(); };
+    if oid == 603i64 { return "box".to_owned(); };
+    if oid == 604i64 { return "polygon".to_owned(); };
+    if oid == 628i64 { return "line".to_owned(); };
+    if oid == 650i64 { return "cidr".to_owned(); };
+    if oid == 700i64 { return "real".to_owned(); };
+    if oid == 701i64 { return "double precision".to_owned(); };
+    if oid == 718i64 { return "circle".to_owned(); };
+    if oid == 774i64 { return "macaddr8".to_owned(); };
+    if oid == 790i64 { return "money".to_owned(); };
+    if oid == 829i64 { return "macaddr".to_owned(); };
+    if oid == 869i64 { return "inet".to_owned(); };
+    if oid == 1042i64 { return "character".to_owned(); };
+    if oid == 1043i64 { return "character varying".to_owned(); };
+    if oid == 1082i64 { return "date".to_owned(); };
+    if oid == 1083i64 { return "time without time zone".to_owned(); };
+    if oid == 1114i64 { return "timestamp without time zone".to_owned(); };
+    if oid == 1184i64 { return "timestamp with time zone".to_owned(); };
+    if oid == 1186i64 { return "interval".to_owned(); };
+    if oid == 1266i64 { return "time with time zone".to_owned(); };
+    if oid == 1560i64 { return "bit".to_owned(); };
+    if oid == 1562i64 { return "bit varying".to_owned(); };
+    if oid == 1700i64 { return "numeric".to_owned(); };
+    if oid == 2249i64 { return "record".to_owned(); };
+    if oid == 2950i64 { return "uuid".to_owned(); };
+    if oid == 3220i64 { return "pg_lsn".to_owned(); };
+    if oid == 3614i64 { return "tsvector".to_owned(); };
+    if oid == 3615i64 { return "tsquery".to_owned(); };
+    if oid == 3802i64 { return "jsonb".to_owned(); };
+    if oid == 3904i64 { return "int4range".to_owned(); };
+    if oid == 3906i64 { return "numrange".to_owned(); };
+    if oid == 3908i64 { return "tsrange".to_owned(); };
+    if oid == 3910i64 { return "tstzrange".to_owned(); };
+    if oid == 3912i64 { return "daterange".to_owned(); };
+    if oid == 3926i64 { return "int8range".to_owned(); };
+    if oid == 4072i64 { return "jsonpath".to_owned(); };
+    if oid == 4451i64 { return "int4multirange".to_owned(); };
+    if oid == 4532i64 { return "nummultirange".to_owned(); };
+    if oid == 4533i64 { return "tsmultirange".to_owned(); };
+    if oid == 4534i64 { return "tstzmultirange".to_owned(); };
+    if oid == 4535i64 { return "datemultirange".to_owned(); };
+    if oid == 4536i64 { return "int8multirange".to_owned(); };
+    if oid == 5069i64 { return "xid8".to_owned(); };
+    "-".to_owned()
+}
+
+pub fn sql_error_date_ymd(state: u32, prefix: &str, year: i32, month: i32, day: i32) -> SqlError {
+    let year_text = sql_error_i64_text(year as i64);
+    let month_text = sql_error_two_digits(month);
+    let day_text = sql_error_two_digits(day);
+    let mut message = prefix.to_owned();
+    message.push_str(year_text.as_str());
+    message.push('-');
+    message.push_str(month_text.as_str());
+    message.push('-');
+    message.push_str(day_text.as_str());
+    SqlError { state: state, message: message }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SqlErrorDescription {
+    pub message: String,
 }
 
 const SQL_ERROR_NUMERIC_OUT_OF_RANGE: u32 = 3452547;
@@ -661,209 +1109,209 @@ const SQL_ERROR_JSON_NUMBER: u32 = 3452663;
 const SQL_ERROR_JSON_OBJECT: u32 = 3452664;
 const SQL_ERROR_JSON_SINGLETON: u32 = 3452660;
 
-pub fn sql_error_message(error: SqlError) -> SqlErrorDescription<'static> {
-    if error.message != "" { return SqlErrorDescription { message: error.message }; }
-    if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type" }; }
+pub fn sql_error_message(error: SqlError) -> SqlErrorDescription {
+    if error.message.as_str() != "" { return SqlErrorDescription { message: error.message }; }
+    if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type".to_owned() }; }
     if error.state == SQL_ERROR_ZERO_LENGTH_CHARACTER_STRING {
-        return SqlErrorDescription { message: "zero-length character string" };
+        return SqlErrorDescription { message: "zero-length character string".to_owned() };
     }
-    if error.state == SQL_ERROR_INVALID_XML_PROCESSING_INSTRUCTION { return SqlErrorDescription { message: "invalid XML processing instruction" }; }
-    if error.state == SQL_ERROR_NOT_XML_DOCUMENT { return SqlErrorDescription { message: "not an XML document" }; }
+    if error.state == SQL_ERROR_INVALID_XML_PROCESSING_INSTRUCTION { return SqlErrorDescription { message: "invalid XML processing instruction".to_owned() }; }
+    if error.state == SQL_ERROR_NOT_XML_DOCUMENT { return SqlErrorDescription { message: "not an XML document".to_owned() }; }
     if error.state == SQL_ERROR_INVALID_XML_DOCUMENT {
-        return SqlErrorDescription { message: "invalid XML document" };
+        return SqlErrorDescription { message: "invalid XML document".to_owned() };
     }
     if error.state == SQL_ERROR_INVALID_XML_CONTENT {
-        return SqlErrorDescription { message: "invalid XML content" };
+        return SqlErrorDescription { message: "invalid XML content".to_owned() };
     }
     if error.state == SQL_ERROR_INVALID_XML_COMMENT {
-        return SqlErrorDescription { message: "invalid XML comment" };
+        return SqlErrorDescription { message: "invalid XML comment".to_owned() };
     }
     if error.state == SQL_ERROR_CARDINALITY_VIOLATION {
         return SqlErrorDescription {
-            message: "cardinality violation",
+            message: "cardinality violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NOT_NULL_VIOLATION {
         return SqlErrorDescription {
-            message: "not-null constraint violation",
+            message: "not-null constraint violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_CHECK_VIOLATION {
         return SqlErrorDescription {
-            message: "check constraint violation",
+            message: "check constraint violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_OBJECT_NOT_READY {
         return SqlErrorDescription {
-            message: "object not in prerequisite state",
+            message: "object not in prerequisite state".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NULL_VALUE_NOT_ALLOWED {
         return SqlErrorDescription {
-            message: "null value not allowed",
+            message: "null value not allowed".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_DATETIME {
         return SqlErrorDescription {
-            message: "invalid argument for SQL/JSON datetime function",
+            message: "invalid argument for SQL/JSON datetime function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_NON_NUMERIC {
         return SqlErrorDescription {
-            message: "non-numeric SQL/JSON item",
+            message: "non-numeric SQL/JSON item".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_SUBSCRIPT {
         return SqlErrorDescription {
-            message: "invalid SQL/JSON subscript",
+            message: "invalid SQL/JSON subscript".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_ARRAY {
         return SqlErrorDescription {
-            message: "SQL/JSON array not found",
+            message: "SQL/JSON array not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_MEMBER {
         return SqlErrorDescription {
-            message: "SQL/JSON member not found",
+            message: "SQL/JSON member not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_NUMBER {
         return SqlErrorDescription {
-            message: "SQL/JSON number not found",
+            message: "SQL/JSON number not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_OBJECT {
         return SqlErrorDescription {
-            message: "SQL/JSON object not found",
+            message: "SQL/JSON object not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_SINGLETON {
         return SqlErrorDescription {
-            message: "singleton SQL/JSON item required",
+            message: "singleton SQL/JSON item required".to_owned(),
         };
     }
     if error.state == SQL_ERROR_SYNTAX {
         return SqlErrorDescription {
-            message: "syntax error",
+            message: "syntax error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_UNDEFINED_OBJECT {
         return SqlErrorDescription {
-            message: "undefined object",
+            message: "undefined object".to_owned(),
         };
     }
     if error.state == SQL_ERROR_FEATURE_NOT_SUPPORTED {
         return SqlErrorDescription {
-            message: "feature not supported",
+            message: "feature not supported".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_FRAME_SIZE {
         return SqlErrorDescription {
-            message: "invalid preceding or following size",
+            message: "invalid preceding or following size".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_ESCAPE {
         return SqlErrorDescription {
-            message: "invalid escape sequence",
+            message: "invalid escape sequence".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_USE_OF_ESCAPE {
         return SqlErrorDescription {
-            message: "invalid use of escape character",
+            message: "invalid use of escape character".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INTERNAL {
         return SqlErrorDescription {
-            message: "internal error",
+            message: "internal error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_SUBSTRING {
         return SqlErrorDescription {
-            message: "substring error",
+            message: "substring error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_ARRAY_SUBSCRIPT {
         return SqlErrorDescription {
-            message: "array subscript error",
+            message: "array subscript error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_PROGRAM_LIMIT {
         return SqlErrorDescription {
-            message: "program limit exceeded",
+            message: "program limit exceeded".to_owned(),
         };
     }
     if error.state == SQL_ERROR_STRING_RIGHT_TRUNCATION {
         return SqlErrorDescription {
-            message: "string data right truncation",
+            message: "string data right truncation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_STRING_LENGTH_MISMATCH {
         return SqlErrorDescription {
-            message: "string data length mismatch",
+            message: "string data length mismatch".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_TEXT_REPRESENTATION {
         return SqlErrorDescription {
-            message: "invalid text representation",
+            message: "invalid text representation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
         return SqlErrorDescription {
-            message: "numeric value out of range",
+            message: "numeric value out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_DATETIME_FORMAT {
         return SqlErrorDescription {
-            message: "invalid date/time format",
+            message: "invalid date/time format".to_owned(),
         };
     }
     if error.state == SQL_ERROR_DATETIME_FIELD_OVERFLOW {
         return SqlErrorDescription {
-            message: "date/time field value out of range",
+            message: "date/time field value out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_TIMEZONE_DISPLACEMENT {
         return SqlErrorDescription {
-            message: "time zone displacement out of range",
+            message: "time zone displacement out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_DIVISION_BY_ZERO {
         return SqlErrorDescription {
-            message: "division by zero",
+            message: "division by zero".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_LOGARITHM {
         return SqlErrorDescription {
-            message: "invalid argument for logarithm",
+            message: "invalid argument for logarithm".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_POWER {
         return SqlErrorDescription {
-            message: "invalid argument for power function",
+            message: "invalid argument for power function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_WIDTH_BUCKET {
         return SqlErrorDescription {
-            message: "invalid argument for width_bucket function",
+            message: "invalid argument for width_bucket function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_REGEX {
         return SqlErrorDescription {
-            message: "invalid regular expression",
+            message: "invalid regular expression".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_PARAMETER {
         return SqlErrorDescription {
-            message: "invalid parameter value",
+            message: "invalid parameter value".to_owned(),
         };
     }
     SqlErrorDescription {
-        message: "SQL evaluation failed",
+        message: "SQL evaluation failed".to_owned(),
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BoolValue {
     Unknown,
     Unimplemented,
@@ -1607,7 +2055,7 @@ pub struct NetworkAddress {
     pub word7: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NetworkValue {
     Unknown,
     Unimplemented,
@@ -1783,7 +2231,7 @@ pub struct MacAddress {
     pub word3: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MacaddrValue {
     Unknown,
     Unimplemented,
@@ -1831,7 +2279,7 @@ pub fn make_macaddr_value(value: &str) -> MacaddrValue {
     MacaddrValue::Value(parsed.address)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Macaddr8Value {
     Unknown,
     Unimplemented,
@@ -1891,7 +2339,7 @@ pub struct Uuid {
     pub word7: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum UuidValue {
     Unknown,
     Unimplemented,
@@ -1934,7 +2382,7 @@ pub fn make_uuid_value(value: &str) -> UuidValue {
     parsed
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Float4Value {
     Unknown,
     Unimplemented,
@@ -1998,7 +2446,7 @@ pub fn float4_from_case_guard(value: CheckOutcome) -> Float4Value {
     float4_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Float8Value {
     Unknown,
     Unimplemented,
@@ -2064,7 +2512,7 @@ pub fn float8_from_case_guard(value: CheckOutcome) -> Float8Value {
     float8_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimeValue {
     Unknown,
     Unimplemented,
@@ -2115,7 +2563,7 @@ pub struct TimetzPayload {
     pub zone: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimetzValue {
     Unknown,
     Unimplemented,
@@ -2170,7 +2618,7 @@ pub struct IntervalPayload {
     pub time: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum IntervalValue {
     Unknown,
     Unimplemented,
@@ -2222,7 +2670,7 @@ pub struct PointPayload {
     pub wire_known: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PointValue {
     Unknown,
     Unimplemented,
@@ -2277,7 +2725,7 @@ pub struct LinePayload {
     pub wire_known: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LineValue {
     Unknown,
     Unimplemented,
@@ -2337,7 +2785,7 @@ pub struct LsegPayload {
     pub y2: i64,
     pub wire_known: bool,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LsegValue {
     Unknown,
     Unimplemented,
@@ -2388,7 +2836,7 @@ pub struct BoxPayload {
     pub low_y: i64,
     pub wire_known: bool,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BoxValue {
     Unknown,
     Unimplemented,
@@ -2642,7 +3090,7 @@ pub fn make_polygon_value(payload: PolygonPayload) -> PolygonValue {
         return polygon_unresolved(unresolved_flavor);
     };
     let calculated = polygon_calculated_bounds(payload.clone());
-    let mut bounds = payload.bounds;
+    let mut bounds = payload.bounds.clone();
     if bounds == BoxValue::Unknown || bounds == BoxValue::Unimplemented {
         bounds = BoxValue::NonNull;
         if polygon_bounds_ambiguous(payload.clone(), calculated) == false {
@@ -2713,7 +3161,7 @@ pub fn polygon_from_case_guard(input: CheckOutcome) -> PolygonValue {
     };
     polygon_unresolved(unresolved_flavor)
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CircleValue {
     Unknown,
     Unimplemented,
@@ -2769,7 +3217,7 @@ pub struct AclitemCatalogPayload {
     pub public_grantee: bool,
     pub invalid_grantor: bool,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AclitemValue {
     Unknown,
     Unimplemented,
@@ -2810,7 +3258,7 @@ pub fn aclitem_from_case_guard(input: CheckOutcome) -> AclitemValue {
     aclitem_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MoneyValue {
     Unknown,
     Unimplemented,
@@ -2847,7 +3295,7 @@ pub fn money_from_case_guard(input: CheckOutcome) -> MoneyValue {
     money_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum InternalCharValue {
     Unknown,
     Unimplemented,
@@ -2888,7 +3336,7 @@ pub fn internal_char_from_case_guard(input: CheckOutcome) -> InternalCharValue {
     internal_char_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum OidValue {
     Unknown,
     Unimplemented,
@@ -2929,7 +3377,7 @@ pub fn oid_from_case_guard(input: CheckOutcome) -> OidValue {
     oid_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum XidValue {
     Unknown,
     Unimplemented,
@@ -2970,7 +3418,7 @@ pub fn xid_from_case_guard(input: CheckOutcome) -> XidValue {
     xid_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CidValue {
     Unknown,
     Unimplemented,
@@ -3121,7 +3569,7 @@ pub fn snapshot_from_case_guard(input: CheckOutcome) -> SnapshotValue {
     snapshot_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Xid8Value {
     Unknown,
     Unimplemented,
@@ -3158,7 +3606,7 @@ pub fn xid8_from_case_guard(input: CheckOutcome) -> Xid8Value {
     xid8_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PgLsnValue {
     Unknown,
     Unimplemented,
@@ -3195,7 +3643,7 @@ pub fn pg_lsn_from_case_guard(input: CheckOutcome) -> PgLsnValue {
     pg_lsn_unresolved(unresolved_flavor)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TidValue {
     Unknown,
     Unimplemented,
@@ -3966,7 +4414,7 @@ pub fn check_unresolved(flavor: i32) -> CheckOutcome {
 // The outcome of an expression the server fails to parse: its error, with the server's message,
 // whatever the row.
 pub fn check_sql_error(state: u32, message: &'static str) -> CheckOutcome {
-    CheckOutcome::Error(SqlError { state: state, message: message })
+    CheckOutcome::Error(make_sql_error_message(state, message))
 }
 
 // A deferral guarded by a declared-context fact needs the database, unless an input it reached was

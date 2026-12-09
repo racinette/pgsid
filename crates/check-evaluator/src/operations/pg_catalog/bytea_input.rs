@@ -11,7 +11,7 @@ pub fn bytea_from_text(input: TextValue) -> ByteaValue {
         if chars.len() >= 2 && chars[0] == '\\' && chars[1] == 'x' {
             let length = (bytea_codec_utf8_length(value.as_str()) - 2i64) / 2i64;
             if bytea_codec_length_fits(length) == false {
-                return ByteaValue::Error(make_sql_error(BYTEA_ALLOCATION_ERROR));
+                return ByteaValue::Error(sql_error_palloc(BYTEA_ALLOCATION_ERROR, length + 4i64));
             }
             let mut payload = String::new();
             let mut index: usize = 2;
@@ -25,7 +25,7 @@ pub fn bytea_from_text(input: TextValue) -> ByteaValue {
         if let Int8Value::Error(error) = estimate { return ByteaValue::Error(error); }
         if let Int8Value::Value(length) = estimate {
             if bytea_codec_length_fits(length) == false {
-                return ByteaValue::Error(make_sql_error(BYTEA_ALLOCATION_ERROR));
+                return ByteaValue::Error(sql_error_palloc(BYTEA_ALLOCATION_ERROR, length + 4i64));
             }
         }
         return bytea_escape_decode(value.as_str());

@@ -1,7 +1,7 @@
 fn uuid_parse(value: &str) -> UuidValue {
     let chars: Vec<char> = value.chars().collect();
     if chars.len() < 32 || chars.len() > 41 {
-        return UuidValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+        return UuidValue::Error(sql_error_invalid_input("uuid", value));
     }
     let mut index: usize = 0;
     let braces = chars[0] == '{';
@@ -22,11 +22,11 @@ fn uuid_parse(value: &str) -> UuidValue {
         let mut digit_index: usize = 0;
         while digit_index < 4 {
             if index >= chars.len() {
-                return UuidValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+                return UuidValue::Error(sql_error_invalid_input("uuid", value));
             }
             let digit = hex_digit(chars[index]);
             if digit == 16 {
-                return UuidValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+                return UuidValue::Error(sql_error_invalid_input("uuid", value));
             }
             word = word * 16 + digit;
             index += 1;
@@ -56,12 +56,12 @@ fn uuid_parse(value: &str) -> UuidValue {
     }
     if braces {
         if index >= chars.len() || chars[index] != '}' {
-            return UuidValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+            return UuidValue::Error(sql_error_invalid_input("uuid", value));
         }
         index += 1;
     }
     if index != chars.len() {
-        return UuidValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+        return UuidValue::Error(sql_error_invalid_input("uuid", value));
     }
     UuidValue::Value(Uuid {
         word0,

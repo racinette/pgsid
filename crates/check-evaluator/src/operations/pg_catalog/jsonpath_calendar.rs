@@ -88,6 +88,7 @@ fn jsonpath_template_calendar(
     day_of_year: i32,
     mode: i32,
     bounded: bool,
+    raw: &str,
 ) -> Int8Value {
     let mut year: i32 = 0;
     let mut month: i32 = 1;
@@ -109,20 +110,35 @@ fn jsonpath_template_calendar(
                 };
                 let product = step * 100i64;
                 if jsonpath_template_calendar_fits(product) == false {
-                    return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+                    return Int8Value::Error(sql_error_with_text(
+                        JSONPATH_TEMPLATE_RANGE,
+                        "date/time field value out of range: \"",
+                        raw,
+                        "\"",
+                    ));
                 };
                 let mut combined = product + (low as i64);
                 if cent < 0 {
                     combined = product - (low as i64);
                 };
                 if jsonpath_template_calendar_fits(combined) == false {
-                    return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+                    return Int8Value::Error(sql_error_with_text(
+                        JSONPATH_TEMPLATE_RANGE,
+                        "date/time field value out of range: \"",
+                        raw,
+                        "\"",
+                    ));
                 };
                 if cent < 0 {
                     combined = combined + 1i64;
                 };
                 if jsonpath_template_calendar_fits(combined) == false {
-                    return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+                    return Int8Value::Error(sql_error_with_text(
+                        JSONPATH_TEMPLATE_RANGE,
+                        "date/time field value out of range: \"",
+                        raw,
+                        "\"",
+                    ));
                 };
                 year = combined as i32;
             } else {
@@ -149,7 +165,12 @@ fn jsonpath_template_calendar(
         if jsonpath_template_calendar_fits(product) == false
             || jsonpath_template_calendar_fits(product + 1i64) == false
         {
-            return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+            return Int8Value::Error(sql_error_with_text(
+                JSONPATH_TEMPLATE_RANGE,
+                "date/time field value out of range: \"",
+                raw,
+                "\"",
+            ));
         };
         year = (product + 1i64) as i32;
     };
@@ -187,7 +208,12 @@ fn jsonpath_template_calendar(
                 || jsonpath_template_calendar_fits(product) == false
                 || jsonpath_template_calendar_fits(value) == false
             {
-                return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+                return Int8Value::Error(sql_error_with_text(
+                    JSONPATH_TEMPLATE_RANGE,
+                    "date/time field value out of range: \"",
+                    raw,
+                    "\"",
+                ));
             };
             ordinal = value as i32;
         };
@@ -201,7 +227,12 @@ fn jsonpath_template_calendar(
             || jsonpath_template_calendar_fits(product) == false
             || jsonpath_template_calendar_fits(value) == false
         {
-            return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+            return Int8Value::Error(sql_error_with_text(
+                JSONPATH_TEMPLATE_RANGE,
+                "date/time field value out of range: \"",
+                raw,
+                "\"",
+            ));
         };
         explicit_day = value as i32;
     };
@@ -249,17 +280,37 @@ fn jsonpath_template_calendar(
         };
     };
     if (month_set && (month < 1 || month > 12)) || (day_set && (day < 1 || day > 31)) {
-        return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return Int8Value::Error(sql_error_with_text(
+            JSONPATH_TEMPLATE_RANGE,
+            "date/time field value out of range: \"",
+            raw,
+            "\"",
+        ));
     };
     if year_set && month_set && day_set && day > jsonpath_template_month_days(year, month) {
-        return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return Int8Value::Error(sql_error_with_text(
+            JSONPATH_TEMPLATE_RANGE,
+            "date/time field value out of range: \"",
+            raw,
+            "\"",
+        ));
     };
     if bounded && (year < -4713 || year > 5874897) {
-        return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return Int8Value::Error(sql_error_with_text(
+            JSONPATH_TEMPLATE_RANGE,
+            "date out of range: \"",
+            raw,
+            "\"",
+        ));
     };
     let value = temporal_julian_from_calendar(year, month, day) - 2451545i64;
     if bounded && (value < -2451545i64 || value >= 2145031949i64) {
-        return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return Int8Value::Error(sql_error_with_text(
+            JSONPATH_TEMPLATE_RANGE,
+            "date out of range: \"",
+            raw,
+            "\"",
+        ));
     };
     Int8Value::Value(value)
 }

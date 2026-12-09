@@ -25,16 +25,29 @@ fn jsonb_storage_bounds(low: i64, high: i64) -> JsonbStorageSize {
     }
 }
 
-fn jsonb_storage_decision(size: JsonbStorageSize) -> BoolValue {
+fn jsonb_storage_decision_kind(size: JsonbStorageSize, is_object: bool) -> BoolValue {
     let unresolved_flavor: i32 = 0;
     if size.low > JSONB_STORAGE_LIMIT {
-        return BoolValue::Error(make_sql_error(JSONB_STORAGE_ERROR));
+        if is_object {
+            return BoolValue::Error(make_sql_error_message(
+                JSONB_STORAGE_ERROR,
+                "total size of jsonb object elements exceeds the maximum of 268435455 bytes",
+            ));
+        };
+        return BoolValue::Error(make_sql_error_message(
+            JSONB_STORAGE_ERROR,
+            "total size of jsonb array elements exceeds the maximum of 268435455 bytes",
+        ));
     };
     // Sizes that straddle the limit differ by how the server's encoding widens the text.
     if size.high > JSONB_STORAGE_LIMIT {
         return bool_unresolved(resolution_context(unresolved_flavor));
     };
     BoolValue::Value(true)
+}
+
+fn jsonb_storage_decision(size: JsonbStorageSize) -> BoolValue {
+    jsonb_storage_decision_kind(size, false)
 }
 
 // A key or a string value meets the limit alone, as it is read, before a container holds it.
@@ -408,7 +421,8 @@ pub fn jsonb_ordered_object_offsets(source: &JsonbPayload, utf8: bool) -> Vec<Nu
 }
 
 pub fn jsonb_storage_admission(source: &JsonbPayload) -> BoolValue {
-    jsonb_storage_decision(jsonb_storage_layout(source))
+    let is_object = source.root < source.nodes.len() && source.nodes[source.root].kind == 6;
+    jsonb_storage_decision_kind(jsonb_storage_layout(source), is_object)
 }
 
 pub fn jsonb_partial_add(current: i64, extra: i64) -> i64 {

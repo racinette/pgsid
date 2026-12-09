@@ -71,7 +71,7 @@ pub fn sql__pg_catalog__date_part__nzwd(
 }
 
 fn timestamp_date_part_units(units: TextValue, input: TimestampValue) -> Float8Value {
-    let number = timestamp_extract_units(units.clone(), input);
+    let number = timestamp_extract_units(units.clone(), input.clone());
     if let TextValue::Value(unit) = units {
         if let TimestampValue::Value(time) = input {
             return temporal_timestamp_legacy_value(number, unit.as_str(), time);

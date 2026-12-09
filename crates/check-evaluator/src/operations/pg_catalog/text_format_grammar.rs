@@ -1,4 +1,4 @@
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TextFormatToken {
     pub status: CheckOutcome,
     pub end: usize,
@@ -9,7 +9,7 @@ pub struct TextFormatToken {
     pub conversion: i32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct TextFormatDigits {
     end: usize,
     value: i32,
@@ -158,7 +158,13 @@ pub(crate) fn format_parse_token(input: &TextFormatSource, start: usize) -> Text
         } else if character == 'L' {
             conversion = 76;
         } else {
-            let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+            let bad = sql_error_char_text(character);
+            let error = sql_error_with_text(
+                TEXT_FORMAT_SYNTAX_ERROR,
+                "unrecognized format() type specifier \"",
+                bad.as_str(),
+                "\"",
+            );
             status = CheckOutcome::Error(error);
         };
         index += 1;

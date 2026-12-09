@@ -29,7 +29,10 @@ pub fn sql__pg_catalog__poly_send__38c4(input: PolygonValue) -> ByteaValue {
     if let PolygonValue::Value(value) = input {
         let maximum = usize::try_from((BYTEA_MAX_LENGTH - 4) / 16).unwrap_or(0);
         if value.points.len() > maximum {
-            return ByteaValue::Error(make_sql_error(BYTEA_ALLOCATION_ERROR));
+            return ByteaValue::Error(sql_error_palloc(
+                BYTEA_ALLOCATION_ERROR,
+                8i64 + ((value.points.len() as i32) as i64) * 16i64,
+            ));
         };
         let encoded_count = binary_send_bits(make_int8_value(value.points.len() as i32 as i64), 4);
         let mut output = String::new();
@@ -217,7 +220,7 @@ pub fn sql__pg_catalog__polygon__6ij1(input: BoxValue) -> PolygonValue {
         points.push(polygon_box_corner(value, false, true));
         points.push(polygon_box_corner(value, true, true));
         points.push(polygon_box_corner(value, true, false));
-        let bounds = box_from_points(box_endpoint(input, false), box_endpoint(input, true), false);
+        let bounds = box_from_points(box_endpoint(input.clone(), false), box_endpoint(input, true), false);
         return make_polygon_value(PolygonPayload { points, bounds });
     };
     polygon_unresolved(unresolved_flavor)

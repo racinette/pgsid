@@ -86,15 +86,22 @@ fn jsonpath_method_double_value(
             input = TextValue::Value(value);
         };
     };
+    let mut raw_text = String::new();
     let copied_input = input.clone();
     if let TextValue::Value(value) = copied_input {
         if jsonpath_method_nan_spelling(value.as_str()) {
             return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "NaN or Infinity is not allowed for jsonpath item method .double()"));
         };
+        raw_text = value;
     };
     let converted = float8_semantic(float8_from_text(input));
     if let Float8Value::Error(_) = converted {
-        return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+        return NumericValue::Error(sql_error_with_text(
+            JSONPATH_METHOD_NON_NUMERIC,
+            "argument \"",
+            raw_text.as_str(),
+            "\" of jsonpath item method .double() is invalid for type double precision",
+        ));
     };
     if let Float8Value::Value(bits) = converted {
         let value = float8_number(bits);
@@ -147,7 +154,11 @@ fn jsonpath_temporal_apply(
     value_kind: i32,
 ) -> JsonpathTemporalValue {
     if value_kind != 4 {
-        return jsonpath_temporal_invalid();
+        let method_name = jsonpath_temporal_method_name(method.kind);
+        let mut message = "jsonpath item method .".to_owned();
+        message.push_str(method_name.as_str());
+        message.push_str("() can only be applied to a string");
+        return jsonpath_temporal_error_state(JSONPATH_TEMPORAL_ARGUMENT, message, false);
     };
     if method.kind == 128 && method.left > 0 {
         return jsonpath_template_parse_context(
@@ -176,7 +187,11 @@ fn jsonpath_temporal_apply(
             },
         ));
         if let Int4Value::Error(_) = converted {
-            return jsonpath_temporal_invalid();
+            let method_name = jsonpath_temporal_method_name(method.kind);
+            let mut message = "time precision of jsonpath item method .".to_owned();
+            message.push_str(method_name.as_str());
+            message.push_str("() is out of range for type integer");
+            return jsonpath_temporal_error_state(JSONPATH_TEMPORAL_ARGUMENT, message, false);
         };
         if let Int4Value::Value(number) = converted {
             precision = number;

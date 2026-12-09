@@ -112,7 +112,7 @@ fn xid8_select(left: Xid8Value, right: Xid8Value, larger: bool) -> Xid8Value {
     if let Xid8Value::Unknown = right { unresolved_flavor = 1; };
     if let Xid8Value::Unimplemented = left { unresolved_flavor = 2; };
     if let Xid8Value::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = xid8_compare(left, right);
+    let comparison = xid8_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return Xid8Value::Error(error);
     };

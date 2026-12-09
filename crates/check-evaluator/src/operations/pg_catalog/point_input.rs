@@ -1,7 +1,7 @@
 struct GeometryInputText {
     chars: Vec<char>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct GeometryInputNumber {
     value: Float8Value,
     end: usize,
@@ -31,7 +31,12 @@ fn geometry_input_digit(value: char) -> bool {
     let code = value as i32;
     code >= 48 && code <= 57
 }
-fn geometry_read_number(source: &GeometryInputText, begin: usize) -> GeometryInputNumber {
+fn geometry_read_number(
+    source: &GeometryInputText,
+    begin: usize,
+    type_name: &str,
+    raw: &str,
+) -> GeometryInputNumber {
     let start = geometry_input_space(source, begin);
     let mut index = start;
     if index < source.chars.len() && (source.chars[index] == '+' || source.chars[index] == '-') {
@@ -71,7 +76,7 @@ fn geometry_read_number(source: &GeometryInputText, begin: usize) -> GeometryInp
         };
         if digits == 0 {
             return GeometryInputNumber {
-                value: Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID)),
+                value: Float8Value::Error(sql_error_invalid_input(type_name, raw)),
                 end: index,
             };
         };
@@ -114,7 +119,7 @@ fn point_parse(value: &str) -> PointValue {
         parenthesized = true;
         index += 1;
     };
-    let first = geometry_read_number(&source, index);
+    let first = geometry_read_number(&source, index, "point", value);
     let first_value = first.value;
     if let Float8Value::Error(error) = first_value {
         return PointValue::Error(error);
@@ -124,10 +129,10 @@ fn point_parse(value: &str) -> PointValue {
     };
     index = first.end;
     if index >= source.chars.len() || source.chars[index] != ',' {
-        return PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return PointValue::Error(sql_error_invalid_input("point", value));
     };
     index += 1;
-    let second = geometry_read_number(&source, index);
+    let second = geometry_read_number(&source, index, "point", value);
     let second_value = second.value;
     if let Float8Value::Error(error) = second_value {
         return PointValue::Error(error);
@@ -138,12 +143,12 @@ fn point_parse(value: &str) -> PointValue {
     index = second.end;
     if parenthesized {
         if index >= source.chars.len() || source.chars[index] != ')' {
-            return PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return PointValue::Error(sql_error_invalid_input("point", value));
         };
         index = geometry_input_space(&source, index + 1);
     };
     if index != source.chars.len() {
-        return PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return PointValue::Error(sql_error_invalid_input("point", value));
     };
     sql__pg_catalog__point__db27(first_value, second_value)
 }

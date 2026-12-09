@@ -76,7 +76,7 @@ pub(crate) fn array_validity_result(validity: CheckOutcome, result: CheckOutcome
     if validity == CheckOutcome::Unknown && result == CheckOutcome::Unimplemented {
         return result;
     };
-    if case_guard_stops(validity) {
+    if case_guard_stops(validity.clone()) {
         return validity;
     };
     result
@@ -243,12 +243,6 @@ pub(crate) fn append_array_conversion(
 ) -> ArrayOutputPayload {
     let mut state = input.state;
     let mut error = input.error;
-    if state == 1 {
-        if let ArrayElement::Error(value) = element {
-            state = -2;
-            error = value;
-        };
-    };
     if state == 1 && unknown_valid == false {
         if let ArrayElement::Unknown = element {
             state = -3;
@@ -263,6 +257,13 @@ pub(crate) fn append_array_conversion(
     };
     let mut elements = input.elements;
     let mut null_bitmap = input.null_bitmap;
+    if state == 1 {
+        let checked = element.clone();
+        if let ArrayElement::Error(value) = checked {
+            state = -2;
+            error = value;
+        };
+    };
     if state == 1 {
         null_bitmap = array_bitmap_union(null_bitmap, array_element_bitmap(element.clone()));
         elements.push(element);
@@ -1333,7 +1334,10 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
                     if (elements.len() as i32) as i64 + (array.elements.len() as i32) as i64
                         > 2147483647i64
                     {
-                        return ArrayValue::Error(make_sql_error(SQL_ERROR_PROGRAM_LIMIT));
+                        return ArrayValue::Error(make_sql_error_message(
+                            SQL_ERROR_PROGRAM_LIMIT,
+                            "array size exceeds the maximum allowed (134217727)",
+                        ));
                     };
                     let mut index: usize = 0;
                     while index < array.elements.len() {
@@ -1354,7 +1358,12 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
         while axis < dimensions.len() {
             let dimension = dimensions[axis];
             if (dimension.lower as i64) + (dimension.length as i64) > 2147483647i64 {
-                return ArrayValue::Error(make_sql_error(SQL_ERROR_PROGRAM_LIMIT));
+                return ArrayValue::Error(sql_error_with_i64(
+                    SQL_ERROR_PROGRAM_LIMIT,
+                    "array lower bound is too large: ",
+                    dimension.lower as i64,
+                    "",
+                ));
             };
             axis += 1;
         }
@@ -1621,10 +1630,25 @@ fn array_text_result(
     dimensions: Vec<ArrayDimension>,
     input: Vec<ArrayTextEvent>,
     error: u32,
+    raw: &str,
 ) -> ArrayTextPlan {
     let mut events = input;
     if error != 0 {
-        events.push(ArrayTextEvent::Error(make_sql_error(error)));
+        if error == ARRAY_TEXT_INVALID {
+            events.push(ArrayTextEvent::Error(sql_error_with_text(
+                error,
+                "malformed array literal: \"",
+                raw,
+                "\"",
+            )));
+        } else if error == SQL_ERROR_PROGRAM_LIMIT {
+            events.push(ArrayTextEvent::Error(make_sql_error_message(
+                error,
+                "array size exceeds the maximum allowed (134217727)",
+            )));
+        } else {
+            events.push(ArrayTextEvent::Error(make_sql_error(error)));
+        };
     };
     ArrayTextPlan::Value(ArrayTextPayload {
         state: 1,
@@ -1648,7 +1672,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
     let mut events: Vec<ArrayTextEvent> = Vec::new();
     if let TextValue::Error(error) = input {
         events.push(ArrayTextEvent::Error(error));
-        return array_text_result(dimensions, events, 0);
+        return array_text_result(dimensions, events, 0, "");
     };
     if let TextValue::Value(value) = input {
         let characters: Vec<char> = value.chars().collect();
@@ -1679,7 +1703,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
             };
             if first.found == false {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
             };
             position = first.next;
             let mut lower: i64 = 1i64;
@@ -1691,13 +1715,13 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                     return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
                 };
                 if last.found == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 upper = last.value;
                 position = last.next;
             };
             if position >= source.characters.len() || source.characters[position] != ']' {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
             };
             if upper < lower {
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_ARRAY_SUBSCRIPT, "upper bound cannot be less than lower bound"));
@@ -1707,7 +1731,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array upper bound is too large: 2147483647"));
             };
             if length > 2147483647i64 {
-                return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
+                return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT, value.as_str());
             };
             dimensions[rank] = ArrayDimension {
                 lower: lower as i32,
@@ -1719,12 +1743,12 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
         let mut frozen = rank > 0;
         if frozen {
             if position >= source.characters.len() || source.characters[position] != '=' {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
             };
             position = array_text_skip_space(&source, position + 1);
         };
         if position >= source.characters.len() || source.characters[position] != '{' {
-            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
         };
         let mut nesting: usize = 0;
         let mut count: usize = 0;
@@ -1735,11 +1759,11 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             position = token.next;
             let kind = token.kind;
             if kind == 0 {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
             };
             if kind == 1 {
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 if nesting >= 6 {
                     return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "number of array dimensions exceeds the maximum allowed (6)"));
@@ -1751,7 +1775,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 nesting += 1;
                 if nesting > rank {
                     if frozen {
-                        return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                        return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                     };
                     rank = nesting;
                 };
@@ -1759,7 +1783,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 2 {
                 let level = levels[nesting - 1];
                 if level.length > 0 && expect_delimiter == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 nesting = nesting - 1;
                 if nesting > 0 {
@@ -1776,14 +1800,14 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                         length: level.length,
                     };
                 } else if dimension.length != level.length {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 expect_delimiter = true;
                 completed = nesting == 0;
             };
             if kind == 3 {
                 if expect_delimiter == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 expect_delimiter = false;
             };
@@ -1791,7 +1815,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 4 {
                 let text = token.text.clone();
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 events.push(ArrayTextEvent::Text(text));
                 element = true;
@@ -1799,7 +1823,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 5 {
                 let text = token.text;
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 if nulls == 1 {
                     events.push(ArrayTextEvent::Null);
@@ -1807,7 +1831,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                     events.push(ArrayTextEvent::Text(text));
                 } else {
                     events.push(ArrayTextEvent::Unknown);
-                    return array_text_result(dimensions, events, 0);
+                    return array_text_result(dimensions, events, 0, "");
                 };
                 element = true;
             };
@@ -1815,7 +1839,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 count += 1;
                 frozen = true;
                 if nesting != rank {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
                 };
                 let level = levels[nesting - 1];
                 levels[nesting - 1] = ArrayDimension {
@@ -1827,7 +1851,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
         }
         position = array_text_skip_space(&source, position);
         if position != source.characters.len() {
-            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
+            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
         };
         let mut result_dimensions: Vec<ArrayDimension> = Vec::new();
         if count > 0 {
@@ -1837,7 +1861,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 index += 1;
             }
         };
-        return array_text_result(result_dimensions, events, 0);
+        return array_text_result(result_dimensions, events, 0, "");
     };
     array_text_plan_unresolved(unresolved_flavor)
 }
@@ -2477,7 +2501,29 @@ pub fn prepare_array_comparison(
                 return array_comparison_state(2, make_sql_error(0), 1);
             };
             if available == false {
-                return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 0);
+                let formatted = sql_error_format_type(a.element_type.as_str());
+                if equality {
+                    return array_comparison_state(
+                        -2,
+                        sql_error_with_text(
+                            ARRAY_COMPARISON_UNDEFINED,
+                            "could not identify an equality operator for type ",
+                            formatted.as_str(),
+                            "",
+                        ),
+                        0,
+                    );
+                };
+                return array_comparison_state(
+                    -2,
+                    sql_error_with_text(
+                        ARRAY_COMPARISON_UNDEFINED,
+                        "could not identify a comparison function for type ",
+                        formatted.as_str(),
+                        "",
+                    ),
+                    0,
+                );
             };
             let mut limit = a.elements.len();
             if b.elements.len() < limit {
@@ -2501,7 +2547,7 @@ pub fn prepare_array_comparison(
 pub(crate) fn array_comparison_initial(input: &ArrayComparisonPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return Int4Value::Error(input.error);
+        return Int4Value::Error(input.error.clone());
     };
     if input.state == -1 {
         return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -2693,7 +2739,7 @@ pub fn prepare_array_membership(
 pub fn array_membership_initial(input: &ArrayComparisonPayload, all: bool) -> BoolValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return BoolValue::Error(input.error);
+        return BoolValue::Error(input.error.clone());
     };
     if input.state == -1 {
         return bool_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -2714,7 +2760,7 @@ pub fn array_membership_continues(
         return false;
     };
     let outcome = check_from_bool(result);
-    if all && and_stops(outcome) {
+    if all && and_stops(outcome.clone()) {
         return false;
     };
     if all == false && or_stops(outcome) {
@@ -3162,7 +3208,17 @@ pub(crate) fn prepare_array_bucket(
             return array_comparison_unresolved(null_flavor, 0);
         };
         if available == false {
-            return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 0);
+            let formatted = sql_error_format_type(array.element_type.as_str());
+            return array_comparison_state(
+                -2,
+                sql_error_with_text(
+                    ARRAY_COMPARISON_UNDEFINED,
+                    "could not identify an equality operator for type ",
+                    formatted.as_str(),
+                    "",
+                ),
+                0,
+            );
         };
         let mut needles: Vec<ArrayElement> = Vec::new();
         needles.push(needle);
@@ -3361,7 +3417,17 @@ pub fn prepare_array_search(
             if known_null == false && (needle_unknown || (needle_null && unknown_null)) {
                 return array_comparison_unresolved(search_flavor, 0);
             };
-            return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 0);
+            let formatted = sql_error_format_type(array.element_type.as_str());
+            return array_comparison_state(
+                -2,
+                sql_error_with_text(
+                    ARRAY_COMPARISON_UNDEFINED,
+                    "could not identify an equality operator for type ",
+                    formatted.as_str(),
+                    "",
+                ),
+                0,
+            );
         };
         let lower = array.dimensions[0].lower;
         let mut offset: i64 = 0i64;
@@ -3399,7 +3465,7 @@ pub fn prepare_array_search(
 pub fn array_search_initial(input: &ArrayComparisonPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return Int4Value::Error(input.error);
+        return Int4Value::Error(input.error.clone());
     };
     if input.state == -1 {
         return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -3529,7 +3595,17 @@ pub fn prepare_array_rewrite(
             return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "removing elements from multidimensional arrays is not supported"), 0);
         };
         if available == false {
-            return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 0);
+            let formatted = sql_error_format_type(array.element_type.as_str());
+            return array_comparison_state(
+                -2,
+                sql_error_with_text(
+                    ARRAY_COMPARISON_UNDEFINED,
+                    "could not identify an equality operator for type ",
+                    formatted.as_str(),
+                    "",
+                ),
+                0,
+            );
         };
         let mut queries: Vec<ArrayElement> = Vec::new();
         queries.push(needle);
@@ -3660,7 +3736,7 @@ pub fn finish_array_rewrite(
     if let ArrayArguments::Unimplemented = values { unresolved_flavor = 2; };
     if let BoolValue::Unimplemented = changed { unresolved_flavor = 2; };
     if plan.state == -2 {
-        return ArrayValue::Error(plan.error);
+        return ArrayValue::Error(plan.error.clone());
     };
     if plan.state == -1 {
         return array_unresolved(array_comparison_flavor(plan, unresolved_flavor));
@@ -3772,10 +3848,20 @@ pub fn prepare_array_hash(
     if seed == Int8Value::Null {
         return array_comparison_state(0, make_sql_error(0), 1);
     };
-    if available == false {
-        return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 1);
-    };
     if let ArrayValue::Value(value) = input {
+        if available == false {
+            let formatted = sql_error_format_type(value.element_type.as_str());
+            return array_comparison_state(
+                -2,
+                sql_error_with_text(
+                    ARRAY_COMPARISON_UNDEFINED,
+                    "could not identify a hash function for type ",
+                    formatted.as_str(),
+                    "",
+                ),
+                1,
+            );
+        };
         let limit = value.elements.len();
         let right: Vec<ArrayElement> = Vec::new();
         return ArrayComparisonPayload {

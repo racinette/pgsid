@@ -188,12 +188,15 @@ import { checkRustCallableNames } from './check-rust-source.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
 import type { EvalExpression, FunctionRows, RowSet } from '../../sql-semantics/eval-expressions.js'
 import {
+  collationConflictMessage,
   isRegexArrayCallable,
   isIdentifierParseCallable,
+  nondeterministicCollationMessage,
   raisesOnCollationConflict,
   raisesOnNondeterministicCollation,
   supportsTextCallableCollation,
 } from '../../sql-semantics/collation.js'
+import { domainMessageName } from './check-inputs.js'
 import { regexProfiledName, textCallCollation } from './check-text-collation.js'
 import {
   constantCheckExpression,
@@ -206,6 +209,7 @@ import {
 import {
   enumType,
   arrayElementBaseType,
+  domainElementDefinition,
   isCatalogVectorType,
   isArrayLikeType,
   arrayLikeElementType,
@@ -231,28 +235,73 @@ type Input = {
   enum?: EnumDefinition
 }
 
-// The runtime value types that are not Copy, so a binding of one is cloned where it is passed by
-// value and used again later.
-const ownedRustTypes = new Set([
-  'JsonValue',
-  'JsonbValue',
-  'JsonpathValue',
-  'XmlValue',
-  'ArrayValue',
-  'TsvectorValue',
-  'TsqueryValue',
-  'SnapshotValue',
-  'RangeValue',
-  'MultirangeValue',
-  'CompositeValue',
-  'PolygonValue',
-  'PathValue',
-  'TextValue',
-  'ByteaValue',
-  'BitValue',
-  'NumericValue',
-])
-const ownedRustType = (kind: string): boolean => ownedRustTypes.has(kind)
+// Every runtime value enum carries `Error(SqlError)` with an owned message `String`, so it is
+// `Clone` rather than `Copy` and is cloned where passed by value and used again later.
+const copyRustTypes = new Set(['bool', 'i32', 'i64', 'u32', 'usize', 'f64', '&str'])
+const ownedRustType = (kind: string): boolean => !copyRustTypes.has(kind)
+
+const quoteSimpleSqlIdent = (ident: string): string =>
+  /^[a-z_][a-z0-9_$]*$/.test(ident) ? ident : `"${ident.replaceAll('"', '""')}"`
+
+const unquoteSqlIdent = (part: string): string =>
+  part.startsWith('"') && part.endsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part
+
+const BUILTIN_FORMAT_TYPE_BE: Record<string, string> = {
+  int2: 'smallint',
+  int4: 'integer',
+  int8: 'bigint',
+  bool: 'boolean',
+  float4: 'real',
+  float8: 'double precision',
+  bpchar: 'character',
+  varchar: 'character varying',
+  time: 'time without time zone',
+  timetz: 'time with time zone',
+  timestamp: 'timestamp without time zone',
+  timestamptz: 'timestamp with time zone',
+  varbit: 'bit varying',
+  bit: 'bit',
+  numeric: 'numeric',
+  interval: 'interval',
+  char: '"char"',
+}
+
+const formatSqlTypeBe = (type: string): string => {
+  if (type.startsWith('array:')) return `${formatSqlTypeBe(type.slice(6))}[]`
+  if (type.startsWith('enum:[')) {
+    const [schema, name] = JSON.parse(type.slice(5)) as [string, string]
+    return schema === 'public'
+      ? quoteSimpleSqlIdent(name)
+      : `${quoteSimpleSqlIdent(schema)}.${quoteSimpleSqlIdent(name)}`
+  }
+  const range = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
+  if (range) return formatSqlTypeBe(range.identity)
+  if (anonymousRecordProfile(type)) return 'record'
+  const composite = compositeProfile(type)
+  if (composite) return formatSqlTypeBe(composite.identity)
+  if (type.startsWith('domain:')) {
+    const domain = domainElementDefinition(type)
+    if (domain) {
+      return domain.schema === 'public'
+        ? quoteSimpleSqlIdent(domain.name)
+        : `${quoteSimpleSqlIdent(domain.schema)}.${quoteSimpleSqlIdent(domain.name)}`
+    }
+  }
+  const match = type.match(/^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/)
+  if (match) {
+    const schema = unquoteSqlIdent(match[1]!)
+    const name = unquoteSqlIdent(match[2]!)
+    if (schema === 'pg_catalog') {
+      if (name.startsWith('_')) {
+        return `${formatSqlTypeBe(`pg_catalog.${name.slice(1)}`)}[]`
+      }
+      return BUILTIN_FORMAT_TYPE_BE[name] ?? quoteSimpleSqlIdent(name)
+    }
+    if (schema === 'public') return quoteSimpleSqlIdent(name)
+    return `${quoteSimpleSqlIdent(schema)}.${quoteSimpleSqlIdent(name)}`
+  }
+  return type
+}
 
 // The functions that write a built-in type's binary form.
 const sendFunctions: ReadonlySet<string> = new Set(
@@ -1899,6 +1948,7 @@ export function emitCheckRustEvaluator(
         event,
         str(definition!.values.join('\0')),
         int(definition!.values.length),
+        str(formatSqlTypeBe(elementType)),
       )
     else if (family === 8)
       scalar =
@@ -3029,7 +3079,25 @@ export function emitCheckRustEvaluator(
         array || range || multirange || xml || tsvector || tsquery
           ? null
           : bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
-      const initial = bindValue(invoke('domain_conversion_start', nullness, bool(node.notNull)))
+      const domainPrinted = domainMessageName(
+        {
+          schema: node.schema,
+          name: node.name,
+          quotedName:
+            node.quotedName ??
+            `"${node.schema.replaceAll('"', '""')}"."${node.name.replaceAll('"', '""')}"`,
+          ...(node.printedName !== undefined ? { printedName: node.printedName } : {}),
+        } as Parameters<typeof domainMessageName>[0],
+        executionContext?.quoteAllIdentifiers,
+      )
+      const initial = bindValue(
+        invoke(
+          'domain_conversion_start',
+          nullness,
+          bool(node.notNull),
+          str(`domain ${domainPrinted} does not allow null values`),
+        ),
+      )
       const status = fresh('domain_status')
       bindings.declare(status, 'CheckOutcome', initial)
       for (const check of node.checks) {
@@ -3111,7 +3179,15 @@ export function emitCheckRustEvaluator(
           continues.let(checked, invoke(checker.entryName, ...args))
           if (hardError)
             continues.assign(hardError, invoke('json_populate_hard_error', hardError, checked))
-          continues.assign(status, invoke('domain_conversion_check', status, checked))
+          continues.assign(
+            status,
+            invoke(
+              'domain_conversion_check',
+              status,
+              checked,
+              str(`value for domain ${domainPrinted} violates check constraint "${check.name}"`),
+            ),
+          )
         })
       }
       const container = tsvector
@@ -3791,7 +3867,10 @@ export function emitCheckRustEvaluator(
                 ? invoke('make_bool_value', bool(true))
                 : invoke('bool_unresolved', int(1)),
         )
-        destination.let(result, invoke(implementation.rustName, argument, collation))
+        destination.let(
+          result,
+          invoke(implementation.rustName, argument, collation, str(formatSqlTypeBe(operand.type))),
+        )
         callables.add(implementation.rustName)
         return { name: result, type: call.type }
       }
@@ -4413,7 +4492,9 @@ export function emitCheckRustEvaluator(
         const args = [
           ...operands.map((operand) => ownedOperand(operand)),
           int(definition.values.length),
-          ...(implementation.name === 'enum_range' ? [str(enumIdentity)] : []),
+          ...(implementation.name === 'enum_range'
+            ? [str(enumIdentity)]
+            : [str(formatSqlTypeBe(enumIdentity))]),
           ...safeArguments,
         ]
         const name = fresh('enum_support')
@@ -4504,6 +4585,11 @@ export function emitCheckRustEvaluator(
               ? 'collation_conflict_finish'
               : 'nondeterministic_collation_finish',
             state,
+            str(
+              call.collationConflict
+                ? collationConflictMessage(call.signature)
+                : nondeterministicCollationMessage(call.signature),
+            ),
           ),
         )
         const prefix = rustValuePrefix(rustType(call.type))
@@ -4612,7 +4698,7 @@ export function emitCheckRustEvaluator(
         ): string => {
           if (!type)
             return bindBinary(
-              invoke('container_binary_missing', cloned(cell), bool(false), bool(true)),
+              invoke('container_binary_missing', cloned(cell), bool(false), bool(true), str('')),
               lines,
             )
           type = arrayElementBaseType(type)
@@ -4635,6 +4721,7 @@ export function emitCheckRustEvaluator(
                 cloned(cell),
                 bool(signature === null),
                 bool(false),
+                str(formatSqlTypeBe(type)),
               ),
               lines,
             )
@@ -4650,7 +4737,13 @@ export function emitCheckRustEvaluator(
             const labels = definition ?? binaryEnums.get(type)
             if (!labels)
               return bindBinary(
-                invoke('container_binary_missing', cloned(cell), bool(false), bool(true)),
+                invoke(
+                  'container_binary_missing',
+                  cloned(cell),
+                  bool(false),
+                  bool(true),
+                  str(formatSqlTypeBe(type)),
+                ),
                 lines,
               )
             const text = bindBinary(
@@ -4679,7 +4772,13 @@ export function emitCheckRustEvaluator(
           }
           if (!checkRustCallableNames().has(metadata.rustName))
             return bindBinary(
-              invoke('container_binary_missing', cloned(cell), bool(false), bool(false)),
+              invoke(
+                'container_binary_missing',
+                cloned(cell),
+                bool(false),
+                bool(false),
+                str(formatSqlTypeBe(type)),
+              ),
               lines,
             )
           const parameter = metadata.args[0]!
@@ -4693,7 +4792,13 @@ export function emitCheckRustEvaluator(
           const shared = !generic && rustType(type) === rustType(parameter)
           if (!generic && !shared && builtinCast(type, parameter)?.method !== 'b')
             return bindBinary(
-              invoke('container_binary_missing', cloned(cell), bool(false), bool(false)),
+              invoke(
+                'container_binary_missing',
+                cloned(cell),
+                bool(false),
+                bool(false),
+                str(formatSqlTypeBe(type)),
+              ),
               lines,
             )
           let argument = { name: scalar(), type }
@@ -4741,6 +4846,7 @@ export function emitCheckRustEvaluator(
               borrow(payload),
               int(signature === null ? 0 : signature === undefined ? -1 : 1),
               int(elementOid, 'i64'),
+              str(formatSqlTypeBe(elementType)),
             ),
           )
           const index = fresh('array_binary_index')
@@ -4855,7 +4961,9 @@ export function emitCheckRustEvaluator(
             ? ownedOperand(operands[1]!)
             : bindMultirange(invoke('make_int8_value', int(0, 'i64')))
           return {
-            name: bindMultirange(invoke(`range_hash_missing${width}`, state, seed)),
+            name: bindMultirange(
+              invoke(`range_hash_missing${width}`, state, seed, str(formatSqlTypeBe(rangeSubtype))),
+            ),
             type: call.type,
           }
         }
@@ -4988,7 +5096,14 @@ export function emitCheckRustEvaluator(
             ? ownedOperand(operands[1]!)
             : bindRange(invoke('make_int8_value', int(0, 'i64')))
           return {
-            name: bindRange(invoke(`range_hash_missing${extended ? '64' : '32'}`, state, seed)),
+            name: bindRange(
+              invoke(
+                `range_hash_missing${extended ? '64' : '32'}`,
+                state,
+                seed,
+                str(formatSqlTypeBe(rangeSubtype)),
+              ),
+            ),
             type: call.type,
           }
         }
@@ -5330,6 +5445,8 @@ export function emitCheckRustEvaluator(
                       : 1
                     : recordFieldHashSupport(elementType, extended).availability,
                 ),
+                bool(extended),
+                str(formatSqlTypeBe(elementType)),
               )
             : invoke(
                 'prepare_array_hash',
@@ -5623,7 +5740,12 @@ export function emitCheckRustEvaluator(
               fieldLines.declare(
                 hash,
                 kind,
-                invoke(`record_hash_cell${width}`, cloned(cell), int(field.availability)),
+                invoke(
+                  `record_hash_cell${width}`,
+                  cloned(cell),
+                  int(field.availability),
+                  str(formatSqlTypeBe(field.identity)),
+                ),
               )
               try {
                 if (!field.type || !field.signature)
@@ -5850,6 +5972,9 @@ export function emitCheckRustEvaluator(
                   bool(field.identity === other.identity),
                   int(availability),
                   bool(equality),
+                  str(formatSqlTypeBe(field.identity)),
+                  str(formatSqlTypeBe(other.identity)),
+                  int(index + 1),
                 ),
               )
               lines.declare(compared, 'Int4Value', pair)
@@ -9205,6 +9330,7 @@ export function emitCheckRustEvaluator(
             ownedOperand(operand),
             str(node.enum.values.join('\0')),
             int(node.enum.values.length),
+            str(formatSqlTypeBe(node.type)),
           ),
         ),
         type: node.type,

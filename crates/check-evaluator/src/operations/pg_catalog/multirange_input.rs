@@ -50,9 +50,23 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
         while position < characters.len() && range_input_space(characters[position]) {
             position += 1;
         }
-        let mut state: i32 = 2;
         if position != characters.len() {
-            state = -2;
+            let raw = sql_error_chars_text(characters);
+            let empty_chars: Vec<char> = Vec::new();
+            return multirange_text_payload(
+                empty_chars,
+                position,
+                String::new(),
+                input.started,
+                ranges,
+                -2,
+                sql_error_with_text(
+                    RANGE_INPUT_SYNTAX,
+                    "malformed multirange literal: \"",
+                    raw.as_str(),
+                    "\"",
+                ),
+            );
         };
         return multirange_text_payload(
             characters,
@@ -60,18 +74,25 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
             String::new(),
             input.started,
             ranges,
-            state,
-            make_sql_error(RANGE_INPUT_SYNTAX),
+            2,
+            make_sql_error(0),
         );
     } else if input.started {
+        let raw = sql_error_chars_text(characters);
+        let empty_chars: Vec<char> = Vec::new();
         return multirange_text_payload(
-            characters,
+            empty_chars,
             position,
             String::new(),
             true,
             ranges,
             -2,
-            make_sql_error(RANGE_INPUT_SYNTAX),
+            sql_error_with_text(
+                RANGE_INPUT_SYNTAX,
+                "malformed multirange literal: \"",
+                raw.as_str(),
+                "\"",
+            ),
         );
     };
     let mut member = String::new();
@@ -123,18 +144,32 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
             state = 5;
         };
     };
-    let mut result_state: i32 = -2;
     if state == 5 {
-        result_state = 1;
+        return multirange_text_payload(
+            characters,
+            position,
+            member,
+            true,
+            ranges,
+            1,
+            make_sql_error(0),
+        );
     };
+    let raw = sql_error_chars_text(characters);
+    let empty_chars: Vec<char> = Vec::new();
     multirange_text_payload(
-        characters,
+        empty_chars,
         position,
         member,
         true,
         ranges,
-        result_state,
-        make_sql_error(RANGE_INPUT_SYNTAX),
+        -2,
+        sql_error_with_text(
+            RANGE_INPUT_SYNTAX,
+            "malformed multirange literal: \"",
+            raw.as_str(),
+            "\"",
+        ),
     )
 }
 
@@ -151,7 +186,7 @@ pub(crate) fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload
         false,
         ranges,
         unresolved_state,
-        make_sql_error(RANGE_INPUT_SYNTAX),
+        make_sql_error(0),
     );
     if let TextValue::Error(error) = input {
         return multirange_text_failure(initial, error);
@@ -184,7 +219,15 @@ pub(crate) fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload
                 initial.error,
             ));
         };
-        return multirange_text_failure(initial, make_sql_error(RANGE_INPUT_SYNTAX));
+        return multirange_text_failure(
+            initial,
+            sql_error_with_text(
+                RANGE_INPUT_SYNTAX,
+                "malformed multirange literal: \"",
+                text.as_str(),
+                "\"",
+            ),
+        );
     };
     initial
 }

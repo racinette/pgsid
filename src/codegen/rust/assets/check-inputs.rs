@@ -32,11 +32,11 @@ pub enum Rejection {
 fn rejection_error(rejection: Rejection) -> super::super::SqlError {
     match rejection {
         Rejection::Null { domain } => super::super::SqlError::new(
-            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             format!("domain {domain} does not allow null values"),
         ),
         Rejection::Check { domain, constraint } => super::super::SqlError::new(
-            state_code(make_sql_error(CHECK_VIOLATION)),
+            state_code(&make_sql_error(CHECK_VIOLATION)),
             format!("value for domain {domain} violates check constraint \"{constraint}\""),
         ),
     }
@@ -46,7 +46,7 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
 /// the database decides it, or as the server encoding decides its text, or with a value the
 /// evaluator does not read.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
     Untranslatable(char),
@@ -72,7 +72,7 @@ pub fn supplied<T>(value: &super::super::CheckValue<T>, input: &'static str, fau
     }
 }
 
-fn state_code(error: SqlError) -> String {
+fn state_code(error: &SqlError) -> String {
     let mut code = String::new();
     let mut state = error.state;
     for _ in 0..5 {
@@ -131,14 +131,14 @@ fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<Strin
 }
 
 fn read_fault(reads: &[Read]) -> Option<Decision> {
-    reads.iter().find_map(|read| read.fault.map(|fault| Decision::Reading(read.input, fault)))
+    reads.iter().find_map(|read| read.fault.clone().map(|fault| Decision::Reading(read.input, fault)))
 }
 
 // How a value's reading fails, as reported.
 fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, super::super::CheckFailure> {
     Err(match fault {
         Fault::Error(error) => {
-            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(error), read_message(error)))
+            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(&error), read_message(error)))
         }
         Fault::Untranslatable(character) => {
             let mut bytes = [0u8; 4];
@@ -150,7 +150,7 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
                 .collect::<Vec<_>>()
                 .join(" ");
             super::super::CheckFailure::Sql(super::super::SqlError::new(
-                state_code(make_sql_error(UNTRANSLATABLE_CHARACTER)),
+                state_code(&make_sql_error(UNTRANSLATABLE_CHARACTER)),
                 format!(
                     "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
                 ),
@@ -314,15 +314,15 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         Decision::False => Ok(Some(false)),
         Decision::Null => Ok(None),
         Decision::Error(error) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
-            state_code(error),
-            sql_error_message(error).message.to_owned(),
+            state_code(&error),
+            sql_error_message(error).message,
         ))),
         Decision::Reading(input, fault) => {
             read = Some(input);
             reading_result(input, fault)
         }
         Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
-            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             message.to_owned(),
         ))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
@@ -672,10 +672,10 @@ const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
 /// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
 /// the one byte the server's validation of the text refuses is a NUL, which its message names.
 fn read_message(error: SqlError) -> String {
-    if error.state == CHARACTER_NOT_IN_REPERTOIRE {
+    if error.state == CHARACTER_NOT_IN_REPERTOIRE && error.message.is_empty() {
         return "invalid byte sequence for encoding \"UTF8\": 0x00".to_owned();
     }
-    sql_error_message(error).message.to_owned()
+    sql_error_message(error).message
 }
 
 /// The server converts text from the session's UTF8 client encoding before any input function
@@ -695,7 +695,7 @@ fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
 /// A given text's reading: undecided only where the server encoding decides its conversion.
 pub fn text_fault(value: &TextValue) -> Option<Fault> {
     match value {
-        TextValue::Error(error) => Some(Fault::Error(*error)),
+        TextValue::Error(error) => Some(Fault::Error(error.clone())),
         TextValue::Unknown => Some(Fault::Encoding),
         TextValue::Unimplemented => Some(Fault::Unsupported),
         _ => None,
@@ -1009,11 +1009,11 @@ fn fail(parts: &mut Parts, fault: Fault) {
 }
 pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayElement {
     let fault = match &element {
-        Ok(ArrayElement::Error(error)) => Some(Fault::Error(*error)),
+        Ok(ArrayElement::Error(error)) => Some(Fault::Error(error.clone())),
         Ok(ArrayElement::Unknown) => Some(Fault::Database),
         Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
         Ok(_) => None,
-        Err(fault) => Some(*fault),
+        Err(fault) => Some(fault.clone()),
     };
     if let Some(fault) = fault {
         fail(parts, fault);
@@ -1022,7 +1022,7 @@ pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayEle
 }
 /// A container's value, or how a part failed it.
 pub fn parts_read<V>(parts: &Parts, value: impl FnOnce() -> V) -> Result<V, Fault> {
-    parts.fault.map_or_else(|| Ok(value()), Err)
+    parts.fault.clone().map_or_else(|| Ok(value()), Err)
 }
 
 /// A part that may be NULL, through its converter where it is not.
@@ -1035,7 +1035,7 @@ pub fn cell<T>(value: Option<&T>, convert: impl FnOnce(&T) -> Result<ArrayElemen
 pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Option<Fault>) -> Option<Fault> {
     match read {
         Ok(read) => value(read),
-        Err(fault) => Some(*fault),
+        Err(fault) => Some(fault.clone()),
     }
 }
 
@@ -1146,8 +1146,8 @@ fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Faul
         match &item.decision {
             Decision::True | Decision::Null => {}
             Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
-            Decision::Error(error) => return Err(Fault::Error(*error)),
-            Decision::Reading(_, fault) => return Err(*fault),
+            Decision::Error(error) => return Err(Fault::Error(error.clone())),
+            Decision::Reading(_, fault) => return Err(fault.clone()),
             Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain })),
             Decision::Database { .. } => return Err(Fault::Database),
             Decision::Unsupported(_) => return Err(Fault::Unsupported),

@@ -21,7 +21,13 @@ pub fn bit_from_literal(value: &str) -> BitValue {
         if hexadecimal {
             let digit = hex_digit(ch);
             if digit == 16 {
-                return BitValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+                let bad = sql_error_char_text(ch);
+                return BitValue::Error(sql_error_with_text(
+                    SQL_ERROR_INVALID_TEXT_REPRESENTATION,
+                    "\"",
+                    bad.as_str(),
+                    "\" is not a valid hexadecimal digit",
+                ));
             }
             let mut weight: i32 = 8;
             while weight > 0 {
@@ -34,7 +40,13 @@ pub fn bit_from_literal(value: &str) -> BitValue {
             }
         } else {
             if ch != '0' && ch != '1' {
-                return BitValue::Error(make_sql_error(SQL_ERROR_INVALID_TEXT_REPRESENTATION));
+                let bad = sql_error_char_text(ch);
+                return BitValue::Error(sql_error_with_text(
+                    SQL_ERROR_INVALID_TEXT_REPRESENTATION,
+                    "\"",
+                    bad.as_str(),
+                    "\" is not a valid binary digit",
+                ));
             }
             output.push(ch);
         }

@@ -180,7 +180,13 @@ fn bytea_base64_decode(value: &str) -> ByteaValue {
             } else {
                 digit = bytea_base64_digit(character);
                 if digit < 0 {
-                    return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+                    let bad = sql_error_char_text(character);
+                    return ByteaValue::Error(sql_error_with_text(
+                        BYTEA_ENCODING_ERROR,
+                        "invalid symbol \"",
+                        bad.as_str(),
+                        "\" found while decoding base64 sequence",
+                    ));
                 }
             }
             packed = packed * 64 + digit;
@@ -215,10 +221,17 @@ fn bytea_hex_decode(value: &str) -> ByteaValue {
         if bytea_codec_space(chars[index]) {
             index += 1;
         } else {
-            let high = hex_digit(chars[index]);
+            let high_char = chars[index];
+            let high = hex_digit(high_char);
             index += 1;
             if high > 15 {
-                return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+                let bad = sql_error_char_text(high_char);
+                return ByteaValue::Error(sql_error_with_text(
+                    BYTEA_ENCODING_ERROR,
+                    "invalid hexadecimal digit: \"",
+                    bad.as_str(),
+                    "\"",
+                ));
             }
             if index >= chars.len() {
                 return ByteaValue::Error(make_sql_error_message(
@@ -226,10 +239,17 @@ fn bytea_hex_decode(value: &str) -> ByteaValue {
                     "invalid hexadecimal data: odd number of digits",
                 ));
             }
-            let low = hex_digit(chars[index]);
+            let low_char = chars[index];
+            let low = hex_digit(low_char);
             index += 1;
             if low > 15 {
-                return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+                let bad = sql_error_char_text(low_char);
+                return ByteaValue::Error(sql_error_with_text(
+                    BYTEA_ENCODING_ERROR,
+                    "invalid hexadecimal digit: \"",
+                    bad.as_str(),
+                    "\"",
+                ));
             }
             output = bytea_append_byte(output, high * 16 + low);
         };
@@ -404,7 +424,12 @@ pub fn sql__pg_catalog__encode__bvkp(input: ByteaValue, format: TextValue) -> Te
                 let result = bytea_escape_encode(value.as_str());
                 return TextValue::Value(result);
             }
-            return TextValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+            return TextValue::Error(sql_error_with_text(
+                BYTEA_ENCODING_ERROR,
+                "unrecognized encoding: \"",
+                name.as_str(),
+                "\"",
+            ));
         }
     }
     text_unresolved(unresolved_flavor)
@@ -458,7 +483,12 @@ pub fn sql__pg_catalog__decode__b6gt(input: TextValue, format: TextValue) -> Byt
                 }
                 return bytea_escape_decode(value.as_str());
             }
-            return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+            return ByteaValue::Error(sql_error_with_text(
+                BYTEA_ENCODING_ERROR,
+                "unrecognized encoding: \"",
+                name.as_str(),
+                "\"",
+            ));
         }
     }
     bytea_unresolved(unresolved_flavor)

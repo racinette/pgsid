@@ -64,7 +64,29 @@ pub fn sql__pg_catalog__unistr__n58m(input: TextValue) -> TextValue {
                     position += 1;
                 }
                 if decoded == 0i64 || decoded > 1114111i64 {
-                    return TextValue::Error(make_sql_error(UNISTR_INVALID_CODE_POINT));
+                    let mut hex_digits: Vec<char> = Vec::new();
+                    let mut remaining = decoded;
+                    while remaining > 0i64 || hex_digits.len() < 4 {
+                        let nibble = (remaining % 16i64) as i32;
+                        let mut hex_char = char::from_u32((48 + nibble) as u32).unwrap_or('0');
+                        if nibble >= 10 {
+                            hex_char = char::from_u32((55 + nibble) as u32).unwrap_or('A');
+                        };
+                        hex_digits.push(hex_char);
+                        remaining = remaining / 16i64;
+                    }
+                    let mut hex_text = String::new();
+                    let mut hex_index = hex_digits.len();
+                    while hex_index > 0 {
+                        hex_index = hex_index - 1;
+                        hex_text.push(hex_digits[hex_index]);
+                    }
+                    return TextValue::Error(sql_error_with_text(
+                        UNISTR_INVALID_CODE_POINT,
+                        "invalid Unicode code point: ",
+                        hex_text.as_str(),
+                        "",
+                    ));
                 }
                 let mut code: i32 = decoded as i32;
                 if first_surrogate != 0 {

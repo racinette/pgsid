@@ -221,6 +221,8 @@ type EvalNode =
       type: ScalarType
       schema: string
       name: string
+      printedName?: string
+      quotedName?: string
       notNull: boolean
       checks: readonly { name: string; expression: EvalBoolExpression }[]
       operand: EvalExpression

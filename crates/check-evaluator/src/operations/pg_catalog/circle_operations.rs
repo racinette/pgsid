@@ -45,7 +45,7 @@ fn circle_edge(input: CircleValue, vertical: bool, low: bool) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
     if let CircleValue::Unknown = input { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = input { unresolved_flavor = 2; };
-    let center = circle_center_value(input);
+    let center = circle_center_value(input.clone());
     if let PointValue::Error(error) = center {
         return Float8Value::Error(error);
     };
@@ -68,7 +68,7 @@ fn circle_position_relation(
     vertical: bool,
     mode: i32,
 ) -> BoolValue {
-    let status = circle_pair_status(left, right);
+    let status = circle_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -100,13 +100,13 @@ fn circle_position_relation(
     )
 }
 fn circle_topology_relation(left: CircleValue, right: CircleValue, mode: i32) -> BoolValue {
-    let status = circle_pair_status(left, right);
+    let status = circle_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
     let distance = sql__pg_catalog__point_distance__2haq(
-        circle_center_value(left),
-        circle_center_value(right),
+        circle_center_value(left.clone()),
+        circle_center_value(right.clone()),
     );
     let first = circle_radius_value(left);
     let second = circle_radius_value(right);
@@ -121,7 +121,7 @@ fn circle_topology_relation(left: CircleValue, right: CircleValue, mode: i32) ->
     circle_fuzzy_relation(distance, bound, 2)
 }
 fn circle_clamp_distance(input: Float8Value) -> Float8Value {
-    let value = float8_semantic(input);
+    let value = float8_semantic(input.clone());
     if let Float8Value::Value(bits) = value {
         if float8_number(bits) < 0.0f64 {
             return make_float8_bits(0i64);
@@ -135,7 +135,7 @@ fn circle_distance_value(left: CircleValue, right: CircleValue) -> Float8Value {
     if let CircleValue::Unknown = right { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = left { unresolved_flavor = 2; };
     if let CircleValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = circle_pair_status(left, right);
+    let status = circle_pair_status(left.clone(), right.clone());
     if let BoolValue::Error(error) = status {
         return Float8Value::Error(error);
     };
@@ -146,8 +146,8 @@ fn circle_distance_value(left: CircleValue, right: CircleValue) -> Float8Value {
         return Float8Value::Null;
     };
     let distance = sql__pg_catalog__point_distance__2haq(
-        circle_center_value(left),
-        circle_center_value(right),
+        circle_center_value(left.clone()),
+        circle_center_value(right.clone()),
     );
     let radii =
         sql__pg_catalog__float8pl__g3ou(circle_radius_value(left), circle_radius_value(right));
@@ -174,12 +174,12 @@ fn circle_point_status(input: CircleValue, point: PointValue) -> BoolValue {
     make_bool_value(true)
 }
 fn circle_has_point(input: CircleValue, point: PointValue) -> BoolValue {
-    let status = circle_point_status(input, point);
+    let status = circle_point_status(input.clone(), point.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
     circle_fuzzy_relation(
-        sql__pg_catalog__point_distance__2haq(circle_center_value(input), point),
+        sql__pg_catalog__point_distance__2haq(circle_center_value(input.clone()), point),
         circle_radius_value(input),
         4,
     )
@@ -190,7 +190,7 @@ fn circle_point_distance(input: CircleValue, point: PointValue) -> Float8Value {
     if let PointValue::Unknown = point { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = input { unresolved_flavor = 2; };
     if let PointValue::Unimplemented = point { unresolved_flavor = 2; };
-    let status = circle_point_status(input, point);
+    let status = circle_point_status(input.clone(), point.clone());
     if let BoolValue::Error(error) = status {
         return Float8Value::Error(error);
     };
@@ -200,7 +200,7 @@ fn circle_point_distance(input: CircleValue, point: PointValue) -> Float8Value {
     if status == BoolValue::Null {
         return Float8Value::Null;
     };
-    let distance = sql__pg_catalog__point_distance__2haq(point, circle_center_value(input));
+    let distance = sql__pg_catalog__point_distance__2haq(point, circle_center_value(input.clone()));
     circle_clamp_distance(sql__pg_catalog__float8mi__r1nu(
         distance,
         circle_radius_value(input),
@@ -212,7 +212,7 @@ fn circle_arithmetic(input: CircleValue, point: PointValue, mode: i32) -> Circle
     if let PointValue::Unknown = point { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = input { unresolved_flavor = 2; };
     if let PointValue::Unimplemented = point { unresolved_flavor = 2; };
-    let status = circle_point_status(input, point);
+    let status = circle_point_status(input.clone(), point.clone());
     if let BoolValue::Error(error) = status {
         return CircleValue::Error(error);
     };
@@ -222,7 +222,7 @@ fn circle_arithmetic(input: CircleValue, point: PointValue, mode: i32) -> Circle
     if status == BoolValue::Null {
         return CircleValue::Null;
     };
-    let center = point_arithmetic(circle_center_value(input), point, mode);
+    let center = point_arithmetic(circle_center_value(input.clone()), point.clone(), mode);
     if let PointValue::Error(error) = center {
         return CircleValue::Error(error);
     };

@@ -150,21 +150,21 @@ fn tsquery_rewrite_order_number(input: Int4Value) -> i32 {
 
 fn tsquery_rewrite_median(input: &TsqueryRewriteTree, a: usize, b: usize, c: usize, utf8: bool) -> Int4Value {
     let ab = tsquery_rewrite_compare(input, a, b, utf8);
-    if tsquery_rewrite_order_known(ab) == false {
+    if tsquery_rewrite_order_known(ab.clone()) == false {
         return ab;
     };
     let bc = tsquery_rewrite_compare(input, b, c, utf8);
-    if tsquery_rewrite_order_known(bc) == false {
+    if tsquery_rewrite_order_known(bc.clone()) == false {
         return bc;
     };
-    if tsquery_rewrite_order_number(ab) < 0 && tsquery_rewrite_order_number(bc) < 0 {
+    if tsquery_rewrite_order_number(ab.clone()) < 0 && tsquery_rewrite_order_number(bc.clone()) < 0 {
         return make_int4_value(b as i32);
     };
-    if tsquery_rewrite_order_number(ab) >= 0 && tsquery_rewrite_order_number(bc) > 0 {
+    if tsquery_rewrite_order_number(ab.clone()) >= 0 && tsquery_rewrite_order_number(bc) > 0 {
         return make_int4_value(b as i32);
     };
     let ac = tsquery_rewrite_compare(input, a, c, utf8);
-    if tsquery_rewrite_order_known(ac) == false {
+    if tsquery_rewrite_order_known(ac.clone()) == false {
         return ac;
     };
     if tsquery_rewrite_order_number(ac) < 0 {
@@ -200,7 +200,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                 while position > start && shifting {
                     let compared =
                         tsquery_rewrite_compare(input, order[position - 1], order[position], utf8);
-                    if tsquery_rewrite_order_known(compared) == false {
+                    if tsquery_rewrite_order_known(compared.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     if tsquery_rewrite_order_number(compared) > 0 {
@@ -220,7 +220,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
             let mut presorted = true;
             while next < end && presorted {
                 let compared = tsquery_rewrite_compare(input, order[next - 1], order[next], utf8);
-                if tsquery_rewrite_order_known(compared) == false {
+                if tsquery_rewrite_order_known(compared.clone()) == false {
                     return TsqueryRewriteChildren {items:order,known:false};
                 };
                 if tsquery_rewrite_order_number(compared) > 0 {
@@ -248,7 +248,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                         order[start + distance + distance],
                         utf8,
                     );
-                    if tsquery_rewrite_order_known(lo_choice) == false {
+                    if tsquery_rewrite_order_known(lo_choice.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     low = usize::try_from(tsquery_rewrite_order_number(lo_choice)).unwrap_or(0);
@@ -259,7 +259,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                         order[middle + distance],
                         utf8,
                     );
-                    if tsquery_rewrite_order_known(mid_choice) == false {
+                    if tsquery_rewrite_order_known(mid_choice.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     mid = usize::try_from(tsquery_rewrite_order_number(mid_choice)).unwrap_or(0);
@@ -270,13 +270,13 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                         high,
                         utf8,
                     );
-                    if tsquery_rewrite_order_known(hi_choice) == false {
+                    if tsquery_rewrite_order_known(hi_choice.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     high = usize::try_from(tsquery_rewrite_order_number(hi_choice)).unwrap_or(0);
                 };
                 let choice = tsquery_rewrite_median(input, low, mid, high, utf8);
-                if tsquery_rewrite_order_known(choice) == false {
+                if tsquery_rewrite_order_known(choice.clone()) == false {
                     return TsqueryRewriteChildren {items:order,known:false};
                 };
                 pivot = usize::try_from(tsquery_rewrite_order_number(choice)).unwrap_or(0);
@@ -297,7 +297,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                 let mut advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = tsquery_rewrite_compare(input, order[scan_low], pivot, utf8);
-                    if tsquery_rewrite_order_known(compared) == false {
+                    if tsquery_rewrite_order_known(compared.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     let comparison = tsquery_rewrite_order_number(compared);
@@ -316,7 +316,7 @@ fn tsquery_rewrite_sort(input: &TsqueryRewriteTree, children: Vec<usize>, utf8: 
                 advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = tsquery_rewrite_compare(input, order[scan_high], pivot, utf8);
-                    if tsquery_rewrite_order_known(compared) == false {
+                    if tsquery_rewrite_order_known(compared.clone()) == false {
                         return TsqueryRewriteChildren {items:order,known:false};
                     };
                     let comparison = tsquery_rewrite_order_number(compared);

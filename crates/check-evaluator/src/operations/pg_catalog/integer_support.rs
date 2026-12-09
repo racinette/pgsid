@@ -460,7 +460,7 @@ pub fn sql__pg_catalog__lcm__wnc0(left: Int8Value, right: Int8Value) -> Int8Valu
             if first == 0i64 || second == 0i64 {
                 return Int8Value::Value(0i64);
             }
-            let divisor = integer_support_gcd(left, right);
+            let divisor = integer_support_gcd(left.clone(), right.clone());
             let reduced = sql__pg_catalog__int8div__8s66(left, divisor);
             let product = sql__pg_catalog__int8mul__6t1m(reduced, right);
             return sql__pg_catalog__abs__36t4(product);

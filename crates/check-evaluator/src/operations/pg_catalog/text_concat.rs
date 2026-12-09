@@ -33,11 +33,12 @@ pub fn concat_begin(separator: TextValue, argument_guard: BoolValue) -> TextConc
     if separator == TextValue::NonNull {
         status = CheckOutcome::True;
     };
-    if let TextValue::Error(error) = separator {
-        status = CheckOutcome::Error(error);
-    };
     if let TextValue::Unimplemented = separator {
         status = CheckOutcome::Unimplemented;
+    };
+    let separator_error = separator.clone();
+    if let TextValue::Error(error) = separator_error {
+        status = CheckOutcome::Error(error);
     };
     if let TextValue::Value(value) = separator {
         text = value;
@@ -89,11 +90,12 @@ fn concat_append(input: TextConcatState, value: TextValue) -> TextConcatState {
     let mut length = input.length;
     if status == CheckOutcome::True {
         status = CheckOutcome::Unknown;
-        if let TextValue::Error(error) = value {
-            status = CheckOutcome::Error(error);
-        };
         if let TextValue::Unimplemented = value {
             status = CheckOutcome::Unimplemented;
+        };
+        let value_error = value.clone();
+        if let TextValue::Error(error) = value_error {
+            status = CheckOutcome::Error(error);
         };
         if let TextValue::Value(part) = value {
             let size = text_build_octets(part.as_str());
@@ -206,7 +208,7 @@ fn concat_finish(input: TextConcatState) -> TextValue {
     if input.status == CheckOutcome::Unimplemented { unresolved_flavor = 2; };
     if input.status == CheckOutcome::True {
         if input.length > 1073741819i64 {
-            let error = make_sql_error(TEXT_CONCAT_ALLOCATION_ERROR);
+            let error = sql_error_palloc(TEXT_CONCAT_ALLOCATION_ERROR, input.length + 4i64);
             return TextValue::Error(error);
         };
         return TextValue::Value(input.output);

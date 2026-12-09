@@ -9928,6 +9928,10 @@ function bindCatalogCheckTree(
                     type: scalarType,
                     schema: target.schema,
                     name: target.name,
+                    ...(target.printedName !== undefined
+                      ? { printedName: target.printedName }
+                      : {}),
+                    ...(target.quotedName !== undefined ? { quotedName: target.quotedName } : {}),
                     notNull,
                     checks,
                     operand: value,

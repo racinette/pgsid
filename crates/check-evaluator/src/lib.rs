@@ -48,9 +48,9 @@ pub mod checkruntime {
             assert!(
                 constant_finish(CheckOutcome::Unknown, CheckOutcome::True) == CheckOutcome::Unknown
             );
-            assert!(constant_finish(CheckOutcome::Unknown, first) == first);
-            assert!(constant_finish(first, CheckOutcome::Unknown) == first);
-            assert!(constant_finish(first, second) == first);
+            assert!(constant_finish(CheckOutcome::Unknown, first.clone()) == first);
+            assert!(constant_finish(first.clone(), CheckOutcome::Unknown) == first);
+            assert!(constant_finish(first.clone(), second) == first);
         }
 
         #[test]
@@ -58,22 +58,22 @@ pub mod checkruntime {
             let unknown = CheckOutcome::Unknown;
             let gap = CheckOutcome::Unimplemented;
             let failed = CheckOutcome::Error(make_sql_error(3452547));
-            assert!(array_validity_finish(unknown, gap) == gap);
-            assert!(array_validity_finish(gap, unknown) == gap);
-            assert!(array_validity_finish(unknown, failed) == unknown);
-            assert!(array_validity_result(unknown, gap) == gap);
-            assert!(array_validity_result(gap, unknown) == gap);
-            assert!(array_validity_result(unknown, CheckOutcome::True) == unknown);
-            assert!(array_validity_result(CheckOutcome::True, gap) == gap);
+            assert!(array_validity_finish(unknown.clone(), gap.clone()) == gap);
+            assert!(array_validity_finish(gap.clone(), unknown.clone()) == gap);
+            assert!(array_validity_finish(unknown.clone(), failed) == unknown);
+            assert!(array_validity_result(unknown.clone(), gap.clone()) == gap);
+            assert!(array_validity_result(gap.clone(), unknown.clone()) == gap);
+            assert!(array_validity_result(unknown.clone(), CheckOutcome::True) == unknown);
+            assert!(array_validity_result(CheckOutcome::True, gap.clone()) == gap);
         }
 
         #[test]
         fn an_unknown_array_stays_unknown_through_search_and_rewrite() {
             let cell = ArrayElement::Null;
             let start = Int4Value::Value(0);
-            let search = prepare_array_search(ArrayValue::Unknown, cell.clone(), start, false, true);
+            let search = prepare_array_search(ArrayValue::Unknown, cell.clone(), start.clone(), false, true);
             assert!(array_search_initial(&search) == Int4Value::Unknown);
-            let gap = prepare_array_search(ArrayValue::Unimplemented, cell.clone(), start, false, true);
+            let gap = prepare_array_search(ArrayValue::Unimplemented, cell.clone(), start.clone(), false, true);
             assert!(array_search_initial(&gap) == Int4Value::Unimplemented);
             let mixed =
                 prepare_array_search(ArrayValue::Unknown, ArrayElement::Unimplemented, start, false, true);
@@ -550,7 +550,7 @@ pub mod pg_catalog {
             let uncertain = format_append_output(
                 synthetic_format_output(1073741819i64, 1073741822i64),
                 value,
-                size,
+                size.clone(),
                 0,
                 false,
             );
@@ -574,7 +574,10 @@ pub mod pg_catalog {
             );
             assert!(
                 format_finish_output(synthetic_format_output(1073741820i64, 1073741821i64))
-                    == TextValue::Error(make_sql_error(TEXT_CONCAT_ALLOCATION_ERROR))
+                    == TextValue::Error(sql_error_palloc(
+                        TEXT_CONCAT_ALLOCATION_ERROR,
+                        1073741824i64,
+                    ))
             );
             assert!(format_finish_output(synthetic_format_output(0i64, 0i64)) == make_text_value(""));
             let mut state = format_begin(
@@ -598,7 +601,7 @@ pub mod pg_catalog {
                 BoolValue::Value(true),
             );
             state.output = uncertain;
-            state.status = state.output.status;
+            state.status = state.output.status.clone();
             assert!(!format_continues(&state));
             let reached = format_next(state);
             let wrapped = make_format_input(reached);
@@ -660,7 +663,7 @@ pub mod pg_catalog {
                     let error = if expected == TEXT_CONCAT_LIMIT_ERROR {
                         make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)")
                     } else {
-                        make_sql_error(expected)
+                        sql_error_palloc(expected, length + 5i64)
                     };
                     assert!(value == TextValue::Error(error));
                 }
@@ -682,7 +685,7 @@ pub mod pg_catalog {
                 false,
             );
             assert!(concat_should_render(&variadic));
-            let failed = concat_after_argument(variadic, TextValue::Error(output_error));
+            let failed = concat_after_argument(variadic, TextValue::Error(output_error.clone()));
             assert!(sql__pg_catalog__concat_ws__dc5y(failed) == TextValue::Error(output_error));
             for (length, fails) in [(1073741807i64, false), (1073741808i64, true)] {
                 let started = concat_before_argument(
@@ -705,7 +708,10 @@ pub mod pg_catalog {
             assert_eq!(appended.length, 1073741820i64);
             assert!(
                 sql__pg_catalog__concat__ca4i(appended)
-                    == TextValue::Error(make_sql_error(TEXT_CONCAT_ALLOCATION_ERROR))
+                    == TextValue::Error(sql_error_palloc(
+                        TEXT_CONCAT_ALLOCATION_ERROR,
+                        1073741824i64,
+                    ))
             );
         }
 
@@ -722,7 +728,10 @@ pub mod pg_catalog {
             ] {
                 assert!(
                     bytea_concat_length(left, right)
-                        == Int4Value::Error(make_sql_error(BYTEA_ALLOCATION_ERROR))
+                        == Int4Value::Error(sql_error_palloc(
+                            BYTEA_ALLOCATION_ERROR,
+                            (left as i64) + (right as i64) + 4i64,
+                        ))
                 );
             }
             assert_eq!(
@@ -759,13 +768,17 @@ pub mod pg_catalog {
                 wire_known: true,
             });
             for count in [67108862, 100000000, 134217725] {
+                let expected = sql_error_palloc(
+                    CIRCLE_POLYGON_ALLOCATION,
+                    40i64 + (count as i64) * 16i64,
+                );
                 assert!(matches!(
                     sql__pg_catalog__polygon__9juc(Int4Value::Value(count), circle.clone(), true),
-                    PolygonValue::Error(error) if error == make_sql_error(CIRCLE_POLYGON_ALLOCATION)
+                    PolygonValue::Error(error) if error == expected
                 ));
                 assert!(matches!(
                     sql__pg_catalog__polygon__9juc(Int4Value::Value(count), circle.clone(), false),
-                    PolygonValue::Error(error) if error == make_sql_error(CIRCLE_POLYGON_ALLOCATION)
+                    PolygonValue::Error(error) if error == expected
                 ));
             }
             assert!(matches!(
@@ -806,11 +819,19 @@ pub mod pg_catalog {
             ));
             assert!(matches!(
                 array_transform_finish(shaped(&[(1, 268435456)]), 0),
-                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+                ArrayValue::Error(error)
+                    if error == make_sql_error_message(
+                        ARRAY_TRANSFORM_LIMIT,
+                        "array size exceeds the maximum allowed (134217727)",
+                    )
             ));
             assert!(matches!(
                 array_transform_finish(shaped(&[(2000000000, 150000000)]), 0),
-                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+                ArrayValue::Error(error)
+                    if error == make_sql_error_message(
+                        ARRAY_TRANSFORM_LIMIT,
+                        "array lower bound is too large: 2000000000",
+                    )
             ));
             let huge_one = ArrayValue::Value(shaped(&[(1, 134217727)]));
             let single = ArrayValue::Value(shaped(&[(1, 1)]));
@@ -827,7 +848,11 @@ pub mod pg_catalog {
                     ArrayValue::Value(shaped(&[(1, 268435455)])),
                     single.clone(),
                 ),
-                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+                ArrayValue::Error(error)
+                    if error == make_sql_error_message(
+                        ARRAY_TRANSFORM_LIMIT,
+                        "array size exceeds the maximum allowed (134217727)",
+                    )
             ));
             assert!(matches!(
                 sql__pg_catalog__array_append__k9mc(
@@ -845,7 +870,11 @@ pub mod pg_catalog {
                     "int4",
                     2,
                 ),
-                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+                ArrayValue::Error(error)
+                    if error == make_sql_error_message(
+                        ARRAY_TRANSFORM_LIMIT,
+                        "array size exceeds the maximum allowed (134217727)",
+                    )
             ));
             let int_array = ArrayValue::Value(ArrayPayload {
                 null_bitmap: BoolValue::Value(false),

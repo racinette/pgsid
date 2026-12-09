@@ -254,6 +254,384 @@ export class Block {
   }
 }
 
+// Types in generated CHECK evaluator entries that implement `Copy` and therefore never need `.clone()`.
+const copyTypes = new Set(['bool', 'i32', 'i64', 'u32', 'usize', 'f64', '&str', 'RangeSupport'])
+
+// Runtime functions callable from generated CHECK entries whose return type is `Copy` (`bool`,
+// `i32`, or a `Copy` struct) rather than a `Clone`-only evaluator value type.
+const copyReturningFunctions = new Set([
+  'and_stops',
+  'array_binary_has_element',
+  'array_bucket_continues',
+  'array_comparison_continues',
+  'array_comparison_flavor',
+  'array_dimensions_valid',
+  'array_element_family',
+  'array_hash_continues32',
+  'array_hash_continues64',
+  'array_hash_requires_scalar32',
+  'array_hash_requires_scalar64',
+  'array_membership_continues',
+  'array_membership_scan_continues',
+  'array_output_flavor',
+  'array_output_has_element',
+  'array_pair_requires_scalar',
+  'array_quantifier_continues',
+  'array_quantifier_needs_call',
+  'array_rewrite_continues',
+  'array_search_continues',
+  'array_sort_continues',
+  'array_sort_needs_pair',
+  'array_sort_pair_continues',
+  'array_subscript_continues',
+  'array_text_event_needs_input',
+  'array_text_has_event',
+  'array_validity_unknown',
+  'bit_payload_length',
+  'case_guard_stops',
+  'case_guard_takes',
+  'check_bytea_requirement',
+  'check_engine_length_requirement',
+  'check_requirement_code',
+  'check_requirement_filter',
+  'check_requirement_for_outcome',
+  'check_requirement_merge',
+  'check_text_requirement',
+  'check_xml_requirement',
+  'composite_output_has_field',
+  'composite_output_matches',
+  'composite_text_has_field',
+  'concat_should_render',
+  'container_binary_continues',
+  'distinct_needs_comparison',
+  'domain_conversion_continues',
+  'format_continues',
+  'format_needs_argument',
+  'format_requests',
+  'format_should_render',
+  'json_populate_array_has_event',
+  'json_populate_domain_ready',
+  'json_populate_kind',
+  'json_populate_record_object',
+  'json_populate_should_convert',
+  'json_record_has_field',
+  'json_record_layout_matches',
+  'jsonb_array_input_continues',
+  'jsonb_array_input_is_key',
+  'limit_passes',
+  'limit_reached',
+  'make_range_support',
+  'multirange_binary_continues32',
+  'multirange_binary_continues64',
+  'multirange_binary_continues_send',
+  'multirange_output_continues',
+  'multirange_text_has_member',
+  'or_stops',
+  'range_text_bound_continues',
+  'range_text_bound_present',
+  'range_text_needs_bounds',
+  'record_comparison_ready',
+  'record_hash_ready',
+  'resolution_context',
+  'row_compare_continues',
+  'row_index_more',
+  'row_series_int4_more',
+  'row_series_int8_more',
+  'row_sort_ambiguous',
+  'row_sort_continues',
+  'row_sort_equal',
+  'row_sort_needs_pair',
+  'row_sort_order_open',
+  'row_sorted_more',
+  'row_sorted_tie',
+  'xpath_diagnostic_requirement',
+])
+
+function isCloneExpression(node: RustExpression, cloneBindings: ReadonlySet<string>): boolean {
+  switch (node.kind) {
+    case 'path':
+      return node.path.length === 1 && cloneBindings.has(node.path[0]!)
+    case 'method':
+      return node.name === 'clone' && isCloneExpression(node.receiver, cloneBindings)
+    case 'call':
+      return (
+        node.callee.kind === 'path' &&
+        node.callee.path.length === 1 &&
+        !copyReturningFunctions.has(node.callee.path[0]!)
+      )
+    default:
+      return false
+  }
+}
+
+function collectCloneBindings(
+  statements: readonly RustStatement[],
+  cloneBindings: Set<string>,
+): void {
+  for (const statement of statements) {
+    if (statement.kind === 'let' && statement.pattern.kind === 'ident') {
+      const name = statement.pattern.name
+      if (statement.type !== undefined) {
+        if (statement.type.kind === 'path' && statement.type.path.length === 1) {
+          if (!copyTypes.has(statement.type.path[0]!)) cloneBindings.add(name)
+        } else {
+          cloneBindings.add(name)
+        }
+      } else if (
+        statement.value !== undefined &&
+        isCloneExpression(statement.value, cloneBindings)
+      ) {
+        cloneBindings.add(name)
+      }
+    } else if (statement.kind === 'expression' && statement.value.kind === 'if') {
+      collectCloneIf(statement.value, cloneBindings)
+    } else if (statement.kind === 'while') {
+      collectCloneBindings(statement.body, cloneBindings)
+    }
+  }
+}
+
+function collectCloneIf(
+  branch: Extract<RustExpression, { kind: 'if' }>,
+  cloneBindings: Set<string>,
+): void {
+  collectCloneBindings(branch.then, cloneBindings)
+  if (branch.else !== undefined) {
+    if (Array.isArray(branch.else)) collectCloneBindings(branch.else, cloneBindings)
+    else if (branch.else.kind === 'if') collectCloneIf(branch.else, cloneBindings)
+  }
+}
+
+function collectReadsExpression(node: RustExpression, reads: Set<string>): void {
+  switch (node.kind) {
+    case 'path':
+      if (node.path.length === 1) reads.add(node.path[0]!)
+      return
+    case 'call':
+      for (const arg of node.arguments) collectReadsExpression(arg, reads)
+      return
+    case 'method':
+      collectReadsExpression(node.receiver, reads)
+      for (const arg of node.arguments) collectReadsExpression(arg, reads)
+      return
+    case 'unary':
+      collectReadsExpression(node.operand, reads)
+      return
+    case 'binary':
+      if (node.operator === '=') {
+        collectReadsExpression(node.right, reads)
+      } else {
+        collectReadsExpression(node.left, reads)
+        collectReadsExpression(node.right, reads)
+      }
+      return
+    case 'if':
+      collectReadsExpression(node.condition, reads)
+      collectReadsStatements(node.then, reads)
+      if (node.else !== undefined) {
+        if (Array.isArray(node.else)) collectReadsStatements(node.else, reads)
+        else collectReadsExpression(node.else, reads)
+      }
+      return
+    case 'return':
+      if (node.value !== undefined) collectReadsExpression(node.value, reads)
+      return
+    default:
+      return
+  }
+}
+
+function collectDeclaredStatements(
+  statements: readonly RustStatement[],
+  declared: Set<string>,
+): void {
+  for (const statement of statements) {
+    if (statement.kind === 'let' && statement.pattern.kind === 'ident') {
+      declared.add(statement.pattern.name)
+    } else if (statement.kind === 'expression' && statement.value.kind === 'if') {
+      collectDeclaredIf(statement.value, declared)
+    } else if (statement.kind === 'while') {
+      collectDeclaredStatements(statement.body, declared)
+    }
+  }
+}
+
+function collectDeclaredIf(
+  branch: Extract<RustExpression, { kind: 'if' }>,
+  declared: Set<string>,
+): void {
+  collectDeclaredStatements(branch.then, declared)
+  if (branch.else !== undefined) {
+    if (Array.isArray(branch.else)) collectDeclaredStatements(branch.else, declared)
+    else if (branch.else.kind === 'if') collectDeclaredIf(branch.else, declared)
+  }
+}
+
+function collectReadsStatements(statements: readonly RustStatement[], reads: Set<string>): void {
+  for (const statement of statements) {
+    switch (statement.kind) {
+      case 'let':
+        if (statement.value !== undefined) collectReadsExpression(statement.value, reads)
+        break
+      case 'expression':
+        collectReadsExpression(statement.value, reads)
+        break
+      case 'while':
+        collectReadsExpression(statement.condition, reads)
+        collectReadsStatements(statement.body, reads)
+        break
+      default:
+        break
+    }
+  }
+}
+
+// Rewrites by-value reads of `Clone` bindings to `.clone()` whenever the binding is still live
+// after that read (or may be read again on a subsequent loop iteration).
+function cloneLiveExpression(
+  node: RustExpression,
+  live: Set<string>,
+  cloneBindings: ReadonlySet<string>,
+): RustExpression {
+  switch (node.kind) {
+    case 'path': {
+      if (node.path.length === 1) {
+        const name = node.path[0]!
+        if (cloneBindings.has(name)) {
+          if (live.has(name)) return rust.method(node, 'clone')
+          live.add(name)
+        }
+      }
+      return node
+    }
+    case 'method': {
+      if (
+        node.name === 'clone' &&
+        node.arguments.length === 0 &&
+        node.receiver.kind === 'path' &&
+        node.receiver.path.length === 1
+      ) {
+        const name = node.receiver.path[0]!
+        if (cloneBindings.has(name)) live.add(name)
+        return node
+      }
+      const arguments_ = new Array<RustExpression>(node.arguments.length)
+      for (let i = node.arguments.length - 1; i >= 0; i--) {
+        arguments_[i] = cloneLiveExpression(node.arguments[i]!, live, cloneBindings)
+      }
+      const receiver = cloneLiveExpression(node.receiver, live, cloneBindings)
+      return { ...node, receiver, arguments: arguments_ }
+    }
+    case 'unary': {
+      if (node.operator === '&' && node.operand.kind === 'path' && node.operand.path.length === 1) {
+        const name = node.operand.path[0]!
+        if (cloneBindings.has(name)) live.add(name)
+        return node
+      }
+      return { ...node, operand: cloneLiveExpression(node.operand, live, cloneBindings) }
+    }
+    case 'call': {
+      const arguments_ = new Array<RustExpression>(node.arguments.length)
+      for (let i = node.arguments.length - 1; i >= 0; i--) {
+        arguments_[i] = cloneLiveExpression(node.arguments[i]!, live, cloneBindings)
+      }
+      return { ...node, arguments: arguments_ }
+    }
+    case 'binary': {
+      if (node.operator === '=' && node.left.kind === 'path' && node.left.path.length === 1) {
+        live.delete(node.left.path[0]!)
+        const right = cloneLiveExpression(node.right, live, cloneBindings)
+        return { ...node, right }
+      }
+      const right = cloneLiveExpression(node.right, live, cloneBindings)
+      const left = cloneLiveExpression(node.left, live, cloneBindings)
+      return { ...node, left, right }
+    }
+    case 'if': {
+      const thenLive = new Set(live)
+      const thenBody = cloneLiveStatements(node.then, thenLive, cloneBindings)
+      const elseLive = new Set(live)
+      let elseBranch: RustStatement[] | RustExpression | undefined
+      if (node.else !== undefined) {
+        elseBranch = Array.isArray(node.else)
+          ? cloneLiveStatements(node.else, elseLive, cloneBindings)
+          : cloneLiveExpression(node.else, elseLive, cloneBindings)
+      }
+      live.clear()
+      for (const name of thenLive) live.add(name)
+      for (const name of elseLive) live.add(name)
+      const condition = cloneLiveExpression(node.condition, live, cloneBindings)
+      return {
+        kind: 'if',
+        condition,
+        then: thenBody,
+        ...(elseBranch === undefined ? {} : { else: elseBranch }),
+      }
+    }
+    case 'return': {
+      live.clear()
+      const value =
+        node.value === undefined ? undefined : cloneLiveExpression(node.value, live, cloneBindings)
+      return value === undefined ? node : { ...node, value }
+    }
+    default:
+      return node
+  }
+}
+
+function cloneLiveStatements(
+  statements: readonly RustStatement[],
+  live: Set<string>,
+  cloneBindings: ReadonlySet<string>,
+): RustStatement[] {
+  const result = new Array<RustStatement>(statements.length)
+  for (let i = statements.length - 1; i >= 0; i--) {
+    const statement = statements[i]!
+    switch (statement.kind) {
+      case 'let': {
+        if (statement.pattern.kind === 'ident') live.delete(statement.pattern.name)
+        const value =
+          statement.value === undefined
+            ? undefined
+            : cloneLiveExpression(statement.value, live, cloneBindings)
+        result[i] = value === undefined ? statement : { ...statement, value }
+        break
+      }
+      case 'expression': {
+        const value = cloneLiveExpression(statement.value, live, cloneBindings)
+        result[i] = { ...statement, value }
+        break
+      }
+      case 'while': {
+        const bodyDeclared = new Set<string>()
+        collectDeclaredStatements(statement.body, bodyDeclared)
+        const loopReads = new Set<string>()
+        collectReadsExpression(statement.condition, loopReads)
+        collectReadsStatements(statement.body, loopReads)
+        const bodyLive = new Set(live)
+        for (const name of loopReads) {
+          if (cloneBindings.has(name) && !bodyDeclared.has(name)) bodyLive.add(name)
+        }
+        const body = cloneLiveStatements(statement.body, bodyLive, cloneBindings)
+        const condLive = new Set(live)
+        for (const name of bodyLive) condLive.add(name)
+        for (const name of loopReads) {
+          if (cloneBindings.has(name) && !bodyDeclared.has(name)) condLive.add(name)
+        }
+        const condition = cloneLiveExpression(statement.condition, condLive, cloneBindings)
+        live.clear()
+        for (const name of condLive) live.add(name)
+        result[i] = { ...statement, condition, body }
+        break
+      }
+      default:
+        result[i] = statement
+        break
+    }
+  }
+  return result
+}
+
 // A public entry: `pub fn name(parameters) -> result { body tail }`. Parameters and the result
 // are value-type names, which the dialect requires to be plain paths.
 export function entryFunction(
@@ -263,6 +641,13 @@ export function entryFunction(
   body: readonly RustStatement[],
   tail: Value,
 ): RustFunction {
+  const cloneBindings = new Set<string>()
+  for (const parameter of parameters) {
+    if (!copyTypes.has(parameter.type)) cloneBindings.add(parameter.name)
+  }
+  const statements: RustStatement[] = [...body, rust.return(expressionOf(tail))]
+  collectCloneBindings(statements, cloneBindings)
+  const clonedBody = cloneLiveStatements(statements, new Set(), cloneBindings)
   return {
     kind: 'fn',
     name: identifier(name, 'function name'),
@@ -272,6 +657,6 @@ export function entryFunction(
       type: rust.path(identifier(parameter.type, 'type')),
     })),
     result: rust.path(identifier(result, 'type')),
-    body: [...body, rust.return(expressionOf(tail))],
+    body: clonedBody,
   }
 }

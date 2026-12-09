@@ -59,8 +59,12 @@ fn similar_pattern_value(pattern: TextValue, escape: TextValue) -> TextValue {
             if escapes.len() > 1 {
                 return TextValue::Error(make_sql_error_message(SIMILAR_ESCAPE_ERROR, "invalid escape string"));
             }
-            if similar_pattern_capacity_fits(text_build_octets(pattern_value.as_str())) == false {
-                return TextValue::Error(make_sql_error(SIMILAR_ALLOCATION_ERROR));
+            let pattern_bytes = text_build_octets(pattern_value.as_str());
+            if similar_pattern_capacity_fits(pattern_bytes) == false {
+                return TextValue::Error(sql_error_palloc(
+                    SIMILAR_ALLOCATION_ERROR,
+                    27i64 + 3i64 * pattern_bytes,
+                ));
             }
             let mut escaping = false;
             let mut escape_character = '\\';

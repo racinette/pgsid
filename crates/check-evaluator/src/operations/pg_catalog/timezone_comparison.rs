@@ -182,7 +182,7 @@ fn timezone_compare_timestamp(
 
 fn timezone_comparison_reverse(input: TimezoneComparison) -> TimezoneComparison {
     let value = input.value;
-    let mut result = value;
+    let mut result = value.clone();
     if let Int4Value::Value(order) = value {
         result = make_int4_value(0 - order);
     };

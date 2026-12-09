@@ -164,7 +164,7 @@ fn jsonpath_value_from_tree(tree: JsonpathParseTree) -> JsonpathValue {
         index += 1;
     }
     if tree.error != 0 {
-        return JsonpathValue::Error(make_sql_error(tree.error));
+        return JsonpathValue::Error(make_sql_error_owned(tree.error, tree.error_message));
     };
     index = 1;
     while index < nodes.len() {

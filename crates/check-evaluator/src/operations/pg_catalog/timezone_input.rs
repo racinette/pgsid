@@ -287,7 +287,7 @@ pub fn date_from_text_zone(
         return DateValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_date_value(dt_read_linked(text.as_str(), 0, date_order, zone, abbreviations, false, failure_only));
+        return dt_date_value(dt_read_linked(text.as_str(), 0, date_order, zone, abbreviations, false, failure_only), text.as_str());
     };
     date_unresolved(flavor)
 }
@@ -307,7 +307,7 @@ pub fn timestamp_from_text_zone(
         return TimestampValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamp_value(dt_read_linked(text.as_str(), 1, date_order, zone, abbreviations, false, failure_only));
+        return dt_timestamp_value(dt_read_linked(text.as_str(), 1, date_order, zone, abbreviations, false, failure_only), text.as_str());
     };
     timestamp_unresolved(flavor)
 }
@@ -336,7 +336,7 @@ pub fn time_from_text_zone(
         return TimeValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_time_value(dt_read_linked(text.as_str(), 3, date_order, zone, abbreviations, false, failure_only));
+        return dt_time_value(dt_read_linked(text.as_str(), 3, date_order, zone, abbreviations, false, failure_only), text.as_str());
     };
     time_unresolved(flavor)
 }
@@ -368,7 +368,7 @@ pub fn timestamptz_from_text_context(
         return TimestamptzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamptz_value(dt_read_linked(text.as_str(), 2, date_order, zone, abbreviations, false, failure_only));
+        return dt_timestamptz_value(dt_read_linked(text.as_str(), 2, date_order, zone, abbreviations, false, failure_only), text.as_str());
     };
     timestamptz_unresolved(flavor)
 }
@@ -388,7 +388,7 @@ pub fn timetz_from_text_context(
         return TimetzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timetz_value(dt_read_linked(text.as_str(), 4, date_order, zone, abbreviations, false, failure_only));
+        return dt_timetz_value(dt_read_linked(text.as_str(), 4, date_order, zone, abbreviations, false, failure_only), text.as_str());
     };
     timetz_unresolved(flavor)
 }
@@ -404,7 +404,7 @@ pub fn date_from_constant_text_zone(input: TextValue, date_order: i32, zone: &st
         return DateValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_date_value(dt_read_linked(text.as_str(), 0, date_order, zone, false, true, false));
+        return dt_date_value(dt_read_linked(text.as_str(), 0, date_order, zone, false, true, false), text.as_str());
     };
     date_unresolved(flavor)
 }
@@ -418,7 +418,7 @@ pub fn timestamp_from_constant_text_zone(input: TextValue, date_order: i32, zone
         return TimestampValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamp_value(dt_read_linked(text.as_str(), 1, date_order, zone, false, true, false));
+        return dt_timestamp_value(dt_read_linked(text.as_str(), 1, date_order, zone, false, true, false), text.as_str());
     };
     timestamp_unresolved(flavor)
 }
@@ -432,7 +432,7 @@ pub fn timestamptz_from_constant_text_zone(input: TextValue, date_order: i32, zo
         return TimestamptzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamptz_value(dt_read_linked(text.as_str(), 2, date_order, zone, false, true, false));
+        return dt_timestamptz_value(dt_read_linked(text.as_str(), 2, date_order, zone, false, true, false), text.as_str());
     };
     timestamptz_unresolved(flavor)
 }
@@ -446,7 +446,7 @@ pub fn time_from_constant_text_zone(input: TextValue, zone: &str) -> TimeValue {
         return TimeValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_time_value(dt_read_linked(text.as_str(), 3, 0, zone, false, true, false));
+        return dt_time_value(dt_read_linked(text.as_str(), 3, 0, zone, false, true, false), text.as_str());
     };
     time_unresolved(flavor)
 }
@@ -460,7 +460,7 @@ pub fn timetz_from_constant_text_zone(input: TextValue, zone: &str) -> TimetzVal
         return TimetzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timetz_value(dt_read_linked(text.as_str(), 4, 0, zone, false, true, false));
+        return dt_timetz_value(dt_read_linked(text.as_str(), 4, 0, zone, false, true, false), text.as_str());
     };
     timetz_unresolved(flavor)
 }

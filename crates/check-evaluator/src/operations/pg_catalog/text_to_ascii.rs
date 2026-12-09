@@ -2,6 +2,15 @@
 const ASCII_UNDEFINED_ENCODING: u32 = 6820852;
 const ASCII_UNSUPPORTED_ENCODING: u32 = 466560;
 
+const ASCII_ENCODING_CANONICAL: &[&str] = &[
+    "SQL_ASCII", "EUC_JP", "EUC_CN", "EUC_KR", "EUC_TW", "EUC_JIS_2004", "UTF8", "MULE_INTERNAL",
+    "LATIN1", "LATIN2", "LATIN3", "LATIN4", "LATIN5", "LATIN6", "LATIN7", "LATIN8", "LATIN9",
+    "LATIN10", "WIN1256", "WIN1258", "WIN866", "WIN874", "KOI8R", "WIN1251", "WIN1252",
+    "ISO_8859_5", "ISO_8859_6", "ISO_8859_7", "ISO_8859_8", "WIN1250", "WIN1253", "WIN1254",
+    "WIN1255", "WIN1257", "KOI8U", "SJIS", "BIG5", "GBK", "UHC", "GB18030", "JOHAB",
+    "SHIFT_JIS_2004",
+];
+
 // The server's other encoding names, each valid but not convertible to ASCII.
 const ASCII_OTHER_ENCODING_NAMES: &[&str] = &[
     "abc", "alt", "big5", "euccn", "eucjis2004", "eucjp", "euckr", "euctw", "gb18030", "gbk",
@@ -14,6 +23,12 @@ const ASCII_OTHER_ENCODING_NAMES: &[&str] = &[
     "windows1252", "windows1253", "windows1254", "windows1255", "windows1256", "windows1257",
     "windows1258", "windows866", "windows874", "windows932", "windows936", "windows949",
     "windows950",
+];
+
+const ASCII_OTHER_ENCODING_CODES: &[i32] = &[
+    19, 20, 36, 2, 5, 1, 3, 4, 39, 37, 13, 14, 15, 17, 10, 11, 25, 26, 27, 28, 12, 40, 22, 22, 34,
+    17, 10, 11, 12, 13, 14, 15, 35, 7, 35, 41, 35, 0, 19, 19, 38, 6, 6, 19, 23, 23, 24, 30, 31, 32,
+    18, 33, 19, 20, 21, 35, 37, 38, 36, 23, 24, 30, 31, 32, 18, 33, 19, 20, 21, 35, 37, 38, 36,
 ];
 
 const ASCII_LATIN1: &[i32] = &[
@@ -114,7 +129,10 @@ pub fn sql__pg_catalog__to_ascii__culg(value: TextValue) -> TextValue {
     if value == TextValue::Null {
         return TextValue::Null;
     }
-    TextValue::Error(make_sql_error(ASCII_UNSUPPORTED_ENCODING))
+    TextValue::Error(make_sql_error_message(
+        ASCII_UNSUPPORTED_ENCODING,
+        "encoding conversion from UTF8 to ASCII not supported",
+    ))
 }
 
 pub fn sql__pg_catalog__to_ascii__uqov(value: TextValue, encoding: Int4Value) -> TextValue {
@@ -139,10 +157,21 @@ pub fn sql__pg_catalog__to_ascii__uqov(value: TextValue, encoding: Int4Value) ->
     if let TextValue::Value(text) = value {
         if let Int4Value::Value(code) = encoding {
             if code < 0 || code > 41 {
-                return TextValue::Error(make_sql_error(ASCII_UNDEFINED_ENCODING));
+                return TextValue::Error(sql_error_with_i64(
+                    ASCII_UNDEFINED_ENCODING,
+                    "",
+                    code as i64,
+                    " is not a valid encoding code",
+                ));
             }
             if code != 8 && code != 9 && code != 16 && code != 29 {
-                return TextValue::Error(make_sql_error(ASCII_UNSUPPORTED_ENCODING));
+                let slot = usize::try_from(code).unwrap_or(0);
+                return TextValue::Error(sql_error_with_text(
+                    ASCII_UNSUPPORTED_ENCODING,
+                    "encoding conversion from ",
+                    ASCII_ENCODING_CANONICAL[slot],
+                    " to ASCII not supported",
+                ));
             }
             return TextValue::Value(ascii_encoding_text(text, code));
         }
@@ -184,7 +213,7 @@ fn ascii_encoding_name(name: &str) -> i32 {
         index = 0;
         while index < ASCII_OTHER_ENCODING_NAMES.len() {
             if ASCII_OTHER_ENCODING_NAMES[index] == key.as_str() {
-                encoding = 0;
+                encoding = ASCII_OTHER_ENCODING_CODES[index];
             };
             index += 1;
         }
@@ -219,10 +248,21 @@ pub fn sql__pg_catalog__to_ascii__654m(value: TextValue, encoding: TextValue) ->
                 return text_unresolved(resolution_context(unresolved_flavor));
             }
             if code == -1 {
-                return TextValue::Error(make_sql_error(ASCII_UNDEFINED_ENCODING));
+                return TextValue::Error(sql_error_with_text(
+                    ASCII_UNDEFINED_ENCODING,
+                    "",
+                    name.as_str(),
+                    " is not a valid encoding name",
+                ));
             }
-            if code == 0 {
-                return TextValue::Error(make_sql_error(ASCII_UNSUPPORTED_ENCODING));
+            if code != 8 && code != 9 && code != 16 && code != 29 {
+                let slot = usize::try_from(code).unwrap_or(0);
+                return TextValue::Error(sql_error_with_text(
+                    ASCII_UNSUPPORTED_ENCODING,
+                    "encoding conversion from ",
+                    ASCII_ENCODING_CANONICAL[slot],
+                    " to ASCII not supported",
+                ));
             }
             return TextValue::Value(ascii_encoding_text(text, code));
         }

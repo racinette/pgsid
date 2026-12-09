@@ -44,7 +44,7 @@ pub fn sql__pg_catalog__setweight__hza4(input: TsvectorValue, weight: InternalCh
         if code == 66 || code == 98 { selected = 2; };
         if code == 67 || code == 99 { selected = 1; };
         if code == 68 || code == 100 { selected = 0; };
-        if selected < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_INVALID_PARAMETER)); };
+        if selected < 0 { return TsvectorValue::Error(tsvector_invalid_weight_error(code)); };
         if let TsvectorValue::Value(value) = input {
             let mut lexemes: Vec<TsvectorLexeme> = Vec::new();
             let mut i: usize = 0;

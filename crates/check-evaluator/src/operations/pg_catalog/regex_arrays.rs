@@ -91,7 +91,7 @@ fn regex_array_value(
             if let TextValue::Value(options) = flags {
                 let configuration = parse_regex_flags(options.as_str());
                 if configuration.valid == false {
-                    return ArrayValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                    return ArrayValue::Error(regex_invalid_option_error(configuration.invalid_flag));
                 };
                 if configuration.global {
                     if split {

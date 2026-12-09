@@ -4,7 +4,17 @@ fn range_input_space(ch: char) -> bool {
     ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\x0b' || ch == '\x0c'
 }
 
-fn range_input_bound(input: TextValue, kind: i32, cidr: bool, name: bool, alias_mode: i32, utf8: bool, enum_labels: &str, enum_count: i32) -> ArrayElement {
+fn range_input_bound(
+    input: TextValue,
+    kind: i32,
+    cidr: bool,
+    name: bool,
+    alias_mode: i32,
+    utf8: bool,
+    enum_labels: &str,
+    enum_count: i32,
+    element_type: &str,
+) -> ArrayElement {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -14,7 +24,13 @@ fn range_input_bound(input: TextValue, kind: i32, cidr: bool, name: bool, alias_
             // Uncaptured enum labels are held in the deployment's catalog.
             if enum_count < 0 { return array_element_unresolved(resolution_context(unresolved_flavor)); };
         };
-        return array_element_from_enum(scalar_enum_from_text(input, enum_labels, enum_count));
+        let formatted_enum = sql_error_format_type(element_type);
+        return array_element_from_enum(scalar_enum_from_text(
+            input,
+            enum_labels,
+            enum_count,
+            formatted_enum.as_str(),
+        ));
     };
     if kind == 8 {
         if name { return array_element_from_text(name_from_text(input)); };
@@ -157,11 +173,11 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
             };
         };
         if position >= end {
-            return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+            return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
         };
         let opening = chars[position];
         if opening != '[' && opening != '(' {
-            return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+            return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
         };
         position += 1;
         let mut lower_text = TextValue::Null;
@@ -169,7 +185,7 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
         let mut bound: usize = 0;
         while bound < 2 {
             if position >= end {
-                return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+                return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
             };
             let first = chars[position];
             let mut value = TextValue::Null;
@@ -179,7 +195,7 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
                 let mut scanning = true;
                 while scanning {
                     if position >= end {
-                        return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+                        return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
                     };
                     let ch = chars[position];
                     if quoted == false && (ch == ',' || ch == ')' || ch == ']') {
@@ -188,7 +204,7 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
                         position += 1;
                         if ch == '\\' {
                             if position >= end {
-                                return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+                                return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
                             };
                             content.push(chars[position]);
                             position += 1;
@@ -209,7 +225,7 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
             if bound == 0 {
                 lower_text = value;
                 if chars[position] != ',' {
-                    return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+                    return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
                 };
                 position += 1;
             } else {
@@ -219,7 +235,7 @@ pub fn prepare_range_text(input: TextValue) -> RangeTextPlan {
         }
         let closing = chars[position];
         if (closing != ')' && closing != ']') || position + 1 != end {
-            return RangeTextPlan::Error(make_sql_error(RANGE_INPUT_SYNTAX));
+            return RangeTextPlan::Error(sql_error_with_text(RANGE_INPUT_SYNTAX, "malformed range literal: \"", text.as_str(), "\""));
         };
         let mut flags = String::new();
         flags.push(opening);
@@ -523,7 +539,17 @@ fn range_text_bound_element(
     let name = support.comparison == 200 || support.comparison == 208 || element_type == "pg_catalog.name";
     let alias_mode = range_oid_alias_mode(support, element_type);
     let utf8 = range_support_jsonb_utf8(support) || support.comparison == 148;
-    range_input_bound(input, kind, cidr, name, alias_mode, utf8, enum_labels, enum_count)
+    range_input_bound(
+        input,
+        kind,
+        cidr,
+        name,
+        alias_mode,
+        utf8,
+        enum_labels,
+        enum_count,
+        element_type,
+    )
 }
 
 // range_in after range_parse, given what the subtype's input function made of each bound's text:

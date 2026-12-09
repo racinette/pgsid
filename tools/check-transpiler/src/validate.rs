@@ -1074,6 +1074,30 @@ pub(crate) fn collect_semantics(items: &[Item], semantics: &mut Semantics) -> Re
     Ok(())
 }
 
+fn contains_vector(name: &str, semantics: &Semantics, visiting: &mut BTreeSet<String>) -> bool {
+    if scalar(name) || semantics.copy.contains(name) {
+        return false;
+    }
+    if name.starts_with("Vec<") {
+        return true;
+    }
+    if !visiting.insert(name.to_string()) {
+        return false;
+    }
+    let has = if let Some(fields) = semantics.fields.get(name) {
+        fields.values().any(|field| contains_vector(field, semantics, visiting))
+    } else {
+        semantics.variants.iter().any(|((owner, _), payload)| {
+            owner == name
+                && payload
+                    .as_ref()
+                    .is_some_and(|ty| contains_vector(ty, semantics, visiting))
+        })
+    };
+    visiting.remove(name);
+    has
+}
+
 fn check_clone_types(items: &[Item], semantics: &Semantics) -> Result<()> {
     let mut exported_payloads = BTreeSet::new();
     let mut pending = items.iter().filter_map(|item| {
@@ -1114,7 +1138,8 @@ fn check_clone_types(items: &[Item], semantics: &Semantics) -> Result<()> {
             matches!(structure.vis, syn::Visibility::Inherited)
                 || matches!(&structure.vis, syn::Visibility::Restricted(restricted)
                     if restricted.in_token.is_none() && restricted.path.is_ident("crate"))
-                || (exported_payloads.contains(name)
+                || ((exported_payloads.contains(name)
+                    || !contains_vector(name, semantics, &mut BTreeSet::new()))
                     && structure.fields.iter().all(|field| matches!(field.vis, syn::Visibility::Public(_))))
         });
         if semantics.fields.get(name).is_some_and(|fields| {

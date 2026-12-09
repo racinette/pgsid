@@ -300,7 +300,15 @@ pub fn macaddr_from_text(input: TextValue) -> MacaddrValue {
         let text = MacText { chars };
         let parsed = macaddr_parse(&text);
         if parsed.valid == false {
-            return MacaddrValue::Error(make_sql_error(parsed.state));
+            if parsed.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
+                return MacaddrValue::Error(sql_error_with_text(
+                    SQL_ERROR_NUMERIC_OUT_OF_RANGE,
+                    "invalid octet value in \"macaddr\" value: \"",
+                    value.as_str(),
+                    "\"",
+                ));
+            }
+            return MacaddrValue::Error(sql_error_invalid_input("macaddr", value.as_str()));
         }
         return MacaddrValue::Value(parsed.address);
     }
@@ -329,7 +337,7 @@ pub fn macaddr8_from_text(input: TextValue) -> Macaddr8Value {
         let text = MacText { chars };
         let parsed = macaddr8_parse(&text);
         if parsed.valid == false {
-            return Macaddr8Value::Error(make_sql_error(parsed.state));
+            return Macaddr8Value::Error(sql_error_invalid_input("macaddr8", value.as_str()));
         }
         return Macaddr8Value::Value(parsed.address);
     }

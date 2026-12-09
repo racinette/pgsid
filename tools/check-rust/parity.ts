@@ -940,7 +940,7 @@ func TestChecksMatchPostgres(t *testing.T) {
         fixture.expected.kind !== 'Error'
           ? ''
           : fixture.expected.value.message
-            ? `(SqlError { state: ${fixture.expected.value.state}, message: ${rustStringLiteral(fixture.expected.value.message)} })`
+            ? `(make_sql_error_message(${fixture.expected.value.state}, ${rustStringLiteral(fixture.expected.value.message)}))`
             : `(make_sql_error(${fixture.expected.value.state}))`
       }`
       // A fixture that gives no message compares an error's SQLSTATE alone.
@@ -948,7 +948,7 @@ func TestChecksMatchPostgres(t *testing.T) {
         fixture.expected.kind === 'Error' && !fixture.expected.value.message
           ? `matches!(actual, CheckOutcome::Error(error) if error.state == ${fixture.expected.value.state})`
           : `actual == ${rustExpected}`
-      const rustAssertion = `{let actual=${check.entryName}(${args});let error=match actual {CheckOutcome::Error(error)=>error.state,_=>0};assert!(${rustCompared}, "${fixture.name} ${index}: unknown={} false={} null={} true={} error={}", actual==CheckOutcome::Unknown,actual==CheckOutcome::False,actual==CheckOutcome::Null,actual==CheckOutcome::True,error);}`
+      const rustAssertion = `{let actual=${check.entryName}(${args});let error=match &actual {CheckOutcome::Error(error)=>error.state,_=>0};assert!(${rustCompared}, "${fixture.name} ${index}: unknown={} false={} null={} true={} error={}", actual==CheckOutcome::Unknown,actual==CheckOutcome::False,actual==CheckOutcome::Null,actual==CheckOutcome::True,error);}`
       if (check.inputs.some((input) => input.type.startsWith('composite:'))) {
         const name = `checks_fixture_${index}`
         rustFixtureFunctions.push(`#[inline(never)]\nfn ${name}() {${rustAssertion}}`)

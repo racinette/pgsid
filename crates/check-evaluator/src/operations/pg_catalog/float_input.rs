@@ -203,7 +203,7 @@ fn float_exact_decimal(value: f64) -> NumericWork {
     }
 }
 
-fn float_input_single(layout: FloatInputLayout) -> Float4Value {
+fn float_input_single(layout: FloatInputLayout, raw: &str) -> Float4Value {
     if layout.zero {
         let mut bits: i32 = 0;
         if layout.negative {
@@ -224,7 +224,12 @@ fn float_input_single(layout: FloatInputLayout) -> Float4Value {
     if numeric_work_magnitude(magnitude.clone(), upper) >= 0
         || numeric_work_magnitude(magnitude.clone(), lower) <= 0
     {
-        return Float4Value::Error(make_sql_error(FLOAT_INPUT_RANGE));
+        return Float4Value::Error(sql_error_with_text(
+            FLOAT_INPUT_RANGE,
+            "\"",
+            raw,
+            "\" is out of range for type real",
+        ));
     }
     let estimate = layout.text.as_str().parse::<f64>().unwrap_or(0.0f64).abs();
     let mut bits = (estimate as f32).to_bits() as i32;
@@ -271,7 +276,7 @@ pub fn float4_from_text(input: TextValue) -> Float4Value {
     if let TextValue::Value(text) = input {
         let layout = decode_float_input(text.as_str());
         if layout.kind == 5 {
-            return Float4Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return Float4Value::Error(sql_error_invalid_input("real", text.as_str()));
         }
         if layout.kind == 1 {
             return make_float4_bits(2139095040);
@@ -288,12 +293,12 @@ pub fn float4_from_text(input: TextValue) -> Float4Value {
         // The number strtod read is checked for its range before the text after it.
         if layout.kind == 0 {
             let trailing = layout.trailing;
-            let single = float_input_single(layout);
+            let single = float_input_single(layout, text.as_str());
             if let Float4Value::Error(_) = single {
                 return single;
             };
             if trailing {
-                return Float4Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+                return Float4Value::Error(sql_error_invalid_input("real", text.as_str()));
             };
             return single;
         }
@@ -316,7 +321,7 @@ pub fn float8_from_text(input: TextValue) -> Float8Value {
     if let TextValue::Value(text) = input {
         let layout = decode_float_input(text.as_str());
         if layout.kind == 5 {
-            return Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return Float8Value::Error(sql_error_invalid_input("double precision", text.as_str()));
         }
         if layout.kind == 1 {
             return make_float8_bits(9218868437227405312i64);
@@ -334,7 +339,7 @@ pub fn float8_from_text(input: TextValue) -> Float8Value {
         if layout.kind == 0 {
             if layout.zero {
                 if layout.trailing {
-                    return Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+                    return Float8Value::Error(sql_error_invalid_input("double precision", text.as_str()));
                 }
                 let mut bits: i64 = 0i64;
                 if layout.negative {
@@ -345,10 +350,15 @@ pub fn float8_from_text(input: TextValue) -> Float8Value {
             let value = layout.text.as_str().parse::<f64>().unwrap_or(0.0f64);
             let infinity = 1.0f64 / 0.0f64;
             if value == 0.0f64 || value.abs() == infinity {
-                return Float8Value::Error(make_sql_error(FLOAT_INPUT_RANGE));
+                return Float8Value::Error(sql_error_with_text(
+                    FLOAT_INPUT_RANGE,
+                    "\"",
+                    text.as_str(),
+                    "\" is out of range for type double precision",
+                ));
             }
             if layout.trailing {
-                return Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+                return Float8Value::Error(sql_error_invalid_input("double precision", text.as_str()));
             }
             return make_float8_value(value);
         }

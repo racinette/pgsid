@@ -77,7 +77,8 @@ pub fn sql__pg_catalog__textcat__s76e(left: TextValue, right: TextValue) -> Text
     if let TextValue::Value(first) = left {
         if let TextValue::Value(second) = right {
             if text_concatenation_exceeds(first.as_str(), second.as_str()) {
-                return TextValue::Error(make_sql_error(TEXT_SEARCH_INTERNAL_ERROR));
+                let total = text_build_octets(first.as_str()) + text_build_octets(second.as_str()) + 4i64;
+                return TextValue::Error(sql_error_palloc(TEXT_SEARCH_INTERNAL_ERROR, total));
             }
             let mut output = first;
             output.push_str(second.as_str());
@@ -289,7 +290,10 @@ pub fn sql__pg_catalog__replace__gz9l(
                     return TextValue::Error(make_sql_error_message(TEXT_BUILD_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)"));
                 }
                 if output_size > 1073741819i64 {
-                    return TextValue::Error(make_sql_error(TEXT_SEARCH_INTERNAL_ERROR));
+                    return TextValue::Error(sql_error_palloc(
+                        TEXT_SEARCH_INTERNAL_ERROR,
+                        output_size + 4i64,
+                    ));
                 }
                 let mut output = String::new();
                 index = 0;

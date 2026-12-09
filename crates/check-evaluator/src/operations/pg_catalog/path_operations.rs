@@ -44,7 +44,7 @@ fn path_point_transform(input: PathValue, vector: PointValue, mode: i32) -> Path
         let mut points: Vec<PointPayload> = path.points;
         let mut index: usize = 0;
         while index < points.len() {
-            let point = point_arithmetic(PointValue::Value(points[index]), vector, mode);
+            let point = point_arithmetic(PointValue::Value(points[index]), vector.clone(), mode);
             if let PointValue::Error(error) = point {
                 return PathValue::Error(error);
             };
@@ -111,9 +111,9 @@ pub fn sql__pg_catalog__path_add__7wkx(left: PathValue, right: PathValue) -> Pat
             if path_concat_fits(a.points.len(), b.points.len()) == false {
                 return PathValue::Error(make_sql_error_message(PATH_TOO_MANY_POINTS, "too many points requested"));
             };
-            // The message names the size, which a message of the evaluator cannot hold.
             if path_concat_allocates(a.points.len(), b.points.len()) == false {
-                return PathValue::Error(make_sql_error(PATH_ALLOCATION));
+                let total = ((a.points.len() as i32) as i64) + ((b.points.len() as i32) as i64);
+                return PathValue::Error(sql_error_palloc(PATH_ALLOCATION, 16i64 + total * 16i64));
             };
             let mut points: Vec<PointPayload> = a.points;
             let mut index: usize = 0;

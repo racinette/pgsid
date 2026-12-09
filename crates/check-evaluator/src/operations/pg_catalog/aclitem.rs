@@ -100,7 +100,12 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
         let mut position = identifier.next;
         if position >= characters.len() || characters[position] != '=' {
             if identifier.value.as_str() != "group" && identifier.value.as_str() != "user" {
-                return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT));
+                return AclitemValue::Error(sql_error_with_text(
+                    ACLITEM_INVALID_TEXT,
+                    "unrecognized key word: \"",
+                    identifier.value.as_str(),
+                    "\"",
+                ));
             };
             identifier = aclitem_read_identifier(text.as_str(),position,limit,utf8);
             if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
@@ -194,6 +199,7 @@ fn aclitem_privileges(input: TextValue) -> Int8Value {
     if let TextValue::Error(error) = input { return Int8Value::Error(error); };
     if let TextValue::Null = input { return Int8Value::Null; };
     if let TextValue::Value(value) = input {
+        let raw_chars: Vec<char> = value.chars().collect();
         let uppercase = text_case_value(TextValue::Value(value), 1);
         if let TextValue::Value(text) = uppercase {
             let chars: Vec<char> = text.chars().collect();
@@ -207,9 +213,23 @@ fn aclitem_privileges(input: TextValue) -> Int8Value {
                 while position < limit && numeric_space(chars[position]) { position += 1; }
                 while limit > position && numeric_space(chars[limit - 1]) { limit = limit - 1; }
                 let mut name = String::new();
-                while position < limit { name.push(chars[position]); position += 1; }
+                let mut original = String::new();
+                while position < limit {
+                    name.push(chars[position]);
+                    if position < raw_chars.len() {
+                        original.push(raw_chars[position]);
+                    };
+                    position += 1;
+                }
                 let bit = aclitem_privilege(name.as_str());
-                if bit < 0i64 { return Int8Value::Error(make_sql_error(ACLITEM_INVALID_PARAMETER)); };
+                if bit < 0i64 {
+                    return Int8Value::Error(sql_error_with_text(
+                        ACLITEM_INVALID_PARAMETER,
+                        "unrecognized privilege type: \"",
+                        original.as_str(),
+                        "\"",
+                    ));
+                };
                 rights = integer_bits_combine(rights, bit, 1);
                 remaining = end < chars.len();
                 position = end + 1;
@@ -268,8 +288,8 @@ fn aclitem_role_match(left: AclitemValue, right: AclitemValue) -> BoolValue {
     if let AclitemValue::Unknown = right { unresolved_flavor = 1; };
     if let AclitemValue::Unimplemented = left { unresolved_flavor = 2; };
     if let AclitemValue::Unimplemented = right { unresolved_flavor = 2; };
-    let a = aclitem_catalog_facts(left);
-    let b = aclitem_catalog_facts(right);
+    let a = aclitem_catalog_facts(left.clone());
+    let b = aclitem_catalog_facts(right.clone());
     if a.public_grantee != b.public_grantee || a.invalid_grantor != b.invalid_grantor { return make_bool_value(false); };
     if let AclitemValue::Value(l) = left {
         if let AclitemValue::Value(r) = right { return make_bool_value(l.grantee == r.grantee && l.grantor == r.grantor); };
@@ -285,8 +305,8 @@ fn aclitem_covers(left: AclitemValue, right: AclitemValue) -> BoolValue {
     if let AclitemValue::Unimplemented = left { unresolved_flavor = 2; };
     if let AclitemValue::Unimplemented = right { unresolved_flavor = 2; };
     let mut condition_flavor_245_4: i32 = unresolved_flavor; if let AclitemValue::Unknown = left { if condition_flavor_245_4 < 1 { condition_flavor_245_4 = 1; }; }; if let AclitemValue::Unimplemented = left { condition_flavor_245_4 = 2; }; if let AclitemValue::Unknown = right { if condition_flavor_245_4 < 1 { condition_flavor_245_4 = 1; }; }; if let AclitemValue::Unimplemented = right { condition_flavor_245_4 = 2; }; if (left == AclitemValue::Unknown || left == AclitemValue::Unimplemented) || (right == AclitemValue::Unknown || right == AclitemValue::Unimplemented) { return bool_unresolved(condition_flavor_245_4); };
-    let a = aclitem_catalog_facts(left);
-    let b = aclitem_catalog_facts(right);
+    let a = aclitem_catalog_facts(left.clone());
+    let b = aclitem_catalog_facts(right.clone());
     if integer_bits_combine(a.privileges,b.privileges,0) != b.privileges
         || integer_bits_combine(a.grant_options,b.grant_options,0) != b.grant_options { return make_bool_value(false); };
     aclitem_role_match(left,right)
@@ -302,8 +322,8 @@ pub fn sql__pg_catalog__aclitemeq__cphl(left: AclitemValue, right: AclitemValue)
     if let AclitemValue::Error(error) = right { return BoolValue::Error(error); };
     let mut condition_flavor_261_4: i32 = unresolved_flavor; if let AclitemValue::Unknown = left { if condition_flavor_261_4 < 1 { condition_flavor_261_4 = 1; }; }; if let AclitemValue::Unimplemented = left { condition_flavor_261_4 = 2; }; if let AclitemValue::Unknown = right { if condition_flavor_261_4 < 1 { condition_flavor_261_4 = 1; }; }; if let AclitemValue::Unimplemented = right { condition_flavor_261_4 = 2; }; if (left == AclitemValue::Unknown || left == AclitemValue::Unimplemented) || (right == AclitemValue::Unknown || right == AclitemValue::Unimplemented) { return bool_unresolved(condition_flavor_261_4); };
     if left == AclitemValue::Null || right == AclitemValue::Null { return BoolValue::Null; };
-    let a = aclitem_catalog_facts(left);
-    let b = aclitem_catalog_facts(right);
+    let a = aclitem_catalog_facts(left.clone());
+    let b = aclitem_catalog_facts(right.clone());
     if a.privileges != b.privileges || a.grant_options != b.grant_options { return make_bool_value(false); };
     aclitem_role_match(left,right)
 }
@@ -383,7 +403,7 @@ pub fn sql__pg_catalog__aclcontains__90xb(input: ArrayValue, item: AclitemValue)
         let mut unknown = false;
         while position < array.elements.len() {
             let entry = array_element_to_aclitem(array.elements[position].clone());
-            let matched = aclitem_covers(entry,item);
+            let matched = aclitem_covers(entry,item.clone());
             if matched == BoolValue::Value(true) { return make_bool_value(true); };
             if matched != BoolValue::Value(false) { unknown = true; };
             if matched == BoolValue::Unknown && unresolved_flavor < 1 { unresolved_flavor = 1; };
@@ -445,7 +465,16 @@ pub fn sql__pg_catalog__acldefault__yt1r(object_type: InternalCharValue, owner: 
             if code == 112 { owner_rights = 12288i64; };
             if code == 116 { owner_rights = 512i64; };
             if code == 70 || code == 83 { owner_rights = 256i64; };
-            if owner_rights < 0i64 { return ArrayValue::Error(make_sql_error(ACLITEM_INTERNAL_ERROR)); };
+            if owner_rights < 0i64 {
+                let ch = char::from_u32(code as u32).unwrap_or('?');
+                let abbr = sql_error_char_text(ch);
+                return ArrayValue::Error(sql_error_with_text(
+                    ACLITEM_INTERNAL_ERROR,
+                    "unrecognized object type abbreviation: ",
+                    abbr.as_str(),
+                    "",
+                ));
+            };
             let mut elements: Vec<ArrayElement> = Vec::new();
             if world_rights != 0i64 {
                 elements.push(array_element_from_aclitem(make_aclitem_value(0i64,owner_id,world_rights,0i64)));

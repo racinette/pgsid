@@ -1,4 +1,4 @@
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct NullCountArguments {
     pub nulls: Int4Value,
     pub nonnulls: Int4Value,
@@ -39,7 +39,7 @@ pub fn append_null_count_argument(
     nullness: BoolValue,
 ) -> NullCountArguments {
     NullCountArguments {
-        nulls: null_count_step(input.nulls, nullness, true),
+        nulls: null_count_step(input.nulls, nullness.clone(), true),
         nonnulls: null_count_step(input.nonnulls, nullness, false),
     }
 }
@@ -47,7 +47,7 @@ pub fn append_null_count_argument(
 pub fn null_count_array_arguments(input: ArrayValue) -> NullCountArguments {
     if let ArrayValue::Error(error) = input {
         return NullCountArguments {
-            nulls: Int4Value::Error(error),
+            nulls: Int4Value::Error(error.clone()),
             nonnulls: Int4Value::Error(error),
         };
     };

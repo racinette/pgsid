@@ -101,7 +101,7 @@ pub fn sql__pg_catalog__date_part__jhr8(
     if let TimestamptzValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::Unimplemented = units { unresolved_flavor = 2; };
     if let TimestamptzValue::Unimplemented = input { unresolved_flavor = 2; };
-    let number = timezone_extract_number(units.clone(), input, session, limit, utf8);
+    let number = timezone_extract_number(units.clone(), input.clone(), session, limit, utf8);
     let clipped = name_from_text_context(units, limit, utf8);
     if let TextValue::Value(unit) = clipped {
         if let TimestamptzValue::Value(value) = input {

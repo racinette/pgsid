@@ -43,10 +43,18 @@ fn interval_trunc_units(units: TextValue, input: IntervalValue) -> IntervalValue
         if let IntervalValue::Value(span) = input {
             let code = temporal_unit_code(unit.as_str());
             if code == 0 || code == -2 {
-                return IntervalValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+                return IntervalValue::Error(sql_error_unit_not_recognized(
+                    TEMPORAL_FIELD_UNIT_ERROR,
+                    unit.as_str(),
+                    "interval",
+                ));
             };
             if code < 1 || code > 13 || code == 7 {
-                return IntervalValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+                return IntervalValue::Error(sql_error_unit_not_supported(
+                    TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                    unit.as_str(),
+                    "interval",
+                ));
             };
             if interval_special(span) != 0 {
                 return input;
@@ -183,7 +191,10 @@ pub fn sql__pg_catalog__date_bin__67ed(
                     return TimestampValue::Value(result);
                 };
                 if result == low || result == high {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(
+                        CLOCK_RANGE,
+                        "timestamp out of range",
+                    ));
                 };
                 return TimestampValue::Value(result);
             };
@@ -205,7 +216,7 @@ pub fn sql__pg_catalog__date_bin__0b5n(
     if let TimestamptzValue::Unimplemented = origin { unresolved_flavor = 2; };
     let source_time = interval_calendar_local_payload(input);
     let origin_time = interval_calendar_local_payload(origin);
-    let result = sql__pg_catalog__date_bin__67ed(stride, source_time, origin_time);
+    let result = sql__pg_catalog__date_bin__67ed(stride, source_time.clone(), origin_time.clone());
     if let TimestampValue::Error(error) = result {
         return TimestamptzValue::Error(error);
     };

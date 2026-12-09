@@ -17,9 +17,9 @@ pub fn money_from_captured_text(
     if let TextValue::Null = input {
         return MoneyValue::Null;
     };
-    let selected = scalar_enum_from_text(input, texts, count);
+    let selected = scalar_enum_from_text(input, texts, count, "");
     if let EnumValue::Value(_) = selected {
-        let encoded = enum_to_text(selected, units, count);
+        let encoded = enum_to_text(selected.clone(), units, count);
         let parsed = scalar_integer_from_text(encoded, 64);
         if let Int8Value::Value(value) = parsed {
             return make_money_value(value);
@@ -85,11 +85,14 @@ pub fn scalar_integer_from_text(input: TextValue, bits: i32) -> Int8Value {
             };
         };
         let mut minimum: i64 = -9223372036854775808i64;
+        let mut type_name = "bigint".to_owned();
         if bits == 16 {
             minimum = -32768i64;
+            type_name = "smallint".to_owned();
         };
         if bits == 32 {
             minimum = -2147483648i64;
+            type_name = "integer".to_owned();
         };
         let first = position;
         let mut number: i64 = 0i64;
@@ -101,7 +104,14 @@ pub fn scalar_integer_from_text(input: TextValue, bits: i32) -> Int8Value {
             let digit = scalar_input_digit(character) as i64;
             if digit >= 0i64 && digit < radix {
                 if over || number < minimum / radix {
-                    return Int8Value::Error(make_sql_error(SCALAR_INPUT_RANGE));
+                    return Int8Value::Error(sql_error_with_two_texts(
+                        SCALAR_INPUT_RANGE,
+                        "value \"",
+                        value.as_str(),
+                        "\" is out of range for type ",
+                        type_name.as_str(),
+                        "",
+                    ));
                 };
                 if number == minimum / radix && digit > 0i64 - minimum % radix {
                     over = true;
@@ -113,11 +123,11 @@ pub fn scalar_integer_from_text(input: TextValue, bits: i32) -> Int8Value {
                 position += 1;
             } else if character == '_' {
                 if (position == first && prefixed == false) || position + 1 >= chars.len() {
-                    return Int8Value::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return Int8Value::Error(sql_error_invalid_input(type_name.as_str(), value.as_str()));
                 };
                 let next = scalar_input_digit(chars[position + 1]) as i64;
                 if next < 0i64 || next >= radix {
-                    return Int8Value::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return Int8Value::Error(sql_error_invalid_input(type_name.as_str(), value.as_str()));
                 };
                 position += 1;
             } else {
@@ -125,16 +135,23 @@ pub fn scalar_integer_from_text(input: TextValue, bits: i32) -> Int8Value {
             };
         }
         if digits == false {
-            return Int8Value::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return Int8Value::Error(sql_error_invalid_input(type_name.as_str(), value.as_str()));
         };
         while position < chars.len() && numeric_space(chars[position]) {
             position += 1;
         }
         if position != chars.len() {
-            return Int8Value::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return Int8Value::Error(sql_error_invalid_input(type_name.as_str(), value.as_str()));
         };
         if over || (negative == false && number == minimum) {
-            return Int8Value::Error(make_sql_error(SCALAR_INPUT_RANGE));
+            return Int8Value::Error(sql_error_with_two_texts(
+                SCALAR_INPUT_RANGE,
+                "value \"",
+                value.as_str(),
+                "\" is out of range for type ",
+                type_name.as_str(),
+                "",
+            ));
         };
         if negative == false {
             number = 0i64 - number;
@@ -172,14 +189,19 @@ pub fn scalar_boolean_from_text(input: TextValue) -> BoolValue {
         }
         let result = scalar_boolean_word(TextValue::Value(clean));
         if let BoolValue::Error(_) = result {
-            return BoolValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return BoolValue::Error(sql_error_invalid_input("boolean", value.as_str()));
         };
         return result;
     };
     bool_unresolved(unresolved_flavor)
 }
 
-pub fn scalar_enum_from_text(input: TextValue, labels: &str, count: i32) -> EnumValue {
+pub fn scalar_enum_from_text(
+    input: TextValue,
+    labels: &str,
+    count: i32,
+    type_name: &str,
+) -> EnumValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -210,7 +232,14 @@ pub fn scalar_enum_from_text(input: TextValue, labels: &str, count: i32) -> Enum
         if ordinal < count && label == value {
             return make_enum_value(ordinal);
         };
-        return EnumValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+        return EnumValue::Error(sql_error_with_two_texts(
+            SCALAR_INPUT_INVALID,
+            "invalid input value for enum ",
+            type_name,
+            ": \"",
+            value.as_str(),
+            "\"",
+        ));
     };
     enum_unresolved(unresolved_flavor)
 }
@@ -252,7 +281,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             start += 1;
         };
         if start == end {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let mut radix: i32 = 10;
         let mut prefix_end = start;
@@ -277,7 +306,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             let character = characters[position];
             if character == '_' {
                 if position == start || position + 1 == end {
-                    return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
                 };
                 let before = jsonpath_scan_hex(characters[position - 1]);
                 let after = jsonpath_scan_hex(characters[position + 1]);
@@ -285,7 +314,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
                     || after < 0
                     || after >= radix
                 {
-                    return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
                 };
             } else {
                 clean.push(character);
@@ -312,23 +341,23 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             characters: normalized.chars().collect(),
         };
         if source.characters.len() == 0 {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let first = source.characters[0];
         if first == '.'
             && (source.characters.len() < 2 || numeric_wire_decimal_digit(source.characters[1]) < 0)
         {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         if numeric_wire_decimal_digit(first) < 0 && first != '.' {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let token = jsonpath_scan_number(&source, 0);
         if token.error != 0
             || token.end != source.characters.len()
             || (token.kind != JSONPATH_SCAN_INT && token.kind != JSONPATH_SCAN_NUMERIC)
         {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let parsed = jsonpath_numeric_literal(normalized.as_str());
         if let TextValue::Error(error) = parsed {
@@ -360,7 +389,7 @@ fn scalar_boolean_word(input: TextValue) -> BoolValue {
         if end - start == 1 && characters[start] == '0' {
             return BoolValue::Value(false);
         };
-        let mut result = BoolValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+        let mut result = BoolValue::Error(sql_error_invalid_input("boolean", value.as_str()));
         let words: Vec<char> = "truefalseyesnoonoff".chars().collect();
         let mut word: usize = 0;
         while word < 6 {

@@ -48,7 +48,7 @@ fn xpath_sql_unimplemented() -> XPathSqlResult {
 }
 
 fn xpath_sql_error(error: SqlError) -> XPathSqlResult {
-    XPathSqlResult { state: XPATH_RESULT_SQL_ERROR, present: BoolValue::Error(error), output: ArrayValue::Error(error) }
+    XPathSqlResult { state: XPATH_RESULT_SQL_ERROR, present: BoolValue::Error(error.clone()), output: ArrayValue::Error(error) }
 }
 
 fn xpath_sql_empty_namespaces() -> ArrayValue {
@@ -60,7 +60,7 @@ fn xpath_sql_empty_namespaces() -> ArrayValue {
 pub(crate) fn xpath_sql_array(input: XPathXmlResult) -> ArrayValue {
     let unresolved_flavor: i32 = 0;
     if input.state == XPATH_RESULT_SQL_ERROR { return ArrayValue::Error(input.error); };
-    if input.state < 0 { return ArrayValue::Error(make_sql_error(SQLSTATE_INVALID_XPATH)); };
+    if input.state < 0 { return ArrayValue::Error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "invalid XPath expression")); };
     if input.shaped == false { return array_unresolved(unresolved_flavor); };
     let mut elements: Vec<ArrayElement> = Vec::new(); let mut index: usize = 0;
     while index < input.values.len() {
@@ -137,7 +137,7 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
             if let ArrayElement::Text(value) = prefix { name = value; name_known = true; };
             if let ArrayElement::Text(value) = uri { address = value; uri_known = true; };
             if name_known == false || uri_known == false { return xpath_sql_unknown(XPATH_SQL_NAMESPACES); };
-            if name.as_str() == "" { return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_REGISTER)); };
+            if name.as_str() == "" { return xpath_sql_error(sql_error_with_two_texts(SQLSTATE_XML_NAMESPACE_REGISTER, "could not register XML namespace with name \"", name.as_str(), "\" and URI \"", address.as_str(), "\"")); };
             namespaces = xpath_namespaces_push(namespaces,name.as_str(),address.as_str()); index += 2;
         }
         let program = xpath_compile_with_limit(path.as_str(),limit);

@@ -34,16 +34,18 @@ pub(crate) fn prepare_json_populate(
     let mut hard = CheckOutcome::True;
     let mut active = true;
     let mut output = make_composite_fields(type_name);
-    if let CompositeValue::Error(error) = base {
+    let base_error = base.clone();
+    if let CompositeValue::Error(error) = base_error {
         status = CheckOutcome::Error(error);
     };
     if status == CheckOutcome::True {
-        if let JsonbInput::Error(error) = input {
+        let input_error = input.clone();
+        if let JsonbInput::Error(error) = input_error {
             status = CheckOutcome::Error(error);
         };
     };
     if let CheckOutcome::Error(_) = status {
-        hard = status;
+        hard = status.clone();
     };
     if status == CheckOutcome::True {
         if let CompositeValue::Unknown = base {
@@ -142,7 +144,8 @@ pub(crate) fn json_populate_select(input: JsonPopulateState, name: &str) -> Json
         if let TextValue::Null = selected {
             current = JsonbInput::Null;
         };
-        if let TextValue::Error(error) = selected {
+        let selected_error = selected.clone();
+        if let TextValue::Error(error) = selected_error {
             status = CheckOutcome::Error(error);
         };
         if let TextValue::Value(text) = selected {
@@ -210,7 +213,7 @@ pub(crate) fn json_populate_base_current(input: &JsonPopulateState) -> Composite
 }
 
 pub(crate) fn json_populate_nested_hard(input: &JsonPopulateState) -> CheckOutcome {
-    input.hard
+    input.hard.clone()
 }
 
 pub(crate) fn json_populate_domain_ready(input: &JsonPopulateState) -> bool {
@@ -230,7 +233,8 @@ pub(crate) fn json_populate_accept_domain(
         return input;
     };
     let mut status = input.status;
-    if let CompositeValue::Error(error) = output {
+    let output_error = output.clone();
+    if let CompositeValue::Error(error) = output_error {
         status = CheckOutcome::Error(error);
     };
     if let CompositeValue::Unknown = output {
@@ -266,7 +270,8 @@ pub(crate) fn json_populate_accept(
     let mut status = input.status;
     let mut output = input.output;
     let mut position = input.position;
-    if let ArrayElement::Error(error) = field {
+    let field_error = field.clone();
+    if let ArrayElement::Error(error) = field_error {
         status = CheckOutcome::Error(error);
     };
     if status == CheckOutcome::True {
@@ -303,7 +308,7 @@ pub(crate) fn finish_json_populate(input: JsonPopulateState) -> CompositeValue {
     if let CheckOutcome::Error(error) = hard {
         return CompositeValue::Error(error);
     };
-    let status = input.status;
+    let status = input.status.clone();
     if let CheckOutcome::Error(error) = status {
         return CompositeValue::Error(error);
     };
@@ -321,21 +326,21 @@ pub(crate) fn json_populate_guard(
     flag: BoolValue,
     safe: bool,
 ) -> JsonPopulateState {
-    let initial = input.hard;
+    let initial = input.hard.clone();
     if let CheckOutcome::Error(_) = initial {
         return input;
     };
     let mut status = input.status;
     let mut hard = input.hard;
-    if let BoolValue::Error(error) = flag {
-        status = CheckOutcome::Error(error);
-        hard = status;
-    };
     if safe == false && flag == BoolValue::Unknown && status != CheckOutcome::Unimplemented {
         status = CheckOutcome::Unknown;
     };
     if safe == false && flag == BoolValue::Unimplemented {
         status = CheckOutcome::Unimplemented;
+    };
+    if let BoolValue::Error(error) = flag {
+        status = CheckOutcome::Error(error);
+        hard = status.clone();
     };
     JsonPopulateState {
         input: input.input,
@@ -376,7 +381,7 @@ fn finish_json_populate_valid(input: JsonPopulateState) -> BoolValue {
     if let CheckOutcome::Error(error) = hard {
         return BoolValue::Error(error);
     };
-    let status = input.status;
+    let status = input.status.clone();
     if let CheckOutcome::Error(_) = status {
         return make_bool_value(false);
     };

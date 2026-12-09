@@ -492,7 +492,7 @@ fn multirange_element_direction(span: &RangePayload, element: ArrayElement) -> I
                 return make_int4_value(-1);
             };
         };
-        if multirange_order_known(compared) == false {
+        if multirange_order_known(compared.clone()) == false {
             return compared;
         };
     };
@@ -503,7 +503,7 @@ fn multirange_element_direction(span: &RangePayload, element: ArrayElement) -> I
                 return make_int4_value(1);
             };
         };
-        if multirange_order_known(compared) == false {
+        if multirange_order_known(compared.clone()) == false {
             return compared;
         };
     };

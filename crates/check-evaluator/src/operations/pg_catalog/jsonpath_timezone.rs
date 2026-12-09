@@ -2,12 +2,13 @@ fn jsonpath_temporal_session_finish(
     kind: i32,
     value: i64,
     zone: i32,
+    method: i32,
     precision: i32,
 ) -> JsonpathTemporalValue {
     let mut result = value;
     if precision != -1 {
         if precision < 0 {
-            return jsonpath_temporal_state(0, 0i64, 0, JSONPATH_EXEC_PARAMETER, false, true, 0);
+            return jsonpath_temporal_negative_precision(method, precision);
         };
         let mut digits = precision;
         if digits > 6 {
@@ -16,7 +17,7 @@ fn jsonpath_temporal_session_finish(
         if kind == 2 || kind == 3 {
             let scaled = clock_scale_value(TimeValue::Value(value), Int4Value::Value(digits));
             if let TimeValue::Error(error) = scaled {
-                return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+                return jsonpath_temporal_from_error(error, true);
             };
             if let TimeValue::Value(number) = scaled {
                 result = number;
@@ -24,7 +25,7 @@ fn jsonpath_temporal_session_finish(
         } else {
             let scaled = temporal_adjust_precision(value, digits);
             if let Int8Value::Error(error) = scaled {
-                return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+                return jsonpath_temporal_from_error(error, true);
             };
             if let Int8Value::Value(number) = scaled {
                 result = number;
@@ -43,8 +44,19 @@ fn jsonpath_temporal_convert_session(
     defaults: bool,
     utf8: bool,
 ) -> JsonpathTemporalValue {
+    let mut raw = String::new();
+    let copy = input.clone();
+    if let TextValue::Value(text) = copy {
+        raw = text;
+    };
     let parsed = jsonpath_temporal_decode_context(input, session, defaults, utf8);
-    let prior = jsonpath_temporal_convert_parsed(parsed, method, precision, use_timezone);
+    let prior = jsonpath_temporal_convert_parsed(
+        parsed.clone(),
+        raw.as_str(),
+        method,
+        precision,
+        use_timezone,
+    );
     if prior.unknown == false || session == "" {
         return prior;
     };
@@ -54,7 +66,7 @@ fn jsonpath_temporal_convert_session(
     if method == 104 && parsed.kind == 5 {
         let converted = sql__pg_catalog__date__h28y(TimestamptzValue::Value(parsed.value), session);
         if let DateValue::Error(error) = converted {
-            return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+            return jsonpath_temporal_from_error(error, true);
         };
         if let DateValue::Value(day) = converted {
             return jsonpath_temporal_state(1, day as i64, 0, 0, false, false, 0);
@@ -63,10 +75,10 @@ fn jsonpath_temporal_convert_session(
     if method == 109 && parsed.kind == 5 {
         let converted = sql__pg_catalog__time__az0x(TimestamptzValue::Value(parsed.value), session);
         if let TimeValue::Error(error) = converted {
-            return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+            return jsonpath_temporal_from_error(error, true);
         };
         if let TimeValue::Value(clock) = converted {
-            return jsonpath_temporal_session_finish(2, clock, 0, precision);
+            return jsonpath_temporal_session_finish(2, clock, 0, method, precision);
         };
     };
     if method == 126 {
@@ -79,20 +91,26 @@ fn jsonpath_temporal_convert_session(
                 sql__pg_catalog__timetz__sqdw(TimestamptzValue::Value(parsed.value), session);
         };
         if let TimetzValue::Error(error) = converted {
-            return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+            return jsonpath_temporal_from_error(error, true);
         };
         if let TimetzValue::Value(payload) = converted {
-            return jsonpath_temporal_session_finish(3, payload.time, payload.zone, precision);
+            return jsonpath_temporal_session_finish(
+                3,
+                payload.time,
+                payload.zone,
+                method,
+                precision,
+            );
         };
     };
     if method == 130 && parsed.kind == 5 {
         let converted =
             sql__pg_catalog__timestamp__i0gp(TimestamptzValue::Value(parsed.value), session);
         if let TimestampValue::Error(error) = converted {
-            return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+            return jsonpath_temporal_from_error(error, true);
         };
         if let TimestampValue::Value(local) = converted {
-            return jsonpath_temporal_session_finish(4, local, 0, precision);
+            return jsonpath_temporal_session_finish(4, local, 0, method, precision);
         };
     };
     if method == 132 {
@@ -100,7 +118,7 @@ fn jsonpath_temporal_convert_session(
         if parsed.kind == 1 {
             let promoted = sql__pg_catalog__timestamp__swxj(DateValue::Value(parsed.value as i32));
             if let TimestampValue::Error(error) = promoted {
-                return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+                return jsonpath_temporal_from_error(error, true);
             };
             if let TimestampValue::Value(value) = promoted {
                 local = value;
@@ -109,11 +127,17 @@ fn jsonpath_temporal_convert_session(
         let profile = session_timezone_profile(session, local, true);
         let converted = sql__pg_catalog__timestamptz__m17a(TimestampValue::Value(local), session);
         if let TimestamptzValue::Error(error) = converted {
-            return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+            return jsonpath_temporal_from_error(error, true);
         };
         if profile.valid {
             if let TimestamptzValue::Value(value) = converted {
-                return jsonpath_temporal_session_finish(5, value, 0 - profile.seconds, precision);
+                return jsonpath_temporal_session_finish(
+                    5,
+                    value,
+                    0 - profile.seconds,
+                    method,
+                    precision,
+                );
             };
         };
     };
@@ -126,7 +150,7 @@ fn jsonpath_temporal_compare_session(
     use_timezone: bool,
     session: &str,
 ) -> Int4Value {
-    let prior = jsonpath_temporal_compare_mode(left, right, use_timezone);
+    let prior = jsonpath_temporal_compare_mode(left.clone(), right.clone(), use_timezone);
     if prior != Int4Value::Unknown && prior != Int4Value::Unimplemented {
         return prior;
     };

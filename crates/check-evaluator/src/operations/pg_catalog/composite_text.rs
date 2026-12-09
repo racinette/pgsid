@@ -4,21 +4,26 @@ fn composite_text_space(ch: char) -> bool {
     ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u{000B}' || ch == '\u{000C}'
 }
 
+fn composite_text_syntax_error(characters: Vec<char>) -> SqlError {
+    let raw = sql_error_chars_text(characters);
+    sql_error_with_text(COMPOSITE_TEXT_SYNTAX, "malformed record literal: \"", raw.as_str(), "\"")
+}
+
 fn composite_text_read(input: CompositeTextPayload) -> CompositeTextPlan {
     let characters = input.characters;
     let mut position = input.position;
     if input.fields.len() > 0 {
         if position >= characters.len() {
-            return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeTextPlan::Error(composite_text_syntax_error(characters));
         };
         if characters[position] != ',' {
-            return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeTextPlan::Error(composite_text_syntax_error(characters));
         };
         position += 1;
     };
     let mut current = TextValue::Null;
     if position >= characters.len() {
-        return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+        return CompositeTextPlan::Error(composite_text_syntax_error(characters));
     };
     if characters[position] != ',' && characters[position] != ')' {
         let mut text = String::new();
@@ -26,7 +31,7 @@ fn composite_text_read(input: CompositeTextPayload) -> CompositeTextPlan {
         let mut done = false;
         while done == false {
             if position >= characters.len() {
-                return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+                return CompositeTextPlan::Error(composite_text_syntax_error(characters));
             };
             let ch = characters[position];
             if quoted == false && (ch == ',' || ch == ')') {
@@ -35,7 +40,7 @@ fn composite_text_read(input: CompositeTextPayload) -> CompositeTextPlan {
                 position += 1;
                 if ch == '\\' {
                     if position >= characters.len() {
-                        return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+                        return CompositeTextPlan::Error(composite_text_syntax_error(characters));
                     };
                     text.push(characters[position]);
                     position += 1;
@@ -92,10 +97,10 @@ pub fn prepare_composite_text(input: TextValue, expected: i32) -> CompositeTextP
             position += 1;
         }
         if position >= characters.len() {
-            return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeTextPlan::Error(composite_text_syntax_error(characters));
         };
         if characters[position] != '(' {
-            return CompositeTextPlan::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeTextPlan::Error(composite_text_syntax_error(characters));
         };
         position += 1;
         let fields: Vec<ArrayElement> = Vec::new();
@@ -190,17 +195,17 @@ pub fn finish_composite_text(input: CompositeTextPlan, type_name: &str) -> Compo
         let characters = payload.characters;
         let mut position = payload.position;
         if position >= characters.len() {
-            return CompositeValue::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeValue::Error(composite_text_syntax_error(characters));
         };
         if characters[position] != ')' {
-            return CompositeValue::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeValue::Error(composite_text_syntax_error(characters));
         };
         position += 1;
         while position < characters.len() && composite_text_space(characters[position]) {
             position += 1;
         }
         if position != characters.len() {
-            return CompositeValue::Error(make_sql_error(COMPOSITE_TEXT_SYNTAX));
+            return CompositeValue::Error(composite_text_syntax_error(characters));
         };
         return make_composite_value(CompositePayload {
             type_name: type_name.to_owned(),

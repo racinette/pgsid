@@ -42,7 +42,11 @@ fn jsonpath_abbreviation_resolve(
             };
         };
         if template {
-            return jsonpath_template_error(JSONPATH_TEMPLATE_RANGE, false);
+            return jsonpath_template_error_message(
+                JSONPATH_TEMPLATE_RANGE,
+                "timestamptz out of range",
+                false,
+            );
         };
         return jsonpath_temporal_invalid();
     };
@@ -94,15 +98,17 @@ fn jsonpath_temporal_decode_context(
             index += 1;
         }
         let local = jsonpath_temporal_decode(make_text_value(plain.as_str()));
-        let zoned = jsonpath_temporal_state(
-            parsed.kind,
-            local.value,
-            0,
-            local.error,
-            local.unknown,
-            local.hard,
-            local.flavor,
-        );
+        let zoned = JsonpathTemporalValue {
+            kind: parsed.kind,
+            value: local.value,
+            zone: 0,
+            error: local.error,
+            error_message: local.error_message,
+            unknown: local.unknown,
+            hard: local.hard,
+            flavor: local.flavor,
+            abbreviation_token: 0,
+        };
         return jsonpath_abbreviation_resolve(zoned, prefix.lookup, false);
     };
     parsed

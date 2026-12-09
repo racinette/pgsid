@@ -38,21 +38,21 @@ fn multirange_construct_median(
     c: usize,
 ) -> Int4Value {
     let ab = multirange_construct_order(input, a, b);
-    if multirange_order_known(ab) == false {
+    if multirange_order_known(ab.clone()) == false {
         return ab;
     };
     let bc = multirange_construct_order(input, b, c);
-    if multirange_order_known(bc) == false {
+    if multirange_order_known(bc.clone()) == false {
         return bc;
     };
-    if multirange_order_number(ab) < 0 && multirange_order_number(bc) < 0 {
+    if multirange_order_number(ab.clone()) < 0 && multirange_order_number(bc.clone()) < 0 {
         return make_int4_value(b as i32);
     };
-    if multirange_order_number(ab) >= 0 && multirange_order_number(bc) > 0 {
+    if multirange_order_number(ab.clone()) >= 0 && multirange_order_number(bc) > 0 {
         return make_int4_value(b as i32);
     };
     let ac = multirange_construct_order(input, a, c);
-    if multirange_order_known(ac) == false {
+    if multirange_order_known(ac.clone()) == false {
         return ac;
     };
     if multirange_order_number(ac) < 0 {
@@ -94,7 +94,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                 while position > start && shifting {
                     let compared =
                         multirange_construct_order(&input, order[position - 1], order[position]);
-                    if multirange_order_known(compared) == false {
+                    if multirange_order_known(compared.clone()) == false {
                         return multirange_order_failure(compared);
                     };
                     if multirange_order_number(compared) > 0 {
@@ -114,7 +114,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
             let mut presorted = true;
             while next < end && presorted {
                 let compared = multirange_construct_order(&input, order[next - 1], order[next]);
-                if multirange_order_known(compared) == false {
+                if multirange_order_known(compared.clone()) == false {
                     return multirange_order_failure(compared);
                 };
                 if multirange_order_number(compared) > 0 {
@@ -141,7 +141,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                         order[start + distance],
                         order[start + distance + distance],
                     );
-                    if multirange_order_known(lo_choice) == false {
+                    if multirange_order_known(lo_choice.clone()) == false {
                         return multirange_order_failure(lo_choice);
                     };
                     low = usize::try_from(multirange_order_number(lo_choice)).unwrap_or(0);
@@ -151,7 +151,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                         mid,
                         order[middle + distance],
                     );
-                    if multirange_order_known(mid_choice) == false {
+                    if multirange_order_known(mid_choice.clone()) == false {
                         return multirange_order_failure(mid_choice);
                     };
                     mid = usize::try_from(multirange_order_number(mid_choice)).unwrap_or(0);
@@ -161,13 +161,13 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                         order[end - 1 - distance],
                         high,
                     );
-                    if multirange_order_known(hi_choice) == false {
+                    if multirange_order_known(hi_choice.clone()) == false {
                         return multirange_order_failure(hi_choice);
                     };
                     high = usize::try_from(multirange_order_number(hi_choice)).unwrap_or(0);
                 };
                 let choice = multirange_construct_median(&input, low, mid, high);
-                if multirange_order_known(choice) == false {
+                if multirange_order_known(choice.clone()) == false {
                     return multirange_order_failure(choice);
                 };
                 pivot = usize::try_from(multirange_order_number(choice)).unwrap_or(0);
@@ -188,7 +188,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                 let mut advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = multirange_construct_order(&input, order[scan_low], pivot);
-                    if multirange_order_known(compared) == false {
+                    if multirange_order_known(compared.clone()) == false {
                         return multirange_order_failure(compared);
                     };
                     let comparison = multirange_order_number(compared);
@@ -207,7 +207,7 @@ fn multirange_construct_normalize(input: MultirangePayload) -> MultirangeValue {
                 advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = multirange_construct_order(&input, order[scan_high], pivot);
-                    if multirange_order_known(compared) == false {
+                    if multirange_order_known(compared.clone()) == false {
                         return multirange_order_failure(compared);
                     };
                     let comparison = multirange_order_number(compared);

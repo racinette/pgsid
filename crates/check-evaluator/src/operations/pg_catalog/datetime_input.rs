@@ -3003,7 +3003,7 @@ fn dt_local_seconds(decoded: DtDecoded) -> DtLocal {
 // tm2timestamp before the zone: state 0 the local microseconds, 1 out of range.
 fn dt_local_timestamp(decoded: DtDecoded) -> DtOutcome {
     if dt_valid_julian(decoded.year, decoded.mon) == false {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
     };
     let date = (dt_date2j(decoded.year, decoded.mon, decoded.mday) as i64) - 2451545i64;
     let time = (((decoded.hour as i64) * 60i64 + (decoded.minute as i64)) * 60i64
@@ -3011,20 +3011,20 @@ fn dt_local_timestamp(decoded: DtDecoded) -> DtOutcome {
         * 1000000i64
         + (decoded.fsec as i64);
     if date > 106751991i64 || date < -106751991i64 {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
     };
     let days = date * 86400000000i64;
     if (time > 0i64 && days > 9223372036854775807i64 - time)
         || (time < 0i64 && days < (-9223372036854775807i64 - 1i64) - time)
     {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
     };
     dt_value(days + time)
 }
 
 fn dt_timestamp_in_range(value: i64) -> DtOutcome {
     if value < -211813488000000000i64 || value >= 9223371331200000000i64 {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
     };
     dt_value(value)
 }
@@ -3092,11 +3092,11 @@ fn dt_finish(kind: i32, decoded: DtDecoded, offset: DtOutcome) -> DtOutcome {
     };
     if kind == 0 {
         if dt_valid_julian(decoded.year, decoded.mon) == false {
-            return dt_failed(DT_STATE_FIELD_OVERFLOW);
+            return dt_make_outcome(1, 0i64, 1, DT_STATE_FIELD_OVERFLOW);
         };
         let date = (dt_date2j(decoded.year, decoded.mon, decoded.mday) as i64) - 2451545i64;
         if date < -2451545i64 || date >= 2145031949i64 {
-            return dt_failed(DT_STATE_FIELD_OVERFLOW);
+            return dt_make_outcome(1, 0i64, 1, DT_STATE_FIELD_OVERFLOW);
         };
         return dt_value(date);
     };
@@ -3114,7 +3114,7 @@ fn dt_finish(kind: i32, decoded: DtDecoded, offset: DtOutcome) -> DtOutcome {
     if (shift > 0i64 && local.value > 9223372036854775807i64 - shift)
         || (shift < 0i64 && local.value < (-9223372036854775807i64 - 1i64) - shift)
     {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
     };
     dt_timestamp_in_range(local.value + shift)
 }
@@ -3272,47 +3272,101 @@ fn dt_outcome_flavor(outcome: DtOutcome) -> i32 {
     1
 }
 
-fn dt_date_value(outcome: DtOutcome) -> DateValue {
+fn dt_outcome_sql_error(outcome: DtOutcome, datatype: &str, raw: &str) -> SqlError {
+    if outcome.error == DT_STATE_FIELD_OVERFLOW {
+        if outcome.zone == 1 {
+            return sql_error_with_text(
+                DT_STATE_FIELD_OVERFLOW,
+                "date out of range: \"",
+                raw,
+                "\"",
+            );
+        };
+        if outcome.zone == 2 {
+            return sql_error_with_text(
+                DT_STATE_FIELD_OVERFLOW,
+                "timestamp out of range: \"",
+                raw,
+                "\"",
+            );
+        };
+        return sql_error_with_text(
+            DT_STATE_FIELD_OVERFLOW,
+            "date/time field value out of range: \"",
+            raw,
+            "\"",
+        );
+    };
+    if outcome.error == DT_STATE_INTERVAL_OVERFLOW {
+        return sql_error_with_text(
+            DT_STATE_INTERVAL_OVERFLOW,
+            "interval field value out of range: \"",
+            raw,
+            "\"",
+        );
+    };
+    if outcome.error == DT_STATE_TZDISP_OVERFLOW {
+        return sql_error_with_text(
+            DT_STATE_TZDISP_OVERFLOW,
+            "time zone displacement out of range: \"",
+            raw,
+            "\"",
+        );
+    };
+    if outcome.error == DT_STATE_INVALID {
+        return sql_error_with_two_texts(
+            DT_STATE_INVALID,
+            "invalid input syntax for type ",
+            datatype,
+            ": \"",
+            raw,
+            "\"",
+        );
+    };
+    make_sql_error(outcome.error)
+}
+
+fn dt_date_value(outcome: DtOutcome, raw: &str) -> DateValue {
     if outcome.state == 0 {
         return DateValue::Value(outcome.value as i32);
     };
     if outcome.state == 1 {
-        return DateValue::Error(make_sql_error(outcome.error));
+        return DateValue::Error(dt_outcome_sql_error(outcome, "date", raw));
     };
     date_unresolved(dt_outcome_flavor(outcome))
 }
 
-fn dt_timestamp_value(outcome: DtOutcome) -> TimestampValue {
+fn dt_timestamp_value(outcome: DtOutcome, raw: &str) -> TimestampValue {
     if outcome.state == 0 {
         return TimestampValue::Value(outcome.value);
     };
     if outcome.state == 1 {
-        return TimestampValue::Error(make_sql_error(outcome.error));
+        return TimestampValue::Error(dt_outcome_sql_error(outcome, "timestamp", raw));
     };
     timestamp_unresolved(dt_outcome_flavor(outcome))
 }
 
-fn dt_timestamptz_value(outcome: DtOutcome) -> TimestamptzValue {
+fn dt_timestamptz_value(outcome: DtOutcome, raw: &str) -> TimestamptzValue {
     if outcome.state == 0 {
         return TimestamptzValue::Value(outcome.value);
     };
     if outcome.state == 1 {
-        return TimestamptzValue::Error(make_sql_error(outcome.error));
+        return TimestamptzValue::Error(dt_outcome_sql_error(outcome, "timestamp with time zone", raw));
     };
     timestamptz_unresolved(dt_outcome_flavor(outcome))
 }
 
-fn dt_time_value(outcome: DtOutcome) -> TimeValue {
+fn dt_time_value(outcome: DtOutcome, raw: &str) -> TimeValue {
     if outcome.state == 0 {
         return TimeValue::Value(outcome.value);
     };
     if outcome.state == 1 {
-        return TimeValue::Error(make_sql_error(outcome.error));
+        return TimeValue::Error(dt_outcome_sql_error(outcome, "time", raw));
     };
     time_unresolved(dt_outcome_flavor(outcome))
 }
 
-fn dt_timetz_value(outcome: DtOutcome) -> TimetzValue {
+fn dt_timetz_value(outcome: DtOutcome, raw: &str) -> TimetzValue {
     if outcome.state == 0 {
         return TimetzValue::Value(TimetzPayload {
             time: outcome.value,
@@ -3320,7 +3374,7 @@ fn dt_timetz_value(outcome: DtOutcome) -> TimetzValue {
         });
     };
     if outcome.state == 1 {
-        return TimetzValue::Error(make_sql_error(outcome.error));
+        return TimetzValue::Error(dt_outcome_sql_error(outcome, "time with time zone", raw));
     };
     timetz_unresolved(dt_outcome_flavor(outcome))
 }
@@ -3336,7 +3390,7 @@ pub fn date_from_constant_text(input: TextValue) -> DateValue {
         return DateValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_date_value(dt_read_unlinked(text.as_str(), 0, 0));
+        return dt_date_value(dt_read_unlinked(text.as_str(), 0, 0), text.as_str());
     };
     date_unresolved(flavor)
 }
@@ -3350,7 +3404,7 @@ pub fn timestamp_from_constant_text(input: TextValue) -> TimestampValue {
         return TimestampValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamp_value(dt_read_unlinked(text.as_str(), 1, 0));
+        return dt_timestamp_value(dt_read_unlinked(text.as_str(), 1, 0), text.as_str());
     };
     timestamp_unresolved(flavor)
 }
@@ -3364,7 +3418,7 @@ pub fn timestamptz_from_constant_text(input: TextValue) -> TimestamptzValue {
         return TimestamptzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamptz_value(dt_read_unlinked(text.as_str(), 2, 0));
+        return dt_timestamptz_value(dt_read_unlinked(text.as_str(), 2, 0), text.as_str());
     };
     timestamptz_unresolved(flavor)
 }
@@ -3378,7 +3432,7 @@ pub fn time_from_constant_text(input: TextValue) -> TimeValue {
         return TimeValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_time_value(dt_read_unlinked(text.as_str(), 3, 0));
+        return dt_time_value(dt_read_unlinked(text.as_str(), 3, 0), text.as_str());
     };
     time_unresolved(flavor)
 }
@@ -3392,7 +3446,7 @@ pub fn timetz_from_constant_text(input: TextValue) -> TimetzValue {
         return TimetzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timetz_value(dt_read_unlinked(text.as_str(), 4, 0));
+        return dt_timetz_value(dt_read_unlinked(text.as_str(), 4, 0), text.as_str());
     };
     timetz_unresolved(flavor)
 }
@@ -4396,7 +4450,7 @@ fn dt_decode_iso_interval(text: &DtText) -> DtItm {
     itm
 }
 
-fn dt_interval_outcome(itm: DtItm) -> IntervalValue {
+fn dt_interval_outcome(itm: DtItm, raw: &str) -> IntervalValue {
     if itm.error == DT_UNDECIDED {
         return interval_unresolved(1);
     };
@@ -4409,7 +4463,7 @@ fn dt_interval_outcome(itm: DtItm) -> IntervalValue {
             error = DTERR_INTERVAL_OVERFLOW;
         };
         let failed = dt_error_outcome(error);
-        return IntervalValue::Error(make_sql_error(failed.error));
+        return IntervalValue::Error(dt_outcome_sql_error(failed, "interval", raw));
     };
     if itm.dtype == DTK_LATE {
         return make_interval_value(2147483647, 2147483647, 9223372036854775807i64);
@@ -4441,7 +4495,7 @@ fn dt_interval_read(input: &str, span: i32, standard: bool) -> IntervalValue {
         };
         itm = dt_decode_iso_interval(&raw);
     };
-    dt_interval_outcome(itm)
+    dt_interval_outcome(itm, input)
 }
 
 // The IntervalStyle code is 3 for sql_standard, 1, 2 or 4 for the others and 0 when not known.

@@ -601,7 +601,12 @@ fn network_set_masklen(left: NetworkValue, right: Int4Value, clear_host: bool) -
                 prefix = width;
             }
             if prefix < 0 || prefix > width {
-                return NetworkValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                return NetworkValue::Error(sql_error_with_i64(
+                    SQLSTATE_INVALID_PARAMETER_VALUE,
+                    "invalid mask length: ",
+                    prefix as i64,
+                    "",
+                ));
             }
             if clear_host {
                 let result = network_apply_prefix(address, prefix, false);
@@ -946,7 +951,7 @@ fn network_select(left: NetworkValue, right: NetworkValue, larger: bool) -> Netw
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right, true);
+    let result = network_compare(left.clone(), right.clone(), true);
     if let Int4Value::Error(error) = result {
         return NetworkValue::Error(error);
     }

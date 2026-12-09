@@ -9,9 +9,9 @@ pub fn interval_text_precision_context(
         let parsed = interval_from_text_fields_context(input, fields, style);
         return sql__pg_catalog__interval__drcl(parsed, modifier);
     };
-    let ordinary = interval_from_text_fields_context(input.clone(), fields, 1);
+    let ordinary = interval_from_text_fields_context(input.clone(), fields.clone(), 1);
     let standard = interval_from_text_fields_context(input, fields, 3);
-    let first = sql__pg_catalog__interval__drcl(ordinary, modifier);
+    let first = sql__pg_catalog__interval__drcl(ordinary, modifier.clone());
     let second = sql__pg_catalog__interval__drcl(standard, modifier);
     interval_input_agreement(first, second)
 }
@@ -250,7 +250,12 @@ pub fn sql__pg_catalog__interval__drcl(input: IntervalValue, modifier: Int4Value
                                 time = (time / 60000000i64) * 60000000i64;
                             } else {
                                 if field_mask != 32767 && field_mask != 4096 && field_mask != 7176 && field_mask != 7168 && field_mask != 6144 {
-                                    return IntervalValue::Error(make_sql_error(INTERVAL_MATH_INTERNAL));
+                                    return IntervalValue::Error(sql_error_with_i64(
+                                        INTERVAL_MATH_INTERNAL,
+                                        "unrecognized interval typmod: ",
+                                        typmod as i64,
+                                        "",
+                                    ));
                                 };
                             };
                         };
@@ -259,7 +264,12 @@ pub fn sql__pg_catalog__interval__drcl(input: IntervalValue, modifier: Int4Value
             };
             if precision != 65535 {
                 if precision > 6 {
-                    return IntervalValue::Error(make_sql_error(INTERVAL_MATH_PARAMETER));
+                    return IntervalValue::Error(sql_error_with_i64(
+                        INTERVAL_MATH_PARAMETER,
+                        "interval(",
+                        precision as i64,
+                        ") precision must be between 0 and 6",
+                    ));
                 };
                 let mut scale = 1i64;
                 let mut digits: i32 = 6;
@@ -332,7 +342,7 @@ pub fn sql__pg_catalog__make_interval__nlc1(
     if let Int4Value::Value(n) = days { d = n; }
     if let Int4Value::Value(n) = hours { h = n; }
     if let Int4Value::Value(n) = minutes { min = n; }
-    let known_seconds = float8_semantic(seconds);
+    let known_seconds = float8_semantic(seconds.clone());
     if let Float8Value::Value(bits) = known_seconds { sec = float8_number(bits); }
     if sec != sec || sec.abs() == float8_number(9218868437227405312i64) {
         return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));

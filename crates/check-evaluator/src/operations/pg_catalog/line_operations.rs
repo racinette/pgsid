@@ -27,8 +27,8 @@ fn line_nonvertical_intersection(first: LinePayload, second: LinePayload) -> Poi
     let a2 = line_coefficient(second, 0);
     let b2 = line_coefficient(second, 1);
     let c2 = line_coefficient(second, 2);
-    let ratio = sql__pg_catalog__float8div__kumj(b2, b1);
-    let scaled = sql__pg_catalog__float8mul__d3nd(a1, ratio);
+    let ratio = sql__pg_catalog__float8div__kumj(b2.clone(), b1.clone());
+    let scaled = sql__pg_catalog__float8mul__d3nd(a1.clone(), ratio);
     if let Float8Value::Error(error) = scaled {
         return PointValue::Error(error);
     };
@@ -39,17 +39,17 @@ fn line_nonvertical_intersection(first: LinePayload, second: LinePayload) -> Poi
         };
     };
     let numerator = sql__pg_catalog__float8mi__r1nu(
-        sql__pg_catalog__float8mul__d3nd(b1, c2),
-        sql__pg_catalog__float8mul__d3nd(b2, c1),
+        sql__pg_catalog__float8mul__d3nd(b1.clone(), c2),
+        sql__pg_catalog__float8mul__d3nd(b2.clone(), c1.clone()),
     );
     let denominator = sql__pg_catalog__float8mi__r1nu(
-        sql__pg_catalog__float8mul__d3nd(a1, b2),
-        sql__pg_catalog__float8mul__d3nd(a2, b1),
+        sql__pg_catalog__float8mul__d3nd(a1.clone(), b2),
+        sql__pg_catalog__float8mul__d3nd(a2, b1.clone()),
     );
     let x = sql__pg_catalog__float8div__kumj(numerator, denominator);
     let y = sql__pg_catalog__float8div__kumj(
         sql__pg_catalog__float8um__3uy5(sql__pg_catalog__float8pl__g3ou(
-            sql__pg_catalog__float8mul__d3nd(a1, x),
+            sql__pg_catalog__float8mul__d3nd(a1, x.clone()),
             c1,
         )),
         b1,
@@ -207,7 +207,7 @@ pub fn sql__pg_catalog__line_distance__a9ql(left: LineValue, right: LineValue) -
     if left == LineValue::Null || right == LineValue::Null {
         return Float8Value::Null;
     };
-    let intersection = line_intersection(left, right);
+    let intersection = line_intersection(left.clone(), right.clone());
     if let PointValue::Error(error) = intersection {
         return Float8Value::Error(error);
     };
@@ -262,7 +262,7 @@ fn line_inverse_slope(line: LinePayload) -> Float8Value {
     };
     sql__pg_catalog__float8div__kumj(line_coefficient(line, 1), line_coefficient(line, 0))
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LineProjection {
     point: PointValue,
     distance: Float8Value,
@@ -270,13 +270,13 @@ struct LineProjection {
 fn line_project_point(point: PointValue, line: LineValue) -> LineProjection {
     if let PointValue::Error(error) = point {
         return LineProjection {
-            point: PointValue::Error(error),
+            point: PointValue::Error(error.clone()),
             distance: Float8Value::Error(error),
         };
     };
     if let LineValue::Error(error) = line {
         return LineProjection {
-            point: PointValue::Error(error),
+            point: PointValue::Error(error.clone()),
             distance: Float8Value::Error(error),
         };
     };
@@ -306,7 +306,7 @@ fn line_project_point(point: PointValue, line: LineValue) -> LineProjection {
             let projected = line_intersection(perpendicular, line);
             if let PointValue::Error(error) = projected {
                 return LineProjection {
-                    point: projected,
+                    point: PointValue::Error(error.clone()),
                     distance: Float8Value::Error(error),
                 };
             };
@@ -316,7 +316,7 @@ fn line_project_point(point: PointValue, line: LineValue) -> LineProjection {
                     distance: Float8Value::UnspecifiedNan,
                 };
             };
-            let distance = sql__pg_catalog__point_distance__2haq(projected, point);
+            let distance = sql__pg_catalog__point_distance__2haq(projected.clone(), point);
             return LineProjection {
                 point: projected,
                 distance: distance,

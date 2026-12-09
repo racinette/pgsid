@@ -69,7 +69,7 @@ pub fn sql__pg_catalog__lseg_send__kc2a(input: LsegValue) -> ByteaValue {
         if value.wire_known == false {
             return ByteaValue::Unspecified(32);
         };
-        let first = sql__pg_catalog__point_send__kuoa(lseg_endpoint(input, false));
+        let first = sql__pg_catalog__point_send__kuoa(lseg_endpoint(input.clone(), false));
         let second = sql__pg_catalog__point_send__kuoa(lseg_endpoint(input, true));
         return sql__pg_catalog__byteacat__zitv(first, second);
     };
@@ -94,7 +94,7 @@ fn lseg_equal(left: LsegValue, right: LsegValue, different: bool) -> BoolValue {
         return BoolValue::Null;
     };
     let first =
-        sql__pg_catalog__point_eq__5be0(lseg_endpoint(left, false), lseg_endpoint(right, false));
+        sql__pg_catalog__point_eq__5be0(lseg_endpoint(left.clone(), false), lseg_endpoint(right.clone(), false));
     if first == BoolValue::Value(false) {
         return make_bool_value(different);
     };
@@ -106,7 +106,7 @@ fn lseg_equal(left: LsegValue, right: LsegValue, different: bool) -> BoolValue {
     second
 }
 fn lseg_length_value(input: LsegValue) -> Float8Value {
-    sql__pg_catalog__point_distance__2haq(lseg_endpoint(input, false), lseg_endpoint(input, true))
+    sql__pg_catalog__point_distance__2haq(lseg_endpoint(input.clone(), false), lseg_endpoint(input, true))
 }
 fn lseg_length_relation(left: LsegValue, right: LsegValue, mode: i32) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
@@ -134,8 +134,8 @@ fn lseg_length_relation(left: LsegValue, right: LsegValue, mode: i32) -> BoolVal
     if let Float8Value::Error(error) = second {
         return BoolValue::Error(error);
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
     if let Float8Value::Value(aa) = a {
         if let Float8Value::Value(bb) = b {
             let x = float8_number(aa);
@@ -168,7 +168,7 @@ fn lseg_midpoint(input: LsegValue) -> PointValue {
         let two = make_float8_value(2.0f64);
         let x = sql__pg_catalog__float8div__kumj(
             sql__pg_catalog__float8pl__g3ou(make_float8_bits(value.x1), make_float8_bits(value.x2)),
-            two,
+            two.clone(),
         );
         let y = sql__pg_catalog__float8div__kumj(
             sql__pg_catalog__float8pl__g3ou(make_float8_bits(value.y1), make_float8_bits(value.y2)),
@@ -181,11 +181,11 @@ fn lseg_midpoint(input: LsegValue) -> PointValue {
 fn lseg_orientation(input: LsegValue, vertical: bool) -> BoolValue {
     if vertical {
         return sql__pg_catalog__point_vert__v6kr(
-            lseg_endpoint(input, false),
+            lseg_endpoint(input.clone(), false),
             lseg_endpoint(input, true),
         );
     };
-    sql__pg_catalog__point_horiz__tsjw(lseg_endpoint(input, false), lseg_endpoint(input, true))
+    sql__pg_catalog__point_horiz__tsjw(lseg_endpoint(input.clone(), false), lseg_endpoint(input, true))
 }
 fn lseg_slope(input: LsegValue, inverse: bool) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
@@ -193,7 +193,7 @@ fn lseg_slope(input: LsegValue, inverse: bool) -> Float8Value {
     if let LsegValue::Unimplemented = input { unresolved_flavor = 2; };
     if inverse == false {
         return sql__pg_catalog__slope__xxph(
-            lseg_endpoint(input, false),
+            lseg_endpoint(input.clone(), false),
             lseg_endpoint(input, true),
         );
     };
@@ -244,8 +244,8 @@ fn lseg_direction_relation(left: LsegValue, right: LsegValue, perpendicular: boo
     if let Float8Value::Error(error) = second {
         return BoolValue::Error(error);
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
     if let Float8Value::Value(aa) = a {
         if let Float8Value::Value(bb) = b {
             return make_bool_value(geometric_coordinate_equal(

@@ -5,6 +5,7 @@ pub struct JsonPopulateArrayPayload {
     pub text: ArrayTextPayload,
     pub values: Vec<JsonbInput>,
     pub hard_index: i32,
+    pub hard_ndims: i32,
 }
 
 #[derive(Clone)]
@@ -41,7 +42,7 @@ fn json_populate_array_element(input: JsonbInput, position: i32, utf8: bool) -> 
     let index = make_int4_value(position);
     let raw = input.clone();
     if let JsonbInput::Json(value) = raw {
-        let selected = json_read_element_context(JsonValue::Value(value), index, false, utf8);
+        let selected = json_read_element_context(JsonValue::Value(value), index.clone(), false, utf8);
         if let TextValue::Error(error) = selected {
             return JsonbInput::Error(error);
         };
@@ -92,6 +93,7 @@ pub(crate) fn prepare_json_populate_array(
             text: prepare_array_text(text, box_delimiter, nulls),
             values: values,
             hard_index: -1,
+            hard_ndims: 0,
         };
     };
     let count = json_populate_array_length(input.clone());
@@ -171,12 +173,20 @@ pub(crate) fn prepare_json_populate_array(
         };
     }
     let mut hard_index: i32 = -1;
+    let mut hard_ndims: i32 = 0;
     if failed == false && ndims > 6 {
         hard_index = events.len() as i32;
-        events.push(ArrayTextEvent::Error(make_sql_error(
+        hard_ndims = ndims as i32;
+        let dim_error = sql_error_with_two_i64(
             JSON_POPULATE_ARRAY_LIMIT,
-        )));
-        values.push(JsonbInput::Error(make_sql_error(JSON_POPULATE_ARRAY_LIMIT)));
+            "number of array dimensions (",
+            (ndims as i32) as i64,
+            ") exceeds the maximum allowed (",
+            6i64,
+            ")",
+        );
+        events.push(ArrayTextEvent::Error(dim_error.clone()));
+        values.push(JsonbInput::Error(dim_error));
     };
     let mut output: Vec<ArrayDimension> = Vec::new();
     let mut position: usize = 0;
@@ -203,6 +213,7 @@ pub(crate) fn prepare_json_populate_array(
         },
         values: values,
         hard_index: hard_index,
+        hard_ndims: hard_ndims,
     }
 }
 
@@ -216,7 +227,14 @@ pub(crate) fn json_populate_array_hard(
 ) -> CheckOutcome {
     if let Int4Value::Value(position) = index {
         if input.hard_index >= 0 && position > input.hard_index {
-            return CheckOutcome::Error(make_sql_error(JSON_POPULATE_ARRAY_LIMIT));
+            return CheckOutcome::Error(sql_error_with_two_i64(
+                JSON_POPULATE_ARRAY_LIMIT,
+                "number of array dimensions (",
+                input.hard_ndims as i64,
+                ") exceeds the maximum allowed (",
+                6i64,
+                ")",
+            ));
         };
     };
     CheckOutcome::True

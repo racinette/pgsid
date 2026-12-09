@@ -9,7 +9,12 @@ fn temporal_adjust_precision(value: i64, precision: i32) -> Int8Value {
         return Int8Value::Value(value);
     }
     if precision < 0 || precision > 6 {
-        return Int8Value::Error(make_sql_error(TEMPORAL_PRECISION_ERROR));
+        return Int8Value::Error(sql_error_with_i64(
+            TEMPORAL_PRECISION_ERROR,
+            "timestamp(",
+            precision as i64,
+            ") precision must be between 0 and 6",
+        ));
     }
     let mut scale: i64 = 1000000i64;
     let mut index: i32 = 0;

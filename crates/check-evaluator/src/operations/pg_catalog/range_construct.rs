@@ -18,7 +18,7 @@ fn range_profiled_compare(
     if let ArrayElement::Unimplemented = lower { unresolved_flavor = 2; };
     if let ArrayElement::Unimplemented = upper { unresolved_flavor = 2; };
     let pair = array_comparison_pair(lower.clone(), upper.clone(), false);
-    if array_pair_requires_scalar(pair) == false {
+    if array_pair_requires_scalar(pair.clone()) == false {
         return pair;
     };
     if index >= profile.nodes.len() || other_index >= other.nodes.len() {
@@ -33,7 +33,13 @@ fn range_profiled_compare(
         let mut local_flavor_33_8: i32 = unresolved_flavor; if let Int4Value::Unknown = pair { if local_flavor_33_8 < 1 { local_flavor_33_8 = 1; }; }; if let Int4Value::Unimplemented = pair { local_flavor_33_8 = 2; }; return int4_unresolved(local_flavor_33_8);
     };
     if node.missing_comparison {
-        return Int4Value::Error(make_sql_error(RANGE_ARRAY_COMPARISON_UNDEFINED));
+        let formatted = sql_error_format_type(node.type_name.as_str());
+        return Int4Value::Error(sql_error_with_text(
+            RANGE_ARRAY_COMPARISON_UNDEFINED,
+            "could not identify a comparison function for type ",
+            formatted.as_str(),
+            "",
+        ));
     };
     if node.kind == 44 {
         if node.comparison != 44 || node.type_name != peer.type_name {
@@ -52,23 +58,28 @@ fn range_profiled_compare(
         let mut result = array_comparison_initial(&frame);
         let mut position = make_int4_value(0);
         let mut field: usize = 0;
-        while array_comparison_continues(&frame, position, result) {
-            let a = array_comparison_element_at(&frame, position, false);
-            let b = array_comparison_element_at(&frame, position, true);
+        while array_comparison_continues(&frame, position.clone(), result.clone()) {
+            let a = array_comparison_element_at(&frame, position.clone(), false);
+            let b = array_comparison_element_at(&frame, position.clone(), true);
             let entry = node.fields[field].clone();
             let other_entry = peer.fields[field].clone();
             let mut available: i32 = 0;
             if entry.comparison_available && other_entry.comparison_available {
                 available = 1;
             };
+            let left_formatted = sql_error_format_type(entry.type_name.as_str());
+            let right_formatted = sql_error_format_type(other_entry.type_name.as_str());
             result = record_comparison_pair(
                 a.clone(),
                 b.clone(),
                 entry.type_name == other_entry.type_name,
                 available,
                 false,
+                left_formatted.as_str(),
+                right_formatted.as_str(),
+                (field as i32) + 1,
             );
-            if array_pair_requires_scalar(result) {
+            if array_pair_requires_scalar(result.clone()) {
                 result = array_order_step(range_profiled_compare(
                     a,
                     b,
@@ -139,9 +150,9 @@ fn range_profiled_compare(
     );
     let mut result = array_comparison_initial(&plan);
     let mut position = make_int4_value(0);
-    while array_comparison_continues(&plan, position, result) {
-        let a = array_comparison_element_at(&plan, position, false);
-        let b = array_comparison_element_at(&plan, position, true);
+    while array_comparison_continues(&plan, position.clone(), result.clone()) {
+        let a = array_comparison_element_at(&plan, position.clone(), false);
+        let b = array_comparison_element_at(&plan, position.clone(), true);
         result = array_order_step(range_profiled_compare(
             a, b, profile, node.child, other, peer.child,
         ));

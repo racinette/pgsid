@@ -38,7 +38,7 @@ fn regex_boolean(
             if let TextValue::Value(flags_value) = flags {
                 let configuration = parse_regex_flags(flags_value.as_str());
                 if configuration.valid == false {
-                    return BoolValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                    return BoolValue::Error(regex_invalid_option_error(configuration.invalid_flag));
                 }
                 if configuration.global {
                     return BoolValue::Error(make_sql_error_message(

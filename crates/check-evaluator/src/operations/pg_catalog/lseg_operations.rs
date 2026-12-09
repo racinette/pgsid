@@ -120,15 +120,15 @@ fn segment_contains_point(segment: LsegValue, point: PointValue) -> BoolValue {
     if let PointValue::Unknown = point { unresolved_flavor = 1; };
     if let LsegValue::Unimplemented = segment { unresolved_flavor = 2; };
     if let PointValue::Unimplemented = point { unresolved_flavor = 2; };
-    let status = segment_point_status(segment, point);
+    let status = segment_point_status(segment.clone(), point.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
-    let first = sql__pg_catalog__point_distance__2haq(point, lseg_endpoint(segment, false));
+    let first = sql__pg_catalog__point_distance__2haq(point.clone(), lseg_endpoint(segment.clone(), false));
     if let Float8Value::Error(error) = first {
         return BoolValue::Error(error);
     };
-    let second = sql__pg_catalog__point_distance__2haq(point, lseg_endpoint(segment, true));
+    let second = sql__pg_catalog__point_distance__2haq(point, lseg_endpoint(segment.clone(), true));
     if let Float8Value::Error(error) = second {
         return BoolValue::Error(error);
     };
@@ -136,9 +136,9 @@ fn segment_contains_point(segment: LsegValue, point: PointValue) -> BoolValue {
     if let Float8Value::Error(error) = length {
         return BoolValue::Error(error);
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
-    let c = float8_semantic(length);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
+    let c = float8_semantic(length.clone());
     if let Float8Value::Value(x) = a {
         if let Float8Value::Value(y) = b {
             if let Float8Value::Value(z) = c {
@@ -159,54 +159,54 @@ fn segment_promote_line(segment: LsegValue) -> LineValue {
     if segment == LsegValue::Null {
         return LineValue::Null;
     };
-    let first = lseg_endpoint(segment, false);
+    let first = lseg_endpoint(segment.clone(), false);
     if let PointValue::Value(origin) = first {
         return line_from_origin_slope(origin, lseg_slope(segment, false));
     };
     let mut local_flavor_164_4: i32 = unresolved_flavor; if let PointValue::Unknown = first { if local_flavor_164_4 < 1 { local_flavor_164_4 = 1; }; }; if let PointValue::Unimplemented = first { local_flavor_164_4 = 2; }; line_unresolved(local_flavor_164_4)
 }
 fn segment_line_intersection(segment: LsegValue, line: LineValue) -> PointValue {
-    let status = segment_line_status(segment, line);
+    let status = segment_line_status(segment.clone(), line.clone());
     if status != BoolValue::Value(true) {
         return segment_point_from_status(status);
     };
-    let intersection = line_intersection(segment_promote_line(segment), line);
+    let intersection = line_intersection(segment_promote_line(segment.clone()), line);
     if let PointValue::Error(error) = intersection {
         return PointValue::Error(error);
     };
     if intersection == PointValue::Null || (intersection == PointValue::Unknown || intersection == PointValue::Unimplemented) {
         return intersection;
     };
-    let contains = segment_contains_point(segment, intersection);
+    let contains = segment_contains_point(segment.clone(), intersection.clone());
     if contains == BoolValue::Value(false) {
         return PointValue::Null;
     };
     if contains != BoolValue::Value(true) {
         return segment_point_from_status(contains);
     };
-    let first = lseg_endpoint(segment, false);
+    let first = lseg_endpoint(segment.clone(), false);
     let second = lseg_endpoint(segment, true);
-    if sql__pg_catalog__point_eq__5be0(first, intersection) == BoolValue::Value(true) {
+    if sql__pg_catalog__point_eq__5be0(first.clone(), intersection.clone()) == BoolValue::Value(true) {
         return first;
     };
-    if sql__pg_catalog__point_eq__5be0(second, intersection) == BoolValue::Value(true) {
+    if sql__pg_catalog__point_eq__5be0(second.clone(), intersection.clone()) == BoolValue::Value(true) {
         return second;
     };
     intersection
 }
 fn segment_intersection(left: LsegValue, right: LsegValue) -> PointValue {
-    let status = segment_pair_status(left, right);
+    let status = segment_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return segment_point_from_status(status);
     };
-    let intersection = segment_line_intersection(left, segment_promote_line(right));
+    let intersection = segment_line_intersection(left, segment_promote_line(right.clone()));
     if let PointValue::Error(error) = intersection {
         return PointValue::Error(error);
     };
     if intersection == PointValue::Null || (intersection == PointValue::Unknown || intersection == PointValue::Unimplemented) {
         return intersection;
     };
-    let contains = segment_contains_point(right, intersection);
+    let contains = segment_contains_point(right, intersection.clone());
     if contains == BoolValue::Value(false) {
         return PointValue::Null;
     };
@@ -227,22 +227,22 @@ fn segment_intersection_result(point: PointValue) -> BoolValue {
     };
     make_bool_value(point != PointValue::Null)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SegmentClosest {
     point: PointValue,
     distance: Float8Value,
 }
 fn segment_closest_from_status(status: BoolValue) -> SegmentClosest {
     SegmentClosest {
-        point: segment_point_from_status(status),
+        point: segment_point_from_status(status.clone()),
         distance: segment_float_from_status(status),
     }
 }
 fn segment_closest_error(distance: Float8Value) -> SegmentClosest {
     if let Float8Value::Error(error) = distance {
         return SegmentClosest {
-            point: PointValue::Error(error),
-            distance: distance,
+            point: PointValue::Error(error.clone()),
+            distance: Float8Value::Error(error),
         };
     };
     SegmentClosest {
@@ -251,11 +251,11 @@ fn segment_closest_error(distance: Float8Value) -> SegmentClosest {
     }
 }
 fn segment_project_line(segment: LsegValue, line: LineValue) -> SegmentClosest {
-    let status = segment_line_status(segment, line);
+    let status = segment_line_status(segment.clone(), line.clone());
     if status != BoolValue::Value(true) {
         return segment_closest_from_status(status);
     };
-    let intersection = segment_line_intersection(segment, line);
+    let intersection = segment_line_intersection(segment.clone(), line.clone());
     if let PointValue::Error(error) = intersection {
         return segment_closest_from_status(BoolValue::Error(error));
     };
@@ -272,19 +272,19 @@ fn segment_project_line(segment: LsegValue, line: LineValue) -> SegmentClosest {
             distance: make_float8_bits(0i64),
         };
     };
-    let first = lseg_endpoint(segment, false);
+    let first = lseg_endpoint(segment.clone(), false);
     let second = lseg_endpoint(segment, true);
-    let first_projection = line_project_point(first, line);
+    let first_projection = line_project_point(first.clone(), line.clone());
     let a = first_projection.distance;
     if let Float8Value::Error(error) = a {
         return segment_closest_error(Float8Value::Error(error));
     };
-    let second_projection = line_project_point(second, line);
+    let second_projection = line_project_point(second.clone(), line);
     let b = second_projection.distance;
     if let Float8Value::Error(error) = b {
         return segment_closest_error(Float8Value::Error(error));
     };
-    let comparison = segment_raw_relation(a, b, false);
+    let comparison = segment_raw_relation(a.clone(), b.clone(), false);
     if comparison == BoolValue::Value(true) {
         return SegmentClosest {
             point: first,
@@ -300,12 +300,12 @@ fn segment_project_line(segment: LsegValue, line: LineValue) -> SegmentClosest {
     segment_closest_from_status(comparison)
 }
 fn segment_project_point(segment: LsegValue, point: PointValue) -> SegmentClosest {
-    let status = segment_point_status(segment, point);
+    let status = segment_point_status(segment.clone(), point.clone());
     if status != BoolValue::Value(true) {
         return segment_closest_from_status(status);
     };
     if let PointValue::Value(origin) = point {
-        let perpendicular = line_from_origin_slope(origin, lseg_slope(segment, true));
+        let perpendicular = line_from_origin_slope(origin, lseg_slope(segment.clone(), true));
         let closest = segment_project_line(segment, perpendicular);
         let distance = closest.distance;
         if let Float8Value::Error(error) = distance {
@@ -315,14 +315,14 @@ fn segment_project_point(segment: LsegValue, point: PointValue) -> SegmentCloses
             return segment_closest_error(distance);
         };
         return SegmentClosest {
-            point: closest.point,
+            point: closest.point.clone(),
             distance: sql__pg_catalog__point_distance__2haq(closest.point, point),
         };
     };
     segment_closest_from_status(BoolValue::Unknown)
 }
 fn segment_choose_closer(current: SegmentClosest, candidate: SegmentClosest) -> SegmentClosest {
-    let comparison = sql__pg_catalog__float8lt__vp07(candidate.distance, current.distance);
+    let comparison = sql__pg_catalog__float8lt__vp07(candidate.distance.clone(), current.distance.clone());
     if comparison == BoolValue::Value(true) {
         return candidate;
     };
@@ -332,11 +332,11 @@ fn segment_choose_closer(current: SegmentClosest, candidate: SegmentClosest) -> 
     segment_closest_from_status(comparison)
 }
 fn segment_nearest_pair(left: LsegValue, right: LsegValue) -> SegmentClosest {
-    let status = segment_pair_status(left, right);
+    let status = segment_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return segment_closest_from_status(status);
     };
-    let intersection = segment_intersection(left, right);
+    let intersection = segment_intersection(left.clone(), right.clone());
     if let PointValue::Error(error) = intersection {
         return segment_closest_from_status(BoolValue::Error(error));
     };
@@ -353,19 +353,19 @@ fn segment_nearest_pair(left: LsegValue, right: LsegValue) -> SegmentClosest {
             distance: make_float8_bits(0i64),
         };
     };
-    let first = segment_project_point(left, lseg_endpoint(right, false));
-    let first_distance = first.distance;
+    let first = segment_project_point(left.clone(), lseg_endpoint(right.clone(), false));
+    let first_distance = first.distance.clone();
     if let Float8Value::Error(error) = first_distance {
         return segment_closest_error(Float8Value::Error(error));
     };
-    let second = segment_project_point(left, lseg_endpoint(right, true));
+    let second = segment_project_point(left.clone(), lseg_endpoint(right.clone(), true));
     let mut closest = segment_choose_closer(first, second);
-    let second_distance = closest.distance;
+    let second_distance = closest.distance.clone();
     if let Float8Value::Error(error) = second_distance {
         return segment_closest_error(Float8Value::Error(error));
     };
-    let left_first = lseg_endpoint(left, false);
-    let third = segment_project_point(right, left_first);
+    let left_first = lseg_endpoint(left.clone(), false);
+    let third = segment_project_point(right.clone(), left_first.clone());
     closest = segment_choose_closer(
         closest,
         SegmentClosest {
@@ -373,12 +373,12 @@ fn segment_nearest_pair(left: LsegValue, right: LsegValue) -> SegmentClosest {
             distance: third.distance,
         },
     );
-    let third_distance = closest.distance;
+    let third_distance = closest.distance.clone();
     if let Float8Value::Error(error) = third_distance {
         return segment_closest_error(Float8Value::Error(error));
     };
     let left_second = lseg_endpoint(left, true);
-    let fourth = segment_project_point(right, left_second);
+    let fourth = segment_project_point(right, left_second.clone());
     segment_choose_closer(
         closest,
         SegmentClosest {
@@ -436,14 +436,14 @@ pub fn sql__pg_catalog__lseg_interpt__8i53(left: LsegValue, right: LsegValue) ->
     segment_intersection(left, right)
 }
 pub fn sql__pg_catalog__lseg_intersect__ovab(left: LsegValue, right: LsegValue) -> BoolValue {
-    let status = segment_pair_status(left, right);
+    let status = segment_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
     segment_intersection_result(segment_intersection(left, right))
 }
 pub fn sql__pg_catalog__inter_sl__g0cl(segment: LsegValue, line: LineValue) -> BoolValue {
-    let status = segment_line_status(segment, line);
+    let status = segment_line_status(segment.clone(), line.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -456,11 +456,11 @@ pub fn sql__pg_catalog__on_ps__j4bf(point: PointValue, segment: LsegValue) -> Bo
     segment_contains_point(segment, point)
 }
 pub fn sql__pg_catalog__on_sl__l1ny(segment: LsegValue, line: LineValue) -> BoolValue {
-    let status = segment_line_status(segment, line);
+    let status = segment_line_status(segment.clone(), line.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
-    let first = sql__pg_catalog__on_pl__5c6f(lseg_endpoint(segment, false), line);
+    let first = sql__pg_catalog__on_pl__5c6f(lseg_endpoint(segment.clone(), false), line.clone());
     if first != BoolValue::Value(true) {
         return first;
     };
@@ -502,11 +502,11 @@ pub fn sql__pg_catalog__close_ls__iz60(line: LineValue, segment: LsegValue) -> P
     if let LineValue::Error(error) = line {
         return PointValue::Error(error);
     };
-    let status = segment_line_status(segment, line);
+    let status = segment_line_status(segment.clone(), line.clone());
     if status != BoolValue::Value(true) {
         return segment_point_from_status(status);
     };
-    let slopes = segment_raw_relation(lseg_slope(segment, false), segment_line_slope(line), true);
+    let slopes = segment_raw_relation(lseg_slope(segment.clone(), false), segment_line_slope(line.clone()), true);
     if slopes == BoolValue::Value(true) {
         return PointValue::Null;
     };
@@ -516,11 +516,11 @@ pub fn sql__pg_catalog__close_ls__iz60(line: LineValue, segment: LsegValue) -> P
     segment_closest_point(segment_project_line(segment, line))
 }
 pub fn sql__pg_catalog__close_lseg__q411(left: LsegValue, right: LsegValue) -> PointValue {
-    let status = segment_pair_status(left, right);
+    let status = segment_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return segment_point_from_status(status);
     };
-    let slopes = segment_raw_relation(lseg_slope(left, false), lseg_slope(right, false), true);
+    let slopes = segment_raw_relation(lseg_slope(left.clone(), false), lseg_slope(right.clone(), false), true);
     if slopes == BoolValue::Value(true) {
         return PointValue::Null;
     };

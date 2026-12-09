@@ -38,7 +38,7 @@ pub fn prepare_array_quantifier(
 pub(crate) fn array_quantifier_initial(input: &ArrayComparisonPayload, any: bool) -> CheckOutcome {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return CheckOutcome::Error(input.error);
+        return CheckOutcome::Error(input.error.clone());
     };
     if input.state == -1 {
         return check_unresolved(array_comparison_flavor(input, unresolved_flavor));

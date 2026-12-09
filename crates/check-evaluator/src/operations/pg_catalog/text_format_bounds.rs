@@ -1,4 +1,4 @@
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TextFormatBounds {
     pub status: CheckOutcome,
     pub minimum: i64,
@@ -35,7 +35,7 @@ fn format_exact_bounds(size: i64) -> TextFormatBounds {
 
 fn format_error_bounds(error: SqlError) -> TextFormatBounds {
     TextFormatBounds {
-        status: CheckOutcome::Error(error),
+        status: CheckOutcome::Error(error.clone()),
         minimum: 0i64,
         maximum: 0i64,
         width: Int4Value::Error(error),
@@ -168,7 +168,7 @@ fn format_begin_output(guard: BoolValue) -> TextFormatOutput {
     let separator = make_text_value("");
     let buffer = concat_begin(separator, guard);
     TextFormatOutput {
-        status: buffer.status,
+        status: buffer.status.clone(),
         buffer: buffer,
         minimum: 0i64,
         maximum: 0i64,
@@ -206,7 +206,7 @@ fn format_append_output(
             };
             if known && concrete {
                 buffer = format_pad_output(buffer, value, width, left);
-                status = buffer.status;
+                status = buffer.status.clone();
             } else {
                 known = false;
             };
@@ -229,7 +229,7 @@ fn format_finish_output(input: TextFormatOutput) -> TextValue {
     if input.status == CheckOutcome::Unimplemented { unresolved_flavor = 2; };
     if input.status == CheckOutcome::True {
         if input.minimum > 1073741819i64 {
-            let error = make_sql_error(TEXT_CONCAT_ALLOCATION_ERROR);
+            let error = sql_error_palloc(TEXT_CONCAT_ALLOCATION_ERROR, input.minimum + 4i64);
             return TextValue::Error(error);
         };
         // The length bounds span the limit only when an argument length was not supplied.

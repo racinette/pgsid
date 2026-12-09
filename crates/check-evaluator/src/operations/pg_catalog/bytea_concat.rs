@@ -3,7 +3,10 @@ const BYTEA_ALLOCATION_ERROR: u32 = 56966976;
 
 fn bytea_concat_length(left: i32, right: i32) -> Int4Value {
     if left > BYTEA_MAX_LENGTH - right {
-        return Int4Value::Error(make_sql_error(BYTEA_ALLOCATION_ERROR));
+        return Int4Value::Error(sql_error_palloc(
+            BYTEA_ALLOCATION_ERROR,
+            (left as i64) + (right as i64) + 4i64,
+        ));
     }
     Int4Value::Value(left + right)
 }

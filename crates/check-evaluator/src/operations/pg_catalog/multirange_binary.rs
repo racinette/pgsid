@@ -80,7 +80,7 @@ pub(crate) fn multirange_binary_initial64(
 }
 
 pub(crate) fn multirange_binary_initial_send(state: BoolValue, count: Int4Value) -> ByteaValue {
-    let initial = multirange_binary_initial32(state, count, Int8Value::Value(0i64));
+    let initial = multirange_binary_initial32(state, count.clone(), Int8Value::Value(0i64));
     if initial == Int4Value::Value(1) {
         return sql__pg_catalog__int4send__fjzt(count);
     };

@@ -153,15 +153,29 @@ fn regex_substring_profiled(
                 if let Int4Value::Value(occurrence_value) = occurrence {
                     if let TextValue::Value(flags_value) = flags {
                         if let Int4Value::Value(subexpression_value) = subexpression {
-                            if starting_value <= 0
-                                || occurrence_value <= 0
-                                || subexpression_value < 0
-                            {
-                                return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                            if starting_value <= 0 {
+                                return TextValue::Error(regex_invalid_parameter_error(
+                                    "start",
+                                    starting_value,
+                                ));
+                            }
+                            if occurrence_value <= 0 {
+                                return TextValue::Error(regex_invalid_parameter_error(
+                                    "n",
+                                    occurrence_value,
+                                ));
+                            }
+                            if subexpression_value < 0 {
+                                return TextValue::Error(regex_invalid_parameter_error(
+                                    "subexpr",
+                                    subexpression_value,
+                                ));
                             }
                             let configuration = parse_regex_flags(flags_value.as_str());
                             if configuration.valid == false {
-                                return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                                return TextValue::Error(regex_invalid_option_error(
+                                    configuration.invalid_flag,
+                                ));
                             }
                             if configuration.global {
                                 return TextValue::Error(make_sql_error_message(

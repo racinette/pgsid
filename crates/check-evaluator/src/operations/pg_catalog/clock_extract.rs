@@ -1,4 +1,4 @@
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ClockFieldInput {
     value: IntervalValue,
     zone: i32,
@@ -6,9 +6,6 @@ struct ClockFieldInput {
 }
 fn clock_fields_time(input: TimeValue) -> ClockFieldInput {
     let mut value = IntervalValue::Unknown;
-    if let TimeValue::Error(error) = input {
-        value = IntervalValue::Error(error);
-    };
     if input == TimeValue::Null {
         value = IntervalValue::Null;
     };
@@ -17,6 +14,9 @@ fn clock_fields_time(input: TimeValue) -> ClockFieldInput {
     };
     if let TimeValue::Value(time) = input {
         value = make_interval_value(0, 0, time);
+    };
+    if let TimeValue::Error(error) = input {
+        value = IntervalValue::Error(error);
     };
     return ClockFieldInput {
         value,
@@ -27,9 +27,6 @@ fn clock_fields_time(input: TimeValue) -> ClockFieldInput {
 fn clock_fields_timetz(input: TimetzValue) -> ClockFieldInput {
     let mut value = IntervalValue::Unknown;
     let mut zone: i32 = 0;
-    if let TimetzValue::Error(error) = input {
-        value = IntervalValue::Error(error);
-    };
     if input == TimetzValue::Null {
         value = IntervalValue::Null;
     };
@@ -39,6 +36,9 @@ fn clock_fields_timetz(input: TimetzValue) -> ClockFieldInput {
     if let TimetzValue::Value(time) = input {
         value = make_interval_value(0, 0, time.time);
         zone = time.zone;
+    };
+    if let TimetzValue::Error(error) = input {
+        value = IntervalValue::Error(error);
     };
     return ClockFieldInput {
         value,
@@ -75,9 +75,29 @@ fn clock_fields_code(unit: &str) -> i32 {
     };
     0
 }
-fn clock_fields_component(span: IntervalPayload, zone: i32, family: i32, code: i32) -> Int8Value {
+fn clock_fields_type_name(family: i32) -> String {
+    if family == 1 {
+        return "time without time zone".to_owned();
+    };
+    if family == 2 {
+        return "time with time zone".to_owned();
+    };
+    "interval".to_owned()
+}
+fn clock_fields_component(
+    span: IntervalPayload,
+    zone: i32,
+    family: i32,
+    code: i32,
+    unit: &str,
+) -> Int8Value {
     if code <= 0 || code == 90 {
-        return Int8Value::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        let type_name = clock_fields_type_name(family);
+        return Int8Value::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     };
     if code == 1 || code == 2 || code == 3 {
         return make_int8_value(span.time % 60000000i64);
@@ -134,17 +154,28 @@ fn clock_fields_component(span: IntervalPayload, zone: i32, family: i32, code: i
             return make_int8_value(years / 1000i64);
         };
     };
-    Int8Value::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR))
+    let type_name = clock_fields_type_name(family);
+    Int8Value::Error(sql_error_unit_not_supported(
+        TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+        unit,
+        type_name.as_str(),
+    ))
 }
 fn clock_fields_numeric_value(
     span: IntervalPayload,
     zone: i32,
     family: i32,
     code: i32,
+    unit: &str,
 ) -> NumericValue {
     let unresolved_flavor: i32 = 0;
     if code <= 0 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        let type_name = clock_fields_type_name(family);
+        return NumericValue::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     };
     if family == 3 {
         let special = interval_special(span);
@@ -172,7 +203,12 @@ fn clock_fields_numeric_value(
                 };
                 return make_numeric_value("Infinity");
             };
-            return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+            let type_name = clock_fields_type_name(family);
+            return NumericValue::Error(sql_error_unit_not_supported(
+                TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                unit,
+                type_name.as_str(),
+            ));
         };
     };
     if code == 19 {
@@ -189,7 +225,7 @@ fn clock_fields_numeric_value(
         let clock = temporal_scaled_number(span.time, 6);
         return sql__pg_catalog__numeric_add__o3d7(clock, whole);
     };
-    let component = clock_fields_component(span, zone, family, code);
+    let component = clock_fields_component(span, zone, family, code, unit);
     if let Int8Value::Error(error) = component {
         return NumericValue::Error(error);
     };
@@ -213,7 +249,7 @@ fn clock_fields_numeric(units: TextValue, input: ClockFieldInput) -> NumericValu
     if let TextValue::Error(error) = units {
         return NumericValue::Error(error);
     };
-    let interval_value = input.value;
+    let interval_value = input.value.clone();
     if let IntervalValue::Error(error) = interval_value {
         return NumericValue::Error(error);
     };
@@ -232,6 +268,7 @@ fn clock_fields_numeric(units: TextValue, input: ClockFieldInput) -> NumericValu
                 input.zone,
                 input.family,
                 clock_fields_code(unit.as_str()),
+                unit.as_str(),
             );
         };
     };
@@ -242,8 +279,8 @@ fn clock_fields_legacy(units: TextValue, input: ClockFieldInput) -> Float8Value 
     if let TextValue::Unknown = units { unresolved_flavor = 1; };
     if let TextValue::NonNull = units { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = units { unresolved_flavor = 2; };
-    let interval_value = input.value;
-    let number = clock_fields_numeric(units.clone(), input);
+    let interval_value = input.value.clone();
+    let number = clock_fields_numeric(units.clone(), input.clone());
     if let NumericValue::Error(error) = number {
         return Float8Value::Error(error);
     };

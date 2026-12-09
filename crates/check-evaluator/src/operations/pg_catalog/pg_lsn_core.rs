@@ -72,7 +72,7 @@ fn pg_lsn_select(left: PgLsnValue, right: PgLsnValue, larger: bool) -> PgLsnValu
     if let PgLsnValue::Unknown = right { unresolved_flavor = 1; };
     if let PgLsnValue::Unimplemented = left { unresolved_flavor = 2; };
     if let PgLsnValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = pg_lsn_compare(left, right);
+    let comparison = pg_lsn_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return PgLsnValue::Error(error);
     };

@@ -1,6 +1,6 @@
 const RANGE_HASH_UNDEFINED_FUNCTION: u32 = 6822435;
 
-pub fn range_hash_missing32(state: BoolValue, seed: Int8Value) -> Int4Value {
+pub fn range_hash_missing32(state: BoolValue, seed: Int8Value, subtype: &str) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let BoolValue::Unknown = state { unresolved_flavor = 1; };
     if let Int8Value::Unknown = seed { unresolved_flavor = 1; };
@@ -17,14 +17,19 @@ pub fn range_hash_missing32(state: BoolValue, seed: Int8Value) -> Int4Value {
     };
     if state == BoolValue::Value(false) {
         if let Int8Value::Value(_) = seed {
-            return Int4Value::Error(make_sql_error(RANGE_HASH_UNDEFINED_FUNCTION));
+            return Int4Value::Error(sql_error_with_text(
+                RANGE_HASH_UNDEFINED_FUNCTION,
+                "could not identify a hash function for type ",
+                subtype,
+                "",
+            ));
         };
     };
     int4_unresolved(unresolved_flavor)
 }
 
-pub fn range_hash_missing64(state: BoolValue, seed: Int8Value) -> Int8Value {
-    sql__pg_catalog__int8__mzac(range_hash_missing32(state, seed))
+pub fn range_hash_missing64(state: BoolValue, seed: Int8Value, subtype: &str) -> Int8Value {
+    sql__pg_catalog__int8__mzac(range_hash_missing32(state, seed, subtype))
 }
 
 pub fn sql__pg_catalog__hash_range__ov3e(

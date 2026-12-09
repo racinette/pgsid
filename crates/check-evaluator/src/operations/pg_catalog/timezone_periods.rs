@@ -108,8 +108,8 @@ pub fn sql__pg_catalog__overlaps__4sap(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = timezone_interval_add(a, b, session, false);
-    let second_end = timezone_interval_add(c, d, session, false);
+    let first_end = timezone_interval_add(a.clone(), b, session, false);
+    let second_end = timezone_interval_add(c.clone(), d, session, false);
     sql__pg_catalog__overlaps__xg7p(a, first_end, c, second_end)
 }
 
@@ -132,7 +132,7 @@ pub fn sql__pg_catalog__overlaps__5qyz(
     if let TimestamptzValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = timezone_interval_add(a, b, session, false);
+    let first_end = timezone_interval_add(a.clone(), b, session, false);
     sql__pg_catalog__overlaps__xg7p(a, first_end, c, d)
 }
 
@@ -155,6 +155,6 @@ pub fn sql__pg_catalog__overlaps__kgro(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let second_end = timezone_interval_add(c, d, session, false);
+    let second_end = timezone_interval_add(c.clone(), d, session, false);
     sql__pg_catalog__overlaps__xg7p(a, b, c, second_end)
 }

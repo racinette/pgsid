@@ -9,7 +9,12 @@ pub fn sql__pg_catalog__array_reverse__iwk0(input: ArrayValue) -> ArrayValue {
         while depth < value.dimensions.len() {
             let dimension = value.dimensions[depth];
             if (dimension.lower as i64) + (dimension.length as i64) > 2147483647i64 {
-                return ArrayValue::Error(make_sql_error(ARRAY_REVERSE_LIMIT));
+                return ArrayValue::Error(sql_error_with_i64(
+                    ARRAY_REVERSE_LIMIT,
+                    "array lower bound is too large: ",
+                    dimension.lower as i64,
+                    "",
+                ));
             };
             depth += 1;
         }

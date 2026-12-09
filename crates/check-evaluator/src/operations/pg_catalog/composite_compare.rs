@@ -88,6 +88,9 @@ pub fn record_comparison_pair(
     same_type: bool,
     available: i32,
     equality: bool,
+    left_type: &str,
+    right_type: &str,
+    column: i32,
 ) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = left { unresolved_flavor = 1; };
@@ -95,10 +98,30 @@ pub fn record_comparison_pair(
     if let ArrayElement::Unimplemented = left { unresolved_flavor = 2; };
     if let ArrayElement::Unimplemented = right { unresolved_flavor = 2; };
     if same_type == false {
-        return Int4Value::Error(make_sql_error(RECORD_COMPARISON_TYPE_MISMATCH));
+        let mut msg = "cannot compare dissimilar column types ".to_owned();
+        msg.push_str(left_type);
+        msg.push_str(" and ");
+        msg.push_str(right_type);
+        msg.push_str(" at record column ");
+        let col = sql_error_i64_text(column as i64);
+        msg.push_str(col.as_str());
+        return Int4Value::Error(make_sql_error_owned(RECORD_COMPARISON_TYPE_MISMATCH, msg));
     };
     if available == 0 {
-        return Int4Value::Error(make_sql_error(RECORD_COMPARISON_UNDEFINED));
+        if equality {
+            return Int4Value::Error(sql_error_with_text(
+                RECORD_COMPARISON_UNDEFINED,
+                "could not identify an equality operator for type ",
+                left_type,
+                "",
+            ));
+        };
+        return Int4Value::Error(sql_error_with_text(
+            RECORD_COMPARISON_UNDEFINED,
+            "could not identify a comparison function for type ",
+            left_type,
+            "",
+        ));
     };
     // Uncaptured or disagreeing field support is decided by the deployment's operator classes.
     if available != 1 {
@@ -159,8 +182,8 @@ fn record_array_input_with_nulls(input: TextValue, nulls: i32) -> ArrayValue {
     let plan = prepare_array_text(input, false, nulls);
     let mut converted = make_array_conversion();
     let mut index = make_int4_value(0);
-    while array_text_has_event(&plan, index) {
-        let text = array_text_event_at(&plan, index);
+    while array_text_has_event(&plan, index.clone()) {
+        let text = array_text_event_at(&plan, index.clone());
         let record = record_anonymous_input(text);
         let element = array_element_from_composite(record);
         converted = append_array_conversion(converted, element, true);

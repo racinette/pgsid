@@ -40,25 +40,25 @@ fn tid_parse_word(input: &TidInputText, first: usize) -> TidInputWord {
     TidInputWord { high: high, low: low, negative: negative, end: index, digits: digits, overflow: overflow }
 }
 
-fn tid_input_block(word: TidInputWord) -> Int8Value {
+fn tid_input_block(word: TidInputWord, raw: &str) -> Int8Value {
     let unresolved_flavor: i32 = 0;
-    if word.overflow { return Int8Value::Error(make_sql_error(TID_INPUT_INVALID)); };
+    if word.overflow { return Int8Value::Error(sql_error_invalid_input("tid", raw)); };
     if word.digits == false { return int8_unresolved(unresolved_flavor); };
     if word.high != 0i64 {
         if word.high == 4294967295i64 && ((word.negative && word.low != 0i64) || (word.negative == false && word.low >= 2147483648i64)) { return int8_unresolved(unresolved_flavor); };
-        return Int8Value::Error(make_sql_error(TID_INPUT_INVALID));
+        return Int8Value::Error(sql_error_invalid_input("tid", raw));
     };
     if word.negative && word.low > 2147483648i64 { return int8_unresolved(unresolved_flavor); };
     if word.negative && word.low != 0i64 { return make_int8_value(4294967296i64 - word.low); };
     make_int8_value(word.low)
 }
 
-fn tid_input_offset(word: TidInputWord) -> Int4Value {
+fn tid_input_offset(word: TidInputWord, raw: &str) -> Int4Value {
     let unresolved_flavor: i32 = 0;
-    if word.overflow { return Int4Value::Error(make_sql_error(TID_INPUT_INVALID)); };
+    if word.overflow { return Int4Value::Error(sql_error_invalid_input("tid", raw)); };
     if word.digits == false { return int4_unresolved(unresolved_flavor); };
     if word.negative && word.low >= 4294901761i64 && (word.high == 0i64 || word.high == 4294967295i64) { return int4_unresolved(unresolved_flavor); };
-    if word.high != 0i64 || word.low > 65535i64 || (word.negative && word.low != 0i64) { return Int4Value::Error(make_sql_error(TID_INPUT_INVALID)); };
+    if word.high != 0i64 || word.low > 65535i64 || (word.negative && word.low != 0i64) { return Int4Value::Error(sql_error_invalid_input("tid", raw)); };
     make_int4_value(word.low as i32)
 }
 
@@ -83,12 +83,12 @@ pub fn tid_from_text(input: TextValue) -> TidValue {
             };
             index += 1;
         };
-        if count != 2 { return TidValue::Error(make_sql_error(TID_INPUT_INVALID)); };
+        if count != 2 { return TidValue::Error(sql_error_invalid_input("tid", text.as_str())); };
         let block_word = tid_parse_word(&data, first);
         let offset_word = tid_parse_word(&data, second);
-        if block_word.end >= data.chars.len() || data.chars[block_word.end] != ',' || offset_word.end >= data.chars.len() || data.chars[offset_word.end] != ')' { return TidValue::Error(make_sql_error(TID_INPUT_INVALID)); };
-        let block = tid_input_block(block_word);
-        let offset = tid_input_offset(offset_word);
+        if block_word.end >= data.chars.len() || data.chars[block_word.end] != ',' || offset_word.end >= data.chars.len() || data.chars[offset_word.end] != ')' { return TidValue::Error(sql_error_invalid_input("tid", text.as_str())); };
+        let block = tid_input_block(block_word, text.as_str());
+        let offset = tid_input_offset(offset_word, text.as_str());
         if let Int8Value::Error(error) = block { return TidValue::Error(error); };
         if let Int4Value::Error(error) = offset { return TidValue::Error(error); };
         if let Int8Value::Value(high) = block {

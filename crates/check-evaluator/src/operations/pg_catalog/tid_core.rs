@@ -68,7 +68,7 @@ fn tid_select(left: TidValue, right: TidValue, larger: bool) -> TidValue {
     if let TidValue::Unknown = right { unresolved_flavor = 1; };
     if let TidValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TidValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = tid_compare(left, right);
+    let comparison = tid_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return TidValue::Error(error);
     };

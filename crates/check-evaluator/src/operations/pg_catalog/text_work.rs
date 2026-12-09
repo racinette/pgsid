@@ -73,7 +73,10 @@ fn text_measure_value(value: TextValue, trim_spaces: bool, mode: i32) -> Int4Val
         // Each character counts one, so their count is the length.
         if mode == 0 {
             if end > 2147483647 {
-                return Int4Value::Error(make_sql_error(TEXT_LENGTH_RANGE_ERROR));
+                return Int4Value::Error(make_sql_error_message(
+                    TEXT_LENGTH_RANGE_ERROR,
+                    "integer out of range",
+                ));
             }
             return Int4Value::Value(end as i32);
         }

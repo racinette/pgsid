@@ -129,7 +129,10 @@ pub fn sql__pg_catalog__path_send__tszn(input: PathValue) -> ByteaValue {
     if let PathValue::Value(path) = input {
         let maximum = usize::try_from((BYTEA_MAX_LENGTH - 5) / 16).unwrap_or(0);
         if path.points.len() > maximum {
-            return ByteaValue::Error(make_sql_error(BYTEA_ALLOCATION_ERROR));
+            return ByteaValue::Error(sql_error_palloc(
+                BYTEA_ALLOCATION_ERROR,
+                9i64 + ((path.points.len() as i32) as i64) * 16i64,
+            ));
         };
         let mut output = String::new();
         if path.closed {

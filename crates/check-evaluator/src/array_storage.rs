@@ -43,7 +43,7 @@ pub fn array_elements_bitmap(input: &ArrayPayload) -> BoolValue {
 
 pub fn array_reconstruction_bitmap(input: &ArrayPayload) -> BoolValue {
     if input.null_bitmap == BoolValue::Value(false) {
-        return input.null_bitmap;
+        return input.null_bitmap.clone();
     };
     array_elements_bitmap(input)
 }

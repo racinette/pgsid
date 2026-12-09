@@ -7,7 +7,7 @@ fn line_equal_product(left: i64, right: i64, ratio: Float8Value) -> BoolValue {
     if let Float8Value::Error(error) = product {
         return BoolValue::Error(error);
     };
-    let known_product = float8_semantic(product);
+    let known_product = float8_semantic(product.clone());
     if let Float8Value::Value(bits) = known_product {
         return make_bool_value(geometric_coordinate_equal(float8_number(left), float8_number(bits)));
     };
@@ -57,11 +57,11 @@ pub fn sql__pg_catalog__line_eq__k687(left: LineValue, right: LineValue) -> Bool
             if let Float8Value::Error(error) = ratio {
                 return BoolValue::Error(error);
             };
-            let first = line_equal_product(a.a, b.a, ratio);
+            let first = line_equal_product(a.a, b.a, ratio.clone());
             if first != BoolValue::Value(true) {
                 return first;
             };
-            let second = line_equal_product(a.b, b.b, ratio);
+            let second = line_equal_product(a.b, b.b, ratio.clone());
             if second != BoolValue::Value(true) {
                 return second;
             };

@@ -1,9 +1,14 @@
 const MONEY_TEXT_INVALID: u32 = 3484946;
 const MONEY_TEXT_RANGE: u32 = 3452547;
 
-fn money_text_digit(value: i64, digit: i64) -> Int8Value {
+fn money_text_digit(value: i64, digit: i64, raw: &str) -> Int8Value {
     if value < -922337203685477580i64 || (value == -922337203685477580i64 && digit > 8i64) {
-        return Int8Value::Error(make_sql_error(MONEY_TEXT_RANGE));
+        return Int8Value::Error(sql_error_with_text(
+            MONEY_TEXT_RANGE,
+            "value \"",
+            raw,
+            "\" is out of range for type money",
+        ));
     };
     Int8Value::Value(value * 10i64 - digit)
 }
@@ -38,7 +43,7 @@ pub fn money_from_text_context(input: TextValue, c_locale: bool) -> MoneyValue {
             let character = characters[index];
             let digit = numeric_wire_decimal_digit(character);
             if digit >= 0 && (decimal_point == false || decimals < 2) {
-                let next = money_text_digit(amount,digit as i64);
+                let next = money_text_digit(amount, digit as i64, value.as_str());
                 if let Int8Value::Error(error) = next { return MoneyValue::Error(error); };
                 if let Int8Value::Value(stored) = next { amount = stored; };
                 if decimal_point { decimals = decimals + 1; };
@@ -50,12 +55,19 @@ pub fn money_from_text_context(input: TextValue, c_locale: bool) -> MoneyValue {
         if index < characters.len() {
             let digit = numeric_wire_decimal_digit(characters[index]);
             if digit >= 5 {
-                if amount == -9223372036854775808i64 { return MoneyValue::Error(make_sql_error(MONEY_TEXT_RANGE)); };
+                if amount == -9223372036854775808i64 {
+                    return MoneyValue::Error(sql_error_with_text(
+                        MONEY_TEXT_RANGE,
+                        "value \"",
+                        value.as_str(),
+                        "\" is out of range for type money",
+                    ));
+                };
                 amount = amount - 1i64;
             };
         };
         while decimals < 2 {
-            let next = money_text_digit(amount,0i64);
+            let next = money_text_digit(amount, 0i64, value.as_str());
             if let Int8Value::Error(error) = next { return MoneyValue::Error(error); };
             if let Int8Value::Value(stored) = next { amount = stored; };
             decimals = decimals + 1;
@@ -65,10 +77,17 @@ pub fn money_from_text_context(input: TextValue, c_locale: bool) -> MoneyValue {
             let character = characters[index];
             if numeric_space(character) || character == ')' || character == '+' || character == '$' { index += 1; }
             else if character == '-' { negative = true; index += 1; }
-            else { return MoneyValue::Error(make_sql_error(MONEY_TEXT_INVALID)); };
+            else { return MoneyValue::Error(sql_error_invalid_input("money", value.as_str())); };
         }
         if negative { return make_money_value(amount); };
-        if amount == -9223372036854775808i64 { return MoneyValue::Error(make_sql_error(MONEY_TEXT_RANGE)); };
+        if amount == -9223372036854775808i64 {
+            return MoneyValue::Error(sql_error_with_text(
+                MONEY_TEXT_RANGE,
+                "value \"",
+                value.as_str(),
+                "\" is out of range for type money",
+            ));
+        };
         return make_money_value(0i64 - amount);
     };
     money_unresolved(unresolved_flavor)

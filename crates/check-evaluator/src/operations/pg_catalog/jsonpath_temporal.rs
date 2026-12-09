@@ -2,12 +2,13 @@ const JSONPATH_TEMPORAL_ARGUMENT: u32 = 3452653;
 const JSONPATH_TEMPORAL_RANGE: u32 = 3452552;
 const JSONPATH_TEMPORAL_FEATURE: u32 = 466560;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct JsonpathTemporalValue {
     kind: i32,
     value: i64,
     zone: i32,
     error: u32,
+    error_message: String,
     unknown: bool,
     hard: bool,
     flavor: i32,
@@ -41,11 +42,76 @@ fn jsonpath_temporal_state(
         value: value,
         zone: zone,
         error: error,
+        error_message: String::new(),
         unknown: unknown,
         hard: hard,
         flavor: flavor,
         abbreviation_token: 0,
     }
+}
+
+fn jsonpath_temporal_error_state(
+    error: u32,
+    message: String,
+    hard: bool,
+) -> JsonpathTemporalValue {
+    JsonpathTemporalValue {
+        kind: 0,
+        value: 0i64,
+        zone: 0,
+        error: error,
+        error_message: message,
+        unknown: false,
+        hard: hard,
+        flavor: 0,
+        abbreviation_token: 0,
+    }
+}
+
+fn jsonpath_temporal_from_error(error: SqlError, hard: bool) -> JsonpathTemporalValue {
+    jsonpath_temporal_error_state(error.state, error.message, hard)
+}
+
+fn jsonpath_temporal_method_name(method: i32) -> String {
+    if method == 104 {
+        return "date".to_owned();
+    };
+    if method == 109 {
+        return "time".to_owned();
+    };
+    if method == 126 {
+        return "time_tz".to_owned();
+    };
+    if method == 130 {
+        return "timestamp".to_owned();
+    };
+    if method == 132 {
+        return "timestamp_tz".to_owned();
+    };
+    "datetime".to_owned()
+}
+
+fn jsonpath_temporal_unrecognized(method: i32, raw: &str) -> JsonpathTemporalValue {
+    let mut message = jsonpath_temporal_method_name(method);
+    message.push_str(" format is not recognized: \"");
+    message.push_str(raw);
+    message.push('"');
+    jsonpath_temporal_error_state(JSONPATH_TEMPORAL_ARGUMENT, message, false)
+}
+
+fn jsonpath_temporal_negative_precision(method: i32, precision: i32) -> JsonpathTemporalValue {
+    let digits = sql_error_i64_text(precision as i64);
+    let mut message = "TIMESTAMP(".to_owned();
+    if method == 109 || method == 126 {
+        message = "TIME(".to_owned();
+    };
+    message.push_str(digits.as_str());
+    message.push(')');
+    if method == 126 || method == 132 {
+        message.push_str(" WITH TIME ZONE");
+    };
+    message.push_str(" precision must not be negative");
+    jsonpath_temporal_error_state(3452619, message, true)
 }
 
 fn jsonpath_temporal_flavored(input: JsonpathTemporalValue, flavor: i32) -> JsonpathTemporalValue {
@@ -58,6 +124,7 @@ fn jsonpath_temporal_flavored(input: JsonpathTemporalValue, flavor: i32) -> Json
         value: input.value,
         zone: input.zone,
         error: input.error,
+        error_message: input.error_message,
         unknown: input.unknown,
         hard: input.hard,
         flavor: combined,
@@ -123,7 +190,7 @@ fn jsonpath_temporal_decode(input: TextValue) -> JsonpathTemporalValue {
         return jsonpath_temporal_state(-1, 0i64, 0, 0, false, false, 0);
     };
     if let TextValue::Error(error) = input {
-        return jsonpath_temporal_state(0, 0i64, 0, error.state, false, false, 0);
+        return jsonpath_temporal_from_error(error, false);
     };
     if let TextValue::Value(text) = input {
         let source = JsonpathTemporalSource {
@@ -162,6 +229,7 @@ fn jsonpath_temporal_decode(input: TextValue) -> JsonpathTemporalValue {
                 0,
                 1,
                 true,
+                text.as_str(),
             );
             let mut valid = false;
             if let Int8Value::Value(number) = calendar {
@@ -312,11 +380,20 @@ fn jsonpath_temporal_convert(
     jsonpath_temporal_convert_mode(input, method, precision, false)
 }
 
-fn jsonpath_temporal_timezone(use_timezone: bool) -> JsonpathTemporalValue {
+fn jsonpath_temporal_timezone_for(
+    use_timezone: bool,
+    from_type: &str,
+    to_type: &str,
+) -> JsonpathTemporalValue {
     if use_timezone {
         return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, 1);
     };
-    jsonpath_temporal_state(0, 0i64, 0, JSONPATH_TEMPORAL_FEATURE, false, true, 0)
+    let mut message = "cannot convert value from ".to_owned();
+    message.push_str(from_type);
+    message.push_str(" to ");
+    message.push_str(to_type);
+    message.push_str(" without time zone usage");
+    jsonpath_temporal_error_state(JSONPATH_TEMPORAL_FEATURE, message, true)
 }
 
 fn jsonpath_temporal_convert_mode(
@@ -325,8 +402,14 @@ fn jsonpath_temporal_convert_mode(
     precision: i32,
     use_timezone: bool,
 ) -> JsonpathTemporalValue {
+    let mut raw = String::new();
+    let copy = input.clone();
+    if let TextValue::Value(text) = copy {
+        raw = text;
+    };
     jsonpath_temporal_convert_parsed(
         jsonpath_temporal_decode(input),
+        raw.as_str(),
         method,
         precision,
         use_timezone,
@@ -335,12 +418,16 @@ fn jsonpath_temporal_convert_mode(
 
 fn jsonpath_temporal_convert_parsed(
     parsed: JsonpathTemporalValue,
+    raw: &str,
     method: i32,
     precision: i32,
     use_timezone: bool,
 ) -> JsonpathTemporalValue {
     if parsed.unknown && parsed.kind == 3 && (method == 104 || method == 130 || method == 132) {
-        return jsonpath_temporal_invalid();
+        return jsonpath_temporal_unrecognized(method, raw);
+    };
+    if parsed.error == JSONPATH_TEMPORAL_ARGUMENT && parsed.error_message.as_str() == "" {
+        return jsonpath_temporal_unrecognized(method, raw);
     };
     if parsed.kind < 0 || parsed.error > 0 || parsed.unknown {
         return parsed;
@@ -350,10 +437,10 @@ fn jsonpath_temporal_convert_parsed(
     let mut zone = parsed.zone;
     if method == 104 {
         if kind == 5 {
-            return jsonpath_temporal_timezone(use_timezone);
+            return jsonpath_temporal_timezone_for(use_timezone, "timestamptz", "date");
         };
         if kind == 2 || kind == 3 {
-            return jsonpath_temporal_invalid();
+            return jsonpath_temporal_unrecognized(method, raw);
         };
         if kind == 4 {
             let date = sql__pg_catalog__date__bvna(TimestampValue::Value(value));
@@ -365,11 +452,14 @@ fn jsonpath_temporal_convert_parsed(
         zone = 0;
     };
     if method == 109 {
-        if kind == 5 || (kind == 3 && use_timezone == false) {
-            return jsonpath_temporal_timezone(use_timezone);
+        if kind == 5 {
+            return jsonpath_temporal_timezone_for(use_timezone, "timestamptz", "time");
+        };
+        if kind == 3 && use_timezone == false {
+            return jsonpath_temporal_timezone_for(use_timezone, "timetz", "time");
         };
         if kind == 1 {
-            return jsonpath_temporal_invalid();
+            return jsonpath_temporal_unrecognized(method, raw);
         };
         if kind == 4 {
             value = value % 86400000000i64;
@@ -382,10 +472,10 @@ fn jsonpath_temporal_convert_parsed(
     };
     if method == 126 {
         if kind == 1 || kind == 4 {
-            return jsonpath_temporal_invalid();
+            return jsonpath_temporal_unrecognized(method, raw);
         };
         if kind == 2 {
-            return jsonpath_temporal_timezone(use_timezone);
+            return jsonpath_temporal_timezone_for(use_timezone, "time", "timetz");
         };
         if kind == 5 {
             return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, 1);
@@ -394,15 +484,15 @@ fn jsonpath_temporal_convert_parsed(
     };
     if method == 130 {
         if kind == 2 || kind == 3 {
-            return jsonpath_temporal_invalid();
+            return jsonpath_temporal_unrecognized(method, raw);
         };
         if kind == 5 {
-            return jsonpath_temporal_timezone(use_timezone);
+            return jsonpath_temporal_timezone_for(use_timezone, "timestamptz", "timestamp");
         };
         if kind == 1 {
             let timestamp = sql__pg_catalog__timestamp__swxj(DateValue::Value(value as i32));
             if let TimestampValue::Error(error) = timestamp {
-                return jsonpath_temporal_state(0, 0i64, 0, error.state, false, true, 0);
+                return jsonpath_temporal_from_error(error, true);
             };
             if let TimestampValue::Value(number) = timestamp {
                 value = number;
@@ -412,10 +502,13 @@ fn jsonpath_temporal_convert_parsed(
     };
     if method == 132 {
         if kind == 2 || kind == 3 {
-            return jsonpath_temporal_invalid();
+            return jsonpath_temporal_unrecognized(method, raw);
         };
-        if kind == 1 || kind == 4 {
-            return jsonpath_temporal_timezone(use_timezone);
+        if kind == 1 {
+            return jsonpath_temporal_timezone_for(use_timezone, "date", "timestamptz");
+        };
+        if kind == 4 {
+            return jsonpath_temporal_timezone_for(use_timezone, "timestamp", "timestamptz");
         };
         kind = 5;
     };
@@ -425,7 +518,7 @@ fn jsonpath_temporal_convert_parsed(
             digits = 6;
         };
         if digits < 0 {
-            return jsonpath_temporal_state(0, 0i64, 0, 3452619, false, true, 0);
+            return jsonpath_temporal_negative_precision(method, precision);
         };
         if kind == 2 || kind == 3 {
             let scaled = clock_scale_value(TimeValue::Value(value), Int4Value::Value(digits));
@@ -448,7 +541,7 @@ fn jsonpath_temporal_render(input: JsonpathTemporalValue) -> TextValue {
         return TextValue::Null;
     };
     if input.error > 0 {
-        return TextValue::Error(make_sql_error(input.error));
+        return TextValue::Error(make_sql_error_owned(input.error, input.error_message));
     };
     if input.unknown {
         let mut input_flavor: i32 = unresolved_flavor;
@@ -581,7 +674,10 @@ fn jsonpath_temporal_compare_mode(
 fn jsonpath_temporal_timestamp(day: i32, clock: i64, zone: i32) -> Int8Value {
     let days = day as i64;
     if days < -2451545i64 || days > 106751983i64 {
-        return Int8Value::Error(make_sql_error(JSONPATH_TEMPORAL_RANGE));
+        return Int8Value::Error(make_sql_error_message(
+            JSONPATH_TEMPORAL_RANGE,
+            "timestamp out of range",
+        ));
     };
     let value = days * 86400000000i64 + clock + (zone as i64) * 1000000i64;
     let checked = make_timestamp_value(value);

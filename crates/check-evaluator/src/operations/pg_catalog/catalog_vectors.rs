@@ -102,7 +102,15 @@ pub fn catalog_vector_from_text(input: TextValue, oid: bool) -> ArrayValue {
                 if oid == false && small <= 32768i64 { small = small * 10i64 + digit; };
                 position += 1;
             }
-            if position == digits_start { return ArrayValue::Error(make_sql_error(OID_INPUT_INVALID)); };
+            if position == digits_start {
+                let mut suffix = String::new();
+                let mut cursor = start;
+                while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
+                if oid {
+                    return ArrayValue::Error(sql_error_invalid_input("oid", suffix.as_str()));
+                };
+                return ArrayValue::Error(sql_error_invalid_input("smallint", suffix.as_str()));
+            };
             if oid {
                 let mut token = String::new();
                 let mut cursor = start;
@@ -115,10 +123,21 @@ pub fn catalog_vector_from_text(input: TextValue, oid: bool) -> ArrayValue {
                 let mut condition_flavor_112_16: i32 = unresolved_flavor; if let OidValue::Unknown = value { if condition_flavor_112_16 < 1 { condition_flavor_112_16 = 1; }; }; if let OidValue::Unimplemented = value { condition_flavor_112_16 = 2; }; if value == OidValue::Unknown || value == OidValue::Unimplemented { return array_unresolved(condition_flavor_112_16); };
             } else {
                 if small > 32768i64 || (negative == false && small > 32767i64) {
-                    return ArrayValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                    let mut suffix = String::new();
+                    let mut cursor = start;
+                    while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
+                    return ArrayValue::Error(sql_error_with_text(
+                        SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                        "value \"",
+                        suffix.as_str(),
+                        "\" is out of range for type smallint",
+                    ));
                 };
                 if position < chars.len() && chars[position] != ' ' {
-                    return ArrayValue::Error(make_sql_error(OID_INPUT_INVALID));
+                    let mut suffix = String::new();
+                    let mut cursor = start;
+                    while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
+                    return ArrayValue::Error(sql_error_invalid_input("smallint", suffix.as_str()));
                 };
                 if negative { small = 0i64 - small; };
                 elements.push(ArrayElement::Int2(small as i32));
@@ -250,7 +269,7 @@ pub fn sql__pg_catalog__hashoidvector__hb8d(input: ArrayValue) -> Int4Value {
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
     if let ArrayValue::Unimplemented = input { unresolved_flavor = 2; };
     let plan = catalog_vector_hash_bytes(input);
-    let state = plan.state;
+    let state = plan.state.clone();
     if let CheckOutcome::Error(error) = state { return Int4Value::Error(error); };
     if plan.state == CheckOutcome::Null { return Int4Value::Null; };
     if plan.state == CheckOutcome::Unknown { return int4_unresolved(resolution_context(unresolved_flavor)); };
@@ -271,7 +290,7 @@ pub fn sql__pg_catalog__hashoidvectorextended__hlbf(input: ArrayValue, seed: Int
     if let ArrayValue::Null = input { return Int8Value::Null; };
     if seed == Int8Value::Null { return Int8Value::Null; };
     let plan = catalog_vector_hash_bytes(input);
-    let state = plan.state;
+    let state = plan.state.clone();
     if let CheckOutcome::Error(error) = state { return Int8Value::Error(error); };
     if plan.state == CheckOutcome::Unknown { return int8_unresolved(resolution_context(unresolved_flavor)); };
     if plan.state != CheckOutcome::True { return int8_unresolved(2); };

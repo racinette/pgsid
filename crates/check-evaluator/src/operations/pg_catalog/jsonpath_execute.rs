@@ -808,14 +808,15 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 };
             };
             item_count = task.mark;
-            if let Int4Value::Error(failure) = index {
-                error = failure.state;
-                reported = failure;
-            };
             if index == Int4Value::Unknown || index == Int4Value::Unimplemented {
                 unknown = true;
                 if let Int4Value::Unknown = index { if unknown_flavor < 1 { unknown_flavor = 1; }; };
                 if let Int4Value::Unimplemented = index { unknown_flavor = 2; };
+            };
+            let index_error = index.clone();
+            if let Int4Value::Error(failure) = index_error {
+                error = failure.state;
+                reported = failure;
             };
             if let Int4Value::Value(position) = index {
                 let spec = context.path_nodes[task.spec];
@@ -989,11 +990,6 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         if let BoolValue::Unknown = result { if unknown_flavor < 1 { unknown_flavor = 1; }; };
                         if let BoolValue::Unimplemented = result { unknown_flavor = 2; };
                     };
-                    if let BoolValue::Error(failure) = result {
-                        error = failure.state;
-                        reported = failure;
-                        hard_error = true;
-                    };
                     if let BoolValue::Null = result {
                         unknown_item = true;
                         if context.lax == false {
@@ -1009,6 +1005,11 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                                 scanning = false;
                             };
                         };
+                    };
+                    if let BoolValue::Error(failure) = result {
+                        error = failure.state;
+                        reported = failure;
+                        hard_error = true;
                     };
                     index += 1;
                 }
@@ -1059,8 +1060,8 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                             && step.kind != JSONPATH_NODE_STARTS
                         {
                             let comparison = jsonpath_temporal_compare_session(
-                                temporals[first.node],
-                                temporals[second.node],
+                                temporals[first.node].clone(),
+                                temporals[second.node].clone(),
                                 context.use_timezone,
                                 context.session_timezone.as_str(),
                             );
@@ -1070,7 +1071,8 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                                 if let Int4Value::Unimplemented = comparison { unknown_flavor = 2; };
                                 ready = false;
                             };
-                            if let Int4Value::Error(failure) = comparison {
+                            let comparison_error = comparison.clone();
+                            if let Int4Value::Error(failure) = comparison_error {
                                 error = failure.state;
                                 reported = failure;
                                 hard_error = true;
@@ -1163,7 +1165,10 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 predicate = jsonpath_execution_node(&context, items[task.mark]).kind;
             } else {
                 error = JSONPATH_EXEC_INTERNAL;
-                reported = make_sql_error(JSONPATH_EXEC_INTERNAL);
+                reported = make_sql_error_message(
+                    JSONPATH_EXEC_INTERNAL,
+                    "single boolean result is expected",
+                );
             };
             item_count = task.mark;
             collect_depth = task.scope.depth;
@@ -1273,14 +1278,14 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             };
             let payload = jsonpath_keyvalue_build(&context, task.reference, task.spec);
             let admission = jsonb_storage_admission(&payload);
-            if let BoolValue::Error(failure) = admission {
-                error = failure.state;
-                reported = failure;
-            };
             if admission == BoolValue::Unknown || admission == BoolValue::Unimplemented {
                 unknown = true;
                 if let BoolValue::Unknown = admission { if unknown_flavor < 1 { unknown_flavor = 1; }; };
                 if let BoolValue::Unimplemented = admission { unknown_flavor = 2; };
+            };
+            if let BoolValue::Error(failure) = admission {
+                error = failure.state;
+                reported = failure;
             };
             if error == 0 && unknown == false {
                 let offsets = jsonb_ordered_object_offsets(&payload, context.utf8);
@@ -1416,8 +1421,19 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                     task.step,
                 );
                 if selected == 0 {
+                    let mut var_name = String::new();
+                    let mut cursor = step.text_start;
+                    while cursor < step.text_end {
+                        var_name.push(context.path_characters[cursor]);
+                        cursor += 1;
+                    }
                     error = JSONPATH_EXEC_VARIABLE;
-                    reported = make_sql_error(JSONPATH_EXEC_VARIABLE);
+                    reported = sql_error_with_text(
+                        JSONPATH_EXEC_VARIABLE,
+                        "could not find jsonpath variable \"",
+                        var_name.as_str(),
+                        "\"",
+                    );
                 } else {
                     pending.push(jsonpath_execution_make_task(
                         0,
@@ -1463,8 +1479,19 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                                 task.ignore,
                             ));
                         } else if task.ignore == false {
+                            let mut key_name = String::new();
+                            let mut cursor = step.text_start;
+                            while cursor < step.text_end {
+                                key_name.push(context.path_characters[cursor]);
+                                cursor += 1;
+                            }
                             error = JSONPATH_EXEC_MEMBER;
-                            reported = make_sql_error(JSONPATH_EXEC_MEMBER);
+                            reported = sql_error_with_text(
+                                JSONPATH_EXEC_MEMBER,
+                                "JSON object does not contain key \"",
+                                key_name.as_str(),
+                                "\"",
+                            );
                         };
                     } else if jsonpath_execution_ordered(
                         &context,
@@ -1825,7 +1852,8 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                     let temporal = jsonpath_temporal_apply(&context, step, text, value.kind);
                     if temporal.error > 0 {
                         error = temporal.error;
-                        reported = make_sql_error(temporal.error);
+                        reported =
+                            make_sql_error_owned(temporal.error, temporal.error_message.clone());
                         hard_error = temporal.hard;
                     };
                     if temporal.unknown {
@@ -1930,7 +1958,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                     if step.kind == JSONPATH_METHOD_STRING {
                         if task.reference.source == 7 {
                             computed_text =
-                                jsonpath_temporal_render(temporals[task.reference.node]);
+                                jsonpath_temporal_render(temporals[task.reference.node].clone());
                         } else {
                             computed_text =
                                 jsonpath_conversion_string_value(number, text, value.kind);
@@ -1947,14 +1975,14 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                                 node = 2;
                             };
                         };
-                        if let BoolValue::Error(failure) = result {
-                            error = failure.state;
-                            reported = failure;
-                        };
                         if result == BoolValue::Unknown || result == BoolValue::Unimplemented {
                             unknown = true;
                             if let BoolValue::Unknown = result { if unknown_flavor < 1 { unknown_flavor = 1; }; };
                             if let BoolValue::Unimplemented = result { unknown_flavor = 2; };
+                        };
+                        if let BoolValue::Error(failure) = result {
+                            error = failure.state;
+                            reported = failure;
                         };
                     } else if jsonpath_conversion_kind(step.kind) {
                         computed = jsonpath_conversion_numeric_value(
@@ -1987,10 +2015,6 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 unknown_flavor = 2;
             };
         };
-        if let NumericValue::Error(failure) = computed {
-            error = failure.state;
-            reported = failure;
-        };
         let mut computed_unknown = false;
         let mut computed_flavor: i32 = 0;
         let mut numeric_unknown_computed_1 = false; if let NumericValue::Unknown = computed { numeric_unknown_computed_1 = true; }; let mut numeric_unimplemented_computed_2 = false; if let NumericValue::Unimplemented = computed { numeric_unimplemented_computed_2 = true; };
@@ -1999,13 +2023,14 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
         };
         if let NumericValue::Unknown = computed { computed_flavor = 1; };
         if let NumericValue::Unimplemented = computed { computed_flavor = 2; };
+        let computed_error = computed.clone();
+        if let NumericValue::Error(failure) = computed_error {
+            error = failure.state;
+            reported = failure;
+        };
         if let NumericValue::Value(number_numeric) = computed {
             let number = numeric_text(&number_numeric);
             numbers.push(make_numeric_value(number.as_str()));
-        };
-        if let TextValue::Error(failure) = computed_text {
-            error = failure.state;
-            reported = failure;
         };
         let mut text_unknown = false;
         let mut text_flavor: i32 = 0;
@@ -2015,6 +2040,11 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
         if let TextValue::Unknown = computed_text { text_flavor = 1; };
         if let TextValue::NonNull = computed_text { text_flavor = 1; };
         if let TextValue::Unimplemented = computed_text { text_flavor = 2; };
+        let computed_text_error = computed_text.clone();
+        if let TextValue::Error(failure) = computed_text_error {
+            error = failure.state;
+            reported = failure;
+        };
         if let TextValue::Value(value) = computed_text {
             strings.push(TextValue::Value(value));
         };
@@ -2201,7 +2231,8 @@ fn jsonpath_execution_output(
                 };
             };
             if task.reference.source == 7 {
-                let rendered = jsonpath_temporal_render(sequence.temporals[task.reference.node]);
+                let rendered =
+                    jsonpath_temporal_render(sequence.temporals[task.reference.node].clone());
                 if let TextValue::Error(failure) = rendered {
                     return JsonbValue::Error(failure);
                 };

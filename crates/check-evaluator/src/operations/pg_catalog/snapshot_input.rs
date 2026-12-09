@@ -70,7 +70,7 @@ fn snapshot_parse(value: &str) -> SnapshotValue {
     };
     let xmin = snapshot_read_number(&source, 0);
     if xmin.valid == false || xmin.end >= source.chars.len() || source.chars[xmin.end] != ':' {
-        return SnapshotValue::Error(make_sql_error(OID_INPUT_INVALID));
+        return SnapshotValue::Error(sql_error_invalid_input("pg_snapshot", value));
     };
     let xmax = snapshot_read_number(&source, xmin.end + 1);
     if xmax.valid == false
@@ -80,7 +80,7 @@ fn snapshot_parse(value: &str) -> SnapshotValue {
         || xmax.bits % 4294967296i64 == 0i64
         || snapshot_xid_order(xmin.bits, xmax.bits) > 0
     {
-        return SnapshotValue::Error(make_sql_error(OID_INPUT_INVALID));
+        return SnapshotValue::Error(sql_error_invalid_input("pg_snapshot", value));
     };
     let mut index = xmax.end + 1;
     let mut previous = 0i64;
@@ -92,7 +92,7 @@ fn snapshot_parse(value: &str) -> SnapshotValue {
             || snapshot_xid_order(parsed.bits, xmax.bits) >= 0
             || snapshot_xid_order(parsed.bits, previous) < 0
         {
-            return SnapshotValue::Error(make_sql_error(OID_INPUT_INVALID));
+            return SnapshotValue::Error(sql_error_invalid_input("pg_snapshot", value));
         };
         if parsed.bits != previous {
             if snapshot_count_fits(xip.len() + 1) == false {
@@ -104,7 +104,7 @@ fn snapshot_parse(value: &str) -> SnapshotValue {
         index = parsed.end;
         if index < source.chars.len() {
             if source.chars[index] != ',' {
-                return SnapshotValue::Error(make_sql_error(OID_INPUT_INVALID));
+                return SnapshotValue::Error(sql_error_invalid_input("pg_snapshot", value));
             };
             index += 1;
         };

@@ -24,7 +24,12 @@ pub fn sql__pg_catalog__normalize__fhd2(input: TextValue, normal_form: TextValue
         if let TextValue::Value(form_name) = normal_form {
             let form = unicode_normalization_form(form_name.as_str());
             if form == 0 {
-                return TextValue::Error(make_sql_error(UNICODE_INVALID_FORM));
+                return TextValue::Error(sql_error_with_text(
+                    UNICODE_INVALID_FORM,
+                    "invalid normalization form: ",
+                    form_name.as_str(),
+                    "",
+                ));
             }
             return unicode_normalize_text(value, form);
         }
@@ -56,7 +61,12 @@ pub fn sql__pg_catalog__is_normalized__pxj9(input: TextValue, normal_form: TextV
         if let TextValue::Value(form_name) = normal_form {
             let form = unicode_normalization_form(form_name.as_str());
             if form == 0 {
-                return BoolValue::Error(make_sql_error(UNICODE_INVALID_FORM));
+                return BoolValue::Error(sql_error_with_text(
+                    UNICODE_INVALID_FORM,
+                    "invalid normalization form: ",
+                    form_name.as_str(),
+                    "",
+                ));
             }
             return unicode_normalized_text(value, form);
         }

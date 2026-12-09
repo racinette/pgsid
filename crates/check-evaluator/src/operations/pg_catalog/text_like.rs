@@ -384,8 +384,12 @@ pub fn sql__pg_catalog__like_escape__xfrr(input: TextValue, escape: TextValue) -
     }
     if let TextValue::Value(value) = input {
         if let TextValue::Value(esc) = escape {
-            if text_build_octets(value.as_str()) > 536870909i64 {
-                return TextValue::Error(make_sql_error(TEXT_SEARCH_INTERNAL_ERROR));
+            let octets = text_build_octets(value.as_str());
+            if octets > 536870909i64 {
+                return TextValue::Error(sql_error_palloc(
+                    TEXT_SEARCH_INTERNAL_ERROR,
+                    octets * 2i64 + 4i64,
+                ));
             }
             let chars: Vec<char> = value.chars().collect();
             let escape_chars: Vec<char> = esc.chars().collect();

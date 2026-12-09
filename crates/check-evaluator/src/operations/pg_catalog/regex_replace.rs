@@ -111,12 +111,23 @@ fn regex_replace_value(
                 if let Int4Value::Value(starting_value) = starting {
                     if let Int4Value::Value(occurrence_value) = occurrence {
                         if let TextValue::Value(flags_value) = flags {
-                            if starting_value <= 0 || occurrence_value < 0 {
-                                return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                            if starting_value <= 0 {
+                                return TextValue::Error(regex_invalid_parameter_error(
+                                    "start",
+                                    starting_value,
+                                ));
+                            }
+                            if occurrence_value < 0 {
+                                return TextValue::Error(regex_invalid_parameter_error(
+                                    "n",
+                                    occurrence_value,
+                                ));
                             }
                             let configuration = parse_regex_flags(flags_value.as_str());
                             if configuration.valid == false {
-                                return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                                return TextValue::Error(regex_invalid_option_error(
+                                    configuration.invalid_flag,
+                                ));
                             }
                             let mut selected = occurrence_value;
                             if infer_occurrence && configuration.global {

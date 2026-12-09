@@ -56,7 +56,7 @@ pub fn sql__pg_catalog__xml__8nn5(input: TextValue, mode: i32, utf8: bool) -> Xm
 pub fn xml_is_document_context(input: XmlValue, utf8: bool) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if utf8 { return xml_is_document_utf8(input); };
     let stored = input.clone();
@@ -73,7 +73,7 @@ pub fn xml_is_document_context(input: XmlValue, utf8: bool) -> BoolValue {
 pub fn xml_serialize_context(input: XmlValue, mode: i32, indent: bool, utf8: bool) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::Error(error) = input { return TextValue::Error(error); };
     if let XmlValue::Null = input { return TextValue::Null; };
@@ -93,7 +93,7 @@ pub fn xml_serialize_context(input: XmlValue, mode: i32, indent: bool, utf8: boo
 pub fn sql__pg_catalog__xml_send__uur7(input: XmlValue, client_utf8: bool) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::Error(error) = input { return ByteaValue::Error(error); };
     if let XmlValue::Null = input { return ByteaValue::Null; };
@@ -125,7 +125,7 @@ pub fn xml_from_text_utf8(input: TextValue, document: bool) -> XmlValue {
 pub fn xml_to_text(input: XmlValue) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::NonNull(knowledge) = input {
         let checked = make_xml_knowledge(knowledge.document,knowledge.content);
@@ -146,7 +146,7 @@ pub fn sql__pg_catalog__text__03xf(input: XmlValue) -> TextValue {
 pub fn xml_to_output_text(input: XmlValue) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::NonNull(knowledge) = input { return xml_to_text(make_xml_knowledge(knowledge.document,knowledge.content)); };
     if let XmlValue::Error(error) = input { return TextValue::Error(error); };
@@ -196,7 +196,7 @@ pub fn xml_to_output_text(input: XmlValue) -> TextValue {
 pub fn xml_to_bytea_utf8(input: XmlValue) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     let output = xml_to_output_text(input);
     if let TextValue::Error(error) = output { return ByteaValue::Error(error); };
@@ -218,7 +218,7 @@ pub fn xml_to_bytea_utf8(input: XmlValue) -> ByteaValue {
 pub fn xml_is_document_utf8(input: XmlValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::NonNull(knowledge) = input {
         let checked = make_xml_knowledge(knowledge.document,knowledge.content);
@@ -294,7 +294,7 @@ const SQLSTATE_XML_VALIDATION_UNSUPPORTED: u32 = 466560;
 pub fn sql__pg_catalog__xmlvalidate__bvje(input: XmlValue, schema: TextValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unknown = schema { unresolved_flavor = 1; };
     if let TextValue::NonNull = schema { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };

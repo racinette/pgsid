@@ -9,10 +9,59 @@ fn tsvector_weight_code(code: i32) -> i32 {
     -1
 }
 
+fn tsvector_invalid_weight_error(code: i32) -> SqlError {
+    if code >= 32 && code < 127 {
+        let ch = char::from_u32(code as u32).unwrap_or('?');
+        let mut msg = "unrecognized weight: \"".to_owned();
+        msg.push(ch);
+        msg.push('"');
+        return make_sql_error_owned(TSVECTOR_INVALID_PARAMETER, msg);
+    };
+    let mut byte = code;
+    if byte < 0 { byte = byte + 256; };
+    byte = byte % 256;
+    let d2 = byte / 64;
+    let d1 = (byte / 8) % 8;
+    let d0 = byte % 8;
+    let mut msg = "unrecognized weight: \"\\".to_owned();
+    msg.push(char::from_u32((48 + d2) as u32).unwrap_or('0'));
+    msg.push(char::from_u32((48 + d1) as u32).unwrap_or('0'));
+    msg.push(char::from_u32((48 + d0) as u32).unwrap_or('0'));
+    msg.push('"');
+    make_sql_error_owned(TSVECTOR_INVALID_PARAMETER, msg)
+}
+
+fn tsvector_data_bytes(input: &TsvectorPayload) -> i64 {
+    let mut bytes: i64 = 0i64;
+    let mut index: usize = 0;
+    while index < input.lexemes.len() {
+        let width = tsvector_lexeme_bytes(input.lexemes[index].text.as_str());
+        if width > 0 { bytes = bytes + (width as i64); };
+        let count = input.lexemes[index].positions.len();
+        if count > 0 {
+            if bytes % 2i64 != 0i64 { bytes = bytes + 1i64; };
+            bytes = bytes + 2i64 + ((count as i32) as i64) * 2i64;
+        };
+        index += 1;
+    }
+    bytes
+}
+
+fn tsvector_too_long_error(bytes: i64) -> SqlError {
+    sql_error_with_two_i64(
+        TSVECTOR_PROGRAM_LIMIT,
+        "string is too long for tsvector (",
+        bytes,
+        " bytes, max ",
+        1048575i64,
+        " bytes)",
+    )
+}
+
 fn tsvector_rebuild(lexemes: Vec<TsvectorLexeme>) -> TsvectorValue {
     let payload = TsvectorPayload {lexemes:lexemes,native_bytes:-1};
     let bytes = tsvector_canonical_bytes(&payload);
-    if bytes < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_PROGRAM_LIMIT)); };
+    if bytes < 0 { return TsvectorValue::Error(tsvector_too_long_error(tsvector_data_bytes(&payload))); };
     make_tsvector_value(TsvectorPayload {lexemes:payload.lexemes,native_bytes:bytes})
 }
 
@@ -70,7 +119,7 @@ fn tsvector_select_array(input: TsvectorValue, weight: InternalCharValue, select
     if let TsvectorValue::Value(payload) = input {
         if let InternalCharValue::Value(code) = weight {
             let selected_weight = tsvector_weight_code(code);
-            if selected_weight < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_INVALID_PARAMETER)); };
+            if selected_weight < 0 { return TsvectorValue::Error(tsvector_invalid_weight_error(code)); };
             if let ArrayValue::Value(array) = selectors {
                 if array.element_kind != 8 { return tsvector_unresolved(unresolved_flavor); };
                 let mut selected: Vec<usize> = Vec::new();
@@ -154,7 +203,7 @@ pub fn sql__pg_catalog__ts_filter__82l1(input: TsvectorValue, weights: ArrayValu
                 if cell == InternalCharValue::Null { return TsvectorValue::Error(make_sql_error_message(TSVECTOR_NULL_ELEMENT, "weight array may not contain nulls")); };
                 if let InternalCharValue::Value(code) = cell {
                     let weight = tsvector_weight_code(code);
-                    if weight < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_INVALID_PARAMETER)); };
+                    if weight < 0 { return TsvectorValue::Error(tsvector_invalid_weight_error(code)); };
                     mask[usize::try_from(weight).unwrap_or(0)] = 1;
                 };
                 i += 1;
@@ -202,7 +251,8 @@ pub fn sql__pg_catalog__array_to_tsvector__y8ia(input: ArrayValue, utf8: bool) -
                     if utf8 == false && (chars[c] as i32) > 127 { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
                     c += 1;
                 }
-                if tsvector_lexeme_bytes(text.as_str()) > 2046 { return TsvectorValue::Error(make_sql_error(TSVECTOR_PROGRAM_LIMIT)); };
+                let width = tsvector_lexeme_bytes(text.as_str());
+                if width > 2046 { return TsvectorValue::Error(sql_error_with_two_i64(TSVECTOR_PROGRAM_LIMIT, "word is too long (", width as i64, " bytes, max ", 2046i64, " bytes)")); };
                 let positions: Vec<TsvectorPosition> = Vec::new();
                 lexemes.push(TsvectorLexeme {text:text,positions:positions});
             };

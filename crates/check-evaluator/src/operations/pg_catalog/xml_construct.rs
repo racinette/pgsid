@@ -89,7 +89,7 @@ fn xml_concat_status(input: XmlConcatState, status: CheckOutcome) -> XmlConcatSt
 }
 
 pub fn xml_concat_append(input: XmlConcatState, value: XmlValue) -> XmlConcatState {
-    let status = input.status;
+    let status = input.status.clone();
     if let CheckOutcome::Error(_error) = status { return input; };
     if let XmlValue::Error(error) = value {
         let failed = CheckOutcome::Error(error);
@@ -120,7 +120,7 @@ pub fn xml_concat_finish(input: XmlConcatState) -> XmlValue {
     let mut unresolved_flavor: i32 = 0;
     if input.status == CheckOutcome::Unknown { unresolved_flavor = 1; };
     if input.status == CheckOutcome::Unimplemented { unresolved_flavor = 2; };
-    let status = input.status;
+    let status = input.status.clone();
     if let CheckOutcome::Error(error) = status { return XmlValue::Error(error); };
     if input.status == CheckOutcome::Unknown || input.status == CheckOutcome::Unimplemented { return xml_unresolved(unresolved_flavor); };
     if input.has_value == false { return XmlValue::Null; };
@@ -141,7 +141,7 @@ pub fn sql__pg_catalog__xmlconcat2__vnu3(left: XmlValue, right: XmlValue) -> Xml
 pub fn xml_root(input: XmlValue, version: TextValue, standalone: i32) -> XmlValue {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unknown = version { unresolved_flavor = 1; };
     if let TextValue::NonNull = version { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };

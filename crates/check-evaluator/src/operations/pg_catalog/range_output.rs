@@ -269,8 +269,8 @@ fn range_profiled_bound_output(input: ArrayElement, profile: &RangeBoundContext,
     let plan = prepare_array_output(array_element_to_array(input));
     let mut rendered = make_array_arguments("pg_catalog.text", 8);
     let mut position = make_int4_value(0);
-    while array_output_has_element(&plan, position) {
-        let cell = array_output_element_at(&plan, position);
+    while array_output_has_element(&plan, position.clone()) {
+        let cell = array_output_element_at(&plan, position.clone());
         let text = range_profiled_bound_output(cell, profile, node.child);
         if let TextValue::Error(error) = text { return TextValue::Error(error); };
         let mut condition_flavor_261_8: i32 = unresolved_flavor; if let TextValue::Unknown = text { if condition_flavor_261_8 < 1 { condition_flavor_261_8 = 1; }; }; if let TextValue::Unimplemented = text { condition_flavor_261_8 = 2; }; if (text == TextValue::Unknown || text == TextValue::Unimplemented) || text == TextValue::NonNull { return text_unresolved(condition_flavor_261_8); };

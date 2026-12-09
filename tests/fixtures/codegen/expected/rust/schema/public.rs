@@ -51,7 +51,7 @@ impl DefaultEventId {
         super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
-                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -111,7 +111,7 @@ impl EventId {
         super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
-                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -219,7 +219,7 @@ impl EventsCheckInput {
         super::pgsid::evaluator::checks::unread_merge(vec!(super::pgsid::evaluator::checks::unread_read(&self.states, "public.events", "states", || {
             let value = super::pgsid::evaluator::checks::read(&self.states, Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Null), |value| super::pgsid::evaluator::checks::part_3(&value));
             super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
-                super::pgsid::evaluator::checkruntime::ArrayValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::ArrayValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::ArrayValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::ArrayValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -227,7 +227,7 @@ impl EventsCheckInput {
         }), super::pgsid::evaluator::checks::unread_read(&self.payload, "public.events", "payload", || {
             let value = super::pgsid::evaluator::checks::read(&self.payload, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(&value.text(), false), false));
             match &value {
-                super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -235,7 +235,7 @@ impl EventsCheckInput {
         }), super::pgsid::evaluator::checks::unread_read(&self.audit, "public.events", "audit", || {
             let value = super::pgsid::evaluator::checks::read(&self.audit, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(&value.text(), false), false));
             match &value {
-                super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -243,7 +243,7 @@ impl EventsCheckInput {
         }), super::pgsid::evaluator::checks::unread_read(&self.metadata, "public.events", "metadata", || {
             let value = super::pgsid::evaluator::checks::read(&self.metadata, Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Null), |value| super::pgsid::evaluator::checks::part_6(&value));
             super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
-                super::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::CompositeValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::CompositeValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
@@ -254,7 +254,7 @@ impl EventsCheckInput {
         }), super::pgsid::evaluator::checks::unread_read(&self.created_at, "public.events", "created_at", || {
             let value = super::pgsid::evaluator::checks::read(&self.created_at, super::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown, super::pgsid::evaluator::checkruntime::TimestamptzValue::Null, |value| super::pgsid::evaluator::checks::timestamptz(&value));
             match &value {
-                super::pgsid::evaluator::checkruntime::TimestamptzValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::TimestamptzValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,

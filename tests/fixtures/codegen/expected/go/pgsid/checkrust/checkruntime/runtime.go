@@ -109,7 +109,7 @@ type TimestampValue struct {
 
 func MakeTimestampValue(value int64) TimestampValue {
 	if timestampMicrosecondsValid(value) == false {
-		return TimestampValue{Kind: TimestampValueError, Error: MakeSqlError(timestampFieldOverflow)}
+		return TimestampValue{Kind: TimestampValueError, Error: MakeSqlErrorMessage(timestampFieldOverflow, "timestamp out of range")}
 	}
 	return TimestampValue{Kind: TimestampValueValue, Value: value}
 }
@@ -147,7 +147,7 @@ func TimestamptzNull() TimestamptzValue {
 
 func MakeTimestamptzValue(value int64) TimestamptzValue {
 	if timestampMicrosecondsValid(value) == false {
-		return TimestamptzValue{Kind: TimestamptzValueError, Error: MakeSqlError(timestampFieldOverflow)}
+		return TimestamptzValue{Kind: TimestamptzValueError, Error: MakeSqlErrorMessage(timestampFieldOverflow, "timestamp out of range")}
 	}
 	return TimestamptzValue{Kind: TimestamptzValueValue, Value: value}
 }
@@ -213,7 +213,7 @@ func MakeDateValue(value int) DateValue {
 	value = langruntime.CheckedI32(value)
 	if value != langruntime.CheckedSignedSubtract(langruntime.CheckedSignedNegate(2147483647), 1) && value != 2147483647 {
 		if value < langruntime.CheckedSignedNegate(2451545) || value >= 2145031949 {
-			return DateValue{Kind: DateValueError, Error: MakeSqlError(dateFieldOverflow)}
+			return DateValue{Kind: DateValueError, Error: MakeSqlErrorMessage(dateFieldOverflow, "date out of range")}
 		}
 	}
 	return DateValue{Kind: DateValueValue, Value: value}
@@ -4172,16 +4172,24 @@ func jsonbStorageBounds(low int64, high int64) jsonbStorageSize {
 	return jsonbStorageSize{low: a, high: b, reachable: true}
 }
 
-func jsonbStorageDecision(size jsonbStorageSize) BoolValue {
+func jsonbStorageDecisionKind(size jsonbStorageSize, isObject bool) BoolValue {
 	size = copyjsonbStorageSize(size)
 	unresolvedFlavor := 0
 	if size.low > jsonbStorageLimit {
-		return BoolValue{Kind: BoolValueError, Error: MakeSqlError(jsonbStorageError)}
+		if isObject {
+			return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonbStorageError, "total size of jsonb object elements exceeds the maximum of 268435455 bytes")}
+		}
+		return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonbStorageError, "total size of jsonb array elements exceeds the maximum of 268435455 bytes")}
 	}
 	if size.high > jsonbStorageLimit {
 		return BoolUnresolved(ResolutionContext(unresolvedFlavor))
 	}
 	return BoolValue{Kind: BoolValueValue, Value: true}
+}
+
+func jsonbStorageDecision(size jsonbStorageSize) BoolValue {
+	size = copyjsonbStorageSize(size)
+	return jsonbStorageDecisionKind(size, false)
 }
 
 func jsonbStringStorageDecision(low int64, high int64) BoolValue {
@@ -4444,7 +4452,8 @@ func jsonbStorageLayout(source *JsonbPayload) jsonbStorageSize {
 
 func JsonbStorageAdmission(source *JsonbPayload) BoolValue {
 	source = langruntime.CheckedBorrowed(source, CopyJsonbPayload)
-	return jsonbStorageDecision(jsonbStorageLayout(source))
+	isObject := source.Root < len(source.Nodes) && source.Nodes[source.Root].Kind == 6
+	return jsonbStorageDecisionKind(jsonbStorageLayout(source), isObject)
 }
 
 const JsonpathNodeRoot = 1
@@ -5577,8 +5586,6 @@ func ArrayElementFromXml(input XmlValue) ArrayElement {
 		unresolvedFlavor = langruntime.CheckedI32(1)
 	}
 	if input.Kind == XmlValueNonNull {
-		knowledge := input.NonNull
-		_ = knowledge
 		if unresolvedFlavor < 1 {
 			unresolvedFlavor = langruntime.CheckedI32(1)
 		}

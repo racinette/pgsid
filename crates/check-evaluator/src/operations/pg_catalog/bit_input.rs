@@ -42,10 +42,22 @@ pub(crate) fn bit_from_text_modifier(
         let requested = width as i64;
         if width > 0 {
             if varying && length > requested {
-                return BitValue::Error(make_sql_error(BIT_STRING_RIGHT_TRUNCATION));
+                return BitValue::Error(sql_error_with_i64(
+                    BIT_STRING_RIGHT_TRUNCATION,
+                    "bit string too long for type bit varying(",
+                    requested,
+                    ")",
+                ));
             };
             if varying == false && length != requested {
-                return BitValue::Error(make_sql_error(BIT_STRING_LENGTH_MISMATCH));
+                return BitValue::Error(sql_error_with_two_i64(
+                    BIT_STRING_LENGTH_MISMATCH,
+                    "bit string length ",
+                    length,
+                    " does not match type bit(",
+                    requested,
+                    ")",
+                ));
             };
         };
         return bit_from_text(TextValue::Value(value));

@@ -74,7 +74,14 @@ pub fn sql__pg_catalog__get_byte__48am(input: ByteaValue, position: Int4Value) -
     if let ByteaValue::Unspecified(length) = input {
         if let Int4Value::Value(offset) = position {
             if offset < 0 || offset >= length {
-                return Int4Value::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
+                return Int4Value::Error(sql_error_with_two_i64(
+                    BYTEA_ARRAY_SUBSCRIPT_ERROR,
+                    "index ",
+                    offset as i64,
+                    " out of valid range, 0..",
+                    (length - 1) as i64,
+                    "",
+                ));
             };
         };
         return int4_unresolved(unresolved_flavor);
@@ -83,7 +90,14 @@ pub fn sql__pg_catalog__get_byte__48am(input: ByteaValue, position: Int4Value) -
         if let Int4Value::Value(offset) = position {
             let length = bytea_payload_length(value.as_str());
             if offset < 0 || offset >= length {
-                return Int4Value::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
+                return Int4Value::Error(sql_error_with_two_i64(
+                    BYTEA_ARRAY_SUBSCRIPT_ERROR,
+                    "index ",
+                    offset as i64,
+                    " out of valid range, 0..",
+                    (length - 1) as i64,
+                    "",
+                ));
             }
             let byte = bytea_read_byte(value.as_str(), offset);
             return Int4Value::Value(byte);
@@ -117,7 +131,14 @@ pub fn sql__pg_catalog__get_bit__thv7(input: ByteaValue, position: Int8Value) ->
             let wide_length = length as i64;
             let bit_length = wide_length * 8i64;
             if offset < 0i64 || offset >= bit_length {
-                return Int4Value::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
+                return Int4Value::Error(sql_error_with_two_i64(
+                    BYTEA_ARRAY_SUBSCRIPT_ERROR,
+                    "index ",
+                    offset,
+                    " out of valid range, 0..",
+                    bit_length - 1i64,
+                    "",
+                ));
             }
             let wide_byte = offset / 8i64;
             let byte_position = wide_byte as i32;
@@ -167,7 +188,14 @@ pub fn sql__pg_catalog__set_byte__8mtw(
             if let Int4Value::Value(new_value) = replacement {
                 let length = bytea_payload_length(value.as_str());
                 if offset < 0 || offset >= length {
-                    return ByteaValue::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
+                    return ByteaValue::Error(sql_error_with_two_i64(
+                        BYTEA_ARRAY_SUBSCRIPT_ERROR,
+                        "index ",
+                        offset as i64,
+                        " out of valid range, 0..",
+                        (length - 1) as i64,
+                        "",
+                    ));
                 }
                 let mut new_byte = new_value % 256;
                 if new_byte < 0 {
@@ -219,7 +247,14 @@ pub fn sql__pg_catalog__set_bit__06f4(
                 let wide_length = length as i64;
                 let bit_length = wide_length * 8i64;
                 if offset < 0i64 || offset >= bit_length {
-                    return ByteaValue::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
+                    return ByteaValue::Error(sql_error_with_two_i64(
+                        BYTEA_ARRAY_SUBSCRIPT_ERROR,
+                        "index ",
+                        offset,
+                        " out of valid range, 0..",
+                        bit_length - 1i64,
+                        "",
+                    ));
                 }
                 if new_value != 0 && new_value != 1 {
                     return ByteaValue::Error(make_sql_error_message(

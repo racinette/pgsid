@@ -1,4 +1,4 @@
-fn timezone_truncate_value(zone: &str, value: i64, code: i32) -> TimestamptzValue {
+fn timezone_truncate_value(zone: &str, value: i64, code: i32, unit: &str) -> TimestamptzValue {
     let unresolved_flavor: i32 = 0;
     let infinite = value == -9223372036854775808i64 || value == 9223372036854775807i64;
     let mut probe = value;
@@ -11,16 +11,24 @@ fn timezone_truncate_value(zone: &str, value: i64, code: i32) -> TimestamptzValu
     };
     if code <= 0 {
         if code == -1 {
-            return TimestamptzValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+            return TimestamptzValue::Error(sql_error_unit_not_supported(
+                TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                unit,
+                "timestamp with time zone",
+            ));
         }
-        return TimestamptzValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        return TimestamptzValue::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            "timestamp with time zone",
+        ));
     }
     if infinite {
         return TimestamptzValue::Value(value);
     }
     let original_offset = profile.seconds as i64;
     let local = value + original_offset * 1000000i64;
-    let truncated = temporal_truncate_timestamp(local, code, true);
+    let truncated = temporal_truncate_timestamp(local, code, true, unit);
     if let TimestampValue::Error(error) = truncated {
         return TimestamptzValue::Error(error);
     }
@@ -86,6 +94,7 @@ pub fn sql__pg_catalog__date_trunc__6323(
                     name.as_str(),
                     value,
                     temporal_unit_code(unit.as_str()),
+                    unit.as_str(),
                 );
             };
         };
@@ -123,9 +132,17 @@ pub fn sql__pg_catalog__date_trunc__7d7s(
         let code = temporal_unit_code(unit.as_str());
         if code <= 0 {
             if code == -1 {
-                return TimestamptzValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+                return TimestamptzValue::Error(sql_error_unit_not_supported(
+                    TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                    unit.as_str(),
+                    "timestamp with time zone",
+                ));
             };
-            return TimestamptzValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+            return TimestamptzValue::Error(sql_error_unit_not_recognized(
+                TEMPORAL_FIELD_UNIT_ERROR,
+                unit.as_str(),
+                "timestamp with time zone",
+            ));
         };
         if let TimestamptzValue::Value(value) = input {
             if value == -9223372036854775808i64 || value == 9223372036854775807i64 {
@@ -140,12 +157,12 @@ pub fn sql__pg_catalog__date_trunc__7d7s(
                 && value >= -211813488000000000i64 + margin
                 && value < 9223371331200000000i64 - margin
             {
-                let truncated = temporal_truncate_timestamp(value, code, false);
+                let truncated = temporal_truncate_timestamp(value, code, false, unit.as_str());
                 if let TimestampValue::Value(result) = truncated {
                     return make_timestamptz_value(result);
                 };
             };
-            return timezone_truncate_value(session, value, code);
+            return timezone_truncate_value(session, value, code, unit.as_str());
         };
     };
     timestamptz_unresolved(resolution_context(unresolved_flavor))

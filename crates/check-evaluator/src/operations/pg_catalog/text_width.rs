@@ -54,7 +54,10 @@ fn text_width_value(
                     let padding = width - count;
                     let output_size = text_build_octets(text.as_str()) + padding as i64;
                     if output_size > 1073741819i64 {
-                        return TextValue::Error(make_sql_error(TEXT_WIDTH_ALLOCATION_ERROR));
+                        return TextValue::Error(sql_error_palloc(
+                            TEXT_WIDTH_ALLOCATION_ERROR,
+                            output_size + 4i64,
+                        ));
                     }
                     let mut output = text;
                     output.push_str(text_repeated(" ", padding).as_str());
@@ -68,7 +71,20 @@ fn text_width_value(
                         output.push(characters[index]);
                     } else {
                         if is_explicit == false && characters[index] != ' ' {
-                            return TextValue::Error(make_sql_error(TEXT_WIDTH_TRUNCATION_ERROR));
+                            if fixed {
+                                return TextValue::Error(sql_error_with_i64(
+                                    TEXT_WIDTH_TRUNCATION_ERROR,
+                                    "value too long for type character(",
+                                    width as i64,
+                                    ")",
+                                ));
+                            };
+                            return TextValue::Error(sql_error_with_i64(
+                                TEXT_WIDTH_TRUNCATION_ERROR,
+                                "value too long for type character varying(",
+                                width as i64,
+                                ")",
+                            ));
                         }
                     };
                     position = position + 1;

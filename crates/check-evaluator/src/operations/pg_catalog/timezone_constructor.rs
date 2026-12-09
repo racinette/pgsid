@@ -57,14 +57,24 @@ fn constructor_numeric_zone(name: &str) -> Int4Value {
         return Int4Value::Null;
     };
     if timezone_digit(text.chars[0]) >= 0 {
-        return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+        return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "time zone \"",
+            name,
+            "\" not recognized",
+        ));
     };
     if text.chars[0] != '+' && text.chars[0] != '-' {
         return Int4Value::Null;
     };
     let hour = constructor_read_zone_number(&text, 1);
     if hour.overflow {
-        return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+        return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "numeric time zone \"",
+            name,
+            "\" out of range",
+        ));
     };
     let mut hours = hour.value;
     let mut minute: i32 = 0;
@@ -73,14 +83,24 @@ fn constructor_numeric_zone(name: &str) -> Int4Value {
     if index < text.chars.len() && text.chars[index] == ':' {
         let minutes = constructor_read_zone_number(&text, index + 1);
         if minutes.overflow {
-            return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+            return Int4Value::Error(sql_error_with_text(
+                INVALID_TIMEZONE_NAME,
+                "numeric time zone \"",
+                name,
+                "\" out of range",
+            ));
         };
         minute = minutes.value;
         index = minutes.next;
         if index < text.chars.len() && text.chars[index] == ':' {
             let seconds = constructor_read_zone_number(&text, index + 1);
             if seconds.overflow {
-                return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+                return Int4Value::Error(sql_error_with_text(
+                    INVALID_TIMEZONE_NAME,
+                    "numeric time zone \"",
+                    name,
+                    "\" out of range",
+                ));
             };
             second = seconds.value;
             index = seconds.next;
@@ -90,7 +110,12 @@ fn constructor_numeric_zone(name: &str) -> Int4Value {
         hours = hours / 100;
     };
     if hours < 0 || hours > 15 || minute < 0 || minute >= 60 || second < 0 || second >= 60 {
-        return Int4Value::Error(make_sql_error(INVALID_TIMEZONE_NAME));
+        return Int4Value::Error(sql_error_with_text(
+            INVALID_TIMEZONE_NAME,
+            "numeric time zone \"",
+            name,
+            "\" out of range",
+        ));
     };
     if index != text.chars.len() {
         return Int4Value::Null;

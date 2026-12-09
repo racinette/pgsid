@@ -14,7 +14,7 @@ fn circle_parse(value: &str) -> CircleValue {
             index = next;
         };
     };
-    let center = geometry_read_point(&source, index);
+    let center = geometry_read_point(&source, index, "circle", value);
     let point = center.value;
     if let PointValue::Error(error) = point {
         return CircleValue::Error(error);
@@ -26,7 +26,7 @@ fn circle_parse(value: &str) -> CircleValue {
     if index < source.chars.len() && source.chars[index] == ',' {
         index += 1;
     };
-    let radius = geometry_read_number(&source, index);
+    let radius = geometry_read_number(&source, index, "circle", value);
     let scalar = radius.value;
     if let Float8Value::Error(error) = scalar {
         return CircleValue::Error(error);
@@ -36,19 +36,19 @@ fn circle_parse(value: &str) -> CircleValue {
     };
     if let Float8Value::Value(bits) = scalar {
         if float8_number(bits) < 0.0f64 {
-            return CircleValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return CircleValue::Error(sql_error_invalid_input("circle", value));
         };
     };
     index = radius.end;
     if depth == 1 {
         if index >= source.chars.len() || (source.chars[index] != ')' && source.chars[index] != '>')
         {
-            return CircleValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return CircleValue::Error(sql_error_invalid_input("circle", value));
         };
         index = geometry_input_space(&source, index + 1);
     };
     if index != source.chars.len() {
-        return CircleValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return CircleValue::Error(sql_error_invalid_input("circle", value));
     };
     circle_from_center_radius(point, scalar)
 }

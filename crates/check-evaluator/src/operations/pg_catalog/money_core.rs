@@ -98,7 +98,7 @@ fn money_select(left: MoneyValue, right: MoneyValue, larger: bool) -> MoneyValue
     if let MoneyValue::Unknown = right { unresolved_flavor = 1; };
     if let MoneyValue::Unimplemented = left { unresolved_flavor = 2; };
     if let MoneyValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = money_compare(left, right);
+    let comparison = money_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return MoneyValue::Error(error);
     };
@@ -157,7 +157,7 @@ fn money_ratio(left: MoneyValue, right: MoneyValue) -> Float8Value {
     if let MoneyValue::Unknown = right { unresolved_flavor = 1; };
     if let MoneyValue::Unimplemented = left { unresolved_flavor = 2; };
     if let MoneyValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = money_compare(left, right);
+    let status = money_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = status {
         return Float8Value::Error(error);
     };

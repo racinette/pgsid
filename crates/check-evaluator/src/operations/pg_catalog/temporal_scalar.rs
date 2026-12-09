@@ -19,7 +19,7 @@ pub fn sql__pg_catalog__date_part__g4hw(
     if input == DateValue::Null {
         return Float8Value::Null;
     };
-    let timestamp = sql__pg_catalog__timestamp__swxj(input);
+    let timestamp = sql__pg_catalog__timestamp__swxj(input.clone());
     if let TimestampValue::Error(error) = timestamp {
         return Float8Value::Error(error);
     };
@@ -55,7 +55,17 @@ pub fn sql__pg_catalog__to_timestamp__kymq(input: Float8Value) -> TimestamptzVal
             return TimestamptzValue::Value(-9223372036854775808i64);
         };
         if seconds < -210866803200.0f64 || seconds >= 9224318016000.0f64 {
-            return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+            let rendered = float8_output_context(Float8Value::Value(bits), 1, true);
+            let mut text = String::new();
+            if let TextValue::Value(value) = rendered {
+                text = value;
+            };
+            return TimestamptzValue::Error(sql_error_with_text(
+                CLOCK_RANGE,
+                "timestamp out of range: \"",
+                text.as_str(),
+                "\"",
+            ));
         };
         let microseconds = (seconds - 946684800.0f64) * 1000000.0f64;
         let rounded = float8_integer(make_float8_value(microseconds));

@@ -149,7 +149,7 @@ pub fn sql__pg_catalog__enum_larger__em2s(left: EnumValue, right: EnumValue) -> 
     if let EnumValue::Unknown = right { unresolved_flavor = 1; };
     if let EnumValue::Unimplemented = left { unresolved_flavor = 2; };
     if let EnumValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = sql__pg_catalog__enum_cmp__hjt6(left, right);
+    let comparison = sql__pg_catalog__enum_cmp__hjt6(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return EnumValue::Error(error);
     }
@@ -171,7 +171,7 @@ pub fn sql__pg_catalog__enum_smaller__whhx(left: EnumValue, right: EnumValue) ->
     if let EnumValue::Unknown = right { unresolved_flavor = 1; };
     if let EnumValue::Unimplemented = left { unresolved_flavor = 2; };
     if let EnumValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = sql__pg_catalog__enum_cmp__hjt6(left, right);
+    let comparison = sql__pg_catalog__enum_cmp__hjt6(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return EnumValue::Error(error);
     }

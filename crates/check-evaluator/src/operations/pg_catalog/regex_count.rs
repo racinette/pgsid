@@ -50,11 +50,16 @@ fn regex_count_value(
             if let Int4Value::Value(starting_value) = starting {
                 if let TextValue::Value(flags_value) = flags {
                     if starting_value <= 0 {
-                        return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                        return Int4Value::Error(regex_invalid_parameter_error(
+                            "start",
+                            starting_value,
+                        ));
                     }
                     let configuration = parse_regex_flags(flags_value.as_str());
                     if configuration.valid == false {
-                        return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                        return Int4Value::Error(regex_invalid_option_error(
+                            configuration.invalid_flag,
+                        ));
                     }
                     if configuration.global {
                         return Int4Value::Error(make_sql_error_message(

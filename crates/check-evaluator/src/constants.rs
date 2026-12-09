@@ -47,18 +47,18 @@ pub fn collation_conflict_start() -> CheckOutcome {
     CheckOutcome::False
 }
 
-pub fn collation_conflict_finish(state: CheckOutcome) -> CheckOutcome {
+pub fn collation_conflict_finish(state: CheckOutcome, message: &str) -> CheckOutcome {
     if state == CheckOutcome::False {
-        return CheckOutcome::Error(make_sql_error(COLLATION_CONFLICT));
+        return CheckOutcome::Error(make_sql_error_message(COLLATION_CONFLICT, message));
     }
     state
 }
 
 const NONDETERMINISTIC_COLLATION: u32 = 466560;
 
-pub fn nondeterministic_collation_finish(state: CheckOutcome) -> CheckOutcome {
+pub fn nondeterministic_collation_finish(state: CheckOutcome, message: &str) -> CheckOutcome {
     if state == CheckOutcome::False {
-        return CheckOutcome::Error(make_sql_error(NONDETERMINISTIC_COLLATION));
+        return CheckOutcome::Error(make_sql_error_message(NONDETERMINISTIC_COLLATION, message));
     }
     state
 }

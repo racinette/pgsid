@@ -96,7 +96,7 @@ fn timezone_interval_add(
     if input == TimestamptzValue::Null || amount == IntervalValue::Null {
         return TimestamptzValue::Null;
     };
-    let mut interval = amount;
+    let mut interval = amount.clone();
     if subtract {
         interval = sql__pg_catalog__interval_um__k6pj(amount);
     };

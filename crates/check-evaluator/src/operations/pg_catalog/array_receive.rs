@@ -72,10 +72,28 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         };
         let count = receive_signed(&message, 4);
         if count < 0i64 {
-            return array_receive_failed(-2, make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return array_receive_failed(
+                -2,
+                sql_error_with_i64(
+                    RECEIVE_INVALID_BINARY_REPRESENTATION,
+                    "invalid number of dimensions: ",
+                    count,
+                    "",
+                ),
+            );
         };
         if count > ARRAY_RECEIVE_MAX_DIMENSIONS {
-            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
+            return array_receive_failed(
+                -2,
+                sql_error_with_two_i64(
+                    ARRAY_RECEIVE_PROGRAM_LIMIT,
+                    "number of array dimensions (",
+                    count,
+                    ") exceeds the maximum allowed (",
+                    6i64,
+                    ")",
+                ),
+            );
         };
         message = receive_take(message, 4);
         if message.failed {
@@ -99,7 +117,23 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
             && sent < ARRAY_RECEIVE_FIRST_GENBKI_OID
             && element_oid < ARRAY_RECEIVE_FIRST_GENBKI_OID
         {
-            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
+            let sent_text = sql_error_i64_text(sent);
+            let sent_name = sql_error_builtin_oid_type_name(sent);
+            let expected_text = sql_error_i64_text(element_oid);
+            let expected_name = sql_error_builtin_oid_type_name(element_oid);
+            let mut msg = "binary data has array element type ".to_owned();
+            msg.push_str(sent_text.as_str());
+            msg.push_str(" (");
+            msg.push_str(sent_name.as_str());
+            msg.push_str(") instead of expected ");
+            msg.push_str(expected_text.as_str());
+            msg.push_str(" (");
+            msg.push_str(expected_name.as_str());
+            msg.push(')');
+            return array_receive_failed(
+                -2,
+                make_sql_error_owned(ARRAY_RECEIVE_DATATYPE_MISMATCH, msg),
+            );
         };
         let mut dimensions: Vec<ArrayDimension> = Vec::new();
         let mut level: i64 = 0i64;
@@ -126,16 +160,34 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         while index < dimensions.len() {
             let dimension = dimensions[index];
             if dimension.length < 0 {
-                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
+                return array_receive_failed(
+                    -2,
+                    make_sql_error_message(
+                        ARRAY_RECEIVE_PROGRAM_LIMIT,
+                        "array size exceeds the maximum allowed (134217727)",
+                    ),
+                );
             };
             items = items * (dimension.length as i64);
             if items > 2147483647i64 {
-                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
+                return array_receive_failed(
+                    -2,
+                    make_sql_error_message(
+                        ARRAY_RECEIVE_PROGRAM_LIMIT,
+                        "array size exceeds the maximum allowed (134217727)",
+                    ),
+                );
             };
             index += 1;
         }
         if items > ARRAY_RECEIVE_MAX_ITEMS {
-            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
+            return array_receive_failed(
+                -2,
+                make_sql_error_message(
+                    ARRAY_RECEIVE_PROGRAM_LIMIT,
+                    "array size exceeds the maximum allowed (134217727)",
+                ),
+            );
         };
         if items > ARRAY_RECEIVE_PORTABLE_ITEMS {
             return array_receive_stopped(-1, 1, make_sql_error(0));
@@ -144,7 +196,15 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         while index < dimensions.len() {
             let dimension = dimensions[index];
             if (dimension.length as i64) + (dimension.lower as i64) > 2147483647i64 {
-                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
+                return array_receive_failed(
+                    -2,
+                    sql_error_with_i64(
+                        ARRAY_RECEIVE_PROGRAM_LIMIT,
+                        "array lower bound is too large: ",
+                        dimension.lower as i64,
+                        "",
+                    ),
+                );
             };
             index += 1;
         }
@@ -249,7 +309,10 @@ pub fn array_receive_finish(
         return ArrayValue::Error(plan.error);
     };
     if plan.leftover {
-        return ArrayValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+        return ArrayValue::Error(make_sql_error_message(
+            RECEIVE_INVALID_BINARY_REPRESENTATION,
+            "invalid message format",
+        ));
     };
     let mut builder = make_array_arguments(element_type, element_kind);
     index = 0;
@@ -325,7 +388,17 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
         let count = receive_signed(&message, 4);
         let narrow_columns = expected as i32;
         if count != narrow_columns as i64 {
-            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
+            return array_receive_failed(
+                -2,
+                sql_error_with_two_i64(
+                    ARRAY_RECEIVE_DATATYPE_MISMATCH,
+                    "wrong number of columns: ",
+                    count,
+                    ", expected ",
+                    narrow_columns as i64,
+                    "",
+                ),
+            );
         };
         let mut cells: Vec<ByteaValue> = Vec::new();
         let dimensions: Vec<ArrayDimension> = Vec::new();
@@ -342,7 +415,26 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
                 && sent < ARRAY_RECEIVE_FIRST_GENBKI_OID
                 && wanted < ARRAY_RECEIVE_FIRST_GENBKI_OID
             {
-                return array_receive_cut(cells, dimensions, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
+                let sent_text = sql_error_i64_text(sent);
+                let sent_name = sql_error_builtin_oid_type_name(sent);
+                let wanted_text = sql_error_i64_text(wanted);
+                let wanted_name = sql_error_builtin_oid_type_name(wanted);
+                let col_text = sql_error_i64_text(((column as i32) as i64) + 1i64);
+                let mut msg = "binary data has type ".to_owned();
+                msg.push_str(sent_text.as_str());
+                msg.push_str(" (");
+                msg.push_str(sent_name.as_str());
+                msg.push_str(") instead of expected ");
+                msg.push_str(wanted_text.as_str());
+                msg.push_str(" (");
+                msg.push_str(wanted_name.as_str());
+                msg.push_str(") in record column ");
+                msg.push_str(col_text.as_str());
+                return array_receive_cut(
+                    cells,
+                    dimensions,
+                    make_sql_error_owned(ARRAY_RECEIVE_DATATYPE_MISMATCH, msg),
+                );
             };
             message = receive_take(message, 4);
             if message.failed {
@@ -432,7 +524,10 @@ pub fn record_receive_finish(
         return CompositeValue::Error(plan.error);
     };
     if plan.leftover {
-        return CompositeValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+        return CompositeValue::Error(make_sql_error_message(
+            RECEIVE_INVALID_BINARY_REPRESENTATION,
+            "invalid message format",
+        ));
     };
     let mut record = make_composite_fields(type_name);
     index = 0;

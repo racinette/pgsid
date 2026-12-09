@@ -21,6 +21,7 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
         while index < characters.len() && numeric_space(characters[index]) {
             index += 1;
         }
+        let start_number = index;
         let mut sign: i32 = 1;
         if index < characters.len() && characters[index] == '-' {
             sign = -1;
@@ -60,7 +61,12 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
             };
         }
         if digits == 0 {
-            return Int8Value::Error(make_sql_error(SIZE_BYTES_PARAMETER_ERROR));
+            return Int8Value::Error(sql_error_with_text(
+                SIZE_BYTES_PARAMETER_ERROR,
+                "invalid size: \"",
+                text.as_str(),
+                "\"",
+            ));
         }
         let mut exponent: i32 = 0;
         if index < characters.len() && (characters[index] == 'e' || characters[index] == 'E') {
@@ -92,7 +98,13 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
             if cursor > begin {
                 index = cursor;
                 if whitespace {
-                    return Int8Value::Error(make_sql_error(SIZE_BYTES_NUMERIC_SYNTAX_ERROR));
+                    let mut prefix = String::new();
+                    let mut copy = start_number;
+                    while copy < index {
+                        prefix.push(characters[copy]);
+                        copy += 1;
+                    }
+                    return Int8Value::Error(sql_error_invalid_input("numeric", prefix.as_str()));
                 }
                 if overflow {
                     return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
@@ -141,19 +153,23 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
         } else if unit == "pb" {
             power = 5;
         } else if unit != "" && unit != "b" && unit != "bytes" {
-            return Int8Value::Error(make_sql_error(SIZE_BYTES_PARAMETER_ERROR));
+            return Int8Value::Error(sql_error_with_text(
+                SIZE_BYTES_PARAMETER_ERROR,
+                "invalid size: \"",
+                text.as_str(),
+                "\"",
+            ));
         };
         if sign != 0 && weight > 18 {
             // Each unit step of 1024 lifts the leading digit 3 places, and the steps together
             // at most one more; a product past the numeric weight limit fails before the bigint
-            // conversion, and one that may or may not pass it keeps no single message.
+            // conversion.
             if power == 0 || weight + 3 * power + 1 < 131072 {
                 return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "bigint out of range"));
             }
             if weight + 3 * power >= 131072 {
                 return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
             }
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
         }
         let mut coefficient = String::new();
         index = first;

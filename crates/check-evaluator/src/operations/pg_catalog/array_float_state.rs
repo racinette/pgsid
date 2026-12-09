@@ -17,7 +17,7 @@ fn float_array_state_valid(input: &ArrayPayload, width: usize, message: &'static
     if input.null_bitmap == BoolValue::Value(false) {
         return BoolValue::Value(true);
     };
-    let bitmap = input.null_bitmap;
+    let bitmap = input.null_bitmap.clone();
     let mut bitmap_flavor: i32 = unresolved_flavor;
     if let BoolValue::Unknown = bitmap { bitmap_flavor = 1; };
     if let BoolValue::Unimplemented = bitmap { bitmap_flavor = 2; };
@@ -108,7 +108,7 @@ fn float_array_final(input: ArrayValue, operation: i32, state_message: &'static 
             return float8_unresolved(unresolved_flavor);
         };
         let count = float_state_field(&value, 0);
-        let known_count = float8_semantic(count);
+        let known_count = float8_semantic(count.clone());
         if let Float8Value::Value(bits) = known_count {
             let n = float8_number(bits);
             let mut sample = operation == 2 || operation == 4;
@@ -156,7 +156,7 @@ fn float_array_final(input: ArrayValue, operation: i32, state_message: &'static 
                     index = 5;
                 };
                 let numerator = float_state_field(&value, index);
-                let mut denominator = count;
+                let mut denominator = count.clone();
                 if sample {
                     denominator = float_state_arithmetic(count, make_float8_value(1.0f64), 1);
                 };
@@ -167,13 +167,13 @@ fn float_array_final(input: ArrayValue, operation: i32, state_message: &'static 
                 return quotient;
             };
             let sxx = float_state_field(&value, 2);
-            if float_state_is_zero(sxx) {
+            if float_state_is_zero(sxx.clone()) {
                 return Float8Value::Null;
             };
             let sxy = float_state_field(&value, 5);
             if operation == 12 {
                 let syy = float_state_field(&value, 4);
-                if float_state_is_zero(syy) {
+                if float_state_is_zero(syy.clone()) {
                     return Float8Value::Null;
                 };
                 let product = float_state_arithmetic(sxx, syy, 2);
@@ -181,13 +181,13 @@ fn float_array_final(input: ArrayValue, operation: i32, state_message: &'static 
                 return float_state_arithmetic(sxy, root, 3);
             };
             if operation == 13 {
-                let known_sxx = float8_semantic(sxx);
+                let known_sxx = float8_semantic(sxx.clone());
                 if let Float8Value::Value(_) = known_sxx {
                     let syy = float_state_field(&value, 4);
-                    if float_state_is_zero(syy) {
+                    if float_state_is_zero(syy.clone()) {
                         return make_float8_value(1.0f64);
                     };
-                    let numerator = float_state_arithmetic(sxy, sxy, 2);
+                    let numerator = float_state_arithmetic(sxy.clone(), sxy, 2);
                     let denominator = float_state_arithmetic(sxx, syy, 2);
                     return float_state_arithmetic(numerator, denominator, 3);
                 };

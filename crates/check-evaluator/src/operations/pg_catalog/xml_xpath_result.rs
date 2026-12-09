@@ -27,7 +27,7 @@ pub(crate) fn xpath_xml_result_push(input: XPathXmlResult, value: XmlValue, stat
 
 fn xpath_result_count(input: &XPathValue) -> Int4Value {
     let unresolved_flavor: i32 = 0;
-    if input.state < 0 { return Int4Value::Error(make_sql_error(SQLSTATE_INVALID_XPATH)); };
+    if input.state < 0 { return Int4Value::Error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "invalid XPath expression")); };
     if input.state != 0 { return int4_unresolved(unresolved_flavor); };
     if input.kind == XPATH_KIND_NODES { return Int4Value::Value(input.nodes.values.len() as i32); };
     if input.kind == XPATH_KIND_BOOLEAN || input.kind == XPATH_KIND_NUMBER || input.kind == XPATH_KIND_STRING { return Int4Value::Value(1); };
@@ -348,7 +348,7 @@ fn xpath_node_to_xml(tree: &XmlTree, graph: &XPathGraph, value: XPathReference) 
             else if node.kind == 6 && value.node == 0 {
                 if tree.serialization_known == false { complete = false; }
                 else { let doctype = xpath_copy_doctype(tree,node); output.push_str(doctype.as_str()); };
-            } else { return XmlValue::Error(make_sql_error(SQLSTATE_XML_NODE_COPY)); };
+            } else { return XmlValue::Error(make_sql_error_message(SQLSTATE_XML_NODE_COPY, "could not copy node")); };
             if task.newline { output.push('\n'); };
         };
     }

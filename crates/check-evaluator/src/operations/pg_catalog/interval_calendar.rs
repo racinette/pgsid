@@ -26,7 +26,7 @@ fn interval_calendar_add(
     if input == TimestampValue::Null || amount == IntervalValue::Null {
         return TimestampValue::Null;
     };
-    let mut span_value = amount;
+    let mut span_value = amount.clone();
     if subtract {
         span_value = sql__pg_catalog__interval_um__k6pj(amount);
     };

@@ -76,16 +76,35 @@ fn regex_position_value(
                     if let Int4Value::Value(end_option_value) = end_option {
                         if let TextValue::Value(flags_value) = flags {
                             if let Int4Value::Value(subexpression_value) = subexpression {
-                                if starting_value <= 0
-                                    || occurrence_value <= 0
-                                    || (end_option_value != 0 && end_option_value != 1)
-                                    || subexpression_value < 0
-                                {
-                                    return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                                if starting_value <= 0 {
+                                    return Int4Value::Error(regex_invalid_parameter_error(
+                                        "start",
+                                        starting_value,
+                                    ));
+                                }
+                                if occurrence_value <= 0 {
+                                    return Int4Value::Error(regex_invalid_parameter_error(
+                                        "n",
+                                        occurrence_value,
+                                    ));
+                                }
+                                if end_option_value != 0 && end_option_value != 1 {
+                                    return Int4Value::Error(regex_invalid_parameter_error(
+                                        "endoption",
+                                        end_option_value,
+                                    ));
+                                }
+                                if subexpression_value < 0 {
+                                    return Int4Value::Error(regex_invalid_parameter_error(
+                                        "subexpr",
+                                        subexpression_value,
+                                    ));
                                 }
                                 let configuration = parse_regex_flags(flags_value.as_str());
                                 if configuration.valid == false {
-                                    return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                                    return Int4Value::Error(regex_invalid_option_error(
+                                        configuration.invalid_flag,
+                                    ));
                                 }
                                 if configuration.global {
                                     return Int4Value::Error(make_sql_error_message(

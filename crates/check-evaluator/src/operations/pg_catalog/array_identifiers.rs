@@ -46,7 +46,12 @@ pub fn sql__pg_catalog__parse_ident__uh6p(
             }
             while position <= characters.len() {
                 if position == characters.len() {
-                    return ArrayValue::Error(make_sql_error(IDENTIFIER_PARSE_ERROR));
+                    return ArrayValue::Error(sql_error_with_text(
+                        IDENTIFIER_PARSE_ERROR,
+                        "string is not a valid identifier: \"",
+                        text.as_str(),
+                        "\"",
+                    ));
                 };
                 let mut part = String::new();
                 if characters[position] == '"' {
@@ -68,7 +73,12 @@ pub fn sql__pg_catalog__parse_ident__uh6p(
                         };
                     }
                     if closed == false || part == "" {
-                        return ArrayValue::Error(make_sql_error(IDENTIFIER_PARSE_ERROR));
+                        return ArrayValue::Error(sql_error_with_text(
+                        IDENTIFIER_PARSE_ERROR,
+                        "string is not a valid identifier: \"",
+                        text.as_str(),
+                        "\"",
+                    ));
                     };
                 } else if identifier_start(characters[position]) {
                     while position < characters.len()
@@ -82,7 +92,12 @@ pub fn sql__pg_catalog__parse_ident__uh6p(
                         position += 1;
                     }
                 } else {
-                    return ArrayValue::Error(make_sql_error(IDENTIFIER_PARSE_ERROR));
+                    return ArrayValue::Error(sql_error_with_text(
+                        IDENTIFIER_PARSE_ERROR,
+                        "string is not a valid identifier: \"",
+                        text.as_str(),
+                        "\"",
+                    ));
                 };
                 let element = array_element_from_text(TextValue::Value(part));
                 output = append_array_argument(output, element);
@@ -99,7 +114,12 @@ pub fn sql__pg_catalog__parse_ident__uh6p(
                         position += 1;
                     }
                 } else if strict_mode {
-                    return ArrayValue::Error(make_sql_error(IDENTIFIER_PARSE_ERROR));
+                    return ArrayValue::Error(sql_error_with_text(
+                        IDENTIFIER_PARSE_ERROR,
+                        "string is not a valid identifier: \"",
+                        text.as_str(),
+                        "\"",
+                    ));
                 } else {
                     return array_string_finish(output, count);
                 };

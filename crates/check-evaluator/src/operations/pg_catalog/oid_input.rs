@@ -41,14 +41,26 @@ pub fn oid_from_text(input: TextValue) -> OidValue {
         if digits == false {
             // The server's strtoul decides how a bare hex prefix, wide overflow or negative wrap parses.
             if radix == 16i64 && start == end { return oid_unresolved(resolution_context(unresolved_flavor)); };
-            return OidValue::Error(make_sql_error(OID_INPUT_INVALID));
+            return OidValue::Error(sql_error_invalid_input("oid", text.as_str()));
         };
-        if overflow { return OidValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE)); };
+        if overflow {
+            return OidValue::Error(sql_error_with_text(
+                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                "value \"",
+                text.as_str(),
+                "\" is out of range for type oid",
+            ));
+        };
         if high != 0i64 {
             if start != end || (negative && high == 4294967295i64 && units != 0i64) || (negative == false && high == 4294967295i64 && units >= 2147483648i64) { return oid_unresolved(resolution_context(unresolved_flavor)); };
-            return OidValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return OidValue::Error(sql_error_with_text(
+                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                "value \"",
+                text.as_str(),
+                "\" is out of range for type oid",
+            ));
         };
-        if start != end { return OidValue::Error(make_sql_error(OID_INPUT_INVALID)); };
+        if start != end { return OidValue::Error(sql_error_invalid_input("oid", text.as_str())); };
         if negative && units > 2147483648i64 { return oid_unresolved(resolution_context(unresolved_flavor)); };
         if negative && units != 0i64 { units = 4294967296i64 - units; };
         return make_oid_value(units);

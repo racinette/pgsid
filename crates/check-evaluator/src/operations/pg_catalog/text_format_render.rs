@@ -89,9 +89,6 @@ fn format_accept_with_bounds(
         if parsed == Int8Value::Unknown {
             status = CheckOutcome::Unknown;
         };
-        if let Int8Value::Error(error) = parsed {
-            status = CheckOutcome::Error(error);
-        };
         if let Int8Value::Value(number) = parsed {
             width = number as i32;
             request = next_argument;
@@ -107,6 +104,9 @@ fn format_accept_with_bounds(
             };
             phase = 2;
         };
+        if let Int8Value::Error(error) = parsed {
+            status = CheckOutcome::Error(error);
+        };
     } else {
         let rendered = format_quoted_value(value, input.conversion, quote_all);
         let prepared = rendered.clone();
@@ -115,7 +115,7 @@ fn format_accept_with_bounds(
             facts = hint;
         };
         output = format_append_output(output, rendered, facts, width, input.left);
-        status = output.status;
+        status = output.status.clone();
         phase = 0;
     };
     TextFormatState {

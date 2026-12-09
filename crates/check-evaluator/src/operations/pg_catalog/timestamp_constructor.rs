@@ -59,8 +59,23 @@ pub fn sql__pg_catalog__make_timestamp__n30u(
     if let Int4Value::Value(y) = year {
         if let Int4Value::Value(m) = month {
             if let Int4Value::Value(d) = day {
-                if y == 0 || y < -4714 || y > 294276 || m < 1 || m > 12 || d < 1 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                if y == 0 || m < 1 || m > 12 || d < 1 {
+                    return TimestampValue::Error(sql_error_date_ymd(
+                        CLOCK_RANGE,
+                        "date field value out of range: ",
+                        y,
+                        m,
+                        d,
+                    ));
+                };
+                if y < -4714 || y > 294276 {
+                    return TimestampValue::Error(sql_error_date_ymd(
+                        CLOCK_RANGE,
+                        "date out of range: ",
+                        y,
+                        m,
+                        d,
+                    ));
                 };
                 let mut calendar_year = y;
                 if y < 0 {
@@ -71,7 +86,13 @@ pub fn sql__pg_catalog__make_timestamp__n30u(
                     month: m,
                     day: d,
                 }) {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(sql_error_date_ymd(
+                        CLOCK_RANGE,
+                        "date field value out of range: ",
+                        y,
+                        m,
+                        d,
+                    ));
                 };
                 let days = temporal_julian_from_calendar(calendar_year, m, d) - 2451545i64;
                 let clock = sql__pg_catalog__make_time__6c3q(hour, minute, second);

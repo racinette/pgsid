@@ -140,54 +140,54 @@ fn float_array_accumulate(
             return array_unresolved(validity_flavor);
         };
         let old_n = float_state_field(&value, 0);
-        let positive = float_transition_test(old_n, 0);
+        let positive = float_transition_test(old_n.clone(), 0);
         let mut condition_flavor_136_8: i32 = unresolved_flavor; if let CheckOutcome::Unknown = positive { if condition_flavor_136_8 < 1 { condition_flavor_136_8 = 1; }; }; if let CheckOutcome::Unimplemented = positive { condition_flavor_136_8 = 2; }; if positive == CheckOutcome::Unknown || positive == CheckOutcome::Unimplemented {
             return array_unresolved(condition_flavor_136_8);
         };
         let old_sx = float_state_field(&value, 1);
-        let n = float_state_arithmetic(old_n, make_float8_value(1.0f64), 0);
-        let sx = float_state_arithmetic(old_sx, x, 0);
+        let n = float_state_arithmetic(old_n.clone(), make_float8_value(1.0f64), 0);
+        let sx = float_state_arithmetic(old_sx.clone(), x.clone(), 0);
         let mut sxx = float_state_field(&value, 2);
         let mut old_sy = make_float8_value(0.0f64);
-        let mut sy = old_sy;
-        let mut syy = old_sy;
-        let mut sxy = old_sy;
+        let mut sy = old_sy.clone();
+        let mut syy = old_sy.clone();
+        let mut sxy = old_sy.clone();
         if regression {
             old_sy = float_state_field(&value, 3);
-            sy = float_state_arithmetic(old_sy, y, 0);
+            sy = float_state_arithmetic(old_sy.clone(), y.clone(), 0);
             syy = float_state_field(&value, 4);
             sxy = float_state_field(&value, 5);
         };
         if positive == CheckOutcome::True {
-            let tx = float_state_arithmetic(float_state_arithmetic(x, n, 2), sx, 1);
-            let denominator = float_state_arithmetic(n, old_n, 2);
-            let square = float_state_arithmetic(tx, tx, 2);
-            let mut correction = float_state_arithmetic(square, denominator, 3);
+            let tx = float_state_arithmetic(float_state_arithmetic(x.clone(), n.clone(), 2), sx.clone(), 1);
+            let denominator = float_state_arithmetic(n.clone(), old_n.clone(), 2);
+            let square = float_state_arithmetic(tx.clone(), tx.clone(), 2);
+            let mut correction = float_state_arithmetic(square.clone(), denominator.clone(), 3);
             let mut scale = make_float8_value(0.0f64);
             if regression {
-                scale = float_state_arithmetic(make_float8_value(1.0f64), denominator, 3);
-                correction = float_state_arithmetic(square, scale, 2);
+                scale = float_state_arithmetic(make_float8_value(1.0f64), denominator.clone(), 3);
+                correction = float_state_arithmetic(square.clone(), scale.clone(), 2);
             };
-            sxx = float_state_arithmetic(sxx, correction, 0);
-            let x_infinite = or_finish(float_transition_test(sx, 2), float_transition_test(sxx, 2));
-            let mut overflow = float_transition_overflow(x_infinite, old_sx, x);
+            sxx = float_state_arithmetic(sxx, correction.clone(), 0);
+            let x_infinite = or_finish(float_transition_test(sx.clone(), 2), float_transition_test(sxx.clone(), 2));
+            let mut overflow = float_transition_overflow(x_infinite.clone(), old_sx.clone(), x.clone());
             if regression {
-                let ty = float_state_arithmetic(float_state_arithmetic(y, n, 2), sy, 1);
-                let y_square = float_state_arithmetic(ty, ty, 2);
-                syy = float_state_arithmetic(syy, float_state_arithmetic(y_square, scale, 2), 0);
-                let product = float_state_arithmetic(tx, ty, 2);
-                sxy = float_state_arithmetic(sxy, float_state_arithmetic(product, scale, 2), 0);
+                let ty = float_state_arithmetic(float_state_arithmetic(y.clone(), n.clone(), 2), sy.clone(), 1);
+                let y_square = float_state_arithmetic(ty.clone(), ty.clone(), 2);
+                syy = float_state_arithmetic(syy, float_state_arithmetic(y_square, scale.clone(), 2), 0);
+                let product = float_state_arithmetic(tx.clone(), ty, 2);
+                sxy = float_state_arithmetic(sxy, float_state_arithmetic(product, scale.clone(), 2), 0);
                 let y_infinite =
-                    or_finish(float_transition_test(sy, 2), float_transition_test(syy, 2));
-                overflow = or_finish(overflow, float_transition_overflow(y_infinite, old_sy, y));
+                    or_finish(float_transition_test(sy.clone(), 2), float_transition_test(syy.clone(), 2));
+                overflow = or_finish(overflow, float_transition_overflow(y_infinite, old_sy.clone(), y.clone()));
                 let xy_overflow =
-                    float_transition_overflow(float_transition_test(sxy, 2), old_sx, x);
-                overflow = or_finish(overflow, float_transition_overflow(xy_overflow, old_sy, y));
-                syy = float_transition_nan(syy, float_transition_test(syy, 2));
-                sxy = float_transition_nan(sxy, float_transition_test(sxy, 2));
-                sxx = float_transition_nan(sxx, float_transition_test(sxx, 2));
+                    float_transition_overflow(float_transition_test(sxy.clone(), 2), old_sx.clone(), x);
+                overflow = or_finish(overflow, float_transition_overflow(xy_overflow, old_sy.clone(), y));
+                syy = float_transition_nan(syy.clone(), float_transition_test(syy, 2));
+                sxy = float_transition_nan(sxy.clone(), float_transition_test(sxy, 2));
+                sxx = float_transition_nan(sxx.clone(), float_transition_test(sxx, 2));
             } else {
-                sxx = float_transition_nan(sxx, x_infinite);
+                sxx = float_transition_nan(sxx, x_infinite.clone());
             };
             if overflow == CheckOutcome::True {
                 return ArrayValue::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
@@ -197,10 +197,10 @@ fn float_array_accumulate(
             };
         } else {
             let special_x = float_transition_test(x, 3);
-            sxx = float_transition_nan(sxx, special_x);
+            sxx = float_transition_nan(sxx, special_x.clone());
             if regression {
                 let special_y = float_transition_test(y, 3);
-                syy = float_transition_nan(syy, special_y);
+                syy = float_transition_nan(syy, special_y.clone());
                 sxy = float_transition_nan(sxy, or_finish(special_x, special_y));
             };
         };
@@ -211,8 +211,8 @@ fn float_array_accumulate(
 
 fn float_transition_copy(input: &ArrayPayload, regression: bool) -> ArrayValue {
     let mut sy = make_float8_value(0.0f64);
-    let mut syy = sy;
-    let mut sxy = sy;
+    let mut syy = sy.clone();
+    let mut sxy = sy.clone();
     if regression {
         sy = float_state_field(input, 3);
         syy = float_state_field(input, 4);
@@ -257,10 +257,10 @@ fn float_combine_variance(
     if let Float8Value::Unimplemented = ty { unresolved_flavor = 2; };
     if let Float8Value::Unimplemented = n { unresolved_flavor = 2; };
     let product = float_state_arithmetic(float_state_arithmetic(counts, tx, 2), ty, 2);
-    let correction = float_state_arithmetic(product, n, 3);
-    let sum = float_state_arithmetic(first, second, 0);
-    let result = float_state_arithmetic(sum, correction, 0);
-    let overflow = float_transition_overflow(float_transition_test(result, 2), first, second);
+    let correction = float_state_arithmetic(product.clone(), n, 3);
+    let sum = float_state_arithmetic(first.clone(), second.clone(), 0);
+    let result = float_state_arithmetic(sum.clone(), correction.clone(), 0);
+    let overflow = float_transition_overflow(float_transition_test(result.clone(), 2), first, second);
     if overflow == CheckOutcome::True {
         return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
     };
@@ -317,35 +317,35 @@ fn float_array_combine(
             };
             let n1 = float_state_field(&first, 0);
             let n2 = float_state_field(&second, 0);
-            let first_empty = float_transition_test(n1, 1);
+            let first_empty = float_transition_test(n1.clone(), 1);
             if first_empty == CheckOutcome::True {
                 return float_transition_copy(&second, regression);
             };
             if first_empty != CheckOutcome::False {
                 let mut local_flavor_301_16: i32 = unresolved_flavor; if let Float8Value::Unknown = n2 { if local_flavor_301_16 < 1 { local_flavor_301_16 = 1; }; }; if let Float8Value::Unimplemented = n2 { local_flavor_301_16 = 2; }; if let Float8Value::Unknown = n1 { if local_flavor_301_16 < 1 { local_flavor_301_16 = 1; }; }; if let Float8Value::Unimplemented = n1 { local_flavor_301_16 = 2; }; if let BoolValue::Unknown = second_valid { if local_flavor_301_16 < 1 { local_flavor_301_16 = 1; }; }; if let BoolValue::Unimplemented = second_valid { local_flavor_301_16 = 2; }; if let BoolValue::Unknown = first_valid { if local_flavor_301_16 < 1 { local_flavor_301_16 = 1; }; }; if let BoolValue::Unimplemented = first_valid { local_flavor_301_16 = 2; }; return array_unresolved(local_flavor_301_16);
             };
-            let second_empty = float_transition_test(n2, 1);
+            let second_empty = float_transition_test(n2.clone(), 1);
             if second_empty == CheckOutcome::True {
                 return float_transition_copy(&first, regression);
             };
             if second_empty != CheckOutcome::False {
                 let mut local_flavor_308_16: i32 = unresolved_flavor; if let CheckOutcome::Unknown = first_empty { if local_flavor_308_16 < 1 { local_flavor_308_16 = 1; }; }; if let CheckOutcome::Unimplemented = first_empty { local_flavor_308_16 = 2; }; if let Float8Value::Unknown = n2 { if local_flavor_308_16 < 1 { local_flavor_308_16 = 1; }; }; if let Float8Value::Unimplemented = n2 { local_flavor_308_16 = 2; }; if let Float8Value::Unknown = n1 { if local_flavor_308_16 < 1 { local_flavor_308_16 = 1; }; }; if let Float8Value::Unimplemented = n1 { local_flavor_308_16 = 2; }; if let BoolValue::Unknown = second_valid { if local_flavor_308_16 < 1 { local_flavor_308_16 = 1; }; }; if let BoolValue::Unimplemented = second_valid { local_flavor_308_16 = 2; }; if let BoolValue::Unknown = first_valid { if local_flavor_308_16 < 1 { local_flavor_308_16 = 1; }; }; if let BoolValue::Unimplemented = first_valid { local_flavor_308_16 = 2; }; return array_unresolved(local_flavor_308_16);
             };
-            let n = float_state_arithmetic(n1, n2, 0);
-            let counts = float_state_arithmetic(n1, n2, 2);
+            let n = float_state_arithmetic(n1.clone(), n2.clone(), 0);
+            let counts = float_state_arithmetic(n1.clone(), n2.clone(), 2);
             let mut results: Vec<Float8Value> = Vec::new();
             let mut tx = make_float8_value(0.0f64);
-            let mut ty = tx;
+            let mut ty = tx.clone();
             let mut index: usize = 1;
             while index < width {
                 let a = float_state_field(&first, index);
                 let b = float_state_field(&second, index);
                 let mut result = Float8Value::Unknown;
                 if index == 1 || index == 3 {
-                    result = sql__pg_catalog__float8pl__g3ou(a, b);
+                    result = sql__pg_catalog__float8pl__g3ou(a.clone(), b.clone());
                     let difference = float_state_arithmetic(
-                        float_state_arithmetic(a, n1, 3),
-                        float_state_arithmetic(b, n2, 3),
+                        float_state_arithmetic(a, n1.clone(), 3),
+                        float_state_arithmetic(b, n2.clone(), 3),
                         1,
                     );
                     if index == 1 {
@@ -354,16 +354,16 @@ fn float_array_combine(
                         ty = difference;
                     };
                 } else {
-                    let mut x = tx;
-                    let mut y = tx;
+                    let mut x = tx.clone();
+                    let mut y = tx.clone();
                     if index == 4 {
-                        x = ty;
-                        y = ty;
+                        x = ty.clone();
+                        y = ty.clone();
                     };
                     if index == 5 {
-                        y = ty;
+                        y = ty.clone();
                     };
-                    result = float_combine_variance(a, b, counts, x, y, n);
+                    result = float_combine_variance(a, b, counts.clone(), x, y, n.clone());
                 };
                 if let Float8Value::Error(error) = result {
                     return ArrayValue::Error(error);
@@ -375,14 +375,14 @@ fn float_array_combine(
                 index += 1;
             }
             let mut sy = make_float8_value(0.0f64);
-            let mut syy = sy;
-            let mut sxy = sy;
+            let mut syy = sy.clone();
+            let mut sxy = sy.clone();
             if regression {
-                sy = results[2];
-                syy = results[3];
-                sxy = results[4];
+                sy = results[2].clone();
+                syy = results[3].clone();
+                sxy = results[4].clone();
             };
-            return float_transition_output(n, results[0], results[1], sy, syy, sxy, regression);
+            return float_transition_output(n, results[0].clone(), results[1].clone(), sy, syy, sxy, regression);
         };
     };
     array_unresolved(unresolved_flavor)

@@ -672,7 +672,18 @@ fn number_format_process(
             {
                 let last = number_format_at(number, number.characters.len() - 1);
                 if (last as i32) < 48 || (last as i32) > 57 {
-                    return TextValue::Error(make_sql_error(NUMBER_FORMAT_TEXT));
+                    let mut raw_num = String::new();
+                    let mut raw_index: usize = 0;
+                    while raw_index < number.characters.len() {
+                        raw_num.push(number.characters[raw_index]);
+                        raw_index += 1;
+                    }
+                    return TextValue::Error(sql_error_with_text(
+                        NUMBER_FORMAT_TEXT,
+                        "\"",
+                        raw_num.as_str(),
+                        "\" is not a number",
+                    ));
                 };
                 let mut choice: usize = 3;
                 if number.characters.len() < 2
@@ -927,7 +938,7 @@ fn number_format_template_state(format: &NumberFormat) -> TextValue {
         return text_unresolved(resolution_context(unresolved_flavor));
     };
     if format.error != 0 {
-        return TextValue::Error(format.failure);
+        return TextValue::Error(format.failure.clone());
     };
     TextValue::NonNull
 }

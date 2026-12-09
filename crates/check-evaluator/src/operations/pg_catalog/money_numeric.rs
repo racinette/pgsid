@@ -60,7 +60,7 @@ pub fn sql__pg_catalog__numeric__khij(input: MoneyValue, digits: i32) -> Numeric
         if digits == 0 { return amount; };
         let scale = Int4Value::Value(digits);
         let factor = sql__pg_catalog__numeric__11bc(Int8Value::Value(money_scale_factor(digits)));
-        let denominator = sql__pg_catalog__round__otcq(factor,scale);
+        let denominator = sql__pg_catalog__round__otcq(factor,scale.clone());
         let quotient = sql__pg_catalog__numeric_div__pnzm(amount,denominator);
         return sql__pg_catalog__round__otcq(quotient,scale);
     };

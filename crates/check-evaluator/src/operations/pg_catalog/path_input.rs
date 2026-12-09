@@ -1,4 +1,4 @@
-fn path_parse(value: &str) -> PathValue {
+fn path_parse_named(value: &str, type_name: &str) -> PathValue {
     let unresolved_flavor: i32 = 0;
     let chars: Vec<char> = value.chars().collect();
     let source = GeometryInputText { chars: chars };
@@ -15,7 +15,7 @@ fn path_parse(value: &str) -> PathValue {
         scan += 1;
     }
     if commas % 2 == 0 {
-        return PathValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return PathValue::Error(sql_error_invalid_input(type_name, value));
     };
     let count = (commas + 1) / 2;
     let mut index = geometry_input_space(&source, 0);
@@ -43,7 +43,7 @@ fn path_parse(value: &str) -> PathValue {
     let mut points: Vec<PointPayload> = Vec::new();
     let mut number: i32 = 0;
     while number < count {
-        let parsed = geometry_read_point(&source, index);
+        let parsed = geometry_read_point(&source, index, type_name, value);
         let point = parsed.value;
         if let PointValue::Error(error) = point {
             return PathValue::Error(error);
@@ -64,23 +64,26 @@ fn path_parse(value: &str) -> PathValue {
         if index >= source.chars.len()
             || (source.chars[index] != ')' && (open == false || source.chars[index] != ']'))
         {
-            return PathValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return PathValue::Error(sql_error_invalid_input(type_name, value));
         };
         index = geometry_input_space(&source, index + 1);
     };
     if outer {
         if index >= source.chars.len() || source.chars[index] != ')' {
-            return PathValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return PathValue::Error(sql_error_invalid_input(type_name, value));
         };
         index = geometry_input_space(&source, index + 1);
     };
     if index != source.chars.len() {
-        return PathValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return PathValue::Error(sql_error_invalid_input(type_name, value));
     };
     make_path_value(PathPayload {
         closed: open == false,
         points: points,
     })
+}
+fn path_parse(value: &str) -> PathValue {
+    path_parse_named(value, "path")
 }
 pub fn path_from_text(input: TextValue) -> PathValue {
     let mut unresolved_flavor: i32 = 0;

@@ -29,9 +29,9 @@ fn line_from_scalars(first: Float8Value, second: Float8Value, third: Float8Value
     if first == Float8Value::Null || second == Float8Value::Null || third == Float8Value::Null {
         return LineValue::Null;
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
-    let c = float8_semantic(third);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
+    let c = float8_semantic(third.clone());
     if let Float8Value::Value(a_bits) = a {
         if let Float8Value::Value(b_bits) = b {
             if let Float8Value::Value(c_bits) = c {
@@ -71,7 +71,7 @@ fn line_from_origin_slope(origin: PointPayload, gradient: Float8Value) -> LineVa
     if let Float8Value::Error(error) = gradient {
         return LineValue::Error(error);
     };
-    let known = float8_semantic(gradient);
+    let known = float8_semantic(gradient.clone());
     if let Float8Value::Value(bits) = known {
         let slope = float8_number(bits);
         let infinity = 1.0f64 / 0.0f64;
@@ -90,7 +90,7 @@ fn line_from_origin_slope(origin: PointPayload, gradient: Float8Value) -> LineVa
             );
         };
         let product =
-            sql__pg_catalog__float8mul__d3nd(gradient, line_origin_coordinate(origin, false));
+            sql__pg_catalog__float8mul__d3nd(gradient.clone(), line_origin_coordinate(origin, false));
         let mut intercept =
             sql__pg_catalog__float8mi__r1nu(line_origin_coordinate(origin, true), product);
         if let Float8Value::Value(value) = intercept {
@@ -134,19 +134,24 @@ pub fn sql__pg_catalog__line__qygi(left: PointValue, right: PointValue) -> LineV
     line_from_points(left, right, LINE_POINTS_ARGUMENT)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct GeometryInputPoint {
     value: PointValue,
     end: usize,
 }
-fn geometry_read_point(source: &GeometryInputText, begin: usize) -> GeometryInputPoint {
+fn geometry_read_point(
+    source: &GeometryInputText,
+    begin: usize,
+    type_name: &str,
+    raw: &str,
+) -> GeometryInputPoint {
     let mut index = geometry_input_space(source, begin);
     let mut delimited = false;
     if index < source.chars.len() && source.chars[index] == '(' {
         delimited = true;
         index += 1;
     };
-    let first = geometry_read_number(source, index);
+    let first = geometry_read_number(source, index, type_name, raw);
     let first_value = first.value;
     if let Float8Value::Error(error) = first_value {
         return GeometryInputPoint {
@@ -167,11 +172,11 @@ fn geometry_read_point(source: &GeometryInputText, begin: usize) -> GeometryInpu
     index = first.end;
     if index >= source.chars.len() || source.chars[index] != ',' {
         return GeometryInputPoint {
-            value: PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID)),
+            value: PointValue::Error(sql_error_invalid_input(type_name, raw)),
             end: index,
         };
     };
-    let second = geometry_read_number(source, index + 1);
+    let second = geometry_read_number(source, index + 1, type_name, raw);
     let second_value = second.value;
     if let Float8Value::Error(error) = second_value {
         return GeometryInputPoint {
@@ -193,7 +198,7 @@ fn geometry_read_point(source: &GeometryInputText, begin: usize) -> GeometryInpu
     if delimited {
         if index >= source.chars.len() || source.chars[index] != ')' {
             return GeometryInputPoint {
-                value: PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID)),
+                value: PointValue::Error(sql_error_invalid_input(type_name, raw)),
                 end: index,
             };
         };
@@ -204,7 +209,7 @@ fn geometry_read_point(source: &GeometryInputText, begin: usize) -> GeometryInpu
         end: index,
     }
 }
-fn line_parse_coefficients(source: &GeometryInputText, begin: usize) -> LineValue {
+fn line_parse_coefficients(source: &GeometryInputText, begin: usize, raw: &str) -> LineValue {
     let unresolved_flavor: i32 = 0;
     let mut index = begin;
     let mut first = Float8Value::Unknown;
@@ -212,7 +217,7 @@ fn line_parse_coefficients(source: &GeometryInputText, begin: usize) -> LineValu
     let mut third = Float8Value::Unknown;
     let mut count = 0;
     while count < 3 {
-        let number = geometry_read_number(source, index);
+        let number = geometry_read_number(source, index, "line", raw);
         let number_value = number.value;
         if let Float8Value::Error(error) = number_value {
             return LineValue::Error(error);
@@ -234,13 +239,13 @@ fn line_parse_coefficients(source: &GeometryInputText, begin: usize) -> LineValu
             delimiter = '}';
         };
         if index >= source.chars.len() || source.chars[index] != delimiter {
-            return LineValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return LineValue::Error(sql_error_invalid_input("line", raw));
         };
         index += 1;
     }
     index = geometry_input_space(source, index);
     if index != source.chars.len() {
-        return LineValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return LineValue::Error(sql_error_invalid_input("line", raw));
     };
     let result = line_from_scalars(first, second, third);
     if result == LineValue::Unknown || result == LineValue::Unimplemented {
@@ -251,14 +256,14 @@ fn line_parse_coefficients(source: &GeometryInputText, begin: usize) -> LineValu
 fn line_parse(value: &str) -> LineValue {
     let chars: Vec<char> = value.chars().collect();
     let source = GeometryInputText { chars: chars };
-    let mut index = geometry_input_space(&source, 0);
+    let index = geometry_input_space(&source, 0);
     if index < source.chars.len() && source.chars[index] == '{' {
-        return line_parse_coefficients(&source, index + 1);
+        return line_parse_coefficients(&source, index + 1, value);
     };
-    let pair = geometry_read_pair(&source, index);
+    let pair = geometry_read_pair(&source, index, "line", value);
     line_from_points(pair.first, pair.second, FLOAT_INPUT_INVALID)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct GeometryInputPair {
     first: PointValue,
     second: PointValue,
@@ -269,7 +274,12 @@ fn geometry_pair_failure(value: PointValue) -> GeometryInputPair {
         second: PointValue::Unknown,
     }
 }
-fn geometry_read_pair(source: &GeometryInputText, begin: usize) -> GeometryInputPair {
+fn geometry_read_pair(
+    source: &GeometryInputText,
+    begin: usize,
+    type_name: &str,
+    raw: &str,
+) -> GeometryInputPair {
     let mut index = begin;
     let mut depth = 0;
     let mut open = false;
@@ -292,7 +302,7 @@ fn geometry_read_pair(source: &GeometryInputText, begin: usize) -> GeometryInput
             index = next;
         };
     };
-    let first = geometry_read_point(source, index);
+    let first = geometry_read_point(source, index, type_name, raw);
     let first_value = first.value;
     if let PointValue::Error(error) = first_value {
         return geometry_pair_failure(PointValue::Error(error));
@@ -308,7 +318,7 @@ fn geometry_read_pair(source: &GeometryInputText, begin: usize) -> GeometryInput
     if index < source.chars.len() && source.chars[index] == ',' {
         index += 1;
     };
-    let second = geometry_read_point(source, index);
+    let second = geometry_read_point(source, index, type_name, raw);
     let second_value = second.value;
     if let PointValue::Error(error) = second_value {
         return geometry_pair_failure(PointValue::Error(error));
@@ -328,12 +338,12 @@ fn geometry_read_pair(source: &GeometryInputText, begin: usize) -> GeometryInput
         if index >= source.chars.len()
             || (source.chars[index] != ')' && (open == false || source.chars[index] != ']'))
         {
-            return geometry_pair_failure(PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID)));
+            return geometry_pair_failure(PointValue::Error(sql_error_invalid_input(type_name, raw)));
         };
         index = geometry_input_space(source, index + 1);
     };
     if index != source.chars.len() {
-        return geometry_pair_failure(PointValue::Error(make_sql_error(FLOAT_INPUT_INVALID)));
+        return geometry_pair_failure(PointValue::Error(sql_error_invalid_input(type_name, raw)));
     };
     GeometryInputPair {
         first: first_value,

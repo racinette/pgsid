@@ -51,7 +51,11 @@ pub(crate) fn quote_ident_output_context(input: TextValue, quote_all: i32, sql_t
         };
         let bytes = text_build_octets(text.as_str());
         if quote_identifier_capacity(bytes, quotes, sql_text) == false {
-            return TextValue::Error(make_sql_error(TEXT_IDENTIFIER_ALLOCATION_ERROR));
+            let mut size = bytes + quotes + 3i64;
+            if sql_text {
+                size = bytes + quotes + 6i64;
+            };
+            return TextValue::Error(sql_error_palloc(TEXT_IDENTIFIER_ALLOCATION_ERROR, size));
         };
         let mut output = String::new();
         output.push('"');

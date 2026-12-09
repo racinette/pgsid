@@ -139,12 +139,24 @@ fn temporal_extract_timestamp(value: i64, unit: &str) -> NumericValue {
 }
 
 fn temporal_extract_timestamp_value(value: i64, unit: &str, projected: bool) -> NumericValue {
+    let mut type_name = "timestamp without time zone".to_owned();
+    if projected {
+        type_name = "timestamp with time zone".to_owned();
+    };
     let code = temporal_extract_code(unit);
     if code == 0 || code == -2 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        return NumericValue::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     }
     if code == -1 && temporal_unit_code(unit) != -1 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+        return NumericValue::Error(sql_error_unit_not_supported(
+            TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     };
     if value == -9223372036854775808i64 || value == 9223372036854775807i64 {
         if (code >= 1 && code <= 9)
@@ -161,13 +173,21 @@ fn temporal_extract_timestamp_value(value: i64, unit: &str, projected: bool) -> 
             }
             return make_numeric_value("Infinity");
         }
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+        return NumericValue::Error(sql_error_unit_not_supported(
+            TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     }
     if projected == false && code != 19 && value < -211813488000000000i64 {
         return NumericValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     if code == -1 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+        return NumericValue::Error(sql_error_unit_not_supported(
+            TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     }
     let mut day = value / 86400000000i64;
     let mut clock = value % 86400000000i64;
@@ -196,7 +216,7 @@ fn temporal_extract_timestamp_value(value: i64, unit: &str, projected: bool) -> 
     if code == 19 {
         return temporal_timestamp_epoch(value);
     }
-    temporal_extract_date(day as i32, code)
+    temporal_extract_date(day as i32, code, unit)
 }
 
 // The server reads the unit through downcase_truncate_identifier, which clips it to the declared

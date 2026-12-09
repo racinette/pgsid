@@ -58,12 +58,20 @@ fn temporal_julian_from_calendar(year: i32, month: i32, day: i32) -> i64 {
     y * 365i64 - 32167i64 + y / 4i64 - century + century / 4i64 + 7834i64 * m / 256i64 + d
 }
 
-fn temporal_extract_date(value: i32, code: i32) -> NumericValue {
+fn temporal_extract_date(value: i32, code: i32, unit: &str) -> NumericValue {
     if code == 0 || code == -2 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        return NumericValue::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            "date",
+        ));
     };
     if code == -1 || code < 6 {
-        return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+        return NumericValue::Error(sql_error_unit_not_supported(
+            TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+            unit,
+            "date",
+        ));
     };
     if value == -2147483647 - 1 || value == 2147483647 {
         if code == 6
@@ -199,7 +207,7 @@ fn date_extract_units(units: TextValue, input: DateValue) -> NumericValue {
     };
     if let TextValue::Value(unit) = units {
         if let DateValue::Value(value) = input {
-            return temporal_extract_date(value, temporal_extract_code(unit.as_str()));
+            return temporal_extract_date(value, temporal_extract_code(unit.as_str()), unit.as_str());
         };
     };
     numeric_unresolved(unresolved_flavor)

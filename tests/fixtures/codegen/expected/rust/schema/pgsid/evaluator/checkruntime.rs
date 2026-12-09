@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int2Value {
     Unknown,
     Unimplemented,
@@ -15,7 +15,7 @@ pub fn make_int2_value(value: i32) -> Int2Value {
     Int2Value::Value(value)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int4Value {
     Unknown,
     Unimplemented,
@@ -24,7 +24,7 @@ pub enum Int4Value {
     Error(SqlError),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Int8Value {
     Unknown,
     Unimplemented,
@@ -41,7 +41,7 @@ fn timestamp_microseconds_valid(value: i64) -> bool {
         || (value >= -211813488000000000i64 && value < 9223371331200000000i64)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimestampValue {
     Unknown,
     Unimplemented,
@@ -52,7 +52,10 @@ pub enum TimestampValue {
 
 pub fn make_timestamp_value(value: i64) -> TimestampValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestampValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
+        return TimestampValue::Error(make_sql_error_message(
+            TIMESTAMP_FIELD_OVERFLOW,
+            "timestamp out of range",
+        ));
     }
     TimestampValue::Value(value)
 }
@@ -64,7 +67,7 @@ pub fn make_stored_timestamp_value(value: i64) -> TimestampValue {
     make_timestamp_value(value)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimestamptzValue {
     Unknown,
     Unimplemented,
@@ -75,7 +78,10 @@ pub enum TimestamptzValue {
 
 pub fn make_timestamptz_value(value: i64) -> TimestamptzValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestamptzValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
+        return TimestamptzValue::Error(make_sql_error_message(
+            TIMESTAMP_FIELD_OVERFLOW,
+            "timestamp out of range",
+        ));
     }
     TimestamptzValue::Value(value)
 }
@@ -93,7 +99,7 @@ pub struct EnumPayload {
     pub label_oid: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum EnumValue {
     Unknown,
     Unimplemented,
@@ -109,7 +115,7 @@ pub fn make_enum_value(value: i32) -> EnumValue {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DateValue {
     Unknown,
     Unimplemented,
@@ -121,7 +127,10 @@ pub enum DateValue {
 pub fn make_date_value(value: i32) -> DateValue {
     if value != -2147483647 - 1 && value != 2147483647 {
         if value < -2451545 || value >= 2145031949 {
-            return DateValue::Error(make_sql_error(DATE_FIELD_OVERFLOW));
+            return DateValue::Error(make_sql_error_message(
+                DATE_FIELD_OVERFLOW,
+                "date out of range",
+            ));
         }
     }
     DateValue::Value(value)
@@ -144,7 +153,7 @@ pub enum TextValue {
     NonNull,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct XmlKnowledge {
     pub document: BoolValue,
     pub content: BoolValue,
@@ -200,8 +209,8 @@ pub fn make_xml_knowledge(document: BoolValue, content: BoolValue) -> XmlValue {
     if let BoolValue::Value(_) = content { valid_content = true; };
     if valid_document == false || valid_content == false { return xml_unresolved(unresolved_flavor); };
     if document == BoolValue::Value(true) && content == BoolValue::Value(false) { return xml_unresolved(unresolved_flavor); };
-    let mut actual_document = document;
-    let mut actual_content = content;
+    let mut actual_document = document.clone();
+    let mut actual_content = content.clone();
     if document == BoolValue::Value(true) { actual_content = BoolValue::Value(true); };
     if content == BoolValue::Value(false) { actual_document = BoolValue::Value(false); };
     XmlValue::NonNull(XmlKnowledge { document: actual_document, content: actual_content })
@@ -227,7 +236,7 @@ pub fn make_bool_value(value: bool) -> BoolValue {
     BoolValue::Value(value)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CheckOutcome {
     True,
     False,
@@ -239,24 +248,33 @@ pub enum CheckOutcome {
 
 // An error the server raises: its SQLSTATE, and the message the server gives with it; empty where
 // the error came from elsewhere with its SQLSTATE alone, which then reads as that SQLSTATE's.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,
-    pub message: &'static str,
+    pub message: String,
 }
 
 pub fn make_sql_error(state: u32) -> SqlError {
-    SqlError { state: state, message: "" }
+    SqlError { state: state, message: String::new() }
 }
 
 // The error a raising site gives: its SQLSTATE and the message the server's report there prints.
-pub fn make_sql_error_message(state: u32, message: &'static str) -> SqlError {
-    SqlError { state: state, message: message }
+pub fn make_sql_error_message(state: u32, message: &str) -> SqlError {
+    SqlError { state: state, message: message.to_owned() }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct SqlErrorDescription<'a> {
-    pub message: &'a str,
+pub fn sql_error_invalid_input(type_name: &str, value: &str) -> SqlError {
+    let mut message = "invalid input syntax for type ".to_owned();
+    message.push_str(type_name);
+    message.push_str(": \"");
+    message.push_str(value);
+    message.push('"');
+    SqlError { state: SQL_ERROR_INVALID_TEXT_REPRESENTATION, message: message }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SqlErrorDescription {
+    pub message: String,
 }
 
 const SQL_ERROR_NUMERIC_OUT_OF_RANGE: u32 = 3452547;
@@ -345,209 +363,209 @@ const SQL_ERROR_JSON_OBJECT: u32 = 3452664;
 
 const SQL_ERROR_JSON_SINGLETON: u32 = 3452660;
 
-pub fn sql_error_message(error: SqlError) -> SqlErrorDescription<'static> {
-    if error.message != "" { return SqlErrorDescription { message: error.message }; }
-    if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type" }; }
+pub fn sql_error_message(error: SqlError) -> SqlErrorDescription {
+    if error.message.as_str() != "" { return SqlErrorDescription { message: error.message }; }
+    if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type".to_owned() }; }
     if error.state == SQL_ERROR_ZERO_LENGTH_CHARACTER_STRING {
-        return SqlErrorDescription { message: "zero-length character string" };
+        return SqlErrorDescription { message: "zero-length character string".to_owned() };
     }
-    if error.state == SQL_ERROR_INVALID_XML_PROCESSING_INSTRUCTION { return SqlErrorDescription { message: "invalid XML processing instruction" }; }
-    if error.state == SQL_ERROR_NOT_XML_DOCUMENT { return SqlErrorDescription { message: "not an XML document" }; }
+    if error.state == SQL_ERROR_INVALID_XML_PROCESSING_INSTRUCTION { return SqlErrorDescription { message: "invalid XML processing instruction".to_owned() }; }
+    if error.state == SQL_ERROR_NOT_XML_DOCUMENT { return SqlErrorDescription { message: "not an XML document".to_owned() }; }
     if error.state == SQL_ERROR_INVALID_XML_DOCUMENT {
-        return SqlErrorDescription { message: "invalid XML document" };
+        return SqlErrorDescription { message: "invalid XML document".to_owned() };
     }
     if error.state == SQL_ERROR_INVALID_XML_CONTENT {
-        return SqlErrorDescription { message: "invalid XML content" };
+        return SqlErrorDescription { message: "invalid XML content".to_owned() };
     }
     if error.state == SQL_ERROR_INVALID_XML_COMMENT {
-        return SqlErrorDescription { message: "invalid XML comment" };
+        return SqlErrorDescription { message: "invalid XML comment".to_owned() };
     }
     if error.state == SQL_ERROR_CARDINALITY_VIOLATION {
         return SqlErrorDescription {
-            message: "cardinality violation",
+            message: "cardinality violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NOT_NULL_VIOLATION {
         return SqlErrorDescription {
-            message: "not-null constraint violation",
+            message: "not-null constraint violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_CHECK_VIOLATION {
         return SqlErrorDescription {
-            message: "check constraint violation",
+            message: "check constraint violation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_OBJECT_NOT_READY {
         return SqlErrorDescription {
-            message: "object not in prerequisite state",
+            message: "object not in prerequisite state".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NULL_VALUE_NOT_ALLOWED {
         return SqlErrorDescription {
-            message: "null value not allowed",
+            message: "null value not allowed".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_DATETIME {
         return SqlErrorDescription {
-            message: "invalid argument for SQL/JSON datetime function",
+            message: "invalid argument for SQL/JSON datetime function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_NON_NUMERIC {
         return SqlErrorDescription {
-            message: "non-numeric SQL/JSON item",
+            message: "non-numeric SQL/JSON item".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_SUBSCRIPT {
         return SqlErrorDescription {
-            message: "invalid SQL/JSON subscript",
+            message: "invalid SQL/JSON subscript".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_ARRAY {
         return SqlErrorDescription {
-            message: "SQL/JSON array not found",
+            message: "SQL/JSON array not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_MEMBER {
         return SqlErrorDescription {
-            message: "SQL/JSON member not found",
+            message: "SQL/JSON member not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_NUMBER {
         return SqlErrorDescription {
-            message: "SQL/JSON number not found",
+            message: "SQL/JSON number not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_OBJECT {
         return SqlErrorDescription {
-            message: "SQL/JSON object not found",
+            message: "SQL/JSON object not found".to_owned(),
         };
     }
     if error.state == SQL_ERROR_JSON_SINGLETON {
         return SqlErrorDescription {
-            message: "singleton SQL/JSON item required",
+            message: "singleton SQL/JSON item required".to_owned(),
         };
     }
     if error.state == SQL_ERROR_SYNTAX {
         return SqlErrorDescription {
-            message: "syntax error",
+            message: "syntax error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_UNDEFINED_OBJECT {
         return SqlErrorDescription {
-            message: "undefined object",
+            message: "undefined object".to_owned(),
         };
     }
     if error.state == SQL_ERROR_FEATURE_NOT_SUPPORTED {
         return SqlErrorDescription {
-            message: "feature not supported",
+            message: "feature not supported".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_FRAME_SIZE {
         return SqlErrorDescription {
-            message: "invalid preceding or following size",
+            message: "invalid preceding or following size".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_ESCAPE {
         return SqlErrorDescription {
-            message: "invalid escape sequence",
+            message: "invalid escape sequence".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_USE_OF_ESCAPE {
         return SqlErrorDescription {
-            message: "invalid use of escape character",
+            message: "invalid use of escape character".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INTERNAL {
         return SqlErrorDescription {
-            message: "internal error",
+            message: "internal error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_SUBSTRING {
         return SqlErrorDescription {
-            message: "substring error",
+            message: "substring error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_ARRAY_SUBSCRIPT {
         return SqlErrorDescription {
-            message: "array subscript error",
+            message: "array subscript error".to_owned(),
         };
     }
     if error.state == SQL_ERROR_PROGRAM_LIMIT {
         return SqlErrorDescription {
-            message: "program limit exceeded",
+            message: "program limit exceeded".to_owned(),
         };
     }
     if error.state == SQL_ERROR_STRING_RIGHT_TRUNCATION {
         return SqlErrorDescription {
-            message: "string data right truncation",
+            message: "string data right truncation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_STRING_LENGTH_MISMATCH {
         return SqlErrorDescription {
-            message: "string data length mismatch",
+            message: "string data length mismatch".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_TEXT_REPRESENTATION {
         return SqlErrorDescription {
-            message: "invalid text representation",
+            message: "invalid text representation".to_owned(),
         };
     }
     if error.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
         return SqlErrorDescription {
-            message: "numeric value out of range",
+            message: "numeric value out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_DATETIME_FORMAT {
         return SqlErrorDescription {
-            message: "invalid date/time format",
+            message: "invalid date/time format".to_owned(),
         };
     }
     if error.state == SQL_ERROR_DATETIME_FIELD_OVERFLOW {
         return SqlErrorDescription {
-            message: "date/time field value out of range",
+            message: "date/time field value out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_TIMEZONE_DISPLACEMENT {
         return SqlErrorDescription {
-            message: "time zone displacement out of range",
+            message: "time zone displacement out of range".to_owned(),
         };
     }
     if error.state == SQL_ERROR_DIVISION_BY_ZERO {
         return SqlErrorDescription {
-            message: "division by zero",
+            message: "division by zero".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_LOGARITHM {
         return SqlErrorDescription {
-            message: "invalid argument for logarithm",
+            message: "invalid argument for logarithm".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_POWER {
         return SqlErrorDescription {
-            message: "invalid argument for power function",
+            message: "invalid argument for power function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_WIDTH_BUCKET {
         return SqlErrorDescription {
-            message: "invalid argument for width_bucket function",
+            message: "invalid argument for width_bucket function".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_REGEX {
         return SqlErrorDescription {
-            message: "invalid regular expression",
+            message: "invalid regular expression".to_owned(),
         };
     }
     if error.state == SQL_ERROR_INVALID_PARAMETER {
         return SqlErrorDescription {
-            message: "invalid parameter value",
+            message: "invalid parameter value".to_owned(),
         };
     }
     SqlErrorDescription {
-        message: "SQL evaluation failed",
+        message: "SQL evaluation failed".to_owned(),
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BoolValue {
     Unknown,
     Unimplemented,
@@ -901,7 +919,7 @@ pub fn float8_number(bits: i64) -> f64 {
     f64::from_bits(bits as u64)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimeValue {
     Unknown,
     Unimplemented,
@@ -924,7 +942,7 @@ pub struct TimetzPayload {
     pub zone: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TimetzValue {
     Unknown,
     Unimplemented,
@@ -951,7 +969,7 @@ pub struct IntervalPayload {
     pub time: i64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum IntervalValue {
     Unknown,
     Unimplemented,
@@ -1001,7 +1019,7 @@ pub struct BoxPayload {
     pub wire_known: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BoxValue {
     Unknown,
     Unimplemented,
@@ -1149,7 +1167,7 @@ pub fn make_polygon_value(payload: PolygonPayload) -> PolygonValue {
         return polygon_unresolved(unresolved_flavor);
     };
     let calculated = polygon_calculated_bounds(payload.clone());
-    let mut bounds = payload.bounds;
+    let mut bounds = payload.bounds.clone();
     if bounds == BoxValue::Unknown || bounds == BoxValue::Unimplemented {
         bounds = BoxValue::NonNull;
         if polygon_bounds_ambiguous(payload.clone(), calculated) == false {
@@ -1193,7 +1211,7 @@ pub struct AclitemCatalogPayload {
     pub invalid_grantor: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AclitemValue {
     Unknown,
     Unimplemented,
@@ -1219,7 +1237,7 @@ pub fn make_aclitem_catalog_value(privileges: i64, grant_options: i64, public_gr
     AclitemValue::Catalog(AclitemCatalogPayload { privileges, grant_options, public_grantee, invalid_grantor })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum InternalCharValue {
     Unknown,
     Unimplemented,
@@ -1236,7 +1254,7 @@ pub fn make_internal_char_value(units: i32) -> InternalCharValue {
     InternalCharValue::Value(units)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum OidValue {
     Unknown,
     Unimplemented,
@@ -1253,7 +1271,7 @@ pub fn make_oid_value(units: i64) -> OidValue {
     OidValue::Value(units)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum XidValue {
     Unknown,
     Unimplemented,
@@ -1270,7 +1288,7 @@ pub fn make_xid_value(units: i64) -> XidValue {
     XidValue::Value(units)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CidValue {
     Unknown,
     Unimplemented,
@@ -1355,7 +1373,7 @@ pub fn make_snapshot_value(payload: SnapshotPayload) -> SnapshotValue {
     SnapshotValue::Value(payload)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TidValue {
     Unknown,
     Unimplemented,
@@ -3838,16 +3856,29 @@ fn jsonb_storage_bounds(low: i64, high: i64) -> JsonbStorageSize {
     }
 }
 
-fn jsonb_storage_decision(size: JsonbStorageSize) -> BoolValue {
+fn jsonb_storage_decision_kind(size: JsonbStorageSize, is_object: bool) -> BoolValue {
     let unresolved_flavor: i32 = 0;
     if size.low > JSONB_STORAGE_LIMIT {
-        return BoolValue::Error(make_sql_error(JSONB_STORAGE_ERROR));
+        if is_object {
+            return BoolValue::Error(make_sql_error_message(
+                JSONB_STORAGE_ERROR,
+                "total size of jsonb object elements exceeds the maximum of 268435455 bytes",
+            ));
+        };
+        return BoolValue::Error(make_sql_error_message(
+            JSONB_STORAGE_ERROR,
+            "total size of jsonb array elements exceeds the maximum of 268435455 bytes",
+        ));
     };
     // Sizes that straddle the limit differ by how the server's encoding widens the text.
     if size.high > JSONB_STORAGE_LIMIT {
         return bool_unresolved(resolution_context(unresolved_flavor));
     };
     BoolValue::Value(true)
+}
+
+fn jsonb_storage_decision(size: JsonbStorageSize) -> BoolValue {
+    jsonb_storage_decision_kind(size, false)
 }
 
 // A key or a string value meets the limit alone, as it is read, before a container holds it.
@@ -4138,7 +4169,8 @@ fn jsonb_storage_layout(source: &JsonbPayload) -> JsonbStorageSize {
 }
 
 pub fn jsonb_storage_admission(source: &JsonbPayload) -> BoolValue {
-    jsonb_storage_decision(jsonb_storage_layout(source))
+    let is_object = source.root < source.nodes.len() && source.nodes[source.root].kind == 6;
+    jsonb_storage_decision_kind(jsonb_storage_layout(source), is_object)
 }
 
 pub const JSONPATH_NODE_ROOT: i32 = 1;
@@ -4915,7 +4947,7 @@ pub fn array_element_from_multirange(input: MultirangeValue) -> ArrayElement {
 pub fn array_element_from_xml(input: XmlValue) -> ArrayElement {
     let mut unresolved_flavor: i32 = 0;
     if let XmlValue::Unknown = input { unresolved_flavor = 1; };
-    if let XmlValue::NonNull(_knowledge) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let XmlValue::NonNull(_) = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let XmlValue::Unimplemented = input { unresolved_flavor = 2; };
     if let XmlValue::NonNull(knowledge) = input {
         let checked = make_xml_knowledge(knowledge.document,knowledge.content);
@@ -6274,7 +6306,7 @@ pub(crate) fn array_validity_result(validity: CheckOutcome, result: CheckOutcome
     if validity == CheckOutcome::Unknown && result == CheckOutcome::Unimplemented {
         return result;
     };
-    if case_guard_stops(validity) {
+    if case_guard_stops(validity.clone()) {
         return validity;
     };
     result

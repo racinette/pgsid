@@ -90,7 +90,7 @@ fn stored_multirange_validates_member_identity_shape_and_states() {
         MultirangeValue::Unimplemented
     ));
     assert!(
-        matches!(restore(ArrayValue::Error(SqlError{state:1,message:""})), MultirangeValue::Error(error) if error.state == 1)
+        matches!(restore(ArrayValue::Error(SqlError { state: 1, message: String::new() })), MultirangeValue::Error(error) if error.state == 1)
     );
     assert!(matches!(
         restore(array(vec![ArrayElement::Null])),

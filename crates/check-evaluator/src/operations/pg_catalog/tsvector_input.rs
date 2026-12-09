@@ -58,7 +58,7 @@ fn tsvector_normalize(lexemes: Vec<TsvectorLexeme>) -> TsvectorValue {
     if current != "" { result.push(tsvector_normalize_lexeme(current,collected.values)); };
     let payload = TsvectorPayload {lexemes:result,native_bytes:-1};
     let bytes = tsvector_canonical_bytes(&payload);
-    if bytes < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_PROGRAM_LIMIT)); };
+    if bytes < 0 { return TsvectorValue::Error(tsvector_too_long_error(tsvector_data_bytes(&payload))); };
     make_tsvector_value(TsvectorPayload {lexemes:payload.lexemes,native_bytes:bytes})
 }
 
@@ -88,7 +88,7 @@ fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorVa
                 if (character as i32) >= 128 && utf8 == false { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
                 if character == '\\' {
                     index += 1;
-                    if index == chars.len() { return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR)); };
+                    if index == chars.len() { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "there is no escaped character: \"", text.as_str(), "\"")); };
                     let escaped = chars[index];
                     if escaped == '\0' || ((escaped as i32) >= 128 && utf8 == false) { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
                     word.push(escaped);
@@ -110,14 +110,14 @@ fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorVa
                     first = false;
                 };
             }
-            if state == 1 || word == "" { return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR)); };
+            if state == 1 || word == "" { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
             let mut positions: Vec<TsvectorPosition> = Vec::new();
             if index < chars.len() && chars[index] == ':' {
                 index += 1;
                 let mut more = true;
                 while more {
                     if index == chars.len() || (chars[index] as i32) < 48 || (chars[index] as i32) > 57 {
-                        return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR));
+                        return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\""));
                     };
                     let mut position: i32 = 0;
                     while index < chars.len() && (chars[index] as i32) >= 48 && (chars[index] as i32) <= 57 {
@@ -127,7 +127,7 @@ fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorVa
                         position = position * 10 + digit;
                         index += 1;
                     }
-                    if position == 0 && stored == false { return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR)); };
+                    if position == 0 && stored == false { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "wrong position info in tsvector: \"", text.as_str(), "\"")); };
                     if position > 16383 { if stored { return tsvector_unresolved(unresolved_flavor); }; position = 16383; };
                     let mut weight: i32 = 0;
                     let mut modifiers = true;
@@ -139,12 +139,12 @@ fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorVa
                         if character == 'c' || character == 'C' { selected = 1; };
                         if character == 'd' || character == 'D' { selected = 0; };
                         if selected >= 0 {
-                            if weight != 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR)); };
+                            if weight != 0 { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
                             weight = selected;
                             index += 1;
                         } else if (character as i32) >= 48 && (character as i32) <= 57 { index += 1; }
                         else if character == ',' || numeric_space(character) { modifiers = false; }
-                        else { return TsvectorValue::Error(make_sql_error(TSVECTOR_SYNTAX_ERROR)); };
+                        else { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
                     }
                     positions.push(TsvectorPosition {position:position,weight:weight});
                     more = index < chars.len() && chars[index] == ',';
@@ -153,7 +153,8 @@ fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorVa
             };
             let width = tsvector_lexeme_bytes(word.as_str());
             if width < 0 { return tsvector_unresolved(unresolved_flavor); };
-            if (width >= 2047 && stored == false) || width > 2047 || raw_bytes > 1048575i64 { return TsvectorValue::Error(make_sql_error(TSVECTOR_PROGRAM_LIMIT)); };
+            if (width >= 2047 && stored == false) || width > 2047 { return TsvectorValue::Error(sql_error_with_two_i64(TSVECTOR_PROGRAM_LIMIT, "word is too long (", width as i64, " bytes, max ", 2046i64, " bytes)")); };
+            if raw_bytes > 1048575i64 { return TsvectorValue::Error(tsvector_too_long_error(raw_bytes)); };
             raw_bytes = raw_bytes + (width as i64);
             lexemes.push(TsvectorLexeme {text:word,positions:positions});
         }

@@ -3,8 +3,27 @@ const REGEX_PARAMETER_ERROR: u32 = 3452619;
 #[derive(Clone, Copy)]
 struct RegexFlagState {
     valid: bool,
+    invalid_flag: char,
     global: bool,
     options: RegexOptions,
+}
+
+fn regex_invalid_option_error(flag: char) -> SqlError {
+    let mut message = "invalid regular expression option: \"".to_owned();
+    message.push(flag);
+    message.push('"');
+    make_sql_error_owned(REGEX_PARAMETER_ERROR, message)
+}
+
+fn regex_invalid_parameter_error(name: &str, value: i32) -> SqlError {
+    sql_error_with_text_i64(
+        REGEX_PARAMETER_ERROR,
+        "invalid value for parameter \"",
+        name,
+        "\": ",
+        value as i64,
+        "",
+    )
 }
 
 fn regex_syntax_mode(mode: i32) -> Syntax {
@@ -41,6 +60,7 @@ fn parse_regex_flags(flags: &str) -> RegexFlagState {
     let mut expanded = false;
     let mut global = false;
     let mut valid = true;
+    let mut invalid_flag = '\0';
     let mut index: usize = 0;
     while index < characters.len() {
         let flag = characters[index];
@@ -68,13 +88,15 @@ fn parse_regex_flags(flags: &str) -> RegexFlagState {
             expanded = true;
         } else if flag == 'g' {
             global = true;
-        } else {
+        } else if valid {
             valid = false;
+            invalid_flag = flag;
         }
         index += 1;
     }
     RegexFlagState {
         valid: valid,
+        invalid_flag: invalid_flag,
         global: global,
         options: RegexOptions {
             syntax: regex_syntax_mode(syntax),

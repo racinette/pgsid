@@ -30,7 +30,7 @@ const TS_RANK_WEIGHT_RANGE: u32 = 3452619;
 
 #[derive(Clone, Copy)]
 struct TsRankWeightSet { d: i32, c: i32, b: i32, a: i32 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum TsRankWeights { Unknown, Unimplemented, Error(SqlError), Value(TsRankWeightSet) }
 #[derive(Clone, Copy)]
 struct TsRankWordRange { start: usize, count: usize }
@@ -157,21 +157,21 @@ fn ts_rank_order_number(input: Int4Value) -> i32 {
 
 fn ts_rank_median(input: &TsqueryPayload, a: usize, b: usize, c: usize) -> Int4Value {
     let ab = ts_rank_operand_compare(input, a, b);
-    if ts_rank_order_known(ab) == false {
+    if ts_rank_order_known(ab.clone()) == false {
         return ab;
     };
     let bc = ts_rank_operand_compare(input, b, c);
-    if ts_rank_order_known(bc) == false {
+    if ts_rank_order_known(bc.clone()) == false {
         return bc;
     };
-    if ts_rank_order_number(ab) < 0 && ts_rank_order_number(bc) < 0 {
+    if ts_rank_order_number(ab.clone()) < 0 && ts_rank_order_number(bc.clone()) < 0 {
         return make_int4_value(b as i32);
     };
-    if ts_rank_order_number(ab) >= 0 && ts_rank_order_number(bc) > 0 {
+    if ts_rank_order_number(ab.clone()) >= 0 && ts_rank_order_number(bc) > 0 {
         return make_int4_value(b as i32);
     };
     let ac = ts_rank_operand_compare(input, a, c);
-    if ts_rank_order_known(ac) == false {
+    if ts_rank_order_known(ac.clone()) == false {
         return ac;
     };
     if ts_rank_order_number(ac) < 0 {
@@ -207,7 +207,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                 while position > start && shifting {
                     let compared =
                         ts_rank_operand_compare(input, order[position - 1], order[position]);
-                    if ts_rank_order_known(compared) == false {
+                    if ts_rank_order_known(compared.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     if ts_rank_order_number(compared) > 0 {
@@ -227,7 +227,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
             let mut presorted = true;
             while next < end && presorted {
                 let compared = ts_rank_operand_compare(input, order[next - 1], order[next]);
-                if ts_rank_order_known(compared) == false {
+                if ts_rank_order_known(compared.clone()) == false {
                     return TsRankOperandList {items:order};
                 };
                 if ts_rank_order_number(compared) > 0 {
@@ -254,7 +254,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                         order[start + distance],
                         order[start + distance + distance],
                     );
-                    if ts_rank_order_known(lo_choice) == false {
+                    if ts_rank_order_known(lo_choice.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     low = usize::try_from(ts_rank_order_number(lo_choice)).unwrap_or(0);
@@ -264,7 +264,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                         mid,
                         order[middle + distance],
                     );
-                    if ts_rank_order_known(mid_choice) == false {
+                    if ts_rank_order_known(mid_choice.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     mid = usize::try_from(ts_rank_order_number(mid_choice)).unwrap_or(0);
@@ -274,13 +274,13 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                         order[end - 1 - distance],
                         high,
                     );
-                    if ts_rank_order_known(hi_choice) == false {
+                    if ts_rank_order_known(hi_choice.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     high = usize::try_from(ts_rank_order_number(hi_choice)).unwrap_or(0);
                 };
                 let choice = ts_rank_median(input, low, mid, high);
-                if ts_rank_order_known(choice) == false {
+                if ts_rank_order_known(choice.clone()) == false {
                     return TsRankOperandList {items:order};
                 };
                 pivot = usize::try_from(ts_rank_order_number(choice)).unwrap_or(0);
@@ -301,7 +301,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                 let mut advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = ts_rank_operand_compare(input, order[scan_low], pivot);
-                    if ts_rank_order_known(compared) == false {
+                    if ts_rank_order_known(compared.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     let comparison = ts_rank_order_number(compared);
@@ -320,7 +320,7 @@ fn ts_rank_sort(input: &TsqueryPayload, children: Vec<usize>) -> TsRankOperandLi
                 advance = true;
                 while scan_low <= scan_high && advance {
                     let compared = ts_rank_operand_compare(input, order[scan_high], pivot);
-                    if ts_rank_order_known(compared) == false {
+                    if ts_rank_order_known(compared.clone()) == false {
                         return TsRankOperandList {items:order};
                     };
                     let comparison = ts_rank_order_number(compared);

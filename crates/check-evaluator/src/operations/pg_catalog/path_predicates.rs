@@ -167,11 +167,11 @@ fn path_axis_crossing(x: f64, y: f64, previous_x: f64, previous_y: f64) -> Int4V
         sql__pg_catalog__float8mi__r1nu(make_float8_value(y), make_float8_value(previous_y)),
         make_float8_value(x),
     );
-    let difference = sql__pg_catalog__float8mi__r1nu(first, second);
+    let difference = sql__pg_catalog__float8mi__r1nu(first.clone(), second.clone());
     if let Float8Value::Error(error) = difference {
         return Int4Value::Error(error);
     };
-    let known_difference = float8_semantic(difference);
+    let known_difference = float8_semantic(difference.clone());
     if let Float8Value::Value(bits) = known_difference {
         let z = float8_number(bits);
         if geometric_coordinate_equal(z, 0.0f64) {
@@ -279,17 +279,17 @@ pub fn sql__pg_catalog__on_ppath__8fo6(point: PointValue, input: PathValue) -> B
                 return closed_path_contains(position, &path);
             };
             let mut previous =
-                sql__pg_catalog__point_distance__2haq(point, PointValue::Value(path.points[0]));
+                sql__pg_catalog__point_distance__2haq(point.clone(), PointValue::Value(path.points[0]));
             if let Float8Value::Error(error) = previous {
                 return BoolValue::Error(error);
             };
             let mut index: usize = 1;
             while index < path.points.len() {
                 let next = sql__pg_catalog__point_distance__2haq(
-                    point,
+                    point.clone(),
                     PointValue::Value(path.points[index]),
                 );
-                let sum = sql__pg_catalog__float8pl__g3ou(previous, next);
+                let sum = sql__pg_catalog__float8pl__g3ou(previous.clone(), next.clone());
                 if let Float8Value::Error(error) = sum {
                     return BoolValue::Error(error);
                 };
@@ -301,9 +301,9 @@ pub fn sql__pg_catalog__on_ppath__8fo6(point: PointValue, input: PathValue) -> B
                     return BoolValue::Error(error);
                 };
                 let mut compared = false;
-                let known_sum = float8_semantic(sum);
+                let known_sum = float8_semantic(sum.clone());
                 if let Float8Value::Value(a) = known_sum {
-                    let known_edge = float8_semantic(edge);
+                    let known_edge = float8_semantic(edge.clone());
                     if let Float8Value::Value(b) = known_edge {
                         if geometric_coordinate_equal(float8_number(a), float8_number(b)) {
                             return make_bool_value(true);

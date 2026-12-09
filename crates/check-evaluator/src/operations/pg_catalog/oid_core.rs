@@ -83,7 +83,7 @@ fn oid_select(left: OidValue, right: OidValue, larger: bool) -> OidValue {
     if let OidValue::Unknown = right { unresolved_flavor = 1; };
     if let OidValue::Unimplemented = left { unresolved_flavor = 2; };
     if let OidValue::Unimplemented = right { unresolved_flavor = 2; };
-    let comparison = oid_compare(left, right);
+    let comparison = oid_compare(left.clone(), right.clone());
     if let Int4Value::Error(error) = comparison {
         return OidValue::Error(error);
     };

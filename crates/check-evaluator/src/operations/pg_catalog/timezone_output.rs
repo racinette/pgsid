@@ -166,7 +166,7 @@ pub fn timestamptz_output_context(
     let mut unresolved_flavor: i32 = 0;
     if let TimestamptzValue::Unknown = input { unresolved_flavor = 1; };
     if let TimestamptzValue::Unimplemented = input { unresolved_flavor = 2; };
-    let state = timestamptz_output_without_context(input);
+    let state = timestamptz_output_without_context(input.clone());
     if state != TextValue::NonNull {
         return state;
     };

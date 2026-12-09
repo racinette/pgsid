@@ -142,7 +142,10 @@ pub fn unicode_normalization_form(value: &str) -> i32 {
 
 pub fn unicode_allocation_size(count: i64) -> BoolValue {
     if count < 0i64 || count > 268435454i64 {
-        return BoolValue::Error(make_sql_error(UNICODE_ALLOCATION_ERROR));
+        return BoolValue::Error(sql_error_palloc(
+            UNICODE_ALLOCATION_ERROR,
+            (count + 1i64) * 4i64,
+        ));
     }
     BoolValue::Value(true)
 }

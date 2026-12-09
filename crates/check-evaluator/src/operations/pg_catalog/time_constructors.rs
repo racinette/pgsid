@@ -139,7 +139,7 @@ pub fn sql__pg_catalog__make_time__6c3q(
             if let Float8Value::Value(bits) = known_second {
                 let s = float8_number(bits);
                 if h < 0 || h > 24 || m < 0 || m > 59 || s != s || s < -1.0f64 || s > 61.0f64 {
-                    return TimeValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimeValue::Error(time_constructor_range_error(h, m, bits));
                 }
                 let base_seconds = (h * 60 + m) * 60;
                 let scaled = s * 1000000.0f64;
@@ -153,13 +153,43 @@ pub fn sql__pg_catalog__make_time__6c3q(
                 }
                 let time = (base_seconds as i64) * 1000000i64 + (micros as i64);
                 if micros < 0 || micros > 60000000 || time > 86400000000i64 {
-                    return TimeValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimeValue::Error(time_constructor_range_error(h, m, bits));
                 }
                 return make_time_value(time);
             }
         }
     }
     time_unresolved(unresolved_flavor)
+}
+fn time_constructor_range_error(hour: i32, minute: i32, seconds_bits: i64) -> SqlError {
+    let seconds = float8_number(seconds_bits);
+    let mut second_text = String::new();
+    let infinity = float8_number(9218868437227405312i64);
+    if seconds != seconds {
+        second_text = "nan".to_owned();
+    } else if seconds == infinity {
+        second_text = "inf".to_owned();
+    } else if seconds == -infinity {
+        second_text = "-inf".to_owned();
+    } else {
+        let rendered = float8_output_context(Float8Value::Value(seconds_bits), 1, true);
+        if let TextValue::Value(text) = rendered {
+            let chars: Vec<char> = text.chars().collect();
+            if chars.len() == 1 && seconds >= 0.0f64 {
+                second_text.push('0');
+            };
+            second_text.push_str(text.as_str());
+        };
+    };
+    let hour_text = sql_error_i64_text(hour as i64);
+    let minute_text = sql_error_two_digits(minute);
+    let mut message = "time field value out of range: ".to_owned();
+    message.push_str(hour_text.as_str());
+    message.push(':');
+    message.push_str(minute_text.as_str());
+    message.push(':');
+    message.push_str(second_text.as_str());
+    make_sql_error_owned(CLOCK_RANGE, message)
 }
 fn clock_date_timestamp(date: DateValue, clock: TimeValue) -> TimestampValue {
     let mut unresolved_flavor: i32 = 0;

@@ -58,7 +58,7 @@ pub fn sql__pg_catalog__dist_cpoly__8q0w(input: CircleValue, polygon: PolygonVal
     let mut condition_flavor_58_4: i32 = unresolved_flavor; if let PolygonValue::Unknown = polygon { if condition_flavor_58_4 < 1 { condition_flavor_58_4 = 1; }; }; if let PolygonValue::Unknown = polygon { return float8_unresolved(condition_flavor_58_4); }; let mut condition_flavor_58_93: i32 = unresolved_flavor; if let PolygonValue::Unimplemented = polygon { condition_flavor_58_93 = 2; }; if let PolygonValue::Unimplemented = polygon { return float8_unresolved(condition_flavor_58_93); };
     if input == CircleValue::Null { return Float8Value::Null; };
     if let PolygonValue::Null = polygon { return Float8Value::Null; };
-    let distance = sql__pg_catalog__dist_ppoly__r23k(circle_center_value(input), polygon);
+    let distance = sql__pg_catalog__dist_ppoly__r23k(circle_center_value(input.clone()), polygon);
     circle_clamp_distance(sql__pg_catalog__float8mi__r1nu(distance, circle_radius_value(input)))
 }
 pub fn sql__pg_catalog__dist_polyc__4bju(polygon: PolygonValue, input: CircleValue) -> Float8Value {

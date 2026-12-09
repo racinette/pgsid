@@ -14,9 +14,9 @@ pub fn box_from_text(input: TextValue) -> BoxValue {
         let source = GeometryInputText { chars };
         let index = geometry_input_space(&source, 0);
         if index < source.chars.len() && source.chars[index] == '[' {
-            return BoxValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            return BoxValue::Error(sql_error_invalid_input("box", value.as_str()));
         };
-        let pair = geometry_read_pair(&source, index);
+        let pair = geometry_read_pair(&source, index, "box", value.as_str());
         return box_from_points(pair.first, pair.second, true);
     };
     box_unresolved(unresolved_flavor)

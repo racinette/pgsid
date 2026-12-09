@@ -13,7 +13,7 @@ pub fn lseg_from_text(input: TextValue) -> LsegValue {
         let chars: Vec<char> = value.chars().collect();
         let source = GeometryInputText { chars };
         let index = geometry_input_space(&source, 0);
-        let pair = geometry_read_pair(&source, index);
+        let pair = geometry_read_pair(&source, index, "lseg", value.as_str());
         return sql__pg_catalog__lseg__l9bc(pair.first, pair.second);
     };
     lseg_unresolved(unresolved_flavor)

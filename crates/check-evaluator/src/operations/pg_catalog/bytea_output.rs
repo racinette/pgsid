@@ -31,9 +31,9 @@ pub fn bytea_output_context(input: ByteaValue, format: i32, sql_text: bool) -> T
         if format == 2 { length = escape_length; };
         if length > 1073741822i64 {
             if format == 2 { return TextValue::Error(make_sql_error_message(BYTEA_OUTPUT_LIMIT_ERROR, "result of bytea output conversion is too large")); };
-            return TextValue::Error(make_sql_error(BYTEA_OUTPUT_ALLOCATION_ERROR));
+            return TextValue::Error(sql_error_palloc(BYTEA_OUTPUT_ALLOCATION_ERROR, length + 1i64));
         };
-        if sql_text && length > 1073741819i64 { return TextValue::Error(make_sql_error(BYTEA_OUTPUT_ALLOCATION_ERROR)); };
+        if sql_text && length > 1073741819i64 { return TextValue::Error(sql_error_palloc(BYTEA_OUTPUT_ALLOCATION_ERROR, length + 4i64)); };
         let mut output = String::new();
         if format == 1 {
             output.push('\\'); output.push('x'); output.push_str(value.as_str());

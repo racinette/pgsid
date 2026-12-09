@@ -120,7 +120,7 @@ fn box_dimension(input: BoxValue, vertical: bool) -> Float8Value {
 }
 fn box_area_value(input: BoxValue) -> Float8Value {
     box_computed_scalar(sql__pg_catalog__float8mul__d3nd(
-        box_dimension(input, false),
+        box_dimension(input.clone(), false),
         box_dimension(input, true),
     ))
 }
@@ -139,7 +139,7 @@ fn box_midpoint(input: BoxValue) -> PointValue {
         let two = make_float8_value(2.0f64);
         let x = sql__pg_catalog__float8div__kumj(
             sql__pg_catalog__float8pl__g3ou(box_scalar(value, 0), box_scalar(value, 2)),
-            two,
+            two.clone(),
         );
         let y = sql__pg_catalog__float8div__kumj(
             sql__pg_catalog__float8pl__g3ou(box_scalar(value, 1), box_scalar(value, 3)),
@@ -172,12 +172,12 @@ fn box_pair_status(left: BoxValue, right: BoxValue) -> BoolValue {
     make_bool_value(true)
 }
 fn box_same_corners(left: BoxValue, right: BoxValue) -> BoolValue {
-    let status = box_pair_status(left, right);
+    let status = box_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
     let high =
-        sql__pg_catalog__point_eq__5be0(box_endpoint(left, false), box_endpoint(right, false));
+        sql__pg_catalog__point_eq__5be0(box_endpoint(left.clone(), false), box_endpoint(right.clone(), false));
     if high != BoolValue::Value(true) {
         return high;
     };
@@ -191,7 +191,7 @@ fn box_area_relation(left: BoxValue, right: BoxValue, mode: i32) -> BoolValue {
     if let BoxValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let BoxValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BoxValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = box_pair_status(left, right);
+    let status = box_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -203,8 +203,8 @@ fn box_area_relation(left: BoxValue, right: BoxValue, mode: i32) -> BoolValue {
     if let Float8Value::Error(error) = second {
         return BoolValue::Error(error);
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
     if let Float8Value::Value(aa) = a {
         if let Float8Value::Value(bb) = b {
             let x = float8_number(aa);
@@ -245,14 +245,14 @@ fn box_binary(input: BoxValue) -> ByteaValue {
             return ByteaValue::Unspecified(32);
         };
         return sql__pg_catalog__byteacat__zitv(
-            sql__pg_catalog__point_send__kuoa(box_endpoint(input, false)),
+            sql__pg_catalog__point_send__kuoa(box_endpoint(input.clone(), false)),
             sql__pg_catalog__point_send__kuoa(box_endpoint(input, true)),
         );
     };
     bytea_unresolved(unresolved_flavor)
 }
 fn box_diagonal_value(input: BoxValue) -> LsegValue {
-    sql__pg_catalog__lseg__l9bc(box_endpoint(input, false), box_endpoint(input, true))
+    sql__pg_catalog__lseg__l9bc(box_endpoint(input.clone(), false), box_endpoint(input, true))
 }
 fn box_centers_distance(left: BoxValue, right: BoxValue) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
@@ -262,7 +262,7 @@ fn box_centers_distance(left: BoxValue, right: BoxValue) -> Float8Value {
     if let BoxValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let BoxValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BoxValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = box_pair_status(left, right);
+    let status = box_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         if let BoolValue::Error(error) = status {
             return Float8Value::Error(error);
@@ -278,7 +278,7 @@ pub fn sql__pg_catalog__box_send__gn94(input: BoxValue) -> ByteaValue {
     box_binary(input)
 }
 pub fn sql__pg_catalog__box__rlrs(point: PointValue) -> BoxValue {
-    box_from_points(point, point, false)
+    box_from_points(point.clone(), point, false)
 }
 pub fn sql__pg_catalog__box__3i2n(left: PointValue, right: PointValue) -> BoxValue {
     box_from_points(left, right, false)

@@ -17,7 +17,7 @@ fn circle_from_center_radius(center: PointValue, radius: Float8Value) -> CircleV
     if center == PointValue::Null || radius == Float8Value::Null {
         return CircleValue::Null;
     };
-    let semantic = float8_semantic(radius);
+    let semantic = float8_semantic(radius.clone());
     if let PointValue::Value(point) = center {
         if let Float8Value::Value(bits) = semantic {
             return CircleValue::Value(CirclePayload {
@@ -73,7 +73,7 @@ fn circle_radius_value(input: CircleValue) -> Float8Value {
 fn circle_area_value(input: CircleValue) -> Float8Value {
     let radius = circle_radius_value(input);
     box_computed_scalar(sql__pg_catalog__float8mul__d3nd(
-        sql__pg_catalog__float8mul__d3nd(radius, radius),
+        sql__pg_catalog__float8mul__d3nd(radius.clone(), radius),
         make_float8_value(3.141592653589793f64),
     ))
 }
@@ -103,7 +103,7 @@ fn circle_area_relation(left: CircleValue, right: CircleValue, mode: i32) -> Boo
     if let CircleValue::Unknown = right { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = left { unresolved_flavor = 2; };
     if let CircleValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = circle_pair_status(left, right);
+    let status = circle_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -115,8 +115,8 @@ fn circle_area_relation(left: CircleValue, right: CircleValue, mode: i32) -> Boo
     if let Float8Value::Error(error) = second {
         return BoolValue::Error(error);
     };
-    let a = float8_semantic(first);
-    let b = float8_semantic(second);
+    let a = float8_semantic(first.clone());
+    let b = float8_semantic(second.clone());
     if let Float8Value::Value(aa) = a {
         if let Float8Value::Value(bb) = b {
             let x = float8_number(aa);
@@ -147,12 +147,12 @@ fn circle_same_value(left: CircleValue, right: CircleValue) -> BoolValue {
     if let CircleValue::Unknown = right { unresolved_flavor = 1; };
     if let CircleValue::Unimplemented = left { unresolved_flavor = 2; };
     if let CircleValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = circle_pair_status(left, right);
+    let status = circle_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
-    let a = float8_semantic(circle_radius_value(left));
-    let b = float8_semantic(circle_radius_value(right));
+    let a = float8_semantic(circle_radius_value(left.clone()));
+    let b = float8_semantic(circle_radius_value(right.clone()));
     if let Float8Value::Value(aa) = a {
         if let Float8Value::Value(bb) = b {
             let x = float8_number(aa);
@@ -183,7 +183,7 @@ fn circle_binary(input: CircleValue) -> ByteaValue {
             return ByteaValue::Unspecified(24);
         };
         return sql__pg_catalog__byteacat__zitv(
-            sql__pg_catalog__point_send__kuoa(circle_center_value(input)),
+            sql__pg_catalog__point_send__kuoa(circle_center_value(input.clone())),
             sql__pg_catalog__float8send__3bqt(circle_radius_value(input)),
         );
     };
@@ -200,7 +200,7 @@ fn circle_inscribed_box(input: CircleValue) -> BoxValue {
         return BoxValue::Null;
     };
     if let CircleValue::Value(_) = input {
-        let center = circle_center_value(input);
+        let center = circle_center_value(input.clone());
         if let PointValue::Value(point) = center {
             let delta = sql__pg_catalog__float8div__kumj(
                 circle_radius_value(input),
@@ -209,9 +209,9 @@ fn circle_inscribed_box(input: CircleValue) -> BoxValue {
             let x = line_origin_coordinate(point, false);
             let y = line_origin_coordinate(point, true);
             return box_from_scalars(
-                box_computed_scalar(sql__pg_catalog__float8pl__g3ou(x, delta)),
-                box_computed_scalar(sql__pg_catalog__float8pl__g3ou(y, delta)),
-                box_computed_scalar(sql__pg_catalog__float8mi__r1nu(x, delta)),
+                box_computed_scalar(sql__pg_catalog__float8pl__g3ou(x.clone(), delta.clone())),
+                box_computed_scalar(sql__pg_catalog__float8pl__g3ou(y.clone(), delta.clone())),
+                box_computed_scalar(sql__pg_catalog__float8mi__r1nu(x, delta.clone())),
                 box_computed_scalar(sql__pg_catalog__float8mi__r1nu(y, delta)),
             );
         };
@@ -219,8 +219,8 @@ fn circle_inscribed_box(input: CircleValue) -> BoxValue {
     box_unresolved(unresolved_flavor)
 }
 fn circle_from_box(input: BoxValue) -> CircleValue {
-    let center = box_midpoint(input);
-    let radius = sql__pg_catalog__point_distance__2haq(center, box_endpoint(input, false));
+    let center = box_midpoint(input.clone());
+    let radius = sql__pg_catalog__point_distance__2haq(center.clone(), box_endpoint(input, false));
     circle_from_center_radius(center, radius)
 }
 

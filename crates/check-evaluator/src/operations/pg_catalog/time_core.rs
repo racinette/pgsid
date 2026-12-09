@@ -118,7 +118,7 @@ pub fn sql__pg_catalog__time_larger__98xe(left: TimeValue, right: TimeValue) -> 
     if let TimeValue::Unknown = right { unresolved_flavor = 1; };
     if let TimeValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TimeValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = time_value_order(left, right);
+    let order = time_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return TimeValue::Error(error);
     }
@@ -155,7 +155,7 @@ pub fn sql__pg_catalog__time_smaller__a0k2(left: TimeValue, right: TimeValue) ->
     if let TimeValue::Unknown = right { unresolved_flavor = 1; };
     if let TimeValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TimeValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = time_value_order(left, right);
+    let order = time_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return TimeValue::Error(error);
     }
@@ -222,7 +222,7 @@ pub fn sql__pg_catalog__timetz_larger__yvok(left: TimetzValue, right: TimetzValu
     if let TimetzValue::Unknown = right { unresolved_flavor = 1; };
     if let TimetzValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TimetzValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = timetz_value_order(left, right);
+    let order = timetz_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return TimetzValue::Error(error);
     }
@@ -259,7 +259,7 @@ pub fn sql__pg_catalog__timetz_smaller__5wru(left: TimetzValue, right: TimetzVal
     if let TimetzValue::Unknown = right { unresolved_flavor = 1; };
     if let TimetzValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TimetzValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = timetz_value_order(left, right);
+    let order = timetz_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return TimetzValue::Error(error);
     }
@@ -329,7 +329,7 @@ pub fn sql__pg_catalog__interval_larger__vd9t(
     if let IntervalValue::Unknown = right { unresolved_flavor = 1; };
     if let IntervalValue::Unimplemented = left { unresolved_flavor = 2; };
     if let IntervalValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = interval_value_order(left, right);
+    let order = interval_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return IntervalValue::Error(error);
     }
@@ -369,7 +369,7 @@ pub fn sql__pg_catalog__interval_smaller__ns56(
     if let IntervalValue::Unknown = right { unresolved_flavor = 1; };
     if let IntervalValue::Unimplemented = left { unresolved_flavor = 2; };
     if let IntervalValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = interval_value_order(left, right);
+    let order = interval_value_order(left.clone(), right.clone());
     if let Int4Value::Error(error) = order {
         return IntervalValue::Error(error);
     }

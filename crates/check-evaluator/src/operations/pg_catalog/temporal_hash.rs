@@ -57,7 +57,7 @@ fn temporal_hash_timetz(input: TimetzValue, seed: Int8Value) -> Int8Value {
         return Int8Value::Null;
     };
     if let TimetzValue::Value(clock) = input {
-        let time_hash = sql__pg_catalog__hashint8extended__frvh(make_int8_value(clock.time), seed);
+        let time_hash = sql__pg_catalog__hashint8extended__frvh(make_int8_value(clock.time), seed.clone());
         let zone_hash = sql__pg_catalog__hashint4extended__xf6v(make_int4_value(clock.zone), seed);
         return sql__pg_catalog__int8xor__4v56(time_hash, zone_hash);
     };

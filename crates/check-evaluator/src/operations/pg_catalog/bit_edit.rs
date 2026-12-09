@@ -65,10 +65,18 @@ pub fn sql__pg_catalog__get_bit__ygqy(input: BitValue, position: Int4Value) -> I
     }
     if let BitValue::Value(value) = input {
         if let Int4Value::Value(offset) = position {
-            if offset < 0 {
-                return Int4Value::Error(make_sql_error(BIT_ARRAY_SUBSCRIPT_ERROR));
-            }
             let chars: Vec<char> = value.chars().collect();
+            let upper = ((chars.len() as i32) as i64) - 1i64;
+            if offset < 0 {
+                return Int4Value::Error(sql_error_with_two_i64(
+                    BIT_ARRAY_SUBSCRIPT_ERROR,
+                    "bit index ",
+                    offset as i64,
+                    " out of valid range (0..",
+                    upper,
+                    ")",
+                ));
+            }
             let mut index: usize = 0;
             let mut current: i32 = 0;
             while index < chars.len() {
@@ -81,7 +89,14 @@ pub fn sql__pg_catalog__get_bit__ygqy(input: BitValue, position: Int4Value) -> I
                 index += 1;
                 current = current + 1;
             }
-            return Int4Value::Error(make_sql_error(BIT_ARRAY_SUBSCRIPT_ERROR));
+            return Int4Value::Error(sql_error_with_two_i64(
+                BIT_ARRAY_SUBSCRIPT_ERROR,
+                "bit index ",
+                offset as i64,
+                " out of valid range (0..",
+                upper,
+                ")",
+            ));
         }
     }
     int4_unresolved(unresolved_flavor)
@@ -122,7 +137,14 @@ pub fn sql__pg_catalog__set_bit__2mfa(
             if let Int4Value::Value(bit) = replacement {
                 let length = bit_payload_length(value.as_str());
                 if offset < 0 || offset >= length {
-                    return BitValue::Error(make_sql_error(BIT_ARRAY_SUBSCRIPT_ERROR));
+                    return BitValue::Error(sql_error_with_two_i64(
+                        BIT_ARRAY_SUBSCRIPT_ERROR,
+                        "bit index ",
+                        offset as i64,
+                        " out of valid range (0..",
+                        (length - 1) as i64,
+                        ")",
+                    ));
                 }
                 if bit != 0 && bit != 1 {
                     return BitValue::Error(make_sql_error_message(

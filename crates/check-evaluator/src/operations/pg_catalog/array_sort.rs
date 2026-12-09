@@ -9,9 +9,11 @@ fn array_sort_payload(
     nulls_first: bool,
 ) -> ArraySortPayload {
     let mut rows: i32 = 0;
-    let mut null_bitmap = value.null_bitmap;
+    let mut null_bitmap = BoolValue::Unknown;
     if value.dimensions.len() > 0 && value.dimensions[0].length >= 2 {
         null_bitmap = array_reconstruction_bitmap(&value);
+    } else {
+        null_bitmap = value.null_bitmap;
     };
     let mut width: i32 = 0;
     if value.dimensions.len() > 0 {
@@ -108,9 +110,21 @@ pub(crate) fn prepare_array_sort(
                     state = 2;
                 } else if available == false {
                     state = -2;
-                    error = make_sql_error(ARRAY_SORT_MISSING);
+                    let formatted = sql_error_format_type(value.element_type.as_str());
                     if value.dimensions.len() > 1 {
-                        error = make_sql_error(ARRAY_SORT_ARRAY_MISSING);
+                        error = sql_error_with_text(
+                            ARRAY_SORT_ARRAY_MISSING,
+                            "could not identify a comparison function for type ",
+                            formatted.as_str(),
+                            "[]",
+                        );
+                    } else {
+                        error = sql_error_with_text(
+                            ARRAY_SORT_MISSING,
+                            "could not identify a comparison function for type ",
+                            formatted.as_str(),
+                            "",
+                        );
                     };
                 } else if value.elements.len() == 0 {
                     state = -1;
@@ -219,6 +233,9 @@ pub(crate) fn array_sort_cell_pair(
 }
 
 pub(crate) fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> ArraySortPayload {
+    let middle = array_sort_middle(&input);
+    let end = array_sort_end(&input);
+    let required = array_sort_needs_pair(&input);
     let mut state = input.state;
     let mut error = input.error;
     let mut run = input.run;
@@ -228,19 +245,12 @@ pub(crate) fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> A
     let mut output = input.output;
     let mut phase = input.phase;
     let mut tie = input.tie;
-    let middle = array_sort_middle(&input);
-    let end = array_sort_end(&input);
-    let required = array_sort_needs_pair(&input);
     let order = input.order;
     let mut buffer = input.buffer;
     let mut ties = input.ties;
     if state == 1 {
         let mut comparison: i32 = 0;
         if required {
-            if let Int4Value::Error(failed) = compared {
-                state = -2;
-                error = failed;
-            };
             // An undecided comparison stops at 3 when it is Unknown and at 5 otherwise.
             if compared == Int4Value::Unknown {
                 state = 3;
@@ -250,6 +260,10 @@ pub(crate) fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> A
             };
             if let Int4Value::Value(value) = compared {
                 comparison = value;
+            };
+            if let Int4Value::Error(failed) = compared {
+                state = -2;
+                error = failed;
             };
         };
         if state == 1 {

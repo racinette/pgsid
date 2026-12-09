@@ -123,7 +123,11 @@ fn temporal_truncate_result(value: i64, projected: bool) -> TimestampValue {
     };
     make_timestamp_value(value)
 }
-fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool) -> TimestampValue {
+fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool, unit: &str) -> TimestampValue {
+    let mut type_name = "timestamp without time zone".to_owned();
+    if projected {
+        type_name = "timestamp with time zone".to_owned();
+    };
     if code <= 0 {
         if code == -1
             && projected == false
@@ -133,9 +137,17 @@ fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool) -> Timest
             return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         if code == -1 {
-            return TimestampValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+            return TimestampValue::Error(sql_error_unit_not_supported(
+                TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                unit,
+                type_name.as_str(),
+            ));
         }
-        return TimestampValue::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        return TimestampValue::Error(sql_error_unit_not_recognized(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            unit,
+            type_name.as_str(),
+        ));
     }
     if value == -9223372036854775808i64 || value == 9223372036854775807i64 {
         return TimestampValue::Value(value);
@@ -256,7 +268,7 @@ fn timestamp_trunc_units(units: TextValue, input: TimestampValue) -> TimestampVa
     if let TextValue::Value(unit) = units {
         if let TimestampValue::Value(value) = input {
             let truncated =
-                temporal_truncate_timestamp(value, temporal_unit_code(unit.as_str()), false);
+                temporal_truncate_timestamp(value, temporal_unit_code(unit.as_str()), false, unit.as_str());
             if let TimestampValue::Value(result) = truncated {
                 return make_timestamp_value(result);
             }

@@ -558,11 +558,10 @@ export function rustCheckItems(
           },
           body: rust.call(
             rust.ident('Some'),
-            rust.call(valueExpression('evaluator', 'checks', 'Fault', 'Error'), {
-              kind: 'unary',
-              operator: '*',
-              operand: rust.ident('error'),
-            }),
+            rust.call(
+              valueExpression('evaluator', 'checks', 'Fault', 'Error'),
+              rust.method(rust.ident('error'), 'clone'),
+            ),
           ),
         },
         {

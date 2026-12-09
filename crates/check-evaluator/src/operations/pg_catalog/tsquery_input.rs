@@ -49,7 +49,7 @@ fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool) -> TsqueryT
         let value = input.chars[index];
         if value == '\\' {
             index += 1;
-            if index == input.chars.len() { state = 1; break; };
+            if index == input.chars.len() { state = 5; break; };
             let escaped = input.chars[index];
             if escaped == '\0' { state = 4; break; };
             if utf8 == false && (escaped as i32) > 127 { state = 2; break; };
@@ -135,13 +135,15 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                 floor = operator_depth;
                 index += 1;
             } else if operand && value != '!' {
-                if value == ':' || tsquery_delimiter(value) { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                if value == ':' || tsquery_delimiter(value) { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                 let token = tsquery_read_token(&text,index,utf8);
-                if token.state == 1 { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                if token.state == 5 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "there is no escaped character: \"", source.as_str(), "\"")); };
+                if token.state == 1 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                 // Non-ASCII text waits on the server's encoding, while a NUL is no value it can hold.
                 if token.state == 2 { return tsquery_unresolved(resolution_context(unresolved_flavor)); };
                 if token.state == 4 { return tsquery_unresolved(unresolved_flavor); };
-                if token.state == 3 || pool >= 1048575 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+                if token.state == 3 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_PROGRAM_LIMIT, "word is too long in tsquery: \"", source.as_str(), "\"")); };
+                if pool >= 1048575 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_PROGRAM_LIMIT, "value is too big in tsquery: \"", source.as_str(), "\"")); };
                 pool = pool + tsvector_lexeme_bytes(token.text.as_str()) + 1;
                 index = token.end;
                 let mut saved_nodes = build.nodes;
@@ -152,7 +154,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                 build = TsqueryBuild {nodes:saved_nodes,roots:saved_roots,depth:build.depth + 1,valid:build.valid};
                 operand = false;
             } else if operand == false && value == ')' {
-                if paren_depth == 0 { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                if paren_depth == 0 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                 while operator_depth > floor { operator_depth = operator_depth - 1; build = tsquery_reduce(build,operators[operator_depth]); };
                 paren_depth = paren_depth - 1;
                 floor = floors[paren_depth];
@@ -167,17 +169,17 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                     index += 1;
                     if index < text.chars.len() && text.chars[index] == '-' { distance = 1; index += 1; }
                     else {
-                        if index == text.chars.len() || (text.chars[index] as i32) < 48 || (text.chars[index] as i32) > 57 { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                        if index == text.chars.len() || (text.chars[index] as i32) < 48 || (text.chars[index] as i32) > 57 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                         while index < text.chars.len() && (text.chars[index] as i32) >= 48 && (text.chars[index] as i32) <= 57 {
                             distance = distance * 10 + (text.chars[index] as i32) - 48;
                             if distance > 16384 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
                             index += 1;
                         }
                     };
-                    if index == text.chars.len() || text.chars[index] != '>' { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                    if index == text.chars.len() || text.chars[index] != '>' { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                     index += 1;
                     kind = 4;
-                } else { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+                } else { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
                 let priority = tsquery_priority(kind);
                 while operator_depth > floor {
                     let previous = tsquery_priority(operators[operator_depth - 1].kind);
@@ -192,9 +194,10 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                 operand = true;
             };
         }
-        if paren_depth != 0 || (operand && (operator_depth != 0 || build.nodes.len() > 0)) { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+        if operand && (operator_depth != 0 || build.nodes.len() > 0 || paren_depth != 0) { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "no operand in tsquery: \"", source.as_str(), "\"")); };
+        if paren_depth != 0 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
         while operator_depth > 0 { operator_depth = operator_depth - 1; build = tsquery_reduce(build,operators[operator_depth]); };
-        if build.valid == false || build.depth > 1 { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
+        if build.valid == false || build.depth > 1 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
         let mut root: usize = 0;
         if build.depth == 1 { root = build.roots[0]; };
         let payload = TsqueryPayload {nodes:build.nodes,root:root,native_bytes:-1};

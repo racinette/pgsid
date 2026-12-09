@@ -61,8 +61,8 @@ pub fn sql__pg_catalog__point__db27(x: Float8Value, y: Float8Value) -> PointValu
     if x == Float8Value::Null || y == Float8Value::Null {
         return PointValue::Null;
     };
-    let known_x = float8_semantic(x);
-    let known_y = float8_semantic(y);
+    let known_x = float8_semantic(x.clone());
+    let known_y = float8_semantic(y.clone());
     if let Float8Value::Value(x_bits) = known_x {
         if let Float8Value::Value(y_bits) = known_y {
             let precise = x != Float8Value::UnspecifiedNan && y != Float8Value::UnspecifiedNan;

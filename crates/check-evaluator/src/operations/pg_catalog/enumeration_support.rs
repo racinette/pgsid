@@ -81,8 +81,8 @@ pub fn sql__pg_catalog__enum_range__ecgl(
     if let EnumValue::Error(error) = upper {
         return ArrayValue::Error(error);
     };
-    let lower_valid = enum_support_argument(lower, count, lower_unknown_valid);
-    let upper_valid = enum_support_argument(upper, count, upper_unknown_valid);
+    let lower_valid = enum_support_argument(lower.clone(), count, lower_unknown_valid);
+    let upper_valid = enum_support_argument(upper.clone(), count, upper_unknown_valid);
     if lower_valid != CheckOutcome::True || upper_valid != CheckOutcome::True {
         return array_unresolved(unresolved_flavor);
     };
@@ -105,6 +105,7 @@ fn enum_support_endpoint(
     count: i32,
     last: bool,
     unknown_valid: bool,
+    type_name: &str,
 ) -> EnumValue {
     let mut unresolved_flavor: i32 = 0;
     if let EnumValue::Unknown = input { unresolved_flavor = 1; };
@@ -117,7 +118,12 @@ fn enum_support_endpoint(
         return enum_unresolved(unresolved_flavor);
     };
     if count == 0 {
-        return EnumValue::Error(make_sql_error(ENUM_SUPPORT_EMPTY));
+        return EnumValue::Error(sql_error_with_text(
+            ENUM_SUPPORT_EMPTY,
+            "enum ",
+            type_name,
+            " contains no values",
+        ));
     };
     if last {
         return make_enum_value(count - 1);
@@ -128,15 +134,17 @@ fn enum_support_endpoint(
 pub fn sql__pg_catalog__enum_first__e14q(
     input: EnumValue,
     count: i32,
+    type_name: &str,
     unknown_valid: bool,
 ) -> EnumValue {
-    enum_support_endpoint(input, count, false, unknown_valid)
+    enum_support_endpoint(input, count, false, unknown_valid, type_name)
 }
 
 pub fn sql__pg_catalog__enum_last__73mc(
     input: EnumValue,
     count: i32,
+    type_name: &str,
     unknown_valid: bool,
 ) -> EnumValue {
-    enum_support_endpoint(input, count, true, unknown_valid)
+    enum_support_endpoint(input, count, true, unknown_valid, type_name)
 }

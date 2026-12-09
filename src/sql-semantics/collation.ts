@@ -339,6 +339,64 @@ export function raisesOnCollationConflict(signature: string): boolean {
   )
 }
 
+export function collationConflictMessage(signature: string): string {
+  const metadata = builtinMetadata(signature)
+  const resolved =
+    metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
+  const name = resolved.name
+  if (name === 'hashtext' || name === 'hashtextextended')
+    return 'could not determine which collation to use for string hashing'
+  if (name === 'lower' || name === 'casefold')
+    return 'could not determine which collation to use for lower() function'
+  if (name === 'upper') return 'could not determine which collation to use for upper() function'
+  if (name === 'initcap') return 'could not determine which collation to use for initcap() function'
+  if (
+    name === 'texticlike' ||
+    name === 'texticnlike' ||
+    name === 'bpchariclike' ||
+    name === 'bpcharicnlike' ||
+    name === 'nameiclike' ||
+    name === 'nameicnlike'
+  )
+    return 'could not determine which collation to use for ILIKE'
+  if (
+    name === 'like' ||
+    name === 'notlike' ||
+    name === 'textlike' ||
+    name === 'textnlike' ||
+    name === 'bpcharlike' ||
+    name === 'bpcharnlike' ||
+    name === 'namelike' ||
+    name === 'namenlike'
+  )
+    return 'could not determine which collation to use for LIKE'
+  if (
+    name.startsWith('regexp_') ||
+    name.endsWith('regexeq') ||
+    name.endsWith('regexne') ||
+    name === 'substring'
+  )
+    return 'could not determine which collation to use for regular expression'
+  return 'could not determine which collation to use for string comparison'
+}
+
+export function nondeterministicCollationMessage(signature: string): string {
+  const metadata = builtinMetadata(signature)
+  const resolved =
+    metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
+  const name = resolved.name
+  if (
+    name === 'texticlike' ||
+    name === 'texticnlike' ||
+    name === 'bpchariclike' ||
+    name === 'bpcharicnlike'
+  )
+    return 'nondeterministic collations are not supported for ILIKE'
+  if (name === 'starts_with')
+    return 'nondeterministic collations are not supported for substring searches'
+  return 'nondeterministic collations are not supported for regular expressions'
+}
+
 export function supportsTextCallableCollation(signature: string, collation?: string): boolean {
   const metadata = builtinMetadata(signature)
   const oidAliasLookup =

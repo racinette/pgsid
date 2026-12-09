@@ -423,7 +423,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Errors the evaluator raises while computing a value carry the general message of their SQLSTATE
       (22003 "numeric value out of range" where the server says "integer out of range"); carry the
       server's message per raising site.
-- [ ] Errors whose server message holds a value known only at run time (input text, a type modifier or
+- [x] Errors whose server message holds a value known only at run time (input text, a type modifier or
       index, a type the call decides, palloc's size) still give the SQLSTATE's general message: the
       error value holds no runtime text or number. Also the shared timestamp and date constructors, the
       collation conflict helpers and the jsonpath parse and temporal states (about 380 raising sites).

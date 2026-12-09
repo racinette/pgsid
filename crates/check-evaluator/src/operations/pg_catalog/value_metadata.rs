@@ -28,6 +28,7 @@ pub fn sql__pg_catalog__format_type__bj8v(identity: OidValue, modifier: Int4Valu
 pub fn sql__pg_catalog__pg_collation_for__808q(
     argument: BoolValue,
     collation: BoolValue,
+    type_name: &str,
 ) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let BoolValue::Unknown = argument { unresolved_flavor = 1; };
@@ -42,7 +43,12 @@ pub fn sql__pg_catalog__pg_collation_for__808q(
         return TextValue::Null;
     };
     if collation == BoolValue::Value(false) {
-        return TextValue::Error(make_sql_error(METADATA_NONCOLLATABLE_TYPE));
+        return TextValue::Error(sql_error_with_text(
+            METADATA_NONCOLLATABLE_TYPE,
+            "collations are not supported by type ",
+            type_name,
+            "",
+        ));
     };
     if collation == BoolValue::Value(true) {
         return TextValue::NonNull;

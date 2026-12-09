@@ -3,32 +3,32 @@ use super::pg_catalog::*;
 pub fn evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value: Int8Value) -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
-    let array_value_nullness_2 = int8_is_null(input_value);
+    let array_value_nullness_2 = int8_is_null(input_value.clone());
     let array_value_validity_3 = array_value_validity(array_value_nullness_2, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_3);
     let value_4 = make_int4_value(0);
     let strict_call_start_6 = make_bool_value(false);
     let mut strict_call_null_5: CheckOutcome = check_from_bool(strict_call_start_6);
-    let strict_argument_null_7 = int8_is_null(input_value);
+    let strict_argument_null_7 = int8_is_null(input_value.clone());
     let strict_argument_state_8 = check_from_bool(strict_argument_null_7);
     strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_8);
-    let strict_argument_null_9 = int4_is_null(value_4);
+    let strict_argument_null_9 = int4_is_null(value_4.clone());
     let strict_argument_state_10 = check_from_bool(strict_argument_null_9);
     strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_10);
     let mut strict_call_14: BoolValue = bool_null();
     if case_guard_takes(strict_call_null_5) == false {
-        let value_11 = sql__pg_catalog__int84gt__p7f5(input_value, value_4);
-        let array_value_nullness_12 = bool_is_null(value_11);
+        let value_11 = sql__pg_catalog__int84gt__p7f5(input_value.clone(), value_4.clone());
+        let array_value_nullness_12 = bool_is_null(value_11.clone());
         let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
         expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);
-        strict_call_14 = value_11;
+        strict_call_14 = value_11.clone();
     };
-    let array_value_nullness_15 = bool_is_null(strict_call_14);
+    let array_value_nullness_15 = bool_is_null(strict_call_14.clone());
     let array_value_validity_16 = array_value_validity(array_value_nullness_15, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_16);
     let scalar_result_17 = check_from_bool(strict_call_14);
     let mut validated_expression_18: CheckOutcome = scalar_result_17;
-    if case_guard_stops(expression_validity_1) {
+    if case_guard_stops(expression_validity_1.clone()) {
         validated_expression_18 = array_validity_result(expression_validity_1, validated_expression_18);
     };
     validated_expression_18
@@ -37,32 +37,32 @@ pub fn evaluate_check_public_domain_default_event_id_from_public_event_id_event_
 pub fn evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value: Int8Value) -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
-    let array_value_nullness_2 = int8_is_null(input_value);
+    let array_value_nullness_2 = int8_is_null(input_value.clone());
     let array_value_validity_3 = array_value_validity(array_value_nullness_2, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_3);
     let value_4 = make_int4_value(0);
     let strict_call_start_6 = make_bool_value(false);
     let mut strict_call_null_5: CheckOutcome = check_from_bool(strict_call_start_6);
-    let strict_argument_null_7 = int8_is_null(input_value);
+    let strict_argument_null_7 = int8_is_null(input_value.clone());
     let strict_argument_state_8 = check_from_bool(strict_argument_null_7);
     strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_8);
-    let strict_argument_null_9 = int4_is_null(value_4);
+    let strict_argument_null_9 = int4_is_null(value_4.clone());
     let strict_argument_state_10 = check_from_bool(strict_argument_null_9);
     strict_call_null_5 = or_finish(strict_call_null_5, strict_argument_state_10);
     let mut strict_call_14: BoolValue = bool_null();
     if case_guard_takes(strict_call_null_5) == false {
-        let value_11 = sql__pg_catalog__int84gt__p7f5(input_value, value_4);
-        let array_value_nullness_12 = bool_is_null(value_11);
+        let value_11 = sql__pg_catalog__int84gt__p7f5(input_value.clone(), value_4.clone());
+        let array_value_nullness_12 = bool_is_null(value_11.clone());
         let array_value_validity_13 = array_value_validity(array_value_nullness_12, true);
         expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_13);
-        strict_call_14 = value_11;
+        strict_call_14 = value_11.clone();
     };
-    let array_value_nullness_15 = bool_is_null(strict_call_14);
+    let array_value_nullness_15 = bool_is_null(strict_call_14.clone());
     let array_value_validity_16 = array_value_validity(array_value_nullness_15, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_16);
     let scalar_result_17 = check_from_bool(strict_call_14);
     let mut validated_expression_18: CheckOutcome = scalar_result_17;
-    if case_guard_stops(expression_validity_1) {
+    if case_guard_stops(expression_validity_1.clone()) {
         validated_expression_18 = array_validity_result(expression_validity_1, validated_expression_18);
     };
     validated_expression_18
@@ -93,11 +93,11 @@ pub enum Rejection {
 fn rejection_error(rejection: Rejection) -> super::super::SqlError {
     match rejection {
         Rejection::Null { domain } => super::super::SqlError::new(
-            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             format!("domain {domain} does not allow null values"),
         ),
         Rejection::Check { domain, constraint } => super::super::SqlError::new(
-            state_code(make_sql_error(CHECK_VIOLATION)),
+            state_code(&make_sql_error(CHECK_VIOLATION)),
             format!("value for domain {domain} violates check constraint \"{constraint}\""),
         ),
     }
@@ -107,7 +107,7 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
 /// the database decides it, or as the server encoding decides its text, or with a value the
 /// evaluator does not read.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
     Untranslatable(char),
@@ -133,7 +133,7 @@ pub fn supplied<T>(value: &super::super::CheckValue<T>, input: &'static str, fau
     }
 }
 
-fn state_code(error: SqlError) -> String {
+fn state_code(error: &SqlError) -> String {
     let mut code = String::new();
     let mut state = error.state;
     for _ in 0..5 {
@@ -193,14 +193,14 @@ fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<Strin
 }
 
 fn read_fault(reads: &[Read]) -> Option<Decision> {
-    reads.iter().find_map(|read| read.fault.map(|fault| Decision::Reading(read.input, fault)))
+    reads.iter().find_map(|read| read.fault.clone().map(|fault| Decision::Reading(read.input, fault)))
 }
 
 // How a value's reading fails, as reported.
 fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, super::super::CheckFailure> {
     Err(match fault {
         Fault::Error(error) => {
-            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(error), read_message(error)))
+            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(&error), read_message(error)))
         }
         Fault::Untranslatable(character) => {
             let mut bytes = [0u8; 4];
@@ -212,7 +212,7 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
                 .collect::<Vec<_>>()
                 .join(" ");
             super::super::CheckFailure::Sql(super::super::SqlError::new(
-                state_code(make_sql_error(UNTRANSLATABLE_CHARACTER)),
+                state_code(&make_sql_error(UNTRANSLATABLE_CHARACTER)),
                 format!(
                     "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
                 ),
@@ -311,15 +311,15 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         Decision::False => Ok(Some(false)),
         Decision::Null => Ok(None),
         Decision::Error(error) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
-            state_code(error),
-            sql_error_message(error).message.to_owned(),
+            state_code(&error),
+            sql_error_message(error).message,
         ))),
         Decision::Reading(input, fault) => {
             read = Some(input);
             reading_result(input, fault)
         }
         Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
-            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             message.to_owned(),
         ))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
@@ -485,10 +485,10 @@ const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
 /// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
 /// the one byte the server's validation of the text refuses is a NUL, which its message names.
 fn read_message(error: SqlError) -> String {
-    if error.state == CHARACTER_NOT_IN_REPERTOIRE {
+    if error.state == CHARACTER_NOT_IN_REPERTOIRE && error.message.is_empty() {
         return "invalid byte sequence for encoding \"UTF8\": 0x00".to_owned();
     }
-    sql_error_message(error).message.to_owned()
+    sql_error_message(error).message
 }
 
 /// The server converts text from the session's UTF8 client encoding before any input function
@@ -508,7 +508,7 @@ fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
 /// A given text's reading: undecided only where the server encoding decides its conversion.
 pub fn text_fault(value: &TextValue) -> Option<Fault> {
     match value {
-        TextValue::Error(error) => Some(Fault::Error(*error)),
+        TextValue::Error(error) => Some(Fault::Error(error.clone())),
         TextValue::Unknown => Some(Fault::Encoding),
         TextValue::Unimplemented => Some(Fault::Unsupported),
         _ => None,
@@ -581,11 +581,11 @@ fn fail(parts: &mut Parts, fault: Fault) {
 
 pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayElement {
     let fault = match &element {
-        Ok(ArrayElement::Error(error)) => Some(Fault::Error(*error)),
+        Ok(ArrayElement::Error(error)) => Some(Fault::Error(error.clone())),
         Ok(ArrayElement::Unknown) => Some(Fault::Database),
         Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
         Ok(_) => None,
-        Err(fault) => Some(*fault),
+        Err(fault) => Some(fault.clone()),
     };
     if let Some(fault) = fault {
         fail(parts, fault);
@@ -595,7 +595,7 @@ pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayEle
 
 /// A container's value, or how a part failed it.
 pub fn parts_read<V>(parts: &Parts, value: impl FnOnce() -> V) -> Result<V, Fault> {
-    parts.fault.map_or_else(|| Ok(value()), Err)
+    parts.fault.clone().map_or_else(|| Ok(value()), Err)
 }
 
 /// A part that may be NULL, through its converter where it is not.
@@ -608,7 +608,7 @@ pub fn cell<T>(value: Option<&T>, convert: impl FnOnce(&T) -> Result<ArrayElemen
 pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Option<Fault>) -> Option<Fault> {
     match read {
         Ok(read) => value(read),
-        Err(fault) => Some(*fault),
+        Err(fault) => Some(fault.clone()),
     }
 }
 
@@ -678,8 +678,8 @@ fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Faul
         match &item.decision {
             Decision::True | Decision::Null => {}
             Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
-            Decision::Error(error) => return Err(Fault::Error(*error)),
-            Decision::Reading(_, fault) => return Err(*fault),
+            Decision::Error(error) => return Err(Fault::Error(error.clone())),
+            Decision::Reading(_, fault) => return Err(fault.clone()),
             Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain })),
             Decision::Database { .. } => return Err(Fault::Database),
             Decision::Unsupported(_) => return Err(Fault::Unsupported),

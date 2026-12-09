@@ -63,11 +63,32 @@ pub(crate) fn prepare_record_array_hash(
     input: ArrayValue,
     seed: Int8Value,
     availability: i32,
+    extended: bool,
+    type_name: &str,
 ) -> ArrayComparisonPayload {
     let result = prepare_array_hash(input, seed, true);
     if result.state == 1 && availability != 1 {
         if availability == 0 {
-            return record_hash_state(-2, make_sql_error(RECORD_HASH_UNDEFINED));
+            if extended {
+                return record_hash_state(
+                    -2,
+                    sql_error_with_text(
+                        RECORD_HASH_UNDEFINED,
+                        "could not identify an extended hash function for type ",
+                        type_name,
+                        "",
+                    ),
+                );
+            };
+            return record_hash_state(
+                -2,
+                sql_error_with_text(
+                    RECORD_HASH_UNDEFINED,
+                    "could not identify a hash function for type ",
+                    type_name,
+                    "",
+                ),
+            );
         };
         return record_hash_state(-1, make_sql_error(0));
     };
@@ -89,7 +110,12 @@ pub(crate) fn record_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value
     let mut local_flavor_87_4: i32 = unresolved_flavor; if let Int4Value::Unknown = initial { if local_flavor_87_4 < 1 { local_flavor_87_4 = 1; }; }; if let Int4Value::Unimplemented = initial { local_flavor_87_4 = 2; }; int8_unresolved(local_flavor_87_4)
 }
 
-pub(crate) fn record_hash_cell32(input: ArrayElement, availability: i32) -> Int4Value {
+fn record_hash_cell(
+    input: ArrayElement,
+    availability: i32,
+    extended: bool,
+    type_name: &str,
+) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = input { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = input { unresolved_flavor = 2; };
@@ -97,7 +123,20 @@ pub(crate) fn record_hash_cell32(input: ArrayElement, availability: i32) -> Int4
         return Int4Value::Error(error);
     };
     if availability == 0 {
-        return Int4Value::Error(make_sql_error(RECORD_HASH_UNDEFINED));
+        if extended {
+            return Int4Value::Error(sql_error_with_text(
+                RECORD_HASH_UNDEFINED,
+                "could not identify an extended hash function for type ",
+                type_name,
+                "",
+            ));
+        };
+        return Int4Value::Error(sql_error_with_text(
+            RECORD_HASH_UNDEFINED,
+            "could not identify a hash function for type ",
+            type_name,
+            "",
+        ));
     };
     if availability != 1 {
         return int4_unresolved(unresolved_flavor);
@@ -105,11 +144,23 @@ pub(crate) fn record_hash_cell32(input: ArrayElement, availability: i32) -> Int4
     array_hash_cell32(array_element_bitmap(input))
 }
 
-pub(crate) fn record_hash_cell64(input: ArrayElement, availability: i32) -> Int8Value {
+pub(crate) fn record_hash_cell32(
+    input: ArrayElement,
+    availability: i32,
+    type_name: &str,
+) -> Int4Value {
+    record_hash_cell(input, availability, false, type_name)
+}
+
+pub(crate) fn record_hash_cell64(
+    input: ArrayElement,
+    availability: i32,
+    type_name: &str,
+) -> Int8Value {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = input { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = input { unresolved_flavor = 2; };
-    let value = record_hash_cell32(input, availability);
+    let value = record_hash_cell(input, availability, true, type_name);
     if let Int4Value::Error(error) = value {
         return Int8Value::Error(error);
     };

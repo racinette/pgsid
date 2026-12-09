@@ -35,9 +35,21 @@ fn bit_coerce(input: BitValue, width: Int4Value, explicit: BoolValue, varying: b
                 }
                 if is_explicit == false {
                     if varying {
-                        return BitValue::Error(make_sql_error(BIT_STRING_RIGHT_TRUNCATION));
+                        return BitValue::Error(sql_error_with_i64(
+                            BIT_STRING_RIGHT_TRUNCATION,
+                            "bit string too long for type bit varying(",
+                            length as i64,
+                            ")",
+                        ));
                     }
-                    return BitValue::Error(make_sql_error(BIT_STRING_LENGTH_MISMATCH));
+                    return BitValue::Error(sql_error_with_two_i64(
+                        BIT_STRING_LENGTH_MISMATCH,
+                        "bit string length ",
+                        current as i64,
+                        " does not match type bit(",
+                        length as i64,
+                        ")",
+                    ));
                 }
                 if length > current {
                     let mut output = value;

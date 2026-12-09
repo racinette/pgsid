@@ -14,7 +14,26 @@ fn jsonpath_conversion_kind(kind: i32) -> bool {
         || kind == JSONPATH_METHOD_INTEGER
 }
 
-fn jsonpath_conversion_integer_text(input: TextValue, wide: bool) -> NumericValue {
+fn jsonpath_conversion_invalid_argument(
+    argument: &str,
+    method: &str,
+    type_name: &str,
+) -> SqlError {
+    let mut message = "argument \"".to_owned();
+    message.push_str(argument);
+    message.push_str("\" of jsonpath item method .");
+    message.push_str(method);
+    message.push_str("() is invalid for type ");
+    message.push_str(type_name);
+    make_sql_error_owned(JSONPATH_METHOD_NON_NUMERIC, message)
+}
+
+fn jsonpath_conversion_integer_text(
+    input: TextValue,
+    wide: bool,
+    method: &str,
+    type_name: &str,
+) -> NumericValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -72,19 +91,35 @@ fn jsonpath_conversion_integer_text(input: TextValue, wide: bool) -> NumericValu
             let digit = jsonpath_scan_hex(character) as i64;
             if character == '_' {
                 if previous == false || start + 1 == end {
-                    return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+                    return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                        value.as_str(),
+                        method,
+                        type_name,
+                    ));
                 };
                 let next = jsonpath_scan_hex(characters[start + 1]) as i64;
                 if next < 0i64 || next >= radix {
-                    return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+                    return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                        value.as_str(),
+                        method,
+                        type_name,
+                    ));
                 };
                 previous = false;
             } else {
                 if digit < 0i64 || digit >= radix {
-                    return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+                    return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                        value.as_str(),
+                        method,
+                        type_name,
+                    ));
                 };
                 if number < (minimum + digit) / radix {
-                    return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+                    return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                        value.as_str(),
+                        method,
+                        type_name,
+                    ));
                 };
                 number = number * radix - digit;
                 digits = true;
@@ -93,7 +128,11 @@ fn jsonpath_conversion_integer_text(input: TextValue, wide: bool) -> NumericValu
             start += 1;
         }
         if digits == false {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                value.as_str(),
+                method,
+                type_name,
+            ));
         };
         if negative == false {
             number = 0i64 - number;
@@ -103,15 +142,23 @@ fn jsonpath_conversion_integer_text(input: TextValue, wide: bool) -> NumericValu
     numeric_unresolved(unresolved_flavor)
 }
 
-fn jsonpath_conversion_number_text(input: TextValue, special_message: &'static str) -> NumericValue {
+fn jsonpath_conversion_number_text(
+    input: TextValue,
+    method: &str,
+    special_message: &'static str,
+) -> NumericValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
     if let TextValue::Value(value) = input {
-        let parsed = scalar_numeric_from_text(TextValue::Value(value));
+        let parsed = scalar_numeric_from_text(TextValue::Value(value.clone()));
         if let NumericValue::Error(_) = parsed {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                value.as_str(),
+                method,
+                "numeric",
+            ));
         };
         if let NumericValue::Value(number_numeric) = parsed {
             let number = numeric_text(&number_numeric);
@@ -126,9 +173,18 @@ fn jsonpath_conversion_number_text(input: TextValue, special_message: &'static s
 }
 
 fn jsonpath_conversion_boolean_text(input: TextValue) -> BoolValue {
+    let mut raw = String::new();
+    let copy = input.clone();
+    if let TextValue::Value(value) = copy {
+        raw = value;
+    };
     let result = scalar_boolean_word(input);
     if let BoolValue::Error(_) = result {
-        return BoolValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+        return BoolValue::Error(jsonpath_conversion_invalid_argument(
+            raw.as_str(),
+            "boolean",
+            "boolean",
+        ));
     };
     result
 }
@@ -153,7 +209,12 @@ fn jsonpath_conversion_boolean_value(
     if value_kind == 3 {
         if let NumericValue::Value(value_numeric) = number {
             let value = numeric_text(&value_numeric);
-            let parsed = jsonpath_conversion_integer_text(TextValue::Value(value), false);
+            let parsed = jsonpath_conversion_integer_text(
+                TextValue::Value(value),
+                false,
+                "boolean",
+                "boolean",
+            );
             if let NumericValue::Error(error) = parsed {
                 return BoolValue::Error(error);
             };
@@ -225,26 +286,60 @@ fn jsonpath_conversion_numeric_value(
     let mut converted = number;
     if method.kind == JSONPATH_METHOD_INTEGER || method.kind == JSONPATH_METHOD_BIGINT {
         if value_kind == 4 {
-            return jsonpath_conversion_integer_text(text, method.kind == JSONPATH_METHOD_BIGINT);
+            if method.kind == JSONPATH_METHOD_BIGINT {
+                return jsonpath_conversion_integer_text(text, true, "bigint", "bigint");
+            };
+            return jsonpath_conversion_integer_text(text, false, "integer", "integer");
+        };
+        let mut raw_number = String::new();
+        let copied_number = converted.clone();
+        if let NumericValue::Value(value_numeric) = copied_number {
+            raw_number = numeric_text(&value_numeric);
         };
         if method.kind == JSONPATH_METHOD_INTEGER {
             let integer = sql__pg_catalog__int4__z4rh(converted);
             if let Int4Value::Error(_) = integer {
-                return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+                return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                    raw_number.as_str(),
+                    "integer",
+                    "integer",
+                ));
             };
             return sql__pg_catalog__numeric__ncrk(integer);
         };
         let integer = sql__pg_catalog__int8__xy54(converted);
         if let Int8Value::Error(_) = integer {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(jsonpath_conversion_invalid_argument(
+                raw_number.as_str(),
+                "bigint",
+                "bigint",
+            ));
         };
         return sql__pg_catalog__numeric__11bc(integer);
     };
+    let mut decimal_raw = String::new();
     if value_kind == 4 {
+        let copied_text = text.clone();
+        if let TextValue::Value(value) = copied_text {
+            decimal_raw = value;
+        };
         if method.kind == JSONPATH_METHOD_DECIMAL {
-            converted = jsonpath_conversion_number_text(text, "NaN or Infinity is not allowed for jsonpath item method .decimal()");
+            converted = jsonpath_conversion_number_text(
+                text,
+                "decimal",
+                "NaN or Infinity is not allowed for jsonpath item method .decimal()",
+            );
         } else {
-            converted = jsonpath_conversion_number_text(text, "NaN or Infinity is not allowed for jsonpath item method .number()");
+            converted = jsonpath_conversion_number_text(
+                text,
+                "number",
+                "NaN or Infinity is not allowed for jsonpath item method .number()",
+            );
+        };
+    } else {
+        let copied_number = converted.clone();
+        if let NumericValue::Value(value_numeric) = copied_number {
+            decimal_raw = numeric_text(&value_numeric);
         };
     };
     if method.kind == JSONPATH_METHOD_DECIMAL && method.left > 0 {
@@ -280,17 +375,37 @@ fn jsonpath_conversion_numeric_value(
         };
         if let Int4Value::Value(p) = precision {
             if let Int4Value::Value(s) = scale {
-                if p < 1 || p > 1000 || s < -1000 || s > 1000 {
-                    return NumericValue::Error(make_sql_error(JSONPATH_EXEC_PARAMETER));
+                if p < 1 || p > 1000 {
+                    return NumericValue::Error(sql_error_with_two_i64(
+                        JSONPATH_EXEC_PARAMETER,
+                        "NUMERIC precision ",
+                        p as i64,
+                        " must be between 1 and ",
+                        1000i64,
+                        "",
+                    ));
+                };
+                if s < -1000 || s > 1000 {
+                    return NumericValue::Error(sql_error_with_two_i64(
+                        JSONPATH_EXEC_PARAMETER,
+                        "NUMERIC scale ",
+                        s as i64,
+                        " must be between -1000 and ",
+                        1000i64,
+                        "",
+                    ));
                 };
                 let mut packed = s;
                 if packed < 0 {
                     packed = packed + 2048;
                 };
-                return jsonpath_conversion_remap_numeric(sql__pg_catalog__numeric__879l(
-                    converted,
-                    Int4Value::Value(p * 65536 + packed + 4),
-                ));
+                return jsonpath_conversion_remap_numeric(
+                    sql__pg_catalog__numeric__879l(
+                        converted,
+                        Int4Value::Value(p * 65536 + packed + 4),
+                    ),
+                    decimal_raw.as_str(),
+                );
             };
         };
         let mut local_flavor_273_8: i32 = unresolved_flavor; if let Int4Value::Unknown = precision { if local_flavor_273_8 < 1 { local_flavor_273_8 = 1; }; }; if let Int4Value::Unimplemented = precision { local_flavor_273_8 = 2; }; return numeric_unresolved(local_flavor_273_8);
@@ -298,9 +413,11 @@ fn jsonpath_conversion_numeric_value(
     converted
 }
 
-fn jsonpath_conversion_remap_numeric(value: NumericValue) -> NumericValue {
+fn jsonpath_conversion_remap_numeric(value: NumericValue, argument: &str) -> NumericValue {
     if let NumericValue::Error(_) = value {
-        return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+        return NumericValue::Error(jsonpath_conversion_invalid_argument(
+            argument, "decimal", "numeric",
+        ));
     };
     value
 }

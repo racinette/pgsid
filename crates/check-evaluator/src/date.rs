@@ -13,15 +13,36 @@ pub fn date_from_ymd(year: i32, month: i32, day: i32) -> DateValue {
 }
 
 fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
-    if year == 0 || year == -2147483647 - 1 {
-        return Int4Value::Error(make_sql_error(DATE_FIELD_OVERFLOW));
+    if year == 0 {
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date field value out of range: ",
+            year,
+            month,
+            day,
+        ));
+    }
+    if year == -2147483647 - 1 {
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date out of range: ",
+            year,
+            month,
+            day,
+        ));
     }
     let mut calendar_year: i32 = year;
     if year < 0 {
         calendar_year = year + 1;
     }
     if month < 1 || month > 12 || day < 1 || day > 31 {
-        return Int4Value::Error(make_sql_error(DATE_FIELD_OVERFLOW));
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date field value out of range: ",
+            year,
+            month,
+            day,
+        ));
     }
     let mut month_days: i32 = 31;
     if month == 4 || month == 6 || month == 9 || month == 11 {
@@ -32,8 +53,23 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
             month_days = 29;
         }
     }
-    if day > month_days || calendar_year < -4713 || calendar_year > 5874897 {
-        return Int4Value::Error(make_sql_error(DATE_FIELD_OVERFLOW));
+    if day > month_days {
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date field value out of range: ",
+            year,
+            month,
+            day,
+        ));
+    }
+    if calendar_year < -4713 || calendar_year > 5874897 {
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date out of range: ",
+            year,
+            month,
+            day,
+        ));
     }
     let mut julian_year: i32 = calendar_year + 4799;
     let mut julian_month: i32 = month + 13;

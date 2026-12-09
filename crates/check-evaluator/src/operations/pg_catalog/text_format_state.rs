@@ -35,11 +35,12 @@ pub(crate) fn format_begin(
     if format == TextValue::Null {
         status = CheckOutcome::Null;
     };
-    if let TextValue::Error(error) = format {
-        status = CheckOutcome::Error(error);
-    };
     if let TextValue::Unimplemented = format {
         status = CheckOutcome::Unimplemented;
+    };
+    let format_error = format.clone();
+    if let TextValue::Error(error) = format_error {
+        status = CheckOutcome::Error(error);
     };
     if let TextValue::Value(text) = format {
         format_text = text;
@@ -60,7 +61,7 @@ pub(crate) fn format_begin(
     };
     let output = format_begin_output(guard);
     if output.status != CheckOutcome::True {
-        status = output.status;
+        status = output.status.clone();
     };
     let parsed_source = TextFormatSource { characters: source };
     TextFormatState {
@@ -140,7 +141,7 @@ pub(crate) fn format_next(input: TextFormatState) -> TextFormatState {
             let value = TextValue::Value(text);
             let facts = format_exact_bounds(bytes);
             output = format_append_output(output, value, facts, 0, false);
-            status = output.status;
+            status = output.status.clone();
         } else {
             let start = position + 1;
             let token = format_parse_token(&source, start);
@@ -151,7 +152,7 @@ pub(crate) fn format_next(input: TextFormatState) -> TextFormatState {
                     let text = make_text_value("%");
                     let facts = format_exact_bounds(1i64);
                     output = format_append_output(output, text, facts, 0, false);
-                    status = output.status;
+                    status = output.status.clone();
                 } else {
                     argument = token.argument;
                     width = token.width;

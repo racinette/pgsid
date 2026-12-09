@@ -54,9 +54,9 @@ pub fn interval_text_roundtrip_context(
     let mut profile: i32 = 1;
     let mut result = IntervalValue::Unknown;
     while profile <= 4 {
-        let parsed = interval_from_text_fields_context(input.clone(), first_fields, profile);
+        let parsed = interval_from_text_fields_context(input.clone(), first_fields.clone(), profile);
         let rendered = interval_output_context(parsed, profile);
-        let value = interval_from_text_fields_context(rendered, last_fields, profile);
+        let value = interval_from_text_fields_context(rendered, last_fields.clone(), profile);
         if profile == 1 {
             result = value;
         } else {

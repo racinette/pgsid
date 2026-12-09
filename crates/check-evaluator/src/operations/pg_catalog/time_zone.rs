@@ -10,7 +10,25 @@ fn fixed_zone_wrapped_seconds(seconds: i64) -> i32 {
 }
 fn fixed_zone_offset(span: IntervalPayload, reverse: bool) -> Int4Value {
     if interval_special(span) != 0 || span.months != 0 || span.days != 0 {
-        return Int4Value::Error(make_sql_error(TEMPORAL_FIELD_UNIT_ERROR));
+        let rendered = interval_output_context(IntervalValue::Value(span), 0);
+        let mut text = String::new();
+        if let TextValue::Value(value) = rendered {
+            text = value;
+        };
+        if interval_special(span) != 0 {
+            return Int4Value::Error(sql_error_with_text(
+                TEMPORAL_FIELD_UNIT_ERROR,
+                "interval time zone \"",
+                text.as_str(),
+                "\" must be finite",
+            ));
+        };
+        return Int4Value::Error(sql_error_with_text(
+            TEMPORAL_FIELD_UNIT_ERROR,
+            "interval time zone \"",
+            text.as_str(),
+            "\" must not include months or days",
+        ));
     };
     let mut seconds = span.time / 1000000i64;
     if reverse {

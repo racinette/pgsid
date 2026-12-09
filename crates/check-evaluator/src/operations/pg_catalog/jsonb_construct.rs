@@ -1,6 +1,6 @@
 const JSONB_BUILD_PARAMETER: u32 = 3452619;
 
-fn jsonb_build_key(input: JsonbInput) -> TextValue {
+fn jsonb_build_key(input: JsonbInput, argument_index: i32) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let JsonbInput::Unknown = input { unresolved_flavor = 1; };
     if let JsonbInput::Unimplemented = input { unresolved_flavor = 2; };
@@ -28,7 +28,12 @@ fn jsonb_build_key(input: JsonbInput) -> TextValue {
         return TextValue::Value(value);
     };
     if let JsonbInput::Null = input {
-        return TextValue::Error(make_sql_error(JSONB_BUILD_PARAMETER));
+        return TextValue::Error(sql_error_with_i64(
+            JSONB_BUILD_PARAMETER,
+            "argument ",
+            argument_index as i64,
+            ": key must not be null",
+        ));
     };
     TextValue::Error(make_sql_error_message(
         JSONB_BUILD_PARAMETER,
@@ -117,7 +122,7 @@ fn jsonb_build(input: JsonbArguments, object: bool) -> JsonbValue {
             };
             let key_start = characters.len();
             if object {
-                let key = jsonb_build_key(batch.values[index].clone());
+                let key = jsonb_build_key(batch.values[index].clone(), (index as i32) + 1);
                 if let TextValue::Error(error) = key {
                     return JsonbValue::Error(error);
                 };

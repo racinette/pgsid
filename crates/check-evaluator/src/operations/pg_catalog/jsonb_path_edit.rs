@@ -315,7 +315,12 @@ fn jsonb_path_edit_partial(
             };
             return jsonb_path_partial_growth(facts, replacement, "", length);
         };
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_INDEX));
+        return JsonbValue::Error(sql_error_with_text(
+            JSONB_PATH_INDEX,
+            "path element at position 1 is not an integer: \"",
+            key.as_str(),
+            "\"",
+        ));
     };
     jsonb_unresolved(unresolved_flavor)
 }
@@ -512,7 +517,12 @@ fn jsonb_path_edit_known(
     while position < path.elements.len() {
         let element = path.elements[position].clone();
         if let ArrayElement::Null = element {
-            return JsonbValue::Error(make_sql_error(JSONB_PATH_NULL));
+            return JsonbValue::Error(sql_error_with_i64(
+                JSONB_PATH_NULL,
+                "path element at position ",
+                ((position as i32) as i64) + 1i64,
+                " is null",
+            ));
         };
         let converted = array_element_to_text(element);
         if partial && converted == TextValue::NonNull {
@@ -589,7 +599,14 @@ fn jsonb_path_edit_known(
                     };
                 };
                 if valid == false {
-                    return JsonbValue::Error(make_sql_error(JSONB_PATH_INDEX));
+                    return JsonbValue::Error(sql_error_with_i64_text(
+                        JSONB_PATH_INDEX,
+                        "path element at position ",
+                        ((position as i32) as i64) + 1i64,
+                        " is not an integer: \"",
+                        key.as_str(),
+                        "\"",
+                    ));
                 };
                 if wanted < 0i64 {
                     next = node.child;

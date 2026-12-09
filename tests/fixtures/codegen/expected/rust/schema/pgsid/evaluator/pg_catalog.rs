@@ -41,6 +41,7 @@ struct JsonpathScanRead {
     end: usize,
     text: Vec<char>,
     error: u32,
+    error_message: String,
 }
 
 const JSONPATH_SCAN_INT: i32 = 259;
@@ -123,6 +124,40 @@ fn jsonpath_scan_digits(source: &JsonpathScanSource, begin: usize, radix: i32) -
     position
 }
 
+fn jsonpath_scan_slice(source: &JsonpathScanSource, begin: usize, end: usize) -> String {
+    let mut output = String::new();
+    let mut index = begin;
+    while index < end && index < source.characters.len() {
+        output.push(source.characters[index]);
+        index += 1;
+    }
+    output
+}
+
+fn jsonpath_scan_near(source: &JsonpathScanSource, begin: usize, end: usize, base: &str) -> String {
+    let mut message = base.to_owned();
+    if begin >= end || begin >= source.characters.len() {
+        message.push_str(" at end of jsonpath input");
+        return message;
+    };
+    let slice = jsonpath_scan_slice(source, begin, end);
+    message.push_str(" at or near \"");
+    message.push_str(slice.as_str());
+    message.push_str("\" of jsonpath input");
+    message
+}
+
+fn jsonpath_scan_error_read(end: usize, error: u32, message: String) -> JsonpathScanRead {
+    let text: Vec<char> = Vec::new();
+    JsonpathScanRead {
+        kind: 0,
+        end: end,
+        text: text,
+        error: error,
+        error_message: message,
+    }
+}
+
 fn jsonpath_scan_empty_read(kind: i32, end: usize, error: u32) -> JsonpathScanRead {
     let text: Vec<char> = Vec::new();
     JsonpathScanRead {
@@ -130,6 +165,7 @@ fn jsonpath_scan_empty_read(kind: i32, end: usize, error: u32) -> JsonpathScanRe
         end: end,
         text: text,
         error: error,
+        error_message: String::new(),
     }
 }
 
@@ -222,13 +258,16 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
         junk = real + 1;
     };
     let mut error: u32 = 0;
+    let mut error_reason = String::new();
     if failed_real > end {
         end = failed_real;
         error = JSONPATH_SCAN_SYNTAX;
+        error_reason = "invalid numeric literal".to_owned();
     };
     if junk > end {
         end = junk;
         error = JSONPATH_SCAN_SYNTAX;
+        error_reason = "trailing junk after numeric literal".to_owned();
     };
     let mut other = begin;
     while other < source.characters.len() && jsonpath_scan_other(source.characters[other]) {
@@ -244,7 +283,14 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
     {
         return jsonpath_scan_empty_read(0, begin, 0);
     };
-    jsonpath_scan_empty_read(kind, end, error)
+    if error != 0 {
+        return jsonpath_scan_error_read(
+            end,
+            error,
+            jsonpath_scan_near(source, begin, end, error_reason.as_str()),
+        );
+    };
+    jsonpath_scan_empty_read(kind, end, 0)
 }
 
 fn jsonpath_radix_literal(source: &JsonpathScanSource, radix: i32) -> TextValue {
@@ -1773,8 +1819,6 @@ fn numeric_var_compare_values(left: &NumericVar, right: &NumericVar) -> i32 {
 
 const NUMERIC_SUPPORT_RANGE_ERROR: u32 = 3452547;
 
-const SCALAR_INPUT_INVALID: u32 = 3484946;
-
 pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
@@ -1812,7 +1856,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             start += 1;
         };
         if start == end {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let mut radix: i32 = 10;
         let mut prefix_end = start;
@@ -1837,7 +1881,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             let character = characters[position];
             if character == '_' {
                 if position == start || position + 1 == end {
-                    return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
                 };
                 let before = jsonpath_scan_hex(characters[position - 1]);
                 let after = jsonpath_scan_hex(characters[position + 1]);
@@ -1845,7 +1889,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
                     || after < 0
                     || after >= radix
                 {
-                    return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+                    return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
                 };
             } else {
                 clean.push(character);
@@ -1872,23 +1916,23 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             characters: normalized.chars().collect(),
         };
         if source.characters.len() == 0 {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let first = source.characters[0];
         if first == '.'
             && (source.characters.len() < 2 || numeric_wire_decimal_digit(source.characters[1]) < 0)
         {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         if numeric_wire_decimal_digit(first) < 0 && first != '.' {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let token = jsonpath_scan_number(&source, 0);
         if token.error != 0
             || token.end != source.characters.len()
             || (token.kind != JSONPATH_SCAN_INT && token.kind != JSONPATH_SCAN_NUMERIC)
         {
-            return NumericValue::Error(make_sql_error(SCALAR_INPUT_INVALID));
+            return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let parsed = jsonpath_numeric_literal(normalized.as_str());
         if let TextValue::Error(error) = parsed {

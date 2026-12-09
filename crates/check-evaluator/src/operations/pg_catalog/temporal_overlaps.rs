@@ -139,8 +139,8 @@ pub fn sql__pg_catalog__overlaps__twwm(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = sql__pg_catalog__time_pl_interval__osxy(a, b);
-    let second_end = sql__pg_catalog__time_pl_interval__osxy(c, d);
+    let first_end = sql__pg_catalog__time_pl_interval__osxy(a.clone(), b);
+    let second_end = sql__pg_catalog__time_pl_interval__osxy(c.clone(), d);
     sql__pg_catalog__overlaps__4anj(a, first_end, c, second_end)
 }
 pub fn sql__pg_catalog__overlaps__3ghm(
@@ -161,7 +161,7 @@ pub fn sql__pg_catalog__overlaps__3ghm(
     if let TimeValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = sql__pg_catalog__time_pl_interval__osxy(a, b);
+    let first_end = sql__pg_catalog__time_pl_interval__osxy(a.clone(), b);
     sql__pg_catalog__overlaps__4anj(a, first_end, c, d)
 }
 pub fn sql__pg_catalog__overlaps__mibh(
@@ -182,7 +182,7 @@ pub fn sql__pg_catalog__overlaps__mibh(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let second_end = sql__pg_catalog__time_pl_interval__osxy(c, d);
+    let second_end = sql__pg_catalog__time_pl_interval__osxy(c.clone(), d);
     sql__pg_catalog__overlaps__4anj(a, b, c, second_end)
 }
 pub fn sql__pg_catalog__overlaps__4anj(
@@ -243,8 +243,8 @@ pub fn sql__pg_catalog__overlaps__id87(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = sql__pg_catalog__timestamp_pl_interval__zi2i(a, b);
-    let second_end = sql__pg_catalog__timestamp_pl_interval__zi2i(c, d);
+    let first_end = sql__pg_catalog__timestamp_pl_interval__zi2i(a.clone(), b);
+    let second_end = sql__pg_catalog__timestamp_pl_interval__zi2i(c.clone(), d);
     sql__pg_catalog__overlaps__cdbz(a, first_end, c, second_end)
 }
 pub fn sql__pg_catalog__overlaps__lgwe(
@@ -265,7 +265,7 @@ pub fn sql__pg_catalog__overlaps__lgwe(
     if let TimestampValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let first_end = sql__pg_catalog__timestamp_pl_interval__zi2i(a, b);
+    let first_end = sql__pg_catalog__timestamp_pl_interval__zi2i(a.clone(), b);
     sql__pg_catalog__overlaps__cdbz(a, first_end, c, d)
 }
 pub fn sql__pg_catalog__overlaps__iwr2(
@@ -286,7 +286,7 @@ pub fn sql__pg_catalog__overlaps__iwr2(
     if let IntervalValue::Error(error) = d {
         return BoolValue::Error(error);
     };
-    let second_end = sql__pg_catalog__timestamp_pl_interval__zi2i(c, d);
+    let second_end = sql__pg_catalog__timestamp_pl_interval__zi2i(c.clone(), d);
     sql__pg_catalog__overlaps__cdbz(a, b, c, second_end)
 }
 pub fn sql__pg_catalog__overlaps__cdbz(

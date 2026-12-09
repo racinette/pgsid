@@ -114,10 +114,10 @@ fn point_arithmetic(left: PointValue, right: PointValue, mode: i32) -> PointValu
                     sql__pg_catalog__float8mi__r1nu(ay, by),
                 );
             };
-            let xx = sql__pg_catalog__float8mul__d3nd(ax, bx);
-            let yy = sql__pg_catalog__float8mul__d3nd(ay, by);
-            let xy = sql__pg_catalog__float8mul__d3nd(ax, by);
-            let yx = sql__pg_catalog__float8mul__d3nd(ay, bx);
+            let xx = sql__pg_catalog__float8mul__d3nd(ax.clone(), bx.clone());
+            let yy = sql__pg_catalog__float8mul__d3nd(ay.clone(), by.clone());
+            let xy = sql__pg_catalog__float8mul__d3nd(ax, by.clone());
+            let yx = sql__pg_catalog__float8mul__d3nd(ay, bx.clone());
             if mode == 2 {
                 return point_arithmetic_result(
                     sql__pg_catalog__float8mi__r1nu(xx, yy),
@@ -125,15 +125,15 @@ fn point_arithmetic(left: PointValue, right: PointValue, mode: i32) -> PointValu
                 );
             };
             let denominator = sql__pg_catalog__float8pl__g3ou(
-                sql__pg_catalog__float8mul__d3nd(bx, bx),
-                sql__pg_catalog__float8mul__d3nd(by, by),
+                sql__pg_catalog__float8mul__d3nd(bx.clone(), bx),
+                sql__pg_catalog__float8mul__d3nd(by.clone(), by),
             );
             if let Float8Value::Error(error) = denominator {
                 return PointValue::Error(error);
             };
             let real = sql__pg_catalog__float8div__kumj(
                 sql__pg_catalog__float8pl__g3ou(xx, yy),
-                denominator,
+                denominator.clone(),
             );
             let imaginary = sql__pg_catalog__float8div__kumj(
                 sql__pg_catalog__float8mi__r1nu(yx, xy),

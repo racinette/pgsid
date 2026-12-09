@@ -269,7 +269,12 @@ fn timezone_lookup_classify(
             };
             if set == 0 {
                 return timezone_lookup_class(
-                    TextValue::Error(make_sql_error(INVALID_TIMEZONE_NAME)),
+                    TextValue::Error(sql_error_with_text(
+                        INVALID_TIMEZONE_NAME,
+                        "time zone \"",
+                        name.as_str(),
+                        "\" not recognized",
+                    )),
                     0,
                     0,
                     name.as_str(),

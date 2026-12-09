@@ -16,7 +16,7 @@ fn circle_polygon_vertex(
     point_arithmetic_result(
         sql__pg_catalog__float8mi__r1nu(
             line_origin_coordinate(center, false),
-            sql__pg_catalog__float8mul__d3nd(radius, make_float8_value(cosine)),
+            sql__pg_catalog__float8mul__d3nd(radius.clone(), make_float8_value(cosine)),
         ),
         sql__pg_catalog__float8pl__g3ou(
             line_origin_coordinate(center, true),
@@ -60,13 +60,14 @@ pub fn sql__pg_catalog__polygon__9juc(
             };
             // palloc0 refuses a request past MaxAllocSize (MemoryContextCheckSize) before a point is
             // computed: offsetof(POLYGON, p) is 40 bytes and each point 16, so (1073741823 - 40) / 16
-            // = 67108861 points is the largest request it takes. The message names the size, which a
-            // message of the evaluator cannot hold.
             if n > 67108861 {
-                return PolygonValue::Error(make_sql_error(CIRCLE_POLYGON_ALLOCATION));
+                return PolygonValue::Error(sql_error_palloc(
+                    CIRCLE_POLYGON_ALLOCATION,
+                    40i64 + (n as i64) * 16i64,
+                ));
             };
             let radius = circle_radius_value(input);
-            let first = circle_polygon_vertex(value, radius, 1.0f64, 0.0f64);
+            let first = circle_polygon_vertex(value, radius.clone(), 1.0f64, 0.0f64);
             if let PointValue::Error(error) = first {
                 return PolygonValue::Error(error);
             };
@@ -86,7 +87,7 @@ pub fn sql__pg_catalog__polygon__9juc(
                 let angle = step * (index as f64);
                 let point = circle_polygon_vertex(
                     value,
-                    radius,
+                    radius.clone(),
                     circle_trigonometry(angle, true),
                     circle_trigonometry(angle, false),
                 );

@@ -177,7 +177,40 @@ fn text_receive_context(input: ByteaValue, client_utf8: bool, server_utf8: bool)
             };
             let length = receive_utf8_character(&message, index);
             if length < 0 {
-                return TextValue::Error(make_sql_error(RECEIVE_CHARACTER_NOT_IN_REPERTOIRE));
+                let mut mblen: usize = 1;
+                if lead >= 192 && lead < 224 {
+                    mblen = 2;
+                } else if lead >= 224 && lead < 240 {
+                    mblen = 3;
+                } else if lead >= 240 && lead < 248 {
+                    mblen = 4;
+                };
+                let mut hex = "invalid byte sequence for encoding \"UTF8\": ".to_owned();
+                let mut j: usize = 0;
+                while j < mblen && index + j < message.bytes.len() {
+                    if j > 0 {
+                        hex.push(' ');
+                    };
+                    let b = message.bytes[index + j] as i32;
+                    let hi = b / 16;
+                    let lo = b % 16;
+                    hex.push_str("0x");
+                    let mut hi_ch = char::from_u32((48 + hi) as u32).unwrap_or('0');
+                    if hi >= 10 {
+                        hi_ch = char::from_u32((87 + hi) as u32).unwrap_or('a');
+                    };
+                    let mut lo_ch = char::from_u32((48 + lo) as u32).unwrap_or('0');
+                    if lo >= 10 {
+                        lo_ch = char::from_u32((87 + lo) as u32).unwrap_or('a');
+                    };
+                    hex.push(hi_ch);
+                    hex.push(lo_ch);
+                    j += 1;
+                }
+                return TextValue::Error(make_sql_error_owned(
+                    RECEIVE_CHARACTER_NOT_IN_REPERTOIRE,
+                    hex,
+                ));
             };
             let mut code = lead;
             if length == 2 {
@@ -293,8 +326,14 @@ pub fn sql__pg_catalog__jsonb_recv__bkep(input: ByteaValue, client_utf8: bool, s
         if message.failed {
             return JsonbValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unsigned(&message, 1) != 1i64 {
-            return JsonbValue::Error(make_sql_error(RECEIVE_INTERNAL_ERROR));
+        let version = receive_unsigned(&message, 1);
+        if version != 1i64 {
+            return JsonbValue::Error(sql_error_with_i64(
+                RECEIVE_INTERNAL_ERROR,
+                "unsupported jsonb version number ",
+                version,
+                "",
+            ));
         };
         let mut rest = String::new();
         let mut index: usize = message.cursor;
@@ -322,7 +361,7 @@ pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue) -> BoolValue {
             return BoolValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
         if receive_unread(&message) {
-            return BoolValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return BoolValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return BoolValue::Value(receive_unsigned(&message, 1) != 0i64);
     };
@@ -343,7 +382,7 @@ pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue) -> InternalCharValue {
             return InternalCharValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
         if receive_unread(&message) {
-            return InternalCharValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return InternalCharValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return InternalCharValue::Value(receive_unsigned(&message, 1) as i32);
     };
@@ -364,7 +403,7 @@ pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue) -> Int2Value {
             return Int2Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return Int2Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return Int2Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int2Value::Value(receive_signed(&message, 2) as i32);
     };
@@ -385,7 +424,7 @@ pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue) -> Int4Value {
             return Int4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return Int4Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return Int4Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int4Value::Value(receive_signed(&message, 4) as i32);
     };
@@ -406,7 +445,7 @@ pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue) -> Int8Value {
             return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return Int8Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return Int8Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int8Value::Value(receive_signed(&message, 8));
     };
@@ -427,7 +466,7 @@ pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue) -> OidValue {
             return OidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return OidValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return OidValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return OidValue::Value(receive_unsigned(&message, 4));
     };
@@ -449,7 +488,7 @@ pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue) -> Float4Value {
             return Float4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return Float4Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return Float4Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Float4Value::Value(receive_signed(&message, 4) as i32);
     };
@@ -470,7 +509,7 @@ pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue) -> Float8Value {
             return Float8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return Float8Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return Float8Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Float8Value::Value(receive_signed(&message, 8));
     };
@@ -512,7 +551,7 @@ pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue) -> UuidValue {
             return UuidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return UuidValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return UuidValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         let bytes = message.bytes;
         return UuidValue::Value(Uuid {
@@ -550,7 +589,7 @@ pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue) -> DateValue {
             return DateValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "date out of range"));
         };
         if receive_unread(&message) {
-            return DateValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return DateValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return DateValue::Value(result);
     };
@@ -579,7 +618,7 @@ pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, m
             return TimeValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "time out of range"));
         };
         if receive_unread(&message) {
-            return TimeValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return TimeValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimeValue::Value(result);
     };
@@ -615,7 +654,7 @@ pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue,
             return TimetzValue::Error(make_sql_error_message(RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT, "time zone displacement out of range"));
         };
         if receive_unread(&message) {
-            return TimetzValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return TimetzValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimetzValue::Value(TimetzPayload { time: time, zone: zone });
     };
@@ -664,7 +703,7 @@ pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidVal
             return TimestampValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
         if receive_unread(&message) {
-            return TimestampValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return TimestampValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimestampValue::Value(result);
     };
@@ -692,7 +731,7 @@ pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidV
             return TimestamptzValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
         if receive_unread(&message) {
-            return TimestamptzValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return TimestamptzValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimestamptzValue::Value(result);
     };
@@ -718,7 +757,7 @@ pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValu
             return IntervalValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
-            return IntervalValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return IntervalValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return IntervalValue::Value(IntervalPayload {
             months: receive_signed(&message, 4) as i32,
@@ -799,7 +838,7 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
             return result;
         };
         if receive_unread(&message) {
-            return NumericValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return result;
     };

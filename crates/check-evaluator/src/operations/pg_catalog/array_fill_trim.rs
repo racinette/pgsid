@@ -60,11 +60,17 @@ fn array_fill_payload(
         let lower = array_element_to_int4(bounds.elements[position].clone());
         if let Int4Value::Value(size) = length {
             if size < 0 {
-                return ArrayValue::Error(make_sql_error(ARRAY_FILL_LIMIT));
+                return ArrayValue::Error(make_sql_error_message(
+                    ARRAY_FILL_LIMIT,
+                    "array size exceeds the maximum allowed (134217727)",
+                ));
             };
             let size64 = size as i64;
             if size64 > 0i64 && count > 2147483647i64 / size64 {
-                return ArrayValue::Error(make_sql_error(ARRAY_FILL_LIMIT));
+                return ArrayValue::Error(make_sql_error_message(
+                    ARRAY_FILL_LIMIT,
+                    "array size exceeds the maximum allowed (134217727)",
+                ));
             };
             count = count * size64;
             if let Int4Value::Value(start) = lower {
@@ -80,13 +86,21 @@ fn array_fill_payload(
         return array_unresolved(unresolved_flavor);
     };
     if count > ARRAY_FILL_MAX_ITEMS {
-        return ArrayValue::Error(make_sql_error(ARRAY_FILL_LIMIT));
+        return ArrayValue::Error(make_sql_error_message(
+            ARRAY_FILL_LIMIT,
+            "array size exceeds the maximum allowed (134217727)",
+        ));
     };
     position = 0;
     while position < dimensions.len() {
         let dimension = dimensions[position];
         if (dimension.lower as i64) + (dimension.length as i64) > 2147483647i64 {
-            return ArrayValue::Error(make_sql_error(ARRAY_FILL_LIMIT));
+            return ArrayValue::Error(sql_error_with_i64(
+                ARRAY_FILL_LIMIT,
+                "array lower bound is too large: ",
+                dimension.lower as i64,
+                "",
+            ));
         };
         position += 1;
     }
@@ -156,7 +170,14 @@ fn array_fill_value(
             return array_unresolved(condition_flavor_155_8);
         };
         if shape.elements.len() > 6 {
-            return ArrayValue::Error(make_sql_error(ARRAY_FILL_LIMIT));
+            return ArrayValue::Error(sql_error_with_two_i64(
+                ARRAY_FILL_LIMIT,
+                "number of array dimensions (",
+                (shape.elements.len() as i32) as i64,
+                ") exceeds the maximum allowed (",
+                6i64,
+                ")",
+            ));
         };
         if provided {
             if let ArrayValue::Value(lower) = bounds {
@@ -232,7 +253,12 @@ pub fn sql__pg_catalog__trim_array__uzie(input: ArrayValue, count: Int4Value) ->
                 lower = payload.dimensions[0].lower;
             };
             if remove < 0 || remove > length {
-                return ArrayValue::Error(make_sql_error(ARRAY_FILL_SHAPE));
+                return ArrayValue::Error(sql_error_with_i64(
+                    ARRAY_FILL_SHAPE,
+                    "number of elements to trim must be between 0 and ",
+                    length as i64,
+                    "",
+                ));
             };
             let mut upper = (lower as i64) + (length as i64) - (remove as i64) - 1i64;
             if upper < -2147483648i64 {

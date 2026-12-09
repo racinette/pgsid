@@ -21,14 +21,28 @@ fn array_transform_finish(input: ArrayPayload, bound_adjustment: i32) -> ArrayVa
         if position == 0 {
             adjustment = bound_adjustment as i64;
         };
-        if length < 0i64 || (length > 0i64 && count > 2147483647i64 / length) || end - adjustment > 2147483647i64 {
-            return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_LIMIT));
+        if length < 0i64 || (length > 0i64 && count > 2147483647i64 / length) {
+            return ArrayValue::Error(make_sql_error_message(
+                ARRAY_TRANSFORM_LIMIT,
+                "array size exceeds the maximum allowed (134217727)",
+            ));
+        };
+        if end - adjustment > 2147483647i64 {
+            return ArrayValue::Error(sql_error_with_i64(
+                ARRAY_TRANSFORM_LIMIT,
+                "array lower bound is too large: ",
+                (dimension.lower as i64) - adjustment,
+                "",
+            ));
         };
         count = count * length;
         position += 1;
     }
     if count > ARRAY_TRANSFORM_MAX_ITEMS {
-        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_LIMIT));
+        return ArrayValue::Error(make_sql_error_message(
+            ARRAY_TRANSFORM_LIMIT,
+            "array size exceeds the maximum allowed (134217727)",
+        ));
     };
     if count > ARRAY_TRANSFORM_PORTABLE_ITEMS {
         return array_unresolved(1);
@@ -116,7 +130,10 @@ fn array_push_payload(
         };
     };
     if length == 2147483647 {
-        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_LIMIT));
+        return ArrayValue::Error(make_sql_error_message(
+            ARRAY_TRANSFORM_LIMIT,
+            "array size exceeds the maximum allowed (134217727)",
+        ));
     };
     let mut output: Vec<ArrayElement> = Vec::new();
     let null_bitmap = array_bitmap_union(value.null_bitmap, array_element_bitmap(element.clone()));
@@ -263,7 +280,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
                 }
             };
             if outer_length > 2147483647i64 {
-                return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_LIMIT));
+                return ArrayValue::Error(make_sql_error_message(
+                    ARRAY_TRANSFORM_LIMIT,
+                    "array size exceeds the maximum allowed (134217727)",
+                ));
             };
             dimensions.push(ArrayDimension {
                 lower: outer_lower,

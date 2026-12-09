@@ -77,7 +77,7 @@ pub fn not_finish(value: CheckOutcome) -> CheckOutcome {
 }
 
 fn boolean_test_finish(value: CheckOutcome, matched: bool) -> CheckOutcome {
-    if case_guard_stops(value) {
+    if case_guard_stops(value.clone()) {
         return value;
     }
     if matched {
@@ -87,15 +87,15 @@ fn boolean_test_finish(value: CheckOutcome, matched: bool) -> CheckOutcome {
 }
 
 pub fn is_true_finish(value: CheckOutcome) -> CheckOutcome {
-    boolean_test_finish(value, value == CheckOutcome::True)
+    boolean_test_finish(value.clone(), value == CheckOutcome::True)
 }
 
 pub fn is_false_finish(value: CheckOutcome) -> CheckOutcome {
-    boolean_test_finish(value, value == CheckOutcome::False)
+    boolean_test_finish(value.clone(), value == CheckOutcome::False)
 }
 
 pub fn is_unknown_finish(value: CheckOutcome) -> CheckOutcome {
-    boolean_test_finish(value, value == CheckOutcome::Null)
+    boolean_test_finish(value.clone(), value == CheckOutcome::Null)
 }
 
 pub fn distinct_needs_comparison(left_null: BoolValue, right_null: BoolValue) -> bool {

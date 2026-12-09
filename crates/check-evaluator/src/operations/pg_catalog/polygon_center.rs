@@ -27,8 +27,8 @@ fn polygon_circle(input: PolygonValue) -> CircleValue {
         let count = make_float8_value(value.points.len() as i32 as f64);
         if let PointValue::Value(point) = center {
             center = point_arithmetic_result(
-                sql__pg_catalog__float8div__kumj(line_origin_coordinate(point, false), count),
-                sql__pg_catalog__float8div__kumj(line_origin_coordinate(point, true), count),
+                sql__pg_catalog__float8div__kumj(line_origin_coordinate(point, false), count.clone()),
+                sql__pg_catalog__float8div__kumj(line_origin_coordinate(point, true), count.clone()),
             );
         };
         if let PointValue::Error(error) = center {
@@ -39,7 +39,7 @@ fn polygon_circle(input: PolygonValue) -> CircleValue {
         while index < value.points.len() {
             radius = sql__pg_catalog__float8pl__g3ou(
                 radius,
-                sql__pg_catalog__point_distance__2haq(PointValue::Value(value.points[index]), center),
+                sql__pg_catalog__point_distance__2haq(PointValue::Value(value.points[index]), center.clone()),
             );
             if let Float8Value::Error(error) = radius {
                 return CircleValue::Error(error);

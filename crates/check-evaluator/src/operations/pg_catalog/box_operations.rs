@@ -18,7 +18,7 @@ fn box_spatial_relation(left: BoxValue, right: BoxValue, mode: i32) -> BoolValue
     if let BoxValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let BoxValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BoxValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = box_pair_status(left, right);
+    let status = box_pair_status(left.clone(), right.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -125,10 +125,10 @@ fn box_from_scalars(
     {
         return BoxValue::Null;
     };
-    let hx = float8_semantic(high_x);
-    let hy = float8_semantic(high_y);
-    let lx = float8_semantic(low_x);
-    let ly = float8_semantic(low_y);
+    let hx = float8_semantic(high_x.clone());
+    let hy = float8_semantic(high_y.clone());
+    let lx = float8_semantic(low_x.clone());
+    let ly = float8_semantic(low_y.clone());
     if let Float8Value::Value(a) = hx {
         if let Float8Value::Value(b) = hy {
             if let Float8Value::Value(c) = lx {
@@ -157,7 +157,7 @@ fn box_merge(left: BoxValue, right: BoxValue, intersection: bool) -> BoxValue {
     if let BoxValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let BoxValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BoxValue::Unimplemented = right { unresolved_flavor = 2; };
-    let status = box_pair_status(left, right);
+    let status = box_pair_status(left.clone(), right.clone());
     if let BoolValue::Error(error) = status {
         return BoxValue::Error(error);
     };
@@ -167,7 +167,7 @@ fn box_merge(left: BoxValue, right: BoxValue, intersection: bool) -> BoxValue {
     if status == BoolValue::Null {
         return BoxValue::Null;
     };
-    if intersection && box_spatial_relation(left, right, 0) == BoolValue::Value(false) {
+    if intersection && box_spatial_relation(left.clone(), right.clone(), 0) == BoolValue::Value(false) {
         return BoxValue::Null;
     };
     if let BoxValue::Value(a) = left {
@@ -239,7 +239,7 @@ fn box_arithmetic(input: BoxValue, point: PointValue, mode: i32) -> BoxValue {
     if let PointValue::Unknown = point { unresolved_flavor = 1; };
     if let BoxValue::Unimplemented = input { unresolved_flavor = 2; };
     if let PointValue::Unimplemented = point { unresolved_flavor = 2; };
-    let status = box_point_status(input, point);
+    let status = box_point_status(input.clone(), point.clone());
     if let BoolValue::Error(error) = status {
         return BoxValue::Error(error);
     };
@@ -249,22 +249,22 @@ fn box_arithmetic(input: BoxValue, point: PointValue, mode: i32) -> BoxValue {
     if status == BoolValue::Null {
         return BoxValue::Null;
     };
-    let mut high = box_endpoint(input, false);
+    let mut high = box_endpoint(input.clone(), false);
     let mut low = box_endpoint(input, true);
     if mode == 0 {
-        high = sql__pg_catalog__point_add__gn1v(high, point);
-        low = sql__pg_catalog__point_add__gn1v(low, point);
+        high = sql__pg_catalog__point_add__gn1v(high, point.clone());
+        low = sql__pg_catalog__point_add__gn1v(low, point.clone());
     };
     if mode == 1 {
-        high = sql__pg_catalog__point_sub__o53k(high, point);
-        low = sql__pg_catalog__point_sub__o53k(low, point);
+        high = sql__pg_catalog__point_sub__o53k(high, point.clone());
+        low = sql__pg_catalog__point_sub__o53k(low, point.clone());
     };
     if mode == 2 {
-        high = sql__pg_catalog__point_mul__9izx(high, point);
-        low = sql__pg_catalog__point_mul__9izx(low, point);
+        high = sql__pg_catalog__point_mul__9izx(high, point.clone());
+        low = sql__pg_catalog__point_mul__9izx(low, point.clone());
     };
     if mode == 3 {
-        high = sql__pg_catalog__point_div__btbo(high, point);
+        high = sql__pg_catalog__point_div__btbo(high, point.clone());
         low = sql__pg_catalog__point_div__btbo(low, point);
     };
     if mode >= 2 {
@@ -299,7 +299,7 @@ fn box_contains_point(input: BoxValue, point: PointValue) -> BoolValue {
     if let PointValue::Unknown = point { unresolved_flavor = 1; };
     if let BoxValue::Unimplemented = input { unresolved_flavor = 2; };
     if let PointValue::Unimplemented = point { unresolved_flavor = 2; };
-    let status = box_point_status(input, point);
+    let status = box_point_status(input.clone(), point.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
@@ -318,11 +318,11 @@ fn box_contains_point(input: BoxValue, point: PointValue) -> BoolValue {
     let mut local_flavor_306_4: i32 = unresolved_flavor; if let BoolValue::Unknown = status { if local_flavor_306_4 < 1 { local_flavor_306_4 = 1; }; }; if let BoolValue::Unimplemented = status { local_flavor_306_4 = 2; }; bool_unresolved(local_flavor_306_4)
 }
 fn box_contains_segment(input: BoxValue, segment: LsegValue) -> BoolValue {
-    let status = box_segment_status(input, segment);
+    let status = box_segment_status(input.clone(), segment.clone());
     if status != BoolValue::Value(true) {
         return status;
     };
-    let first = box_contains_point(input, lseg_endpoint(segment, false));
+    let first = box_contains_point(input.clone(), lseg_endpoint(segment.clone(), false));
     if first != BoolValue::Value(true) {
         return first;
     };
@@ -353,13 +353,13 @@ fn box_corner(input: BoxValue, high_x: bool, high_y: bool) -> PointValue {
     point_unresolved(unresolved_flavor)
 }
 fn box_boundary_segment(input: BoxValue, index: i32) -> LsegValue {
-    let mut first = box_endpoint(input, true);
-    let mut second = box_corner(input, false, true);
+    let mut first = box_endpoint(input.clone(), true);
+    let mut second = box_corner(input.clone(), false, true);
     if index == 1 {
-        first = box_endpoint(input, false);
+        first = box_endpoint(input.clone(), false);
     };
     if index >= 2 {
-        second = box_corner(input, true, false);
+        second = box_corner(input.clone(), true, false);
     };
     if index == 3 {
         first = box_endpoint(input, false);
@@ -370,7 +370,7 @@ fn box_segment_bounds(segment: LsegValue) -> BoxValue {
     let mut unresolved_flavor: i32 = 0;
     if let LsegValue::Unknown = segment { unresolved_flavor = 1; };
     if let LsegValue::Unimplemented = segment { unresolved_flavor = 2; };
-    let first = lseg_endpoint(segment, false);
+    let first = lseg_endpoint(segment.clone(), false);
     let second = lseg_endpoint(segment, true);
     if let PointValue::Value(a) = first {
         if let PointValue::Value(b) = second {
@@ -379,8 +379,8 @@ fn box_segment_bounds(segment: LsegValue) -> BoxValue {
             let bx = line_origin_coordinate(b, false);
             let by = line_origin_coordinate(b, true);
             return box_from_scalars(
-                sql__pg_catalog__float8larger__b58s(ax, bx),
-                sql__pg_catalog__float8larger__b58s(ay, by),
+                sql__pg_catalog__float8larger__b58s(ax.clone(), bx.clone()),
+                sql__pg_catalog__float8larger__b58s(ay.clone(), by.clone()),
                 sql__pg_catalog__float8smaller__sp3n(ax, bx),
                 sql__pg_catalog__float8smaller__sp3n(ay, by),
             );
@@ -388,7 +388,7 @@ fn box_segment_bounds(segment: LsegValue) -> BoxValue {
     };
     let mut local_flavor_376_4: i32 = unresolved_flavor; if let PointValue::Unknown = second { if local_flavor_376_4 < 1 { local_flavor_376_4 = 1; }; }; if let PointValue::Unimplemented = second { local_flavor_376_4 = 2; }; if let PointValue::Unknown = first { if local_flavor_376_4 < 1 { local_flavor_376_4 = 1; }; }; if let PointValue::Unimplemented = first { local_flavor_376_4 = 2; }; box_unresolved(local_flavor_376_4)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BoxSegmentIntersection {
     intersects: BoolValue,
     point: PointValue,
@@ -398,14 +398,14 @@ fn box_cross_segment(
     segment: LsegValue,
     with_point: bool,
 ) -> BoxSegmentIntersection {
-    let status = box_segment_status(input, segment);
+    let status = box_segment_status(input.clone(), segment.clone());
     if status != BoolValue::Value(true) {
         return BoxSegmentIntersection {
-            intersects: status,
+            intersects: status.clone(),
             point: segment_point_from_status(status),
         };
     };
-    let overlap = box_spatial_relation(box_segment_bounds(segment), input, 0);
+    let overlap = box_spatial_relation(box_segment_bounds(segment.clone()), input.clone(), 0);
     if overlap != BoolValue::Value(true) {
         return BoxSegmentIntersection {
             intersects: overlap,
@@ -414,11 +414,11 @@ fn box_cross_segment(
     };
     let mut nearest = PointValue::Null;
     if with_point {
-        let projection = segment_project_point(segment, box_midpoint(input));
+        let projection = segment_project_point(segment.clone(), box_midpoint(input.clone()));
         let distance = projection.distance;
         if let Float8Value::Error(error) = distance {
             return BoxSegmentIntersection {
-                intersects: BoolValue::Error(error),
+                intersects: BoolValue::Error(error.clone()),
                 point: PointValue::Error(error),
             };
         };
@@ -434,8 +434,8 @@ fn box_cross_segment(
         };
         nearest = projection.point;
     };
-    if box_contains_point(input, lseg_endpoint(segment, false)) == BoolValue::Value(true)
-        || box_contains_point(input, lseg_endpoint(segment, true)) == BoolValue::Value(true)
+    if box_contains_point(input.clone(), lseg_endpoint(segment.clone(), false)) == BoolValue::Value(true)
+        || box_contains_point(input.clone(), lseg_endpoint(segment.clone(), true)) == BoolValue::Value(true)
     {
         return BoxSegmentIntersection {
             intersects: make_bool_value(true),
@@ -444,10 +444,10 @@ fn box_cross_segment(
     };
     let mut index: i32 = 0;
     while index < 4 {
-        let result = segment_intersection(box_boundary_segment(input, index), segment);
+        let result = segment_intersection(box_boundary_segment(input.clone(), index), segment.clone());
         if let PointValue::Error(error) = result {
             return BoxSegmentIntersection {
-                intersects: BoolValue::Error(error),
+                intersects: BoolValue::Error(error.clone()),
                 point: PointValue::Error(error),
             };
         };
@@ -475,35 +475,35 @@ fn box_cross_segment(
     }
 }
 fn box_nearest_point(input: BoxValue, point: PointValue) -> SegmentClosest {
-    let status = box_point_status(input, point);
+    let status = box_point_status(input.clone(), point.clone());
     if status != BoolValue::Value(true) {
         return segment_closest_from_status(status);
     };
-    if box_contains_point(input, point) == BoolValue::Value(true) {
+    if box_contains_point(input.clone(), point.clone()) == BoolValue::Value(true) {
         return SegmentClosest {
             point: point,
             distance: make_float8_bits(0i64),
         };
     };
-    let mut closest = segment_project_point(box_boundary_segment(input, 0), point);
+    let mut closest = segment_project_point(box_boundary_segment(input.clone(), 0), point.clone());
     let mut index: i32 = 1;
     while index < 4 {
-        let distance = closest.distance;
+        let distance = closest.distance.clone();
         if let Float8Value::Error(error) = distance {
             return segment_closest_error(Float8Value::Error(error));
         };
-        let candidate = segment_project_point(box_boundary_segment(input, index), point);
+        let candidate = segment_project_point(box_boundary_segment(input.clone(), index), point.clone());
         closest = segment_choose_closer(closest, candidate);
         index = index + 1;
     }
     closest
 }
 fn box_nearest_segment(input: BoxValue, segment: LsegValue, with_point: bool) -> SegmentClosest {
-    let status = box_segment_status(input, segment);
+    let status = box_segment_status(input.clone(), segment.clone());
     if status != BoolValue::Value(true) {
         return segment_closest_from_status(status);
     };
-    let crossing = box_cross_segment(input, segment, with_point);
+    let crossing = box_cross_segment(input.clone(), segment.clone(), with_point);
     let intersects = crossing.intersects;
     if intersects == BoolValue::Value(true) {
         return SegmentClosest {
@@ -514,14 +514,14 @@ fn box_nearest_segment(input: BoxValue, segment: LsegValue, with_point: bool) ->
     if intersects != BoolValue::Value(false) {
         return segment_closest_from_status(intersects);
     };
-    let mut closest = segment_nearest_pair(box_boundary_segment(input, 0), segment);
+    let mut closest = segment_nearest_pair(box_boundary_segment(input.clone(), 0), segment.clone());
     let mut index: i32 = 1;
     while index < 4 {
-        let distance = closest.distance;
+        let distance = closest.distance.clone();
         if let Float8Value::Error(error) = distance {
             return segment_closest_error(Float8Value::Error(error));
         };
-        let candidate = segment_nearest_pair(box_boundary_segment(input, index), segment);
+        let candidate = segment_nearest_pair(box_boundary_segment(input.clone(), index), segment.clone());
         closest = segment_choose_closer(closest, candidate);
         index = index + 1;
     }
@@ -555,7 +555,7 @@ fn box_cross_line(input: BoxValue, line: LineValue) -> BoolValue {
         if index == 3 {
             edge = 2;
         };
-        let result = segment_line_intersection(box_boundary_segment(input, edge), line);
+        let result = segment_line_intersection(box_boundary_segment(input.clone(), edge), line.clone());
         if let PointValue::Error(error) = result {
             return BoolValue::Error(error);
         };
