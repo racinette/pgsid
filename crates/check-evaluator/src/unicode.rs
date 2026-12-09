@@ -142,9 +142,15 @@ pub fn unicode_normalization_form(value: &str) -> i32 {
 
 pub fn unicode_allocation_size(count: i64) -> BoolValue {
     if count < 0i64 || count > 268435454i64 {
-        return BoolValue::Error(sql_error_palloc(
+        if count >= 0i64 && count <= 2305843009213693950i64 {
+            return BoolValue::Error(sql_error_palloc(
+                UNICODE_ALLOCATION_ERROR,
+                (count + 1i64) * 4i64,
+            ));
+        }
+        return BoolValue::Error(make_sql_error_message(
             UNICODE_ALLOCATION_ERROR,
-            (count + 1i64) * 4i64,
+            "invalid memory alloc request size",
         ));
     }
     BoolValue::Value(true)

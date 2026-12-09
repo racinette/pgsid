@@ -971,6 +971,7 @@ pub fn sql_error_format_type(type_name: &str) -> String {
     };
     if type_name == "pg_catalog.\"numeric\"" { return "numeric".to_owned(); };
     if type_name == "pg_catalog.\"interval\"" { return "interval".to_owned(); };
+    if type_name == "pg_catalog.\"json\"" { return "json".to_owned(); };
     if type_name == "pg_catalog.\"char\"" { return "\"char\"".to_owned(); };
     if sql_error_starts_with(type_name, "pg_catalog.") {
         return sql_error_slice_from(type_name, 11);

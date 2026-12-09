@@ -515,7 +515,7 @@ describe('generated PostgreSQL scalar evaluation', () => {
         expect(expression, name).not.toBeNull()
         const prepared = prepareCheckRust(expression!, undefined, context)
         if (prepared.kind === 'unsupported') throw new Error(`${name}: ${prepared.reason}`)
-        sources.push(`// ${name}\n${printCheckRustItems(prepared.evaluator.items)}`)
+        sources.push(`// ${name}\n${printCheckRustItems(prepared.evaluator.items)}\n`)
       }
       // A change to what an isolated case generates, such as a callable it newly needs, is
       // reviewed here.

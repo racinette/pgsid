@@ -38,6 +38,7 @@ CREATE TABLE kinds (
 );
 CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
+CREATE TABLE spans (span interval, CONSTRAINT span_present CHECK (span IS NOT NULL));
 CREATE TABLE grants (
   grantee oid,
   grantor oid,
@@ -345,16 +346,29 @@ func TestZeroInputIsOmitted(t *testing.T) {
 }
 
 // A value its Go type allows but the server cannot read fails the whole evaluation with a
-// conversion error whose cause names the input.
+// conversion error whose cause names the input, while an empty polygon (which pgx sends and
+// PostgreSQL rejects with 22P03) reports that SQL error on the check.
 func TestMalformedInput(t *testing.T) {
-	results, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
+	span := pgsid.IntervalOf(2147483647, 2147483647, 9223372036854775807)
+	results, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{Span: KnownCheckValue(&span)})
 	var conversion *pgsid.ConversionError
 	var input *CheckInputError
-	if results != nil || !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "area" {
-		t.Fatalf("empty polygon: %v %#v", results, err)
+	if results != nil || !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "span" {
+		t.Fatalf("extreme finite interval: %v %#v", results, err)
 	}
-	if err.Error() != "CHECK input area holds a malformed value" || errors.Unwrap(conversion) != error(input) {
-		t.Fatalf("empty polygon: %q", err.Error())
+	if err.Error() != "CHECK input span holds a malformed value" || errors.Unwrap(conversion) != error(input) {
+		t.Fatalf("extreme finite interval: %q", err.Error())
+	}
+	if _, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{}); err != nil {
+		t.Fatalf("an omitted interval: %v", err)
+	}
+	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
+	if err != nil || len(polygonResults) != 1 {
+		t.Fatalf("empty polygon: %v %#v", polygonResults, err)
+	}
+	var sqlErr *pgsid.SQLError
+	if _, failure := polygonResults[0].Result(); !errors.As(failure, &sqlErr) || sqlErr.SQLState() != "22P03" {
+		t.Fatalf("empty polygon result: %#v", failure)
 	}
 	if _, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{}); err != nil {
 		t.Fatalf("an omitted polygon: %v", err)

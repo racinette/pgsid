@@ -394,17 +394,17 @@ fn array_search_partial_run(input:ArrayValue,needle:ArrayElement,start:Int4Value
  let mut result=array_search_initial(&payload);
  let mut index=array_search_start(&payload);
  let mut values=make_array_arguments("pg_catalog.int4",2);
- while array_search_continues(&payload,index,result,all) {
+ while array_search_continues(&payload,index.clone(),result.clone(),all) {
   let a=array_search_needle(&payload);
-  let b=array_membership_element_at(&payload,index,false);
+  let b=array_membership_element_at(&payload,index.clone(),false);
   let pair=array_comparison_pair(a.clone(),b.clone(),true);
-  let mut compared=pair;
+  let mut compared=pair.clone();
   if array_pair_requires_scalar(pair) {
    let left=array_element_to_int4(a);let right=array_element_to_int4(b);
    compared=array_equality_step(sql__pg_catalog__int4eq__lrxe(left,right));
   };
-  result=array_search_result_step(&payload,index,compared);
-  values=array_search_append(values,result);
+  result=array_search_result_step(&payload,index.clone(),compared);
+  values=array_search_append(values,result.clone());
   index=array_text_next_index(index);
  }
  if all {
@@ -417,17 +417,17 @@ pub fn array_search_partial_probe()->BoolValue {
  let one=array_element_from_int4(make_int4_value(1));
  let start=make_int4_value(-2);
  let unknown_first=array_search_partial_array(-10,1);
- if array_search_partial_run(unknown_first.clone(),one.clone(),start,false)!=Int4Value::Unknown {return BoolValue::Value(false);};
+ if array_search_partial_run(unknown_first.clone(),one.clone(),start.clone(),false)!=Int4Value::Unknown {return BoolValue::Value(false);};
  if array_search_partial_run(unknown_first.clone(),one.clone(),make_int4_value(-1),false)!=make_int4_value(-1) {return BoolValue::Value(false);};
- if array_search_partial_run(unknown_first,one.clone(),start,true)!=Int4Value::Unknown {return BoolValue::Value(false);};
+ if array_search_partial_run(unknown_first,one.clone(),start.clone(),true)!=Int4Value::Unknown {return BoolValue::Value(false);};
  let known_first=array_search_partial_array(1,-10);
- if array_search_partial_run(known_first.clone(),one.clone(),start,false)!=make_int4_value(-2) {return BoolValue::Value(false);};
- if array_search_partial_run(known_first,one.clone(),start,true)!=Int4Value::Unknown {return BoolValue::Value(false);};
+ if array_search_partial_run(known_first.clone(),one.clone(),start.clone(),false)!=make_int4_value(-2) {return BoolValue::Value(false);};
+ if array_search_partial_run(known_first,one.clone(),start.clone(),true)!=Int4Value::Unknown {return BoolValue::Value(false);};
  let null_first=array_search_partial_array(-11,1);
- if array_search_partial_run(null_first.clone(),ArrayElement::Null,start,false)!=make_int4_value(-2) {return BoolValue::Value(false);};
- if array_search_partial_run(null_first,ArrayElement::Null,start,true)!=make_int4_value(1) {return BoolValue::Value(false);};
+ if array_search_partial_run(null_first.clone(),ArrayElement::Null,start.clone(),false)!=make_int4_value(-2) {return BoolValue::Value(false);};
+ if array_search_partial_run(null_first,ArrayElement::Null,start.clone(),true)!=make_int4_value(1) {return BoolValue::Value(false);};
  let null_unknown=array_search_partial_array(-11,-10);
- if array_search_partial_run(null_unknown,ArrayElement::Unknown,start,false)!=Int4Value::Unknown {return BoolValue::Value(false);};
+ if array_search_partial_run(null_unknown,ArrayElement::Unknown,start.clone(),false)!=Int4Value::Unknown {return BoolValue::Value(false);};
  if array_search_partial_run(ArrayValue::Null,ArrayElement::Unknown,Int4Value::Null,false)!=Int4Value::Null {return BoolValue::Value(false);};
  let empty=finish_array_constructor(make_array_arguments("pg_catalog.int4",2));
  if array_search_partial_run(empty,ArrayElement::Unknown,Int4Value::Null,true)!=make_int4_value(0) {return BoolValue::Value(false);};
@@ -436,11 +436,11 @@ pub fn array_search_partial_probe()->BoolValue {
  let no_nulls=array_search_partial_array(1,2);
  if array_search_partial_run(no_nulls,ArrayElement::Null,Int4Value::Null,false)!=Int4Value::Null {return BoolValue::Value(false);};
  let uncertain_null=array_search_partial_array(-10,1);
- let conditional=prepare_array_search(uncertain_null,ArrayElement::Null,start,true,false);
+ let conditional=prepare_array_search(uncertain_null,ArrayElement::Null,start.clone(),true,false);
  if array_search_initial(&conditional)!=Int4Value::Unknown {return BoolValue::Value(false);};
  let known_null=array_search_partial_array(-11,1);
  let missing=prepare_array_search(known_null.clone(),ArrayElement::Unknown,start,true,false);
- if array_search_initial(&missing)!=Int4Value::Error(make_sql_error(6822435)) {return BoolValue::Value(false);};
+ if array_search_initial(&missing)!=Int4Value::Error(make_sql_error_message(6822435,"could not identify an equality operator for type integer")) {return BoolValue::Value(false);};
  let null_start=prepare_array_search(known_null,ArrayElement::Unknown,Int4Value::Null,true,false);
  if array_search_initial(&null_start)!=Int4Value::Error(make_sql_error_message(3452548,"initial position must not be null")) {return BoolValue::Value(false);};
  let nonnull=array_search_partial_array(1,2);

@@ -649,26 +649,44 @@ it('owns comparison frames and preserves unavailable runtime states before field
         expected: { kind: 'Unimplemented' },
       },
       {
-        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Unknown,ArrayElement::Null,true,1,true))',
+        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Unknown,ArrayElement::Null,true,1,true,"integer","integer",1))',
         expected: { kind: 'Unknown' },
       },
       {
-        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,true,-1,true))',
+        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,true,-1,true,"integer","integer",1))',
         expected: { kind: 'Unknown' },
       },
       {
-        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,true,0,true))',
-        expected: { kind: 'Error', value: { state: undefinedFunction } },
+        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,true,0,true,"integer","integer",1))',
+        expected: {
+          kind: 'Error',
+          value: {
+            state: undefinedFunction,
+            message: 'could not identify an equality operator for type integer',
+          },
+        },
       },
       {
-        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,false,0,true))',
-        expected: { kind: 'Error', value: { state: mismatch } },
+        rust: 'sql__pg_catalog__record_eq__rc7m(record_comparison_pair(ArrayElement::Null,ArrayElement::Null,false,0,true,"integer","text",1))',
+        expected: {
+          kind: 'Error',
+          value: {
+            state: mismatch,
+            message: 'cannot compare dissimilar column types integer and text at record column 1',
+          },
+        },
       },
       { rust: 'record_frame_tail(Int4Value::Unknown)', expected: { kind: 'Unknown' } },
       { rust: 'record_frame_tail(make_int4_value(1))', expected: { kind: 'False' } },
       {
         rust: 'record_frame_tail(make_int4_value(0))',
-        expected: { kind: 'Error', value: { state: mismatch } },
+        expected: {
+          kind: 'Error',
+          value: {
+            state: mismatch,
+            message: 'cannot compare record types with different numbers of columns',
+          },
+        },
       },
     ]
     const helper = `

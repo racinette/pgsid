@@ -104,7 +104,7 @@ it('decodes stored range, multirange and flattened array fields with shared gram
     const probes = cases.map(({ kind, text, result }) => {
       const input = `literal_text_fields(make_text_value(${rustStringLiteral(text)}),${['range', 'multirange', 'array'].indexOf(kind)})`
       if (result.kind === 'Error')
-        return `return BoolValue::Value(array_is_null(${input})==BoolValue::Error(make_sql_error(${result.state})));`
+        return `return literal_fields_error_state(array_is_null(${input}),${result.state});`
       if (result.kind !== 'Value') throw new Error('Unexpected grammar result')
       return `let mut fields:Vec<ArrayElement>=Vec::new();${result.fields.map((field) => `fields.push(${field === null ? 'ArrayElement::Null' : `ArrayElement::Text(${rustStringLiteral(field)}.to_owned())`});`).join('')}return literal_fields_equal(${input},literal_text_fields_value(fields));`
     })
@@ -114,6 +114,10 @@ it('decodes stored range, multirange and flattened array fields with shared gram
       .files.push({
         path: 'tests/literal_fields.rs',
         source: `
+fn literal_fields_error_state(value:BoolValue,state:u32)->BoolValue {
+ if let BoolValue::Error(error)=value {return BoolValue::Value(error.state==state);};
+ BoolValue::Value(false)
+}
 fn literal_fields_equal(left:ArrayValue,right:ArrayValue)->BoolValue {
  if let ArrayValue::Value(a)=left {
   if let ArrayValue::Value(b)=right {
@@ -133,7 +137,7 @@ fn literal_fields_states()->BoolValue {
  while kind<3 {
   if array_is_null(literal_text_fields(TextValue::Null,kind as i32))!=BoolValue::Value(true){return BoolValue::Value(false);};
   if array_is_null(literal_text_fields(TextValue::Unknown,kind as i32))!=BoolValue::Unknown{return BoolValue::Value(false);};
-  if array_is_null(literal_text_fields(TextValue::Error(error),kind as i32))!=BoolValue::Error(error){return BoolValue::Value(false);};
+  if array_is_null(literal_text_fields(TextValue::Error(error.clone()),kind as i32))!=BoolValue::Error(error.clone()){return BoolValue::Value(false);};
   kind+=1;
  };
  let original=literal_text_fields(make_text_value("[a,z]"),0);

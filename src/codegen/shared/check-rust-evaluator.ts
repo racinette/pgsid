@@ -275,10 +275,10 @@ const formatSqlTypeBe = (type: string): string => {
       : `${quoteSimpleSqlIdent(schema)}.${quoteSimpleSqlIdent(name)}`
   }
   const range = rangeTypeProfile(type) ?? multirangeTypeProfile(type)
-  if (range) return formatSqlTypeBe(range.identity)
+  if (range && range.identity !== type) return formatSqlTypeBe(range.identity)
   if (anonymousRecordProfile(type)) return 'record'
   const composite = compositeProfile(type)
-  if (composite) return formatSqlTypeBe(composite.identity)
+  if (composite && composite.identity !== type) return formatSqlTypeBe(composite.identity)
   if (type.startsWith('domain:')) {
     const domain = domainElementDefinition(type)
     if (domain) {

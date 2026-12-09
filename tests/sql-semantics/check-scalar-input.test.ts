@@ -34,8 +34,8 @@ fn array_typmod_probe(source:TextValue,expected:TextValue,selected:i32)->BoolVal
  let payload=prepare_array_text(source,false,1);
  let mut builder=make_array_arguments(identity.as_str(),family);
  let mut index=make_int4_value(0);
- while array_text_has_event(&payload,index) {
-  let text=array_text_event_at(&payload,index);let mut element=array_element_from_text(text.clone());
+ while array_text_has_event(&payload,index.clone()) {
+  let text=array_text_event_at(&payload,index.clone());let mut element=array_element_from_text(text.clone());
   if selected==8 {element=array_element_from_numeric(scalar_numeric_from_text(text.clone()));};
   if selected==9 || selected==10 {element=array_element_from_bit(bit_from_text(text.clone()));};
   if selected==11 {element=array_element_from_time(time_from_text_zone(text.clone(),0,"",false,false));};
@@ -99,7 +99,7 @@ pub fn scalar_input_probe(source:TextValue,expected:TextValue,mode:Int4Value)->B
   if let NumericValue::Null=number {actual=TextValue::Null;};
   if let NumericValue::Value(value)=number {actual=TextValue::Value(numeric_text(&value));};
  };
- if selected==5 {actual=enum_to_text(scalar_enum_from_text(source,"\0new\0雪\0NULL",4),"\0new\0雪\0NULL",4);};
+ if selected==5 {actual=enum_to_text(scalar_enum_from_text(source,"\0new\0雪\0NULL",4,"input_label"),"\0new\0雪\0NULL",4);};
  if let TextValue::Error(error)=actual {return BoolValue::Error(error);};
  if let TextValue::Unknown=actual {return BoolValue::Unknown;};
  BoolValue::Value(actual==expected)

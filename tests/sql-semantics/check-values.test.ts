@@ -685,7 +685,11 @@ it('leaves a text past the engine’s longest string to the database, as a value
   const refused = [
     ["repeat('ab', 536870912)", '54000', 'requested length too large'],
     ["rpad('a', 268435455)", '54000', 'requested length too large'],
-    ["bpchar('a'::bpchar, 1073741824, true)", 'XX000', ''],
+    [
+      "bpchar('a'::bpchar, 1073741824, true)",
+      'XX000',
+      'invalid memory alloc request size 1073741824',
+    ],
   ] as const
   const sqls = refused.map(([sql]) => sql)
   expect(run(sqls)).toEqual(refused.map(([sql, code]) => [sql, { kind: 'error', code }]))
@@ -745,7 +749,13 @@ for (const [sql, expected] of longTexts)
 it('decides textcat past MaxAllocSize from the operands’ lengths, folded', async () => {
   await answered()
   expect(evaluateBound([entryOf("repeat('€', 179000000) || repeat('€', 179000000)")])).toEqual([
-    { kind: 'Error', value: { state: parseInt('XX000', 36), message: '' } },
+    {
+      kind: 'Error',
+      value: {
+        state: parseInt('XX000', 36),
+        message: 'invalid memory alloc request size 1074000004',
+      },
+    },
   ])
 }, 240_000)
 

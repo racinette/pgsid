@@ -208,16 +208,9 @@ const platformDependentCases = new Map<string, string>([
     'world_028_axis_guides.guide_projections.projection_distance',
   ],
 ])
-const sessionDependentCases = new Map<string, string>([
-  [
-    '036_identifier_names/identifier_utf8/identifier_wire',
-    'world_036_identifier_names.registry_names.identifier_wire',
-  ],
-  [
-    '039_report_cursors/label_unicode_wire/cursor_wire',
-    'world_039_report_cursors.cursor_labels.cursor_wire',
-  ],
-])
+// Cases whose wire encoding depends on client_encoding were listed here before the harness
+// declared clientEncoding: 'UTF8' matching PGlite's session.
+const sessionDependentCases = new Map<string, string>()
 const binaryContextCases = new Map([...platformDependentCases, ...sessionDependentCases])
 // Checks reading XML text sent as a parameter that is well-formed only as a document or only as
 // content: the server reads it by the session's XML option, so the check waits on that option.

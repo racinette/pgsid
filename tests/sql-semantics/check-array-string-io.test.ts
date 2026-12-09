@@ -388,10 +388,10 @@ fn string_probe_join(cells:ArrayArguments,delimiter:TextValue,marker:TextValue)-
 }
 pub fn array_string_partial_probe()->BoolValue {
  let first=make_sql_error(3452547);let second=make_sql_error(3452582);
- let split=sql__pg_catalog__string_to_array__umps(TextValue::Error(first),TextValue::Error(second),TextValue::Null,true,true);
+ let split=sql__pg_catalog__string_to_array__umps(TextValue::Error(first.clone()),TextValue::Error(second),TextValue::Null,true,true);
  let failed=prepare_array_output(split);
  if failed.state!= -2 || failed.error!=first {return BoolValue::Value(false);};
- let null_error=sql__pg_catalog__string_to_array__umps(TextValue::Null,TextValue::Unknown,TextValue::Error(first),false,false);
+ let null_error=sql__pg_catalog__string_to_array__umps(TextValue::Null,TextValue::Unknown,TextValue::Error(first.clone()),false,false);
  let null_error_plan=prepare_array_output(null_error);
  if null_error_plan.state!= -2 || null_error_plan.error!=first {return BoolValue::Value(false);};
  let empty=sql__pg_catalog__string_to_array__umps(make_text_value(""),TextValue::Unknown,TextValue::Unknown,false,false);
@@ -413,13 +413,13 @@ pub fn array_string_partial_probe()->BoolValue {
  if string_probe_join(cells.clone(),TextValue::Unknown,TextValue::Null)!=make_text_value("a") {return BoolValue::Value(false);};
  if string_probe_join(cells.clone(),make_text_value("|"),TextValue::Unknown)!=TextValue::Unknown {return BoolValue::Value(false);};
  if string_probe_join(cells.clone(),TextValue::Null,TextValue::Unknown)!=TextValue::Null {return BoolValue::Value(false);};
- if string_probe_join(cells,make_text_value("|"),TextValue::Error(first))!=TextValue::Error(first) {return BoolValue::Value(false);};
+ if string_probe_join(cells,make_text_value("|"),TextValue::Error(first.clone()))!=TextValue::Error(first.clone()) {return BoolValue::Value(false);};
  let mut nulls=make_array_arguments("pg_catalog.text",8);
  nulls=append_array_argument(nulls,ArrayElement::Null);nulls=append_array_argument(nulls,ArrayElement::Null);
  if string_probe_join(nulls.clone(),TextValue::Unknown,TextValue::Null)!=make_text_value("") {return BoolValue::Value(false);};
  if string_probe_join(nulls,TextValue::Unknown,make_text_value(""))!=TextValue::Unknown {return BoolValue::Value(false);};
  let mut uncertain=make_array_arguments("pg_catalog.text",8);
- uncertain=append_array_argument(uncertain,ArrayElement::Unknown);uncertain=append_array_argument(uncertain,ArrayElement::Error(first));
+ uncertain=append_array_argument(uncertain,ArrayElement::Unknown);uncertain=append_array_argument(uncertain,ArrayElement::Error(first.clone()));
  if string_probe_join(uncertain,make_text_value("|"),TextValue::Null)!=TextValue::Error(first) {return BoolValue::Value(false);};
  BoolValue::Value(true)
 }

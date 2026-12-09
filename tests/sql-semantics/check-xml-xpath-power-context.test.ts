@@ -140,7 +140,7 @@ it('admits captured native XPath decimal powers through settings without assumin
                         f.source +
                         `
 pub fn xpath_power_context_probe(input:TextValue,expected:Int4Value)->BoolValue {
- if let TextValue::Value(words)=input {let profile=xpath_power_context(words.as_str());let count=Int4Value::Value(profile.bits.len() as i32);return sql__pg_catalog__int4eq__lrxe(count,expected);};BoolValue::Unknown
+ if let TextValue::Value(words)=input {let profile=xpath_power_context(words.as_str(),false);let count=Int4Value::Value(profile.bits.len() as i32);return sql__pg_catalog__int4eq__lrxe(count,expected);};BoolValue::Unknown
 }
 `,
                     }

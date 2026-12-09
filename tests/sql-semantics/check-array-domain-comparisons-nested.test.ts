@@ -557,7 +557,7 @@ it('preserves partial nested cells, safe quantified recovery, incoming errors an
       const declarations: string[] = []
       const args = check.inputs.map((input, i) => {
         const variable = 'argument_' + i
-        declarations.push(`let ${variable}=partial_${input.name}(mode);`)
+        declarations.push(`let ${variable}=partial_${input.name}(mode.clone());`)
         return variable
       })
       wrappers.push(

@@ -49,7 +49,7 @@ it('separates range grammar from ordered subtype input, skips omitted domain bou
         path: 'tests/range_input_plan.rs',
         source: String.raw`
 fn range_input_plan_bound(input:TextValue,domain:bool)->ArrayElement {
- let parsed=range_input_bound(input,2,false,false,0,false,"",0);
+ let parsed=range_input_bound(input,2,false,false,0,false,"",0,"");
  if domain {
   if let ArrayElement::Null=parsed {return ArrayElement::Error(make_sql_error(3505682));};
   if let ArrayElement::Int4(number)=parsed {
@@ -80,7 +80,7 @@ pub fn range_input_plan_probe(mode:Int4Value,input:TextValue,expected:TextValue)
   if selected==6 {return BoolValue::Value(range_text_state(plan.clone())==BoolValue::Value(false) && range_text_bound(plan.clone(),false)==make_text_value("") && range_text_bound(plan.clone(),true)==make_text_value("") && range_text_bound_present(plan.clone(),false) && range_text_bound_present(plan.clone(),true));};
   if selected==7 {return BoolValue::Value(range_text_state(plan.clone())==BoolValue::Value(false) && range_text_bound(plan.clone(),false)==make_text_value(" 1") && range_text_bound(plan.clone(),true)==make_text_value(" 3 ") && range_text_flags(plan.clone())==make_text_value("[)"));};
   if selected==8 {return BoolValue::Value(range_text_state(plan.clone())==BoolValue::Unknown && range_text_needs_bounds(plan.clone())==false && range_text_bound_present(plan.clone(),false)==false && range_text_bound(plan.clone(),false)==TextValue::Null && range_text_bound(plan.clone(),true)==TextValue::Null);};
-  if selected==9 {return BoolValue::Value(range_text_state(plan.clone())==BoolValue::Error(make_sql_error(3484946)) && range_text_bound(plan.clone(),false)==TextValue::Null && range_text_bound(plan.clone(),true)==TextValue::Null && range_text_flags(plan.clone())==TextValue::Null);};
+  if selected==9 {return BoolValue::Value(range_text_state(plan.clone())==BoolValue::Error(make_sql_error_message(3484946,"malformed range literal: \"[first,second]trailing\"")) && range_text_bound(plan.clone(),false)==TextValue::Null && range_text_bound(plan.clone(),true)==TextValue::Null && range_text_flags(plan.clone())==TextValue::Null);};
   let mut type_name="public.continuous_span".to_owned();
   let mut canonical:i32=1;let mut comparison:i32=2;
   if selected==0 {type_name="pg_catalog.int4range".to_owned();canonical=2;};

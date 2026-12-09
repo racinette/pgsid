@@ -172,7 +172,13 @@ describe('CHECK PostgreSQL Unicode data foundation', () => {
       for (const count of [-1n, 268435455n, 2147483647n, 9223372036854775807n])
         expect(functions.unicodeAllocationSize(count)).toEqual({
           kind: 'Error',
-          value: { state: 56966976, message: '' },
+          value: {
+            state: 56966976,
+            message:
+              count >= 0n && count <= 2305843009213693950n
+                ? `invalid memory alloc request size ${(count + 1n) * 4n}`
+                : 'invalid memory alloc request size',
+          },
         })
 
       const lines =
@@ -215,7 +221,7 @@ fn decode(value: &str) -> String {
     }
     for form in ["", "NFK", "NFX", " NFC", "NFC ", "ＮＦＣ", "nfck"] { assert_eq!(unicode_normalization_form(form),0); }
     for count in [0,1,268435454] { assert!(unicode_allocation_size(count) == BoolValue::Value(true)); }
-    for count in [-1,268435455,2147483647,i64::MAX] { assert!(unicode_allocation_size(count) == BoolValue::Error(make_sql_error(56966976))); }
+    for count in [-1,268435455,2147483647,i64::MAX] { assert!(matches!(unicode_allocation_size(count), BoolValue::Error(ref e) if e.state == 56966976)); }
     assert!(unicode_data_version() == make_text_value("16.0"));
     assert!(unicode_icu_data_version() == make_text_value("16.0"));
     assert!(unicode_icu_profile("") == TextValue::Null);

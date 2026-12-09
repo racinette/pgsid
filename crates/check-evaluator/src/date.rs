@@ -25,7 +25,7 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
     if year == -2147483647 - 1 {
         return Int4Value::Error(sql_error_date_ymd(
             DATE_FIELD_OVERFLOW,
-            "date out of range: ",
+            "date field value out of range: ",
             year,
             month,
             day,
@@ -39,7 +39,7 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
         return Int4Value::Error(sql_error_date_ymd(
             DATE_FIELD_OVERFLOW,
             "date field value out of range: ",
-            year,
+            calendar_year,
             month,
             day,
         ));
@@ -57,7 +57,7 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
         return Int4Value::Error(sql_error_date_ymd(
             DATE_FIELD_OVERFLOW,
             "date field value out of range: ",
-            year,
+            calendar_year,
             month,
             day,
         ));
@@ -66,7 +66,7 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
         return Int4Value::Error(sql_error_date_ymd(
             DATE_FIELD_OVERFLOW,
             "date out of range: ",
-            year,
+            calendar_year,
             month,
             day,
         ));
@@ -82,5 +82,15 @@ fn calendar_days_from_ymd(year: i32, month: i32, day: i32) -> Int4Value {
     let leap_adjustment = julian_year / 4 - century + century / 4;
     let month_adjustment = 7834 * julian_month / 256 + day;
     let julian = base + leap_adjustment + month_adjustment;
-    make_int4_value(julian - 2451545)
+    let days = julian - 2451545;
+    if days < -2451545 || days >= 2145031949 {
+        return Int4Value::Error(sql_error_date_ymd(
+            DATE_FIELD_OVERFLOW,
+            "date out of range: ",
+            calendar_year,
+            month,
+            day,
+        ));
+    }
+    make_int4_value(days)
 }

@@ -453,9 +453,9 @@ pub fn transition_probe(mode:Int4Value,operation:Int4Value)->BoolValue {
   let left=transition_probe_array(width,selected,false);let right=transition_probe_array(width,selected,true);
   let mut x=make_float8_value(2.0f64);let mut y=make_float8_value(3.0f64);
   if selected==9 {x=make_float8_value(1.0f64/0.0f64);};
-  if selected==12 {y=Float8Value::Error(make_sql_error(3452582));x=y;};
+  if selected==12 {y=Float8Value::Error(make_sql_error(3452582));x=y.clone();};
   if selected==13 {x=Float8Value::Null;};if selected==14 {x=Float8Value::Unknown;};
-  if selected==16 {y=Float8Value::Error(make_sql_error(56966976));x=y;};
+  if selected==16 {y=Float8Value::Error(make_sql_error(56966976));x=y.clone();};
   ${dispatch.join('\n')}
  };};BoolValue::Unknown
 }

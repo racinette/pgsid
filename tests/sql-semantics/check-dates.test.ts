@@ -382,12 +382,16 @@ describe('portable Rust CHECK dates', () => {
           ).rows[0]!.binary
           expect(result).toEqual({ kind: 'Value', value: Buffer.from(hex, 'hex').readInt32BE() })
         } else {
-          await expect(
-            pg.query('SELECT make_date($1,$2,$3)', [year, month, day]),
-          ).rejects.toMatchObject({ code: '22008' })
+          const pgError = await pg
+            .query('SELECT make_date($1,$2,$3)', [year, month, day])
+            .catch((error: { code?: string; message?: string }) => error)
+          expect(pgError).toMatchObject({ code: '22008' })
           expect(result).toEqual({
             kind: 'Error',
-            value: { state: Number.parseInt('22008', 36), message: '' },
+            value: {
+              state: Number.parseInt('22008', 36),
+              message: (pgError as { message: string }).message,
+            },
           })
         }
       }
@@ -408,7 +412,7 @@ describe('portable Rust CHECK dates', () => {
     for (const payload of [-2451546, 2145031949])
       expect(runtime.makeDateValue(payload)).toEqual({
         kind: 'Error',
-        value: { state: Number.parseInt('22008', 36), message: '' },
+        value: { state: Number.parseInt('22008', 36), message: 'date out of range' },
       })
     for (const nulls of ['pointers', 'structs']) {
       const root = join(directory, nulls)

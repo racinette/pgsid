@@ -10,7 +10,8 @@ fn requirement_masks_preserve_independent_causes_and_opaque_inputs() {
     assert_eq!(check_requirement_merge(16, 16), 16);
     assert_eq!(check_requirement_merge(511, 256), 511);
     assert_eq!(check_requirement_merge(511, 512), 1023);
-    for invalid in [-1, -2, i32::MIN, 1024, i32::MAX] {
+    assert_eq!(check_requirement_merge(1023, 1024), 2047);
+    for invalid in [-1, -2, i32::MIN, 2048, i32::MAX] {
         assert_eq!(check_requirement_merge(invalid, 16), -1);
         assert_eq!(check_requirement_merge(16, invalid), -1);
         assert!(matches!(check_requirement_message(invalid), TextValue::Unknown));
@@ -41,6 +42,7 @@ fn requirement_messages_distinguish_missing_implementation_from_execution_contex
         (128, "original XML storage"),
         (256, "namespace mapping values"),
         (512, "longest string or array"),
+        (1024, "mathLibrary: musl"),
     ] {
         let TextValue::Value(message) = check_requirement_message(code) else {
             panic!("missing diagnostic for {code}");
@@ -67,22 +69,24 @@ fn requirement_waits_name_only_the_declarable_settings() {
     assert_eq!(waits(8), ["sql.codegen.checks.xpathRecursionLimit"]);
     assert_eq!(waits(16), ["sql.codegen.checks.extraFloatDigits"]);
     assert_eq!(waits(64), ["sql.codegen.checks.serverEncoding"]);
+    assert_eq!(waits(1024), ["sql.codegen.checks.mathLibrary"]);
     for code in [2, 4, 32, 128, 256, 512] {
         assert!(waits(code).is_empty(), "{code}");
     }
     assert_eq!(
-        waits(1023),
+        waits(2047),
         [
             "sql.codegen.checks.xpathPowerOfTenBits",
             "sql.codegen.checks.xpathRecursionLimit",
             "sql.codegen.checks.extraFloatDigits",
             "sql.codegen.checks.serverEncoding",
+            "sql.codegen.checks.mathLibrary",
         ]
     );
-    for invalid in [-1, 0, 1024] {
+    for invalid in [-1, 0, 2048] {
         assert!(waits(invalid).is_empty(), "{invalid}");
     }
-    for bit in 0..10 {
+    for bit in 0..11 {
         let code = 1 << bit;
         let TextValue::Value(message) = check_requirement_message(code) else { panic!("missing diagnostic for {code}") };
         for wait in waits(code) {

@@ -91,7 +91,8 @@ pub fn jsonpath_execution_probe(document: TextValue, path: TextValue, variables:
   } else {
    if utf8 { answer = jsonpath_match_opr_utf8(input, query); } else { answer = sql__pg_catalog__jsonb_path_match_opr__juo6(input, query); };
   };
-  if let BoolValue::Error(failure) = answer { result = JsonbValue::Error(failure); };
+  let answer_err = answer.clone();
+  if let BoolValue::Error(failure) = answer_err { result = JsonbValue::Error(failure); };
   if let BoolValue::Null = answer { result = JsonbValue::Null; };
   if let BoolValue::Value(known) = answer { result = jsonpath_execution_boolean(known); };
   if let BoolValue::Unimplemented = answer { result = JsonbValue::Unimplemented; };

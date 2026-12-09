@@ -44,7 +44,7 @@ it('interleaves owned multirange member scans with subtype conversion and normal
  let mut cursor:MultirangeTextPayload=initial;
  while multirange_text_has_member(&cursor) {
   let text=multirange_text_member(&cursor);
-  let member=multirange_plan_member(mode,text);
+  let member=multirange_plan_member(mode.clone(),text);
   cursor=append_multirange_text(cursor,member);
  }
  let result=multirange_plan_finish(mode,cursor);
@@ -89,7 +89,7 @@ fn multirange_plan_support(mode:i32)->RangeSupport {
 }
 fn multirange_plan_bound(input:TextValue,mode:i32)->ArrayElement {
  if mode==3 {return ArrayElement::Error(make_sql_error(3452582));};
- let parsed=range_input_bound(input,2,false,false,0,false,"",0);
+ let parsed=range_input_bound(input,2,false,false,0,false,"",0,"");
  if mode==2 {if let ArrayElement::Int4(number)=parsed {if number<=0 {return ArrayElement::Error(make_sql_error(3505720));};};};
  parsed
 }

@@ -22,6 +22,7 @@ import {
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { goCheckInputHelperNames } from '../../src/codegen/go/sql/check-inputs.js'
 import { goDeclarations } from '../support/go-declarations.js'
+import { writeGoModule } from '../support/go-module.js'
 import { importTypescriptChecks, writeGoChecks } from './check-production.js'
 import {
   goCheckEntryTest,
@@ -129,6 +130,9 @@ describe('catalog CHECK lowering', () => {
     await pg.exec(`CREATE TABLE public.logged (
       plain text,
       CONSTRAINT logfile_unknown CHECK (pg_current_logfile(plain) IS NULL)
+    )`)
+    await pg.exec(`CREATE TABLE public.logged_empty (
+      CONSTRAINT logfile_empty_unknown CHECK (pg_current_logfile() IS NULL)
     )`)
   })
 
@@ -483,7 +487,7 @@ func TestMixedChecks(t *testing.T) {
   for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
   if _, ok := checkRustInt4(KnownCheckValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
   if value, ok := checkRustInt4(KnownCheckValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
-  if value, _, _ := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  if value, _, _ := checkRustText(NullCheckValue[*string](), false, ""); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming, _ := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
@@ -811,10 +815,10 @@ func TestMixedChecks(t *testing.T) {
         )
       ).rows,
     ).toEqual([{ strict: false, volatility: 'v' }])
-    const unsupported = catalog.tables.find((item) => item.name === 'logged')!
+    const logged = catalog.tables.find((item) => item.name === 'logged')!
     const plan = lowerTableCheck(
-      unsupported,
-      unsupported.constraints.find((item) => item.name === 'logfile_unknown')!,
+      logged,
+      logged.constraints.find((item) => item.name === 'logfile_unknown')!,
     )!
     expect(plan.expression).toEqual({
       kind: 'uncertain',
@@ -822,6 +826,9 @@ func TestMixedChecks(t *testing.T) {
       reason: 'context',
     })
     expect(plan.inputs).toEqual(['plain'])
+    // A table whose CHECK cannot be evaluated locally and whose columns are not read by the
+    // evaluator emits no input codecs in TypeScript or Go.
+    const unsupported = catalog.tables.find((item) => item.name === 'logged_empty')!
     const typescriptInputs = (source: string) =>
       declaredFunctions(source).filter((name) => typescriptCheckInputHelperNames.includes(name))
     expect(typescriptInputs(renderTypescriptSchemaCheckArtifacts([unsupported]).checks)).toEqual([])
@@ -1365,7 +1372,7 @@ func TestPartialCheckInputs(t *testing.T) {
     try {
       const helperDir = join(directory, 'pgsid', 'pgx')
       await mkdir(helperDir, { recursive: true })
-      await writeFile(join(directory, 'go.mod'), 'module example.com/checks\n\ngo 1.24\n')
+      await writeGoModule(directory, 'example.com/checks')
       // The queries' helper package, as the Go target renders it: with the parameters' reading.
       const goSupport = renderGoSchemaCheckArtifacts(
         [plans[0]!.table],

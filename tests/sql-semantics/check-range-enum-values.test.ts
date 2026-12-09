@@ -259,7 +259,10 @@ fn enum_span_context()->BoolValue {
   if range_to_text(opaque)!=range_to_text(RangeValue::Value(payload.clone())) {return BoolValue::Value(false);};
   if range_is_null(enum_span_input(make_text_value("[z,a]"),0,0))!=BoolValue::Unknown {return BoolValue::Value(false);};
   let failed=enum_span_input(make_text_value("[bad,a]"),0,0);
-  if range_is_null(failed)!=BoolValue::Error(make_sql_error(3484946)) {return BoolValue::Value(false);};
+  let failed_null=range_is_null(failed);
+  let mut failed_ok=false;
+  if let BoolValue::Error(error)=failed_null {failed_ok=error.state==3484946;};
+  if failed_ok==false {return BoolValue::Value(false);};
   let mixed=range_with_enum_definition(RangeValue::Value(payload.clone()),${rustStringLiteral(['other', ...labels.slice(1)].join('\0'))},${labels.length});
   if sql__pg_catalog__range_eq__loxq(RangeValue::Value(payload),mixed)!=BoolValue::Unimplemented {return BoolValue::Value(false);};
   return BoolValue::Value(true);

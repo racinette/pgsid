@@ -365,7 +365,7 @@ it('retains partial cells, argument-order errors and independent owned array res
           String.raw`
 pub fn array_transform_owned_probe()->BoolValue {
  let first=make_sql_error(3452547);let second=make_sql_error(3452582);
- let error_a=ArrayValue::Error(first);let error_b=ArrayElement::Error(second);
+ let error_a=ArrayValue::Error(first.clone());let error_b=ArrayElement::Error(second.clone());
  let appended=sql__pg_catalog__array_append__k9mc(error_a.clone(),error_b.clone(),"pg_catalog.int4",2);
  let mut first_error=false; if let ArrayValue::Error(error)=appended {first_error=error==first;}; if first_error==false {return BoolValue::Value(false);};
  let prepended=sql__pg_catalog__array_prepend__0tgl(error_b,error_a,"pg_catalog.int4",2);

@@ -375,15 +375,15 @@ fn rewrite_partial_run(original:ArrayValue,needle:ArrayElement,replacement:Array
  let mut index=make_int4_value(0);let mut result=array_search_initial(&plan);
  let mut output=make_array_arguments("pg_catalog.int4",2);
  let mut changed=make_bool_value(false);
- while array_rewrite_continues(&plan,index,result) {
-  let a=array_membership_element_at(&plan,index,false);let b=array_rewrite_needle(&plan);
-  let pair=array_comparison_pair(a.clone(),b.clone(),true);let mut compared=pair;
+ while array_rewrite_continues(&plan,index.clone(),result.clone()) {
+  let a=array_membership_element_at(&plan,index.clone(),false);let b=array_rewrite_needle(&plan);
+  let pair=array_comparison_pair(a.clone(),b.clone(),true);let mut compared=pair.clone();
   if array_pair_requires_scalar(pair) {
    let left=array_element_to_int4(a);let right=array_element_to_int4(b);
    compared=array_equality_step(sql__pg_catalog__int4eq__lrxe(left,right));
   };
-  output=array_rewrite_step(output,&plan,index,compared,remove);
-  changed=array_bitmap_union(changed,array_rewrite_changed(&plan,compared,remove));
+  output=array_rewrite_step(output,&plan,index.clone(),compared.clone(),remove);
+  changed=array_bitmap_union(changed,array_rewrite_changed(&plan,compared.clone(),remove));
   result=compared;index=array_text_next_index(index);
  }
  finish_array_rewrite(original,&plan,output,remove,changed)
@@ -406,19 +406,19 @@ pub fn array_rewrite_partial_probe()->BoolValue {
  let original_plan=prepare_array_output(original);
  if array_element_to_int4(original_plan.elements[1].clone())!=make_int4_value(1) {return BoolValue::Value(false);};
  let first=make_sql_error(3452547);let second=make_sql_error(3452582);
- let failed=prepare_array_rewrite(ArrayValue::Error(first),ArrayElement::Error(second),ArrayElement::Unknown,false,true);
- if array_search_initial(&failed)!=Int4Value::Error(first) {return BoolValue::Value(false);};
- let null_failed=prepare_array_rewrite(ArrayValue::Null,one.clone(),ArrayElement::Error(second),false,true);
+ let failed=prepare_array_rewrite(ArrayValue::Error(first.clone()),ArrayElement::Error(second.clone()),ArrayElement::Unknown,false,true);
+ if array_search_initial(&failed)!=Int4Value::Error(first.clone()) {return BoolValue::Value(false);};
+ let null_failed=prepare_array_rewrite(ArrayValue::Null,one.clone(),ArrayElement::Error(second.clone()),false,true);
  if array_search_initial(&null_failed)!=Int4Value::Error(second) {return BoolValue::Value(false);};
  let empty=finish_array_constructor(make_array_arguments("pg_catalog.int4",2));
  let empty_plan=prepare_array_rewrite(empty.clone(),ArrayElement::Unknown,ArrayElement::Unknown,false,false);
  let empty_output=finish_array_rewrite(empty,&empty_plan,make_array_arguments("pg_catalog.int4",2),false,make_bool_value(false));
  if sql__pg_catalog__cardinality__m1rn(empty_output)!=make_int4_value(0) {return BoolValue::Value(false);};
  let missing=prepare_array_rewrite(rewrite_partial_input(),ArrayElement::Unknown,ArrayElement::Unknown,false,false);
- if array_search_initial(&missing)!=Int4Value::Error(make_sql_error(6822435)) {return BoolValue::Value(false);};
+ if array_search_initial(&missing)!=Int4Value::Error(make_sql_error_message(6822435,"could not identify an equality operator for type integer")) {return BoolValue::Value(false);};
  let plan=prepare_array_rewrite(rewrite_partial_input(),one,two,true,true);
  let uncertain=array_rewrite_step(make_array_arguments("pg_catalog.int4",2),&plan,make_int4_value(0),Int4Value::Unknown,true);
- let later_error=array_rewrite_step(uncertain,&plan,make_int4_value(1),Int4Value::Error(first),true);
+ let later_error=array_rewrite_step(uncertain,&plan,make_int4_value(1),Int4Value::Error(first.clone()),true);
  let error_result=finish_array_rewrite(rewrite_partial_input(),&plan,later_error,true,BoolValue::Unknown);
  let error_plan=prepare_array_output(error_result);
  if error_plan.state!= -2 || error_plan.error!=first {return BoolValue::Value(false);};

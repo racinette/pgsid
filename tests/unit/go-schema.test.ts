@@ -126,7 +126,7 @@ describe('renderGoSchemaArtifacts', () => {
       artifact.path.endsWith('/checks.go'),
     )!.content
     expect(checks).toContain('func checkInputInteger[')
-    expect(checks).not.toContain('func checkInputText[')
+    expect(checks).toContain('func checkInputText[')
     expect(checks).not.toContain('func checkInputBoolean[')
     expect(checks).not.toContain('func checkInputFloat[')
   })

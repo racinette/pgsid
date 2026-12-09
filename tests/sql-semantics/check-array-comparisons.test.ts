@@ -669,11 +669,11 @@ fn array_comparison_probe(left:ArrayValue,right:ArrayValue,equality:bool)->Int4V
  let payload=prepare_array_comparison(left,right,equality,true);
  let mut result=array_comparison_initial(&payload);
  let mut index=make_int4_value(0);
- while array_comparison_continues(&payload,index,result) {
-  let left_cell=array_comparison_element_at(&payload,index,false);
-  let right_cell=array_comparison_element_at(&payload,index,true);
+ while array_comparison_continues(&payload,index.clone(),result.clone()) {
+  let left_cell=array_comparison_element_at(&payload,index.clone(),false);
+  let right_cell=array_comparison_element_at(&payload,index.clone(),true);
   let pair=array_comparison_pair(left_cell.clone(),right_cell.clone(),equality);
-  if array_pair_requires_scalar(pair) {
+  if array_pair_requires_scalar(pair.clone()) {
    let a=array_element_to_int4(left_cell);
    let b=array_element_to_int4(right_cell);
    if equality {result=array_equality_step(sql__pg_catalog__int4eq__lrxe(a,b));}
@@ -695,7 +695,7 @@ pub fn array_comparison_owned_probe()->BoolValue {
  if array_comparison_probe(first,shifted,false)!=Int4Value::Unknown {return BoolValue::Value(false);};
  let no_equality=finish_array_constructor(make_array_arguments("pg_catalog.\"json\"",11));
  let unavailable=prepare_array_comparison(no_equality.clone(),no_equality.clone(),true,false);
- if array_comparison_initial(&unavailable)!=Int4Value::Error(make_sql_error(6822435)) {return BoolValue::Value(false);};
+ if array_comparison_initial(&unavailable)!=Int4Value::Error(make_sql_error_message(6822435,"could not identify an equality operator for type json")) {return BoolValue::Value(false);};
  let error_plan=prepare_array_comparison(ArrayValue::Null,ArrayValue::Error(make_sql_error(3452582)),true,true);
  if array_comparison_initial(&error_plan)!=Int4Value::Error(make_sql_error(3452582)) {return BoolValue::Value(false);};
  let unknown_plan=prepare_array_comparison(ArrayValue::Null,ArrayValue::Unknown,true,true);
