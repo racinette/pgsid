@@ -3,7 +3,12 @@ import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
-import { domainMessageName, plannedFirst, serverCheckGroups } from '../shared/check-inputs.js'
+import {
+  domainMessageName,
+  hasRuntimePlanning,
+  plannedFirst,
+  serverCheckGroups,
+} from '../shared/check-inputs.js'
 import { parameterInputReading, type TypescriptCodec } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
 
@@ -211,7 +216,10 @@ export function typescriptParameterParts(
       catalog.tables,
     )
     const checks = groups.flatMap((group) => group.checks)
-    return checks.length !== declared || checks.some((check) => plannedFirst(check.plan))
+    return (
+      checks.length !== declared ||
+      checks.some((check) => plannedFirst(check.plan) || hasRuntimePlanning(check.plan))
+    )
   }
 
   const read = (

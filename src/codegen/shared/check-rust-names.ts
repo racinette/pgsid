@@ -8,6 +8,8 @@ export interface CheckConstraintIdentity {
   owner: string
   constraint: string
   declaredOn?: { schema: string; owner: string }
+  // Runtime planning-time constant probe for a CHECK, named apart from the CHECK's verdict entry.
+  planning?: true
 }
 
 function identityParts(identity: CheckConstraintIdentity): string[] {
@@ -18,6 +20,7 @@ function identityParts(identity: CheckConstraintIdentity): string[] {
   )
     parts.push('from', identity.declaredOn.schema, identity.declaredOn.owner)
   parts.push(identity.constraint)
+  if (identity.planning) parts.push('planning')
   return parts
 }
 

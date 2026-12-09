@@ -20,6 +20,7 @@ import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
   checkedRelations,
   domainMessageName,
+  hasRuntimePlanning,
   notNullColumns,
   plannedFirst,
   serverCheckGroups,
@@ -47,7 +48,16 @@ type Prepared = ReturnType<typeof prepareCheckRustGroup>
 type PreparedCheck = Prepared['checks'][number]
 type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
 
-type RustPlannedCheck = { owner: string; constraint: string; prepared: PreparedCheck; hint: string }
+type RustPlannedCheck = {
+  owner: string
+  constraint: string
+  prepared: PreparedCheck
+  hint: string
+  plannedFirst: boolean
+  planFails: boolean
+  hasDynamicPlan: boolean
+  planningHint?: string
+}
 
 export interface RustCheckPlan {
   groups: readonly {
@@ -90,6 +100,7 @@ export function planRustChecks(
         ?.group.checks.map(({ owner, plan }) => ({
           owner,
           plannedFirst: plannedFirst(plan),
+          dynamicPlan: hasRuntimePlanning(plan),
         })),
     scalar: (type, rustType, base, values) => {
       const definition = type.startsWith('enum:')
@@ -135,7 +146,12 @@ export function planRustChecks(
   )
   const flat = groups.flatMap((group) =>
     entries.get(group)!.map(({ kind, plan, source }) => ({
-      expression: portableCheckAtoms(plan.expression),
+      expression: portableCheckAtoms(
+        hasRuntimePlanning(plan) ? (plan.verdictExpression ?? plan.expression) : plan.expression,
+      ),
+      ...(hasRuntimePlanning(plan)
+        ? { planningExpression: portableCheckAtoms(plan.planningExpression!) }
+        : {}),
       identity: {
         schema: group.source.schema,
         kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
@@ -157,6 +173,12 @@ export function planRustChecks(
         // What the expression reaches that the database may decide, which says why it is
         // undecided where the evaluation does not.
         hint: checkDatabaseHints(plan.expression, context),
+        plannedFirst: plannedFirst(plan),
+        planFails: plan.planning === 'fails',
+        hasDynamicPlan: hasRuntimePlanning(plan),
+        ...(hasRuntimePlanning(plan)
+          ? { planningHint: checkDatabaseHints(plan.planningExpression!, context) }
+          : {}),
       },
     }))
     return {
@@ -675,6 +697,232 @@ export function rustCheckItems(
     )
     return evaluated({ kind: 'block', statements })
   }
+  const planningEvaluation = (check: (typeof checks)[number]): RustExpression => {
+    const undecided = (reason: string): RustExpression =>
+      rust.call(
+        valueExpression('evaluator', 'checks', 'Decision', 'Unsupported'),
+        rust.method(rust.string(reason), 'to_owned'),
+      )
+    const evaluated = (result: RustExpression) =>
+      rust.call(
+        valueExpression('evaluator', 'checks', 'planned_evaluation'),
+        rust.string(check.owner),
+        rust.string(check.constraint),
+        result,
+      )
+    if (check.prepared.kind === 'unsupported' || !check.prepared.planning)
+      return evaluated(
+        undecided(
+          check.prepared.kind === 'unsupported' ? check.prepared.reason : 'Missing planning probe.',
+        ),
+      )
+    if (check.prepared.planning.kind === 'unsupported')
+      return evaluated(undecided(check.prepared.planning.reason))
+    const statements: RustStatement[] = []
+    const reads: RustExpression[] = []
+    if (owner.kind === 'table') {
+      for (const input of check.prepared.inputs) {
+        const valueType = input.nullness
+          ? checkRustValueType(
+              input.enum
+                ? `enum:${JSON.stringify([input.enum.schema, input.enum.name])}`
+                : input.type,
+            )
+          : input.rustType
+        const value = read(input, valueType)
+        if (!value)
+          return evaluated(
+            undecided(`Rust CHECK evaluation does not read values of type ${input.type}.`),
+          )
+        const binding = `plan_read_${input.rustName}`
+        statements.push(rust.let(binding, value))
+        reads.push(
+          rust.call(
+            valueExpression('evaluator', 'checks', 'supplied'),
+            field(input.name),
+            rust.string(input.name),
+            fault(input, valueType, rust.ident(binding)),
+          ),
+        )
+      }
+    }
+    const entry = check.prepared.planning.diagnosticEntryName ?? check.prepared.planning.entryName
+    statements.push(
+      rust.let('reads', { kind: 'array', items: reads }),
+      rust.return(
+        rust.call(
+          valueExpression(
+            'evaluator',
+            'checks',
+            check.prepared.planning.diagnosticEntryName ? 'decide_plan_diagnosed' : 'decide_plan',
+          ),
+          rust.ref_(rust.ident('reads')),
+          rust.string(check.planningHint ?? ''),
+          {
+            kind: 'closure',
+            move: true,
+            parameters: [],
+            body: rust.call(valueExpression('evaluator', 'checks', entry)),
+          },
+        ),
+      ),
+    )
+    return evaluated({ kind: 'block', statements })
+  }
+  const stagedDecisions = (
+    kind: 'table' | 'domain',
+    list: readonly (typeof checks)[number][],
+    notNullList: readonly RustExpression[],
+  ): RustExpression => {
+    const byPlanName = (a: number, b: number) =>
+      Buffer.compare(Buffer.from(list[a]!.constraint), Buffer.from(list[b]!.constraint))
+    const planCandidates = list.flatMap((item, idx) =>
+      item.plannedFirst || item.hasDynamicPlan ? [idx] : [],
+    )
+    let planOrder: number[]
+    if (kind === 'table') {
+      planOrder = planCandidates.sort(byPlanName)
+    } else {
+      planOrder = []
+      for (const ownerName of [...new Set(list.map((item) => item.owner))]) {
+        const own = planCandidates.filter((idx) => list[idx]!.owner === ownerName).sort(byPlanName)
+        planOrder.push(
+          ...own.filter((idx) => !list[idx]!.planFails),
+          ...own.filter((idx) => list[idx]!.planFails),
+        )
+      }
+    }
+    const statements: RustStatement[] = [
+      {
+        kind: 'let',
+        pattern: { kind: 'ident', name: 'plan_checks', mutable: true },
+        type: rust.vec(values('evaluator', 'checks', 'Decided')),
+        value: rust.call(path('Vec', 'new')),
+      },
+      {
+        kind: 'let',
+        pattern: { kind: 'ident', name: 'stopped', mutable: true },
+        value: rust.macro('vec', ...list.map(() => rust.bool(false))),
+      },
+    ]
+    for (const idx of planOrder) {
+      const item = list[idx]!
+      if (item.hasDynamicPlan) {
+        const probeVar = `probe_${idx}`
+        statements.push(rust.let(probeVar, planningEvaluation(item)), {
+          kind: 'expression',
+          semicolon: false,
+          value: {
+            kind: 'if',
+            condition: {
+              kind: 'unary',
+              operator: '!',
+              operand: rust.call(
+                valueExpression('evaluator', 'checks', 'decided_passed'),
+                rust.ref_(rust.ident(probeVar)),
+              ),
+            },
+            then: [
+              {
+                kind: 'expression',
+                semicolon: true,
+                value: rust.method(rust.ident('plan_checks'), 'push', rust.ident(probeVar)),
+              },
+              {
+                kind: 'expression',
+                semicolon: true,
+                value: {
+                  kind: 'binary',
+                  operator: '=',
+                  left: {
+                    kind: 'index',
+                    receiver: rust.ident('stopped'),
+                    index: rust.number(idx),
+                  },
+                  right: rust.bool(true),
+                },
+              },
+            ],
+          },
+        })
+      } else {
+        statements.push({
+          kind: 'expression',
+          semicolon: true,
+          value: rust.method(
+            rust.ident('plan_checks'),
+            'push',
+            rust.call(valueExpression('evaluator', 'checks', 'mark_planned'), evaluation(item)),
+          ),
+        })
+      }
+    }
+    if (kind === 'table') {
+      statements.push(
+        {
+          kind: 'let',
+          pattern: { kind: 'ident', name: 'all', mutable: true },
+          value: rust.macro('vec', ...notNullList),
+        },
+        {
+          kind: 'expression',
+          semicolon: true,
+          value: rust.method(rust.ident('all'), 'extend', rust.ident('plan_checks')),
+        },
+      )
+    } else {
+      statements.push({
+        kind: 'let',
+        pattern: { kind: 'ident', name: 'all', mutable: true },
+        value: rust.ident('plan_checks'),
+      })
+      for (const nn of notNullList) {
+        statements.push({
+          kind: 'expression',
+          semicolon: true,
+          value: rust.method(rust.ident('all'), 'push', nn),
+        })
+      }
+    }
+    for (let idx = 0; idx < list.length; idx++) {
+      const item = list[idx]!
+      if (item.plannedFirst) continue
+      const pushStmt: RustStatement = {
+        kind: 'expression',
+        semicolon: true,
+        value: rust.method(rust.ident('all'), 'push', evaluation(item)),
+      }
+      if (item.hasDynamicPlan) {
+        statements.push({
+          kind: 'expression',
+          semicolon: false,
+          value: {
+            kind: 'if',
+            condition: {
+              kind: 'unary',
+              operator: '!',
+              operand: { kind: 'index', receiver: rust.ident('stopped'), index: rust.number(idx) },
+            },
+            then: [pushStmt],
+          },
+        })
+      } else {
+        statements.push(pushStmt)
+      }
+    }
+    statements.push(
+      rust.return(
+        kind === 'domain'
+          ? rust.call(
+              valueExpression('evaluator', 'checks', 'domain_order'),
+              path('usize', 'MAX'),
+              rust.ident('all'),
+            )
+          : rust.ident('all'),
+      ),
+    )
+    return { kind: 'block', statements }
+  }
   const evaluationType = values('CheckEvaluation')
   const evaluate = {
     kind: 'fn' as const,
@@ -723,29 +971,32 @@ export function rustCheckItems(
       layer = subject.catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
     )
       chain.push(layer)
-    const decisions = rust.call(
-      valueExpression('evaluator', 'checks', 'domain_order'),
-      rust.number(leading),
-      rust.macro(
-        'vec',
-        ...checks.slice(0, leading).map(evaluation),
-        ...(chain.some((layer) => layer.notNull)
-          ? [
-              notNull(
-                `${owner.domain.schema}.${owner.domain.name}`,
-                {
-                  constraint: 'NOT NULL',
-                  name: 'value',
-                  message: `domain ${domainMessageName(owner.domain, context.quoteAllIdentifiers)} does not allow null values`,
-                },
-                rust.ref_(rust.ident('value')),
-                false,
-              ),
-            ]
-          : []),
-        ...checks.slice(leading).map(evaluation),
-      ),
-    )
+    const domainNotNull = chain.some((layer) => layer.notNull)
+      ? [
+          notNull(
+            `${owner.domain.schema}.${owner.domain.name}`,
+            {
+              constraint: 'NOT NULL',
+              name: 'value',
+              message: `domain ${domainMessageName(owner.domain, context.quoteAllIdentifiers)} does not allow null values`,
+            },
+            rust.ref_(rust.ident('value')),
+            false,
+          ),
+        ]
+      : []
+    const decisions = checks.some((check) => check.hasDynamicPlan)
+      ? stagedDecisions('domain', checks, domainNotNull)
+      : rust.call(
+          valueExpression('evaluator', 'checks', 'domain_order'),
+          rust.number(leading),
+          rust.macro(
+            'vec',
+            ...checks.slice(0, leading).map(evaluation),
+            ...domainNotNull,
+            ...checks.slice(leading).map(evaluation),
+          ),
+        )
     const valueParameter = {
       pattern: rust.binding('value'),
       type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
@@ -843,18 +1094,19 @@ export function rustCheckItems(
   const routedChecks = (
     plans: readonly object[],
     relation: { schema: string; name: string },
-  ): RustExpression =>
-    rust.call(
+  ): RustExpression => {
+    const items = plans.map((item) => plan!.routed.get(item)!)
+    const nns = notNullChecks(relation)
+    return rust.call(
       checksModule('Routed', 'Checks'),
       rust.call(rust.ident('Some'), rust.string(relation.name)),
       reported(
-        rust.macro(
-          'vec',
-          ...notNullChecks(relation),
-          ...plans.map((item) => evaluation(plan!.routed.get(item)!)),
-        ),
+        items.some((item) => item.hasDynamicPlan)
+          ? stagedDecisions('table', items, nns)
+          : rust.macro('vec', ...nns, ...items.map(evaluation)),
       ),
     )
+  }
   const routedType = rust.path(...subject.values, 'evaluator', 'checks', 'Routed')
   const routeMethods: {
     kind: 'fn'
@@ -1130,7 +1382,11 @@ export function rustCheckItems(
                 : rust.call(
                     checksModule('Routed', 'Checks'),
                     rust.call(rust.ident('Some'), rust.string(table.name)),
-                    reported(rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation))),
+                    reported(
+                      checks.some((item) => item.hasDynamicPlan)
+                        ? stagedDecisions('table', checks, notNullChecks(table))
+                        : rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation)),
+                    ),
                   ),
             ),
           ],

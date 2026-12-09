@@ -35,7 +35,16 @@ import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
 // expression; that planning fails with an error; or what the server runs cannot be told here, for
 // a reason that is the database's or one not supported.
 export type PlannedExpression =
-  | { readonly kind: 'run'; readonly expression: EvalBoolExpression }
+  | {
+      readonly kind: 'run'
+      readonly expression: EvalBoolExpression
+      // Closed constant parts the server computes while planning this expression that were not
+      // computed here: evaluates to true when every part succeeds and raises or defers as planning
+      // does otherwise.
+      readonly planningExpression?: EvalBoolExpression
+      // What the server runs at verdict time once planningExpression has already succeeded.
+      readonly verdictExpression?: EvalBoolExpression
+    }
   | {
       readonly kind: 'raises'
       readonly error: PlanningError
@@ -1876,9 +1885,19 @@ export function plannedExpression(
       .map((evaluation) => lowering.closedRoot(evaluation.node))
     // The parser's literals were read as the plan was made, those not computed here among the
     // constants computed first.
-    const first = computedFirst(planTime, withoutLiteralOrder(expression))
+    const verdict = withoutLiteralOrder(expression)
+    const first = computedFirst(planTime, verdict)
     if (first === null) return { kind: 'undecided', reason: 'unsupported', detail: 'a typed NULL' }
-    return { kind: 'run', expression: first }
+    if (planTime.length === 0) return { kind: 'run', expression: first }
+    const planningExpr = computedFirst(planTime, {
+      kind: 'certain',
+      expression: { kind: 'boolean', type: bool, value: true },
+    })
+    return {
+      kind: 'run',
+      expression: first,
+      ...(planningExpr ? { planningExpression: planningExpr, verdictExpression: verdict } : {}),
+    }
   } catch (error) {
     if (!(error instanceof Unlowerable)) throw error
     return { kind: 'undecided', reason: 'unsupported', detail: error.message }

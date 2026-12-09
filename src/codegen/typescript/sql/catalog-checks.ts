@@ -52,6 +52,7 @@ import {
   checkedRelations,
   domainChecked,
   domainMessageName,
+  hasRuntimePlanning,
   notNullColumns,
   plannedFirst,
   serverCheckGroups,
@@ -321,11 +322,16 @@ export function renderTypescriptSchemaCheckArtifacts(
       groupEntries.get(group)!.map(({ kind, plan, source }) => ({
         expression: portableCheckAtoms(
           readPublicText(
-            plan.expression,
+            hasRuntimePlanning(plan)
+              ? (plan.verdictExpression ?? plan.expression)
+              : plan.expression,
             groupColumns(group),
             publicText.get(group) ?? publicText.set(group, new Map()).get(group)!,
           ),
         ),
+        ...(hasRuntimePlanning(plan)
+          ? { planningExpression: portableCheckAtoms(plan.planningExpression!) }
+          : {}),
         identity: {
           schema: group.source.schema,
           kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
@@ -815,6 +821,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         return 'checkRustUnsupportedElement'
       // The group lists its checks in the order the server meets them, those it plans first
       // leading.
+      const hasDynamicPlan = (group?.checks ?? []).some((check) => hasRuntimePlanning(check.plan))
       const planned = (group?.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
       return helperCall('checkRustDomainCell', [
         identifier('value'),
@@ -842,6 +849,18 @@ export function renderTypescriptSchemaCheckArtifacts(
             )
           : factory.createNull(),
         numberLiteral(planned < 0 ? (group?.checks.length ?? 0) : planned),
+        ...(group && hasDynamicPlan
+          ? [
+              factory.createArrowFunction(
+                undefined,
+                undefined,
+                [],
+                undefined,
+                undefined,
+                helperCall(`evaluate${typeName(group.name)}DomainPlan`, []),
+              ),
+            ]
+          : []),
       ])
     })
   const elementConverter = (type: string, typeMod = -1): string => {
@@ -1372,6 +1391,62 @@ export function renderTypescriptSchemaCheckArtifacts(
           : undefined
         const adapter = diagnosticEvaluation ? 'checkRustEvaluation' : 'checkRustEvaluate'
         rustInputAdapters.add(adapter)
+        let planning:
+          | {
+              readonly kind: 'supported'
+              readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
+              readonly hint: string
+              readonly evaluation: ts.ConciseBody
+            }
+          | { readonly kind: 'unsupported'; readonly reason: string }
+          | undefined
+        if (hasRuntimePlanning(plan) && prepared.planning) {
+          if (prepared.planning.kind === 'supported') {
+            const planCall = factory.createCallExpression(
+              factory.createPropertyAccessExpression(
+                identifier('_checkRust'),
+                (prepared.planning.diagnosticEntryName ?? prepared.planning.entryName).replace(
+                  /_([a-z0-9])/gu,
+                  (_, part: string) => part.toUpperCase(),
+                ),
+              ),
+              undefined,
+              [],
+            )
+            const planAdapter = prepared.planning.diagnosticEntryName
+              ? 'checkRustEvaluation'
+              : 'checkRustEvaluate'
+            rustInputAdapters.add(planAdapter)
+            // Table checks still check input read faults ahead of planning; domain checks plan
+            // before reading VALUE.
+            const planEvaluation =
+              group.kind === 'table' && prepared.inputs.length > 0
+                ? (() => {
+                    const planSteps = readSteps()
+                    for (const item of prepared.inputs) {
+                      planSteps.value(
+                        item.nullness
+                          ? (nullnessRead(item) ?? typedRead(item, planSteps))
+                          : helperCall('checkRustRead', [
+                              row,
+                              factory.createStringLiteral(item.name),
+                              typedRead(item, planSteps),
+                            ]),
+                      )
+                    }
+                    return planSteps.body(planCall)
+                  })()
+                : planCall
+            planning = {
+              kind: 'supported',
+              adapter: planAdapter,
+              hint: checkDatabaseHints(plan.planningExpression!, options.executionContext),
+              evaluation: planEvaluation,
+            }
+          } else {
+            planning = { kind: 'unsupported', reason: prepared.planning.reason }
+          }
+        }
         return {
           kind: 'supported' as const,
           adapter,
@@ -1391,6 +1466,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 args,
               ),
           ),
+          ...(planning ? { planning } : {}),
         }
       }
       // A CHECK the evaluator declines is unsupported, saying why.
@@ -1668,6 +1744,99 @@ export function renderTypescriptSchemaCheckArtifacts(
       rendered,
     )
   }
+  // One check's runtime planning probe, where the check has planning-time constants computed at run time.
+  const planningProbe = (
+    entry: Emitted['entries'][number] | { plan: object },
+    entries: Emitted['entries'],
+    results: Emitted['results'],
+  ): ts.Expression | null => {
+    const index = entries.findIndex((item) => item === entry || item.plan === entry.plan)
+    const { owner, plan } = entries[index]!
+    const result = results[index]!
+    if (result.kind !== 'supported' || !result.planning) return null
+    return result.planning.kind === 'supported'
+      ? factory.createCallExpression(identifier(result.planning.adapter), undefined, [
+          factory.createStringLiteral(owner),
+          factory.createStringLiteral(plan.name),
+          row,
+          factory.createArrayLiteralExpression([]),
+          factory.createArrowFunction(
+            undefined,
+            undefined,
+            [],
+            undefined,
+            factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+            result.planning.evaluation,
+          ),
+          ...(result.planning.hint ? [factory.createStringLiteral(result.planning.hint)] : []),
+        ])
+      : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
+          factory.createStringLiteral(owner),
+          factory.createStringLiteral(plan.name),
+          factory.createStringLiteral(result.planning.reason),
+        ])
+  }
+  // Order of indices into `list` for planning-stage evaluation: for a table, CHECK name order;
+  // for a domain, level order (own domain first, then base domains; dynamic/undecided before
+  // static failing within each level).
+  const runtimePlanOrder = (
+    kind: 'table' | 'domain',
+    list: readonly { readonly owner: string; readonly plan: CatalogCheckPlan }[],
+  ): number[] => {
+    const byPlanName = (a: number, b: number) =>
+      Buffer.compare(Buffer.from(list[a]!.plan.name), Buffer.from(list[b]!.plan.name))
+    const indices = list.flatMap((item, idx) =>
+      plannedFirst(item.plan) || hasRuntimePlanning(item.plan) ? [idx] : [],
+    )
+    if (kind === 'table') return indices.sort(byPlanName)
+    const owners = [...new Set(list.map((item) => item.owner))]
+    const ordered: number[] = []
+    for (const owner of owners) {
+      const own = indices.filter((idx) => list[idx]!.owner === owner).sort(byPlanName)
+      ordered.push(
+        ...own.filter((idx) => list[idx]!.plan.planning !== 'fails'),
+        ...own.filter((idx) => list[idx]!.plan.planning === 'fails'),
+      )
+    }
+    return ordered
+  }
+  const plannedStageCall = (
+    kind: 'table' | 'domain',
+    list: readonly { readonly owner: string; readonly plan: CatalogCheckPlan }[],
+    entries: Emitted['entries'],
+    results: Emitted['results'],
+    renderVerdict: (entry: {
+      readonly owner: string
+      readonly plan: CatalogCheckPlan
+    }) => ts.Expression,
+    planOnly = false,
+  ): ts.Expression => {
+    const items = list.map((item) => {
+      const probe = hasRuntimePlanning(item.plan) ? planningProbe(item, entries, results) : null
+      if (probe) {
+        return factory.createObjectLiteralExpression([
+          factory.createPropertyAssignment('kind', factory.createStringLiteral('dynamic')),
+          factory.createPropertyAssignment('plan', thunk(probe)),
+          factory.createPropertyAssignment('run', thunk(renderVerdict(item))),
+        ])
+      }
+      return factory.createObjectLiteralExpression([
+        factory.createPropertyAssignment('kind', factory.createStringLiteral('static')),
+        factory.createPropertyAssignment(
+          'planned',
+          plannedFirst(item.plan) ? factory.createTrue() : factory.createFalse(),
+        ),
+        factory.createPropertyAssignment('run', thunk(renderVerdict(item))),
+      ])
+    })
+    return factory.createCallExpression(identifier('checkPlannedStage'), undefined, [
+      factory.createArrayLiteralExpression(items, true),
+      factory.createArrayLiteralExpression(
+        runtimePlanOrder(kind, list).map((idx) => numberLiteral(idx)),
+      ),
+      ...(planOnly ? [factory.createTrue()] : []),
+    ])
+  }
   const routedChecks = (
     routed: CatalogRoutedChecks,
     relation: string,
@@ -1676,12 +1845,55 @@ export function renderTypescriptSchemaCheckArtifacts(
     results: Emitted['results'],
   ): ts.Expression => {
     const stored = tableOf(routed.relation)
+    const notNulls = stored && written ? notNullEntries(stored, written) : []
+    if (routed.checks.some((check) => hasRuntimePlanning(check.plan))) {
+      const staged = identifier('staged')
+      return factory.createArrowFunction(
+        undefined,
+        undefined,
+        [],
+        undefined,
+        factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+        factory.createBlock(
+          [
+            factory.createVariableStatement(
+              undefined,
+              factory.createVariableDeclarationList(
+                [
+                  factory.createVariableDeclaration(
+                    staged,
+                    undefined,
+                    undefined,
+                    plannedStageCall('table', routed.checks, entries, results, (check) =>
+                      tableEvaluation(check, entries, results),
+                    ),
+                  ),
+                ],
+                ts.NodeFlags.Const,
+              ),
+            ),
+            factory.createReturnStatement(
+              evaluationsCall(
+                [
+                  ...notNulls,
+                  factory.createSpreadElement(
+                    factory.createPropertyAccessExpression(staged, 'planning'),
+                  ),
+                  factory.createSpreadElement(
+                    factory.createPropertyAccessExpression(staged, 'verdicts'),
+                  ),
+                ],
+                { relation },
+              ),
+            ),
+          ],
+          true,
+        ),
+      )
+    }
     return thunk(
       evaluationsCall(
-        [
-          ...(stored && written ? notNullEntries(stored, written) : []),
-          ...routed.checks.map((check) => tableEvaluation(check, entries, results)),
-        ],
+        [...notNulls, ...routed.checks.map((check) => tableEvaluation(check, entries, results))],
         { relation },
       ),
     )
@@ -1841,7 +2053,10 @@ export function renderTypescriptSchemaCheckArtifacts(
   // A check's own reads call the runtime too, e.g. to apply a column's type modifier.
   for (const group of emitted)
     for (const result of group.results)
-      if (result.kind === 'supported') collectModules(result.evaluation)
+      if (result.kind === 'supported') {
+        collectModules(result.evaluation)
+        if (result.planning?.kind === 'supported') collectModules(result.planning.evaluation)
+      }
   if (reachedDomains.size || (jsonpathReached && !regexInputs))
     return renderTypescriptSchemaCheckArtifacts(
       tables,
@@ -1965,6 +2180,9 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           )
         : []),
+      ...(emitted.some((group) => group.entries.some((entry) => hasRuntimePlanning(entry.plan)))
+        ? synthesizedStatements(typescriptCheckPlannedStageSource)
+        : []),
       ...(emitted.some((group) => group.routing)
         ? synthesizedStatements(typescriptCheckRouteSource)
         : []),
@@ -1981,6 +2199,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             ? { domain: domainMessageName(domain, options.executionContext?.quoteAllIdentifiers) }
             : { relation: routing ? null : source.name }
         const own = entries.slice(0, checks.length)
+        const hasDynamicPlan = !routing && own.some((entry) => hasRuntimePlanning(entry.plan))
         const planned = own.findIndex((entry) => !plannedFirst(entry.plan))
         const planning =
           domain !== undefined ? own.slice(0, planned < 0 ? own.length : planned) : []
@@ -2082,21 +2301,91 @@ export function renderTypescriptSchemaCheckArtifacts(
             ? factory.createTypeReferenceNode(`${typeName(name)}CheckInput`)
             : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
         )
-        const ordered = factory.createBlock(
-          [
-            factory.createReturnStatement(
-              factory.createCallExpression(identifier('checkReadFirst'), undefined, [
-                evaluationsCall(
-                  planning.map((entry) => evaluation(entry, entries, results)),
-                  label,
+        const staged = identifier('staged')
+        const ordered = hasDynamicPlan
+          ? factory.createBlock(
+              [
+                factory.createVariableStatement(
+                  undefined,
+                  factory.createVariableDeclarationList(
+                    [
+                      factory.createVariableDeclaration(
+                        staged,
+                        undefined,
+                        undefined,
+                        plannedStageCall(kind, own, entries, results, (entry) =>
+                          written
+                            ? tableEvaluation(entry, entries, results)
+                            : evaluation(entry, entries, results),
+                        ),
+                      ),
+                    ],
+                    ts.NodeFlags.Const,
+                  ),
                 ),
-                factory.createArrayLiteralExpression(columns, columns.length > 1),
-                evaluationsCall(after, label),
-              ]),
-            ),
-          ],
-          true,
-        )
+                factory.createReturnStatement(
+                  factory.createCallExpression(identifier('checkReadFirst'), undefined, [
+                    evaluationsCall(
+                      domain !== undefined
+                        ? [
+                            factory.createSpreadElement(
+                              factory.createPropertyAccessExpression(staged, 'planning'),
+                            ),
+                          ]
+                        : [],
+                      label,
+                    ),
+                    factory.createArrayLiteralExpression(columns, columns.length > 1),
+                    evaluationsCall(
+                      [
+                        ...(notNullLayer && domain
+                          ? [
+                              factory.createCallExpression(identifier('checkNotNull'), undefined, [
+                                row,
+                                factory.createStringLiteral(`${domain.schema}.${domain.name}`),
+                                factory.createStringLiteral('NOT NULL'),
+                                factory.createStringLiteral('value'),
+                                factory.createStringLiteral(
+                                  `domain ${domainMessageName(domain, options.executionContext?.quoteAllIdentifiers)} does not allow null values`,
+                                ),
+                                factory.createFalse(),
+                              ]),
+                            ]
+                          : []),
+                        ...(written ? notNullEntries(written, written) : []),
+                        ...(domain === undefined
+                          ? [
+                              factory.createSpreadElement(
+                                factory.createPropertyAccessExpression(staged, 'planning'),
+                              ),
+                            ]
+                          : []),
+                        factory.createSpreadElement(
+                          factory.createPropertyAccessExpression(staged, 'verdicts'),
+                        ),
+                      ],
+                      label,
+                    ),
+                  ]),
+                ),
+              ],
+              true,
+            )
+          : factory.createBlock(
+              [
+                factory.createReturnStatement(
+                  factory.createCallExpression(identifier('checkReadFirst'), undefined, [
+                    evaluationsCall(
+                      planning.map((entry) => evaluation(entry, entries, results)),
+                      label,
+                    ),
+                    factory.createArrayLiteralExpression(columns, columns.length > 1),
+                    evaluationsCall(after, label),
+                  ]),
+                ),
+              ],
+              true,
+            )
         const constraints = `evaluate${typeName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
         const returning = (expression: ts.Expression) =>
           factory.createBlock([factory.createReturnStatement(expression)], true)
@@ -2115,12 +2404,62 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createTypeReferenceNode('CheckEvaluations'),
             body,
           )
+        const domainPlanHelper =
+          domain !== undefined && hasDynamicPlan
+            ? [
+                declared(
+                  false,
+                  `evaluate${typeName(name)}DomainPlan`,
+                  [],
+                  factory.createBlock(
+                    [
+                      factory.createVariableStatement(
+                        undefined,
+                        factory.createVariableDeclarationList(
+                          [
+                            factory.createVariableDeclaration(
+                              row,
+                              undefined,
+                              undefined,
+                              factory.createObjectLiteralExpression([]),
+                            ),
+                          ],
+                          ts.NodeFlags.Const,
+                        ),
+                      ),
+                      factory.createReturnStatement(
+                        evaluationsCall(
+                          [
+                            factory.createSpreadElement(
+                              factory.createPropertyAccessExpression(
+                                plannedStageCall(
+                                  'domain',
+                                  own,
+                                  entries,
+                                  results,
+                                  (entry) => evaluation(entry, entries, results),
+                                  true,
+                                ),
+                                'planning',
+                              ),
+                            ),
+                          ],
+                          label,
+                        ),
+                      ),
+                    ],
+                    true,
+                  ),
+                ),
+              ]
+            : []
         // The constraints a value or a row meets, in the order the server meets them, NOT NULL
         // ones among them; a table's with the columns its NOT NULL constraints find filled where
         // the row leaves them to the database, as a statement writing the row says, and on its
         // own those whose every value the database gives is not NULL. Its checks alone are those
         // results, NOT NULL ones aside.
         return [
+          ...domainPlanHelper,
           ...(written
             ? [
                 declared(
@@ -2397,9 +2736,17 @@ function checkRustParts(name: string) {
 // The domain's checks come in the order the server meets them. The leading planned ones may fail
 // while the server plans them, which it does on its first read of a value of the domain, before the
 // base type's input and the NOT NULL constraint; the rest decide the value after those.
-function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, planned: number): _checkRust.ArrayElement | CheckReadFault {
+function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, planned: number, plan?: () => CheckEvaluations): _checkRust.ArrayElement | CheckReadFault {
   const element = base(value, name)
   if (element instanceof CheckReadFault && element.failure.kind === 'conversion') return element
+  if (plan !== undefined) {
+    const plannedEval = plan()
+    if (!plannedEval.ok) return checkRustMalformed(name)
+    for (const { constraint, result } of plannedEval.value) {
+      if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
+      if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
+    }
+  }
   let results: readonly CheckEvaluation[] | undefined
   const first = (from: number, to: number): CheckReadFault | undefined => {
     if (results === undefined) {
@@ -2413,11 +2760,11 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
     }
     return undefined
   }
-  const failedPlanning = planned > 0 ? first(0, planned) : undefined
+  const failedPlanning = plan === undefined && planned > 0 ? first(0, planned) : undefined
   if (failedPlanning) return failedPlanning
   if (element instanceof CheckReadFault) return element
   if (value === null && notNull) return checkRustSqlFault('23502', 'domain ' + domain + ' does not allow null values')
-  return first(planned, Infinity) ?? element
+  return first(plan === undefined ? planned : 0, Infinity) ?? element
 }
 // Values of types whose conversion is not built: a well-formed value is one the evaluator does not
 // read.
@@ -3156,6 +3503,39 @@ function checkNotNull(row: object, owner: string, constraint: string, name: stri
 // has read every value first: a value whose reading fails or is undecided in any check or test of
 // the tree, where the row's own results do not read it so, is met with them, and a row no partition
 // takes, or whose key fails to compute, meets those readings instead.
+const typescriptCheckPlannedStageSource = `type CheckPlannedItem =
+  | { readonly kind: 'static'; readonly planned: boolean; readonly run: () => CheckEvaluated | CheckInputError }
+  | { readonly kind: 'dynamic'; readonly plan: () => CheckEvaluated | CheckInputError; readonly run: () => CheckEvaluated | CheckInputError }
+function checkPlannedStage(
+  items: readonly CheckPlannedItem[],
+  planOrder: readonly number[],
+  planOnly = false,
+): { readonly planning: readonly (CheckEvaluated | CheckInputError)[]; readonly verdicts: readonly (CheckEvaluated | CheckInputError)[] } {
+  const planning: (CheckEvaluated | CheckInputError)[] = []
+  const stopped = new Set<number>()
+  for (const index of planOrder) {
+    const item = items[index]!
+    if (item.kind === 'static') {
+      planning.push(item.run())
+      continue
+    }
+    const probe = item.plan()
+    if ('kind' in probe || !probe.result.ok || probe.result.value === false) {
+      planning.push(probe)
+      stopped.add(index)
+    }
+  }
+  if (planOnly) return { planning, verdicts: [] }
+  const verdicts: (CheckEvaluated | CheckInputError)[] = []
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]!
+    if (item.kind === 'static' && item.planned) continue
+    if (stopped.has(index)) continue
+    verdicts.push(item.run())
+  }
+  return { planning, verdicts }
+}`
+
 const typescriptCheckRouteSource = `type CheckRoute =
   | { readonly keys: (() => CheckEvaluated | CheckInputError) | null; readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
   | { readonly checks: () => CheckEvaluations }

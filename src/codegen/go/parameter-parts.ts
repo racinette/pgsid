@@ -3,7 +3,12 @@ import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { go, type GoExpression } from './ast.js'
 import { goName } from './names.js'
-import { domainMessageName, plannedFirst, serverCheckGroups } from '../shared/check-inputs.js'
+import {
+  domainMessageName,
+  hasRuntimePlanning,
+  plannedFirst,
+  serverCheckGroups,
+} from '../shared/check-inputs.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 
 // pg_catalog receive functions by what they do with the bytes pgx sends: convert them from the
@@ -85,7 +90,10 @@ export function goParameterParts(
       catalog.tables,
     )
     const checks = groups.flatMap((group) => group.checks)
-    return checks.length !== declared || checks.some((check) => plannedFirst(check.plan))
+    return (
+      checks.length !== declared ||
+      checks.some((check) => plannedFirst(check.plan) || hasRuntimePlanning(check.plan))
+    )
   }
   // A part of the type, under the type modifier its place gives it, null where that is not known.
   const read = (

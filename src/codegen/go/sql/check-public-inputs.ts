@@ -658,15 +658,27 @@ func checkPublicDomainCell(value any, domain string, notNull bool, base func(any
     }
     return checkruntime.ArrayElement{}, checkReadNote{}, true, false
   }
-  if planned > 0 {
-    if failed, note, ok, done := first(0, planned); done { return failed, note, ok }
+  planCount := planned
+  if planned < 0 {
+    if !evaluated {
+      var decided, ok bool
+      results, decided, ok = evaluate(value)
+      if !ok { return checkruntime.ArrayElement{}, checkReadNote{}, false }
+      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, checkReadNote{}, true }
+      evaluated = true
+    }
+    planCount = 0
+    for planCount < len(results) && results[planCount].planned { planCount++ }
+  }
+  if planCount > 0 {
+    if failed, note, ok, done := first(0, planCount); done { return failed, note, ok }
   }
   if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, note, true }
   if _, null := checkPublicCell(value); null && notNull {
     return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, checkReadNote{message: "domain " + domain + " does not allow null values"}, true
   }
   if evaluate == nil { return element, checkReadNote{}, true }
-  if failed, note, ok, done := first(planned, -1); done { return failed, note, ok }
+  if failed, note, ok, done := first(planCount, -1); done { return failed, note, ok }
   return element, checkReadNote{}, true
 }`,
   },

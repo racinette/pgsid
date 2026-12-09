@@ -156,6 +156,11 @@ export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]
 // whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
 // computes may fail.
 export const plannedFirst = planningFirst
+// Whether a check has planning-time constant parts computed only at run time (not statically
+// failing or wholly undecided): its planning probe runs at the planning position, and on success
+// its verdict runs at the verdict position.
+export const hasRuntimePlanning = (plan: CatalogCheckPlan): boolean =>
+  !planningFirst(plan) && plan.planningExpression !== undefined
 
 // PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
 const byName = (

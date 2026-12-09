@@ -419,6 +419,16 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 	}
 	return nil, true
 }
+func checkPlanPassed(check CheckEvaluation) bool {
+	return check.failure == nil && (!check.value.Valid || check.value.V)
+}
+func checkJoin(parts ...[]CheckEvaluation) []CheckEvaluation {
+	var out []CheckEvaluation
+	for _, part := range parts {
+		out = append(out, part...)
+	}
+	return out
+}
 func checkDomainOrder(planning, rest []CheckEvaluation) []CheckEvaluation {
 	var met, undecided, failed []CheckEvaluation
 	for _, check := range planning {
@@ -677,6 +687,7 @@ type CheckEvaluation struct {
 	read                      string
 	readOwner, readConstraint string
 	column                    string
+	planned                   bool
 }
 
 func (e CheckEvaluation) Owner() string {

@@ -62,6 +62,11 @@ export interface CatalogCheckPlan {
   // fails; or, for a CHECK the evaluator leaves wholly undecided, no part the planner computes
   // can fail.
   planning?: 'fails' | 'total'
+  // Closed constant parts the server computes while planning this CHECK that are only computed
+  // at run time: evaluates to true when every part succeeds and raises or defers as planning does.
+  planningExpression?: EvalBoolExpression
+  // Verdict expression without re-computing the parts already computed by planningExpression.
+  verdictExpression?: EvalBoolExpression
   // A validated, immutable table CHECK that reads at least one column and cannot fail at plan
   // time: when an UPDATE leaves every column it reads unchanged, the stored row already satisfies
   // it.
@@ -381,7 +386,7 @@ function domainPlanningTotal(
       context,
       catalog,
       new Set([...visiting, domain]),
-    ).every((plan) => !planningFirst(plan))
+    ).every((plan) => !planningFirst(plan) && plan.planningExpression === undefined)
   let totals = domainTotals.get(domain)
   if (!totals) domainTotals.set(domain, (totals = new Map()))
   totals.set(key, total)
@@ -540,6 +545,12 @@ function plannedChecks(
       expression,
       ...(resolved && check.withFactsInputs ? { inputs: check.withFactsInputs } : {}),
       ...(plan.kind === 'raises' ? { planning: 'fails' as const } : {}),
+      ...(plan.kind === 'run' && plan.planningExpression
+        ? {
+            planningExpression: plan.planningExpression,
+            ...(plan.verdictExpression ? { verdictExpression: plan.verdictExpression } : {}),
+          }
+        : {}),
     }
     if (simplification !== null) plannedSimplifications.set(result[index]!, simplification)
     if (plan.kind === 'raises') planningErrors.set(result[index]!, plan.error)
@@ -2004,6 +2015,7 @@ export function catalogCheckGroups(
       const keptPass =
         plan.validated === true &&
         !planningFirst(checked) &&
+        checked.planningExpression === undefined &&
         checked.inputs.length > 0 &&
         isImmutableCheck(checked.expression)
       return [plan, keptPass ? { ...checked, keptPass: true } : checked] as const
@@ -2026,7 +2038,11 @@ export function catalogCheckGroups(
       group.kind === 'domain' &&
       denied.length > 0 &&
       (denied.length > 1 ||
-        checks.some(({ plan }) => !deniedPlans.has(plan) && planningFirst(plan)))
+        checks.some(
+          ({ plan }) =>
+            !deniedPlans.has(plan) &&
+            (planningFirst(plan) || plan.planningExpression !== undefined),
+        ))
     )
       checks = checks.map((check) =>
         deniedPlans.has(check.plan) ? { ...check, plan: deniedPlans.get(check.plan)! } : check,

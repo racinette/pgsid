@@ -400,7 +400,7 @@ expression handled and another not; the suites mostly take one feature at a time
       and computations over a call that comes to a constant are taken as able to fail; so are node kinds
       outside the ported set (XmlExpr, XmlSerialize, the Json constructors and predicates, field
       selection).
-- [ ] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
+- [x] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
       place, though a failure there is the server's planning failure (needs the evaluator emitter and the
       generators to compute those parts at the planning position).
 - [ ] Validators read only values some evaluated check reads; inputs no check reads (and those only a

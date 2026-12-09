@@ -247,10 +247,11 @@ pub struct Decided {
     constraint: &'static str,
     decision: Decision,
     column: Option<&'static str>,
+    planned: bool,
 }
 
 pub fn evaluation(owner: &'static str, constraint: &'static str, decision: Decision) -> Decided {
-    Decided { owner, constraint, decision, column: None }
+    Decided { owner, constraint, decision, column: None, planned: false }
 }
 
 /// A NOT NULL constraint's result for a column's value: NULL, which the server refuses with
@@ -272,7 +273,7 @@ pub fn not_null<T>(
         },
         _ => Decision::True,
     };
-    Decided { owner, constraint, decision, column: Some(column) }
+    Decided { owner, constraint, decision, column: Some(column), planned: false }
 }
 
 // Whether a result is a value's reading, and one undecided here.
@@ -296,7 +297,7 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
         match reading_of(&item) {
             Some(true) => undecided.push(item),
             Some(false) => failed.push(item),
-            None if index < planned => planning.push(item),
+            None if item.planned || (planned != usize::MAX && index < planned) => planning.push(item),
             None => rest.push(item),
         }
     }

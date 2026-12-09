@@ -352,6 +352,14 @@ function preparedCheckRust(
   }
 }
 
+type PreparedPlanningEntry =
+  | {
+      kind: 'supported'
+      entryName: string
+      diagnosticEntryName?: string
+    }
+  | { kind: 'unsupported'; reason: string }
+
 type CheckRustGroup = {
   checks: readonly (
     | {
@@ -359,8 +367,9 @@ type CheckRustGroup = {
         entryName: string
         diagnosticEntryName?: string
         inputs: ReturnType<typeof emitCheckRustEvaluator>['inputs']
+        planning?: PreparedPlanningEntry
       }
-    | { kind: 'unsupported'; reason: string }
+    | { kind: 'unsupported'; reason: string; planning?: PreparedPlanningEntry }
   )[]
   // The evaluators file of `source`.
   evaluatorSource: string | null
@@ -375,7 +384,11 @@ type CheckRustGroup = {
 }
 
 export function prepareCheckRustGroup(
-  constraints: readonly { expression: EvalBoolExpression; identity: CheckConstraintIdentity }[],
+  constraints: readonly {
+    expression: EvalBoolExpression
+    planningExpression?: EvalBoolExpression
+    identity: CheckConstraintIdentity
+  }[],
   executionContext: CheckExecutionContext = {},
   // Inputs may parse values whose input needs the regular expression engine, e.g. jsonpath.
   inputsRequireRegex = false,
@@ -393,7 +406,11 @@ export function prepareCheckRustGroup(
 // A group of checks with the items its evaluators file is printed from, for a caller that
 // combines several groups' evaluators.
 export function prepareCheckRustGroupParts(
-  constraints: readonly { expression: EvalBoolExpression; identity: CheckConstraintIdentity }[],
+  constraints: readonly {
+    expression: EvalBoolExpression
+    planningExpression?: EvalBoolExpression
+    identity: CheckConstraintIdentity
+  }[],
   executionContext: CheckExecutionContext = {},
   inputsRequireRegex = false,
   inputCallables: readonly string[] = [],
@@ -402,7 +419,17 @@ export function prepareCheckRustGroupParts(
   const prepared = constraints.map(({ expression, identity }) =>
     preparedCheckRust(expression, identity, executionContext),
   )
-  const supported = prepared.flatMap((item) => (item.kind === 'supported' ? [item.evaluator] : []))
+  const preparedPlanning = constraints.map(({ planningExpression, identity }) =>
+    planningExpression
+      ? preparedCheckRust(planningExpression, { ...identity, planning: true }, executionContext)
+      : undefined,
+  )
+  const supported = [
+    ...prepared.flatMap((item) => (item.kind === 'supported' ? [item.evaluator] : [])),
+    ...preparedPlanning.flatMap((item) =>
+      item && item.kind === 'supported' ? [item.evaluator] : [],
+    ),
+  ]
   const declarations = new Map(
     supported.flatMap((item) => item.sharedDeclarations.map((d) => [d.name, d] as const)),
   )
@@ -426,8 +453,20 @@ export function prepareCheckRustGroupParts(
   return {
     group: {
       callables,
-      checks: prepared.map((item) =>
-        item.kind === 'supported'
+      checks: prepared.map((item, index) => {
+        const planItem = preparedPlanning[index]
+        const planning: PreparedPlanningEntry | undefined = planItem
+          ? planItem.kind === 'supported'
+            ? {
+                kind: 'supported',
+                entryName: planItem.evaluator.entryName,
+                ...(planItem.evaluator.diagnosticEntryName
+                  ? { diagnosticEntryName: planItem.evaluator.diagnosticEntryName }
+                  : {}),
+              }
+            : planItem
+          : undefined
+        return item.kind === 'supported'
           ? {
               kind: 'supported',
               entryName: item.evaluator.entryName,
@@ -435,9 +474,10 @@ export function prepareCheckRustGroupParts(
               ...(item.evaluator.diagnosticEntryName
                 ? { diagnosticEntryName: item.evaluator.diagnosticEntryName }
                 : {}),
+              ...(planning ? { planning } : {}),
             }
-          : item,
-      ),
+          : { ...item, ...(planning ? { planning } : {}) }
+      }),
       evaluatorSource,
       sharedDeclarations: [...declarations.values()],
       requiresRegex,

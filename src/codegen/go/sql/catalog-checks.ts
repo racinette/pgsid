@@ -97,6 +97,7 @@ import {
   checkedRelations,
   domainChecked,
   domainMessageName,
+  hasRuntimePlanning,
   notNullColumns,
   plannedFirst,
   serverCheckGroups,
@@ -581,7 +582,12 @@ export function renderGoSchemaCheckArtifacts(
   const { group: rustGroup, parts } = prepareCheckRustGroupParts(
     groups.flatMap((group) =>
       groupEntries.get(group.name)!.map(({ kind, plan, source }) => ({
-        expression: portableCheckAtoms(plan.expression),
+        expression: portableCheckAtoms(
+          hasRuntimePlanning(plan) ? (plan.verdictExpression ?? plan.expression) : plan.expression,
+        ),
+        ...(hasRuntimePlanning(plan)
+          ? { planningExpression: portableCheckAtoms(plan.planningExpression!) }
+          : {}),
         identity: {
           schema: group.source.schema,
           kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
@@ -715,11 +721,12 @@ export function renderGoSchemaCheckArtifacts(
               item.source.name === domain.name,
           )
           if (!group) return undefined
+          const hasDynamic = group.checks.some((check) => hasRuntimePlanning(check.plan))
           const unplanned = group.checks.findIndex((check) => !plannedFirst(check.plan))
           return {
             name: group.name,
             owners: group.checks.map((check) => check.owner),
-            planned: unplanned < 0 ? group.checks.length : unplanned,
+            planned: hasDynamic ? -1 : unplanned < 0 ? group.checks.length : unplanned,
           }
         },
       })
@@ -1363,6 +1370,69 @@ export function renderGoSchemaCheckArtifacts(
           )
         const adapter = prepared.diagnosticEntryName ? 'checkRustEvaluation' : 'checkRustEvaluate'
         rustInputAdapters.add(adapter)
+        let planning:
+          | {
+              readonly kind: 'supported'
+              readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
+              readonly hint: string
+              readonly evaluation: GoExpression
+            }
+          | { readonly kind: 'unsupported'; readonly reason: string }
+          | undefined
+        if (hasRuntimePlanning(plan) && prepared.planning) {
+          if (prepared.planning.kind === 'supported') {
+            const planOutcomeType = go.selector(
+              go.ident('checkruntime'),
+              prepared.planning.diagnosticEntryName ? 'CheckEvaluationResult' : 'CheckOutcome',
+            )
+            const planAdapter = prepared.planning.diagnosticEntryName
+              ? 'checkRustEvaluation'
+              : 'checkRustEvaluate'
+            rustInputAdapters.add(planAdapter)
+            const planCall = go.call(
+              go.selector(
+                go.ident('checkrust'),
+                (prepared.planning.diagnosticEntryName ?? prepared.planning.entryName).replace(
+                  /(^|_)([a-z0-9])/gu,
+                  (_, _separator, part: string) => part.toUpperCase(),
+                ),
+              ),
+              [],
+            )
+            const planBody: GoStatement[] = []
+            if (group.kind === 'table' && prepared.inputs.length > 0) {
+              const planSteps = goReadSteps([go.composite(planOutcomeType)])
+              const discarded = prepared.inputs.map((item) => {
+                if (!item.nullness) return planSteps.read(checkedRead(item, planSteps))
+                const nullness = nullnessRead(item, planSteps)
+                return nullness
+                  ? planSteps.read(nullness)
+                  : planSteps.checked(read(item), item.name)
+              })
+              planBody.push(
+                ...planSteps.statements,
+                ...discarded.map((arg) => go.assign([go.ident('_')], [arg], '=')),
+              )
+            }
+            planBody.push(go.return(planCall, go.ident('nil')))
+            planning = {
+              kind: 'supported',
+              adapter: planAdapter,
+              hint: checkDatabaseHints(plan.planningExpression!, config.sql.codegen?.checks),
+              evaluation: {
+                kind: 'function-literal',
+                parameters: [],
+                results: [
+                  { type: planOutcomeType },
+                  { type: go.pointer(go.ident('checkReadFault')) },
+                ],
+                body: planBody,
+              } satisfies GoExpression,
+            }
+          } else {
+            planning = { kind: 'unsupported', reason: prepared.planning.reason }
+          }
+        }
         return {
           kind: 'supported' as const,
           adapter,
@@ -1382,6 +1452,7 @@ export function renderGoSchemaCheckArtifacts(
               go.return(entry(prepared.diagnosticEntryName ?? prepared.entryName), go.ident('nil')),
             ],
           } satisfies GoExpression,
+          ...(planning ? { planning } : {}),
         }
       }
       // A CHECK the evaluator declines is unsupported, saying why.
@@ -2000,7 +2071,9 @@ export function renderGoSchemaCheckArtifacts(
             go.string(check.name),
             go.string(result.reason),
           ])
-        const value = go.ident(`check${statements.length / 2}`)
+        const value = go.ident(
+          `check${statements.length % 2 === 0 ? statements.length / 2 : `_${dynamicCounter++}`}`,
+        )
         const adapterCall = go.call(go.ident(result.adapter), [
           go.string(owner),
           go.string(check.name),
@@ -2048,6 +2121,39 @@ export function renderGoSchemaCheckArtifacts(
         )
         return value
       }
+      // One check's runtime planning probe, where its planning-time constants are computed at run time.
+      let dynamicCounter = 0
+      const evaluatedPlanning = (
+        plan: object,
+        statements: GoStatement[],
+        failed: GoExpression = go.ident('nil'),
+      ): GoExpression | null => {
+        const index = entries.findIndex((item) => item.plan === plan)
+        const { owner, plan: check } = entries[index]!
+        const result = results[index]!
+        if (result.kind !== 'supported' || !result.planning) return null
+        if (result.planning.kind !== 'supported')
+          return go.call(go.ident('checkUnsupported'), [
+            go.string(owner),
+            go.string(check.name),
+            go.string(result.planning.reason),
+          ])
+        const value = go.ident(`planCheck${dynamicCounter++}`)
+        const adapterCall = go.call(go.ident(result.planning.adapter), [
+          go.string(owner),
+          go.string(check.name),
+          go.ident('nil'),
+          go.string(result.planning.hint),
+          result.planning.evaluation,
+        ])
+        statements.push(
+          go.assign([value, go.ident('err')], [adapterCall]),
+          go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+            go.return(failed, go.ident('err')),
+          ]),
+        )
+        return value
+      }
       // Each check in turn after the NOT NULL constraints given, naming the relation it is
       // checked in where it is a table's; a malformed input ends the evaluation with its
       // conversion error. A domain's value is read after the checks it plans first.
@@ -2059,21 +2165,136 @@ export function renderGoSchemaCheckArtifacts(
         // The row's columns, where its readings are to come first.
         columns: readonly string[] | null = null,
       ): GoStatement[] => {
-        const statements: GoStatement[] = []
-        const computed = plans.map((plan) => evaluated(plan, statements))
-        const evaluations = go.composite(go.slice(resultType), [
-          ...notNull,
-          ...computed.slice(planned),
-        ])
+        const planItems = plans.map((plan) => entries.find((item) => item.plan === plan)!)
+        const hasDynamic = planItems.some((item) => hasRuntimePlanning(item.plan))
+        if (!hasDynamic) {
+          const statements: GoStatement[] = []
+          const computed = plans.map((plan) => evaluated(plan, statements))
+          const evaluations = go.composite(go.slice(resultType), [
+            ...notNull,
+            ...computed.slice(planned),
+          ])
+          const met = relation
+            ? go.call(go.ident('checkRelation'), [
+                go.string(relation.name),
+                go.ident(relation.named ? 'true' : 'false'),
+                evaluations,
+              ])
+            : go.call(go.ident('checkDomainOrder'), [
+                go.composite(go.slice(resultType), computed.slice(0, planned)),
+                evaluations,
+              ])
+          return [
+            ...statements,
+            columns
+              ? go.return(readFirst(columns, met, go.ident('nil')))
+              : go.return(met, go.ident('nil')),
+          ]
+        }
+        const byPlanName = (a: number, b: number) =>
+          Buffer.compare(Buffer.from(planItems[a]!.plan.name), Buffer.from(planItems[b]!.plan.name))
+        const planCandidates = planItems.flatMap((item, idx) =>
+          plannedFirst(item.plan) || hasRuntimePlanning(item.plan) ? [idx] : [],
+        )
+        let planOrder: number[]
+        if (relation !== null) {
+          planOrder = planCandidates.sort(byPlanName)
+        } else {
+          planOrder = []
+          for (const owner of [...new Set(planItems.map((item) => item.owner))]) {
+            const own = planCandidates
+              .filter((idx) => planItems[idx]!.owner === owner)
+              .sort(byPlanName)
+            planOrder.push(
+              ...own.filter((idx) => planItems[idx]!.plan.planning !== 'fails'),
+              ...own.filter((idx) => planItems[idx]!.plan.planning === 'fails'),
+            )
+          }
+        }
+        const statements: GoStatement[] = [
+          go.variable('planChecks', go.slice(resultType)),
+          go.variable('verdictChecks', go.slice(resultType)),
+          go.assign(
+            [go.ident('stopped')],
+            [go.composite(go.map(go.ident('int'), go.ident('bool')), [])],
+          ),
+        ]
+        for (const idx of planOrder) {
+          const item = planItems[idx]!
+          if (hasRuntimePlanning(item.plan)) {
+            const probe = evaluatedPlanning(item.plan, statements)
+            if (probe) {
+              const pName = go.ident(`probe${dynamicCounter++}`)
+              statements.push(
+                go.assign([pName], [probe]),
+                go.if(go.not(go.call(go.ident('checkPlanPassed'), [pName])), [
+                  go.assign([go.selector(pName, 'planned')], [go.ident('true')], '='),
+                  go.assign(
+                    [go.ident('planChecks')],
+                    [go.call(go.ident('append'), [go.ident('planChecks'), pName])],
+                    '=',
+                  ),
+                  go.assign(
+                    [go.index(go.ident('stopped'), go.number(idx))],
+                    [go.ident('true')],
+                    '=',
+                  ),
+                ]),
+              )
+              continue
+            }
+          }
+          const cName = go.ident(`staticPlan${dynamicCounter++}`)
+          const val = evaluated(item.plan, statements)
+          statements.push(
+            go.assign([cName], [val]),
+            go.assign([go.selector(cName, 'planned')], [go.ident('true')], '='),
+            go.assign(
+              [go.ident('planChecks')],
+              [go.call(go.ident('append'), [go.ident('planChecks'), cName])],
+              '=',
+            ),
+          )
+        }
+        for (let idx = 0; idx < planItems.length; idx++) {
+          const item = planItems[idx]!
+          if (plannedFirst(item.plan)) continue
+          if (hasRuntimePlanning(item.plan)) {
+            const body: GoStatement[] = []
+            const val = evaluated(item.plan, body)
+            body.push(
+              go.assign(
+                [go.ident('verdictChecks')],
+                [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
+                '=',
+              ),
+            )
+            statements.push(go.if(go.not(go.index(go.ident('stopped'), go.number(idx))), body))
+          } else {
+            const val = evaluated(item.plan, statements)
+            statements.push(
+              go.assign(
+                [go.ident('verdictChecks')],
+                [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
+                '=',
+              ),
+            )
+          }
+        }
+        const notNullSlice = go.composite(go.slice(resultType), [...notNull])
         const met = relation
           ? go.call(go.ident('checkRelation'), [
               go.string(relation.name),
               go.ident(relation.named ? 'true' : 'false'),
-              evaluations,
+              go.call(go.ident('checkJoin'), [
+                notNullSlice,
+                go.ident('planChecks'),
+                go.ident('verdictChecks'),
+              ]),
             ])
           : go.call(go.ident('checkDomainOrder'), [
-              go.composite(go.slice(resultType), computed.slice(0, planned)),
-              evaluations,
+              go.ident('planChecks'),
+              go.call(go.ident('checkJoin'), [notNullSlice, go.ident('verdictChecks')]),
             ])
         return [
           ...statements,
@@ -2440,6 +2661,8 @@ const checkResultDeclarations = (): GoDeclaration[] => {
         { names: ['readOwner', 'readConstraint'], type: go.ident('string') },
         // The column a table's NOT NULL constraint holds, or a domain's value.
         { names: ['column'], type: go.ident('string') },
+        // Whether this evaluation came from planning-time constants run ahead of verdicts.
+        { names: ['planned'], type: go.ident('bool') },
       ]),
     ),
     go.function(
@@ -2612,6 +2835,14 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 // checkDomainOrder is a domain's results in the order its input meets them: the checks whose
 // planning may fail, which the server plans first, then the value's readings, those undecided here
 // first, then the rest.
+func checkPlanPassed(check CheckEvaluation) bool {
+  return check.failure == nil && (!check.value.Valid || check.value.V)
+}
+func checkJoin(parts ...[]CheckEvaluation) []CheckEvaluation {
+  var out []CheckEvaluation
+  for _, part := range parts { out = append(out, part...) }
+  return out
+}
 func checkDomainOrder(planning, rest []CheckEvaluation) []CheckEvaluation {
   var met, undecided, failed []CheckEvaluation
   for _, check := range planning {
@@ -3452,8 +3683,13 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     var checks []CheckEvaluation
     planned, known := 0, !p.checked
     if domain, ok := parameterDomainChecks(p.domain); ok && p.checked {
-      if evaluated, decided, ok := domain.evaluate(value); decided && ok && len(evaluated) >= domain.planned {
-        checks, planned, known = evaluated, domain.planned, true
+      if evaluated, decided, ok := domain.evaluate(value); decided && ok && (domain.planned < 0 || len(evaluated) >= domain.planned) {
+        planCount := domain.planned
+        if planCount < 0 {
+          planCount = 0
+          for planCount < len(evaluated) && evaluated[planCount].planned { planCount++ }
+        }
+        checks, planned, known = evaluated, planCount, true
         if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided { return failure, decided }
       }
     }

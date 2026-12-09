@@ -624,7 +624,14 @@ export function planBound(
     const computed = computedByTarget(engine, item, simplification, facts, context, parsed)
     return computed === null
       ? { simplification, planned }
-      : { simplification: null, planned: { kind: 'run', expression: computed } }
+      : {
+          simplification: null,
+          planned: {
+            kind: 'run',
+            expression: computed.expression,
+            planningExpression: computed.planningExpression,
+          },
+        }
   })
 }
 
@@ -650,24 +657,44 @@ function computedByTarget(
   facts: SimplificationFacts,
   context: RootContext,
   parsed: boolean,
-): EvalBoolExpression | null {
+): {
+  readonly expression: EvalBoolExpression
+  readonly planningExpression: EvalBoolExpression
+} | null {
   const type =
     item.expression.kind === 'eval-scalar' ? irType(item.expression.expression) : 'pg_catalog.bool'
   if (type === null) return null
+  const planTrue: EvalBoolExpression = {
+    kind: 'certain',
+    expression: { kind: 'boolean', type: 'pg_catalog.bool', value: true },
+  }
+  type TargetPlan = {
+    readonly expression: EvalBoolExpression
+    readonly planningExpression: EvalBoolExpression
+  }
   // `read` gathers the keys of the supposed parts whose state the simplifications under this one
   // read.
   const supposing = (
     simplified: Simplification,
     assumed: ReadonlyMap<string, Supposed>,
     read: Set<string>,
-  ): EvalBoolExpression | null => {
+  ): TargetPlan | null => {
     const planned = plannedExpression(simplified, {
       withFacts: item.withFacts,
       plain: item.expression,
     })
-    if (planned.kind === 'run') return planned.expression
-    if (planned.kind === 'raises')
-      return planned.failing === null ? null : evaluatedExpression(planned, type)
+    if (planned.kind === 'run')
+      return {
+        expression: planned.expression,
+        planningExpression: planned.planningExpression ?? planTrue,
+      }
+    if (planned.kind === 'raises') {
+      if (planned.failing === null) return null
+      const expression = evaluatedExpression(planned, type)
+      const planningExpression =
+        type === 'pg_catalog.bool' ? expression : evaluatedExpression(planned, 'pg_catalog.bool')
+      return { expression, planningExpression }
+    }
     const refusal = simplified.evaluations.find((evaluation) => {
       const part = engine.refused(evaluation.node)
       return part !== null && !assumed.has(part.key)
@@ -676,27 +703,45 @@ function computedByTarget(
     const before = computedBefore(refusal)
     if (before === null) return null
     const part = engine.refused(refusal.node)!
-    const plan = (supposed: Supposed, reads: Set<string>): EvalBoolExpression | null => {
+    const plan = (supposed: Supposed, reads: Set<string>): TargetPlan | null => {
       const again = new Map([...assumed, [part.key, supposed]])
       const [replanned] = engine.simplifyAll([item.withFacts], facts, context, parsed, again, reads)
       return replanned === undefined || replanned === null
         ? null
         : supposing(replanned, again, reads)
     }
+    const combine = (outcomes: {
+      readonly whenNull?: TargetPlan
+      readonly whenTrue?: TargetPlan
+      readonly otherwise: TargetPlan
+    }): TargetPlan | null => {
+      const expression = computedByPart(before, part.expression, {
+        ...(outcomes.whenNull ? { whenNull: outcomes.whenNull.expression } : {}),
+        ...(outcomes.whenTrue ? { whenTrue: outcomes.whenTrue.expression } : {}),
+        otherwise: outcomes.otherwise.expression,
+      })
+      const planningExpression = computedByPart(before, part.expression, {
+        ...(outcomes.whenNull ? { whenNull: outcomes.whenNull.planningExpression } : {}),
+        ...(outcomes.whenTrue ? { whenTrue: outcomes.whenTrue.planningExpression } : {}),
+        otherwise: outcomes.otherwise.planningExpression,
+      })
+      return expression === null || planningExpression === null
+        ? null
+        : { expression, planningExpression }
+    }
     const reads = new Set<string>()
     const otherwise = plan('value', reads)
     for (const key of reads) if (key !== part.key) read.add(key)
-    if (!reads.has(part.key))
-      return otherwise === null ? null : computedByPart(before, part.expression, { otherwise })
+    if (!reads.has(part.key)) return otherwise === null ? null : combine({ otherwise })
     const whenNull = plan('null', read)
     if (whenNull === null) return null
-    if (otherwise !== null) return computedByPart(before, part.expression, { whenNull, otherwise })
+    if (otherwise !== null) return combine({ whenNull, otherwise })
     if (part.type !== 'pg_catalog.bool') return null
     const whenTrue = plan('true', read)
     const whenFalse = whenTrue === null ? null : plan('false', read)
     return whenTrue === null || whenFalse === null
       ? null
-      : computedByPart(before, part.expression, { whenNull, whenTrue, otherwise: whenFalse })
+      : combine({ whenNull, whenTrue, otherwise: whenFalse })
   }
   return supposing(simplification, new Map(), new Set())
 }

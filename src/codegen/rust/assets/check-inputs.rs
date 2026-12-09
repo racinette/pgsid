@@ -197,6 +197,35 @@ pub fn decide_diagnosed(reads: &[Read], hint: &str, evaluate: impl FnOnce() -> C
     })
 }
 
+/// A check's planning-time result: the first input whose reading fails it (for a table check),
+/// else its closed planning evaluation (omitted inputs are never blamed for planning unknowns).
+pub fn decide_plan(reads: &[Read], hint: &str, evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
+    read_fault(reads).unwrap_or_else(|| outcome(evaluate(), &[], hint, None, Vec::new()))
+}
+
+/// A check's planning-time result where its evaluation says why it is undecided and what it waits on.
+pub fn decide_plan_diagnosed(
+    reads: &[Read],
+    hint: &str,
+    evaluate: impl FnOnce() -> CheckEvaluationResult,
+) -> Decision {
+    read_fault(reads).unwrap_or_else(|| {
+        let result = evaluate();
+        let reason = match check_requirement_message(result.reason) {
+            TextValue::Value(reason) => Some(reason.trim_end().to_owned()),
+            _ => None,
+        };
+        let waits = check_requirement_waits(result.reason)
+            .into_iter()
+            .filter_map(|wait| match wait {
+                TextValue::Value(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        outcome(result.outcome, &[], hint, reason, waits)
+    })
+}
+
 /// A check's result named by the table or domain that owns it, before it is reported, or a NOT NULL
 /// constraint's on the column it holds.
 pub struct Decided {
@@ -204,10 +233,28 @@ pub struct Decided {
     constraint: &'static str,
     decision: Decision,
     column: Option<&'static str>,
+    planned: bool,
 }
 
 pub fn evaluation(owner: &'static str, constraint: &'static str, decision: Decision) -> Decided {
-    Decided { owner, constraint, decision, column: None }
+    Decided { owner, constraint, decision, column: None, planned: false }
+}
+
+pub fn planned_evaluation(
+    owner: &'static str,
+    constraint: &'static str,
+    decision: Decision,
+) -> Decided {
+    Decided { owner, constraint, decision, column: None, planned: true }
+}
+
+pub fn mark_planned(mut decided: Decided) -> Decided {
+    decided.planned = true;
+    decided
+}
+
+pub fn decided_passed(decided: &Decided) -> bool {
+    matches!(decided.decision, Decision::True | Decision::Null)
 }
 
 /// A NOT NULL constraint's result for a column's value: NULL, which the server refuses with
@@ -229,7 +276,7 @@ pub fn not_null<T>(
         },
         _ => Decision::True,
     };
-    Decided { owner, constraint, decision, column: Some(column) }
+    Decided { owner, constraint, decision, column: Some(column), planned: false }
 }
 
 // Whether a result is a value's reading, and one undecided here.
@@ -253,7 +300,7 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
         match reading_of(&item) {
             Some(true) => undecided.push(item),
             Some(false) => failed.push(item),
-            None if index < planned => planning.push(item),
+            None if item.planned || (planned != usize::MAX && index < planned) => planning.push(item),
             None => rest.push(item),
         }
     }
@@ -1043,7 +1090,12 @@ pub fn domain_cell(
     decided: Vec<Decided>,
     planned: usize,
 ) -> Result<ArrayElement, Fault> {
-    first_rejection(domain, &decided[..planned])?;
+    let plan_count = if planned == usize::MAX {
+        decided.iter().take_while(|item| item.planned).count()
+    } else {
+        planned
+    };
+    first_rejection(domain, &decided[..plan_count])?;
     let base = base?;
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return Ok(base);
@@ -1051,7 +1103,7 @@ pub fn domain_cell(
     if null && not_null {
         return Err(Fault::Rejected(Rejection::Null { domain }));
     }
-    first_rejection(domain, &decided[planned..])?;
+    first_rejection(domain, &decided[plan_count..])?;
     Ok(base)
 }
 

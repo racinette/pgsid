@@ -60,7 +60,7 @@ export interface RustCheckContainerOptions {
   // whether the server may fail while it plans it, which those that may lead the order by.
   domainChecks: (
     domain: DomainInfo,
-  ) => readonly { owner: string; plannedFirst: boolean }[] | undefined
+  ) => readonly { owner: string; plannedFirst: boolean; dynamicPlan?: boolean }[] | undefined
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
    * where the family is not read. `values` is the values module's path.
@@ -265,8 +265,9 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
         )
           return null
+        const hasDynamicPlan = checks.some((check) => check.dynamicPlan)
         const unplanned = checks.findIndex((check) => !check.plannedFirst)
-        const planned = unplanned < 0 ? checks.length : unplanned
+        const planned = hasDynamicPlan ? null : unplanned < 0 ? checks.length : unplanned
         // The domain's own value reaches its base type through each domain's newtype, down to
         // the base type or to a domain that is the literal it gives.
         let inner: RustExpression = rust.ident('value')
@@ -301,7 +302,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                 ),
               )
             : rust.call(rust.expressionPath('Vec', 'new')),
-          rust.number(planned),
+          planned === null ? rust.expressionPath('usize', 'MAX') : rust.number(planned),
         )
       } else {
         const valueFamily = family(type)
