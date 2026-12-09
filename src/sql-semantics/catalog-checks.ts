@@ -36,11 +36,12 @@ import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-s
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
 import { computedResult, planBound } from '../query/expression-evaluation.js'
-import type {
-  PlanningCatalog,
-  PlanningError,
-  Simplification,
-  Simplified,
+import {
+  plannerSupportHandling,
+  type PlanningCatalog,
+  type PlanningError,
+  type Simplification,
+  type Simplified,
 } from './expression-simplification.js'
 import { executableByEveryone, snapshotRoutineResolver } from './sql-function-bodies.js'
 import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
@@ -244,6 +245,10 @@ type BoundCheck = CatalogCheckPlan & {
   readonly planningParts?: {
     readonly parts: readonly BoundPart[]
     readonly folds: PlanningAnalysis['folds']
+    readonly reanalyze?: (constantExpanded: ReadonlySet<unknown>) => {
+      readonly parts: readonly BoundPart[]
+      readonly folds: PlanningAnalysis['folds']
+    } | null
     // The domains the CHECK coerces to, each of whose CHECKs, and those of the domains beneath it,
     // the server plans as it prepares the coercion.
     readonly domains: readonly DomainInfo[]
@@ -422,44 +427,72 @@ function plannedChecks(
   }
   // The parts of the stored trees, each planned alone. A part's planning is told not to fail
   // where the server's pass over it is told whole and computes every constant without failing.
-  const parts = [
-    ...new Set(
-      checks.flatMap((check) =>
-        (check.planningParts?.parts ?? []).filter(
-          (part) => part.expression.kind !== 'uncertain' || part.withFacts.kind !== 'uncertain',
-        ),
-      ),
-    ),
-  ]
   const total = new Set<BoundPart>()
   // The computed parts told not NULL.
   const present = new Set<unknown>()
   // The expanded calls whose planning leaves them other than a constant.
   const variable = new Set<unknown>()
-  planBound(engine, parts, domains, 'qual', false, catalog).forEach((result, at) => {
-    if (
-      result.planned.kind === 'run' &&
-      result.simplification?.outcome === 'simplified' &&
-      result.simplification.evaluations.every(
-        ({ answer }) =>
-          answer.kind === 'value' ||
-          (answer.kind === 'not-computed' &&
-            (answer.present === true || answer.noFailure === true)),
-      )
-    ) {
-      total.add(parts[at]!)
-      const tested = computedResult(engine, result.simplification)
-      if (parts[at]!.computed !== undefined && tested?.kind === 'Value' && tested.value === false)
-        present.add(parts[at]!.computed)
-      const simplified = result.simplification
+  const evaluateParts = (items: readonly BoundPart[]): void => {
+    const bindable = items.filter(
+      (part) => part.expression.kind !== 'uncertain' || part.withFacts.kind !== 'uncertain',
+    )
+    if (bindable.length === 0) return
+    planBound(engine, bindable, domains, 'qual', false, catalog).forEach((result, at) => {
       if (
-        parts[at]!.expanded !== undefined &&
-        'tree' in simplified &&
-        simplified.tree.kind !== 'constant'
-      )
-        variable.add(parts[at]!.expanded)
-    }
-  })
+        result.planned.kind === 'run' &&
+        result.simplification?.outcome === 'simplified' &&
+        result.simplification.evaluations.every(
+          ({ answer }) =>
+            answer.kind === 'value' ||
+            (answer.kind === 'not-computed' &&
+              (answer.present === true || answer.noFailure === true)),
+        )
+      ) {
+        total.add(bindable[at]!)
+        const tested = computedResult(engine, result.simplification)
+        if (
+          bindable[at]!.computed !== undefined &&
+          tested?.kind === 'Value' &&
+          tested.value === false
+        )
+          present.add(bindable[at]!.computed)
+        const simplified = result.simplification
+        if (
+          bindable[at]!.expanded !== undefined &&
+          'tree' in simplified &&
+          simplified.tree.kind !== 'constant'
+        )
+          variable.add(bindable[at]!.expanded)
+      }
+    })
+  }
+  const parts = [...new Set(checks.flatMap((check) => check.planningParts?.parts ?? []))]
+  evaluateParts(parts)
+  // Where an expanded SQL FuncCall folded to a constant, re-analyze the CHECK treating those calls
+  // as closed so enclosing computations (e.g. 10 / two(n)) are planned and checked for totality.
+  const isFuncCallNode = (node: unknown): boolean =>
+    node !== null && typeof node === 'object' && 'FuncCall' in node
+  const round2 = new Map<
+    BoundCheck,
+    { readonly parts: readonly BoundPart[]; readonly folds: PlanningAnalysis['folds'] } | null
+  >()
+  const round2Parts: BoundPart[] = []
+  for (const check of checks) {
+    const info = check.planningParts
+    if (!info?.reanalyze || !info.parts.every((part) => total.has(part))) continue
+    const constCalls = new Set<unknown>(
+      info.parts.flatMap((part) =>
+        part.expanded !== undefined && !variable.has(part.expanded) && isFuncCallNode(part.expanded)
+          ? [part.expanded]
+          : [],
+      ),
+    )
+    if (constCalls.size === 0) continue
+    const next = info.reanalyze(constCalls)
+    round2.set(check, next)
+    if (next !== null) round2Parts.push(...next.parts)
+  }
+  if (round2Parts.length > 0) evaluateParts([...new Set(round2Parts)])
   const result: CatalogCheckPlan[] = checks.map(({ name, expression, inputs }) => ({
     name,
     expression,
@@ -467,20 +500,22 @@ function plannedChecks(
   }))
   // A CHECK left wholly undecided keeps its place among the verdicts where no part the planner
   // computes can fail.
-  const totally = (check: BoundCheck, plan: CatalogCheckPlan): CatalogCheckPlan =>
-    plan.expression.kind === 'uncertain' &&
-    plan.planning === undefined &&
-    check.planningParts != null &&
-    check.planningParts.parts.every((part) => total.has(part)) &&
-    !check.planningParts.folds(
-      (computed) => !present.has(computed),
-      (expanded) => !variable.has(expanded),
-    ) &&
-    check.planningParts.domains.every((domain) =>
-      domainPlanningTotal(domain, domains, context, catalog, visiting),
-    )
+  const totally = (check: BoundCheck, plan: CatalogCheckPlan): CatalogCheckPlan => {
+    if (plan.expression.kind !== 'uncertain' || plan.planning !== undefined || !check.planningParts)
+      return plan
+    const active = round2.has(check) ? round2.get(check) : check.planningParts
+    if (!active) return plan
+    return active.parts.every((part) => total.has(part)) &&
+      !active.folds(
+        (computed) => !present.has(computed),
+        (expanded) => !variable.has(expanded),
+      ) &&
+      check.planningParts.domains.every((domain) =>
+        domainPlanningTotal(domain, domains, context, catalog, visiting),
+      )
       ? { ...plan, planning: 'total' }
       : plan
+  }
   planning.forEach(({ index }, at) => {
     const plan = planned[at]!.planned
     const simplification = planned[at]!.simplification
@@ -1424,6 +1459,36 @@ function bindTableCheck(
       )
     const facts = constraint.planningFacts
     if (facts?.expands) return null
+    const unknownSupport = (item: { readonly support?: string }): boolean =>
+      item.support !== undefined && plannerSupportHandling(item.support) === null
+    if (
+      (facts?.expanded ?? []).some(unknownSupport) ||
+      (facts?.operatorExpanded ?? []).some(unknownSupport) ||
+      (facts?.coercionExpanded ?? []).some(unknownSupport)
+    )
+      return null
+    const isInlinableSql = (routine: FunctionInfo): boolean =>
+      routine.language === 'sql' &&
+      !routine.isProcedure &&
+      !routine.isAggregate &&
+      !routine.isWindow &&
+      !routine.securityDefiner &&
+      !routine.returnsSet &&
+      routine.returnType !== 'record' &&
+      routine.config === null
+    const activelyExpands = (item: {
+      readonly schema: string
+      readonly name: string
+      readonly support?: string
+    }): boolean => {
+      if (item.support !== undefined && plannerSupportHandling(item.support) === 'simplifies')
+        return true
+      if (item.support === undefined) return true
+      return planningFunctions.some(
+        (routine) =>
+          routine.schema === item.schema && routine.name === item.name && isInlinableSql(routine),
+      )
+    }
     // A function planning may expand that the tree calls by a call it spells is examined where
     // the call names it; spelled as a cast to a type of its name, it is not.
     const spelled: (readonly string[])[] = []
@@ -1444,6 +1509,7 @@ function bindTableCheck(
     if (
       (facts?.expanded ?? []).some(
         (routine) =>
+          activelyExpands(routine) &&
           !spelled.some(
             (names) =>
               names.at(-1) === routine.name &&
@@ -1456,9 +1522,11 @@ function bindTableCheck(
       domains.find((domain) => domain.oid === oid),
     )
     if (coerced.some((domain) => domain === undefined)) return null
-    const analysis = planningParts(root, {
+    const activeOperators = (facts?.operatorExpanded ?? []).filter(activelyExpands)
+    const activeCoercions = (facts?.coercionExpanded ?? []).filter(activelyExpands)
+    const names = {
       // Without the stored tree's facts, a type name stands for any domain of its name.
-      checkedDomain: (names) =>
+      checkedDomain: (names: readonly string[]) =>
         facts === undefined &&
         domains.some(
           (domain) =>
@@ -1466,7 +1534,7 @@ function bindTableCheck(
             (names.length === 1 || domain.schema === names.at(-2)) &&
             domainHoldsCheck(domain, domains),
         ),
-      routines: (names) => {
+      routines: (names: readonly string[]) => {
         if (names.at(-2) === 'pg_catalog') return []
         const named = planningFunctions.filter(
           (routine) =>
@@ -1474,9 +1542,16 @@ function bindTableCheck(
             (names.length === 1 || routine.schema === names.at(-2)),
         )
         if (named.length === 0) return []
-        // A routine simplify_function may rewrite through its planner support function is not
-        // examined here.
-        if (facts === undefined || named.some((routine) => routine.support !== null)) return null
+        // A routine simplify_function may rewrite through an unported planner support function is
+        // not examined here.
+        if (
+          facts === undefined ||
+          named.some(
+            (routine) =>
+              routine.support !== null && plannerSupportHandling(routine.support) === null,
+          )
+        )
+          return null
         const routines: PlanningRoutine[] = []
         for (const routine of named) {
           const inputs = routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table')
@@ -1490,34 +1565,33 @@ function bindTableCheck(
             strict: routine.strict,
             parameters: inputs.length,
             defaults,
-            // inline_function's conditions on pg_proc.
+            // inline_function's conditions on pg_proc, or a ported simplifying support function.
             expands:
-              routine.language === 'sql' &&
-              !routine.isProcedure &&
-              !routine.isAggregate &&
-              !routine.isWindow &&
-              !routine.securityDefiner &&
-              !routine.returnsSet &&
-              routine.returnType !== 'record' &&
-              routine.config === null,
+              (routine.support !== null &&
+                plannerSupportHandling(routine.support) === 'simplifies') ||
+              isInlinableSql(routine),
           })
         }
         return routines
       },
-      casts: (type, context) =>
+      casts: (type: string | null, context: 'i' | 'a') =>
         (facts?.casts ?? []).flatMap((cast) =>
           (type === null || cast.source === type) && (cast.context === 'i' || context === 'a')
             ? [cast.target]
             : [],
         ),
+      operatorExpands: (symbol: string) => activeOperators.filter((item) => item.symbol === symbol),
+      coercionExpands: (explicit: boolean) =>
+        activeCoercions.filter((item) => item.explicit === explicit),
       // A literal of no other type takes the type the parser gives it alone, as COALESCE's
       // only argument does.
-      typeOf: (node) =>
+      typeOf: (node: unknown) =>
         bindPart(node, 'value', false).type ??
         bindPart({ CoalesceExpr: { args: [node] } }, 'value', false).type ??
+        bindPart(node, 'value', true).type ??
         null,
-    })
-    return (
+    }
+    const bindAnalysis = (analysis: PlanningAnalysis | null) =>
       analysis && {
         parts: analysis.parts.map((part) => ({
           ...(part.computed === undefined ? {} : { computed: part.computed }),
@@ -1526,6 +1600,13 @@ function bindTableCheck(
           withFacts: bindPart(part.root, 'check', true).expression,
         })),
         folds: analysis.folds,
+      }
+    const initial = bindAnalysis(planningParts(root, names))
+    return (
+      initial && {
+        ...initial,
+        reanalyze: (constantExpanded: ReadonlySet<unknown>) =>
+          bindAnalysis(planningParts(root, names, constantExpanded)),
         domains: (coerced as DomainInfo[]).filter((domain) => domainHoldsCheck(domain, domains)),
       }
     )

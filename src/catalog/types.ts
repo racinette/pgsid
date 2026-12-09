@@ -222,10 +222,27 @@ export interface CheckPlanningFacts {
    */
   expands: boolean
   /**
-   * The functions of the deployment's, without a planner support function, that the tree calls by
-   * a call it spells and that planning may expand in place.
+   * The functions of the deployment's that the tree calls by a call it spells and that planning
+   * may expand in place or rewrite through a planner support function.
    */
-  expanded: readonly { schema: string; name: string }[]
+  expanded: readonly { schema: string; name: string; support?: string }[]
+  /**
+   * The deployment functions that an operator or its negator in the tree calls and that planning
+   * may expand in place or rewrite through a planner support function.
+   */
+  operatorExpanded?: readonly { symbol: string; schema: string; name: string; support?: string }[]
+  /**
+   * The deployment functions that an explicit or implicit cast in the tree calls and that
+   * planning may expand in place or rewrite through a planner support function.
+   */
+  coercionExpanded?: readonly {
+    schema: string
+    name: string
+    explicit: boolean
+    source?: string
+    target: string
+    support?: string
+  }[]
   /** The deployment's own casts, not PostgreSQL's, whose implicit coercions the tree applies. */
   casts: readonly { source: string; target: string; context: 'i' | 'a' }[]
 }

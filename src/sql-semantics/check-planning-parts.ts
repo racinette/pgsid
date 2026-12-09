@@ -49,6 +49,17 @@ export interface PlanningNames {
   // The types the deployment's own casts take a value of the given type, or of any type for null,
   // to in the given context.
   casts(type: string | null, context: 'i' | 'a'): readonly string[]
+  // Deployment functions that planning may expand or rewrite for an operator symbol (including its
+  // negator) in this CHECK.
+  operatorExpands?(symbol: string): readonly { readonly schema: string; readonly name: string }[]
+  // Deployment functions that planning may expand or rewrite for an explicit or implicit cast in
+  // this CHECK.
+  coercionExpands?(explicit: boolean): readonly {
+    readonly schema: string
+    readonly name: string
+    readonly source?: string
+    readonly target?: string
+  }[]
   // The type a closed part of the tree has, null where it is not told.
   typeOf(node: unknown): string | null
 }
@@ -172,13 +183,79 @@ export interface PlanningAnalysis {
 // are constants, a COALESCE led by one, a strict call over a NULL constant, a test of a constant.
 // A computation over such a part, or a coercion of one that may be any value, folds; which parts
 // do depends on which closed parts are NULL, which only planning them tells.
-export function planningParts(root: unknown, names: PlanningNames): PlanningAnalysis | null {
+// Node kinds that eval_const_expressions_mutator delegates to ece_generic_processing: they never
+// fold to a Const themselves, even when all their subexpressions are constants; only their
+// subexpressions are simplified.
+const nonFoldingTags = new Set([
+  'XmlExpr',
+  'XmlSerialize',
+  'JsonIsPredicate',
+  'JsonObjectConstructor',
+  'JsonArrayConstructor',
+  'JsonScalarExpr',
+  'JsonSerializeExpr',
+  'JsonParseExpr',
+  'JsonFuncExpr',
+])
+
+const synthCall = (schema: string, name: string, args: readonly unknown[]): unknown => ({
+  FuncCall: {
+    funcname: [{ String: { sval: schema } }, { String: { sval: name } }],
+    args,
+  },
+})
+
+const matchesTypeName = (canonical: string, typeNames: readonly string[] | null): boolean => {
+  if (typeNames === null || typeNames.length === 0) return true
+  const tail = typeNames.at(-1)!
+  if (typeNames.length >= 2) {
+    const schema = typeNames.at(-2)!
+    return (
+      canonical === `${schema}.${tail}` ||
+      canonical === `"${schema}"."${tail}"` ||
+      canonical === `${schema}."${tail}"` ||
+      canonical === `"${schema}".${tail}`
+    )
+  }
+  return canonical.endsWith(`.${tail}`) || canonical.endsWith(`."${tail}"`)
+}
+
+const matchesScalarType = (scalarType: string, canonical: string): boolean => {
+  if (canonical.startsWith('pg_catalog.any')) return true
+  if (scalarType.startsWith('pg_catalog.'))
+    return scalarType.replaceAll('"', '') === canonical.replaceAll('"', '')
+  if (scalarType.startsWith('composite:')) {
+    try {
+      const profile = JSON.parse(scalarType.slice(10)) as {
+        identity?: string
+        graph?: { definitions?: { identity?: string; schema?: string; name?: string }[] }
+      }
+      const def = profile.graph?.definitions?.find((item) => item.identity === profile.identity)
+      if (typeof def?.schema === 'string' && typeof def?.name === 'string')
+        return `${def.schema}.${def.name}` === canonical.replaceAll('"', '')
+    } catch {
+      return true
+    }
+  }
+  return true
+}
+
+export function planningParts(
+  root: unknown,
+  names: PlanningNames,
+  constantExpanded?: ReadonlySet<unknown>,
+): PlanningAnalysis | null {
   const closedness = new WeakMap<object, boolean>()
   const closed = (node: unknown): boolean => {
     if (!node || typeof node !== 'object') return true
+    if (constantExpanded?.has(node)) return true
     const known = closedness.get(node)
     if (known !== undefined) return known
     const tag = Array.isArray(node) ? undefined : tagOf(node)
+    if (tag !== undefined && nonFoldingTags.has(tag)) {
+      closedness.set(node, false)
+      return false
+    }
     const result =
       tag !== 'ColumnRef' &&
       Object.entries(node).every(([key, child]) => key === 'typeName' || closed(child))
@@ -304,7 +381,7 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
     const visit = (node: unknown, coercion: Coercion): Part => {
       if (tagOf(node) === 'NamedArgExpr') return visit(bodyOf(node)['arg'], coercion)
       if (closed(node)) {
-        const form = literal(node)
+        const form = constantExpanded?.has(node) ? 'computed' : literal(node)
         if (form === 'computed') parts?.push({ root: nullTest(node), computed: node })
         if (form !== 'unknown') coerceClosed(node, form, coercion)
         return {
@@ -315,6 +392,27 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
       }
       const reduction = open(node)
       coerceOpen(reduction, coercion)
+      // An implicit/assignment cast backed by an expanding SQL function may inline over an open
+      // operand too.
+      if (coercion === 'i' || coercion === 'a' || coercion === 'boolean') {
+        const implicitExpands = names.coercionExpands?.(false) ?? []
+        if (implicitExpands.length > 0) {
+          const nodeType = names.typeOf(node)
+          const castTypeNames =
+            tagOf(node) === 'TypeCast'
+              ? nameList(fields(bodyOf(node)['typeName'])?.['names'])
+              : null
+          for (const fn of implicitExpands) {
+            if (coercion === 'boolean' && fn.target !== undefined && fn.target !== bool) continue
+            if (fn.source !== undefined && !fn.source.startsWith('pg_catalog.any')) {
+              if (nodeType !== null && !matchesScalarType(nodeType, fn.source)) continue
+              if (castTypeNames !== null && !matchesTypeName(fn.source, castTypeNames)) continue
+            }
+            parts?.push({ root: nullTest(synthCall(fn.schema, fn.name, [node])), expanded: node })
+            if (parts === null && constant(node)) folds()
+          }
+        }
+      }
       return { closed: false, reduction }
     }
     // What a closed result the CASE or COALESCE may become is.
@@ -333,6 +431,41 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
     }
     const rowFields = (node: unknown, coercion: Coercion): Reduction =>
       computed(list(bodyOf(node)['args']).map((field) => visit(field, coercion)))
+    const visitJsonValue = (
+      jve: Fields | null,
+      defaultTarget: 'pg_catalog.json' | 'pg_catalog.jsonb' | null = null,
+    ): void => {
+      if (!jve) return
+      const raw = jve['raw_expr']
+      if (raw === undefined) return
+      const format = fields(jve['format'])
+      const formatType = format?.['format_type']
+      const encoding = format?.['encoding']
+      if (encoding !== undefined && encoding !== 'JS_ENC_DEFAULT' && closed(raw)) untold()
+      const target =
+        formatType === 'JS_FORMAT_JSON'
+          ? 'pg_catalog.json'
+          : formatType === 'JS_FORMAT_JSONB'
+            ? 'pg_catalog.jsonb'
+            : defaultTarget
+      if (target !== null) {
+        if (closed(raw) && names.typeOf(raw) === 'pg_catalog.bytea') untold()
+        visit(raw, { typeName: typeNameOf(target) })
+      } else {
+        visit(raw, 'none')
+      }
+    }
+    const outputJsonTarget = (output: Fields | null): 'pg_catalog.json' | 'pg_catalog.jsonb' => {
+      const typeNames = nameList(fields(output?.['typeName'])?.['names'])
+      return typeNames?.at(-1) === 'jsonb' ? 'pg_catalog.jsonb' : 'pg_catalog.json'
+    }
+    const unwrapRowExpr = (node: unknown): Fields | null => {
+      const tag = tagOf(node)
+      const body = bodyOf(node)
+      if (tag === 'RowExpr') return body
+      if (tag === 'TypeCast' || tag === 'CollateClause') return unwrapRowExpr(body['arg'])
+      return null
+    }
     const open = (node: unknown): Reduction => {
       const tag = tagOf(node)
       const body = bodyOf(node)
@@ -466,12 +599,28 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
             kind === 'AEXPR_LIKE' ||
             kind === 'AEXPR_ILIKE' ||
             kind === 'AEXPR_SIMILAR'
-          )
-            return computed(
-              [body['lexpr'], body['rexpr']]
-                .filter((operand) => operand !== undefined)
-                .map((operand) => visit(operand, 'i')),
+          ) {
+            const rawOperands = [body['lexpr'], body['rexpr']].filter(
+              (operand) => operand !== undefined,
             )
+            const operands = rawOperands.map((operand) => visit(operand, 'i'))
+            const symbol = nameList(body['name'])?.at(-1)
+            const opExpands = symbol !== undefined ? (names.operatorExpands?.(symbol) ?? []) : []
+            if (
+              opExpands.length > 0 &&
+              (rawOperands.length === 1 || rawOperands.length === 2) &&
+              kind === 'AEXPR_OP'
+            ) {
+              for (const fn of opExpands)
+                parts?.push({
+                  root: nullTest(synthCall(fn.schema, fn.name, rawOperands)),
+                  expanded: node,
+                })
+              return parts === null && constant(node) ? 'any' : 'none'
+            }
+            if (opExpands.length > 0) untold()
+            return computed(operands)
+          }
           break
         }
         case 'TypeCast': {
@@ -488,6 +637,29 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
             tagOf(arg) === 'RowExpr'
               ? { closed: false as const, reduction: rowFields(arg, 'untold') }
               : visit(arg, 'none')
+          const castExpands = [
+            ...(names.coercionExpands?.(true) ?? []),
+            ...(names.coercionExpands?.(false) ?? []),
+          ]
+          if (castExpands.length > 0) {
+            const targetNames = nameList(typeName?.['names'])
+            const argType = names.typeOf(arg)
+            const matched = castExpands.filter(
+              (fn) =>
+                (fn.target === undefined || matchesTypeName(fn.target, targetNames)) &&
+                (argType === null ||
+                  fn.source === undefined ||
+                  matchesScalarType(argType, fn.source)),
+            )
+            if (matched.length > 0) {
+              for (const fn of matched)
+                parts?.push({
+                  root: nullTest(synthCall(fn.schema, fn.name, [arg])),
+                  expanded: node,
+                })
+              return parts === null && constant(node) ? 'any' : 'none'
+            }
+          }
           if (operand.closed || operand.reduction === 'none') return 'none'
           if (operand.reduction !== 'null') folds()
           return 'null'
@@ -499,13 +671,118 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
         case 'RowExpr':
           return rowFields(node, 'i')
         case 'A_Indirection': {
-          const operands = [visit(body['arg'], 'none')]
-          for (const item of list(body['indirection'])) {
+          const indirection = list(body['indirection'])
+          if (indirection.some((item) => tagOf(item) === 'A_Star')) untold()
+          const hasField = indirection.some((item) => tagOf(item) === 'String')
+          const argPart = visit(body['arg'], 'none')
+          const operands = [argPart]
+          for (const item of indirection) {
             const indices = tagOf(item) === 'A_Indices' ? bodyOf(item) : null
             for (const bound of indices ? [indices['lidx'], indices['uidx']] : [])
               if (bound !== undefined) operands.push(visit(bound, 'a'))
           }
+          if (hasField) {
+            // FieldSelect over a RowExpr extracts that field directly (clauses.c:3443), so a
+            // constant field inside an open RowExpr reduces to a constant.
+            const row = unwrapRowExpr(body['arg'])
+            if (row !== null && list(row['args']).some((field) => closed(field))) return 'any'
+            if (settled(argPart)) {
+              folds()
+              return 'any'
+            }
+            return operands.length > 1 ? computed(operands) : 'none'
+          }
           return computed(operands)
+        }
+        case 'XmlExpr': {
+          for (const item of list(body['named_args'])) {
+            const val = bodyOf(item)['val']
+            if (val !== undefined) visit(val, 'none')
+          }
+          const op = body['op']
+          list(body['args']).forEach((arg, index) => {
+            let argCoercion: Coercion = 'none'
+            if (op === 'IS_XMLCONCAT' || op === 'IS_XMLFOREST' || op === 'IS_DOCUMENT')
+              argCoercion = { typeName: typeNameOf('pg_catalog.xml') }
+            else if (op === 'IS_XMLPARSE')
+              argCoercion = index === 0 ? { typeName: typeNameOf('pg_catalog.text') } : 'boolean'
+            else if (op === 'IS_XMLPI') argCoercion = { typeName: typeNameOf('pg_catalog.text') }
+            else if (op === 'IS_XMLROOT')
+              argCoercion =
+                index === 0
+                  ? { typeName: typeNameOf('pg_catalog.xml') }
+                  : index === 1
+                    ? { typeName: typeNameOf('pg_catalog.text') }
+                    : { typeName: typeNameOf('pg_catalog.int4') }
+            visit(arg, argCoercion)
+          })
+          return 'none'
+        }
+        case 'XmlSerialize': {
+          if (body['expr'] !== undefined)
+            visit(body['expr'], { typeName: typeNameOf('pg_catalog.xml') })
+          return 'none'
+        }
+        case 'JsonIsPredicate': {
+          const expr = body['expr']
+          if (expr !== undefined) {
+            const format = fields(body['format'])
+            if (
+              closed(expr) &&
+              (names.typeOf(expr) === 'pg_catalog.bytea' ||
+                (format?.['encoding'] !== undefined && format['encoding'] !== 'JS_ENC_DEFAULT'))
+            )
+              untold()
+            visit(expr, 'i')
+          }
+          return 'none'
+        }
+        case 'JsonObjectConstructor': {
+          for (const item of list(body['exprs'])) {
+            const kv = bodyOf(item)
+            if (kv['key'] !== undefined) visit(kv['key'], 'none')
+            visitJsonValue(fields(kv['value']))
+          }
+          return 'none'
+        }
+        case 'JsonArrayConstructor': {
+          for (const item of list(body['exprs']))
+            visitJsonValue(tagOf(item) === 'JsonValueExpr' ? bodyOf(item) : fields(item))
+          return 'none'
+        }
+        case 'JsonScalarExpr': {
+          if (body['expr'] !== undefined) visit(body['expr'], 'none')
+          return 'none'
+        }
+        case 'JsonSerializeExpr': {
+          visitJsonValue(fields(body['expr']))
+          return 'none'
+        }
+        case 'JsonParseExpr': {
+          const jve = fields(body['expr'])
+          if (body['unique_keys'] === true) {
+            const raw = jve?.['raw_expr']
+            if (raw !== undefined) {
+              if (closed(raw) && names.typeOf(raw) === 'pg_catalog.bytea') untold()
+              visit(raw, 'i')
+            }
+          } else {
+            visitJsonValue(jve, outputJsonTarget(fields(body['output'])))
+          }
+          return 'none'
+        }
+        case 'JsonFuncExpr': {
+          visitJsonValue(fields(body['context_item']), 'pg_catalog.jsonb')
+          if (body['pathspec'] !== undefined)
+            visit(body['pathspec'], { typeName: typeNameOf('pg_catalog.jsonpath') })
+          for (const item of list(body['passing'])) visitJsonValue(fields(bodyOf(item)['val']))
+          const returningType = fields(fields(body['output'])?.['typeName'])
+          const behaviorCoercion: Coercion = returningType ? { typeName: returningType } : 'i'
+          for (const key of ['on_empty', 'on_error'] as const) {
+            const expr = fields(body[key])?.['expr']
+            if (expr !== undefined) visit(expr, behaviorCoercion)
+          }
+          return 'none'
         }
       }
       // A node not ported here: what it computes and coerces is not told.

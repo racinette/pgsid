@@ -396,7 +396,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Telling whether an undecided check's planning can fail does not examine the body of a SQL function
       planning may expand in place (or one with a planner support function); node kinds outside the ported
       set are taken as able to fail.
-- [ ] Planning failure: a planner support function, a function an operator, negator or coercion expands,
+- [x] Planning failure: a planner support function, a function an operator, negator or coercion expands,
       and computations over a call that comes to a constant are taken as able to fail; so are node kinds
       outside the ported set (XmlExpr, XmlSerialize, the Json constructors and predicates, field
       selection).
