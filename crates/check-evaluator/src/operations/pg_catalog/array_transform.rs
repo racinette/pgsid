@@ -3,7 +3,13 @@ const ARRAY_TRANSFORM_SHAPE: u32 = 3452630;
 const ARRAY_TRANSFORM_LIMIT: u32 = 8584704;
 const ARRAY_TRANSFORM_OVERFLOW: u32 = 3452547;
 const ARRAY_TRANSFORM_TYPE: u32 = 6822148;
+// MaxArraySize where a Datum is eight bytes wide, and where it is four.
+const ARRAY_TRANSFORM_PORTABLE_ITEMS: i64 = 134217727i64;
+const ARRAY_TRANSFORM_MAX_ITEMS: i64 = 268435455i64;
 
+// The result's dimensions as ArrayGetNItems and ArrayCheckBounds take them: past MaxArraySize items
+// or a bound past an int, 54000, whose message names MaxArraySize. Between the two widths'
+// MaxArraySize the answer is the platform's.
 fn array_transform_finish(input: ArrayPayload, bound_adjustment: i32) -> ArrayValue {
     let mut position: usize = 0;
     let mut count: i64 = 1i64;
@@ -21,6 +27,12 @@ fn array_transform_finish(input: ArrayPayload, bound_adjustment: i32) -> ArrayVa
         count = count * length;
         position += 1;
     }
+    if count > ARRAY_TRANSFORM_MAX_ITEMS {
+        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_LIMIT));
+    };
+    if count > ARRAY_TRANSFORM_PORTABLE_ITEMS {
+        return array_unresolved(1);
+    };
     make_array_value(input)
 }
 
@@ -74,8 +86,10 @@ fn array_push_payload(
     element_kind: i32,
     prepend: bool,
 ) -> ArrayValue {
+    // The parser gives the array and the element one type, so the server never compares them here; a
+    // payload of another type is the evaluator's, which does not compute it.
     if value.element_type != element_type || value.element_kind != element_kind {
-        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_TYPE));
+        return array_unresolved(2);
     };
     if value.dimensions.len() > 1 {
         return ArrayValue::Error(make_sql_error_message(

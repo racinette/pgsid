@@ -1,5 +1,6 @@
 const CIRCLE_POLYGON_ZERO_RADIUS: u32 = 466560;
 const CIRCLE_POLYGON_POINT_LIMIT: u32 = 8584704;
+const CIRCLE_POLYGON_ALLOCATION: u32 = 56966976;
 
 fn circle_polygon_vertex(
     value: CirclePayload,
@@ -56,6 +57,13 @@ pub fn sql__pg_catalog__polygon__9juc(
             };
             if n > 134217725 {
                 return PolygonValue::Error(make_sql_error_message(CIRCLE_POLYGON_POINT_LIMIT, "too many points requested"));
+            };
+            // palloc0 refuses a request past MaxAllocSize (MemoryContextCheckSize) before a point is
+            // computed: offsetof(POLYGON, p) is 40 bytes and each point 16, so (1073741823 - 40) / 16
+            // = 67108861 points is the largest request it takes. The message names the size, which a
+            // message of the evaluator cannot hold.
+            if n > 67108861 {
+                return PolygonValue::Error(make_sql_error(CIRCLE_POLYGON_ALLOCATION));
             };
             let radius = circle_radius_value(input);
             let first = circle_polygon_vertex(value, radius, 1.0f64, 0.0f64);

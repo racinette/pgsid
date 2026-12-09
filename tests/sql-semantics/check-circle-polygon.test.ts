@@ -167,12 +167,31 @@ it('matches circle polygonization, native error order, casts and recursive array
         if (nullable) return outcome
         if (
           outcome.kind === 'Error' &&
-          ['0A000', '22023', '54000'].some((code) => parseInt(code, 36) === outcome.value.state)
+          ['0A000', '22023', '54000', 'XX000'].some(
+            (code) => parseInt(code, 36) === outcome.value.state,
+          )
         )
           return outcome
         return firstVertexError ?? { kind: 'Unknown' }
       }
-      for (const n of [null, -1, 0, 1, 2, 3, 4, 11, 12, 17, 32, 129, 134217726, 2147483647]) {
+      for (const n of [
+        null,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        11,
+        12,
+        17,
+        32,
+        129,
+        67108862,
+        134217725,
+        134217726,
+        2147483647,
+      ]) {
         await pg.query(`INSERT INTO native_cases(id,c,n) VALUES($1,${sql},$2)`, [++id, n])
         const row: Row = { c: input, n: known(n), expected: known(null), skip: known(true) }
         for (const [name, call] of Object.entries(calls)) {

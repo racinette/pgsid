@@ -124,7 +124,7 @@ again on every run.
       readings first: in world 012 (encoded_counts_unicode_syntax) Go reports encoded_bulk_count where the
       others report encoded_small_count; and Go names an undecided encoding reading with the general
       reason, not which encoding is undeclared (encoded_labels_unicode). check-worlds fails on these.
-- [ ] circle_polygon for 67108862 <= n <= 134217725 points, and path_add past about 67 million points: the
+- [x] circle_polygon for 67108862 <= n <= 134217725 points, and path_add past about 67 million points: the
       server fails allocating (XX000) where the evaluator builds the value. array_cat and the array
       transform do not apply ArrayGetNItems' MaxArraySize check. Two array rewrites raise a 42804 the
       server has no counterpart for.

@@ -749,5 +749,152 @@ pub mod pg_catalog {
                     ))
             );
         }
+
+        #[test]
+        fn circle_polygon_and_path_add_check_allocation_limits() {
+            let circle = CircleValue::Value(CirclePayload {
+                x: 0.0f64.to_bits() as i64,
+                y: 0.0f64.to_bits() as i64,
+                radius: 1.0f64.to_bits() as i64,
+                wire_known: true,
+            });
+            for count in [67108862, 100000000, 134217725] {
+                assert!(matches!(
+                    sql__pg_catalog__polygon__9juc(Int4Value::Value(count), circle.clone(), true),
+                    PolygonValue::Error(error) if error == make_sql_error(CIRCLE_POLYGON_ALLOCATION)
+                ));
+                assert!(matches!(
+                    sql__pg_catalog__polygon__9juc(Int4Value::Value(count), circle.clone(), false),
+                    PolygonValue::Error(error) if error == make_sql_error(CIRCLE_POLYGON_ALLOCATION)
+                ));
+            }
+            assert!(matches!(
+                sql__pg_catalog__polygon__9juc(Int4Value::Value(134217726), circle, false),
+                PolygonValue::Error(error)
+                    if error == make_sql_error_message(
+                        CIRCLE_POLYGON_POINT_LIMIT,
+                        "too many points requested",
+                    )
+            ));
+            assert!(path_concat_allocates(67108862, 0));
+            assert!(path_concat_allocates(0, 67108862));
+            assert!(path_concat_allocates(67108861, 1));
+            assert!(!path_concat_allocates(67108862, 1));
+            assert!(!path_concat_allocates(1, 67108862));
+            assert!(!path_concat_allocates(134217726, 0));
+        }
+
+        #[test]
+        fn array_transform_checks_max_array_size_and_rewrite_type_mismatches() {
+            let shaped = |dims: &[(i32, i32)]| ArrayPayload {
+                null_bitmap: BoolValue::Value(false),
+                element_type: "int4".to_owned(),
+                element_kind: 2,
+                dimensions: dims
+                    .iter()
+                    .map(|&(lower, length)| ArrayDimension { lower, length })
+                    .collect(),
+                elements: Vec::new(),
+            };
+            assert!(matches!(
+                array_transform_finish(shaped(&[(1, 134217728)]), 0),
+                ArrayValue::Unknown
+            ));
+            assert!(matches!(
+                array_transform_finish(shaped(&[(1, 268435455)]), 0),
+                ArrayValue::Unknown
+            ));
+            assert!(matches!(
+                array_transform_finish(shaped(&[(1, 268435456)]), 0),
+                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+            ));
+            assert!(matches!(
+                array_transform_finish(shaped(&[(2000000000, 150000000)]), 0),
+                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+            ));
+            let huge_one = ArrayValue::Value(shaped(&[(1, 134217727)]));
+            let single = ArrayValue::Value(shaped(&[(1, 1)]));
+            assert!(matches!(
+                sql__pg_catalog__array_cat__6rla(huge_one.clone(), single.clone()),
+                ArrayValue::Unknown
+            ));
+            assert!(matches!(
+                sql__pg_catalog__array_cat__6rla(huge_one.clone(), huge_one.clone()),
+                ArrayValue::Unknown
+            ));
+            assert!(matches!(
+                sql__pg_catalog__array_cat__6rla(
+                    ArrayValue::Value(shaped(&[(1, 268435455)])),
+                    single.clone(),
+                ),
+                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+            ));
+            assert!(matches!(
+                sql__pg_catalog__array_append__k9mc(
+                    huge_one.clone(),
+                    ArrayElement::Int4(1),
+                    "int4",
+                    2,
+                ),
+                ArrayValue::Unknown
+            ));
+            assert!(matches!(
+                sql__pg_catalog__array_prepend__0tgl(
+                    ArrayElement::Int4(1),
+                    ArrayValue::Value(shaped(&[(1, 268435455)])),
+                    "int4",
+                    2,
+                ),
+                ArrayValue::Error(error) if error == make_sql_error(ARRAY_TRANSFORM_LIMIT)
+            ));
+            let int_array = ArrayValue::Value(ArrayPayload {
+                null_bitmap: BoolValue::Value(false),
+                element_type: "int4".to_owned(),
+                element_kind: 2,
+                dimensions: vec![ArrayDimension { lower: 1, length: 1 }],
+                elements: vec![ArrayElement::Int4(1)],
+            });
+            let text_array = ArrayValue::Value(ArrayPayload {
+                null_bitmap: BoolValue::Value(false),
+                element_type: "text".to_owned(),
+                element_kind: 7,
+                dimensions: vec![ArrayDimension { lower: 1, length: 1 }],
+                elements: vec![ArrayElement::Text("a".to_owned())],
+            });
+            // array_cat still raises 42804 on mismatched element types, as PostgreSQL does.
+            assert!(matches!(
+                sql__pg_catalog__array_cat__6rla(int_array.clone(), text_array),
+                ArrayValue::Error(error)
+                    if error == make_sql_error_message(
+                        ARRAY_TRANSFORM_TYPE,
+                        "cannot concatenate incompatible arrays",
+                    )
+            ));
+            // array_append, array_prepend and finish_array_rewrite have no server 42804 counterpart.
+            assert!(matches!(
+                sql__pg_catalog__array_append__k9mc(
+                    int_array.clone(),
+                    ArrayElement::Text("a".to_owned()),
+                    "text",
+                    7,
+                ),
+                ArrayValue::Unimplemented
+            ));
+            let plan = prepare_array_rewrite(
+                int_array.clone(),
+                ArrayElement::Int4(1),
+                ArrayElement::Int4(2),
+                false,
+                true,
+            );
+            let mismatched = append_array_argument(
+                make_array_arguments("text", 7),
+                ArrayElement::Text("a".to_owned()),
+            );
+            assert!(matches!(
+                finish_array_rewrite(int_array, &plan, mismatched, false, BoolValue::Value(true)),
+                ArrayValue::Unimplemented
+            ));
+        }
     }
 }

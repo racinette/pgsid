@@ -3676,10 +3676,13 @@ pub fn finish_array_rewrite(
     };
     if let ArrayValue::Value(source) = original {
         if let ArrayArguments::Value(output) = values {
+            // The parser gives the array and the rewritten elements one type, so the server never
+            // compares them here; a payload of another type is the evaluator's, which does not
+            // compute it.
             if source.element_type != output.element_type
                 || source.element_kind != output.element_kind
             {
-                return ArrayValue::Error(make_sql_error(ARRAY_COMPARISON_TYPE_MISMATCH));
+                return array_unresolved(2);
             };
             let mut dimensions: Vec<ArrayDimension> = Vec::new();
             if remove {

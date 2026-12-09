@@ -1,8 +1,17 @@
 const PATH_POINT_COUNT_LIMIT: usize = 134217726;
+const PATH_ALLOCATION_POINT_LIMIT: usize = 67108862;
 const PATH_TOO_MANY_POINTS: u32 = 8584704;
+const PATH_ALLOCATION: u32 = 56966976;
 
 fn path_concat_fits(left: usize, right: usize) -> bool {
     left <= PATH_POINT_COUNT_LIMIT && right <= PATH_POINT_COUNT_LIMIT - left
+}
+
+// Whether palloc takes the joined path: MemoryContextCheckSize refuses a request past
+// MaxAllocSize (1073741823). offsetof(PATH, p) is 16 bytes and each point 16, so at most
+// (1073741823 - 16) / 16 = 67108862 points allocate.
+fn path_concat_allocates(left: usize, right: usize) -> bool {
+    left <= PATH_ALLOCATION_POINT_LIMIT && right <= PATH_ALLOCATION_POINT_LIMIT - left
 }
 
 fn path_point_transform(input: PathValue, vector: PointValue, mode: i32) -> PathValue {
@@ -101,6 +110,10 @@ pub fn sql__pg_catalog__path_add__7wkx(left: PathValue, right: PathValue) -> Pat
             };
             if path_concat_fits(a.points.len(), b.points.len()) == false {
                 return PathValue::Error(make_sql_error_message(PATH_TOO_MANY_POINTS, "too many points requested"));
+            };
+            // The message names the size, which a message of the evaluator cannot hold.
+            if path_concat_allocates(a.points.len(), b.points.len()) == false {
+                return PathValue::Error(make_sql_error(PATH_ALLOCATION));
             };
             let mut points: Vec<PointPayload> = a.points;
             let mut index: usize = 0;
