@@ -1922,7 +1922,17 @@ const renderWrapper = (
         factory.createCallExpression(
           checksOf(plan.table.schema, plan.table.name, 'ChecksFilled'),
           undefined,
-          [row, filled],
+          [
+            row,
+            filled,
+            ...(plan.kept.length
+              ? [
+                  factory.createArrayLiteralExpression(
+                    plan.kept.map((name) => factory.createStringLiteral(name)),
+                  ),
+                ]
+              : []),
+          ],
         ),
       ),
       undecidedWhen(

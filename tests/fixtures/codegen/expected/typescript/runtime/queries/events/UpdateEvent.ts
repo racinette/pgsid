@@ -276,10 +276,10 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
         return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
-function evaluatePublicEventsChecksFilled(row: object, filled: readonly string[]): CheckEvaluations {
+function evaluatePublicEventsChecksFilled(row: object, filled: readonly string[], kept: readonly string[] = []): CheckEvaluations {
     return checkReadFirst(checkEvaluations([], { relation: "events" }), [
-        ["id", checkColumnDomain(row, "id", evaluatePublicEventIdDomainConstraints)],
-        ["default_id", checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)]
+        ["id", kept.includes("id") ? null : checkColumnDomain(row, "id", evaluatePublicEventIdDomainConstraints)],
+        ["default_id", kept.includes("default_id") ? null : checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)]
     ], checkEvaluations([
         checkNotNull(row, "public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
         checkNotNull(row, "public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", filled.includes("state")),
@@ -515,7 +515,7 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
             break reading;
         if (input3Refused !== null)
             return { ok: false, error: new pgsid.SqlError("22003", input3Refused) };
-        const checked1 = evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]]);
+        const checked1 = evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
         if (checkUndecided(checked1))
             break reading;
         {

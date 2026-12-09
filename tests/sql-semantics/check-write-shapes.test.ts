@@ -8,11 +8,28 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 
 const run = promisify(execFile)
-const schema = `CREATE TABLE ledger (
+const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 5);
+CREATE TABLE ledger (
   id integer PRIMARY KEY,
   amount integer NOT NULL DEFAULT 1 CONSTRAINT positive_amount CHECK (amount > 0),
   label text CONSTRAINT filled_label CHECK (label <> ''),
   note text
+);
+CREATE TABLE domain_ledger (
+  id integer PRIMARY KEY,
+  d tag,
+  amount integer CONSTRAINT positive_amount CHECK (amount > 0)
+);
+CREATE TABLE unvalidated_ledger (
+  id integer PRIMARY KEY,
+  label text,
+  amount integer CONSTRAINT positive_amount CHECK (amount > 0)
+);
+ALTER TABLE unvalidated_ledger ADD CONSTRAINT a_filled_label CHECK (label <> '') NOT VALID;
+CREATE TABLE session_ledger (
+  id integer PRIMARY KEY,
+  owner text CONSTRAINT a_owner_match CHECK (owner <> current_user),
+  amount integer CONSTRAINT positive_amount CHECK (amount > 0)
 );
 CREATE TABLE incoming (id integer PRIMARY KEY, amount integer);
 `
@@ -30,16 +47,27 @@ UPDATE ledger SET (amount, label) = (@amount, @label) WHERE id = @id;
 UPDATE ledger SET amount = amount + @delta WHERE id = @id;
 -- name: MergeIncoming :exec
 MERGE INTO ledger USING incoming s ON ledger.id = s.id WHEN MATCHED THEN UPDATE SET amount = @matched_amount WHEN NOT MATCHED THEN INSERT (id, amount, label) VALUES (s.id, @inserted_amount, @label);
+-- name: UpdateDomainLedgerAmount :exec
+UPDATE domain_ledger SET amount = @amount WHERE id = @id;
+-- name: UpdateUnvalidatedLedgerAmount :exec
+UPDATE unvalidated_ledger SET amount = @amount WHERE id = @id;
+-- name: UpdateSessionLedgerAmount :exec
+UPDATE session_ledger SET amount = @amount WHERE id = @id;
 `
-const seed = `INSERT INTO ledger VALUES (1, 5, 'one', NULL); INSERT INTO incoming VALUES (1, 7), (2, 8);`
+const seed = `INSERT INTO ledger VALUES (1, 5, 'one', NULL);
+INSERT INTO domain_ledger VALUES (1, 'ok', 5);
+INSERT INTO unvalidated_ledger VALUES (1, 'ok', 5);
+INSERT INTO session_ledger VALUES (1, 'other', 5);
+INSERT INTO incoming VALUES (1, 7), (2, 8);`
 
 // `local` is the constraint the generated query rejects before sending; `server` is what PostgreSQL
-// answers for the same statement, which differs only where no row would be written. A row an UPDATE
-// changes keeps the stored label, which filled_label reads ahead of positive_amount by name: the
-// server may fail there first, so such a row's checks are the server's, and a MERGE that may update
-// a row is sent. A row an INSERT SELECT writes takes its id from a source row the query does not
-// see: the server refuses a NULL id before any check, so that row's checks are the server's too,
-// and the statement is sent.
+// answers for the same statement, which differs only where no row would be written. A validated,
+// immutable CHECK reading only columns an UPDATE leaves unchanged already holds on the stored row
+// (filled_label on UpdateAmount and MergeIncoming's UPDATE arm), and an omitted domain column is
+// never read through its domain (domain_ledger); a NOT VALID or session-dependent CHECK on an
+// unchanged column stays undecided and is sent (unvalidated_ledger, session_ledger). A row an
+// INSERT SELECT writes takes its id from a source row the query does not see: the server refuses a
+// NULL id before any check, so that row's checks are the server's too, and the statement is sent.
 const cases: {
   query: string
   params: Record<string, unknown>
@@ -122,14 +150,14 @@ const cases: {
     query: 'UpdateAmount',
     params: { amount: 0, id: 99 },
     values: [0, 99],
-    local: null,
+    local: 'positive_amount',
     server: null,
   },
   {
     query: 'UpdateAmount',
     params: { amount: 0, id: 1 },
     values: [0, 1],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
   {
@@ -164,7 +192,7 @@ const cases: {
     query: 'MergeIncoming',
     params: { matched_amount: -1, inserted_amount: 1, label: 'm' },
     values: [-1, 1, 'm'],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
   {
@@ -187,6 +215,27 @@ const cases: {
     values: [1, 1, 'm'],
     local: null,
     server: null,
+  },
+  {
+    query: 'UpdateDomainLedgerAmount',
+    params: { amount: 0, id: 1 },
+    values: [0, 1],
+    local: 'positive_amount',
+    server: 'positive_amount',
+  },
+  {
+    query: 'UpdateUnvalidatedLedgerAmount',
+    params: { amount: 0, id: 1 },
+    values: [0, 1],
+    local: null,
+    server: 'positive_amount',
+  },
+  {
+    query: 'UpdateSessionLedgerAmount',
+    params: { amount: 0, id: 1 },
+    values: [0, 1],
+    local: null,
+    server: 'positive_amount',
   },
 ]
 
@@ -346,11 +395,24 @@ func TestWriteShapes(t *testing.T) {
  expectRejected(t, "conflict update", "filled_label", func(q *Queries) error {
   return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: &label, Replacement: &empty})
  })
- expectSent(t, "zero-row update", func(q *Queries) error {
+ expectRejected(t, "zero-row update", "positive_amount", func(q *Queries) error {
   return q.UpdateAmount(ctx, UpdateAmountParams{Amount: 0, Id: &missing})
  })
  expectRejected(t, "multiple assignment", "filled_label", func(q *Queries) error {
   return q.UpdatePair(ctx, UpdatePairParams{Amount: 2, Label: &empty, Id: &missing})
+ })
+ zero := int32(0)
+ expectRejected(t, "omitted domain column update", "positive_amount", func(q *Queries) error {
+  return q.UpdateDomainLedgerAmount(ctx, UpdateDomainLedgerAmountParams{Amount: &zero, Id: &missing})
+ })
+ expectSent(t, "unvalidated unchanged check update", func(q *Queries) error {
+  return q.UpdateUnvalidatedLedgerAmount(ctx, UpdateUnvalidatedLedgerAmountParams{Amount: &zero, Id: &missing})
+ })
+ expectSent(t, "session-dependent unchanged check update", func(q *Queries) error {
+  return q.UpdateSessionLedgerAmount(ctx, UpdateSessionLedgerAmountParams{Amount: &zero, Id: &missing})
+ })
+ expectRejected(t, "merge update", "positive_amount", func(q *Queries) error {
+  return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: -1, InsertedAmount: 1, Label: &label})
  })
  expectSent(t, "merge insert", func(q *Queries) error {
   return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: 1, InsertedAmount: 0, Label: &label})

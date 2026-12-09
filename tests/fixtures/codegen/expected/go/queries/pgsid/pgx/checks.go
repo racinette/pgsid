@@ -721,7 +721,21 @@ func (r *ParameterReading) Check(err error) error {
 	}
 	return err
 }
-func checkRowReading(columns []string, stages ...checkStage) error {
+func checkRowReading(columns, kept []string, stages ...checkStage) error {
+	if len(kept) > 0 {
+		keptSet := map[string]bool{}
+		for _, name := range kept {
+			keptSet[name] = true
+		}
+		active := make([]checkStage, 0, len(stages))
+		for _, stage := range stages {
+			if stage.column != "" && keptSet[stage.column] {
+				continue
+			}
+			active = append(active, stage)
+		}
+		stages = active
+	}
 	failure, decided := checkWalk(columns, stages...)
 	if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() {
 		return errParameterUndecided
@@ -730,6 +744,27 @@ func checkRowReading(columns []string, stages ...checkStage) error {
 		return nil
 	}
 	return failure
+}
+func checkAllKept(kept []string, inputs ...string) bool {
+	if len(kept) == 0 || len(inputs) == 0 {
+		return false
+	}
+	for _, name := range inputs {
+		found := false
+		for _, item := range kept {
+			if item == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+func checkPassed(owner, constraint string) CheckEvaluation {
+	return CheckEvaluation{owner: owner, constraint: constraint, value: pgsid.Null[bool]{V: true, Valid: true}}
 }
 func NullCheckValueOf[T any](CheckOptional[T]) CheckOptional[T] {
 	return NullCheckValue[T]()
@@ -1100,6 +1135,7 @@ type billingEventsCheckInput struct {
 	eager    bool
 	nulls    map[string]bool
 	filled   []string
+	kept     []string
 }
 type BillingEventsCheckInput struct {
 	Id       CheckOptional[billing.EventId]
@@ -1107,6 +1143,7 @@ type BillingEventsCheckInput struct {
 	State    CheckOptional[billing.EventState]
 	Metadata CheckOptional[*billing.EventMetadata]
 	filled   []string
+	kept     []string
 }
 type publicEventsCheckInput struct {
 	Id        CheckOptional[public.EventId]
@@ -1117,6 +1154,7 @@ type publicEventsCheckInput struct {
 	eager     bool
 	nulls     map[string]bool
 	filled    []string
+	kept      []string
 }
 type PublicEventsCheckInput struct {
 	Id        CheckOptional[public.EventId]
@@ -1130,6 +1168,7 @@ type PublicEventsCheckInput struct {
 	Note      CheckOptional[*string]
 	CreatedAt CheckOptional[pgsid.Timestamptz]
 	filled    []string
+	kept      []string
 }
 type publicDefaultEventIdCheckInput struct {
 	Value  CheckOptional[public.DefaultEventId]
@@ -1189,7 +1228,7 @@ func EvaluateBillingEventsConstraints(input BillingEventsCheckInput) ([]CheckEva
 	checkGiven(nulls, "id", input.Id)
 	checkGiven(nulls, "source_id", input.SourceId)
 	checkGiven(nulls, "state", input.State)
-	return evaluateBillingEventsConstraints(billingEventsCheckInput{Id: input.Id, SourceId: input.SourceId, State: input.State, eager: true, nulls: nulls, filled: checkFilled(input.filled, []string{})})
+	return evaluateBillingEventsConstraints(billingEventsCheckInput{Id: input.Id, SourceId: input.SourceId, State: input.State, eager: true, nulls: nulls, filled: checkFilled(input.filled, []string{}), kept: input.kept})
 }
 func EvaluateBillingEventsChecks(input BillingEventsCheckInput) ([]CheckEvaluation, error) {
 	return checkChecksAlone(EvaluateBillingEventsConstraints(input))
@@ -1200,7 +1239,7 @@ func EvaluatePublicEventsConstraints(input PublicEventsCheckInput) ([]CheckEvalu
 	checkGiven(nulls, "state", input.State)
 	checkGiven(nulls, "payload", input.Payload)
 	checkGiven(nulls, "created_at", input.CreatedAt)
-	return evaluatePublicEventsConstraints(publicEventsCheckInput{Id: input.Id, DefaultId: input.DefaultId, AccountId: input.AccountId, State: input.State, Note: input.Note, eager: true, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"})})
+	return evaluatePublicEventsConstraints(publicEventsCheckInput{Id: input.Id, DefaultId: input.DefaultId, AccountId: input.AccountId, State: input.State, Note: input.Note, eager: true, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"}), kept: input.kept})
 }
 func EvaluatePublicEventsChecks(input PublicEventsCheckInput) ([]CheckEvaluation, error) {
 	return checkChecksAlone(EvaluatePublicEventsConstraints(input))
@@ -1280,9 +1319,10 @@ func ValidateBillingEventsChecks(input BillingEventsCheckInput) pgsid.CheckValid
 		return EvaluateBillingEventsConstraints(input)
 	}})
 }
-func ReadBillingEventsChecks(input BillingEventsCheckInput, filled []string) error {
+func ReadBillingEventsChecks(input BillingEventsCheckInput, filled []string, kept ...string) error {
 	input.filled = checkStated(filled)
-	return checkRowReading([]string{"source_id"}, checkStage{domain: "event_id", column: "source_id", evaluate: func() ([]CheckEvaluation, error) {
+	input.kept = kept
+	return checkRowReading([]string{"source_id"}, kept, checkStage{domain: "event_id", column: "source_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicEventIdDomainConstraints(PublicEventIdCheckInput{Value: input.SourceId})
 	}}, checkStage{evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluateBillingEventsConstraints(input)
@@ -1300,9 +1340,10 @@ func ValidatePublicEventsChecks(input PublicEventsCheckInput) pgsid.CheckValidat
 		return EvaluatePublicEventsConstraints(input)
 	}})
 }
-func ReadPublicEventsChecks(input PublicEventsCheckInput, filled []string) error {
+func ReadPublicEventsChecks(input PublicEventsCheckInput, filled []string, kept ...string) error {
 	input.filled = checkStated(filled)
-	return checkRowReading([]string{"id", "default_id"}, checkStage{domain: "event_id", column: "id", evaluate: func() ([]CheckEvaluation, error) {
+	input.kept = kept
+	return checkRowReading([]string{"id", "default_id"}, kept, checkStage{domain: "event_id", column: "id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicEventIdDomainConstraints(PublicEventIdCheckInput{Value: input.Id})
 	}}, checkStage{domain: "default_event_id", column: "default_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicDefaultEventIdDomainConstraints(PublicDefaultEventIdCheckInput{Value: input.DefaultId})

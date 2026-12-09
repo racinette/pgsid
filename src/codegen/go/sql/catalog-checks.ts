@@ -1629,7 +1629,7 @@ export function renderGoSchemaCheckArtifacts(
         ],
       ),
       // A statement's row, as its queries check it before sending, the columns its NOT NULL
-      // constraints find filled as the statement says.
+      // constraints find filled as the statement says, and the columns an UPDATE leaves unchanged.
       ...(parameterReads && group.kind === 'table'
         ? [
             go.function(
@@ -1637,6 +1637,7 @@ export function renderGoSchemaCheckArtifacts(
               [
                 { names: ['input'], type: go.ident(group.inputType) },
                 { names: ['filled'], type: go.slice(go.ident('string')) },
+                { names: ['kept'], type: go.ellipsis(go.ident('string')) },
               ],
               [{ type: go.ident('error') }],
               [
@@ -1649,7 +1650,10 @@ export function renderGoSchemaCheckArtifacts(
                       ),
                     ]
                   : []),
-                go.return(go.call(go.ident('checkRowReading'), [columnList, ...stages])),
+                go.assign([go.selector(input, 'kept')], [go.ident('kept')], '='),
+                go.return(
+                  go.call(go.ident('checkRowReading'), [columnList, go.ident('kept'), ...stages]),
+                ),
               ],
             ),
           ]
@@ -1801,6 +1805,10 @@ export function renderGoSchemaCheckArtifacts(
                   { names: ['filled'], type: go.slice(go.ident('string')) },
                 ]
               : []),
+            // The non-generated columns an UPDATE leaves unchanged from the stored row.
+            ...(parameterReads && kind === 'table'
+              ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
+              : []),
           ]),
         ),
         go.type(
@@ -1810,6 +1818,9 @@ export function renderGoSchemaCheckArtifacts(
             // The columns a statement checking the row says are filled, where it says.
             ...(kind === 'table' && nulls
               ? [{ names: ['filled'], type: go.slice(go.ident('string')) }]
+              : []),
+            ...(parameterReads && kind === 'table'
+              ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
               : []),
           ]),
         ),
@@ -1923,6 +1934,9 @@ export function renderGoSchemaCheckArtifacts(
                 : []),
             ]
           : []),
+        ...(parameterReads && kind === 'table'
+          ? [go.keyValue('kept', go.selector(go.ident('input'), 'kept'))]
+          : []),
       ])
       // The constraints the input meets, NOT NULL ones among them, in the order the server meets
       // them; its checks alone are those results, NOT NULL ones aside.
@@ -1967,27 +1981,47 @@ export function renderGoSchemaCheckArtifacts(
             go.string(result.reason),
           ])
         const value = go.ident(`check${statements.length / 2}`)
-        statements.push(
-          go.assign(
-            [value, go.ident('err')],
-            [
-              go.call(go.ident(result.adapter), [
-                go.string(owner),
-                go.string(check.name),
-                go.composite(
-                  go.slice(go.ident('checkInput')),
-                  result.inputs.map((name) =>
-                    go.composite(go.ident('checkInput'), [
-                      go.keyValue('name', go.string(name)),
-                      go.keyValue('set', go.selector(go.selector(row, goName(name)), 'set')),
-                    ]),
-                  ),
-                ),
-                go.string(result.hint),
-                result.evaluation,
+        const adapterCall = go.call(go.ident(result.adapter), [
+          go.string(owner),
+          go.string(check.name),
+          go.composite(
+            go.slice(go.ident('checkInput')),
+            result.inputs.map((name) =>
+              go.composite(go.ident('checkInput'), [
+                go.keyValue('name', go.string(name)),
+                go.keyValue('set', go.selector(go.selector(row, goName(name)), 'set')),
               ]),
-            ],
+            ),
           ),
+          go.string(result.hint),
+          result.evaluation,
+        ])
+        if (parameterReads && kind === 'table' && check.keptPass) {
+          statements.push(
+            go.assign(
+              [value],
+              [go.call(go.ident('checkPassed'), [go.string(owner), go.string(check.name)])],
+            ),
+            go.if(
+              go.not(
+                go.call(go.ident('checkAllKept'), [
+                  go.selector(row, 'kept'),
+                  ...check.inputs.map((name) => go.string(name)),
+                ]),
+              ),
+              [
+                go.variable('err', go.ident('error')),
+                go.assign([value, go.ident('err')], [adapterCall], '='),
+                go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+                  go.return(failed, go.ident('err')),
+                ]),
+              ],
+            ),
+          )
+          return value
+        }
+        statements.push(
+          go.assign([value, go.ident('err')], [adapterCall]),
           go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
             go.return(failed, go.ident('err')),
           ]),
@@ -2752,12 +2786,37 @@ func (r *ParameterReading) Check(err error) error {
 // checkRowReading is the error a statement fails with before it is sent where a row it writes fails
 // its validation, or errParameterUndecided where the server decides that: a check undecided here
 // comes before any rejects, or the violation is in a relation the validation leaves undecided,
-// which the server's message names.
-func checkRowReading(columns []string, stages ...checkStage) error {
+// which the server's message names. Domain columns left unchanged by an UPDATE are never read
+// through their domain, so their stages are skipped.
+func checkRowReading(columns, kept []string, stages ...checkStage) error {
+  if len(kept) > 0 {
+    keptSet := map[string]bool{}
+    for _, name := range kept { keptSet[name] = true }
+    active := make([]checkStage, 0, len(stages))
+    for _, stage := range stages {
+      if stage.column != "" && keptSet[stage.column] { continue }
+      active = append(active, stage)
+    }
+    stages = active
+  }
   failure, decided := checkWalk(columns, stages...)
   if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() { return errParameterUndecided }
   if failure == nil { return nil }
   return failure
+}
+// checkAllKept reports whether every column in inputs is kept unchanged by an UPDATE.
+func checkAllKept(kept []string, inputs ...string) bool {
+  if len(kept) == 0 || len(inputs) == 0 { return false }
+  for _, name := range inputs {
+    found := false
+    for _, item := range kept { if item == name { found = true; break } }
+    if !found { return false }
+  }
+  return true
+}
+// checkPassed is a validated, immutable table CHECK satisfied by unchanged stored columns.
+func checkPassed(owner, constraint string) CheckEvaluation {
+  return CheckEvaluation{owner: owner, constraint: constraint, value: pgsid.Null[bool]{V: true, Valid: true}}
 }
 // NullCheckValueOf is NULL as the input field given takes it, for a column a statement writes as
 // NULL.

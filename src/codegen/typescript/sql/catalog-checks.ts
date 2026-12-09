@@ -41,6 +41,7 @@ import {
 import {
   catalogRoutedEntries,
   type CatalogCheckGroup,
+  type CatalogCheckPlan,
   type CatalogRoute,
   type CatalogRoutedChecks,
 } from '../../../sql-semantics/catalog-checks.js'
@@ -1593,6 +1594,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   // The NOT NULL constraints of a relation a row written to `written` is checked in, each refusing
   // NULL, and passing a value the row leaves to the database where the caller fills it.
   const filled = identifier('filled')
+  const kept = identifier('kept')
   const notNullEntries = (relation: TableInfo, written: TableInfo): ts.Expression[] =>
     notNullColumns(relation, domains, written).map((column) =>
       factory.createCallExpression(identifier('checkNotNull'), undefined, [
@@ -1622,6 +1624,42 @@ export function renderTypescriptSchemaCheckArtifacts(
   }
   // The checks of a relation a routed row may meet, after its NOT NULL constraints, named by the
   // relation.
+  const tableEvaluation = (
+    entry: { readonly plan: CatalogCheckPlan },
+    entries: Emitted['entries'],
+    results: Emitted['results'],
+  ): ts.Expression => {
+    const rendered = evaluation(entry, entries, results)
+    if (!options.parameterReads || !entry.plan.keptPass) return rendered
+    const item = entries.find((candidate) => candidate.plan === entry.plan)!
+    const allKept = entry.plan.inputs
+      .map((name): ts.Expression =>
+        factory.createCallExpression(
+          factory.createPropertyAccessExpression(kept, 'includes'),
+          undefined,
+          [factory.createStringLiteral(name)],
+        ),
+      )
+      .reduce((left, right) => factory.createLogicalAnd(left, right))
+    const passed = factory.createObjectLiteralExpression([
+      factory.createPropertyAssignment('owner', factory.createStringLiteral(item.owner)),
+      factory.createPropertyAssignment('constraint', factory.createStringLiteral(entry.plan.name)),
+      factory.createPropertyAssignment(
+        'result',
+        factory.createObjectLiteralExpression([
+          factory.createPropertyAssignment('ok', factory.createTrue()),
+          factory.createPropertyAssignment('value', factory.createTrue()),
+        ]),
+      ),
+    ])
+    return factory.createConditionalExpression(
+      allKept,
+      factory.createToken(ts.SyntaxKind.QuestionToken),
+      passed,
+      factory.createToken(ts.SyntaxKind.ColonToken),
+      rendered,
+    )
+  }
   const routedChecks = (
     routed: CatalogRoutedChecks,
     relation: string,
@@ -1634,7 +1672,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       evaluationsCall(
         [
           ...(stored && written ? notNullEntries(stored, written) : []),
-          ...routed.checks.map((check) => evaluation(check, entries, results)),
+          ...routed.checks.map((check) => tableEvaluation(check, entries, results)),
         ],
         { relation },
       ),
@@ -1967,11 +2005,33 @@ export function renderTypescriptSchemaCheckArtifacts(
                   factory.createArrayLiteralExpression([
                     factory.createStringLiteral(column.name),
                     stage
-                      ? factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
-                          row,
-                          factory.createStringLiteral(column.name),
-                          identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
-                        ])
+                      ? options.parameterReads
+                        ? factory.createConditionalExpression(
+                            factory.createCallExpression(
+                              factory.createPropertyAccessExpression(kept, 'includes'),
+                              undefined,
+                              [factory.createStringLiteral(column.name)],
+                            ),
+                            factory.createToken(ts.SyntaxKind.QuestionToken),
+                            factory.createNull(),
+                            factory.createToken(ts.SyntaxKind.ColonToken),
+                            factory.createCallExpression(
+                              identifier('checkColumnDomain'),
+                              undefined,
+                              [
+                                row,
+                                factory.createStringLiteral(column.name),
+                                identifier(
+                                  `evaluate${typeName(stage.group.name)}DomainConstraints`,
+                                ),
+                              ],
+                            ),
+                          )
+                        : factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+                            row,
+                            factory.createStringLiteral(column.name),
+                            identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
+                          ])
                       : factory.createNull(),
                   ]),
                 ]
@@ -1995,7 +2055,13 @@ export function renderTypescriptSchemaCheckArtifacts(
             ? [routeLiteral(routing, written, entries, results)]
             : [
                 ...(written ? notNullEntries(written, written) : []),
-                ...own.slice(planning.length).map((entry) => evaluation(entry, entries, results)),
+                ...own
+                  .slice(planning.length)
+                  .map((entry) =>
+                    written
+                      ? tableEvaluation(entry, entries, results)
+                      : evaluation(entry, entries, results),
+                  ),
               ]),
         ]
         const entry = `evaluate${typeName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
@@ -2066,6 +2132,23 @@ export function renderTypescriptSchemaCheckArtifacts(
                         ),
                       ),
                     ),
+                    ...(options.parameterReads
+                      ? [
+                          factory.createParameterDeclaration(
+                            undefined,
+                            undefined,
+                            kept,
+                            undefined,
+                            factory.createTypeOperatorNode(
+                              ts.SyntaxKind.ReadonlyKeyword,
+                              factory.createArrayTypeNode(
+                                factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+                              ),
+                            ),
+                            factory.createArrayLiteralExpression([]),
+                          ),
+                        ]
+                      : []),
                   ],
                   ordered,
                 ),

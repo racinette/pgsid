@@ -86,6 +86,9 @@ export interface CheckWritePlan {
   // server checks before any CHECK; `filled` where the value the statement leaves to the database
   // there is never NULL. None for a row the statement can never write.
   notNull: readonly { name: string; source: CheckColumnSource; filled: boolean }[]
+  // The non-generated columns an UPDATE leaves unchanged from the stored row: never read through
+  // their domain, and validated immutable CHECKs reading only them already hold.
+  kept: readonly string[]
   canPrevalidate: boolean
 }
 
@@ -105,6 +108,8 @@ export interface CheckInputPlan {
   // The columns a NOT NULL constraint holds whose value the statement leaves to the database where
   // it is never NULL.
   filled: readonly string[]
+  // The non-generated columns an UPDATE leaves unchanged from the stored row.
+  kept: readonly string[]
 }
 
 // The relations a row written to a table is checked in: the table, or the partitions storing rows
@@ -807,6 +812,15 @@ export function planCheckWrites(
         source: columnSource(table, column, row, catalog, parameterTypes),
       }))
       .filter(({ source }) => row.reached || source.kind === 'parameter'),
+    kept:
+      row.operation === 'update' && row.reached && !row.rewritten
+        ? table.columns
+            .filter(
+              (column) =>
+                columnSource(table, column, row, catalog, parameterTypes).kind === 'previous',
+            )
+            .map((column) => column.name)
+        : [],
     canPrevalidate: !row.rewritten,
   }))
 }
@@ -852,6 +866,7 @@ export function planCheckInputs(
       nulls,
       notNullColumns,
       filled,
+      plan.kept,
     ])
     if (!plans.has(key))
       plans.set(key, {
@@ -863,6 +878,7 @@ export function planCheckInputs(
         domainColumns,
         notNullColumns,
         filled,
+        kept: plan.kept,
       })
   }
   return [...plans.values()]

@@ -602,7 +602,7 @@ export function goExecutorDeclaration(
     return checked(
       go.call(
         member('pgsidpgx', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-        [values, filled],
+        [values, filled, ...plan.kept.map((column) => go.string(column))],
       ),
     )
   })

@@ -377,7 +377,7 @@ expression handled and another not; the suites mostly take one feature at a time
       over very long texts cost about half a microsecond a character.
 - [x] Rust validators stop at an undecided or failing table check even where a later input's reading
       fails first (TypeScript and Go report it); evaluations need to mark which failures are readings.
-- [ ] UPDATE prevalidation stops at a check reading a column the UPDATE leaves alone, and at a domain
+- [x] UPDATE prevalidation stops at a check reading a column the UPDATE leaves alone, and at a domain
       column it leaves out (never read through its domain); checks reading only unchanged columns of a
       validated constraint could pass.
 - [x] A database-dependent function given NULL (has_table_privilege(NULL, ...)) stays undecided even

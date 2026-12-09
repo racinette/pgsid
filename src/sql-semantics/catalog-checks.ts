@@ -18,6 +18,9 @@ import type {
   CompositeTypeGraph,
 } from '../catalog/types.js'
 import type { EvalBoolExpression, Wait } from './check-expressions.js'
+import type { EvalExpression } from './eval-expressions.js'
+import { builtinCallable } from '../postgres/builtins/inventory.js'
+import { isIdentifierQuote } from './identifier-quote.js'
 import { bindCatalogCheck, type CheckColumn, type RowFieldBinding } from './catalog-check-binder.js'
 import {
   alignStoredRowCoercions,
@@ -53,6 +56,161 @@ export interface CatalogCheckPlan {
   // fails; or, for a CHECK the evaluator leaves wholly undecided, no part the planner computes
   // can fail.
   planning?: 'fails' | 'total'
+  // A validated, immutable table CHECK that reads at least one column and cannot fail at plan
+  // time: when an UPDATE leaves every column it reads unchanged, the stored row already satisfies
+  // it.
+  keptPass?: boolean
+}
+
+// Built-in pg_catalog functions marked IMMUTABLE in pg_proc that nevertheless read a session GUC
+// (bytea_output, extra_float_digits, quote_all_identifiers) or invoke libxml2 number formatting.
+const sessionReadingImmutableCallables = new Set([
+  'byteaout',
+  'float4out',
+  'float8out',
+  'point_out',
+  'line_out',
+  'lseg_out',
+  'box_out',
+  'path_out',
+  'polygon_out',
+  'circle_out',
+  'xpath',
+  'xpath_exists',
+  'xml_is_well_formed',
+  'xml_is_well_formed_document',
+  'xml_is_well_formed_content',
+])
+
+const isImmutableSignature = (signature: string | null | undefined): boolean => {
+  if (!signature) return false
+  const callable = builtinCallable(signature)
+  return (
+    callable !== null &&
+    callable.schema === 'pg_catalog' &&
+    callable.volatility === 'i' &&
+    !isIdentifierQuote(callable) &&
+    !sessionReadingImmutableCallables.has(callable.name)
+  )
+}
+
+const isImmutableEvalExpression = (node: EvalExpression): boolean => {
+  switch (node.kind) {
+    case 'input':
+    case 'composite-null':
+      return true
+    case 'certain':
+      return node.executed !== true
+    case 'check':
+      return isImmutableCheck(node.expression)
+    case 'boolean-logic':
+    case 'coalesce':
+    case 'range-constant':
+    case 'multirange-constant':
+    case 'array-constructor':
+      return node.operands.every(isImmutableEvalExpression)
+    case 'composite-constructor':
+      return node.operands.every(isImmutableEvalExpression)
+    case 'composite-field':
+    case 'array-typmod':
+    case 'null-test':
+    case 'text-to-boolean':
+    case 'text-to-integer':
+    case 'text-to-float':
+    case 'text-to-numeric':
+    case 'text-to-uuid':
+    case 'text-to-bit':
+    case 'text-to-network':
+    case 'text-to-mac':
+    case 'text-to-point':
+    case 'text-to-line':
+    case 'text-to-lseg':
+    case 'text-to-box':
+    case 'text-to-path':
+    case 'text-to-polygon':
+    case 'text-to-circle':
+    case 'text-to-json':
+    case 'uuid-to-text':
+    case 'bit-to-text':
+    case 'mac-to-text':
+      return isImmutableEvalExpression(node.operand)
+    case 'input-null-test':
+      return true
+    case 'array-coerce':
+      return (
+        isImmutableSignature(node.conversion.signature) && isImmutableEvalExpression(node.operand)
+      )
+    case 'array-subscript':
+      return (
+        isImmutableEvalExpression(node.operand) &&
+        node.upper.every((item) => item === null || isImmutableEvalExpression(item)) &&
+        node.lower.every((item) => item === null || isImmutableEvalExpression(item))
+      )
+    case 'distinct':
+    case 'nullif':
+    case 'array-quantifier':
+    case 'minmax':
+      return (
+        isImmutableSignature(node.comparison.signature) &&
+        node.operands.every(isImmutableEvalExpression)
+      )
+    case 'membership':
+      return (
+        isImmutableSignature(node.comparison.signature) &&
+        (node.groupComparisons ?? []).every((item) => isImmutableSignature(item.signature)) &&
+        isImmutableEvalExpression(node.subject) &&
+        node.groups.every((group) => group.every(isImmutableEvalExpression))
+      )
+    case 'row-compare':
+      return node.pairs.every(
+        (pair) =>
+          isImmutableSignature(pair.comparison.signature) &&
+          pair.operands.every(isImmutableEvalExpression),
+      )
+    case 'case':
+      return (
+        (node.scrutinee === undefined || isImmutableEvalExpression(node.scrutinee.expression)) &&
+        node.branches.every(
+          (branch) =>
+            (branch.equality === undefined || isImmutableSignature(branch.equality.signature)) &&
+            isImmutableEvalExpression(branch.when) &&
+            isImmutableEvalExpression(branch.then),
+        ) &&
+        isImmutableEvalExpression(node.otherwise)
+      )
+    case 'call':
+      return (
+        isImmutableSignature(node.call.signature) &&
+        (node.inputConversion === undefined || isImmutableEvalExpression(node.inputConversion)) &&
+        node.operands.every(isImmutableEvalExpression)
+      )
+    default:
+      return false
+  }
+}
+
+export const isImmutableCheck = (expression: EvalBoolExpression): boolean => {
+  if (
+    'literals' in expression &&
+    expression.literals?.some((item) => !isImmutableEvalExpression(item))
+  )
+    return false
+  switch (expression.kind) {
+    case 'eval-scalar':
+      return isImmutableEvalExpression(expression.expression)
+    case 'eval-boolean-logic':
+      return expression.operands.every(isImmutableCheck)
+    case 'eval-case':
+      return (
+        expression.branches.every(
+          (branch) => isImmutableCheck(branch.when) && isImmutableCheck(branch.then),
+        ) && isImmutableCheck(expression.otherwise)
+      )
+    case 'eval-test':
+      return isImmutableCheck(expression.operand)
+    default:
+      return false
+  }
 }
 
 // A closed part of a stored CHECK the planner may compute, bound alone as a boolean expression,
@@ -72,6 +230,7 @@ type BoundCheck = CatalogCheckPlan & {
   // The columns the binding with parse facts reads, where it binds what the other does not.
   readonly withFactsInputs?: readonly string[]
   readonly parsed?: boolean
+  readonly validated?: boolean
   // For a CHECK the binding leaves wholly to the database: the parts of its stored tree the
   // planner may compute, each bound alone; null where such a part is not told alone.
   readonly planningParts?: {
@@ -433,7 +592,7 @@ type CheckConstraint = Pick<
   | 'tsqueryConstants'
   | 'xmlConstants'
 > &
-  Partial<Pick<ConstraintInfo, 'enforced' | 'execution' | 'planningFacts'>>
+  Partial<Pick<ConstraintInfo, 'enforced' | 'validated' | 'execution' | 'planningFacts'>>
 
 const names = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) return null
@@ -1218,6 +1377,7 @@ function bindTableCheck(
     withFacts: withFacts.expression,
     withFactsInputs: withFacts.inputs,
     parsed: literalOrigin === 'source',
+    ...(constraint.validated === true ? { validated: true } : {}),
     ...(bound.expression.kind === 'uncertain' ? { planningParts: storedPlanningParts() } : {}),
   }
 }
@@ -1574,10 +1734,15 @@ export function catalogCheckGroups(
     ...(compositeGraph ? { compositeGraph } : {}),
   }).forEach((plan, index) => plans.set(unplanned[index]!, plan))
   const planned = new Map(
-    bound.map(
-      (plan) =>
-        [plan, privileged(plan.execution, plans.get(plan)!, executionContext.role)] as const,
-    ),
+    bound.map((plan) => {
+      const checked = privileged(plan.execution, plans.get(plan)!, executionContext.role)
+      const keptPass =
+        plan.validated === true &&
+        !planningFirst(checked) &&
+        checked.inputs.length > 0 &&
+        isImmutableCheck(checked.expression)
+      return [plan, keptPass ? { ...checked, keptPass: true } : checked] as const
+    }),
   )
   // The server prepares every CHECK before it evaluates any: a table's in the order of their
   // names, a domain's the domain's own first, then each base domain's. A CHECK that fails there is
