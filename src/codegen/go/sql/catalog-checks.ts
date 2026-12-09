@@ -2291,7 +2291,18 @@ export function renderGoSchemaCheckArtifacts(
       imports: normalizeGoImports([
         ...imports,
         ...(parameterReads
-          ? [{ path: 'reflect' }, { path: 'strings' }, { path: 'unicode/utf8' }]
+          ? [
+              { path: 'encoding/json' },
+              { path: 'math' },
+              { path: 'net' },
+              { path: 'net/netip' },
+              { path: 'reflect' },
+              { path: 'strconv' },
+              { path: 'strings' },
+              { path: 'time' },
+              { path: 'unicode/utf8' },
+              { path: 'github.com/jackc/pgx/v5/pgtype' },
+            ]
           : []),
         ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
         ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
@@ -2910,8 +2921,8 @@ type ParameterPart struct {
   parts []ParameterPart
   fields []string
   labels []string
-  domain, printed string
-  notNull, checked bool
+  domain, printed, compare string
+  notNull, checked, flag bool
 }
 // ParameterField is a field of a record part, as the Go struct pgx sends it from names it.
 type ParameterField struct {
@@ -2932,6 +2943,30 @@ func ParameterUnread() ParameterPart { return ParameterPart{kind: 'u'} }
 func ParameterLabel(labels ...string) ParameterPart { return ParameterPart{kind: 'e', labels: labels} }
 // ParameterChecked is a part read as part is, whose value may be refused after that, NULL too.
 func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
+// ParameterDate, ParameterTimestamp, ParameterTime, ParameterTimetz, ParameterInterval,
+// ParameterNumeric, ParameterLine, ParameterCircle, ParameterPath, ParameterPolygon, ParameterJson,
+// ParameterUuid, ParameterNetwork, ParameterMacaddr, ParameterRange and ParameterMultirange model
+// what pgx sends and what PostgreSQL's receive/input functions accept or refuse.
+func ParameterDate() ParameterPart { return ParameterPart{kind: 'D'} }
+func ParameterTimestamp(discardZone bool) ParameterPart { return ParameterPart{kind: 'T', flag: discardZone} }
+func ParameterTime() ParameterPart { return ParameterPart{kind: 'M'} }
+func ParameterTimetz() ParameterPart { return ParameterPart{kind: 'Z'} }
+func ParameterInterval() ParameterPart { return ParameterPart{kind: 'I'} }
+func ParameterNumeric() ParameterPart { return ParameterPart{kind: 'N'} }
+func ParameterLine() ParameterPart { return ParameterPart{kind: 'L'} }
+func ParameterCircle() ParameterPart { return ParameterPart{kind: 'C'} }
+func ParameterPath() ParameterPart { return ParameterPart{kind: 'P'} }
+func ParameterPolygon() ParameterPart { return ParameterPart{kind: 'G'} }
+func ParameterJson(jsonb bool) ParameterPart { return ParameterPart{kind: 'J', flag: jsonb} }
+func ParameterUuid() ParameterPart { return ParameterPart{kind: 'U'} }
+func ParameterNetwork(cidr bool) ParameterPart { return ParameterPart{kind: 'W', flag: cidr} }
+func ParameterMacaddr(eight bool) ParameterPart { return ParameterPart{kind: 'X', flag: eight} }
+func ParameterRange(subtype ParameterPart, compare string) ParameterPart {
+  return ParameterPart{kind: 'R', parts: []ParameterPart{subtype}, compare: compare}
+}
+func ParameterMultirange(item ParameterPart) ParameterPart {
+  return ParameterPart{kind: 'm', parts: []ParameterPart{item}}
+}
 // ParameterDomain is a domain's value, by the domain's quoted name and as the server prints it: the
 // server sets the domain's checks up, reads the value as part is, then refuses NULL where the
 // domain or one beneath it is NOT NULL, then checks it against their CHECKs where they declare one.
@@ -2966,7 +3001,7 @@ type parameterDomainCheck struct {
 // message names the bytes of the part alone; otherwise the text form's bytes, the same where the
 // bytes it names lie in the part and hold no quote or backslash, which the text form escapes.
 func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
-  failure, decided := part.read(value, binary, clientUtf8, serverUtf8)
+  failure, decided := part.read(value, binary, false, clientUtf8, serverUtf8)
   if !decided { return errParameterUndecided }
   return failure
 }
@@ -3004,7 +3039,7 @@ func parameterPlain(native reflect.Value) bool {
 // dimensions only above parts that are not.
 func (p ParameterPart) slices() bool {
   switch p.kind {
-  case 't', 'e', 'r': return false
+  case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'R': return false
   case 'c', 'd': return p.parts[0].slices()
   }
   return true
@@ -3027,15 +3062,374 @@ func parameterDomainFailure(checks []CheckEvaluation, printed string) (error, bo
   }
   return nil, true
 }
+func parameterDateDays(value any) (int32, bool, bool) {
+  switch raw := value.(type) {
+  case pgtype.DateValuer:
+    d, err := raw.DateValue()
+    if err != nil || !d.Valid { return 0, false, false }
+    switch d.InfinityModifier {
+    case pgtype.Infinity: return 2147483647, true, true
+    case pgtype.NegativeInfinity: return -2147483648, true, true
+    }
+    tUnix := time.Date(d.Time.Year(), d.Time.Month(), d.Time.Day(), 0, 0, 0, 0, time.UTC).Unix()
+    days := int32((tUnix - 946684800) / 86400)
+    if days == 2147483647 || days == -2147483648 { return days, true, true }
+    return days, days >= -2451545 && days <= 2145031948, true
+  case time.Time:
+    tUnix := time.Date(raw.Year(), raw.Month(), raw.Day(), 0, 0, 0, 0, time.UTC).Unix()
+    days := int32((tUnix - 946684800) / 86400)
+    if days == 2147483647 || days == -2147483648 { return days, true, true }
+    return days, days >= -2451545 && days <= 2145031948, true
+  }
+  return 0, false, false
+}
+func parameterInstantMicros(instant time.Time, discardZone bool) (int64, bool) {
+  if discardZone {
+    instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
+  }
+  micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
+  if micros == 9223372036854775807 || micros == -9223372036854775808 { return micros, true }
+  return micros, micros >= -211813488000000000 && micros < 9223371331200000000
+}
+func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
+  if discardZone {
+    if valuer, ok := value.(pgtype.TimestampValuer); ok {
+      v, err := valuer.TimestampValue()
+      if err != nil || !v.Valid { return 0, false, false }
+      switch v.InfinityModifier {
+      case pgtype.Infinity: return 9223372036854775807, true, true
+      case pgtype.NegativeInfinity: return -9223372036854775808, true, true
+      }
+      m, ok := parameterInstantMicros(v.Time, true)
+      return m, ok, true
+    }
+  } else {
+    if valuer, ok := value.(pgtype.TimestamptzValuer); ok {
+      v, err := valuer.TimestamptzValue()
+      if err != nil || !v.Valid { return 0, false, false }
+      switch v.InfinityModifier {
+      case pgtype.Infinity: return 9223372036854775807, true, true
+      case pgtype.NegativeInfinity: return -9223372036854775808, true, true
+      }
+      m, ok := parameterInstantMicros(v.Time, false)
+      return m, ok, true
+    }
+  }
+  if instant, ok := value.(time.Time); ok {
+    m, valid := parameterInstantMicros(instant, discardZone)
+    return m, valid, true
+  }
+  return 0, false, false
+}
+func parameterNumericValid(text string) bool {
+  if text == "NaN" || text == "Infinity" || text == "-Infinity" { return true }
+  s := text
+  if strings.HasPrefix(s, "-") { s = s[1:] }
+  if s == "" { return false }
+  whole, frac, _ := strings.Cut(s, ".")
+  if whole == "" { return false }
+  for i := 0; i < len(whole); i++ { if whole[i] < '0' || whole[i] > '9' { return false } }
+  for i := 0; i < len(frac); i++ { if frac[i] < '0' || frac[i] > '9' { return false } }
+  sig := strings.TrimLeft(whole, "0")
+  return len(sig) <= 131072 && len(frac) <= 16383
+}
+func parameterNumericCmp(a, b string) (int, bool) {
+  rank := func(s string) int {
+    switch s {
+    case "-Infinity": return -2
+    case "Infinity": return 2
+    case "NaN": return 3
+    default: return 0
+    }
+  }
+  ra, rb := rank(a), rank(b)
+  if ra != 0 || rb != 0 {
+    if ra < rb { return -1, true }
+    if ra > rb { return 1, true }
+    return 0, true
+  }
+  parse := func(s string) (bool, string, string, bool) {
+    neg := strings.HasPrefix(s, "-")
+    if neg { s = s[1:] }
+    whole, frac, _ := strings.Cut(s, ".")
+    whole = strings.TrimLeft(whole, "0")
+    frac = strings.TrimRight(frac, "0")
+    if whole == "" && frac == "" { return false, "", "", true }
+    return neg, whole, frac, true
+  }
+  aneg, aw, af, aok := parse(a)
+  bneg, bw, bf, bok := parse(b)
+  if !aok || !bok { return 0, false }
+  if aneg != bneg {
+    if aneg { return -1, true }
+    return 1, true
+  }
+  cmp := 0
+  if len(aw) != len(bw) {
+    if len(aw) < len(bw) { cmp = -1 } else { cmp = 1 }
+  } else if aw != bw {
+    if aw < bw { cmp = -1 } else { cmp = 1 }
+  } else if af != bf {
+    if af < bf { cmp = -1 } else { cmp = 1 }
+  }
+  if aneg { cmp = -cmp }
+  return cmp, true
+}
+func parameterJsonRead(raw string, jsonb, serverUtf8 bool) (error, bool) {
+  depth, maxDepth, inString := 0, 0, false
+  for i := 0; i < len(raw); i++ {
+    ch := raw[i]
+    if inString {
+      if ch == '\\\\' { i++ } else if ch == '"' { inString = false }
+    } else if ch == '"' {
+      inString = true
+    } else if ch == '[' || ch == '{' {
+      depth++
+      if depth > maxDepth { maxDepth = depth }
+    } else if ch == ']' || ch == '}' {
+      depth--
+    }
+  }
+  if maxDepth > 1000 { return nil, false }
+  if !json.Valid([]byte(raw)) {
+    if jsonb && strings.Contains(strings.ToLower(raw), "\\\\u0000") { return nil, false }
+    return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
+  }
+  if !jsonb { return nil, true }
+  for i := 0; i < len(raw); i++ {
+    if raw[i] == '"' {
+      for i++; i < len(raw) && raw[i] != '"'; i++ {
+        if raw[i] == '\\\\' {
+          i++
+          if i < len(raw) && raw[i] == 'u' && i+4 < len(raw) {
+            code, err := strconv.ParseInt(raw[i+1:i+5], 16, 32)
+            if err != nil { return nil, false }
+            i += 4
+            if code == 0 { return pgsid.NewSQLError("22P05", "unsupported Unicode escape sequence"), true }
+            if code >= 0xd800 && code <= 0xdbff {
+              if i+6 >= len(raw) || raw[i+1] != '\\\\' || raw[i+2] != 'u' {
+                return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
+              }
+              low, err := strconv.ParseInt(raw[i+3:i+7], 16, 32)
+              if err != nil || low < 0xdc00 || low > 0xdfff {
+                return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
+              }
+              i += 6
+              if !serverUtf8 { return nil, false }
+            } else if code >= 0xdc00 && code <= 0xdfff {
+              return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
+            } else if code >= 0x80 && !serverUtf8 {
+              return nil, false
+            }
+          }
+        }
+      }
+    } else if raw[i] == '-' || (raw[i] >= '0' && raw[i] <= '9') {
+      start := i
+      for i < len(raw) && (raw[i] >= '0' && raw[i] <= '9' || raw[i] == '.' || raw[i] == 'e' || raw[i] == 'E' || raw[i] == '+' || raw[i] == '-') { i++ }
+      token := raw[start:i]
+      i--
+      body, expStr, hasExp := strings.Cut(strings.ToLower(token), "e")
+      if strings.HasPrefix(body, "-") { body = body[1:] }
+      whole, frac, _ := strings.Cut(body, ".")
+      sig := strings.TrimLeft(whole, "0")
+      exp := 0
+      if hasExp {
+        parsed, err := strconv.Atoi(expStr)
+        if err != nil {
+          if sig != "" || strings.TrimLeft(frac, "0") != "" {
+            if !strings.HasPrefix(expStr, "-") {
+              return pgsid.NewSQLError("22003", "value overflows numeric format"), true
+            }
+          }
+          return nil, false
+        }
+        exp = parsed
+      }
+      if exp > 16000 || exp < -16000 || len(sig) > 131072 || len(frac) > 16383 {
+        nonzero := sig != "" || strings.TrimLeft(frac, "0") != ""
+        if !nonzero && exp >= -16383 && exp <= 16383 { continue }
+        if nonzero {
+          dweight := 0
+          if sig != "" { dweight = len(sig) - 1 + exp } else { dweight = -(len(frac) - len(strings.TrimLeft(frac, "0")) + 1) + exp }
+          if dweight >= 131072 { return pgsid.NewSQLError("22003", "value overflows numeric format"), true }
+        }
+        return nil, false
+      }
+    }
+  }
+  return nil, true
+}
+func parameterUuidRefusal(text string) string {
+  hex := func(at int) bool {
+    if at >= len(text) { return false }
+    c := text[at]
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+  }
+  braces := strings.HasPrefix(text, "{")
+  at := 0
+  if braces { at = 1 }
+  refused := false
+  for i := 0; i < 16 && !refused; i++ {
+    if !hex(at) || !hex(at+1) { refused = true }
+    at += 2
+    if at < len(text) && text[at] == '-' && i%2 == 1 && i < 15 { at++ }
+  }
+  if !refused && braces {
+    if at >= len(text) || text[at] != '}' { refused = true } else { at++ }
+  }
+  if refused || at != len(text) { return "invalid input syntax for type uuid: \\"" + text + "\\"" }
+  return ""
+}
+func parameterNetworkRefusal(text string, cidr bool) string {
+  invalid := func() string {
+    kind := "inet"
+    if cidr { kind = "cidr" }
+    return "invalid input syntax for type " + kind + ": \\"" + text + "\\""
+  }
+  if text == "" { return invalid() }
+  slash := strings.IndexByte(text, '/')
+  if slash >= 0 && strings.IndexByte(text[slash+1:], '/') >= 0 { return invalid() }
+  addrPart := text
+  if slash >= 0 { addrPart = text[:slash] }
+  family := 4
+  if strings.IndexByte(text, ':') >= 0 { family = 6 }
+  prefix := 32
+  if family == 6 { prefix = 128 }
+  if slash >= 0 {
+    mask := text[slash+1:]
+    if mask == "" || (family == 6 && len(mask) > 1 && mask[0] == '0') { return invalid() }
+    p := 0
+    for i := 0; i < len(mask); i++ {
+      if mask[i] < '0' || mask[i] > '9' { return invalid() }
+      p = p*10 + int(mask[i]-'0')
+      if p > 128 { return invalid() }
+    }
+    if (family == 4 && p > 32) || (family == 6 && p > 128) { return invalid() }
+    prefix = p
+  }
+  var words []int
+  if family == 4 {
+    var octets []int
+    if cidr && len(addrPart) > 2 && addrPart[0] == '0' && (addrPart[1] == 'x' || addrPart[1] == 'X') {
+      hex := addrPart[2:]
+      if len(hex) > 8 { return invalid() }
+      for i := 0; i < len(hex); i += 2 {
+        end := i + 2
+        pad := ""
+        if end > len(hex) { end = len(hex); pad = "0" }
+        v, err := strconv.ParseInt(hex[i:end]+pad, 16, 32)
+        if err != nil { return invalid() }
+        octets = append(octets, int(v))
+      }
+    } else {
+      parts := strings.Split(addrPart, ".")
+      if len(parts) == 0 || len(parts) > 4 { return invalid() }
+      for i, part := range parts {
+        if part == "" {
+          if !cidr && i == len(parts)-1 && len(parts) > 1 && slash >= 0 { break }
+          return invalid()
+        }
+        n := 0
+        for j := 0; j < len(part); j++ {
+          if part[j] < '0' || part[j] > '9' { return invalid() }
+          n = n*10 + int(part[j]-'0')
+          if n > 255 { return invalid() }
+        }
+        octets = append(octets, n)
+      }
+    }
+    if len(octets) == 0 { return invalid() }
+    count := len(octets)
+    if slash < 0 {
+      if cidr {
+        switch {
+        case octets[0] >= 240: prefix = 32
+        case octets[0] >= 224: prefix = 8
+        case octets[0] >= 192: prefix = 24
+        case octets[0] >= 128: prefix = 16
+        default: prefix = 8
+        }
+        if prefix < count*8 { prefix = count * 8 }
+        if prefix == 8 && octets[0] == 224 { prefix = 4 }
+      } else if count != 4 { return invalid() }
+    } else if !cidr && prefix/8 > count { return invalid() }
+    for len(octets) < 4 { octets = append(octets, 0) }
+    words = []int{octets[0]*256 + octets[1], octets[2]*256 + octets[3]}
+  } else {
+    compression, index := -1, 0
+    if strings.HasPrefix(addrPart, ":") {
+      if !strings.HasPrefix(addrPart, "::") { return invalid() }
+      compression, index = 0, 2
+    }
+    for index < len(addrPart) {
+      stop := strings.IndexByte(addrPart[index:], ':')
+      if stop < 0 { stop = len(addrPart) } else { stop += index }
+      seg := addrPart[index:stop]
+      if strings.IndexByte(seg, '.') >= 0 {
+        if stop != len(addrPart) || len(words) > 6 { return invalid() }
+        parts := strings.Split(seg, ".")
+        if len(parts) > 4 { return invalid() }
+        var octets []int
+        for i, p := range parts {
+          if p == "" {
+            if i == len(parts)-1 && slash >= 0 && len(octets) < 4 { octets = append(octets, 0); break }
+            return invalid()
+          }
+          if len(p) > 1 && p[0] == '0' { return invalid() }
+          n := 0
+          for j := 0; j < len(p); j++ {
+            if p[j] < '0' || p[j] > '9' { return invalid() }
+            n = n*10 + int(p[j]-'0')
+            if n > 255 { return invalid() }
+          }
+          octets = append(octets, n)
+        }
+        for len(octets) < 4 { octets = append(octets, 0) }
+        words = append(words, octets[0]*256+octets[1], octets[2]*256+octets[3])
+        break
+      }
+      if len(seg) == 0 || len(seg) > 4 || len(words) == 8 { return invalid() }
+      v, err := strconv.ParseInt(seg, 16, 32)
+      if err != nil { return invalid() }
+      words = append(words, int(v))
+      index = stop
+      if index < len(addrPart) {
+        index++
+        if index == len(addrPart) { return invalid() }
+        if addrPart[index] == ':' {
+          if compression >= 0 { return invalid() }
+          compression = len(words)
+          index++
+        }
+      }
+    }
+    if compression >= 0 {
+      if len(words) >= 8 { return invalid() }
+      zeros := make([]int, 8-len(words))
+      words = append(words[:compression], append(zeros, words[compression:]...)...)
+    } else if len(words) != 8 { return invalid() }
+  }
+  if cidr {
+    rem := prefix
+    for _, w := range words {
+      keep := rem
+      if keep > 16 { keep = 16 }
+      rem -= keep
+      if keep < 16 && (w&((1<<(16-keep))-1)) != 0 { return "invalid cidr value: \\"" + text + "\\"" }
+    }
+  }
+  return ""
+}
 // The error the server raises reading the part, true where that is decided.
-func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (error, bool) {
+func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUtf8 bool) (error, bool) {
   native, set := parameterValue(value)
   switch p.kind {
   case 'u': return nil, false
   case 'f': return nil, true
   case 'o': return nil, !set
   case 'c':
-    if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
     return nil, false
   case 'd':
     // Checks not evaluated here leave the value undecided once it is read.
@@ -3047,12 +3441,13 @@ func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (err
         if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided { return failure, decided }
       }
     }
-    if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
     if !set && p.notNull { return pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values"), true }
     if !known { return nil, false }
     return parameterDomainFailure(checks[planned:], p.printed)
   }
   if !set { return nil, true }
+  rawVal := native.Interface()
   switch p.kind {
   case 't':
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
@@ -3066,11 +3461,261 @@ func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (err
     if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters { return nil, false }
     return nil, true
   case 'e':
-    if failure, decided := ParameterText(-1).read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    if failure, decided := ParameterText(-1).read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
     for _, label := range p.labels {
       if native.String() == label { return nil, true }
     }
     return nil, false
+  case 'D':
+    _, valid, ok := parameterDateDays(rawVal)
+    if !ok { return nil, false }
+    if !valid { return pgsid.NewSQLError("22008", "date out of range"), true }
+    return nil, true
+  case 'T':
+    _, valid, ok := parameterTimestampMicros(rawVal, p.flag)
+    if !ok { return nil, false }
+    if !valid { return pgsid.NewSQLError("22008", "timestamp out of range"), true }
+    return nil, true
+  case 'M':
+    if valuer, ok := rawVal.(pgtype.TimeValuer); ok {
+      v, err := valuer.TimeValue()
+      if err == nil && v.Valid && v.Microseconds >= 0 && v.Microseconds <= 86400000000 { return nil, true }
+    }
+    return nil, false
+  case 'Z':
+    if tz, ok := rawVal.(interface{ Microseconds() int64; OffsetSeconds() int32; TextValue() (pgtype.Text, error) }); ok {
+      m, o := tz.Microseconds(), tz.OffsetSeconds()
+      if m >= 0 && m <= 86400000000 && o >= -57599 && o <= 57599 { return nil, true }
+    }
+    return nil, false
+  case 'I':
+    if valuer, ok := rawVal.(pgtype.IntervalValuer); ok {
+      v, err := valuer.IntervalValue()
+      if err == nil && v.Valid { return nil, true }
+    }
+    return nil, false
+  case 'N':
+    if num, ok := rawVal.(interface{ NumericValue() (pgtype.Numeric, error); String() string }); ok {
+      if v, err := num.NumericValue(); err == nil && v.Valid && parameterNumericValid(num.String()) { return nil, true }
+    }
+    return nil, false
+  case 'L':
+    if valuer, ok := rawVal.(pgtype.LineValuer); ok {
+      v, err := valuer.LineValue()
+      if err != nil || !v.Valid { return nil, false }
+      if math.Abs(v.A) <= 1e-6 && math.Abs(v.B) <= 1e-6 { return pgsid.NewSQLError("22P03", "invalid line specification: A and B cannot both be zero"), true }
+      return nil, true
+    }
+    return nil, false
+  case 'C':
+    if valuer, ok := rawVal.(pgtype.CircleValuer); ok {
+      v, err := valuer.CircleValue()
+      if err != nil || !v.Valid { return nil, false }
+      if v.R < 0 { return pgsid.NewSQLError("22P03", "invalid radius in external \\"circle\\" value"), true }
+      return nil, true
+    }
+    return nil, false
+  case 'P':
+    if valuer, ok := rawVal.(pgtype.PathValuer); ok {
+      v, err := valuer.PathValue()
+      if err != nil || !v.Valid { return nil, false }
+      if len(v.P) == 0 || len(v.P) >= 134217726 { return pgsid.NewSQLError("22P03", "invalid number of points in external \\"path\\" value"), true }
+      return nil, true
+    }
+    return nil, false
+  case 'G':
+    if valuer, ok := rawVal.(pgtype.PolygonValuer); ok {
+      v, err := valuer.PolygonValue()
+      if err != nil || !v.Valid { return nil, false }
+      if len(v.P) == 0 || len(v.P) >= 134217725 { return pgsid.NewSQLError("22P03", "invalid number of points in external \\"polygon\\" value"), true }
+      return nil, true
+    }
+    return nil, false
+  case 'J':
+    var raw string
+    got := false
+    if !inContainer {
+      if s, ok := rawVal.(string); ok { raw, got = s, true } else if tv, ok := rawVal.(pgtype.TextValuer); ok {
+        t, err := tv.TextValue()
+        if err != nil || !t.Valid { return nil, false }
+        raw, got = t.String, true
+      }
+    }
+    if !got {
+      switch v := rawVal.(type) {
+      case string: raw, got = v, true
+      case []byte: raw, got = string(v), true
+      case json.RawMessage: raw, got = string(v), true
+      default:
+        encoded, err := json.Marshal(rawVal)
+        if err != nil { return nil, false }
+        raw, got = string(encoded), true
+      }
+    }
+    message, decided := checkTextRefusal(raw, clientUtf8, serverUtf8)
+    if !decided { return nil, false }
+    if message != "" {
+      if !binary && !parameterTextWindow(raw) { return nil, false }
+      return pgsid.NewSQLError("22021", message), true
+    }
+    return parameterJsonRead(raw, p.flag, serverUtf8)
+  case 'U':
+    if _, ok := rawVal.([16]byte); ok { return nil, true }
+    if valuer, ok := rawVal.(pgtype.UUIDValuer); ok {
+      v, err := valuer.UUIDValue()
+      if err == nil && v.Valid { return nil, true }
+      return nil, false
+    }
+    if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
+    text := native.String()
+    message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+    if !decided { return nil, false }
+    if message != "" {
+      if inContainer && !parameterTextWindow(text) { return nil, false }
+      return pgsid.NewSQLError("22021", message), true
+    }
+    if refused := parameterUuidRefusal(text); refused != "" { return pgsid.NewSQLError("22P02", refused), true }
+    return nil, true
+  case 'W':
+    if _, ok := rawVal.(netip.Prefix); ok { return nil, true }
+    if _, ok := rawVal.(netip.Addr); ok { return nil, true }
+    if valuer, ok := rawVal.(pgtype.NetipPrefixValuer); ok {
+      _, err := valuer.NetipPrefixValue()
+      if err == nil { return nil, true }
+      return nil, false
+    }
+    if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
+    text := native.String()
+    message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+    if !decided { return nil, false }
+    if message != "" {
+      if inContainer && !parameterTextWindow(text) { return nil, false }
+      return pgsid.NewSQLError("22021", message), true
+    }
+    if refused := parameterNetworkRefusal(text, p.flag); refused != "" { return pgsid.NewSQLError("22P02", refused), true }
+    return nil, true
+  case 'X':
+    if addr, ok := rawVal.(net.HardwareAddr); ok {
+      if len(addr) == 6 || (p.flag && len(addr) == 8) { return nil, true }
+      return nil, false
+    }
+    if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
+    if addr, err := net.ParseMAC(native.String()); err == nil && (len(addr) == 6 || (p.flag && len(addr) == 8)) { return nil, true }
+    return nil, false
+  case 'R':
+    valuer, ok := rawVal.(pgtype.RangeValuer)
+    if !ok { return nil, false }
+    if valuer.IsNull() { return nil, true }
+    loType, hiType := valuer.BoundTypes()
+    if loType == pgtype.Empty || hiType == pgtype.Empty {
+      if loType != hiType { return nil, false }
+      return nil, true
+    }
+    if (loType != pgtype.Unbounded && loType != pgtype.Inclusive && loType != pgtype.Exclusive) ||
+      (hiType != pgtype.Unbounded && hiType != pgtype.Inclusive && hiType != pgtype.Exclusive) {
+      return nil, false
+    }
+    loVal, hiVal := valuer.Bounds()
+    if loType != pgtype.Unbounded {
+      if _, set := parameterValue(loVal); !set { return nil, false }
+      if failure, decided := p.parts[0].read(loVal, binary, true, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    }
+    if hiType != pgtype.Unbounded {
+      if _, set := parameterValue(hiVal); !set { return nil, false }
+      if failure, decided := p.parts[0].read(hiVal, binary, true, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    }
+    if p.compare == "" { return nil, false }
+    switch p.compare {
+    case "int4":
+      var lo, hi int32
+      if loType != pgtype.Unbounded {
+        v, ok := parameterValue(loVal)
+        if !ok || v.Kind() != reflect.Int32 { return nil, false }
+        lo = int32(v.Int())
+        if loType == pgtype.Exclusive && lo == 2147483647 { return nil, false }
+      }
+      if hiType != pgtype.Unbounded {
+        v, ok := parameterValue(hiVal)
+        if !ok || v.Kind() != reflect.Int32 { return nil, false }
+        hi = int32(v.Int())
+        if hiType == pgtype.Inclusive && hi == 2147483647 { return nil, false }
+      }
+      if loType != pgtype.Unbounded && hiType != pgtype.Unbounded && lo > hi {
+        return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true
+      }
+      return nil, true
+    case "int8":
+      var lo, hi int64
+      if loType != pgtype.Unbounded {
+        v, ok := parameterValue(loVal)
+        if !ok || v.Kind() != reflect.Int64 { return nil, false }
+        lo = v.Int()
+        if loType == pgtype.Exclusive && lo == 9223372036854775807 { return nil, false }
+      }
+      if hiType != pgtype.Unbounded {
+        v, ok := parameterValue(hiVal)
+        if !ok || v.Kind() != reflect.Int64 { return nil, false }
+        hi = v.Int()
+        if hiType == pgtype.Inclusive && hi == 9223372036854775807 { return nil, false }
+      }
+      if loType != pgtype.Unbounded && hiType != pgtype.Unbounded && lo > hi {
+        return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true
+      }
+      return nil, true
+    case "date":
+      var lo, hi int32
+      if loType != pgtype.Unbounded {
+        v, ok := parameterValue(loVal)
+        if !ok { return nil, false }
+        d, _, dok := parameterDateDays(v.Interface())
+        if !dok { return nil, false }
+        lo = d
+        if loType == pgtype.Exclusive && lo == 2145031948 { return nil, false }
+      }
+      if hiType != pgtype.Unbounded {
+        v, ok := parameterValue(hiVal)
+        if !ok { return nil, false }
+        d, _, dok := parameterDateDays(v.Interface())
+        if !dok { return nil, false }
+        hi = d
+        if hiType == pgtype.Inclusive && hi == 2145031948 { return nil, false }
+      }
+      if loType != pgtype.Unbounded && hiType != pgtype.Unbounded && lo > hi {
+        return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true
+      }
+      return nil, true
+    case "timestamp", "timestamptz":
+      if loType == pgtype.Unbounded || hiType == pgtype.Unbounded { return nil, true }
+      lv, lok := parameterValue(loVal)
+      hv, hok := parameterValue(hiVal)
+      if !lok || !hok { return nil, false }
+      lo, _, aok := parameterTimestampMicros(lv.Interface(), p.compare == "timestamp")
+      hi, _, bok := parameterTimestampMicros(hv.Interface(), p.compare == "timestamp")
+      if !aok || !bok { return nil, false }
+      if lo > hi { return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true }
+      return nil, true
+    case "numeric":
+      if loType == pgtype.Unbounded || hiType == pgtype.Unbounded { return nil, true }
+      lv, lok := parameterValue(loVal)
+      hv, hok := parameterValue(hiVal)
+      if !lok || !hok { return nil, false }
+      la, aok := lv.Interface().(interface{ String() string })
+      hb, bok := hv.Interface().(interface{ String() string })
+      if !aok || !bok { return nil, false }
+      cmp, ok := parameterNumericCmp(la.String(), hb.String())
+      if !ok { return nil, false }
+      if cmp > 0 { return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true }
+      return nil, true
+    }
+    return nil, false
+  case 'm':
+    valuer, ok := rawVal.(pgtype.MultirangeGetter)
+    if !ok { return nil, false }
+    if valuer.IsNull() { return nil, true }
+    for i := 0; i < valuer.Len(); i++ {
+      if failure, decided := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    }
+    return nil, true
   case 'a':
     element := p.parts[0]
     lengths := []int{}
@@ -3086,7 +3731,7 @@ func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (err
           if failure, decided := walk(item, depth+1); failure != nil || !decided { return failure, decided }
           continue
         }
-        if failure, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+        if failure, decided := element.read(item.Interface(), binary, true, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
       }
       return nil, true
     }
@@ -3096,7 +3741,7 @@ func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (err
     for index, name := range p.fields {
       field := native.Field(index)
       if native.Type().Field(index).Name != name || !field.CanInterface() { return nil, false }
-      if failure, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+      if failure, decided := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
     }
     return nil, true
   }

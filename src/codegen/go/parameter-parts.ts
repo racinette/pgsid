@@ -23,8 +23,10 @@ const fixedReceives: ReadonlySet<string> = new Set([
   'float8recv',
   'boolrecv',
   'bytearecv',
-  'uuid_recv',
   'oidrecv',
+  'xidrecv',
+  'cidrecv',
+  'xid8recv',
   'point_recv',
   'lseg_recv',
   'box_recv',
@@ -171,10 +173,69 @@ export function goParameterParts(
             go.number(typeMod >= varlenaHeader ? typeMod - varlenaHeader : -1),
           ])
         if (text) return part('ParameterChecked', [part('ParameterText', [go.number(-1)])])
+        const unlimited = typeMod === -1
+        switch (receive) {
+          case 'date_recv':
+            return part('ParameterDate')
+          case 'timestamp_recv':
+            return unlimited ? part('ParameterTimestamp', [go.ident('true')]) : other()
+          case 'timestamptz_recv':
+            return unlimited ? part('ParameterTimestamp', [go.ident('false')]) : other()
+          case 'time_recv':
+            return part('ParameterTime')
+          case 'timetz_recv':
+            return part('ParameterTimetz')
+          case 'interval_recv':
+            return unlimited ? part('ParameterInterval') : other()
+          case 'numeric_recv':
+            return unlimited ? part('ParameterNumeric') : other()
+          case 'line_recv':
+            return part('ParameterLine')
+          case 'circle_recv':
+            return part('ParameterCircle')
+          case 'path_recv':
+            return part('ParameterPath')
+          case 'poly_recv':
+            return part('ParameterPolygon')
+          case 'json_recv':
+            return part('ParameterJson', [go.ident('false')])
+          case 'jsonb_recv':
+            return part('ParameterJson', [go.ident('true')])
+          case 'uuid_recv':
+            return part('ParameterUuid')
+          case 'inet_recv':
+            return part('ParameterNetwork', [go.ident('false')])
+          case 'cidr_recv':
+            return part('ParameterNetwork', [go.ident('true')])
+          case 'macaddr_recv':
+            return part('ParameterMacaddr', [go.ident('false')])
+          case 'macaddr8_recv':
+            return part('ParameterMacaddr', [go.ident('true')])
+        }
         return other()
       }
+      case 'range': {
+        container = true
+        if (PGX_DEFAULT_TYPES.get(type.oid) === undefined) binary = false
+        const rangeCompare: Readonly<Record<string, string>> = {
+          'pg_catalog.int4range': 'int4',
+          'pg_catalog.int8range': 'int8',
+          'pg_catalog.numrange': 'numeric',
+          'pg_catalog.daterange': 'date',
+          'pg_catalog.tsrange': 'timestamp',
+          'pg_catalog.tstzrange': 'timestamptz',
+        }
+        return part('ParameterRange', [
+          read(type.subtype, -1, inner),
+          go.string(rangeCompare[type.name] ?? ''),
+        ])
+      }
+      case 'multirange': {
+        container = true
+        if (PGX_DEFAULT_TYPES.get(type.oid) === undefined) binary = false
+        return part('ParameterMultirange', [read(type.range, -1, inner)])
+      }
     }
-    // A range's bounds are not followed, so the form pgx sends it in is not known.
     binary = false
     return other()
   }

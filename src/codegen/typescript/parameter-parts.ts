@@ -34,16 +34,41 @@ const scalarCallback = (
     | 'encodedIntegerRefusal'
     | 'encodedIdentifierRefusal'
     | 'encodedRealRefusal'
-    | 'encodedUuidRefusal',
-  code: string,
+    | 'encodedUuidRefusal'
+    | 'encodedNumericRefusal'
+    | 'encodedDateRefusal'
+    | 'encodedTimestampRefusal'
+    | 'encodedTimeRefusal'
+    | 'encodedTimetzRefusal'
+    | 'encodedIntervalRefusal'
+    | 'encodedLineRefusal'
+    | 'encodedCircleRefusal'
+    | 'encodedPathRefusal'
+    | 'encodedPolygonRefusal'
+    | 'encodedJsonRefusal'
+    | 'encodedJsonbRefusal'
+    | 'encodedNetworkRefusal'
+    | 'encodedMacaddrRefusal',
+  code: string | null,
   extraArgs: readonly ts.Expression[],
+  encodeFn?: string,
 ): ts.Expression => {
   const value = factory.createIdentifier('value')
   const refused = factory.createIdentifier('refused')
   const nullValue = factory.createNull()
   const undefinedValue = factory.createIdentifier('undefined')
-  const encoded =
-    reader === 'encodedRealRefusal'
+  const encoded = encodeFn
+    ? factory.createAsExpression(
+        factory.createCallExpression(factory.createIdentifier(encodeFn), undefined, [
+          value,
+          factory.createStringLiteral(''),
+        ]),
+        factory.createUnionTypeNode([
+          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+          factory.createLiteralTypeNode(factory.createNull()),
+        ]),
+      )
+    : reader === 'encodedRealRefusal'
       ? factory.createConditionalExpression(
           factory.createCallExpression(
             factory.createPropertyAccessExpression(factory.createIdentifier('Object'), 'is'),
@@ -61,17 +86,26 @@ const scalarCallback = (
           factory.createToken(ts.SyntaxKind.ColonToken),
           factory.createCallExpression(factory.createIdentifier('String'), undefined, [value]),
         )
-      : reader === 'encodedUuidRefusal'
+      : reader === 'encodedUuidRefusal' ||
+          reader === 'encodedNetworkRefusal' ||
+          reader === 'encodedMacaddrRefusal'
         ? factory.createAsExpression(
             value,
             factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
           )
         : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
-  const sqlResult = object([
-    property('kind', factory.createStringLiteral('sql')),
-    property('code', factory.createStringLiteral(code)),
-    property('message', refused),
-  ])
+  const sqlResult =
+    code === null
+      ? object([
+          property('kind', factory.createStringLiteral('sql')),
+          property('code', factory.createPropertyAccessExpression(refused, 'code')),
+          property('message', factory.createPropertyAccessExpression(refused, 'message')),
+        ])
+      : object([
+          property('kind', factory.createStringLiteral('sql')),
+          property('code', factory.createStringLiteral(code)),
+          property('message', refused),
+        ])
   const nullOrSql = factory.createConditionalExpression(
     factory.createStrictEquality(refused, nullValue),
     factory.createToken(ts.SyntaxKind.QuestionToken),
@@ -233,8 +267,18 @@ export function typescriptParameterParts(
       case 'range': {
         container = true
         if (partCodec?.kind !== 'range') return other()
+        const rangeCompare: Readonly<Record<string, string>> = {
+          'pg_catalog.int4range': 'int4',
+          'pg_catalog.int8range': 'int8',
+          'pg_catalog.numrange': 'numeric',
+          'pg_catalog.daterange': 'date',
+          'pg_catalog.tsrange': 'timestamp',
+          'pg_catalog.tstzrange': 'timestamptz',
+        }
+        const compare = rangeCompare[type.name]
         return kindObject('range', [
           property('subtype', read(type.subtype, partCodec.element, -1, inner)),
+          ...(compare ? [property('compare', factory.createStringLiteral(compare))] : []),
         ])
       }
       case 'multirange': {
@@ -359,6 +403,67 @@ export function typescriptParameterParts(
           case 'uuid':
             readers.add('encodedUuidRefusal')
             return scalarCallback('encodedUuidRefusal', '22P02', [])
+          case 'numeric':
+            readers.add('encodedNumericRefusal')
+            return scalarCallback('encodedNumericRefusal', '22003', [], 'encodeNumeric')
+          case 'date':
+            readers.add('encodedDateRefusal')
+            return scalarCallback('encodedDateRefusal', '22008', [], 'encodeDate')
+          case 'timestamp':
+            readers.add('encodedTimestampRefusal')
+            return scalarCallback(
+              'encodedTimestampRefusal',
+              '22008',
+              [],
+              type.name === 'pg_catalog.timestamptz' ? 'encodeTimestamptz' : 'encodeTimestamp',
+            )
+          case 'time':
+            readers.add('encodedTimeRefusal')
+            return scalarCallback('encodedTimeRefusal', '22008', [], 'encodeTime')
+          case 'timetz':
+            readers.add('encodedTimetzRefusal')
+            return scalarCallback('encodedTimetzRefusal', null, [], 'encodeTimetz')
+          case 'interval':
+            readers.add('encodedIntervalRefusal')
+            return scalarCallback('encodedIntervalRefusal', '22008', [], 'encodeInterval')
+          case 'line':
+            readers.add('encodedLineRefusal')
+            return scalarCallback('encodedLineRefusal', '22P02', [], 'encodeLine')
+          case 'circle':
+            readers.add('encodedCircleRefusal')
+            return scalarCallback('encodedCircleRefusal', '22P02', [], 'encodeCircle')
+          case 'path':
+            readers.add('encodedPathRefusal')
+            return scalarCallback('encodedPathRefusal', '22P02', [], 'encodePath')
+          case 'polygon':
+            readers.add('encodedPolygonRefusal')
+            return scalarCallback('encodedPolygonRefusal', '22P02', [], 'encodePolygon')
+          case 'json':
+            if (reading.binary) {
+              readers.add('encodedJsonbRefusal')
+              return scalarCallback(
+                'encodedJsonbRefusal',
+                null,
+                [
+                  config.sql.codegen?.checks?.serverEncoding === 'UTF8'
+                    ? factory.createTrue()
+                    : factory.createFalse(),
+                ],
+                'encodeJson',
+              )
+            }
+            readers.add('encodedJsonRefusal')
+            return scalarCallback('encodedJsonRefusal', '22P02', [], 'encodeJson')
+          case 'network':
+            readers.add('encodedNetworkRefusal')
+            return scalarCallback('encodedNetworkRefusal', '22P02', [
+              reading.cidr ? factory.createTrue() : factory.createFalse(),
+            ])
+          case 'macaddr':
+            readers.add('encodedMacaddrRefusal')
+            return scalarCallback('encodedMacaddrRefusal', '22P02', [
+              reading.eight ? factory.createTrue() : factory.createFalse(),
+            ])
           case 'label':
             return kindObject('label', [
               property(
@@ -399,7 +504,7 @@ type ParameterPart =
   | { readonly kind: 'domain'; readonly owner: string; readonly printed: string; readonly notNull: boolean; readonly base: ParameterPart; readonly check?: (value: unknown) => ParameterPartOutcome }
   | { readonly kind: 'array'; readonly dimensions: readonly number[]; readonly element: ParameterPart }
   | { readonly kind: 'record'; readonly fields: readonly (readonly [string, ParameterPart])[] }
-  | { readonly kind: 'range'; readonly subtype: ParameterPart }
+  | { readonly kind: 'range'; readonly subtype: ParameterPart; readonly compare?: 'int4' | 'int8' | 'numeric' | 'date' | 'timestamp' | 'timestamptz' }
   | { readonly kind: 'multirange'; readonly range: ParameterPart }
 // How the server's text input reads a container parameter part by part, in order, once its text
 // has converted from the client's encoding: checking array shape (ArrayCount), composite fields,
@@ -482,16 +587,58 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       if (value.empty) return undefined
       if (!('lower' in value) || !('upper' in value)) return 'undecided'
       if (value.lower !== null) {
-        if (!value.lower || typeof value.lower !== 'object' || !('value' in value.lower)) return 'undecided'
+        if (!value.lower || typeof value.lower !== 'object' || !('value' in value.lower) || !('inclusive' in value.lower)) return 'undecided'
         const outcome = checkParameterParts(value.lower.value, part.subtype)
         if (outcome !== undefined) return outcome
       }
       if (value.upper !== null) {
-        if (!value.upper || typeof value.upper !== 'object' || !('value' in value.upper)) return 'undecided'
+        if (!value.upper || typeof value.upper !== 'object' || !('value' in value.upper) || !('inclusive' in value.upper)) return 'undecided'
         const outcome = checkParameterParts(value.upper.value, part.subtype)
         if (outcome !== undefined) return outcome
       }
-      return 'undecided'
+      if (part.compare === undefined) return 'undecided'
+      const lo = value.lower as { readonly value: unknown; readonly inclusive: boolean } | null
+      const hi = value.upper as { readonly value: unknown; readonly inclusive: boolean } | null
+      // Discrete ranges canonicalize exclusive lower / inclusive upper by +1, which overflows at max.
+      if (part.compare === 'int4' && ((lo && !lo.inclusive && lo.value === 2147483647) || (hi && hi.inclusive && hi.value === 2147483647))) return 'undecided'
+      if (part.compare === 'int8' && ((lo && !lo.inclusive && lo.value === 9223372036854775807n) || (hi && hi.inclusive && hi.value === 9223372036854775807n))) return 'undecided'
+      if (part.compare === 'date' && ((lo && !lo.inclusive && lo.value === '+5874897-12-31') || (hi && hi.inclusive && hi.value === '+5874897-12-31'))) return 'undecided'
+      if (lo === null || hi === null) return undefined
+      let gt = false
+      switch (part.compare) {
+        case 'int4':
+          gt = (lo.value as number) > (hi.value as number)
+          break
+        case 'int8':
+          gt = (lo.value as bigint) > (hi.value as bigint)
+          break
+        case 'numeric':
+          gt = (lo.value as { compare(other: unknown): number }).compare(hi.value) > 0
+          break
+        case 'date': {
+          const order = (d: string): number => {
+            if (d === '-infinity') return -Infinity
+            if (d === 'infinity') return Infinity
+            const m = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(d)!
+            const y = Number(m[1] ?? m[2]), mo = Number(m[3]), day = Number(m[4])
+            const sh = mo <= 2 ? y - 1 : y, era = Math.floor(sh / 400), yoe = sh - era * 400
+            const doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + day - 1
+            return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+          }
+          gt = order(lo.value as string) > order(hi.value as string)
+          break
+        }
+        case 'timestamp':
+        case 'timestamptz': {
+          const field = part.compare === 'timestamp' ? 'localMicroseconds' : 'epochMicroseconds'
+          const rank = (v: Record<string, unknown>): [number, bigint] =>
+            'infinity' in v ? [v.infinity as number, 0n] : [0, v[field] as bigint]
+          const a = rank(lo.value as Record<string, unknown>), b = rank(hi.value as Record<string, unknown>)
+          gt = a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1]
+          break
+        }
+      }
+      return gt ? { kind: 'sql', code: '22000', message: 'range lower bound must be less than or equal to range upper bound' } : undefined
     }
     case 'multirange': {
       if (value === null || value === undefined) return undefined

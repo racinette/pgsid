@@ -382,7 +382,7 @@ expression handled and another not; the suites mostly take one feature at a time
       validated constraint could pass.
 - [x] A database-dependent function given NULL (has_table_privilege(NULL, ...)) stays undecided even
       where strictness makes it NULL, and now stops every later check.
-- [ ] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
+- [x] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
       network types and containers; Go likewise for timestamp, date, json and others.
 - [ ] Server encodings other than UTF8 (SQL_ASCII, LATIN1) cannot be declared.
 - [x] A table holding a check the evaluator cannot bind (or a value whose reading is unsupported) is now

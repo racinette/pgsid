@@ -1471,6 +1471,7 @@ const renderWrapper = (
   // top-level domain check reads: walked part by part through each inner domain's checks.
   const parameterParts = new Map<number, TypescriptParameterParts>()
   const containerDomainsMap = new Map<number, DomainInfo>()
+  let lastContainerDomainParameter = 0
   if (catalog) {
     for (let parameter = 1; parameter <= analysis.contract.params.length; parameter++) {
       if (tableRead.has(parameter) || domainRead.has(parameter)) continue
@@ -1485,16 +1486,35 @@ const renderWrapper = (
       )
       if (!parts?.container) continue
       parameterParts.set(parameter, parts)
+      lastContainerDomainParameter = parameter
       for (const inner of parts.domains) containerDomainsMap.set(inner.oid, inner)
     }
   }
-  const lastContainerDomainParameter =
-    parameterParts.size > 0 ? Math.max(...parameterParts.keys()) : 0
   // The last parameter a check runs after: every one where a table's checks run, else the last
   // domain or constrained-container parameter, whose checks run as the server reads it.
   const lastChecked = checkedTables.length
     ? analysis.contract.params.length
     : Math.max(domainParameters.at(-1)?.parameter ?? 0, lastContainerDomainParameter)
+  // Unread container parameters ahead of a later check: walked part by part so valid containers
+  // do not leave later checks undecided and invalid elements report the server's error.
+  if (catalog) {
+    for (let parameter = 1; parameter <= lastChecked; parameter++) {
+      if (tableRead.has(parameter) || domainRead.has(parameter) || parameterParts.has(parameter))
+        continue
+      const { domain, checked } = constraints(parameter)
+      if (domain && checked) continue
+      const parts = typescriptParameterParts(
+        analysis.description?.parameterTypeOids?.[parameter - 1],
+        parameterCodecs[parameter - 1],
+        analysis.description?.types ?? [],
+        catalog,
+        config,
+      )
+      if (!parts?.container) continue
+      parameterParts.set(parameter, parts)
+      for (const inner of parts.domains) containerDomainsMap.set(inner.oid, inner)
+    }
+  }
   const parameterName = (parameter: number) =>
     named.find((item) => item.index === parameter)?.name ?? `$${parameter}`
   // Each parameter is encoded in order, and one whose encoder may refuse its value is bound so a
@@ -1629,22 +1649,70 @@ const renderWrapper = (
             factory.createBigIntLiteral(`${-value}n`),
           )
         : factory.createBigIntLiteral(`${value}n`)
-    const [reader, code, args] =
+    const [reader, code, args]: readonly [string, string | null, readonly ts.Expression[]] =
       reading.kind === 'integer'
-        ? ([
+        ? [
             'encodedIntegerRefusal',
             '22003',
             [bigint(reading.low), bigint(reading.high), factory.createStringLiteral(reading.type)],
-          ] as const)
+          ]
         : reading.kind === 'identifier'
-          ? ([
-              'encodedIdentifierRefusal',
-              '22003',
-              [factory.createStringLiteral(reading.type)],
-            ] as const)
+          ? ['encodedIdentifierRefusal', '22003', [factory.createStringLiteral(reading.type)]]
           : reading.kind === 'real'
-            ? (['encodedRealRefusal', '22003', []] as const)
-            : (['encodedUuidRefusal', '22P02', []] as const)
+            ? ['encodedRealRefusal', '22003', []]
+            : reading.kind === 'uuid'
+              ? ['encodedUuidRefusal', '22P02', []]
+              : reading.kind === 'numeric'
+                ? ['encodedNumericRefusal', '22003', []]
+                : reading.kind === 'date'
+                  ? ['encodedDateRefusal', '22008', []]
+                  : reading.kind === 'timestamp'
+                    ? ['encodedTimestampRefusal', '22008', []]
+                    : reading.kind === 'time'
+                      ? ['encodedTimeRefusal', '22008', []]
+                      : reading.kind === 'timetz'
+                        ? ['encodedTimetzRefusal', null, []]
+                        : reading.kind === 'interval'
+                          ? ['encodedIntervalRefusal', '22008', []]
+                          : reading.kind === 'line'
+                            ? ['encodedLineRefusal', '22P02', []]
+                            : reading.kind === 'circle'
+                              ? ['encodedCircleRefusal', '22P02', []]
+                              : reading.kind === 'path'
+                                ? ['encodedPathRefusal', '22P02', []]
+                                : reading.kind === 'polygon'
+                                  ? ['encodedPolygonRefusal', '22P02', []]
+                                  : reading.kind === 'json'
+                                    ? reading.binary
+                                      ? [
+                                          'encodedJsonbRefusal',
+                                          null,
+                                          [
+                                            encodings.serverUtf8
+                                              ? factory.createTrue()
+                                              : factory.createFalse(),
+                                          ],
+                                        ]
+                                      : ['encodedJsonRefusal', '22P02', []]
+                                    : reading.kind === 'network'
+                                      ? [
+                                          'encodedNetworkRefusal',
+                                          '22P02',
+                                          [
+                                            reading.cidr
+                                              ? factory.createTrue()
+                                              : factory.createFalse(),
+                                          ],
+                                        ]
+                                      : [
+                                          'encodedMacaddrRefusal',
+                                          '22P02',
+                                          [
+                                            reading.eight
+                                              ? factory.createTrue()
+                                              : factory.createFalse(),
+                                          ],
+                                        ]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
@@ -1658,10 +1726,16 @@ const renderWrapper = (
       factory.createIfStatement(
         factory.createStrictInequality(refused, factory.createNull()),
         failure(
-          factory.createNewExpression(runtime('SqlError'), undefined, [
-            factory.createStringLiteral(code),
-            refused,
-          ]),
+          factory.createNewExpression(
+            runtime('SqlError'),
+            undefined,
+            code === null
+              ? [
+                  factory.createPropertyAccessExpression(refused, 'code'),
+                  factory.createPropertyAccessExpression(refused, 'message'),
+                ]
+              : [factory.createStringLiteral(code), refused],
+          ),
         ),
       ),
     ]

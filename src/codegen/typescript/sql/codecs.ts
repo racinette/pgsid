@@ -385,6 +385,19 @@ export type ParameterInputReading =
   | { readonly kind: 'identifier'; readonly type: string }
   | { readonly kind: 'real' }
   | { readonly kind: 'uuid' }
+  | { readonly kind: 'numeric' }
+  | { readonly kind: 'date' }
+  | { readonly kind: 'timestamp' }
+  | { readonly kind: 'time' }
+  | { readonly kind: 'timetz' }
+  | { readonly kind: 'interval' }
+  | { readonly kind: 'line' }
+  | { readonly kind: 'circle' }
+  | { readonly kind: 'path' }
+  | { readonly kind: 'polygon' }
+  | { readonly kind: 'json'; readonly binary: boolean }
+  | { readonly kind: 'network'; readonly cidr: boolean }
+  | { readonly kind: 'macaddr'; readonly eight: boolean }
   | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'undecided' }
 
@@ -398,6 +411,9 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   bpcharin: { kind: 'accepts' },
   namein: { kind: 'accepts' },
   byteain: { kind: 'accepts' },
+  point_in: { kind: 'accepts' },
+  lseg_in: { kind: 'accepts' },
+  box_in: { kind: 'accepts' },
   int2in: { kind: 'integer', low: -32768n, high: 32767n, type: 'smallint' },
   int4in: { kind: 'integer', low: -2147483648n, high: 2147483647n, type: 'integer' },
   int8in: { kind: 'integer', low: -(2n ** 63n), high: 2n ** 63n - 1n, type: 'bigint' },
@@ -407,6 +423,23 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   cidin: { kind: 'identifier', type: 'cid' },
   float4in: { kind: 'real' },
   uuid_in: { kind: 'uuid' },
+  numeric_in: { kind: 'numeric' },
+  date_in: { kind: 'date' },
+  timestamp_in: { kind: 'timestamp' },
+  timestamptz_in: { kind: 'timestamp' },
+  time_in: { kind: 'time' },
+  timetz_in: { kind: 'timetz' },
+  interval_in: { kind: 'interval' },
+  line_in: { kind: 'line' },
+  circle_in: { kind: 'circle' },
+  path_in: { kind: 'path' },
+  poly_in: { kind: 'polygon' },
+  json_in: { kind: 'json', binary: false },
+  jsonb_in: { kind: 'json', binary: true },
+  inet_in: { kind: 'network', cidr: false },
+  cidr_in: { kind: 'network', cidr: true },
+  macaddr_in: { kind: 'macaddr', eight: false },
+  macaddr8_in: { kind: 'macaddr', eight: true },
 }
 
 export function parameterInputReading(
@@ -498,6 +531,302 @@ function encodedUuidRefusal(text: string | null): string | null {
   }
   if (!refused && braces) refused = text[at++] !== '}'
   return refused || at !== text.length ? 'invalid input syntax for type uuid: "' + text + '"' : null
+}
+// numeric input accepts NaN, Infinity, -Infinity, and finite decimals within PG's weight and dscale limits.
+function encodedNumericRefusal(text: string | null): string | null | undefined {
+  if (text === null || text === 'NaN' || text === 'Infinity' || text === '-Infinity') return null
+  const match = /^-?([0-9]+)(?:\\.([0-9]+))?$/u.exec(text)
+  if (!match) return undefined
+  const intDigits = match[1]!.replace(/^0+/u, '').length
+  const fracDigits = (match[2] ?? '').length
+  return intDigits > 131072 || fracDigits > 16383 ? 'value overflows numeric format' : null
+}
+// date input reads ISO YYYY-MM-DD[ BC] identically under every DateStyle.
+function encodedDateRefusal(text: string | null): string | null | undefined {
+  if (text === null || text === 'infinity' || text === '-infinity') return null
+  const match = /^([0-9]{4,})-([0-9]{2})-([0-9]{2})( BC)?$/u.exec(text)
+  if (!match) return undefined
+  const rawYear = Number(match[1]), month = Number(match[2]), day = Number(match[3])
+  if (!Number.isSafeInteger(rawYear) || rawYear > 2147483647) return 'date/time field value out of range: "' + text + '"'
+  const year = match[4] ? 1 - rawYear : rawYear
+  if (month < 1 || month > 12) return 'date/time field value out of range: "' + text + '"'
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const dim = month === 2 ? (leap ? 29 : 28) : [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]!
+  if (day < 1 || day > dim) return 'date/time field value out of range: "' + text + '"'
+  const days = civilDays(year, month, day) - 10957
+  return days < -2451545 || days > 2145031948 ? 'date out of range: "' + text + '"' : null
+}
+// timestamp and timestamptz inputs check [MIN_TIMESTAMP, END_TIMESTAMP); encodeTimestamptz always sends +00.
+function encodedTimestampRefusal(text: string | null): string | null | undefined {
+  if (text === null || text === 'infinity' || text === '-infinity') return null
+  const match = /^([0-9]{4,})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})\\.([0-9]{6})(?:\\+00)?( BC)?$/u.exec(text)
+  if (!match) return undefined
+  const rawYear = Number(match[1]), month = Number(match[2]), day = Number(match[3])
+  if (!Number.isSafeInteger(rawYear) || rawYear > 2147483647) return 'date/time field value out of range: "' + text + '"'
+  const year = match[8] ? 1 - rawYear : rawYear
+  const micros = BigInt(civilDays(year, month, day) - 10957) * 86400000000n + BigInt(Number(match[4]) * 3600 + Number(match[5]) * 60 + Number(match[6])) * 1000000n + BigInt(match[7]!)
+  return micros < -211813488000000000n || micros >= 9223371331200000000n ? 'timestamp out of range: "' + text + '"' : null
+}
+function encodedTimeRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  const match = /^([0-9]{2,}):([0-9]{2}):([0-9]{2})\\.([0-9]{6})$/u.exec(text)
+  if (!match) return undefined
+  const h = Number(match[1]), mn = Number(match[2]), s = Number(match[3]), f = Number(match[4])
+  return h < 24 || (h === 24 && mn === 0 && s === 0 && f === 0) ? null : 'date/time field value out of range: "' + text + '"'
+}
+function encodedTimetzRefusal(text: string | null): { readonly code: string; readonly message: string } | null | undefined {
+  if (text === null) return null
+  const match = /^([0-9]{2,}):([0-9]{2}):([0-9]{2})\\.([0-9]{6})([+-])([0-9]{2,}):([0-9]{2}):([0-9]{2})$/u.exec(text)
+  if (!match) return undefined
+  const h = Number(match[1]), mn = Number(match[2]), s = Number(match[3]), f = Number(match[4])
+  const badClock = !(h < 24 || (h === 24 && mn === 0 && s === 0 && f === 0))
+  const th = Number(match[6]), tm = Number(match[7]), ts = Number(match[8])
+  const badTz = th > 15 || tm > 59 || ts > 59
+  if (badClock && badTz) return undefined
+  if (badClock) return { code: '22008', message: 'date/time field value out of range: "' + text + '"' }
+  if (badTz) return { code: '22009', message: 'time zone displacement out of range: "' + text + '"' }
+  return null
+}
+function encodedIntervalRefusal(text: string | null): string | null | undefined {
+  if (text === null || text === 'infinity' || text === '-infinity') return null
+  const match = /^([+-]?[0-9]+) mons ([+-]?[0-9]+) days ([+-]?[0-9]+) microseconds$/u.exec(text)
+  if (!match) return undefined
+  const mons = BigInt(match[1]!), days = BigInt(match[2]!), micros = BigInt(match[3]!)
+  if (mons > -2147483648n && mons < 2147483647n && days > -2147483648n && days < 2147483647n && micros > -9223372036854775808n && micros < 9223372036854775807n) return null
+  return undefined
+}
+function encodedLineRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  const match = /^\\{([^,]+),([^,]+),([^}]+)\\}$/u.exec(text)
+  if (!match) return undefined
+  const a = Number(match[1]), b = Number(match[2])
+  return Math.abs(a) <= 1e-6 && Math.abs(b) <= 1e-6 ? 'invalid line specification: A and B cannot both be zero' : null
+}
+function encodedCircleRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  const match = /^<\\([^,]+,[^)]+\\),([^>]+)>$/u.exec(text)
+  if (!match) return undefined
+  return Number(match[1]) < 0 ? 'invalid input syntax for type circle: "' + text + '"' : null
+}
+function encodedPathRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  return text === '()' || text === '[]' ? 'invalid input syntax for type path: "' + text + '"' : null
+}
+function encodedPolygonRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  return text === '()' ? 'invalid input syntax for type polygon: "' + text + '"' : null
+}
+function jsonNestingDepth(text: string): number {
+  let depth = 0, max = 0, inString = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (inString) {
+      if (ch === '\\\\') i++
+      else if (ch === '"') inString = false
+    } else if (ch === '"') inString = true
+    else if (ch === '[' || ch === '{') { if (++depth > max) max = depth }
+    else if (ch === ']' || ch === '}') depth--
+  }
+  return max
+}
+function encodedJsonRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  if (jsonNestingDepth(text) > 1000) return undefined
+  try {
+    JSON.parse(text)
+    return null
+  } catch {
+    return 'invalid input syntax for type json'
+  }
+}
+function encodedJsonbRefusal(text: string | null, serverUtf8: boolean): { readonly code: string; readonly message: string } | null | undefined {
+  if (text === null) return null
+  if (jsonNestingDepth(text) > 1000) return undefined
+  try {
+    JSON.parse(text)
+  } catch {
+    return /\\\\u0000/iu.test(text) ? undefined : { code: '22P02', message: 'invalid input syntax for type json' }
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (ch === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === '\\\\') {
+          i++
+          if (text[i] === 'u') {
+            const code = parseInt(text.slice(i + 1, i + 5), 16)
+            i += 4
+            if (code === 0) return { code: '22P05', message: 'unsupported Unicode escape sequence' }
+            if (code >= 0xd800 && code <= 0xdbff) {
+              if (text[i + 1] !== '\\\\' || text[i + 2] !== 'u') return { code: '22P02', message: 'invalid input syntax for type json' }
+              const low = parseInt(text.slice(i + 3, i + 7), 16)
+              if (low < 0xdc00 || low > 0xdfff) return { code: '22P02', message: 'invalid input syntax for type json' }
+              i += 6
+              if (!serverUtf8) return undefined
+            } else if (code >= 0xdc00 && code <= 0xdfff) {
+              return { code: '22P02', message: 'invalid input syntax for type json' }
+            } else if (code >= 0x80 && !serverUtf8) {
+              return undefined
+            }
+          }
+        }
+      }
+    } else if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      const start = i
+      while (i < text.length && /[0-9eE.+-]/u.test(text[i]!)) i++
+      const token = text.slice(start, i)
+      i--
+      const parts = /^-?([0-9]+)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u.exec(token)
+      if (!parts) return undefined
+      const intPart = parts[1]!.replace(/^0+/u, ''), fracPart = parts[2] ?? ''
+      const exp = parts[3] ? Number(parts[3]) : 0
+      if (!Number.isSafeInteger(exp) || Math.abs(exp) > 16000 || intPart.length > 131072 || fracPart.length > 16383) {
+        const nonzero = intPart.length > 0 || /[1-9]/u.test(fracPart)
+        if (!nonzero && Math.abs(exp) <= 16383) continue
+        if (nonzero && (intPart.length > 0 ? intPart.length - 1 + exp : -(fracPart.search(/[1-9]/u) + 1) + exp) >= 131072)
+          return { code: '22003', message: 'value overflows numeric format' }
+        return undefined
+      }
+    }
+  }
+  return null
+}
+function encodedNetworkRefusal(text: string | null, cidr: boolean): string | null | undefined {
+  if (text === null) return null
+  const invalid = () => 'invalid input syntax for type ' + (cidr ? 'cidr' : 'inet') + ': "' + text + '"'
+  if (text.length === 0) return invalid()
+  const slash = text.indexOf('/')
+  if (slash >= 0 && text.indexOf('/', slash + 1) >= 0) return invalid()
+  const addrPart = slash >= 0 ? text.slice(0, slash) : text
+  const family = text.includes(':') ? 6 : 4
+  let prefix = family === 6 ? 128 : 32
+  if (slash >= 0) {
+    const mask = text.slice(slash + 1)
+    if (!/^[0-9]+$/u.test(mask) || (family === 6 && mask.length > 1 && mask[0] === '0')) return invalid()
+    prefix = Number(mask)
+    if (prefix < 0 || prefix > (family === 6 ? 128 : 32)) return invalid()
+  }
+  const words: number[] = []
+  if (family === 4) {
+    const octets: number[] = []
+    if (cidr && /^0[xX][0-9A-Fa-f]+$/u.test(addrPart)) {
+      const hex = addrPart.slice(2)
+      if (hex.length > 8) return invalid()
+      for (let i = 0; i < hex.length; i += 2) octets.push(parseInt(hex.slice(i, i + 2).padEnd(2, '0'), 16))
+    } else {
+      const parts = addrPart.split('.')
+      if (parts.length > 4 || parts.length === 0) return invalid()
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i]!
+        if (part === '') {
+          if (!cidr && i === parts.length - 1 && parts.length > 1 && slash >= 0) break
+          return invalid()
+        }
+        if (!/^[0-9]+$/u.test(part)) return invalid()
+        const n = Number(part)
+        if (n > 255) return invalid()
+        octets.push(n)
+      }
+    }
+    if (octets.length === 0) return invalid()
+    const count = octets.length
+    if (slash < 0) {
+      if (cidr) {
+        prefix = octets[0]! >= 240 ? 32 : octets[0]! >= 224 ? 8 : octets[0]! >= 192 ? 24 : octets[0]! >= 128 ? 16 : 8
+        if (prefix < count * 8) prefix = count * 8
+        if (prefix === 8 && octets[0] === 224) prefix = 4
+      } else if (count !== 4) return invalid()
+    } else if (!cidr && Math.floor(prefix / 8) > count) return invalid()
+    while (octets.length < 4) octets.push(0)
+    words.push(octets[0]! * 256 + octets[1]!, octets[2]! * 256 + octets[3]!)
+  } else {
+    let compression = -1, index = 0
+    if (addrPart.startsWith(':')) {
+      if (!addrPart.startsWith('::')) return invalid()
+      compression = 0
+      index = 2
+    }
+    while (index < addrPart.length) {
+      let stop = addrPart.indexOf(':', index)
+      if (stop < 0) stop = addrPart.length
+      const seg = addrPart.slice(index, stop)
+      if (seg.includes('.')) {
+        if (stop !== addrPart.length || words.length > 6) return invalid()
+        const parts = seg.split('.')
+        if (parts.length > 4) return invalid()
+        const octets: number[] = []
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i]!
+          if (p === '') {
+            if (i === parts.length - 1 && slash >= 0 && octets.length < 4) { octets.push(0); break }
+            return invalid()
+          }
+          if (!/^[0-9]+$/u.test(p) || (p.length > 1 && p[0] === '0')) return invalid()
+          const n = Number(p)
+          if (n > 255) return invalid()
+          octets.push(n)
+        }
+        while (octets.length < 4) octets.push(0)
+        words.push(octets[0]! * 256 + octets[1]!, octets[2]! * 256 + octets[3]!)
+        index = stop
+        break
+      }
+      if (seg.length === 0 || seg.length > 4 || words.length === 8 || !/^[0-9A-Fa-f]+$/u.test(seg)) return invalid()
+      words.push(parseInt(seg, 16))
+      index = stop
+      if (index < addrPart.length) {
+        index++
+        if (index === addrPart.length) return invalid()
+        if (addrPart[index] === ':') {
+          if (compression >= 0) return invalid()
+          compression = words.length
+          index++
+        }
+      }
+    }
+    if (compression >= 0) {
+      if (words.length >= 8) return invalid()
+      words.splice(compression, 0, ...new Array<number>(8 - words.length).fill(0))
+    } else if (words.length !== 8) return invalid()
+  }
+  if (cidr) {
+    let rem = prefix
+    for (const w of words) {
+      const keep = Math.min(16, rem)
+      rem -= keep
+      if (keep < 16 && (w & ((1 << (16 - keep)) - 1)) !== 0) return 'invalid cidr value: "' + text + '"'
+    }
+  }
+  return null
+}
+function encodedMacaddrRefusal(text: string | null, eight: boolean): string | null | undefined {
+  if (text === null) return null
+  const invalid = () => 'invalid input syntax for type ' + (eight ? 'macaddr8' : 'macaddr') + ': "' + text + '"'
+  const trimmed = text.replace(/^[ \\t\\n\\r\\v\\f]+|[ \\t\\n\\r\\v\\f]+$/gu, '')
+  if (eight) {
+    let count = 0, spacer = '', i = 0
+    while (i + 1 < trimmed.length) {
+      if (!/[0-9A-Fa-f]{2}/u.test(trimmed.slice(i, i + 2))) return invalid()
+      count++
+      i += 2
+      if (i < trimmed.length && (trimmed[i] === ':' || trimmed[i] === '-' || trimmed[i] === '.')) {
+        if (spacer === '') spacer = trimmed[i]!
+        else if (spacer !== trimmed[i]) return invalid()
+        i++
+      }
+    }
+    return i === trimmed.length && (count === 6 || count === 8) ? null : invalid()
+  }
+  if (/[+]|0[xX]|(?:^|[:.-])-/.test(trimmed)) return undefined
+  const h = '[0-9A-Fa-f]'
+  const ok =
+    new RegExp('^' + h + '{1,2}(?::' + h + '{1,2}){5}$', 'u').test(trimmed) ||
+    new RegExp('^' + h + '{1,2}(?:-' + h + '{1,2}){5}$', 'u').test(trimmed) ||
+    new RegExp('^' + h + '{6}[:\\-]' + h + '{6}$', 'u').test(trimmed) ||
+    new RegExp('^' + h + '{4}(?:\\.' + h + '{4}){2}$', 'u').test(trimmed) ||
+    new RegExp('^' + h + '{4}(?:-' + h + '{4}){2}$', 'u').test(trimmed) ||
+    new RegExp('^' + h + '{12}$', 'u').test(trimmed)
+  return ok ? null : invalid()
 }
 function decodeBool(value: string | null): boolean | null {
   return value === null ? null : value === 't'

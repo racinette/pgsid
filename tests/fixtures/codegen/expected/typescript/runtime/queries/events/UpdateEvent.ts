@@ -356,6 +356,95 @@ function encodedIntegerRefusal(text: string | null, low: bigint, high: bigint, t
     const value = BigInt(text);
     return value < low || value > high ? "value \"" + text + "\" is out of range for type " + type : null;
 }
+function jsonNestingDepth(text: string): number {
+    let depth = 0, max = 0, inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i]!;
+        if (inString) {
+            if (ch === "\\")
+                i++;
+            else if (ch === "\"")
+                inString = false;
+        }
+        else if (ch === "\"")
+            inString = true;
+        else if (ch === "[" || ch === "{") {
+            if (++depth > max)
+                max = depth;
+        }
+        else if (ch === "]" || ch === "}")
+            depth--;
+    }
+    return max;
+}
+function encodedJsonbRefusal(text: string | null, serverUtf8: boolean): {
+    readonly code: string;
+    readonly message: string;
+} | null | undefined {
+    if (text === null)
+        return null;
+    if (jsonNestingDepth(text) > 1000)
+        return undefined;
+    try {
+        JSON.parse(text);
+    }
+    catch {
+        return /\\u0000/iu.test(text) ? undefined : { code: "22P02", message: "invalid input syntax for type json" };
+    }
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i]!;
+        if (ch === "\"") {
+            for (i++; i < text.length && text[i] !== "\""; i++) {
+                if (text[i] === "\\") {
+                    i++;
+                    if (text[i] === "u") {
+                        const code = parseInt(text.slice(i + 1, i + 5), 16);
+                        i += 4;
+                        if (code === 0)
+                            return { code: "22P05", message: "unsupported Unicode escape sequence" };
+                        if (code >= 55296 && code <= 56319) {
+                            if (text[i + 1] !== "\\" || text[i + 2] !== "u")
+                                return { code: "22P02", message: "invalid input syntax for type json" };
+                            const low = parseInt(text.slice(i + 3, i + 7), 16);
+                            if (low < 56320 || low > 57343)
+                                return { code: "22P02", message: "invalid input syntax for type json" };
+                            i += 6;
+                            if (!serverUtf8)
+                                return undefined;
+                        }
+                        else if (code >= 56320 && code <= 57343) {
+                            return { code: "22P02", message: "invalid input syntax for type json" };
+                        }
+                        else if (code >= 128 && !serverUtf8) {
+                            return undefined;
+                        }
+                    }
+                }
+            }
+        }
+        else if (ch === "-" || (ch >= "0" && ch <= "9")) {
+            const start = i;
+            while (i < text.length && /[0-9eE.+-]/u.test(text[i]!))
+                i++;
+            const token = text.slice(start, i);
+            i--;
+            const parts = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u.exec(token);
+            if (!parts)
+                return undefined;
+            const intPart = parts[1]!.replace(/^0+/u, ""), fracPart = parts[2] ?? "";
+            const exp = parts[3] ? Number(parts[3]) : 0;
+            if (!Number.isSafeInteger(exp) || Math.abs(exp) > 16000 || intPart.length > 131072 || fracPart.length > 16383) {
+                const nonzero = intPart.length > 0 || /[1-9]/u.test(fracPart);
+                if (!nonzero && Math.abs(exp) <= 16383)
+                    continue;
+                if (nonzero && (intPart.length > 0 ? intPart.length - 1 + exp : -(fracPart.search(/[1-9]/u) + 1) + exp) >= 131072)
+                    return { code: "22003", message: "value overflows numeric format" };
+                return undefined;
+            }
+        }
+    }
+    return null;
+}
 function decodeBigint(value: string | null): bigint | null {
     return value === null ? null : BigInt(value);
 }
@@ -498,8 +587,11 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
             break reading;
         if (refused1 !== null)
             return { ok: false, error: new pgsid.SqlError("22021", refused1) };
-        if (jsonInput1 !== null)
+        const input1Refused = encodedJsonbRefusal(jsonInput1, false);
+        if (input1Refused === undefined)
             break reading;
+        if (input1Refused !== null)
+            return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message) };
         const refused2 = encodedBytesRefusal(input2, false, false);
         if (refused2 === undefined)
             break reading;
