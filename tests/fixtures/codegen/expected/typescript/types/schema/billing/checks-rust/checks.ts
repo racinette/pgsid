@@ -1,7 +1,7 @@
 import * as pg_catalog from "./pg_catalog/operations.js";
 import * as checkruntime from "./checkruntime/runtime.js";
-export type { Int8Value, CheckOutcome, SqlError } from "./checkruntime/runtime.js";
-export { int8Unknown, int8Null, makeInt8Value, checkEngineLengthRequirement, checkRequirementMessage, sqlErrorMessage } from "./checkruntime/runtime.js";
+export type { Int8Value, EnumValue, CheckOutcome, SqlError, ArrayElement, CompositeValue } from "./checkruntime/runtime.js";
+export { enumUnknown, enumNull, makeEnumValue, int8Unknown, int8Null, makeInt8Value, checkEngineLengthRequirement, checkRequirementMessage, sqlErrorMessage, arrayElementFromInt8, compositeUnknown, compositeNull, makeCompositeFields, appendCompositeField, compositeFromCoercedPlan } from "./checkruntime/runtime.js";
 export { engineLengthRefused } from "./langruntime/runtime.js";
 export function evaluateCheckPublicDomainEventIdEventIdCheckHcydw(inputValue: checkruntime.Int8Value): checkruntime.CheckOutcome {
     const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);

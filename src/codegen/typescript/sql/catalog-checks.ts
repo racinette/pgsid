@@ -54,12 +54,18 @@ import {
   domainMessageName,
   hasRuntimePlanning,
   notNullColumns,
+  notNullOnlyDomain,
   plannedFirst,
+  resolveColumnCheckType,
   serverCheckGroups,
 } from '../../shared/check-inputs.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
-import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
+import {
+  checkRustCallableNames,
+  prepareCheckRustGroupParts,
+  type CheckRustParts,
+} from '../../shared/check-rust-source.js'
 import {
   checkTypeModifierCoercion,
   type CheckTypeModifierCoercion,
@@ -198,6 +204,8 @@ export function renderTypescriptSchemaCheckArtifacts(
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
+  // Extra runtime callables requested by input readers on a second pass.
+  callables: readonly string[] = [],
 ): {
   checks: string
   rust: string | null
@@ -343,8 +351,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     ),
     options.executionContext,
     regexInputs,
+    callables,
   )
   let jsonpathReached = false
+  const readCallables = new Set<string>()
   let rustIndex = 0
   const row = identifier('row')
   const inputHelpers = new Set<string>()
@@ -684,8 +694,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     value: ts.Expression,
   ): ts.Expression | null => {
     if (typeMod < 0) return value
+    const rawCoercion = checkTypeModifierCoercion(type)
     const coercion = typeModifierCoercion(type)
     if (coercion.kind === 'relabel') return value
+    if (rawCoercion.kind === 'function') readCallables.add(rawCoercion.callable)
     return coercion.kind === 'function'
       ? runtimeCall(
           coercion.callable,
@@ -1704,6 +1716,11 @@ export function renderTypescriptSchemaCheckArtifacts(
           column.name,
           (columns.get(column.name) ?? true) && column.computed && column.kept,
         )
+    for (const column of written.columns) {
+      const info = notNullOnlyDomain(column, domains)
+      if (!info) continue
+      columns.set(column.name, (columns.get(column.name) ?? true) && info.filled)
+    }
     return [...columns].flatMap(([name, always]) => (always ? [name] : []))
   }
   // The checks of a relation a routed row may meet, after its NOT NULL constraints, named by the
@@ -2015,6 +2032,217 @@ export function renderTypescriptSchemaCheckArtifacts(
     }
     return factory.createCallExpression(identifier('checkRouted'), undefined, [node(route)])
   }
+  // Unread columns and NOT NULL-only domain columns of each table group: the server reads every
+  // supplied column in column order before any NOT NULL constraint or table CHECK runs.
+  let hasColumnUnsupported = false
+  let hasDomainNotNullOnly = false
+  const unreadStages = new Map<Emitted, Map<string, ts.Expression>>()
+  const readUnreadColumn = (
+    group: Emitted,
+    column: TableInfo['columns'][number],
+    ownerName: string,
+    relationExpr: ts.Expression,
+  ): ts.Expression => {
+    const unsupported = () => {
+      hasColumnUnsupported = true
+      return factory.createCallExpression(identifier('checkColumnUnsupported'), undefined, [
+        row,
+        factory.createStringLiteral(ownerName),
+        relationExpr,
+        factory.createStringLiteral(column.name),
+        factory.createStringLiteral(column.typeName),
+      ])
+    }
+    if (!rustGroup.source) return unsupported()
+    const resolved = resolveColumnCheckType(
+      column,
+      domains,
+      options.enums ?? [],
+      options.rangeTypes ?? [],
+      options.compositeTypeGraph,
+    )
+    if (!resolved || !checkRustReadTypes.has(resolved.rustType)) return unsupported()
+    const { type, rustType } = resolved
+    const typeMod = inputTypeMod(group, column.name)
+    const steps = readSteps()
+    let rawExpr: ts.Expression | null = null
+    if (type === 'pg_catalog.jsonpath') {
+      if (!rustGroup.requiresRegex) {
+        jsonpathReached = true
+        return unsupported()
+      }
+      const conv = jsonpathConverter()
+      rustInputAdapters.add(conv)
+      rawExpr = helperCall(conv, [
+        runtimeCall('get', [row, factory.createStringLiteral(column.name)], 'Reflect'),
+        factory.createStringLiteral(column.name),
+      ])
+    } else if (isArrayLikeType(type) && !isCatalogVectorType(type)) {
+      const convert = arrayConverter(type, columnDimensions(group, column.name), typeMod)
+      rustInputAdapters.add('checkRustArrayColumn')
+      rustInputAdapters.add(convert)
+      rawExpr = factory.createCallExpression(identifier('checkRustArrayColumn'), undefined, [
+        row,
+        factory.createStringLiteral(column.name),
+        identifier(convert),
+      ])
+    } else if (rustType === 'CompositeValue') {
+      const convert = compositeConverter(type)
+      rustInputAdapters.add('checkRustCompositeColumn')
+      rustInputAdapters.add(convert)
+      rawExpr = factory.createCallExpression(identifier('checkRustCompositeColumn'), undefined, [
+        row,
+        factory.createStringLiteral(column.name),
+        identifier(convert),
+      ])
+    } else if (rustType === 'RangeValue' || rustType === 'MultirangeValue') {
+      const helper =
+        rustType === 'RangeValue' ? 'checkRustRangeColumn' : 'checkRustMultirangeColumn'
+      const convert = rustType === 'RangeValue' ? rangeConverter(type) : multirangeConverter(type)
+      rustInputAdapters.add(helper)
+      rustInputAdapters.add(convert)
+      rawExpr = factory.createCallExpression(identifier(helper), undefined, [
+        row,
+        factory.createStringLiteral(column.name),
+        identifier(convert),
+      ])
+    } else {
+      const textConv = textConverter(type)
+      if (textConv) {
+        rustInputAdapters.add(textConv)
+        rawExpr = helperCall(textConv, [
+          runtimeCall('get', [row, factory.createStringLiteral(column.name)], 'Reflect'),
+          factory.createStringLiteral(column.name),
+        ])
+      } else {
+        const helper =
+          type === 'pg_catalog.refcursor' && rustType === 'TextValue'
+            ? 'checkRustRefcursor'
+            : type === 'pg_catalog.name' && rustType === 'TextValue'
+              ? 'checkRustName'
+              : rustType === 'InternalCharValue'
+                ? 'checkRustInternalChar'
+                : rustType === 'XidValue'
+                  ? 'checkRustXid'
+                  : rustType === 'CidValue'
+                    ? 'checkRustCid'
+                    : rustType === 'Xid8Value'
+                      ? 'checkRustXid8'
+                      : rustType === 'OidValue'
+                        ? 'checkRustOid'
+                        : rustType === 'EnumValue'
+                          ? 'checkRustEnum'
+                          : rustType === 'TextValue'
+                            ? 'checkRustText'
+                            : scalarAdapters[rustType]
+        if (!helper) return unsupported()
+        rustInputAdapters.add(helper)
+        if (helper === 'checkRustPolygon') {
+          rustInputAdapters.add('checkRustPath')
+          rustInputAdapters.add('checkRustBox')
+        }
+        const inputHelper = {
+          Int2Value: 'checkInputInteger',
+          Int4Value: 'checkInputInteger',
+          Int8Value: 'checkInputInt8',
+          BoolValue: 'checkInputBoolean',
+          TextValue: 'checkInputText',
+          EnumValue: 'checkInputText',
+        }[rustType]
+        if (inputHelper) inputHelpers.add(inputHelper)
+        rawExpr = factory.createCallExpression(identifier(helper), undefined, [
+          row,
+          factory.createStringLiteral(column.name),
+          ...(textAdapters.has(helper) ? textEncoding() : []),
+          ...(resolved.enum
+            ? [
+                factory.createArrayLiteralExpression(
+                  resolved.enum.values.map((label) => factory.createStringLiteral(label)),
+                ),
+              ]
+            : []),
+        ])
+      }
+    }
+    const modified =
+      typeMod >= 0 && !(isArrayLikeType(type) && !isCatalogVectorType(type))
+        ? typeModified(type, typeMod, steps.value(rawExpr))
+        : rawExpr
+    if (modified === null) return unsupported()
+    rustInputAdapters.add('checkRustUnreadRead')
+    return factory.createCallExpression(identifier('checkRustUnreadRead'), undefined, [
+      row,
+      factory.createStringLiteral(ownerName),
+      relationExpr,
+      factory.createStringLiteral(column.name),
+      factory.createArrowFunction(
+        undefined,
+        undefined,
+        [],
+        undefined,
+        factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+        steps.body(modified),
+      ),
+    ])
+  }
+  for (const group of emitted) {
+    if (group.kind !== 'table') continue
+    const written = tableOf(group.source)
+    if (!written) continue
+    const stages = new Map<string, ts.Expression>()
+    const supportedRead = new Set(
+      group.results.flatMap((result) => (result.kind === 'supported' ? result.inputs : [])),
+    )
+    const groupDomains = domainColumns.get(group.name) ?? []
+    const ownerName = `${group.source.schema}.${group.source.name}`
+    const relationExpr = group.routing
+      ? factory.createNull()
+      : factory.createStringLiteral(group.source.name)
+    for (const column of written.columns) {
+      if (groupDomains.some((item) => item.column === column.name)) continue
+      const nnDomain = notNullOnlyDomain(column, domains)
+      const valueRead =
+        supportedRead.has(column.name) || options.parameterReads
+          ? null
+          : readUnreadColumn(group, column, ownerName, relationExpr)
+      if (nnDomain) {
+        hasDomainNotNullOnly = true
+        const call = factory.createCallExpression(identifier('checkDomainNotNullOnly'), undefined, [
+          row,
+          factory.createStringLiteral(`${nnDomain.domain.schema}.${nnDomain.domain.name}`),
+          factory.createStringLiteral(
+            domainMessageName(nnDomain.domain, options.executionContext?.quoteAllIdentifiers),
+          ),
+          factory.createStringLiteral(column.name),
+          factory.createCallExpression(
+            factory.createPropertyAccessExpression(filled, 'includes'),
+            undefined,
+            [factory.createStringLiteral(column.name)],
+          ),
+          valueRead ? thunk(valueRead) : factory.createNull(),
+        ])
+        stages.set(
+          column.name,
+          options.parameterReads
+            ? factory.createConditionalExpression(
+                factory.createCallExpression(
+                  factory.createPropertyAccessExpression(kept, 'includes'),
+                  undefined,
+                  [factory.createStringLiteral(column.name)],
+                ),
+                factory.createToken(ts.SyntaxKind.QuestionToken),
+                factory.createNull(),
+                factory.createToken(ts.SyntaxKind.ColonToken),
+                call,
+              )
+            : call,
+        )
+      } else if (valueRead) {
+        stages.set(column.name, valueRead)
+      }
+    }
+    unreadStages.set(group, stages)
+  }
   const rustStatements = rustGroup.source
     ? keepWithDependencies(
         [
@@ -2050,20 +2278,28 @@ export function renderTypescriptSchemaCheckArtifacts(
     ts.forEachChild(node, collectModules)
   }
   rustStatements.forEach(collectModules)
-  // A check's own reads call the runtime too, e.g. to apply a column's type modifier.
+  // A check's own reads and unread column readers call the runtime too, e.g. for type modifiers.
   for (const group of emitted)
     for (const result of group.results)
       if (result.kind === 'supported') {
         collectModules(result.evaluation)
         if (result.planning?.kind === 'supported') collectModules(result.planning.evaluation)
       }
-  if (reachedDomains.size || (jsonpathReached && !regexInputs))
+  for (const stages of unreadStages.values())
+    for (const expr of stages.values()) collectModules(expr)
+  const available = rustGroup.source ? checkRustCallableNames(rustGroup.source) : null
+  const missingCallables = [...readCallables].filter(
+    (name) =>
+      name.startsWith('sql__') && available && !available.has(name) && !callables.includes(name),
+  )
+  if (reachedDomains.size || (jsonpathReached && !regexInputs) || missingCallables.length)
     return renderTypescriptSchemaCheckArtifacts(
       tables,
       domains,
       [...selectedDomains, ...reachedDomains],
       options,
       regexInputs || jsonpathReached,
+      [...callables, ...new Set(missingCallables)],
     )
   const rustFiles =
     rustGroup.source && !options.deferRust
@@ -2165,6 +2401,12 @@ export function renderTypescriptSchemaCheckArtifacts(
       ...([...domainColumns.values()].some((columns) => columns.length)
         ? synthesizedStatements(typescriptCheckColumnValueSource)
         : []),
+      ...(hasColumnUnsupported
+        ? synthesizedStatements(typescriptCheckColumnUnsupportedSource)
+        : []),
+      ...(hasDomainNotNullOnly
+        ? synthesizedStatements(typescriptCheckDomainNotNullOnlySource)
+        : []),
       ...(options.parameterReads ? synthesizedStatements(typescriptCheckReadingSource) : []),
       ...(options.parameterDomainReads
         ? synthesizedStatements(typescriptParameterDomainSource)
@@ -2186,7 +2428,8 @@ export function renderTypescriptSchemaCheckArtifacts(
       ...(emitted.some((group) => group.routing)
         ? synthesizedStatements(typescriptCheckRouteSource)
         : []),
-      ...emitted.flatMap(({ name, kind, source, routing, checks, entries, results }) => {
+      ...emitted.flatMap((group) => {
+        const { name, kind, source, routing, checks, entries, results } = group
         const written = kind === 'table' ? tableOf(source) : undefined
         const domain =
           kind === 'domain'
@@ -2215,8 +2458,8 @@ export function renderTypescriptSchemaCheckArtifacts(
         const notNullLayer = chain.find((layer) => layer.notNull)
         // The columns whose values the row's results read, in column order, a domain column's with
         // its domain's checks.
-        const read = new Set(entries.flatMap((entry) => entry.plan.inputs))
         const columnDomains = kind === 'table' ? (domainColumns.get(name) ?? []) : []
+        const groupUnread = unreadStages.get(group)
         const columns =
           domain !== undefined
             ? [
@@ -2225,43 +2468,35 @@ export function renderTypescriptSchemaCheckArtifacts(
                   factory.createNull(),
                 ]),
               ]
-            : (written?.columns ?? []).flatMap((column) => {
+            : (written?.columns ?? []).map((column) => {
                 const stage = columnDomains.find((item) => item.column === column.name)
-                if (!stage && !read.has(column.name)) return []
-                return [
-                  factory.createArrayLiteralExpression([
-                    factory.createStringLiteral(column.name),
-                    stage
-                      ? options.parameterReads
-                        ? factory.createConditionalExpression(
-                            factory.createCallExpression(
-                              factory.createPropertyAccessExpression(kept, 'includes'),
-                              undefined,
-                              [factory.createStringLiteral(column.name)],
-                            ),
-                            factory.createToken(ts.SyntaxKind.QuestionToken),
-                            factory.createNull(),
-                            factory.createToken(ts.SyntaxKind.ColonToken),
-                            factory.createCallExpression(
-                              identifier('checkColumnDomain'),
-                              undefined,
-                              [
-                                row,
-                                factory.createStringLiteral(column.name),
-                                identifier(
-                                  `evaluate${typeName(stage.group.name)}DomainConstraints`,
-                                ),
-                              ],
-                            ),
-                          )
-                        : factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+                const unreadStage = groupUnread?.get(column.name)
+                return factory.createArrayLiteralExpression([
+                  factory.createStringLiteral(column.name),
+                  stage
+                    ? options.parameterReads
+                      ? factory.createConditionalExpression(
+                          factory.createCallExpression(
+                            factory.createPropertyAccessExpression(kept, 'includes'),
+                            undefined,
+                            [factory.createStringLiteral(column.name)],
+                          ),
+                          factory.createToken(ts.SyntaxKind.QuestionToken),
+                          factory.createNull(),
+                          factory.createToken(ts.SyntaxKind.ColonToken),
+                          factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
                             row,
                             factory.createStringLiteral(column.name),
                             identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
-                          ])
-                      : factory.createNull(),
-                  ]),
-                ]
+                          ]),
+                        )
+                      : factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+                          row,
+                          factory.createStringLiteral(column.name),
+                          identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
+                        ])
+                    : (unreadStage ?? factory.createNull()),
+                ])
               })
         const after = [
           ...(notNullLayer && domain
@@ -2705,6 +2940,17 @@ function checkRustRead<T extends { kind: string }>(row: object, name: string, va
   if (value.kind === 'Error') return new CheckReadFault(checkRustErrorFault((value as unknown as { value: _checkRust.SqlError }).value).failure, name)
   if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) return new CheckReadFault(checkRustUndecidedFault(name, value.kind === 'Unknown' ? 'database' : 'unsupported').failure, name)
   return value
+}
+// Reads an unread column's supplied non-null value: reports any conversion, SQL, or undecided
+// reading fault at the column's position, and emits nothing when the value reads cleanly.
+function checkRustUnreadRead(row: object, owner: string, relation: string | null, name: string, read: () => { readonly kind: string } | CheckReadFault): CheckEvaluations {
+  if (!Object.hasOwn(row, name)) return { ok: true, value: [] }
+  const raw = Reflect.get(row, name)
+  if (raw === undefined || raw === null) return { ok: true, value: [] }
+  const checked = checkRustRead(row, name, read())
+  if (!(checked instanceof CheckReadFault)) return { ok: true, value: [] }
+  if (checked.failure.kind === 'conversion') return { ok: false, error: checked.failure }
+  return { ok: true, value: [{ owner, constraint: '', result: { ok: false, error: checked.failure }, read: name, relation }] }
 }
 // A part of the wrong shape is a type error before anything is sent, so every part is converted
 // and its shape checked. The server then reads the parts in order: the first part its input
@@ -3634,6 +3880,21 @@ const typescriptCheckColumnValueSource = `function checkColumnDomain(row: object
   const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never)
   if (!evaluated.ok) return { ok: false, error: { kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' } }
   return { ok: true, value: evaluated.value.map((evaluation) => (evaluation.read === undefined ? evaluation : { ...evaluation, read: name })) }
+}`
+const typescriptCheckColumnUnsupportedSource = `function checkColumnUnsupported(row: object, owner: string, relation: string | null, name: string, typeName: string): CheckEvaluations {
+  if (!Object.hasOwn(row, name)) return { ok: true, value: [] }
+  const raw = Reflect.get(row, name)
+  if (raw === undefined || raw === null) return { ok: true, value: [] }
+  return { ok: true, value: [{ owner, constraint: '', result: { ok: false, error: { kind: 'unsupported', message: 'The evaluator does not read values of type ' + typeName + ' for ' + name + '.' } }, read: name, relation }] }
+}`
+const typescriptCheckDomainNotNullOnlySource = `function checkDomainNotNullOnly(row: object, owner: string, domain: string, name: string, filled: boolean, read: (() => CheckEvaluations) | null): CheckEvaluations {
+  if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) {
+    if (filled) return { ok: true, value: [] }
+    return { ok: true, value: [{ owner, constraint: 'NOT NULL', result: { ok: false, error: { kind: 'database', waits: [], message: 'The value of ' + name + ' is left to the database, which may hold NULL.' } }, column: 'value', domain }] }
+  }
+  if (Reflect.get(row, name) === null)
+    return { ok: true, value: [{ owner, constraint: 'NOT NULL', result: { ok: false, error: { kind: 'sql', code: '23502', message: 'domain ' + domain + ' does not allow null values' } }, column: 'value', domain }] }
+  return read === null ? { ok: true, value: [] } : read()
 }`
 
 // What reading the supplied values meets before any check runs: a value no driver sends, which

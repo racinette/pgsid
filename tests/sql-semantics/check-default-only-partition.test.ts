@@ -311,16 +311,16 @@ fn fmt(res: Result<(), CheckError>) -> String {
 }
 
 fn main() {
-    println!("list_ok {}", fmt(ListRootCheckInput { v: CheckValue::Value(10) }.validate()));
-    println!("list_null_key_violates_leaf {}", fmt(ListRootCheckInput { v: CheckValue::Value(200) }.validate()));
-    println!("list_null_v {}", fmt(ListRootCheckInput { v: CheckValue::Null }.validate()));
-    println!("list_parent_check {}", fmt(ListRootCheckInput { v: CheckValue::Value(-1) }.validate()));
-    println!("range_null_key_violates {}", fmt(RangeRootCheckInput { v: CheckValue::Value(-1) }.validate()));
-    println!("range_ok {}", fmt(RangeRootCheckInput { v: CheckValue::Value(1) }.validate()));
+    println!("list_ok {}", fmt(ListRootCheckInput { v: CheckValue::Value(10), ..Default::default() }.validate()));
+    println!("list_null_key_violates_leaf {}", fmt(ListRootCheckInput { v: CheckValue::Value(200), ..Default::default() }.validate()));
+    println!("list_null_v {}", fmt(ListRootCheckInput { v: CheckValue::Null, ..Default::default() }.validate()));
+    println!("list_parent_check {}", fmt(ListRootCheckInput { v: CheckValue::Value(-1), ..Default::default() }.validate()));
+    println!("range_null_key_violates {}", fmt(RangeRootCheckInput { v: CheckValue::Value(-1), ..Default::default() }.validate()));
+    println!("range_ok {}", fmt(RangeRootCheckInput { v: CheckValue::Value(1), ..Default::default() }.validate()));
     println!("expr_key_fails {}", fmt(ExprRootCheckInput { k: CheckValue::Value(0), v: CheckValue::Value(-1) }.validate()));
     println!("expr_check_fails {}", fmt(ExprRootCheckInput { k: CheckValue::Value(1), v: CheckValue::Value(-1) }.validate()));
-    println!("nested_leaf_check {}", fmt(NestedRootCheckInput { m: CheckValue::Value(5), v: CheckValue::Value(-1) }.validate()));
-    println!("nested_no_subpartition {}", fmt(NestedRootCheckInput { m: CheckValue::Value(20), v: CheckValue::Value(5) }.validate()));
+    println!("nested_leaf_check {}", fmt(NestedRootCheckInput { m: CheckValue::Value(5), v: CheckValue::Value(-1), ..Default::default() }.validate()));
+    println!("nested_no_subpartition {}", fmt(NestedRootCheckInput { m: CheckValue::Value(20), v: CheckValue::Value(5), ..Default::default() }.validate()));
 }
 `,
       )

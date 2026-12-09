@@ -1,7 +1,7 @@
 import * as pg_catalog from "./pg_catalog/operations.js";
 import * as checkruntime from "./checkruntime/runtime.js";
-export type { Int8Value, CheckOutcome, SqlError } from "./checkruntime/runtime.js";
-export { int8Unknown, int8Null, makeInt8Value, checkEngineLengthRequirement, checkRequirementMessage, sqlErrorMessage } from "./checkruntime/runtime.js";
+export type { Int8Value, TimestamptzValue, EnumValue, TextValue, CheckOutcome, SqlError, NumericValue, JsonbValue, ArrayElement, CompositeValue, ArrayValue } from "./checkruntime/runtime.js";
+export { timestamptzUnknown, timestamptzNull, makeStoredTimestamptzValue, enumUnknown, enumNull, makeEnumValue, int8Unknown, int8Null, makeInt8Value, textUnknown, textNull, makeTextValue, checkEngineLengthRequirement, checkRequirementMessage, sqlErrorMessage, makeNumericValue, numericUnknown, numericNull, arrayElementFromEnum, arrayElementFromText, arrayElementFromNumeric, compositeUnknown, compositeNull, makeCompositeFields, appendCompositeField, compositeFromCoercedPlan, arrayUnknown, arrayNull, makeArrayArguments, appendArrayDimension, appendArrayArgument, finishArrayArguments } from "./checkruntime/runtime.js";
 export { engineLengthRefused } from "./langruntime/runtime.js";
 export function evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(inputValue: checkruntime.Int8Value): checkruntime.CheckOutcome {
     const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);

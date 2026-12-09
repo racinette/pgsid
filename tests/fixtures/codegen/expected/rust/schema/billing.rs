@@ -63,18 +63,19 @@ impl Events {
     }
 }
 
-/// The columns of billing.events its CHECKs and NOT NULL constraints read, each omitted until given.
+/// The columns of billing.events, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
     pub id: super::pgsid::CheckValue<EventId>,
     pub source_id: super::pgsid::CheckValue<super::public::EventId>,
     pub state: super::pgsid::CheckValue<EventState>,
+    pub metadata: super::pgsid::CheckValue<EventMetadata>,
 }
 
 impl EventsCheckInput {
     /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given, in the order the server meets them.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["source_id"], self.domain_checks(), self.row()))
+        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(), self.row()))
     }
 
     fn domain_checks(&self) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
@@ -82,12 +83,20 @@ impl EventsCheckInput {
     }
 
     fn row(&self) -> super::pgsid::evaluator::checks::Routed {
-        super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", &self.source_id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, false))))
+        super::pgsid::evaluator::checks::unread_merge(vec!(super::pgsid::evaluator::checks::unread_read(&self.metadata, "billing.events", "metadata", || {
+            let value = super::pgsid::evaluator::checks::read(&self.metadata, Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Null), |value| super::pgsid::evaluator::checks::part_0(&value));
+            super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
+                super::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::CompositeValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
+                super::pgsid::evaluator::checkruntime::CompositeValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
+                _ => None,
+            })
+        })).into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", &self.source_id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, false)))))
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::evaluator::checks::validate_row(&["source_id"], self.domain_checks(), self.row())
+        super::pgsid::evaluator::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(), self.row())
     }
 }
 
@@ -97,6 +106,7 @@ impl From<&Events> for EventsCheckInput {
             id: super::pgsid::CheckValue::Value(row.id.clone()),
             source_id: super::pgsid::CheckValue::Value(row.source_id.clone()),
             state: super::pgsid::CheckValue::Value(row.state.clone()),
+            metadata: super::pgsid::CheckValue::from(row.metadata.clone()),
         }
     }
 }

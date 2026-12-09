@@ -224,7 +224,7 @@ fn main() {
             "{result:?}"
         );
     };
-    expect(RefusedCheckInput {}.validate(), "42501", ${JSON.stringify(denied)});
+    expect(RefusedCheckInput::default().validate(), "42501", ${JSON.stringify(denied)});
     expect(DomainedCheckInput { d: CheckValue::Value(Small(5)) }.validate(), "42501", ${JSON.stringify(denied)});
     println!("ok");
 }

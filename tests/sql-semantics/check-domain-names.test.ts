@@ -557,6 +557,7 @@ fn main() {
     };
     let req_null = public::BagsCheckInput {
         req: CheckValue::Null,
+        ..Default::default()
     }
     .validate()
     .unwrap_err();

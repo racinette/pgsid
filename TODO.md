@@ -403,7 +403,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
       place, though a failure there is the server's planning failure (needs the evaluator emitter and the
       generators to compute those parts at the planning position).
-- [ ] Validators read only values some evaluated check reads; inputs no check reads (and those only a
+- [x] Validators read only values some evaluated check reads; inputs no check reads (and those only a
       partition the row cannot land in reads) are not read, so the server may fail those first. A
       default's own computation (an exhausted sequence) is not read; a default's NULL-ness is decided only
       for constants, the session clock, identity and never-NULL builtins.

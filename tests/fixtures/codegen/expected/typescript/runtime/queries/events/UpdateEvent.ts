@@ -279,7 +279,15 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
 function evaluatePublicEventsChecksFilled(row: object, filled: readonly string[], kept: readonly string[] = []): CheckEvaluations {
     return checkReadFirst(checkEvaluations([], { relation: "events" }), [
         ["id", kept.includes("id") ? null : checkColumnDomain(row, "id", evaluatePublicEventIdDomainConstraints)],
-        ["default_id", kept.includes("default_id") ? null : checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)]
+        ["default_id", kept.includes("default_id") ? null : checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)],
+        ["account_id", null],
+        ["state", null],
+        ["states", null],
+        ["payload", null],
+        ["audit", null],
+        ["metadata", null],
+        ["note", null],
+        ["created_at", null]
     ], checkEvaluations([
         checkNotNull(row, "public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
         checkNotNull(row, "public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", filled.includes("state")),

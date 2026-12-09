@@ -7,7 +7,15 @@ import {
 } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import type { Node } from 'libpg-query'
-import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
+import type {
+  CatalogSnapshot,
+  ColumnInfo,
+  CompositeTypeGraph,
+  DomainInfo,
+  EnumInfo,
+  RangeTypeInfo,
+  TableInfo,
+} from '../../catalog/types.js'
 import type { WriteValueLineage } from '../../query/value-lineage.js'
 import type { DescribedType } from '../../contract-gate.js'
 import {
@@ -53,10 +61,19 @@ import {
   catalogBoxType,
   catalogTemporalType,
   catalogArrayType,
+  catalogBaseScalarType,
+  catalogEnumDefinition,
   catalogVectorType,
   catalogTypeNames,
+  compositeDomainBaseType,
 } from '../../sql-semantics/catalog-types.js'
-import { catalogScalarType } from '../../sql-semantics/expressions.js'
+import {
+  catalogScalarType,
+  enumType,
+  type EnumDefinition,
+  type ScalarType,
+} from '../../sql-semantics/expressions.js'
+import { checkRustValueTypeOrNull } from './check-rust-value-types.js'
 
 export type CheckColumnSource =
   | { kind: 'parameter'; number: number }
@@ -152,6 +169,66 @@ export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]
   return false
 }
 
+// A column's domain where that domain or one beneath it declares NOT NULL, and none in the chain
+// declares a CHECK (which would otherwise evaluate it as a checked domain column).
+export function notNullOnlyDomain(
+  column: ColumnInfo,
+  domains: readonly DomainInfo[],
+): { readonly domain: DomainInfo; readonly filled: boolean } | null {
+  const top = domains.find((item) => item.oid === column.typeOid)
+  if (!top || domainChecked(top, domains)) return null
+  const seen = new Set<number>()
+  let notNull = false
+  for (
+    let layer: DomainInfo | undefined = top;
+    layer && !seen.has(layer.oid);
+    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+  ) {
+    seen.add(layer.oid)
+    if (layer.notNull) notNull = true
+  }
+  if (!notNull) return null
+  return { domain: top, filled: columnDefaultNeverNull(column, domains) }
+}
+
+// The evaluator type and Rust value kind of a table column, matching catalog-check-binder's
+// resolution of column references. Returns null for types the evaluator does not represent.
+export function resolveColumnCheckType(
+  column: ColumnInfo,
+  domains: readonly DomainInfo[],
+  enums: readonly EnumInfo[] = [],
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+): {
+  readonly type: ScalarType
+  readonly rustType: string
+  readonly enum?: EnumDefinition
+} | null {
+  const definition = catalogEnumDefinition(column.typeName, enums, column.typeOid, domains)
+  if (definition) {
+    const type = enumType(definition)
+    const rustType = checkRustValueTypeOrNull(type)
+    return rustType ? { type, rustType, enum: definition } : null
+  }
+  const domain = domains.find((item) => item.oid === column.typeOid)
+  const type =
+    catalogArrayType(
+      column.typeName,
+      column.typeOid,
+      domains,
+      enums,
+      rangeTypes,
+      undefined,
+      compositeGraph,
+    ) ??
+    catalogBaseScalarType(column.typeName, column.typeOid, domains, rangeTypes) ??
+    catalogCompositeType(column.typeName, compositeGraph, rangeTypes) ??
+    compositeDomainBaseType(domain, domains, compositeGraph, rangeTypes)
+  if (!type) return null
+  const rustType = checkRustValueTypeOrNull(type)
+  return rustType ? { type, rustType } : null
+}
+
 // Whether the server plans a check before it reaches any check's verdict and may fail there: one
 // whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
 // computes may fail.
@@ -230,23 +307,76 @@ export interface NotNullColumn {
   readonly kept: boolean
 }
 
+// Whether a TypeName AST node names a built-in pg_catalog type (not a user type or custom cast).
+const isBuiltinCastTarget = (typeName: unknown): boolean => {
+  const tn = typeName as { names?: Node[] } | undefined
+  const parts = (tn?.names ?? []).map(
+    (part) => (part as { String?: { sval?: string } }).String?.sval,
+  )
+  const base =
+    parts.length === 1
+      ? parts[0]
+      : parts.length === 2 && parts[0] === 'pg_catalog'
+        ? parts[1]
+        : undefined
+  return base !== undefined && catalogScalarType(base) !== null
+}
+
 // What an expression the catalog renders, a column's or a domain's default, is never NULL as: a
-// constant that is not NULL, or a quoted one read as its type, which the type's input reads as the
-// parser builds it and InputFunctionCall refuses to make NULL; a date or time the session's clock
-// gives (ExecEvalSQLValueFunction sets no NULL for those); or a call of a builtin that never
-// returns NULL, or none for arguments that are not NULL. Anything else may be NULL.
+// constant that is not NULL, or a quoted one read as its type (InputFunctionCall refuses to make
+// NULL), or a built-in cast / array constructor / boolean/null test / COALESCE / total CASE /
+// unary sign over never-NULL operands; a session clock/identity SQLValueFunction; or a call of a
+// builtin that never returns NULL, or none for arguments that are not NULL. Anything else may be
+// NULL.
 const neverNull = (node: Node | undefined): boolean => {
   if (!node) return false
   const fields = node as {
     A_Const?: { isnull?: boolean }
-    TypeCast?: { arg?: Node }
+    TypeCast?: { arg?: Node; typeName?: unknown }
     SQLValueFunction?: { op?: string }
+    A_ArrayExpr?: { elements?: Node[] }
+    NullTest?: { arg?: Node }
+    BooleanTest?: { arg?: Node }
+    CoalesceExpr?: { args?: Node[] }
+    CaseExpr?: { args?: Node[]; defresult?: Node }
+    BoolExpr?: { boolop?: string; args?: Node[] }
+    A_Expr?: { kind?: string; name?: Node[]; lexpr?: Node; rexpr?: Node }
     FuncCall?: { funcname?: Node[]; args?: Node[]; over?: unknown }
   }
   if (fields.A_Const) return fields.A_Const.isnull !== true
+  if (fields.A_ArrayExpr) return true
+  if (fields.NullTest || fields.BooleanTest) return true
+  if (fields.CoalesceExpr) return (fields.CoalesceExpr.args ?? []).some((arg) => neverNull(arg))
+  if (fields.CaseExpr) {
+    if (!neverNull(fields.CaseExpr.defresult)) return false
+    return (fields.CaseExpr.args ?? []).every((arm) =>
+      neverNull((arm as { CaseWhen?: { result?: Node } }).CaseWhen?.result),
+    )
+  }
+  if (fields.BoolExpr) {
+    const args = fields.BoolExpr.args ?? []
+    if (fields.BoolExpr.boolop === 'NOT_EXPR') return neverNull(args[0])
+    return args.length > 0 && args.every((arg) => neverNull(arg))
+  }
+  if (fields.A_Expr) {
+    const op =
+      fields.A_Expr.name?.length === 1
+        ? (fields.A_Expr.name[0] as { String?: { sval?: string } }).String?.sval
+        : undefined
+    if (
+      fields.A_Expr.kind === 'AEXPR_OP' &&
+      fields.A_Expr.lexpr === undefined &&
+      (op === '-' || op === '+')
+    )
+      return neverNull(fields.A_Expr.rexpr)
+    return false
+  }
   if (fields.TypeCast) {
-    const quoted = (fields.TypeCast.arg as { A_Const?: { sval?: unknown } } | undefined)?.A_Const
-    return quoted?.sval !== undefined
+    const arg = fields.TypeCast.arg
+    const quoted = (arg as { A_Const?: { sval?: unknown } } | undefined)?.A_Const
+    if (quoted?.sval !== undefined) return true
+    if ((arg as { A_ArrayExpr?: unknown } | undefined)?.A_ArrayExpr) return true
+    return isBuiltinCastTarget(fields.TypeCast.typeName) && neverNull(arg)
   }
   if (fields.SQLValueFunction)
     return [
@@ -259,6 +389,11 @@ const neverNull = (node: Node | undefined): boolean => {
       'SVFOP_LOCALTIME_N',
       'SVFOP_LOCALTIMESTAMP',
       'SVFOP_LOCALTIMESTAMP_N',
+      'SVFOP_CURRENT_USER',
+      'SVFOP_USER',
+      'SVFOP_SESSION_USER',
+      'SVFOP_CURRENT_CATALOG',
+      'SVFOP_CURRENT_ROLE',
     ].includes(fields.SQLValueFunction.op ?? '')
   const call = fields.FuncCall
   if (!call || call.over !== undefined) return false
@@ -272,8 +407,32 @@ const neverNull = (node: Node | undefined): boolean => {
         ? name[1]
         : undefined
   if (builtin === undefined) return false
-  if (ALWAYS_NOT_NULL_BUILTINS.has(builtin)) return true
+  if (ALWAYS_NOT_NULL_BUILTINS.has(builtin) || builtin === 'uuidv4') return true
+  if (builtin === 'uuidv7') return (call.args ?? []).every((arg) => neverNull(arg))
   return STRICT_TOTAL_BUILTINS.has(builtin) && (call.args ?? []).every((arg) => neverNull(arg))
+}
+
+// Whether the default an INSERT computes for a column (its own, else its domain chain's nearest)
+// is never NULL.
+export function columnDefaultNeverNull(
+  column: ColumnInfo,
+  domains: readonly DomainInfo[],
+): boolean {
+  if (column.identity !== null) return true
+  let computed: string | null = column.generated === 'none' ? column.defaultExpr : null
+  if (column.generated === 'none' && !column.hasDefault) {
+    computed = null
+    const seen = new Set<number>()
+    for (
+      let domain = domains.find((item) => item.oid === column.typeOid);
+      domain && !seen.has(domain.oid) && computed === null;
+      domain = domains.find((item) => item.oid === domain!.baseTypeOid)
+    ) {
+      seen.add(domain.oid)
+      computed = domain.default
+    }
+  }
+  return computed !== null && neverNull(defaultExpression(computed))
 }
 
 // A default as the catalog renders it, parsed.
@@ -321,26 +480,11 @@ export function notNullColumns(
   ].map((own) => {
     const constraint = notNullConstraint(table, own.name)
     const column = written.columns.find((item) => item.name === own.name) ?? own
-    // The default an INSERT computes: the column's own, else its domain's nearest.
-    let computed: string | null = column.generated === 'none' ? column.defaultExpr : null
-    if (column.generated === 'none' && !column.hasDefault) {
-      computed = null
-      const seen = new Set<number>()
-      for (
-        let domain = domains.find((item) => item.oid === column.typeOid);
-        domain && !seen.has(domain.oid) && computed === null;
-        domain = domains.find((item) => item.oid === domain!.baseTypeOid)
-      ) {
-        seen.add(domain.oid)
-        computed = domain.default
-      }
-    }
     return {
       name: own.name,
       constraint: constraint?.name ?? '',
       message: `null value in column "${own.name}" of relation "${table.name}" violates not-null constraint`,
-      computed:
-        column.identity !== null || (computed !== null && neverNull(defaultExpression(computed))),
+      computed: columnDefaultNeverNull(column, domains),
       kept: own.identity !== null || constraint?.validated === true,
     }
   })
@@ -786,6 +930,15 @@ export function planCheckWrites(
         kept: column.kept && (known?.kept ?? true),
       })
     }
+  for (const column of table.columns) {
+    const info = notNullOnlyDomain(column, catalog.domains)
+    if (!info) continue
+    const known = notNull.get(column.name)
+    notNull.set(column.name, {
+      computed: info.filled && (known?.computed ?? true),
+      kept: known?.kept ?? true,
+    })
+  }
   return rows.map((row) => ({
     table,
     operation: row.operation,

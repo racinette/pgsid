@@ -18,11 +18,12 @@ import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
-  checkedRelations,
   domainMessageName,
   hasRuntimePlanning,
   notNullColumns,
+  notNullOnlyDomain,
   plannedFirst,
+  resolveColumnCheckType,
   serverCheckGroups,
 } from '../shared/check-inputs.js'
 import {
@@ -1269,28 +1270,101 @@ export function rustCheckItems(
       ...treeReads(node.otherwise),
     ]
   }
-  // The columns whose values the row's results read, in column order, and those its NOT NULL
-  // constraints read.
-  const names = [
-    ...new Set([...owner.domains.map((item) => item.column), ...inputs.map((input) => input.name)]),
-  ]
-  const held = new Set(
-    checkedRelations(table, subject.catalog.tables).flatMap((relation) =>
-      notNullColumns(relation, subject.catalog.domains, table).map((column) => column.name),
-    ),
-  )
+  // All columns of the table, in column order, so callers can supply any column and reading
+  // faults on unread columns stand in their exact column position ahead of NOT NULLs and CHECKs.
+  const checkedNames = new Set(inputs.map((input) => input.name))
+  const checkedDomainNames = new Set(owner.domains.map((item) => item.column))
+  const rustInfallibleUnread: ReadonlySet<string> = new Set([
+    'BoolValue',
+    'Int2Value',
+    'Int4Value',
+    'Int8Value',
+    'Float4Value',
+    'Float8Value',
+    'ByteaValue',
+    'UuidValue',
+    'TimeValue',
+    'TimetzValue',
+    'IntervalValue',
+    'PointValue',
+    'LsegValue',
+    'BoxValue',
+    'XidValue',
+    'CidValue',
+    'Xid8Value',
+    'PgLsnValue',
+    'TidValue',
+    'OidValue',
+    'MoneyValue',
+    'InternalCharValue',
+    'EnumValue',
+    'NumericValue',
+  ])
+  const tableOwner = `${table.schema}.${table.name}`
+  const unreadReadExprs: RustExpression[] = []
+  for (const column of table.columns) {
+    if (checkedNames.has(column.name) || checkedDomainNames.has(column.name)) continue
+    const found = subject.input(column.name)
+    const resolved = resolveColumnCheckType(
+      column,
+      subject.catalog.domains,
+      subject.catalog.enums,
+      subject.catalog.rangeTypes,
+      subject.catalog.compositeTypeGraph,
+    )
+    const typeMod = found?.typeMod ?? -1
+    if (
+      resolved &&
+      rustInfallibleUnread.has(resolved.rustType) &&
+      (typeMod < 0 || checkTypeModifierCoercion(resolved.type).kind === 'relabel')
+    )
+      continue
+    const fakeInput: Input | null = resolved
+      ? {
+          name: column.name,
+          rustName: `unread_${column.name}`,
+          type: resolved.type,
+          rustType: resolved.rustType,
+          ...(resolved.enum ? { enum: resolved.enum } : {}),
+        }
+      : null
+    const readExpr = fakeInput ? read(fakeInput, fakeInput.rustType) : null
+    const faultBody: RustExpression =
+      fakeInput && readExpr
+        ? {
+            kind: 'block',
+            statements: [
+              rust.let('value', readExpr),
+              rust.return(fault(fakeInput, fakeInput.rustType, rust.ident('value'))),
+            ],
+          }
+        : rust.call(
+            rust.ident('Some'),
+            valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
+          )
+    unreadReadExprs.push(
+      rust.call(
+        checksModule('unread_read'),
+        field(column.name),
+        rust.string(tableOwner),
+        rust.string(column.name),
+        { kind: 'closure', parameters: [], body: faultBody },
+      ),
+    )
+  }
+  const notNullOnlyDomains = table.columns.flatMap((column) => {
+    if (checkedDomainNames.has(column.name)) return []
+    const info = notNullOnlyDomain(column, subject.catalog.domains)
+    return info ? [{ column: column.name, ...info }] : []
+  })
   const name = `${owner.row}CheckInput`
-  const columns = table.columns
-    .filter((column) => names.includes(column.name) || held.has(column.name))
-    .map((column) => ({
-      field: owner.fields.get(column.name)!,
-      type: subject.input(column.name)?.type,
-    }))
+  const columns = table.columns.map((column) => ({
+    field: owner.fields.get(column.name)!,
+    type: subject.input(column.name)?.type,
+  }))
   const readOrder = rust.ref_({
     kind: 'array',
-    items: table.columns
-      .filter((column) => names.includes(column.name))
-      .map((column) => rust.string(column.name)),
+    items: table.columns.map((column) => rust.string(column.name)),
   })
   // Each domain column's checks, which the server meets as it reads the column's value, a
   // violation of one naming the column's domain.
@@ -1304,13 +1378,38 @@ export function rustCheckItems(
       rust.vec(evaluationType),
     ],
   })
+  const baseRow: RustExpression = routing
+    ? rust.call(
+        checksModule('routed_read'),
+        route(routing),
+        reported(rust.macro('vec', ...treeReads(routing))),
+      )
+    : rust.call(
+        checksModule('Routed', 'Checks'),
+        rust.call(rust.ident('Some'), rust.string(table.name)),
+        reported(
+          checks.some((item) => item.hasDynamicPlan)
+            ? stagedDecisions('table', checks, notNullChecks(table))
+            : rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation)),
+        ),
+      )
+  const rowExpr: RustExpression = unreadReadExprs.length
+    ? rust.call(
+        checksModule('unread_merge'),
+        rust.method(
+          rust.method(rust.method(rust.macro('vec', ...unreadReadExprs), 'into_iter'), 'flatten'),
+          'collect',
+        ),
+        baseRow,
+      )
+    : baseRow
   return [
     {
       kind: 'struct',
       name,
       visibility: 'pub',
       attributes: [rust.derive('Debug', 'Clone', 'PartialEq', 'Default')],
-      doc: `The columns of ${table.schema}.${table.name} its CHECKs and NOT NULL constraints read, each omitted until given.`,
+      doc: `The columns of ${table.schema}.${table.name}, each omitted until given.`,
       fields: {
         kind: 'struct',
         items: columns.map((column) => ({
@@ -1361,6 +1460,31 @@ export function rustCheckItems(
                     ),
                   ],
                 })),
+                ...notNullOnlyDomains.map((item) => {
+                  const printed = domainMessageName(item.domain, context.quoteAllIdentifiers)
+                  return {
+                    kind: 'tuple' as const,
+                    items: [
+                      rust.string(item.column),
+                      rust.string(printed),
+                      reported(
+                        rust.macro(
+                          'vec',
+                          notNull(
+                            `${item.domain.schema}.${item.domain.name}`,
+                            {
+                              constraint: 'NOT NULL',
+                              name: 'value',
+                              message: `domain ${printed} does not allow null values`,
+                            },
+                            field(item.column),
+                            item.filled,
+                          ),
+                        ),
+                      ),
+                    ],
+                  }
+                }),
               ),
             ),
           ],
@@ -1371,25 +1495,7 @@ export function rustCheckItems(
           receiver: '&self' as const,
           parameters: [],
           result: routedType,
-          body: [
-            rust.return(
-              routing
-                ? rust.call(
-                    checksModule('routed_read'),
-                    route(routing),
-                    reported(rust.macro('vec', ...treeReads(routing))),
-                  )
-                : rust.call(
-                    checksModule('Routed', 'Checks'),
-                    rust.call(rust.ident('Some'), rust.string(table.name)),
-                    reported(
-                      checks.some((item) => item.hasDynamicPlan)
-                        ? stagedDecisions('table', checks, notNullChecks(table))
-                        : rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation)),
-                    ),
-                  ),
-            ),
-          ],
+          body: [rust.return(rowExpr)],
         },
         ...routeMethods,
         validate(

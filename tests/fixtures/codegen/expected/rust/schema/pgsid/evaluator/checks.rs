@@ -348,6 +348,39 @@ pub enum Routed {
     KeyFailed { owner: &'static str, error: super::super::SqlError },
 }
 
+/// Reads an unread column's supplied non-null value: returns a CheckEvaluation carrying any
+/// reading fault at the column's position, or None when omitted, NULL, or valid.
+pub fn unread_read<T>(
+    value: &super::super::CheckValue<T>,
+    owner: &'static str,
+    input: &'static str,
+    fault: impl FnOnce() -> Option<Fault>,
+) -> Option<super::super::CheckEvaluation> {
+    match value {
+        super::super::CheckValue::Value(_) => fault().map(|fault| super::super::CheckEvaluation {
+            owner,
+            constraint: "",
+            result: reading_result(input, fault),
+            read: Some(input),
+            column: None,
+        }),
+        _ => None,
+    }
+}
+
+/// Prepends unread column reading faults ahead of a row's own checks or partition rejection.
+pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) -> Routed {
+    if unread.is_empty() {
+        return routed;
+    }
+    match routed {
+        Routed::Checks(relation, evaluations) => {
+            Routed::Checks(relation, unread.into_iter().chain(evaluations).collect())
+        }
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+    }
+}
+
 // A row's results in the order the server meets them, each with the domain a value it checks is
 // read as, and the relation the row's own are checked in; or the rejection of a row no partition
 // takes. The server reads every value of a row before the row meets its relation's constraints, in
@@ -458,10 +491,332 @@ fn read_message(error: SqlError) -> String {
     sql_error_message(error).message.to_owned()
 }
 
+/// The server converts text from the session's UTF8 client encoding before any input function
+/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the server
+/// encoding, which may refuse one it lacks unless it is UTF8 too: the text is then undecided.
+fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+    let converted = match value.find('\0') {
+        Some(nul) => &value[..nul],
+        None => value,
+    };
+    if !server_utf8 && !converted.is_ascii() {
+        return Some(TextValue::Unknown);
+    }
+    value.find('\0').map(|_| TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
+}
+
+/// A given text's reading: undecided only where the server encoding decides its conversion.
+pub fn text_fault(value: &TextValue) -> Option<Fault> {
+    match value {
+        TextValue::Error(error) => Some(Fault::Error(*error)),
+        TextValue::Unknown => Some(Fault::Encoding),
+        TextValue::Unimplemented => Some(Fault::Unsupported),
+        _ => None,
+    }
+}
+
+pub fn text(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
+}
+
+pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
+}
+
 pub fn int8(value: &i64) -> Int8Value {
     make_int8_value(*value)
+}
+
+/// A numeric holds numeric output, which numeric input reads back unchanged.
+pub fn numeric(value: &super::super::Numeric) -> NumericValue {
+    make_numeric_value(&value.to_string())
+}
+
+// Days from 2000-01-01, which the server counts dates from, and the range it accepts.
+const DATE_OUT_OF_RANGE: u32 = 3452552;
+
+// Microseconds from 2000-01-01 00:00, or none where the server's input refuses the instant: from
+// 4714-11-24 00:00 BC up to, not including, 294277-01-01.
+fn instant(value: chrono::NaiveDateTime) -> Option<i64> {
+    let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+    let micros = (value - epoch).num_microseconds()?;
+    (micros >= -211813488000000000 && micros < 9223371331200000000).then_some(micros)
+}
+
+pub fn timestamptz(value: &super::super::Timestamptz) -> TimestamptzValue {
+    match value {
+        super::super::Timestamptz::Infinity => make_stored_timestamptz_value(i64::MAX),
+        super::super::Timestamptz::NegInfinity => make_stored_timestamptz_value(i64::MIN),
+        super::super::Timestamptz::Finite(time) => instant(time.naive_utc())
+            .map_or(TimestamptzValue::Error(make_sql_error(DATE_OUT_OF_RANGE)), make_stored_timestamptz_value),
+    }
+}
+
+pub fn time(value: &super::super::Time) -> TimeValue {
+    make_time_value(value.microseconds())
+}
+
+const INVALID_TEXT_REPRESENTATION: u32 = 3484946;
+
+pub fn enumeration(ordinal: i32) -> EnumValue {
+    make_enum_value(ordinal)
+}
+
+/// The server reads a container's parts in order: the first part its input refuses fails the whole
+/// value, and an undecided part leaves it undecided as that part is, since that part may be the one
+/// refused. A converter gives a part's value, or how reading the part fails the value it is in.
+pub struct Parts {
+    fault: Option<Fault>,
+}
+
+pub fn parts() -> Parts {
+    Parts { fault: None }
+}
+
+fn fail(parts: &mut Parts, fault: Fault) {
+    if parts.fault.is_none() {
+        parts.fault = Some(fault);
+    }
+}
+
+pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayElement {
+    let fault = match &element {
+        Ok(ArrayElement::Error(error)) => Some(Fault::Error(*error)),
+        Ok(ArrayElement::Unknown) => Some(Fault::Database),
+        Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
+        Ok(_) => None,
+        Err(fault) => Some(*fault),
+    };
+    if let Some(fault) = fault {
+        fail(parts, fault);
+    }
+    element.unwrap_or(ArrayElement::Unknown)
+}
+
+/// A container's value, or how a part failed it.
+pub fn parts_read<V>(parts: &Parts, value: impl FnOnce() -> V) -> Result<V, Fault> {
+    parts.fault.map_or_else(|| Ok(value()), Err)
+}
+
+/// A part that may be NULL, through its converter where it is not.
+pub fn cell<T>(value: Option<&T>, convert: impl FnOnce(&T) -> Result<ArrayElement, Fault>) -> Result<ArrayElement, Fault> {
+    value.map_or(Ok(ArrayElement::Null), convert)
+}
+
+/// How reading a given value fails each check that reads it: the fault its converter gives, else
+/// the error, unknown or unsupported value the evaluator's own constructors give.
+pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Option<Fault>) -> Option<Fault> {
+    match read {
+        Ok(read) => value(read),
+        Err(fault) => Some(*fault),
+    }
+}
+
+/// An array of nested vectors, read as array input reads it: sub-arrays must match, and an array
+/// without elements has no dimensions.
+pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
+    value: &N,
+    element_type: &str,
+    kind: i32,
+    convert: impl Fn(Option<&T>) -> Result<ArrayElement, Fault>,
+) -> Result<ArrayValue, Fault> {
+    let mut parts = parts();
+    let mut lengths = Vec::new();
+    if value.lengths(&mut lengths, 0).is_err() {
+        fail(&mut parts, Fault::Error(make_sql_error(INVALID_TEXT_REPRESENTATION)));
+    }
+    let mut cells = Vec::new();
+    value.values(&mut cells);
+    let mut arguments = make_array_arguments(element_type, kind);
+    if !cells.is_empty() {
+        for length in &lengths {
+            arguments = append_array_dimension(arguments, 1, *length as i32);
+        }
+    }
+    for item in cells {
+        arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
+    }
+    parts_read(&parts, || finish_array_arguments(arguments))
 }
 
 const NOT_NULL_VIOLATION: u32 = 3505682;
 
 const CHECK_VIOLATION: u32 = 3505720;
+
+/// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
+/// on its first read of a value of the domain, so the first `planned` checks, which may fail there,
+/// come before the base type's input; the domain's NOT NULL and its other CHECKs follow it, base
+/// domains first. A rejection names `domain`, the domain the part is read as.
+pub fn domain_cell(
+    base: Result<ArrayElement, Fault>,
+    domain: &'static str,
+    null: bool,
+    not_null: bool,
+    decided: Vec<Decided>,
+    planned: usize,
+) -> Result<ArrayElement, Fault> {
+    let plan_count = if planned == usize::MAX {
+        decided.iter().take_while(|item| item.planned).count()
+    } else {
+        planned
+    };
+    first_rejection(domain, &decided[..plan_count])?;
+    let base = base?;
+    if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
+        return Ok(base);
+    }
+    if null && not_null {
+        return Err(Fault::Rejected(Rejection::Null { domain }));
+    }
+    first_rejection(domain, &decided[plan_count..])?;
+    Ok(base)
+}
+
+/// The first of the checks that rejects the value or leaves it undecided, if any.
+fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Fault> {
+    for item in decided {
+        match &item.decision {
+            Decision::True | Decision::Null => {}
+            Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
+            Decision::Error(error) => return Err(Fault::Error(*error)),
+            Decision::Reading(_, fault) => return Err(*fault),
+            Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain })),
+            Decision::Database { .. } => return Err(Fault::Database),
+            Decision::Unsupported(_) => return Err(Fault::Unsupported),
+        }
+    }
+    Ok(())
+}
+
+fn part_2(value: Option<&super::super::super::public::EventId>) -> Result<ArrayElement, Fault> {
+    domain_cell(cell(value, |value| Ok(array_element_from_int8(super::super::evaluator::checks::int8(&value.0)))), "event_id", value.is_none(), true, super::super::super::public::EventId::decide_checks(super::super::CheckValue::from(value)), 0)
+}
+
+fn part_1(value: &super::super::super::billing::EventMetadata) -> Result<CompositeValue, Fault> {
+    let mut parts = parts();
+    let mut composite = make_composite_fields("billing.event_metadata");
+    composite = append_composite_field(composite, part(&mut parts, part_2(value.event.as_ref())));
+    parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+        nodes: vec!(CompositeTypeNode {
+            type_name: "billing.event_metadata".to_owned(),
+            kind: 44,
+            element_type: "".to_owned(),
+            child: 0,
+            fields: vec!(1),
+            bound_profile: RangeBoundContext {
+                nodes: vec!(),
+            },
+        }, CompositeTypeNode {
+            type_name: "pg_catalog.int8".to_owned(),
+            kind: 3,
+            element_type: "".to_owned(),
+            child: 0,
+            fields: vec!(),
+            bound_profile: RangeBoundContext {
+                nodes: vec!(RangeBoundProfile {
+                    type_name: "pg_catalog.int8".to_owned(),
+                    kind: 3,
+                    comparison: 0,
+                    canonical: 1,
+                    missing_comparison: true,
+                    element_type: "".to_owned(),
+                    child: 0,
+                    enum_labels: "".to_owned(),
+                    enum_count: -1,
+                    fields: vec!(),
+                }),
+            },
+        }),
+    })))
+}
+
+pub fn part_0(value: &super::super::super::billing::EventMetadata) -> Result<CompositeValue, Fault> {
+    part_1(&value)
+}
+
+fn part_5(value: Option<&super::super::super::public::EventState>) -> Result<ArrayElement, Fault> {
+    cell(value, |value| Ok(array_element_from_enum(super::super::evaluator::checks::enumeration(match value {
+        super::super::super::public::EventState::Ready => 0,
+        super::super::super::public::EventState::InProgress => 1,
+        super::super::super::public::EventState::Done => 2,
+    }))))
+}
+
+fn part_4(value: &Vec<Option<super::super::super::public::EventState>>) -> Result<ArrayValue, Fault> {
+    array(value, "enum:[\"public\",\"event_state\"]", 6, part_5)
+}
+
+pub fn part_3(value: &Vec<Option<super::super::super::public::EventState>>) -> Result<ArrayValue, Fault> {
+    part_4(&value)
+}
+
+fn part_8(value: Option<&String>) -> Result<ArrayElement, Fault> {
+    cell(value, |value| Ok(array_element_from_text(super::super::evaluator::checks::text_value(&value, false))))
+}
+
+fn part_9(value: Option<&super::super::super::pgsid::Numeric>) -> Result<ArrayElement, Fault> {
+    cell(value, |value| Ok(array_element_from_numeric(super::super::evaluator::checks::numeric(&value))))
+}
+
+fn part_7(value: &super::super::super::public::EventMetadata) -> Result<CompositeValue, Fault> {
+    let mut parts = parts();
+    let mut composite = make_composite_fields("public.event_metadata");
+    composite = append_composite_field(composite, part(&mut parts, part_8(value.source.as_ref())));
+    composite = append_composite_field(composite, part(&mut parts, part_9(value.confidence.as_ref())));
+    parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
+        nodes: vec!(CompositeTypeNode {
+            type_name: "public.event_metadata".to_owned(),
+            kind: 44,
+            element_type: "".to_owned(),
+            child: 0,
+            fields: vec!(1, 2),
+            bound_profile: RangeBoundContext {
+                nodes: vec!(),
+            },
+        }, CompositeTypeNode {
+            type_name: "pg_catalog.text".to_owned(),
+            kind: 8,
+            element_type: "".to_owned(),
+            child: 0,
+            fields: vec!(),
+            bound_profile: RangeBoundContext {
+                nodes: vec!(RangeBoundProfile {
+                    type_name: "pg_catalog.text".to_owned(),
+                    kind: 8,
+                    comparison: 0,
+                    canonical: 1,
+                    missing_comparison: true,
+                    element_type: "".to_owned(),
+                    child: 0,
+                    enum_labels: "".to_owned(),
+                    enum_count: -1,
+                    fields: vec!(),
+                }),
+            },
+        }, CompositeTypeNode {
+            type_name: "pg_catalog.\"numeric\"".to_owned(),
+            kind: 10,
+            element_type: "".to_owned(),
+            child: 0,
+            fields: vec!(),
+            bound_profile: RangeBoundContext {
+                nodes: vec!(RangeBoundProfile {
+                    type_name: "pg_catalog.\"numeric\"".to_owned(),
+                    kind: 10,
+                    comparison: 0,
+                    canonical: 1,
+                    missing_comparison: true,
+                    element_type: "".to_owned(),
+                    child: 0,
+                    enum_labels: "".to_owned(),
+                    enum_count: -1,
+                    fields: vec!(),
+                }),
+            },
+        }),
+    })))
+}
+
+pub fn part_6(value: &super::super::super::public::EventMetadata) -> Result<CompositeValue, Fault> {
+    part_7(&value)
+}

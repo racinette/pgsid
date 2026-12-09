@@ -520,6 +520,39 @@ pub fn routed_read(routed: Routed, reads: Vec<super::super::CheckEvaluation>) ->
     }
 }
 
+/// Reads an unread column's supplied non-null value: returns a CheckEvaluation carrying any
+/// reading fault at the column's position, or None when omitted, NULL, or valid.
+pub fn unread_read<T>(
+    value: &super::super::CheckValue<T>,
+    owner: &'static str,
+    input: &'static str,
+    fault: impl FnOnce() -> Option<Fault>,
+) -> Option<super::super::CheckEvaluation> {
+    match value {
+        super::super::CheckValue::Value(_) => fault().map(|fault| super::super::CheckEvaluation {
+            owner,
+            constraint: "",
+            result: reading_result(input, fault),
+            read: Some(input),
+            column: None,
+        }),
+        _ => None,
+    }
+}
+
+/// Prepends unread column reading faults ahead of a row's own checks or partition rejection.
+pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) -> Routed {
+    if unread.is_empty() {
+        return routed;
+    }
+    match routed {
+        Routed::Checks(relation, evaluations) => {
+            Routed::Checks(relation, unread.into_iter().chain(evaluations).collect())
+        }
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+    }
+}
+
 // A row's results in the order the server meets them, each with the domain a value it checks is
 // read as, and the relation the row's own are checked in; or the rejection of a row no partition
 // takes. The server reads every value of a row before the row meets its relation's constraints, in
