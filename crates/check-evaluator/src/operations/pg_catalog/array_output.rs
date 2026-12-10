@@ -203,7 +203,11 @@ pub fn finish_array_output(
     if let ArrayArguments::Unknown = rendered { unresolved_flavor = 1; };
     if let ArrayArguments::Unimplemented = rendered { unresolved_flavor = 2; };
     if input.state == -2 {
-        return TextValue::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return TextValue::Error(error);
+        };
+        return text_unresolved(array_output_flavor(input.state, unresolved_flavor));
     };
     if input.state == 0 {
         return TextValue::Null;

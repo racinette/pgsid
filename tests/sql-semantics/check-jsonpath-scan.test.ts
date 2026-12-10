@@ -168,9 +168,12 @@ fn scan_probe_label(kind: i32) -> String {
 }
 pub fn scan_probe(input: &str) -> String {
     let scan = jsonpath_scan_tokens(input);
-    if scan.error == JSONPATH_SCAN_SYNTAX { return "42601".to_owned(); };
-    if scan.error == JSONPATH_SCAN_SURROGATE { return "22P02".to_owned(); };
-    if scan.error == JSONPATH_SCAN_ZERO { return "22P05".to_owned(); };
+    let pending_error = scan.error;
+    if let OptionalSqlError::Error(error) = pending_error {
+        if error.state == JSONPATH_SCAN_SYNTAX { return "42601".to_owned(); };
+        if error.state == JSONPATH_SCAN_SURROGATE { return "22P02".to_owned(); };
+        if error.state == JSONPATH_SCAN_ZERO { return "22P05".to_owned(); };
+    };
     let mut result = String::new();
     let mut index: usize = 0;
     while index < scan.tokens.len() {
@@ -300,7 +303,16 @@ describe('CHECK JSONPath lexical foundation', () => {
         .flatMap((module) => module.files)
         .find((file) => file.path.endsWith('/jsonpath_scan.rs'))?.source,
     ).toBe(scanner)
-    const source = scanner + projection
+    const sqlErrorPrelude = `
+#[derive(Clone, PartialEq, Eq)]
+pub struct SqlError { pub state: u32, pub message: String }
+#[derive(Clone, PartialEq, Eq)]
+pub enum OptionalSqlError { None, Error(SqlError) }
+pub fn make_sql_error(state: u32) -> SqlError { SqlError { state: state, message: String::new() } }
+pub fn make_sql_error_message(state: u32, message: &str) -> SqlError { SqlError { state: state, message: message.to_owned() } }
+pub fn make_sql_error_owned(state: u32, message: String) -> SqlError { SqlError { state: state, message: message } }
+`
+    const source = sqlErrorPrelude + scanner + projection
     const generated = transpileCheckRust(source)
     const context = createContext({ exports: {} })
     runInContext(

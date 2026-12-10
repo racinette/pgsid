@@ -349,7 +349,7 @@ pub fn ${helpers[2]}(maximum:Int8Value)->CheckOutcome {
   let mut values:Vec<JsonbInput>=Vec::new();
   values.push(JsonbInput::JsonbNonNull(JsonbKnowledge{maximum:bound,kind:-1,length:-1,shape:jsonb_empty_shape()}));
   values.push(JsonbInput::JsonbNonNull(JsonbKnowledge{maximum:bound,kind:-1,length:-1,shape:jsonb_empty_shape()}));
-  let input=JsonbArrayInputPayload{state:1,error:make_sql_error(0),dimensions:dimensions,elements:elements,values:values,position:2};
+  let input=JsonbArrayInputPayload{state:1,error:OptionalSqlError::None,dimensions:dimensions,elements:elements,values:values,position:2};
   let result=jsonb_array_input_value(input);
   let nullness=jsonb_is_null(result);
   return check_from_bool(nullness);

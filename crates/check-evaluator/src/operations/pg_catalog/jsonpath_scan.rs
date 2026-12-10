@@ -17,8 +17,7 @@ struct JsonpathScanRead {
     kind: i32,
     end: usize,
     text: Vec<char>,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
 }
 
 #[derive(Clone)]
@@ -26,8 +25,7 @@ struct JsonpathScan {
     source: Vec<char>,
     tokens: Vec<JsonpathScanToken>,
     text: Vec<char>,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
 }
 
 const JSONPATH_SCAN_IDENT: i32 = 256;
@@ -180,25 +178,23 @@ fn jsonpath_scan_near(source: &JsonpathScanSource, begin: usize, end: usize, bas
     message
 }
 
-fn jsonpath_scan_error_read(end: usize, error: u32, message: String) -> JsonpathScanRead {
+fn jsonpath_scan_error_read(end: usize, error: SqlError) -> JsonpathScanRead {
     let text: Vec<char> = Vec::new();
     JsonpathScanRead {
         kind: 0,
         end: end,
         text: text,
-        error: error,
-        error_message: message,
+        error: OptionalSqlError::Error(error),
     }
 }
 
-fn jsonpath_scan_empty_read(kind: i32, end: usize, error: u32) -> JsonpathScanRead {
+fn jsonpath_scan_empty_read(kind: i32, end: usize) -> JsonpathScanRead {
     let text: Vec<char> = Vec::new();
     JsonpathScanRead {
         kind: kind,
         end: end,
         text: text,
-        error: error,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -290,16 +286,16 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
     {
         junk = real + 1;
     };
-    let mut error: u32 = 0;
+    let mut syntax_failed = false;
     let mut error_reason = String::new();
     if failed_real > end {
         end = failed_real;
-        error = JSONPATH_SCAN_SYNTAX;
+        syntax_failed = true;
         error_reason = "invalid numeric literal".to_owned();
     };
     if junk > end {
         end = junk;
-        error = JSONPATH_SCAN_SYNTAX;
+        syntax_failed = true;
         error_reason = "trailing junk after numeric literal".to_owned();
     };
     let mut other = begin;
@@ -311,19 +307,21 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
     if other > end
         || (other == end
             && other > begin
-            && error != 0
+            && syntax_failed
             && (source.characters[end - 1] as i32) >= 128)
     {
-        return jsonpath_scan_empty_read(0, begin, 0);
+        return jsonpath_scan_empty_read(0, begin);
     };
-    if error != 0 {
+    if syntax_failed {
         return jsonpath_scan_error_read(
             end,
-            error,
-            jsonpath_scan_near(source, begin, end, error_reason.as_str()),
+            make_sql_error_owned(
+                JSONPATH_SCAN_SYNTAX,
+                jsonpath_scan_near(source, begin, end, error_reason.as_str()),
+            ),
         );
     };
-    jsonpath_scan_empty_read(kind, end, 0)
+    jsonpath_scan_empty_read(kind, end)
 }
 
 fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathScanRead {
@@ -361,8 +359,10 @@ fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathS
         {
             return jsonpath_scan_error_read(
                 position,
-                JSONPATH_SCAN_SYNTAX,
-                jsonpath_scan_near(source, begin, position, "invalid Unicode escape sequence"),
+                make_sql_error_owned(
+                    JSONPATH_SCAN_SYNTAX,
+                    jsonpath_scan_near(source, begin, position, "invalid Unicode escape sequence"),
+                ),
             );
         };
         if braced {
@@ -380,8 +380,10 @@ fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathS
             if high >= 0 {
                 return jsonpath_scan_error_read(
                     position,
-                    JSONPATH_SCAN_SURROGATE,
-                    "invalid input syntax for type jsonpath".to_owned(),
+                    make_sql_error_message(
+                        JSONPATH_SCAN_SURROGATE,
+                        "invalid input syntax for type jsonpath",
+                    ),
                 );
             };
             high = code;
@@ -390,8 +392,10 @@ fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathS
                 if high < 0 {
                     return jsonpath_scan_error_read(
                         position,
-                        JSONPATH_SCAN_SURROGATE,
-                        "invalid input syntax for type jsonpath".to_owned(),
+                        make_sql_error_message(
+                            JSONPATH_SCAN_SURROGATE,
+                            "invalid input syntax for type jsonpath",
+                        ),
                     );
                 };
                 code = 65536 + (high - 55296) * 1024 + code - 56320;
@@ -399,22 +403,28 @@ fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathS
             } else if high >= 0 {
                 return jsonpath_scan_error_read(
                     position,
-                    JSONPATH_SCAN_SURROGATE,
-                    "invalid input syntax for type jsonpath".to_owned(),
+                    make_sql_error_message(
+                        JSONPATH_SCAN_SURROGATE,
+                        "invalid input syntax for type jsonpath",
+                    ),
                 );
             };
             if code == 0 {
                 return jsonpath_scan_error_read(
                     position,
-                    JSONPATH_SCAN_ZERO,
-                    "unsupported Unicode escape sequence".to_owned(),
+                    make_sql_error_message(
+                        JSONPATH_SCAN_ZERO,
+                        "unsupported Unicode escape sequence",
+                    ),
                 );
             };
             if code > 1114111 {
                 return jsonpath_scan_error_read(
                     position,
-                    JSONPATH_SCAN_SYNTAX,
-                    jsonpath_scan_near(source, begin, position, "invalid Unicode escape sequence"),
+                    make_sql_error_owned(
+                        JSONPATH_SCAN_SYNTAX,
+                        jsonpath_scan_near(source, begin, position, "invalid Unicode escape sequence"),
+                    ),
                 );
             };
             text.push(char::from_u32(code as u32).unwrap_or(' '));
@@ -423,16 +433,17 @@ fn jsonpath_scan_unicode(source: &JsonpathScanSource, begin: usize) -> JsonpathS
     if high >= 0 {
         return jsonpath_scan_error_read(
             position,
-            JSONPATH_SCAN_SURROGATE,
-            "invalid input syntax for type jsonpath".to_owned(),
+            make_sql_error_message(
+                JSONPATH_SCAN_SURROGATE,
+                "invalid input syntax for type jsonpath",
+            ),
         );
     };
     JsonpathScanRead {
         kind: 0,
         end: position,
         text: text,
-        error: 0,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -478,8 +489,7 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 kind: kind,
                 end: position + 1,
                 text: text,
-                error: 0,
-                error_message: String::new(),
+                error: OptionalSqlError::None,
             };
         };
         if quoted == false
@@ -491,7 +501,7 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 && position + 1 < source.characters.len()
                 && source.characters[position + 1] == '*'
             {
-                return jsonpath_scan_empty_read(-1, position, 0);
+                return jsonpath_scan_empty_read(-1, position);
             };
             break;
         };
@@ -499,14 +509,16 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
             if position + 1 == source.characters.len() || source.characters[position + 1] == '\n' {
                 return jsonpath_scan_error_read(
                     position,
-                    JSONPATH_SCAN_SYNTAX,
-                    jsonpath_scan_near(source, position, position + 1, "unexpected end after backslash"),
+                    make_sql_error_owned(
+                        JSONPATH_SCAN_SYNTAX,
+                        jsonpath_scan_near(source, position, position + 1, "unexpected end after backslash"),
+                    ),
                 );
             };
             let escape = source.characters[position + 1];
             if escape == 'u' {
                 let decoded = jsonpath_scan_unicode(source, position);
-                if decoded.error != 0 {
+                if decoded.error != OptionalSqlError::None {
                     return decoded;
                 };
                 let mut index: usize = 0;
@@ -519,12 +531,14 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 if position + 3 >= source.characters.len() {
                     return jsonpath_scan_error_read(
                         position,
-                        JSONPATH_SCAN_SYNTAX,
-                        jsonpath_scan_near(
-                            source,
-                            position,
-                            source.characters.len(),
-                            "invalid hexadecimal character sequence",
+                        make_sql_error_owned(
+                            JSONPATH_SCAN_SYNTAX,
+                            jsonpath_scan_near(
+                                source,
+                                position,
+                                source.characters.len(),
+                                "invalid hexadecimal character sequence",
+                            ),
                         ),
                     );
                 };
@@ -533,12 +547,14 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 if first < 0 || second < 0 {
                     return jsonpath_scan_error_read(
                         position,
-                        JSONPATH_SCAN_SYNTAX,
-                        jsonpath_scan_near(
-                            source,
-                            position,
-                            position + 4,
-                            "invalid hexadecimal character sequence",
+                        make_sql_error_owned(
+                            JSONPATH_SCAN_SYNTAX,
+                            jsonpath_scan_near(
+                                source,
+                                position,
+                                position + 4,
+                                "invalid hexadecimal character sequence",
+                            ),
                         ),
                     );
                 };
@@ -546,8 +562,10 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
                 if code == 0 {
                     return jsonpath_scan_error_read(
                         position,
-                        JSONPATH_SCAN_ZERO,
-                        "unsupported Unicode escape sequence".to_owned(),
+                        make_sql_error_message(
+                            JSONPATH_SCAN_ZERO,
+                            "unsupported Unicode escape sequence",
+                        ),
                     );
                 };
                 text.push(char::from_u32(code as u32).unwrap_or(' '));
@@ -583,8 +601,10 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
     if quoted {
         return jsonpath_scan_error_read(
             position,
-            JSONPATH_SCAN_SYNTAX,
-            "unterminated quoted string at end of jsonpath input".to_owned(),
+            make_sql_error_message(
+                JSONPATH_SCAN_SYNTAX,
+                "unterminated quoted string at end of jsonpath input",
+            ),
         );
     };
     let decoded = JsonpathScanSource { characters: text };
@@ -593,8 +613,7 @@ fn jsonpath_scan_name(source: &JsonpathScanSource, begin: usize, kind: i32) -> J
         kind: keyword,
         end: position,
         text: decoded.characters,
-        error: 0,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -608,14 +627,16 @@ fn jsonpath_scan_next(source: &JsonpathScanSource, begin: usize) -> JsonpathScan
         let mut position = begin + 2;
         while position + 1 < source.characters.len() {
             if source.characters[position] == '*' && source.characters[position + 1] == '/' {
-                return jsonpath_scan_empty_read(-1, position + 2, 0);
+                return jsonpath_scan_empty_read(-1, position + 2);
             };
             position += 1;
         }
         return jsonpath_scan_error_read(
             position,
-            JSONPATH_SCAN_SYNTAX,
-            "unexpected end of comment at end of jsonpath input".to_owned(),
+            make_sql_error_message(
+                JSONPATH_SCAN_SYNTAX,
+                "unexpected end of comment at end of jsonpath input",
+            ),
         );
     };
     if character == '$' {
@@ -633,8 +654,7 @@ fn jsonpath_scan_next(source: &JsonpathScanSource, begin: usize) -> JsonpathScan
                 kind: JSONPATH_SCAN_VARIABLE,
                 end: end,
                 text: text,
-                error: 0,
-                error_message: String::new(),
+                error: OptionalSqlError::None,
             };
         };
     };
@@ -664,7 +684,7 @@ fn jsonpath_scan_next(source: &JsonpathScanSource, begin: usize) -> JsonpathScan
         pair = JSONPATH_SCAN_GE;
     };
     if pair > 0 {
-        return jsonpath_scan_empty_read(pair, begin + 2, 0);
+        return jsonpath_scan_empty_read(pair, begin + 2);
     };
     let digit = jsonpath_scan_hex(character);
     let next_digit = jsonpath_scan_hex(next);
@@ -675,7 +695,7 @@ fn jsonpath_scan_next(source: &JsonpathScanSource, begin: usize) -> JsonpathScan
         };
     };
     if jsonpath_scan_special(character) {
-        return jsonpath_scan_empty_read(character as i32, begin + 1, 0);
+        return jsonpath_scan_empty_read(character as i32, begin + 1);
     };
     jsonpath_scan_name(source, begin, JSONPATH_SCAN_IDENT)
 }
@@ -692,13 +712,12 @@ fn jsonpath_scan_tokens(input: &str) -> JsonpathScan {
             position += 1;
         } else {
             let read = jsonpath_scan_next(&source, position);
-            if read.error != 0 {
+            if read.error != OptionalSqlError::None {
                 return JsonpathScan {
                     source: source.characters,
                     tokens: tokens,
                     text: text,
                     error: read.error,
-                    error_message: read.error_message,
                 };
             };
             if read.kind >= 0 {
@@ -723,7 +742,6 @@ fn jsonpath_scan_tokens(input: &str) -> JsonpathScan {
         source: source.characters,
         tokens: tokens,
         text: text,
-        error: 0,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }

@@ -497,7 +497,7 @@ pub fn array_sort_owned_probe()->BoolValue {
  if array_element_to_int4(array_flat_element(partial,make_int4_value(0)))!=Int4Value::Unknown {return BoolValue::Value(false);};
  let failed=array_sort_step(original.clone(),Int4Value::Error(make_sql_error(3452547)));
  let failed_array=finish_array_sort(failed);let error_plan=prepare_array_output(failed_array);
- if error_plan.state!= -2 || error_plan.error!=make_sql_error(3452547) {return BoolValue::Value(false);};
+ if error_plan.state!= -2 || error_plan.error!=OptionalSqlError::Error(make_sql_error(3452547)) {return BoolValue::Value(false);};
  let mut nested_builder=make_array_arguments("pg_catalog.jsonb",12);
  nested_builder=append_array_dimension(nested_builder,1,2);
  nested_builder=append_array_argument(nested_builder,array_element_from_jsonb(make_jsonb_value("{\"a\":[1]}")));

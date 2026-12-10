@@ -35,8 +35,7 @@ struct JsonpathParseTree {
     validation: Vec<usize>,
     root: usize,
     lax: bool,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
     requires_numeric_validation: bool,
     requires_regex_validation: bool,
 }
@@ -44,8 +43,7 @@ struct JsonpathParseTree {
 #[derive(Clone)]
 struct JsonpathParseLevel {
     value: i32,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
 }
 
 const JSONPATH_PARSE_RANGE: u32 = 3452547;
@@ -220,8 +218,10 @@ fn jsonpath_read_level(scan: &JsonpathScan, index: usize) -> JsonpathParseLevel 
                 message.push_str("\" is out of range for type integer");
                 return JsonpathParseLevel {
                     value: 0,
-                    error: JSONPATH_PARSE_RANGE,
-                    error_message: message,
+                    error: OptionalSqlError::Error(make_sql_error_owned(
+                        JSONPATH_PARSE_RANGE,
+                        message,
+                    )),
                 };
             };
             value = value * radix + digit;
@@ -229,12 +229,11 @@ fn jsonpath_read_level(scan: &JsonpathScan, index: usize) -> JsonpathParseLevel 
     }
     JsonpathParseLevel {
         value: value as i32,
-        error: 0,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }
 
-fn jsonpath_parse_scope(tree: &JsonpathParseTree) -> SqlError {
+fn jsonpath_parse_scope(tree: &JsonpathParseTree) -> OptionalSqlError {
     let mut pending: Vec<JsonpathParseVisit> = Vec::new();
     pending.push(JsonpathParseVisit {
         node: tree.root,
@@ -247,16 +246,16 @@ fn jsonpath_parse_scope(tree: &JsonpathParseTree) -> SqlError {
         let visit = pending[depth];
         let node = tree.nodes[visit.node];
         if node.kind == JSONPATH_NODE_CURRENT && visit.filters == 0 {
-            return make_sql_error_message(
+            return OptionalSqlError::Error(make_sql_error_message(
                 JSONPATH_SCAN_SYNTAX,
                 "@ is not allowed in root expressions",
-            );
+            ));
         };
         if node.kind == JSONPATH_NODE_LAST && visit.subscript == false {
-            return make_sql_error_message(
+            return OptionalSqlError::Error(make_sql_error_message(
                 JSONPATH_SCAN_SYNTAX,
                 "LAST is allowed only in array subscripts",
-            );
+            ));
         };
         let mut child: usize = 0;
         while child < 3 {
@@ -294,7 +293,7 @@ fn jsonpath_parse_scope(tree: &JsonpathParseTree) -> SqlError {
             child += 1;
         }
     }
-    make_sql_error(0)
+    OptionalSqlError::None
 }
 
 fn jsonpath_parse(input: &str) -> JsonpathParseTree {
@@ -309,31 +308,28 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
     let mut position: usize = 0;
     let mut root: usize = 0;
     let mut lax = true;
-    let mut error: u32 = 0;
-    let mut error_message = String::new();
+    let mut error = OptionalSqlError::None;
     let mut requires_numeric = false;
     let mut requires_regex = false;
     let mut done = false;
-    while done == false && error == 0 {
+    while done == false && error == OptionalSqlError::None {
         let state = states[depth - 1];
         let mut action = JSONPATH_TABLE_DEFAULTS[state];
         if action == 0 {
             let mut lookahead: i32 = 0;
             if position < scan.tokens.len() {
                 lookahead = scan.tokens[position].kind;
-            } else if scan.error != 0 {
-                error = scan.error;
-                error_message = scan.error_message.clone();
+            } else if scan.error != OptionalSqlError::None {
+                error = scan.error.clone();
             };
-            if error == 0 {
+            if error == OptionalSqlError::None {
                 action = jsonpath_table_action(state, lookahead);
             };
         };
-        if error == 0 {
+        if error == OptionalSqlError::None {
             if action == 2147483647 {
                 done = true;
             } else if action == 0 {
-                error = JSONPATH_SCAN_SYNTAX;
                 if position < scan.tokens.len() {
                     let token = scan.tokens[position];
                     let mut slice = String::new();
@@ -345,9 +341,15 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                     let mut msg = "syntax error at or near \"".to_owned();
                     msg.push_str(slice.as_str());
                     msg.push_str("\" of jsonpath input");
-                    error_message = msg;
+                    error = OptionalSqlError::Error(make_sql_error_owned(
+                        JSONPATH_SCAN_SYNTAX,
+                        msg,
+                    ));
                 } else {
-                    error_message = "syntax error at end of jsonpath input".to_owned();
+                    error = OptionalSqlError::Error(make_sql_error_message(
+                        JSONPATH_SCAN_SYNTAX,
+                        "syntax error at end of jsonpath input",
+                    ));
                 };
             } else if action > 0 {
                 let shifted = JsonpathParseSlot {
@@ -406,7 +408,7 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                     value = second;
                 };
                 if reduce == JSONPATH_REDUCE_EMPTY_RESULT {
-                    error = JSONPATH_SCAN_SURROGATE;
+                    error = OptionalSqlError::Error(make_sql_error(JSONPATH_SCAN_SURROGATE));
                 };
                 if reduce == JSONPATH_REDUCE_LAX {
                     value = jsonpath_node_slot(0);
@@ -528,8 +530,10 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                             } else if character == 'q' {
                                 quoted = true;
                             } else {
-                                error = JSONPATH_SCAN_SYNTAX;
-                                error_message = "invalid input syntax for type jsonpath".to_owned();
+                                error = OptionalSqlError::Error(make_sql_error_message(
+                                    JSONPATH_SCAN_SYNTAX,
+                                    "invalid input syntax for type jsonpath",
+                                ));
                             };
                             flag += 1;
                         }
@@ -550,9 +554,11 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                     if quoted {
                         flags = flags + 16;
                     };
-                    if expanded && quoted == false && error == 0 {
-                        error = JSONPATH_PARSE_UNSUPPORTED;
-                        error_message = "XQuery \"x\" flag (expanded regular expressions) is not implemented".to_owned();
+                    if expanded && quoted == false && error == OptionalSqlError::None {
+                        error = OptionalSqlError::Error(make_sql_error_message(
+                            JSONPATH_PARSE_UNSUPPORTED,
+                            "XQuery \"x\" flag (expanded regular expressions) is not implemented",
+                        ));
                     };
                     let token = scan.tokens[third.token - 1];
                     node = jsonpath_new_node(
@@ -615,9 +621,6 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                 if reduce == JSONPATH_REDUCE_LEVEL_NUMBER {
                     let level = jsonpath_read_level(&scan, first.token);
                     error = level.error;
-                    if level.error != 0 {
-                        error_message = level.error_message;
-                    };
                     value = JsonpathParseSlot {
                         head: 0,
                         tail: 0,
@@ -667,8 +670,10 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                 };
                 if reduce == JSONPATH_REDUCE_DECIMAL {
                     if fourth.count > 2 {
-                        error = JSONPATH_SCAN_SYNTAX;
-                        error_message = "invalid input syntax for type jsonpath".to_owned();
+                        error = OptionalSqlError::Error(make_sql_error_message(
+                            JSONPATH_SCAN_SYNTAX,
+                            "invalid input syntax for type jsonpath",
+                        ));
                     };
                     let mut right: usize = 0;
                     if fourth.count > 1 {
@@ -702,7 +707,7 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                 if node.kind > 0 {
                     let index = nodes.len();
                     nodes.push(node);
-                    if error == 0
+                    if error == OptionalSqlError::None
                         && (node.kind == JSONPATH_NODE_NUMBER || node.kind == JSONPATH_NODE_REGEX)
                     {
                         validation.push(index);
@@ -733,14 +738,13 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
         validation: validation,
         root: root,
         lax: lax,
-        error: error,
-        error_message: error_message,
+        error: error.clone(),
         requires_numeric_validation: requires_numeric,
         requires_regex_validation: requires_regex,
     };
-    if error == 0 {
+    if error == OptionalSqlError::None {
         let scope = jsonpath_parse_scope(&tree);
-        if scope.state != 0 {
+        if scope != OptionalSqlError::None {
             return JsonpathParseTree {
                 source: tree.source,
                 text: tree.text,
@@ -748,8 +752,7 @@ fn jsonpath_parse(input: &str) -> JsonpathParseTree {
                 validation: tree.validation,
                 root: tree.root,
                 lax: tree.lax,
-                error: scope.state,
-                error_message: scope.message,
+                error: scope,
                 requires_numeric_validation: tree.requires_numeric_validation,
                 requires_regex_validation: tree.requires_regex_validation,
             };

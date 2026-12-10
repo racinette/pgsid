@@ -1,5 +1,3 @@
-const DATETIME_TEMPLATE_CONTEXT: u32 = 1;
-
 fn datetime_template_separator(character: char) -> bool {
     let code = character as i32;
     code > 32
@@ -151,17 +149,13 @@ struct DatetimeTemplateParsed {
     west: i32,
     numeric_zone: bool,
     abbreviation: TimezoneLookup,
-    error: u32,
-    message: String,
+    error: OptionalSqlError,
     unknown: bool,
     // Whether an unknown parse waits on database context (1) or on a missing computation (2).
     flavor: i32,
 }
 
-fn datetime_template_failure(error: u32) -> DatetimeTemplateParsed {
-    datetime_template_failure_message(error, "")
-}
-fn datetime_template_failure_message(error: u32, message: &str) -> DatetimeTemplateParsed {
+fn datetime_template_error(error: SqlError) -> DatetimeTemplateParsed {
     DatetimeTemplateParsed {
         day: 0i64,
         clock: 0i64,
@@ -169,12 +163,19 @@ fn datetime_template_failure_message(error: u32, message: &str) -> DatetimeTempl
         west: 0,
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
-        error: error,
-        message: message.to_owned(),
+        error: OptionalSqlError::Error(error),
         unknown: false,
         flavor: 0,
     }
 }
+
+fn datetime_template_read_error(error: i32) -> DatetimeTemplateParsed {
+    if error == JSONPATH_TEMPLATE_READ_RANGE {
+        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+    };
+    datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT))
+}
+
 fn datetime_template_unknown(flavor: i32) -> DatetimeTemplateParsed {
     DatetimeTemplateParsed {
         day: 0i64,
@@ -183,8 +184,7 @@ fn datetime_template_unknown(flavor: i32) -> DatetimeTemplateParsed {
         west: 0,
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
-        error: 0,
-        message: String::new(),
+        error: OptionalSqlError::None,
         unknown: true,
         flavor: flavor,
     }
@@ -202,7 +202,7 @@ fn datetime_template_number(
         start += 1;
     }
     let mut limit = source.characters.len();
-    let mut error: u32 = 0;
+    let mut error: i32 = JSONPATH_TEMPLATE_READ_OK;
     if variable == false {
         let mut cursor = start;
         let mut bytes: usize = 0;
@@ -224,14 +224,14 @@ fn datetime_template_number(
             cursor += 1;
         }
         if bytes < width {
-            error = JSONPATH_TEMPLATE_FORMAT;
+            error = JSONPATH_TEMPLATE_READ_FORMAT;
         } else if non_ascii
             && utf8 == false
             && source.characters.len() - start < width
             && start > begin
             && numeric_wire_decimal_digit(source.characters[start]) < 0
         {
-            error = DATETIME_TEMPLATE_CONTEXT;
+            error = JSONPATH_TEMPLATE_READ_CONTEXT;
         };
         limit = start + width;
         if limit > source.characters.len() {
@@ -262,13 +262,13 @@ fn datetime_template_number(
     if position == digits {
         position = start;
         if variable || position == begin {
-            error = JSONPATH_TEMPLATE_FORMAT;
+            error = JSONPATH_TEMPLATE_READ_FORMAT;
         };
     } else if variable == false && position - start != width {
-        error = JSONPATH_TEMPLATE_FORMAT;
+        error = JSONPATH_TEMPLATE_READ_FORMAT;
     };
     if overflow || (negative == false && value > 2147483647i64) {
-        error = JSONPATH_TEMPLATE_RANGE;
+        error = JSONPATH_TEMPLATE_READ_RANGE;
     };
     if negative {
         value = 0i64 - value;
@@ -473,10 +473,10 @@ fn datetime_template_parse(
                 let mode = jsonpath_template_date_mode(token.kind);
                 if mode != 0 {
                     if date_mode != 0 && date_mode != mode {
-                        return datetime_template_failure_message(
+                        return datetime_template_error(make_sql_error_message(
                             JSONPATH_TEMPLATE_FORMAT,
                             "invalid combination of date conventions",
-                        );
+                        ));
                     };
                     date_mode = mode;
                 };
@@ -521,7 +521,7 @@ fn datetime_template_parse(
                         && position < source.characters.len()
                         && jsonpath_temporal_letter(source.characters[position])
                     {
-                        return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
                     };
                 };
                 if named == false {
@@ -571,7 +571,7 @@ fn datetime_template_parse(
                                 error: 0,
                             };
                         } else {
-                            return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                            return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
                         };
                     };
                     if token.kind >= 42 && token.kind <= 48 {
@@ -579,19 +579,23 @@ fn datetime_template_parse(
                     };
                     if token.kind == 33 {
                         read = datetime_template_number(&source, position, 1, true, utf8);
-                        if read.error == 0 || read.error == JSONPATH_TEMPLATE_RANGE {
+                        if read.error == JSONPATH_TEMPLATE_READ_OK
+                            || read.error == JSONPATH_TEMPLATE_READ_RANGE
+                        {
                             if read.end == source.characters.len()
                                 || source.characters[read.end] != ','
                             {
-                                return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                                return datetime_template_error(make_sql_error(
+                                    JSONPATH_TEMPLATE_FORMAT,
+                                ));
                             };
                             let part = jsonpath_template_year_group(&source, read.end + 1);
-                            if part.error > 0 {
-                                return datetime_template_failure(part.error);
+                            if part.error != JSONPATH_TEMPLATE_READ_OK {
+                                return datetime_template_read_error(part.error);
                             };
                             // The server multiplies the Y,YYY year in C int arithmetic, so an overflow
                             // gives whatever wrapped value its build produces.
-                            if read.error == JSONPATH_TEMPLATE_RANGE {
+                            if read.error == JSONPATH_TEMPLATE_READ_RANGE {
                                 return datetime_template_unknown(1);
                             };
                             let product = (read.value as i64) * 1000i64;
@@ -599,24 +603,24 @@ fn datetime_template_parse(
                             if jsonpath_template_calendar_fits(product) == false
                                 || jsonpath_template_calendar_fits(combined) == false
                             {
-                                return datetime_template_failure_message(
+                                return datetime_template_error(make_sql_error_message(
                                     JSONPATH_TEMPLATE_RANGE,
                                     "value for \"Y,YYY\" in source string is out of range",
-                                );
+                                ));
                             };
                             read = JsonpathTemplateRead {
                                 value: combined as i32,
                                 end: part.end,
                                 width: part.end - position,
-                                error: 0,
+                                error: JSONPATH_TEMPLATE_READ_OK,
                             };
                         };
                     };
-                    if read.error == DATETIME_TEMPLATE_CONTEXT {
+                    if read.error == JSONPATH_TEMPLATE_READ_CONTEXT {
                         return datetime_template_unknown(1);
                     };
-                    if read.error > 0 {
-                        return datetime_template_failure(read.error);
+                    if read.error != JSONPATH_TEMPLATE_READ_OK {
+                        return datetime_template_read_error(read.error);
                     };
                     position = read.end;
                     let mut field = token.kind;
@@ -667,7 +671,7 @@ fn datetime_template_parse(
                     };
                     let slot = usize::try_from(field).unwrap_or(0);
                     if field != 29 && fields[slot].value != 0 && fields[slot].value != read.value {
-                        return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
                     };
                     let mut value = read.value;
                     if ((token.kind >= 2 && token.kind <= 4)
@@ -717,14 +721,14 @@ fn datetime_template_parse(
                     {
                         let minutes =
                             datetime_template_number(&source, position + 1, 2, variable, utf8);
-                        if minutes.error == DATETIME_TEMPLATE_CONTEXT {
+                        if minutes.error == JSONPATH_TEMPLATE_READ_CONTEXT {
                             return datetime_template_unknown(1);
                         };
-                        if minutes.error > 0 {
-                            return datetime_template_failure(minutes.error);
+                        if minutes.error != JSONPATH_TEMPLATE_READ_OK {
+                            return datetime_template_read_error(minutes.error);
                         };
                         if fields[20].value != 0 && fields[20].value != minutes.value {
-                            return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                            return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
                         };
                         fields[20] = JsonpathTemplateField {
                             value: minutes.value,
@@ -766,7 +770,7 @@ fn datetime_template_parse(
     };
     if twelve_hour {
         if hours < 1 || hours > 12 {
-            return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+            return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
         };
         if fields[34].value != 0 && hours < 12 {
             hours = hours + 12;
@@ -792,11 +796,11 @@ fn datetime_template_parse(
         input,
     );
     if let Int8Value::Error(error) = day {
-        return datetime_template_failure_message(error.state, error.message.as_str());
+        return datetime_template_error(error);
     };
     let ms = (fields[10].value as i64) * 1000i64;
     if jsonpath_template_calendar_fits(ms) == false {
-        return datetime_template_failure(JSONPATH_TEMPLATE_RANGE);
+        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
     };
     let fraction = ((ms + (fields[11].value as i64)) as i32) as i64;
     if hours < 0
@@ -808,7 +812,7 @@ fn datetime_template_parse(
         || fraction < 0i64
         || fraction >= 1000000i64
     {
-        return datetime_template_failure(JSONPATH_TEMPLATE_RANGE);
+        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
     };
     if zone_sign != 0
         && (fields[19].value < 0
@@ -816,7 +820,7 @@ fn datetime_template_parse(
             || fields[20].value < 0
             || fields[20].value > 59)
     {
-        return datetime_template_failure(JSONPATH_TEMPLATE_ZONE);
+        return datetime_template_error(make_sql_error(JSONPATH_TEMPLATE_ZONE));
     };
     if let Int8Value::Value(value) = day {
         return DatetimeTemplateParsed {
@@ -834,8 +838,7 @@ fn datetime_template_parse(
                 abbreviation_seconds,
                 abbreviation_spelling.as_str(),
             ),
-            error: 0,
-            message: String::new(),
+            error: OptionalSqlError::None,
             unknown: false,
             flavor: 0,
         };
@@ -940,8 +943,9 @@ pub fn sql__pg_catalog__to_date__643t(
         utf8,
         default_profile,
     );
-    if parsed.error > 0 {
-        return DateValue::Error(make_sql_error_message(parsed.error, parsed.message.as_str()));
+    let pending_error = parsed.error;
+    if let OptionalSqlError::Error(error) = pending_error {
+        return DateValue::Error(error);
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;
@@ -959,8 +963,9 @@ pub fn sql__pg_catalog__to_date__643t(
 
 fn datetime_template_instant(parsed: &DatetimeTemplateParsed, session: &str) -> TimestamptzValue {
     let unresolved_flavor: i32 = 0;
-    if parsed.error > 0 {
-        return TimestamptzValue::Error(make_sql_error_message(parsed.error, parsed.message.as_str()));
+    let pending_error = parsed.error.clone();
+    if let OptionalSqlError::Error(error) = pending_error {
+        return TimestamptzValue::Error(error);
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;

@@ -2,6 +2,11 @@ const JSONPATH_TEMPLATE_FORMAT: u32 = 3452551;
 const JSONPATH_TEMPLATE_RANGE: u32 = 3452552;
 const JSONPATH_TEMPLATE_ZONE: u32 = 3452553;
 
+const JSONPATH_TEMPLATE_READ_OK: i32 = 0;
+const JSONPATH_TEMPLATE_READ_FORMAT: i32 = 1;
+const JSONPATH_TEMPLATE_READ_RANGE: i32 = 2;
+const JSONPATH_TEMPLATE_READ_CONTEXT: i32 = 3;
+
 #[derive(Clone, Copy)]
 struct JsonpathTemplateToken {
     kind: i32,
@@ -17,8 +22,7 @@ struct JsonpathTemplateToken {
 #[derive(Clone)]
 struct JsonpathTemplateProgram {
     tokens: Vec<JsonpathTemplateToken>,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
     dated: bool,
     timed: bool,
     zoned: bool,
@@ -69,12 +73,11 @@ fn jsonpath_template_compile(input: &str) -> JsonpathTemplateProgram {
     };
     let mut tokens: Vec<JsonpathTemplateToken> = Vec::new();
     let mut position: usize = 0;
-    let mut error: u32 = 0;
-    let mut error_message = String::new();
+    let mut error = OptionalSqlError::None;
     let mut dated = false;
     let mut timed = false;
     let mut zoned = false;
-    while position < source.characters.len() && error == 0 {
+    while position < source.characters.len() && error == OptionalSqlError::None {
         let fill = jsonpath_template_matches(&source, position, "FM")
             || jsonpath_template_matches(&source, position, "fm");
         let translated = jsonpath_template_matches(&source, position, "TM")
@@ -181,12 +184,14 @@ fn jsonpath_template_compile(input: &str) -> JsonpathTemplateProgram {
                     && character != ';'
                     && character != ' '
                 {
-                    if error == 0 {
-                        error = JSONPATH_TEMPLATE_FORMAT;
+                    if error == OptionalSqlError::None {
                         let mut msg = "invalid datetime format separator: \"".to_owned();
                         msg.push(character);
                         msg.push('"');
-                        error_message = msg;
+                        error = OptionalSqlError::Error(make_sql_error_owned(
+                            JSONPATH_TEMPLATE_FORMAT,
+                            msg,
+                        ));
                     };
                 };
                 tokens.push(JsonpathTemplateToken {
@@ -206,7 +211,6 @@ fn jsonpath_template_compile(input: &str) -> JsonpathTemplateProgram {
     JsonpathTemplateProgram {
         tokens: tokens,
         error: error,
-        error_message: error_message,
         dated: dated,
         timed: timed,
         zoned: zoned,
@@ -223,7 +227,7 @@ struct JsonpathTemplateRead {
     value: i32,
     end: usize,
     width: usize,
-    error: u32,
+    error: i32,
 }
 
 fn jsonpath_template_read_integer(
@@ -237,10 +241,10 @@ fn jsonpath_template_read_integer(
         start += 1;
     }
     let mut limit = source.characters.len();
-    let mut error: u32 = 0;
+    let mut error: i32 = JSONPATH_TEMPLATE_READ_OK;
     if variable == false {
         if start + width > limit {
-            error = JSONPATH_TEMPLATE_FORMAT;
+            error = JSONPATH_TEMPLATE_READ_FORMAT;
         } else {
             limit = start + width;
         };
@@ -269,13 +273,13 @@ fn jsonpath_template_read_integer(
     if position == digits {
         position = start;
         if variable || position == begin {
-            error = JSONPATH_TEMPLATE_FORMAT;
+            error = JSONPATH_TEMPLATE_READ_FORMAT;
         };
     } else if variable == false && position != limit {
-        error = JSONPATH_TEMPLATE_FORMAT;
+        error = JSONPATH_TEMPLATE_READ_FORMAT;
     };
     if overflow || (negative == false && value > 2147483647i64) {
-        error = JSONPATH_TEMPLATE_RANGE;
+        error = JSONPATH_TEMPLATE_READ_RANGE;
     };
     if negative {
         value = 0i64 - value;
@@ -286,14 +290,6 @@ fn jsonpath_template_read_integer(
         width: position - begin,
         error: error,
     }
-}
-
-fn jsonpath_template_error_message(error: u32, message: &str, hard: bool) -> JsonpathTemporalValue {
-    jsonpath_temporal_error_state(error, message.to_owned(), hard)
-}
-
-fn jsonpath_template_error_owned(error: u32, message: String, hard: bool) -> JsonpathTemporalValue {
-    jsonpath_temporal_error_state(error, message, hard)
 }
 
 fn jsonpath_template_token_name(token: JsonpathTemplateToken) -> String {
@@ -329,14 +325,14 @@ fn jsonpath_template_invalid_value(
     msg.push_str("\" for \"");
     msg.push_str(field);
     msg.push('"');
-    jsonpath_template_error_owned(JSONPATH_TEMPLATE_FORMAT, msg, false)
+    jsonpath_temporal_from_error(make_sql_error_owned(JSONPATH_TEMPLATE_FORMAT, msg), false)
 }
 
 fn jsonpath_template_conflicting_field(field: &str) -> JsonpathTemporalValue {
     let mut msg = "conflicting values for \"".to_owned();
     msg.push_str(field);
     msg.push_str("\" field in formatting string");
-    jsonpath_template_error_owned(JSONPATH_TEMPLATE_FORMAT, msg, false)
+    jsonpath_temporal_from_error(make_sql_error_owned(JSONPATH_TEMPLATE_FORMAT, msg), false)
 }
 
 fn jsonpath_template_parse(input: TextValue, template: TextValue) -> JsonpathTemporalValue {
@@ -366,16 +362,17 @@ fn jsonpath_template_parse_prefixes(
         return jsonpath_temporal_from_error(error, false);
     };
     if let TextValue::Null = input {
-        return jsonpath_temporal_state(-1, 0i64, 0, 0, false, false, 0);
+        return jsonpath_temporal_state(-1, 0i64, 0, false, false, 0);
     };
     if let TextValue::Null = template {
-        return jsonpath_temporal_state(-1, 0i64, 0, 0, false, false, 0);
+        return jsonpath_temporal_state(-1, 0i64, 0, false, false, 0);
     };
     if let TextValue::Value(text) = input {
         if let TextValue::Value(format) = template {
             let program = jsonpath_template_compile(format.as_str());
-            if program.error > 0 {
-                return jsonpath_template_error_owned(program.error, program.error_message, true);
+            let pending_error = program.error;
+            if let OptionalSqlError::Error(error) = pending_error {
+                return jsonpath_temporal_from_error(error, true);
             };
             let source = JsonpathTemporalSource {
                 characters: text.chars().collect(),
@@ -398,9 +395,11 @@ fn jsonpath_template_parse_prefixes(
             while index < program.tokens.len() {
                 let token = program.tokens[index];
                 if position == source.characters.len() {
-                    return jsonpath_template_error_message(
-                        JSONPATH_TEMPLATE_FORMAT,
-                        "input string is too short for datetime format",
+                    return jsonpath_temporal_from_error(
+                        make_sql_error_message(
+                            JSONPATH_TEMPLATE_FORMAT,
+                            "input string is too short for datetime format",
+                        ),
                         false,
                     );
                 };
@@ -409,9 +408,8 @@ fn jsonpath_template_parse_prefixes(
                         let mut msg = "unmatched format separator \"".to_owned();
                         msg.push(token.character);
                         msg.push('"');
-                        return jsonpath_template_error_owned(
-                            JSONPATH_TEMPLATE_FORMAT,
-                            msg,
+                        return jsonpath_temporal_from_error(
+                            make_sql_error_owned(JSONPATH_TEMPLATE_FORMAT, msg),
                             false,
                         );
                     };
@@ -420,9 +418,11 @@ fn jsonpath_template_parse_prefixes(
                     let mode = jsonpath_template_date_mode(token.kind);
                     if mode != 0 {
                         if date_mode != 0 && date_mode != mode {
-                            return jsonpath_template_error_message(
-                                JSONPATH_TEMPLATE_FORMAT,
-                                "invalid combination of date conventions",
+                            return jsonpath_temporal_from_error(
+                                make_sql_error_message(
+                                    JSONPATH_TEMPLATE_FORMAT,
+                                    "invalid combination of date conventions",
+                                ),
                                 false,
                             );
                         };
@@ -433,7 +433,7 @@ fn jsonpath_template_parse_prefixes(
                         && token.kind <= 47
                         && (locale_c == false || collation_c == false)
                     {
-                        return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, 1);
+                        return jsonpath_temporal_state(0, 0i64, 0, true, false, 1);
                     };
                     let mut variable =
                         token.fill || token.ordinal || index + 1 == program.tokens.len();
@@ -448,7 +448,7 @@ fn jsonpath_template_parse_prefixes(
                             if prefixes.len() > 0 && prefixes[position] > source.characters.len() + 1 {
                                 prefix_flavor = 2;
                             };
-                            return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, prefix_flavor);
+                            return jsonpath_temporal_state(0, 0i64, 0, true, false, prefix_flavor);
                         };
                         if prefixes[position] == 0 {
                             let field_name = jsonpath_template_token_name(token);
@@ -533,10 +533,10 @@ fn jsonpath_template_parse_prefixes(
                             read = jsonpath_template_read_integer(&source, position, 1, true);
                             // The server multiplies the Y,YYY year in C int arithmetic, so an overflow
                             // gives whatever wrapped value its build produces.
-                            if read.error == JSONPATH_TEMPLATE_RANGE {
-                                return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, 1);
+                            if read.error == JSONPATH_TEMPLATE_READ_RANGE {
+                                return jsonpath_temporal_state(0, 0i64, 0, true, false, 1);
                             };
-                            if read.error == 0 {
+                            if read.error == JSONPATH_TEMPLATE_READ_OK {
                                 if read.end == source.characters.len()
                                     || source.characters[read.end] != ','
                                 {
@@ -545,7 +545,7 @@ fn jsonpath_template_parse_prefixes(
                                     );
                                 };
                                 let part = jsonpath_template_year_group(&source, read.end + 1);
-                                if part.error > 0 {
+                                if part.error != JSONPATH_TEMPLATE_READ_OK {
                                     return jsonpath_template_invalid_value(
                                         &source, position, 0, "Y,YYY",
                                     );
@@ -555,9 +555,11 @@ fn jsonpath_template_parse_prefixes(
                                 if jsonpath_template_calendar_fits(product) == false
                                     || jsonpath_template_calendar_fits(combined) == false
                                 {
-                                    return jsonpath_template_error_message(
-                                        JSONPATH_TEMPLATE_RANGE,
-                                        "value for \"Y,YYY\" in source string is out of range",
+                                    return jsonpath_temporal_from_error(
+                                        make_sql_error_message(
+                                            JSONPATH_TEMPLATE_RANGE,
+                                            "value for \"Y,YYY\" in source string is out of range",
+                                        ),
                                         false,
                                     );
                                 };
@@ -565,19 +567,18 @@ fn jsonpath_template_parse_prefixes(
                                     value: combined as i32,
                                     end: part.end,
                                     width: part.end - position,
-                                    error: 0,
+                                    error: JSONPATH_TEMPLATE_READ_OK,
                                 };
                             };
                         };
-                        if read.error > 0 {
+                        if read.error != JSONPATH_TEMPLATE_READ_OK {
                             let field_name = jsonpath_template_token_name(token);
-                            if read.error == JSONPATH_TEMPLATE_RANGE {
+                            if read.error == JSONPATH_TEMPLATE_READ_RANGE {
                                 let mut msg = "value for \"".to_owned();
                                 msg.push_str(field_name.as_str());
                                 msg.push_str("\" in source string is out of range");
-                                return jsonpath_template_error_owned(
-                                    JSONPATH_TEMPLATE_RANGE,
-                                    msg,
+                                return jsonpath_temporal_from_error(
+                                    make_sql_error_owned(JSONPATH_TEMPLATE_RANGE, msg),
                                     false,
                                 );
                             };
@@ -724,9 +725,11 @@ fn jsonpath_template_parse_prefixes(
                 position += 1;
             }
             if position != source.characters.len() {
-                return jsonpath_template_error_message(
-                    JSONPATH_TEMPLATE_FORMAT,
-                    "trailing characters remain in input string after datetime format",
+                return jsonpath_temporal_from_error(
+                    make_sql_error_message(
+                        JSONPATH_TEMPLATE_FORMAT,
+                        "trailing characters remain in input string after datetime format",
+                    ),
                     false,
                 );
             };
@@ -748,7 +751,10 @@ fn jsonpath_template_parse_prefixes(
                     let mut msg = "hour \"".to_owned();
                     msg.push_str(digits.as_str());
                     msg.push_str("\" is invalid for the 12-hour clock");
-                    return jsonpath_template_error_owned(JSONPATH_TEMPLATE_FORMAT, msg, false);
+                    return jsonpath_temporal_from_error(
+                        make_sql_error_owned(JSONPATH_TEMPLATE_FORMAT, msg),
+                        false,
+                    );
                 };
                 if fields[34].value != 0 && hours < 12 {
                     hours = hours + 12;
@@ -795,7 +801,10 @@ fn jsonpath_template_parse_prefixes(
                 let mut msg = "date/time field value out of range: \"".to_owned();
                 msg.push_str(text.as_str());
                 msg.push('"');
-                return jsonpath_template_error_owned(JSONPATH_TEMPLATE_RANGE, msg, false);
+                return jsonpath_temporal_from_error(
+                    make_sql_error_owned(JSONPATH_TEMPLATE_RANGE, msg),
+                    false,
+                );
             };
             if fields[19].value < 0
                 || fields[19].value > 15
@@ -805,7 +814,10 @@ fn jsonpath_template_parse_prefixes(
                 let mut msg = "time zone displacement out of range: \"".to_owned();
                 msg.push_str(text.as_str());
                 msg.push('"');
-                return jsonpath_template_error_owned(JSONPATH_TEMPLATE_ZONE, msg, false);
+                return jsonpath_temporal_from_error(
+                    make_sql_error_owned(JSONPATH_TEMPLATE_ZONE, msg),
+                    false,
+                );
             };
             let zone = zone_sign * (fields[19].value * 3600 + fields[20].value * 60);
             let clock = (hours as i64) * 3600000000i64
@@ -813,22 +825,26 @@ fn jsonpath_template_parse_prefixes(
                 + (seconds as i64) * 1000000i64
                 + fraction;
             if program.dated == false && program.timed == false {
-                return jsonpath_template_error_message(
-                    JSONPATH_TEMPLATE_FORMAT,
-                    "datetime format is not dated and not timed",
+                return jsonpath_temporal_from_error(
+                    make_sql_error_message(
+                        JSONPATH_TEMPLATE_FORMAT,
+                        "datetime format is not dated and not timed",
+                    ),
                     false,
                 );
             };
             if program.dated && program.timed == false {
                 if program.zoned {
-                    return jsonpath_template_error_message(
-                        JSONPATH_TEMPLATE_FORMAT,
-                        "datetime format is zoned but not timed",
+                    return jsonpath_temporal_from_error(
+                        make_sql_error_message(
+                            JSONPATH_TEMPLATE_FORMAT,
+                            "datetime format is zoned but not timed",
+                        ),
                         false,
                     );
                 };
                 if let DateValue::Value(value) = date {
-                    return jsonpath_temporal_state(1, value as i64, 0, 0, false, false, 0);
+                    return jsonpath_temporal_state(1, value as i64, 0, false, false, 0);
                 };
             };
             if program.dated == false {
@@ -879,20 +895,18 @@ fn jsonpath_template_parse_prefixes(
                 };
             };
             if program.zoned {
-                return jsonpath_template_error_message(
-                    JSONPATH_TEMPLATE_RANGE,
-                    "timestamptz out of range",
+                return jsonpath_temporal_from_error(
+                    make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamptz out of range"),
                     false,
                 );
             };
-            return jsonpath_template_error_message(
-                JSONPATH_TEMPLATE_RANGE,
-                "timestamp out of range",
+            return jsonpath_temporal_from_error(
+                make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamp out of range"),
                 false,
             );
         };
     };
-    jsonpath_temporal_state(0, 0i64, 0, 0, true, false, input_flavor)
+    jsonpath_temporal_state(0, 0i64, 0, true, false, input_flavor)
 }
 
 fn jsonpath_template_zone_result(
@@ -902,14 +916,13 @@ fn jsonpath_template_zone_result(
     abbreviation_token: usize,
     numeric_zone: bool,
 ) -> JsonpathTemporalValue {
-    let result = jsonpath_temporal_state(kind, value, zone, 0, false, false, 0);
+    let result = jsonpath_temporal_state(kind, value, zone, false, false, 0);
     if abbreviation_token > 0 && numeric_zone == false {
         return JsonpathTemporalValue {
             kind: kind,
             value: value,
             zone: 0,
-            error: 0,
-            error_message: String::new(),
+            error: OptionalSqlError::None,
             unknown: true,
             hard: false,
             flavor: 1,

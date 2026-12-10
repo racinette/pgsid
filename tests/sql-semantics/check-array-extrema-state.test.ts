@@ -208,16 +208,16 @@ fn extrema_owned_array(source: &str) -> ArrayValue {
 pub fn array_extrema_owned_probe()->BoolValue {
  let first_error=make_sql_error(3452582);
  let second_error=make_sql_error(3452547);
- let larger_left=sql__pg_catalog__array_larger__9l3m(ArrayValue::Error(first_error),ArrayValue::Error(second_error),int4_unknown());
- let smaller_left=sql__pg_catalog__array_smaller__xp88(ArrayValue::Error(first_error),array_unknown(),int4_unknown());
- let larger_right=sql__pg_catalog__array_larger__9l3m(array_null(),ArrayValue::Error(second_error),int4_null());
- let smaller_right=sql__pg_catalog__array_smaller__xp88(array_unknown(),ArrayValue::Error(second_error),int4_unknown());
+ let larger_left=sql__pg_catalog__array_larger__9l3m(ArrayValue::Error(first_error.clone()),ArrayValue::Error(second_error.clone()),int4_unknown());
+ let smaller_left=sql__pg_catalog__array_smaller__xp88(ArrayValue::Error(first_error.clone()),array_unknown(),int4_unknown());
+ let larger_right=sql__pg_catalog__array_larger__9l3m(array_null(),ArrayValue::Error(second_error.clone()),int4_null());
+ let smaller_right=sql__pg_catalog__array_smaller__xp88(array_unknown(),ArrayValue::Error(second_error.clone()),int4_unknown());
  let larger_left_state=prepare_array_output(larger_left);
  let smaller_left_state=prepare_array_output(smaller_left);
  let larger_right_state=prepare_array_output(larger_right);
  let smaller_right_state=prepare_array_output(smaller_right);
- if larger_left_state.error!=first_error || smaller_left_state.error!=first_error {return BoolValue::Value(false);};
- if larger_right_state.error!=second_error || smaller_right_state.error!=second_error {return BoolValue::Value(false);};
+ if larger_left_state.error!=OptionalSqlError::Error(first_error.clone()) || smaller_left_state.error!=OptionalSqlError::Error(first_error) {return BoolValue::Value(false);};
+ if larger_right_state.error!=OptionalSqlError::Error(second_error.clone()) || smaller_right_state.error!=OptionalSqlError::Error(second_error) {return BoolValue::Value(false);};
  let lower=extrema_owned_array("[0]");
  let upper=extrema_owned_array("[3,4]");
  let mut original=extrema_owned_array("[1,2]");

@@ -4,7 +4,7 @@ const ARRAY_SORT_ARRAY_MISSING: u32 = 6822435;
 fn array_sort_payload(
     value: ArrayPayload,
     state: i32,
-    error: SqlError,
+    error: OptionalSqlError,
     descending: bool,
     nulls_first: bool,
 ) -> ArraySortPayload {
@@ -62,7 +62,7 @@ fn array_sort_payload(
     }
 }
 
-fn array_sort_status(state: i32, error: SqlError) -> ArraySortPayload {
+fn array_sort_status(state: i32, error: OptionalSqlError) -> ArraySortPayload {
     let dimensions: Vec<ArrayDimension> = Vec::new();
     let elements: Vec<ArrayElement> = Vec::new();
     let value = ArrayPayload {
@@ -82,19 +82,19 @@ pub(crate) fn prepare_array_sort(
     available: bool,
 ) -> ArraySortPayload {
     if let ArrayValue::Error(error) = input {
-        return array_sort_status(-2, error);
+        return array_sort_status(-2, OptionalSqlError::Error(error));
     };
     if let BoolValue::Error(error) = descending {
-        return array_sort_status(-2, error);
+        return array_sort_status(-2, OptionalSqlError::Error(error));
     };
     if let BoolValue::Error(error) = nulls_first {
-        return array_sort_status(-2, error);
+        return array_sort_status(-2, OptionalSqlError::Error(error));
     };
     if let ArrayValue::Null = input {
-        return array_sort_status(0, make_sql_error(0));
+        return array_sort_status(0, OptionalSqlError::None);
     };
     if descending == BoolValue::Null || nulls_first == BoolValue::Null {
-        return array_sort_status(0, make_sql_error(0));
+        return array_sort_status(0, OptionalSqlError::None);
     };
     // An undecided input or ordering argument keeps its flavor: -3 stops on database state.
     let mut deferred_state: i32 = -3;
@@ -105,26 +105,26 @@ pub(crate) fn prepare_array_sort(
         if let BoolValue::Value(reverse) = descending {
             if let BoolValue::Value(null_order) = nulls_first {
                 let mut state: i32 = 1;
-                let mut error = make_sql_error(0);
+                let mut error = OptionalSqlError::None;
                 if value.dimensions.len() == 0 || value.dimensions[0].length < 2 {
                     state = 2;
                 } else if available == false {
                     state = -2;
                     let formatted = sql_error_format_type(value.element_type.as_str());
                     if value.dimensions.len() > 1 {
-                        error = sql_error_with_text(
+                        error = OptionalSqlError::Error(sql_error_with_text(
                             ARRAY_SORT_ARRAY_MISSING,
                             "could not identify a comparison function for type ",
                             formatted.as_str(),
                             "[]",
-                        );
+                        ));
                     } else {
-                        error = sql_error_with_text(
+                        error = OptionalSqlError::Error(sql_error_with_text(
                             ARRAY_SORT_MISSING,
                             "could not identify a comparison function for type ",
                             formatted.as_str(),
                             "",
-                        );
+                        ));
                     };
                 } else if value.elements.len() == 0 {
                     state = -1;
@@ -133,7 +133,7 @@ pub(crate) fn prepare_array_sort(
             };
         };
     };
-    array_sort_status(deferred_state, make_sql_error(0))
+    array_sort_status(deferred_state, OptionalSqlError::None)
 }
 
 pub(crate) fn array_sort_continues(input: &ArraySortPayload) -> bool {
@@ -263,7 +263,7 @@ pub(crate) fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> A
             };
             if let Int4Value::Error(failed) = compared {
                 state = -2;
-                error = failed;
+                error = OptionalSqlError::Error(failed);
             };
         };
         if state == 1 {
@@ -663,7 +663,11 @@ fn array_sort_same_element(left: ArrayElement, right: ArrayElement) -> bool {
 pub(crate) fn finish_array_sort(input: ArraySortPayload) -> ArrayValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return ArrayValue::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(unresolved_flavor);
     };
     if input.state == 0 {
         return ArrayValue::Null;

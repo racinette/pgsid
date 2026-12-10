@@ -84,7 +84,7 @@ fn jsonpath_template_named_read(
                 value: value,
                 end: position + characters.len(),
                 width: characters.len(),
-                error: 0,
+                error: JSONPATH_TEMPLATE_READ_OK,
             };
         };
         index += 1;
@@ -93,7 +93,7 @@ fn jsonpath_template_named_read(
         value: 0,
         end: position,
         width: 0,
-        error: JSONPATH_TEMPLATE_FORMAT,
+        error: JSONPATH_TEMPLATE_READ_FORMAT,
     }
 }
 

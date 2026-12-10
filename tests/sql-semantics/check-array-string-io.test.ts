@@ -390,10 +390,10 @@ pub fn array_string_partial_probe()->BoolValue {
  let first=make_sql_error(3452547);let second=make_sql_error(3452582);
  let split=sql__pg_catalog__string_to_array__umps(TextValue::Error(first.clone()),TextValue::Error(second),TextValue::Null,true,true);
  let failed=prepare_array_output(split);
- if failed.state!= -2 || failed.error!=first {return BoolValue::Value(false);};
+ if failed.state!= -2 || failed.error!=OptionalSqlError::Error(first.clone()) {return BoolValue::Value(false);};
  let null_error=sql__pg_catalog__string_to_array__umps(TextValue::Null,TextValue::Unknown,TextValue::Error(first.clone()),false,false);
  let null_error_plan=prepare_array_output(null_error);
- if null_error_plan.state!= -2 || null_error_plan.error!=first {return BoolValue::Value(false);};
+ if null_error_plan.state!= -2 || null_error_plan.error!=OptionalSqlError::Error(first.clone()) {return BoolValue::Value(false);};
  let empty=sql__pg_catalog__string_to_array__umps(make_text_value(""),TextValue::Unknown,TextValue::Unknown,false,false);
  if sql__pg_catalog__cardinality__m1rn(empty)!=make_int4_value(0) {return BoolValue::Value(false);};
  let partial=sql__pg_catalog__string_to_array__umps(make_text_value("a,b"),make_text_value(","),TextValue::Unknown,true,true);

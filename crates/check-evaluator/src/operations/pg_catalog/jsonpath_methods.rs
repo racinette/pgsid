@@ -158,7 +158,10 @@ fn jsonpath_temporal_apply(
         let mut message = "jsonpath item method .".to_owned();
         message.push_str(method_name.as_str());
         message.push_str("() can only be applied to a string");
-        return jsonpath_temporal_error_state(JSONPATH_TEMPORAL_ARGUMENT, message, false);
+        return jsonpath_temporal_from_error(
+            make_sql_error_owned(JSONPATH_TEMPORAL_ARGUMENT, message),
+            false,
+        );
     };
     if method.kind == 128 && method.left > 0 {
         return jsonpath_template_parse_context(
@@ -191,7 +194,10 @@ fn jsonpath_temporal_apply(
             let mut message = "time precision of jsonpath item method .".to_owned();
             message.push_str(method_name.as_str());
             message.push_str("() is out of range for type integer");
-            return jsonpath_temporal_error_state(JSONPATH_TEMPORAL_ARGUMENT, message, false);
+            return jsonpath_temporal_from_error(
+                make_sql_error_owned(JSONPATH_TEMPORAL_ARGUMENT, message),
+                false,
+            );
         };
         if let Int4Value::Value(number) = converted {
             precision = number;
@@ -200,7 +206,7 @@ fn jsonpath_temporal_apply(
         if let Int4Value::Unknown = converted { precision_flavor = 1; };
         if let Int4Value::Unimplemented = converted { precision_flavor = 2; };
         if converted == Int4Value::Unknown || converted == Int4Value::Unimplemented {
-            return jsonpath_temporal_state(0, 0i64, 0, 0, true, false, precision_flavor);
+            return jsonpath_temporal_state(0, 0i64, 0, true, false, precision_flavor);
         };
     };
     jsonpath_temporal_convert_session(

@@ -3,7 +3,7 @@ const RECORD_COMPARISON_UNDEFINED: u32 = 6822435;
 const RECORD_COMPARISON_COLLATION: u32 = 6844250;
 const RECORD_INPUT_ANONYMOUS: u32 = 466560;
 
-fn record_comparison_state(state: i32, error: SqlError) -> ArrayComparisonPayload {
+fn record_comparison_state(state: i32) -> ArrayComparisonPayload {
     let left: Vec<ArrayElement> = Vec::new();
     let right: Vec<ArrayElement> = Vec::new();
     ArrayComparisonPayload {
@@ -11,7 +11,22 @@ fn record_comparison_state(state: i32, error: SqlError) -> ArrayComparisonPayloa
         right: right,
         limit: 0,
         state: state,
-        error: error,
+        error: OptionalSqlError::None,
+        tail: 0,
+        value: 0,
+        flavor: 2,
+    }
+}
+
+fn record_comparison_error(error: SqlError) -> ArrayComparisonPayload {
+    let left: Vec<ArrayElement> = Vec::new();
+    let right: Vec<ArrayElement> = Vec::new();
+    ArrayComparisonPayload {
+        left: left,
+        right: right,
+        limit: 0,
+        state: -2,
+        error: OptionalSqlError::Error(error),
         tail: 0,
         value: 0,
         flavor: 2,
@@ -27,10 +42,10 @@ pub fn prepare_record_comparison(
     right_count: i32,
 ) -> ArrayComparisonPayload {
     if let CompositeValue::Error(error) = left {
-        return record_comparison_state(-2, error);
+        return record_comparison_error(error);
     };
     if let CompositeValue::Error(error) = right {
-        return record_comparison_state(-2, error);
+        return record_comparison_error(error);
     };
     let mut deferred_flavor: i32 = 0;
     if let CompositeValue::Unknown = left { deferred_flavor = 1; };
@@ -41,10 +56,10 @@ pub fn prepare_record_comparison(
         return array_comparison_unresolved(deferred_flavor, 0);
     };
     if let CompositeValue::Null = left {
-        return record_comparison_state(0, make_sql_error(0));
+        return record_comparison_state(0);
     };
     if let CompositeValue::Null = right {
-        return record_comparison_state(0, make_sql_error(0));
+        return record_comparison_state(0);
     };
     if let CompositeValue::Value(a) = left {
         if let CompositeValue::Value(b) = right {
@@ -57,7 +72,7 @@ pub fn prepare_record_comparison(
                 || a.fields.len() as i32 != left_count
                 || b.fields.len() as i32 != right_count
             {
-                return record_comparison_state(-1, make_sql_error(0));
+                return record_comparison_state(-1);
             };
             let mut limit = a.fields.len();
             let mut tail = 0;
@@ -72,14 +87,14 @@ pub fn prepare_record_comparison(
                 right: b.fields,
                 limit: limit,
                 state: 1,
-                error: make_sql_error(0),
+                error: OptionalSqlError::None,
                 tail: tail,
                 value: 0,
                 flavor: 2,
             };
         };
     };
-    record_comparison_state(-1, make_sql_error(0))
+    record_comparison_state(-1)
 }
 
 pub fn record_comparison_pair(

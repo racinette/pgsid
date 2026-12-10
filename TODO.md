@@ -490,7 +490,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 8. Narrow return types
 
-- [ ] Error codes fixed where they are raised: list every SQL error in the evaluator whose code is not
+- [x] Error codes fixed where they are raised: list every SQL error in the evaluator whose code is not
       written where the error is made (a parser that stores a pending code in a number, with 0 for
       none; a function that maps one error to another code), and refactor each into a small set of
       failures, each turned into its fixed code where the error is raised. Afterwards every code is

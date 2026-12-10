@@ -64,7 +64,11 @@ pub fn json_strip_nulls_context(input: JsonValue, arrays: BoolValue, utf8: bool)
         if let BoolValue::Value(remove) = arrays {
             let document = parse_json_array_path_document(value.source.as_str(), utf8);
             if document.state == -2 {
-                return JsonValue::Error(document.error);
+                let pending_error = document.error;
+                if let OptionalSqlError::Error(error) = pending_error {
+                    return JsonValue::Error(error);
+                };
+                return json_unresolved(unresolved_flavor);
             };
             // A document that needs its escapes decoded waits on the server's encoding.
             if document.state != 1 && utf8 == false {

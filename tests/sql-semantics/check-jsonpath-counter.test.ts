@@ -75,7 +75,8 @@ pub fn jsonpath_counter_walk_probe(identity:Int8Value,path:TextValue,expected:Te
      };
      let sequence=jsonpath_execution_walk(seeded.clone(),false);
      if sequence.unknown {return BoolValue::Unknown;};
-     if sequence.error>0 {return BoolValue::Error(make_sql_error(sequence.error));};
+     let pending_error=sequence.reported.clone();
+     if let OptionalSqlError::Error(error)=pending_error {return BoolValue::Error(error);};
      let result=jsonpath_execution_output(&seeded,&sequence,true);
      return sql__pg_catalog__jsonb_eq__tfah(result,jsonb_from_text(expected));
     };

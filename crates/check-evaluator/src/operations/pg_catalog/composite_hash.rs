@@ -1,6 +1,6 @@
 const RECORD_HASH_UNDEFINED: u32 = 6822435;
 
-fn record_hash_state(state: i32, error: SqlError) -> ArrayComparisonPayload {
+fn record_hash_state(state: i32) -> ArrayComparisonPayload {
     let left: Vec<ArrayElement> = Vec::new();
     let right: Vec<ArrayElement> = Vec::new();
     ArrayComparisonPayload {
@@ -8,7 +8,22 @@ fn record_hash_state(state: i32, error: SqlError) -> ArrayComparisonPayload {
         right: right,
         limit: 0,
         state: state,
-        error: error,
+        error: OptionalSqlError::None,
+        tail: 0,
+        value: 0,
+        flavor: 2,
+    }
+}
+
+fn record_hash_error(error: SqlError) -> ArrayComparisonPayload {
+    let left: Vec<ArrayElement> = Vec::new();
+    let right: Vec<ArrayElement> = Vec::new();
+    ArrayComparisonPayload {
+        left: left,
+        right: right,
+        limit: 0,
+        state: -2,
+        error: OptionalSqlError::Error(error),
         tail: 0,
         value: 0,
         flavor: 2,
@@ -23,16 +38,16 @@ pub(crate) fn prepare_record_hash(
 ) -> ArrayComparisonPayload {
     let checked = composite_from_coerced_value(input);
     if let CompositeValue::Error(error) = checked {
-        return record_hash_state(-2, error);
+        return record_hash_error(error);
     };
     if let Int8Value::Error(error) = seed {
-        return record_hash_state(-2, error);
+        return record_hash_error(error);
     };
     if let CompositeValue::Null = checked {
-        return record_hash_state(0, make_sql_error(0));
+        return record_hash_state(0);
     };
     if let Int8Value::Null = seed {
-        return record_hash_state(0, make_sql_error(0));
+        return record_hash_state(0);
     };
     if let Int8Value::Value(_value) = seed {
         if let CompositeValue::Value(value) = checked {
@@ -44,7 +59,7 @@ pub(crate) fn prepare_record_hash(
                     right: right,
                     limit: expected,
                     state: 1,
-                    error: make_sql_error(0),
+                    error: OptionalSqlError::None,
                     tail: 0,
                     value: 0,
                     flavor: 2,
@@ -52,7 +67,7 @@ pub(crate) fn prepare_record_hash(
             };
         };
     };
-    record_hash_state(-1, make_sql_error(0))
+    record_hash_state(-1)
 }
 
 pub(crate) fn record_hash_ready(input: &ArrayComparisonPayload) -> bool {
@@ -70,8 +85,7 @@ pub(crate) fn prepare_record_array_hash(
     if result.state == 1 && availability != 1 {
         if availability == 0 {
             if extended {
-                return record_hash_state(
-                    -2,
+                return record_hash_error(
                     sql_error_with_text(
                         RECORD_HASH_UNDEFINED,
                         "could not identify an extended hash function for type ",
@@ -80,8 +94,7 @@ pub(crate) fn prepare_record_array_hash(
                     ),
                 );
             };
-            return record_hash_state(
-                -2,
+            return record_hash_error(
                 sql_error_with_text(
                     RECORD_HASH_UNDEFINED,
                     "could not identify a hash function for type ",
@@ -90,7 +103,7 @@ pub(crate) fn prepare_record_array_hash(
                 ),
             );
         };
-        return record_hash_state(-1, make_sql_error(0));
+        return record_hash_state(-1);
     };
     result
 }

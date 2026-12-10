@@ -164,7 +164,7 @@ pub(crate) fn prepare_json_record_pending(
     let mut state: i32 = -1;
     if let CompositeValue::Unimplemented = input { state = -3; };
     if let BoolValue::Unimplemented = pretty { state = -3; };
-    let mut error = make_sql_error(0);
+    let mut error = OptionalSqlError::None;
     let fields: Vec<ArrayElement> = Vec::new();
     let values: Vec<JsonbInput> = Vec::new();
     if let CompositeValue::Null = input {
@@ -176,13 +176,13 @@ pub(crate) fn prepare_json_record_pending(
     let input_error = input.clone();
     if let CompositeValue::Error(value) = input_error {
         state = -2;
-        error = value;
+        error = OptionalSqlError::Error(value);
     };
     let pretty_error = pretty.clone();
     if let BoolValue::Error(value) = pretty_error {
         if state != -2 {
             state = -2;
-            error = value;
+            error = OptionalSqlError::Error(value);
         };
     };
     if state != -2 && state != 0 {
@@ -304,7 +304,11 @@ pub(crate) fn append_json_record(
 fn json_record_arguments(input: JsonRecordInputPayload) -> JsonbArguments {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return JsonbArguments::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return JsonbArguments::Error(error);
+        };
+        return jsonb_arguments_unresolved(unresolved_flavor);
     };
     if input.state == 0 {
         return JsonbArguments::Null;
@@ -340,7 +344,11 @@ fn json_record_value(input: JsonRecordInputPayload, pretty: BoolValue, utf8: boo
 
 pub(crate) fn json_record_input(input: JsonRecordInputPayload, utf8: bool) -> JsonbInput {
     if input.state == -2 {
-        return JsonbInput::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return JsonbInput::Error(error);
+        };
+        return JsonbInput::Unknown;
     };
     let pretty = BoolValue::Value(false);
     let converted = json_record_value(input, pretty, utf8);
@@ -352,7 +360,11 @@ pub(crate) fn json_record_input(input: JsonRecordInputPayload, utf8: bool) -> Js
 
 pub(crate) fn jsonb_record_input(input: JsonRecordInputPayload) -> JsonbInput {
     if input.state == -2 {
-        return JsonbInput::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return JsonbInput::Error(error);
+        };
+        return JsonbInput::Unknown;
     };
     let batch = json_record_arguments(input);
     let converted = jsonb_build(batch, true);

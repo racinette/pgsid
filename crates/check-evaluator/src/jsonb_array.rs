@@ -1,7 +1,7 @@
 #[derive(Clone)]
 pub struct JsonbArrayInputPayload {
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub dimensions: Vec<ArrayDimension>,
     pub elements: Vec<ArrayElement>,
     pub values: Vec<JsonbInput>,
@@ -62,7 +62,11 @@ pub(crate) fn jsonb_array_input_arguments(input: JsonbArrayInputPayload) -> Json
     let mut unresolved_flavor: i32 = 0;
     if input.state == -3 { unresolved_flavor = 1; };
     if input.state == -2 {
-        return JsonbArguments::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return JsonbArguments::Error(error);
+        };
+        return jsonb_arguments_unresolved(unresolved_flavor);
     };
     if input.state == 0 {
         return JsonbArguments::Null;

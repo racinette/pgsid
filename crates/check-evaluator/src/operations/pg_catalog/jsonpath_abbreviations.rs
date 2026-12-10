@@ -29,7 +29,7 @@ fn jsonpath_abbreviation_resolve(
     if let Int4Value::Value(east) = seconds {
         let west = 0 - east;
         if local.kind == 3 {
-            return jsonpath_temporal_state(3, local.value, west, 0, false, false, 0);
+            return jsonpath_temporal_state(3, local.value, west, false, false, 0);
         };
         let shifted = sql__pg_catalog__int8pl__1v1h(
             Int8Value::Value(local.value),
@@ -38,13 +38,12 @@ fn jsonpath_abbreviation_resolve(
         if let Int8Value::Value(value) = shifted {
             let checked = make_timestamp_value(value);
             if let TimestampValue::Value(number) = checked {
-                return jsonpath_temporal_state(5, number, west, 0, false, false, 0);
+                return jsonpath_temporal_state(5, number, west, false, false, 0);
             };
         };
         if template {
-            return jsonpath_template_error_message(
-                JSONPATH_TEMPLATE_RANGE,
-                "timestamptz out of range",
+            return jsonpath_temporal_from_error(
+                make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamptz out of range"),
                 false,
             );
         };
@@ -56,7 +55,7 @@ fn jsonpath_abbreviation_resolve(
     if local.flavor > lookup_flavor {
         lookup_flavor = local.flavor;
     };
-    jsonpath_temporal_state(local.kind, local.value, 0, 0, true, false, lookup_flavor)
+    jsonpath_temporal_state(local.kind, local.value, 0, true, false, lookup_flavor)
 }
 
 fn jsonpath_temporal_decode_context(
@@ -103,7 +102,6 @@ fn jsonpath_temporal_decode_context(
             value: local.value,
             zone: 0,
             error: local.error,
-            error_message: local.error_message,
             unknown: local.unknown,
             hard: local.hard,
             flavor: local.flavor,

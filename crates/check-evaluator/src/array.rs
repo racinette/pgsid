@@ -34,7 +34,7 @@ pub enum ArrayArguments {
 pub struct ArrayOutputPayload {
     pub null_bitmap: BoolValue,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub dimensions: Vec<ArrayDimension>,
     pub elements: Vec<ArrayElement>,
 }
@@ -230,7 +230,7 @@ pub(crate) fn make_array_conversion() -> ArrayOutputPayload {
     ArrayOutputPayload {
         null_bitmap: BoolValue::Value(false),
         state: 1,
-        error: make_sql_error(0),
+        error: OptionalSqlError::None,
         dimensions: dimensions,
         elements: elements,
     }
@@ -261,7 +261,7 @@ pub(crate) fn append_array_conversion(
         let checked = element.clone();
         if let ArrayElement::Error(value) = checked {
             state = -2;
-            error = value;
+            error = OptionalSqlError::Error(value);
         };
     };
     if state == 1 {
@@ -305,7 +305,11 @@ pub(crate) fn array_conversion_arguments(
         if earlier_flavor > 0 {
             return array_arguments_unresolved(earlier_flavor);
         };
-        return ArrayArguments::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayArguments::Error(error);
+        };
+        return array_arguments_unresolved(unresolved_flavor);
     };
     if input.state != 1 {
         return array_arguments_unresolved(array_output_flavor(input.state, unresolved_flavor));
@@ -324,13 +328,13 @@ pub fn prepare_array_output(input: ArrayValue) -> ArrayOutputPayload {
         return ArrayOutputPayload {
             null_bitmap: value.null_bitmap,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             dimensions: value.dimensions,
             elements: value.elements,
         };
     };
     let mut state = -1;
-    let mut error = make_sql_error(0);
+    let mut error = OptionalSqlError::None;
     if let ArrayValue::Unknown = input {
         state = -3;
     };
@@ -339,7 +343,7 @@ pub fn prepare_array_output(input: ArrayValue) -> ArrayOutputPayload {
     };
     if let ArrayValue::Error(value) = input {
         state = -2;
-        error = value;
+        error = OptionalSqlError::Error(value);
     };
     let dimensions: Vec<ArrayDimension> = Vec::new();
     let elements: Vec<ArrayElement> = Vec::new();
@@ -1626,35 +1630,24 @@ fn array_text_failure(
     })
 }
 
-fn array_text_result(
-    dimensions: Vec<ArrayDimension>,
-    input: Vec<ArrayTextEvent>,
-    error: u32,
-    raw: &str,
-) -> ArrayTextPlan {
-    let mut events = input;
-    if error != 0 {
-        if error == ARRAY_TEXT_INVALID {
-            events.push(ArrayTextEvent::Error(sql_error_with_text(
-                error,
-                "malformed array literal: \"",
-                raw,
-                "\"",
-            )));
-        } else if error == SQL_ERROR_PROGRAM_LIMIT {
-            events.push(ArrayTextEvent::Error(make_sql_error_message(
-                error,
-                "array size exceeds the maximum allowed (134217727)",
-            )));
-        } else {
-            events.push(ArrayTextEvent::Error(make_sql_error(error)));
-        };
-    };
+fn array_text_ok(dimensions: Vec<ArrayDimension>, events: Vec<ArrayTextEvent>) -> ArrayTextPlan {
     ArrayTextPlan::Value(ArrayTextPayload {
         state: 1,
         dimensions: dimensions,
         events: events,
     })
+}
+
+fn array_text_malformed(
+    dimensions: Vec<ArrayDimension>,
+    events: Vec<ArrayTextEvent>,
+    raw: &str,
+) -> ArrayTextPlan {
+    array_text_failure(
+        dimensions,
+        events,
+        sql_error_with_text(ARRAY_TEXT_INVALID, "malformed array literal: \"", raw, "\""),
+    )
 }
 
 pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayTextPlan {
@@ -1671,8 +1664,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
     let mut dimensions: Vec<ArrayDimension> = Vec::new();
     let mut events: Vec<ArrayTextEvent> = Vec::new();
     if let TextValue::Error(error) = input {
-        events.push(ArrayTextEvent::Error(error));
-        return array_text_result(dimensions, events, 0, "");
+        return array_text_failure(dimensions, events, error);
     };
     if let TextValue::Value(value) = input {
         let characters: Vec<char> = value.chars().collect();
@@ -1703,7 +1695,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
             };
             if first.found == false {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                return array_text_malformed(dimensions, events, value.as_str());
             };
             position = first.next;
             let mut lower: i64 = 1i64;
@@ -1715,13 +1707,13 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                     return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
                 };
                 if last.found == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 upper = last.value;
                 position = last.next;
             };
             if position >= source.characters.len() || source.characters[position] != ']' {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                return array_text_malformed(dimensions, events, value.as_str());
             };
             if upper < lower {
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_ARRAY_SUBSCRIPT, "upper bound cannot be less than lower bound"));
@@ -1731,7 +1723,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array upper bound is too large: 2147483647"));
             };
             if length > 2147483647i64 {
-                return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT, value.as_str());
+                return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array size exceeds the maximum allowed (134217727)"));
             };
             dimensions[rank] = ArrayDimension {
                 lower: lower as i32,
@@ -1743,12 +1735,12 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
         let mut frozen = rank > 0;
         if frozen {
             if position >= source.characters.len() || source.characters[position] != '=' {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                return array_text_malformed(dimensions, events, value.as_str());
             };
             position = array_text_skip_space(&source, position + 1);
         };
         if position >= source.characters.len() || source.characters[position] != '{' {
-            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+            return array_text_malformed(dimensions, events, value.as_str());
         };
         let mut nesting: usize = 0;
         let mut count: usize = 0;
@@ -1759,11 +1751,11 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             position = token.next;
             let kind = token.kind;
             if kind == 0 {
-                return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                return array_text_malformed(dimensions, events, value.as_str());
             };
             if kind == 1 {
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 if nesting >= 6 {
                     return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "number of array dimensions exceeds the maximum allowed (6)"));
@@ -1775,7 +1767,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 nesting += 1;
                 if nesting > rank {
                     if frozen {
-                        return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                        return array_text_malformed(dimensions, events, value.as_str());
                     };
                     rank = nesting;
                 };
@@ -1783,7 +1775,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 2 {
                 let level = levels[nesting - 1];
                 if level.length > 0 && expect_delimiter == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 nesting = nesting - 1;
                 if nesting > 0 {
@@ -1800,14 +1792,14 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                         length: level.length,
                     };
                 } else if dimension.length != level.length {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 expect_delimiter = true;
                 completed = nesting == 0;
             };
             if kind == 3 {
                 if expect_delimiter == false {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 expect_delimiter = false;
             };
@@ -1815,7 +1807,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 4 {
                 let text = token.text.clone();
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 events.push(ArrayTextEvent::Text(text));
                 element = true;
@@ -1823,7 +1815,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
             if kind == 5 {
                 let text = token.text;
                 if expect_delimiter {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 if nulls == 1 {
                     events.push(ArrayTextEvent::Null);
@@ -1831,7 +1823,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                     events.push(ArrayTextEvent::Text(text));
                 } else {
                     events.push(ArrayTextEvent::Unknown);
-                    return array_text_result(dimensions, events, 0, "");
+                    return array_text_ok(dimensions, events);
                 };
                 element = true;
             };
@@ -1839,7 +1831,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 count += 1;
                 frozen = true;
                 if nesting != rank {
-                    return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+                    return array_text_malformed(dimensions, events, value.as_str());
                 };
                 let level = levels[nesting - 1];
                 levels[nesting - 1] = ArrayDimension {
@@ -1851,7 +1843,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
         }
         position = array_text_skip_space(&source, position);
         if position != source.characters.len() {
-            return array_text_result(dimensions, events, ARRAY_TEXT_INVALID, value.as_str());
+            return array_text_malformed(dimensions, events, value.as_str());
         };
         let mut result_dimensions: Vec<ArrayDimension> = Vec::new();
         if count > 0 {
@@ -1861,7 +1853,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 index += 1;
             }
         };
-        return array_text_result(result_dimensions, events, 0, "");
+        return array_text_ok(result_dimensions, events);
     };
     array_text_plan_unresolved(unresolved_flavor)
 }
@@ -2370,7 +2362,7 @@ pub struct ArrayComparisonPayload {
     pub right: Vec<ArrayElement>,
     pub limit: usize,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub tail: i32,
     pub value: i32,
     // For an unresolved payload: 1 when only database state stopped it, 2 otherwise.
@@ -2390,7 +2382,7 @@ pub(crate) fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayCompa
         right: right,
         limit: 0,
         state: -1,
-        error: make_sql_error(0),
+        error: OptionalSqlError::None,
         tail: 0,
         value: value,
         flavor: flavor,
@@ -2407,7 +2399,7 @@ pub(crate) fn array_comparison_flavor(input: &ArrayComparisonPayload, flavor: i3
     flavor
 }
 
-fn array_comparison_state(state: i32, error: SqlError, value: i32) -> ArrayComparisonPayload {
+fn array_comparison_state(state: i32, value: i32) -> ArrayComparisonPayload {
     let left: Vec<ArrayElement> = Vec::new();
     let right: Vec<ArrayElement> = Vec::new();
     ArrayComparisonPayload {
@@ -2415,7 +2407,22 @@ fn array_comparison_state(state: i32, error: SqlError, value: i32) -> ArrayCompa
         right: right,
         limit: 0,
         state: state,
-        error: error,
+        error: OptionalSqlError::None,
+        tail: 0,
+        value: value,
+        flavor: 2,
+    }
+}
+
+fn array_comparison_error(error: SqlError, value: i32) -> ArrayComparisonPayload {
+    let left: Vec<ArrayElement> = Vec::new();
+    let right: Vec<ArrayElement> = Vec::new();
+    ArrayComparisonPayload {
+        left: left,
+        right: right,
+        limit: 0,
+        state: -2,
+        error: OptionalSqlError::Error(error),
         tail: 0,
         value: value,
         flavor: 2,
@@ -2465,10 +2472,10 @@ pub fn prepare_array_comparison(
     available: bool,
 ) -> ArrayComparisonPayload {
     if let ArrayValue::Error(error) = left {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Error(error) = right {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     let mut deferred_flavor: i32 = 0;
     if let ArrayValue::Unknown = left { deferred_flavor = 1; };
@@ -2479,16 +2486,15 @@ pub fn prepare_array_comparison(
         return array_comparison_unresolved(deferred_flavor, 0);
     };
     if let ArrayValue::Null = left {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Null = right {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Value(a) = left {
         if let ArrayValue::Value(b) = right {
             if a.element_type != b.element_type || a.element_kind != b.element_kind {
-                return array_comparison_state(
-                    -2,
+                return array_comparison_error(
                     make_sql_error_message(
                         ARRAY_COMPARISON_TYPE_MISMATCH,
                         "cannot compare arrays of different element types",
@@ -2498,13 +2504,12 @@ pub fn prepare_array_comparison(
             };
             let tail = array_shape_order(&a, &b);
             if equality && tail != 0 {
-                return array_comparison_state(2, make_sql_error(0), 1);
+                return array_comparison_state(2, 1);
             };
             if available == false {
                 let formatted = sql_error_format_type(a.element_type.as_str());
                 if equality {
-                    return array_comparison_state(
-                        -2,
+                    return array_comparison_error(
                         sql_error_with_text(
                             ARRAY_COMPARISON_UNDEFINED,
                             "could not identify an equality operator for type ",
@@ -2514,8 +2519,7 @@ pub fn prepare_array_comparison(
                         0,
                     );
                 };
-                return array_comparison_state(
-                    -2,
+                return array_comparison_error(
                     sql_error_with_text(
                         ARRAY_COMPARISON_UNDEFINED,
                         "could not identify a comparison function for type ",
@@ -2534,20 +2538,24 @@ pub fn prepare_array_comparison(
                 right: b.elements,
                 limit: limit,
                 state: 1,
-                error: make_sql_error(0),
+                error: OptionalSqlError::None,
                 tail: tail,
                 value: 0,
                 flavor: 2,
             };
         };
     };
-    array_comparison_state(-1, make_sql_error(0), 0)
+    array_comparison_state(-1, 0)
 }
 
 pub(crate) fn array_comparison_initial(input: &ArrayComparisonPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return Int4Value::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return Int4Value::Error(error);
+        };
+        return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
     };
     if input.state == -1 {
         return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -2739,7 +2747,11 @@ pub fn prepare_array_membership(
 pub fn array_membership_initial(input: &ArrayComparisonPayload, all: bool) -> BoolValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return BoolValue::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return BoolValue::Error(error);
+        };
+        return bool_unresolved(array_comparison_flavor(input, unresolved_flavor));
     };
     if input.state == -1 {
         return bool_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -2882,7 +2894,11 @@ pub fn finish_array_coercion(
     if let ArrayArguments::Unknown = converted { unresolved_flavor = 1; };
     if let ArrayArguments::Unimplemented = converted { unresolved_flavor = 2; };
     if input.state == -2 {
-        return ArrayValue::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(array_output_flavor(input.state, unresolved_flavor));
     };
     if input.state == -1 || input.state == -3 {
         return array_unresolved(array_output_flavor(input.state, unresolved_flavor));
@@ -3157,10 +3173,10 @@ pub(crate) fn prepare_array_bucket(
     byte_order: i32,
 ) -> ArrayComparisonPayload {
     if let ArrayElement::Error(error) = needle {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Error(error) = input {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     let mut deferred_flavor: i32 = 0;
     if let ArrayElement::Unknown = needle { deferred_flavor = 1; };
@@ -3171,14 +3187,14 @@ pub(crate) fn prepare_array_bucket(
         return array_comparison_unresolved(deferred_flavor, 0);
     };
     if let ArrayElement::Null = needle {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Null = input {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Value(array) = input {
         if array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error_message(ARRAY_BUCKET_MULTIDIMENSIONAL, "thresholds must be one-dimensional array"), 0);
+            return array_comparison_error(make_sql_error_message(ARRAY_BUCKET_MULTIDIMENSIONAL, "thresholds must be one-dimensional array"), 0);
         };
         let mut known_null = false;
         let mut unknown_null = false;
@@ -3187,7 +3203,7 @@ pub(crate) fn prepare_array_bucket(
         while position < array.elements.len() {
             let cell = array.elements[position].clone();
             if let ArrayElement::Error(error) = cell {
-                return array_comparison_state(-2, error, 0);
+                return array_comparison_error(error, 0);
             };
             if let ArrayElement::Null = cell {
                 known_null = true;
@@ -3202,15 +3218,14 @@ pub(crate) fn prepare_array_bucket(
             position += 1;
         }
         if known_null {
-            return array_comparison_state(-2, make_sql_error_message(ARRAY_BUCKET_NULL_ELEMENT, "thresholds array must not contain NULLs"), 0);
+            return array_comparison_error(make_sql_error_message(ARRAY_BUCKET_NULL_ELEMENT, "thresholds array must not contain NULLs"), 0);
         };
         if unknown_null {
             return array_comparison_unresolved(null_flavor, 0);
         };
         if available == false {
             let formatted = sql_error_format_type(array.element_type.as_str());
-            return array_comparison_state(
-                -2,
+            return array_comparison_error(
                 sql_error_with_text(
                     ARRAY_COMPARISON_UNDEFINED,
                     "could not identify an equality operator for type ",
@@ -3231,13 +3246,13 @@ pub(crate) fn prepare_array_bucket(
             left: thresholds.elements,
             right: needles,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             tail: 0,
             value: 0,
             flavor: 2,
         };
     };
-    array_comparison_state(-1, make_sql_error(0), 0)
+    array_comparison_state(-1, 0)
 }
 
 pub(crate) fn array_bucket_limit(input: &ArrayComparisonPayload) -> Int4Value {
@@ -3341,23 +3356,23 @@ pub fn prepare_array_search(
     available: bool,
 ) -> ArrayComparisonPayload {
     if let ArrayValue::Error(error) = input {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayElement::Error(error) = needle {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let Int4Value::Error(error) = start {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Null = input {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Value(array) = input {
         if array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "searching for elements in multidimensional arrays is not supported"), 0);
+            return array_comparison_error(make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "searching for elements in multidimensional arrays is not supported"), 0);
         };
         if array.dimensions.len() == 0 {
-            return array_comparison_state(2, make_sql_error(0), 0);
+            return array_comparison_state(2, 0);
         };
         let mut needle_null = false;
         let mut needle_unknown = false;
@@ -3397,20 +3412,20 @@ pub fn prepare_array_search(
             search_flavor = cell_flavor;
         };
         if needle_null && known_null == false && unknown_null == false {
-            return array_comparison_state(2, make_sql_error(0), 0);
+            return array_comparison_state(2, 0);
         };
         if provided {
             if start == Int4Value::Unknown {
                 return array_comparison_unresolved(1, 0);
             };
             if start == Int4Value::Unimplemented {
-                return array_comparison_state(-1, make_sql_error(0), 0);
+                return array_comparison_state(-1, 0);
             };
             if start == Int4Value::Null {
                 if known_null == false && (needle_unknown || (needle_null && unknown_null)) {
                     return array_comparison_unresolved(search_flavor, 0);
                 };
-                return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_NULL_START, "initial position must not be null"), 0);
+                return array_comparison_error(make_sql_error_message(ARRAY_SEARCH_NULL_START, "initial position must not be null"), 0);
             };
         };
         if available == false {
@@ -3418,8 +3433,7 @@ pub fn prepare_array_search(
                 return array_comparison_unresolved(search_flavor, 0);
             };
             let formatted = sql_error_format_type(array.element_type.as_str());
-            return array_comparison_state(
-                -2,
+            return array_comparison_error(
                 sql_error_with_text(
                     ARRAY_COMPARISON_UNDEFINED,
                     "could not identify an equality operator for type ",
@@ -3449,7 +3463,7 @@ pub fn prepare_array_search(
             left: array.elements,
             right: needles,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             tail: lower,
             value: offset as i32,
             flavor: 2,
@@ -3465,7 +3479,11 @@ pub fn prepare_array_search(
 pub fn array_search_initial(input: &ArrayComparisonPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return Int4Value::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return Int4Value::Error(error);
+        };
+        return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
     };
     if input.state == -1 {
         return int4_unresolved(array_comparison_flavor(input, unresolved_flavor));
@@ -3576,28 +3594,27 @@ pub fn prepare_array_rewrite(
     available: bool,
 ) -> ArrayComparisonPayload {
     if let ArrayValue::Error(error) = input {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayElement::Error(error) = needle {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayElement::Error(error) = replacement {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Null = input {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Value(array) = input {
         if array.elements.len() == 0 {
-            return array_comparison_state(2, make_sql_error(0), 0);
+            return array_comparison_state(2, 0);
         };
         if remove && array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "removing elements from multidimensional arrays is not supported"), 0);
+            return array_comparison_error(make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "removing elements from multidimensional arrays is not supported"), 0);
         };
         if available == false {
             let formatted = sql_error_format_type(array.element_type.as_str());
-            return array_comparison_state(
-                -2,
+            return array_comparison_error(
                 sql_error_with_text(
                     ARRAY_COMPARISON_UNDEFINED,
                     "could not identify an equality operator for type ",
@@ -3615,7 +3632,7 @@ pub fn prepare_array_rewrite(
             left: array.elements,
             right: queries,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             tail: 0,
             value: 0,
             flavor: 2,
@@ -3736,7 +3753,11 @@ pub fn finish_array_rewrite(
     if let ArrayArguments::Unimplemented = values { unresolved_flavor = 2; };
     if let BoolValue::Unimplemented = changed { unresolved_flavor = 2; };
     if plan.state == -2 {
-        return ArrayValue::Error(plan.error.clone());
+        let pending_error = plan.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(array_comparison_flavor(plan, unresolved_flavor));
     };
     if plan.state == -1 {
         return array_unresolved(array_comparison_flavor(plan, unresolved_flavor));
@@ -3813,7 +3834,7 @@ pub struct ArraySortPayload {
     pub phase: i32,
     pub tie: i32,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub descending: bool,
     pub nulls_first: bool,
 }
@@ -3829,10 +3850,10 @@ pub fn prepare_array_hash(
     available: bool,
 ) -> ArrayComparisonPayload {
     if let ArrayValue::Error(error) = input {
-        return array_comparison_state(-2, error, 1);
+        return array_comparison_error(error, 1);
     };
     if let Int8Value::Error(error) = seed {
-        return array_comparison_state(-2, error, 1);
+        return array_comparison_error(error, 1);
     };
     let mut deferred_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { deferred_flavor = 1; };
@@ -3843,16 +3864,15 @@ pub fn prepare_array_hash(
         return array_comparison_unresolved(deferred_flavor, 1);
     };
     if let ArrayValue::Null = input {
-        return array_comparison_state(0, make_sql_error(0), 1);
+        return array_comparison_state(0, 1);
     };
     if seed == Int8Value::Null {
-        return array_comparison_state(0, make_sql_error(0), 1);
+        return array_comparison_state(0, 1);
     };
     if let ArrayValue::Value(value) = input {
         if available == false {
             let formatted = sql_error_format_type(value.element_type.as_str());
-            return array_comparison_state(
-                -2,
+            return array_comparison_error(
                 sql_error_with_text(
                     ARRAY_COMPARISON_UNDEFINED,
                     "could not identify a hash function for type ",
@@ -3869,13 +3889,13 @@ pub fn prepare_array_hash(
             right: right,
             limit: limit,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             tail: 0,
             value: 1,
             flavor: 2,
         };
     };
-    array_comparison_state(-1, make_sql_error(0), 1)
+    array_comparison_state(-1, 1)
 }
 
 pub(crate) fn array_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value {

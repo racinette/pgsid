@@ -5,6 +5,14 @@ const DT_STATE_INTERVAL_OVERFLOW: u32 = 3452585;
 const DT_STATE_BAD_TIMEZONE: u32 = 3452619;
 const DT_STATE_BAD_ZONE_ABBREV: u32 = 25194240;
 
+const DT_FAILURE_NONE: i32 = 0;
+const DT_FAILURE_INVALID: i32 = 1;
+const DT_FAILURE_FIELD_OVERFLOW: i32 = 2;
+const DT_FAILURE_TZDISP_OVERFLOW: i32 = 3;
+const DT_FAILURE_INTERVAL_OVERFLOW: i32 = 4;
+const DT_FAILURE_BAD_TIMEZONE: i32 = 5;
+const DT_FAILURE_BAD_ZONE_ABBREV: i32 = 6;
+
 const DTERR_BAD_FORMAT: i32 = 1;
 const DTERR_FIELD_OVERFLOW: i32 = 2;
 const DTERR_MD_FIELD_OVERFLOW: i32 = 3;
@@ -2915,10 +2923,10 @@ struct DtOutcome {
     state: i32,
     value: i64,
     zone: i32,
-    error: u32,
+    error: i32,
 }
 
-fn dt_make_outcome(state: i32, value: i64, zone: i32, error: u32) -> DtOutcome {
+fn dt_make_outcome(state: i32, value: i64, zone: i32, error: i32) -> DtOutcome {
     DtOutcome {
         state: state,
         value: value,
@@ -2928,22 +2936,22 @@ fn dt_make_outcome(state: i32, value: i64, zone: i32, error: u32) -> DtOutcome {
 }
 
 fn dt_value(value: i64) -> DtOutcome {
-    dt_make_outcome(0, value, 0, 0)
+    dt_make_outcome(0, value, 0, DT_FAILURE_NONE)
 }
 
 fn dt_outcome_undecided() -> DtOutcome {
-    dt_make_outcome(2, 0i64, 0, 0)
+    dt_make_outcome(2, 0i64, 0, DT_FAILURE_NONE)
 }
 
 fn dt_outcome_unimplemented() -> DtOutcome {
-    dt_make_outcome(3, 0i64, 0, 0)
+    dt_make_outcome(3, 0i64, 0, DT_FAILURE_NONE)
 }
 
-fn dt_failed(state: u32) -> DtOutcome {
-    dt_make_outcome(1, 0i64, 0, state)
+fn dt_failed(failure: i32) -> DtOutcome {
+    dt_make_outcome(1, 0i64, 0, failure)
 }
 
-// DateTimeParseError's SQLSTATE for each code; any other one, such as DecodeDateTime's "only a
+// DateTimeParseError's failure kind for each code; any other one, such as DecodeDateTime's "only a
 // time", is a syntax error.
 fn dt_error_outcome(error: i32) -> DtOutcome {
     if error == DT_UNDECIDED {
@@ -2953,21 +2961,21 @@ fn dt_error_outcome(error: i32) -> DtOutcome {
         return dt_outcome_unimplemented();
     };
     if error == DTERR_FIELD_OVERFLOW || error == DTERR_MD_FIELD_OVERFLOW {
-        return dt_failed(DT_STATE_FIELD_OVERFLOW);
+        return dt_failed(DT_FAILURE_FIELD_OVERFLOW);
     };
     if error == DTERR_INTERVAL_OVERFLOW {
-        return dt_failed(DT_STATE_INTERVAL_OVERFLOW);
+        return dt_failed(DT_FAILURE_INTERVAL_OVERFLOW);
     };
     if error == DTERR_TZDISP_OVERFLOW {
-        return dt_failed(DT_STATE_TZDISP_OVERFLOW);
+        return dt_failed(DT_FAILURE_TZDISP_OVERFLOW);
     };
     if error == DTERR_BAD_TIMEZONE {
-        return dt_failed(DT_STATE_BAD_TIMEZONE);
+        return dt_failed(DT_FAILURE_BAD_TIMEZONE);
     };
     if error == DTERR_BAD_ZONE_ABBREV {
-        return dt_failed(DT_STATE_BAD_ZONE_ABBREV);
+        return dt_failed(DT_FAILURE_BAD_ZONE_ABBREV);
     };
-    dt_failed(DT_STATE_INVALID)
+    dt_failed(DT_FAILURE_INVALID)
 }
 
 fn dt_same(left: DtOutcome, right: DtOutcome) -> bool {
@@ -3003,7 +3011,7 @@ fn dt_local_seconds(decoded: DtDecoded) -> DtLocal {
 // tm2timestamp before the zone: state 0 the local microseconds, 1 out of range.
 fn dt_local_timestamp(decoded: DtDecoded) -> DtOutcome {
     if dt_valid_julian(decoded.year, decoded.mon) == false {
-        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_FAILURE_FIELD_OVERFLOW);
     };
     let date = (dt_date2j(decoded.year, decoded.mon, decoded.mday) as i64) - 2451545i64;
     let time = (((decoded.hour as i64) * 60i64 + (decoded.minute as i64)) * 60i64
@@ -3011,20 +3019,20 @@ fn dt_local_timestamp(decoded: DtDecoded) -> DtOutcome {
         * 1000000i64
         + (decoded.fsec as i64);
     if date > 106751991i64 || date < -106751991i64 {
-        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_FAILURE_FIELD_OVERFLOW);
     };
     let days = date * 86400000000i64;
     if (time > 0i64 && days > 9223372036854775807i64 - time)
         || (time < 0i64 && days < (-9223372036854775807i64 - 1i64) - time)
     {
-        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_FAILURE_FIELD_OVERFLOW);
     };
     dt_value(days + time)
 }
 
 fn dt_timestamp_in_range(value: i64) -> DtOutcome {
     if value < -211813488000000000i64 || value >= 9223371331200000000i64 {
-        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_FAILURE_FIELD_OVERFLOW);
     };
     dt_value(value)
 }
@@ -3085,18 +3093,18 @@ fn dt_finish(kind: i32, decoded: DtDecoded, offset: DtOutcome) -> DtOutcome {
         return dt_value(-9223372036854775807i64 - 1i64);
     };
     if decoded.dtype != DTK_DATE {
-        return dt_failed(DT_STATE_INVALID);
+        return dt_failed(DT_FAILURE_INVALID);
     };
     if decoded.current {
         return dt_outcome_undecided();
     };
     if kind == 0 {
         if dt_valid_julian(decoded.year, decoded.mon) == false {
-            return dt_make_outcome(1, 0i64, 1, DT_STATE_FIELD_OVERFLOW);
+            return dt_make_outcome(1, 0i64, 1, DT_FAILURE_FIELD_OVERFLOW);
         };
         let date = (dt_date2j(decoded.year, decoded.mon, decoded.mday) as i64) - 2451545i64;
         if date < -2451545i64 || date >= 2145031949i64 {
-            return dt_make_outcome(1, 0i64, 1, DT_STATE_FIELD_OVERFLOW);
+            return dt_make_outcome(1, 0i64, 1, DT_FAILURE_FIELD_OVERFLOW);
         };
         return dt_value(date);
     };
@@ -3114,7 +3122,7 @@ fn dt_finish(kind: i32, decoded: DtDecoded, offset: DtOutcome) -> DtOutcome {
     if (shift > 0i64 && local.value > 9223372036854775807i64 - shift)
         || (shift < 0i64 && local.value < (-9223372036854775807i64 - 1i64) - shift)
     {
-        return dt_make_outcome(1, 0i64, 2, DT_STATE_FIELD_OVERFLOW);
+        return dt_make_outcome(1, 0i64, 2, DT_FAILURE_FIELD_OVERFLOW);
     };
     dt_timestamp_in_range(local.value + shift)
 }
@@ -3273,7 +3281,7 @@ fn dt_outcome_flavor(outcome: DtOutcome) -> i32 {
 }
 
 fn dt_outcome_sql_error(outcome: DtOutcome, datatype: &str, raw: &str) -> SqlError {
-    if outcome.error == DT_STATE_FIELD_OVERFLOW {
+    if outcome.error == DT_FAILURE_FIELD_OVERFLOW {
         if outcome.zone == 1 {
             return sql_error_with_text(
                 DT_STATE_FIELD_OVERFLOW,
@@ -3297,7 +3305,7 @@ fn dt_outcome_sql_error(outcome: DtOutcome, datatype: &str, raw: &str) -> SqlErr
             "\"",
         );
     };
-    if outcome.error == DT_STATE_INTERVAL_OVERFLOW {
+    if outcome.error == DT_FAILURE_INTERVAL_OVERFLOW {
         return sql_error_with_text(
             DT_STATE_INTERVAL_OVERFLOW,
             "interval field value out of range: \"",
@@ -3305,7 +3313,7 @@ fn dt_outcome_sql_error(outcome: DtOutcome, datatype: &str, raw: &str) -> SqlErr
             "\"",
         );
     };
-    if outcome.error == DT_STATE_TZDISP_OVERFLOW {
+    if outcome.error == DT_FAILURE_TZDISP_OVERFLOW {
         return sql_error_with_text(
             DT_STATE_TZDISP_OVERFLOW,
             "time zone displacement out of range: \"",
@@ -3313,17 +3321,20 @@ fn dt_outcome_sql_error(outcome: DtOutcome, datatype: &str, raw: &str) -> SqlErr
             "\"",
         );
     };
-    if outcome.error == DT_STATE_INVALID {
-        return sql_error_with_two_texts(
-            DT_STATE_INVALID,
-            "invalid input syntax for type ",
-            datatype,
-            ": \"",
-            raw,
-            "\"",
-        );
+    if outcome.error == DT_FAILURE_BAD_TIMEZONE {
+        return make_sql_error(DT_STATE_BAD_TIMEZONE);
     };
-    make_sql_error(outcome.error)
+    if outcome.error == DT_FAILURE_BAD_ZONE_ABBREV {
+        return make_sql_error(DT_STATE_BAD_ZONE_ABBREV);
+    };
+    sql_error_with_two_texts(
+        DT_STATE_INVALID,
+        "invalid input syntax for type ",
+        datatype,
+        ": \"",
+        raw,
+        "\"",
+    )
 }
 
 fn dt_date_value(outcome: DtOutcome, raw: &str) -> DateValue {

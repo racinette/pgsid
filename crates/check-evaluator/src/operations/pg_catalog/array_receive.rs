@@ -20,11 +20,11 @@ pub struct ArrayReceivePlan {
     pub dimensions: Vec<ArrayDimension>,
     pub state: i32,
     pub flavor: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub leftover: bool,
 }
 
-fn array_receive_stopped(state: i32, flavor: i32, error: SqlError) -> ArrayReceivePlan {
+fn array_receive_stopped(state: i32, flavor: i32) -> ArrayReceivePlan {
     let cells: Vec<ByteaValue> = Vec::new();
     let dimensions: Vec<ArrayDimension> = Vec::new();
     ArrayReceivePlan {
@@ -32,13 +32,22 @@ fn array_receive_stopped(state: i32, flavor: i32, error: SqlError) -> ArrayRecei
         dimensions: dimensions,
         state: state,
         flavor: flavor,
-        error: error,
+        error: OptionalSqlError::None,
         leftover: false,
     }
 }
 
 fn array_receive_failed(state: i32, error: SqlError) -> ArrayReceivePlan {
-    array_receive_stopped(state, 0, error)
+    let cells: Vec<ByteaValue> = Vec::new();
+    let dimensions: Vec<ArrayDimension> = Vec::new();
+    ArrayReceivePlan {
+        cells: cells,
+        dimensions: dimensions,
+        state: state,
+        flavor: 0,
+        error: OptionalSqlError::Error(error),
+        leftover: false,
+    }
 }
 
 // A failure reading the element after the cells already read.
@@ -52,7 +61,7 @@ fn array_receive_cut(
         dimensions: dimensions,
         state: -3,
         flavor: 0,
-        error: error,
+        error: OptionalSqlError::Error(error),
         leftover: false,
     }
 }
@@ -60,10 +69,10 @@ fn array_receive_cut(
 pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceivePlan {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
-        return array_receive_stopped(-2, 0, error);
+        return array_receive_failed(-2, error);
     };
     if input == ByteaValue::Null {
-        return array_receive_failed(0, make_sql_error(0));
+        return array_receive_stopped(0, 0);
     };
     if let ByteaValue::Value(data) = input {
         let mut message = receive_take(receive_buffer(data.as_str()), 4);
@@ -190,7 +199,7 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
             );
         };
         if items > ARRAY_RECEIVE_PORTABLE_ITEMS {
-            return array_receive_stopped(-1, 1, make_sql_error(0));
+            return array_receive_stopped(-1, 1);
         };
         index = 0;
         while index < dimensions.len() {
@@ -257,11 +266,11 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
             dimensions: kept,
             state: 1,
             flavor: 0,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             leftover: leftover,
         };
     };
-    array_receive_stopped(-1, flavor, make_sql_error(0))
+    array_receive_stopped(-1, flavor)
 }
 
 pub fn array_receive_cells(plan: &ArrayReceivePlan) -> Vec<ByteaValue> {
@@ -286,7 +295,11 @@ pub fn array_receive_finish(
         return ArrayValue::Null;
     };
     if plan.state == -2 {
-        return ArrayValue::Error(plan.error);
+        let pending_error = plan.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(plan.flavor);
     };
     if plan.state == -1 {
         return array_unresolved(plan.flavor);
@@ -306,7 +319,11 @@ pub fn array_receive_finish(
         index += 1;
     }
     if plan.state == -3 {
-        return ArrayValue::Error(plan.error);
+        let pending_error = plan.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(plan.flavor);
     };
     if plan.leftover {
         return ArrayValue::Error(make_sql_error_message(
@@ -375,10 +392,10 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
     let expected = record_receive_count(columns);
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
-        return array_receive_stopped(-2, 0, error);
+        return array_receive_failed(-2, error);
     };
     if input == ByteaValue::Null {
-        return array_receive_failed(0, make_sql_error(0));
+        return array_receive_stopped(0, 0);
     };
     if let ByteaValue::Value(data) = input {
         let mut message = receive_take(receive_buffer(data.as_str()), 4);
@@ -473,11 +490,11 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
             dimensions: dimensions,
             state: 1,
             flavor: 0,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             leftover: leftover,
         };
     };
-    array_receive_stopped(-1, flavor, make_sql_error(0))
+    array_receive_stopped(-1, flavor)
 }
 
 // One column's bytes, or NULL for a column past where reading stopped, whose value the record
@@ -501,7 +518,11 @@ pub fn record_receive_finish(
         return CompositeValue::Null;
     };
     if plan.state == -2 {
-        return CompositeValue::Error(plan.error);
+        let pending_error = plan.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return CompositeValue::Error(error);
+        };
+        return composite_unresolved(plan.flavor);
     };
     if plan.state == -1 {
         return composite_unresolved(plan.flavor);
@@ -521,7 +542,11 @@ pub fn record_receive_finish(
         index += 1;
     }
     if plan.state == -3 {
-        return CompositeValue::Error(plan.error);
+        let pending_error = plan.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return CompositeValue::Error(error);
+        };
+        return composite_unresolved(plan.flavor);
     };
     if plan.leftover {
         return CompositeValue::Error(make_sql_error_message(

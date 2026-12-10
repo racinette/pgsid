@@ -59,7 +59,13 @@ fn xpath_sql_empty_namespaces() -> ArrayValue {
 
 pub(crate) fn xpath_sql_array(input: XPathXmlResult) -> ArrayValue {
     let unresolved_flavor: i32 = 0;
-    if input.state == XPATH_RESULT_SQL_ERROR { return ArrayValue::Error(input.error); };
+    if input.state == XPATH_RESULT_SQL_ERROR {
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ArrayValue::Error(error);
+        };
+        return array_unresolved(unresolved_flavor);
+    };
     if input.state < 0 { return ArrayValue::Error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "invalid XPath expression")); };
     if input.shaped == false { return array_unresolved(unresolved_flavor); };
     let mut elements: Vec<ArrayElement> = Vec::new(); let mut index: usize = 0;

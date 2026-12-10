@@ -23,7 +23,7 @@ struct JsonArrayPathDocument {
     nodes: Vec<JsonArrayPathNode>,
     root: usize,
     state: i32,
-    error: SqlError,
+    error: OptionalSqlError,
 }
 #[derive(Clone)]
 struct JsonArrayPathCandidates {
@@ -100,7 +100,7 @@ pub(crate) fn json_array_path_index(input: &str) -> Int4Value {
     make_int4_value(magnitude as i32)
 }
 
-fn json_array_path_empty(state: i32, error: SqlError) -> JsonArrayPathDocument {
+fn json_array_path_empty(state: i32, error: OptionalSqlError) -> JsonArrayPathDocument {
     let characters: Vec<char> = Vec::new();
     let names: Vec<char> = Vec::new();
     let nodes: Vec<JsonArrayPathNode> = Vec::new();
@@ -175,16 +175,16 @@ fn parse_json_array_path_document(input: &str, utf8: bool) -> JsonArrayPathDocum
             break;
         };
         if token.syntax == JSON_SYNTAX_INVALID {
-            return json_array_path_empty(-2, make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
+            return json_array_path_empty(-2, OptionalSqlError::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json")));
         };
         let mut decoded = TextValue::Null;
         if token.kind == JSON_READ_QUOTE {
             decoded = json_read_decode_string_context(&source, token, utf8);
             if let TextValue::Error(error) = decoded {
-                return json_array_path_empty(-2, error);
+                return json_array_path_empty(-2, OptionalSqlError::Error(error));
             };
             if (decoded == TextValue::Unknown || decoded == TextValue::Unimplemented) || decoded == TextValue::NonNull {
-                return json_array_path_empty(-1, make_sql_error(0));
+                return json_array_path_empty(-1, OptionalSqlError::None);
             };
         };
         let mut key = false;
@@ -228,7 +228,7 @@ fn parse_json_array_path_document(input: &str, utf8: bool) -> JsonArrayPathDocum
                 };
             } else if token.kind == JSON_READ_OBJECT_CLOSE || token.kind == JSON_READ_ARRAY_CLOSE {
                 if depth == 0 {
-                    return json_array_path_empty(-2, make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
+                    return json_array_path_empty(-2, OptionalSqlError::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json")));
                 };
                 let frame = frames[depth - 1];
                 nodes[frame.node] = json_array_path_node_end(nodes[frame.node], token.end);
@@ -308,7 +308,7 @@ fn parse_json_array_path_document(input: &str, utf8: bool) -> JsonArrayPathDocum
         nodes: nodes,
         root: root,
         state: 1,
-        error: make_sql_error(0),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -448,7 +448,11 @@ pub(crate) fn json_read_array_path(
                 if uncertain {
                     return text_unresolved(resolution_context(unresolved_flavor));
                 };
-                return TextValue::Error(document.error);
+                let pending_error = document.error;
+                if let OptionalSqlError::Error(error) = pending_error {
+                    return TextValue::Error(error);
+                };
+                return text_unresolved(unresolved_flavor);
             };
             // A document that needs its escapes decoded waits on the server's encoding.
             if (document.state != 1 || document.root == 0) && utf8 == false {

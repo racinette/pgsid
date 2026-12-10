@@ -5,7 +5,7 @@ fn multirange_text_payload(
     started: bool,
     ranges: Vec<RangeValue>,
     state: i32,
-    error: SqlError,
+    error: OptionalSqlError,
 ) -> MultirangeTextPayload {
     MultirangeTextPayload {
         characters,
@@ -26,7 +26,7 @@ fn multirange_text_failure(input: MultirangeTextPayload, error: SqlError) -> Mul
         input.started,
         input.ranges,
         -2,
-        error,
+        OptionalSqlError::Error(error),
     )
 }
 
@@ -60,12 +60,12 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
                 input.started,
                 ranges,
                 -2,
-                sql_error_with_text(
+                OptionalSqlError::Error(sql_error_with_text(
                     RANGE_INPUT_SYNTAX,
                     "malformed multirange literal: \"",
                     raw.as_str(),
                     "\"",
-                ),
+                )),
             );
         };
         return multirange_text_payload(
@@ -75,7 +75,7 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
             input.started,
             ranges,
             2,
-            make_sql_error(0),
+            OptionalSqlError::None,
         );
     } else if input.started {
         let raw = sql_error_chars_text(characters);
@@ -87,12 +87,12 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
             true,
             ranges,
             -2,
-            sql_error_with_text(
+            OptionalSqlError::Error(sql_error_with_text(
                 RANGE_INPUT_SYNTAX,
                 "malformed multirange literal: \"",
                 raw.as_str(),
                 "\"",
-            ),
+            )),
         );
     };
     let mut member = String::new();
@@ -152,7 +152,7 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
             true,
             ranges,
             1,
-            make_sql_error(0),
+            OptionalSqlError::None,
         );
     };
     let raw = sql_error_chars_text(characters);
@@ -164,12 +164,12 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
         true,
         ranges,
         -2,
-        sql_error_with_text(
+        OptionalSqlError::Error(sql_error_with_text(
             RANGE_INPUT_SYNTAX,
             "malformed multirange literal: \"",
             raw.as_str(),
             "\"",
-        ),
+        )),
     )
 }
 
@@ -186,7 +186,7 @@ pub(crate) fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload
         false,
         ranges,
         unresolved_state,
-        make_sql_error(0),
+        OptionalSqlError::None,
     );
     if let TextValue::Error(error) = input {
         return multirange_text_failure(initial, error);
@@ -293,7 +293,11 @@ pub(crate) fn finish_multirange_text(
     if input.state == -1 { unresolved_flavor = 1; };
     if input.state == -3 { unresolved_flavor = 2; };
     if input.state == -2 {
-        return MultirangeValue::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return MultirangeValue::Error(error);
+        };
+        return multirange_unresolved(unresolved_flavor);
     };
     if input.state == 0 {
         return MultirangeValue::Null;

@@ -250,7 +250,7 @@ pub fn array_fill_trim_partial_probe()->BoolValue {
  if sql__pg_catalog__cardinality__m1rn(empty)!=make_int4_value(0) {return BoolValue::Value(false);};
  let null_shape=sql__pg_catalog__array_fill__3xoe(ArrayElement::Unknown,ArrayValue::Unknown,ArrayValue::Null,"pg_catalog.int4",2);
  let null_plan=prepare_array_output(null_shape);
- if null_plan.state!= -2 || null_plan.error!=make_sql_error_message(3452548,"dimension array or low bound array cannot be null") {return BoolValue::Value(false);};
+ if null_plan.state!= -2 || null_plan.error!=OptionalSqlError::Error(make_sql_error_message(3452548,"dimension array or low bound array cannot be null")) {return BoolValue::Value(false);};
  let mut partial=make_array_arguments("pg_catalog.int4",2);
  partial=append_array_dimension(partial,1,2);
  partial=append_array_argument(partial,ArrayElement::Unknown);
@@ -258,11 +258,11 @@ pub fn array_fill_trim_partial_probe()->BoolValue {
  let partial_shape=finish_array_arguments(partial);
  let rejected=sql__pg_catalog__array_fill__8l6w(ArrayElement::Null,partial_shape,"pg_catalog.int4",2);
  let rejected_plan=prepare_array_output(rejected);
- if rejected_plan.state!= -2 || rejected_plan.error!=make_sql_error_message(3452548,"dimension values cannot be null") {return BoolValue::Value(false);};
+ if rejected_plan.state!= -2 || rejected_plan.error!=OptionalSqlError::Error(make_sql_error_message(3452548,"dimension values cannot be null")) {return BoolValue::Value(false);};
  let first=make_sql_error(3452547);let second=make_sql_error(3452582);
  let failed=sql__pg_catalog__array_fill__8l6w(ArrayElement::Error(first.clone()),ArrayValue::Error(second),"pg_catalog.int4",2);
  let failed_plan=prepare_array_output(failed);
- if failed_plan.state!= -2 || failed_plan.error!=first {return BoolValue::Value(false);};
+ if failed_plan.state!= -2 || failed_plan.error!=OptionalSqlError::Error(first) {return BoolValue::Value(false);};
  let strict=sql__pg_catalog__trim_array__uzie(ArrayValue::Unknown,Int4Value::Null);
  let strict_null=array_is_null(strict);
  if strict_null!=BoolValue::Value(true) {return BoolValue::Value(false);};
@@ -271,7 +271,7 @@ pub fn array_fill_trim_partial_probe()->BoolValue {
  if limit_plan.state!= -1 {return BoolValue::Value(false);};
  let too_large=sql__pg_catalog__array_fill__8l6w(ArrayElement::Null,fill_trim_dimension(268435456),"pg_catalog.int4",2);
  let large_plan=prepare_array_output(too_large);
- if large_plan.state!= -2 || large_plan.error!=make_sql_error_message(8584704,"array size exceeds the maximum allowed (134217727)") {return BoolValue::Value(false);};
+ if large_plan.state!= -2 || large_plan.error!=OptionalSqlError::Error(make_sql_error_message(8584704,"array size exceeds the maximum allowed (134217727)")) {return BoolValue::Value(false);};
  BoolValue::Value(true)
 }
 `,

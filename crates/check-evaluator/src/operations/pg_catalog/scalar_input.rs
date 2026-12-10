@@ -353,7 +353,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let token = jsonpath_scan_number(&source, 0);
-        if token.error != 0
+        if token.error != OptionalSqlError::None
             || token.end != source.characters.len()
             || (token.kind != JSONPATH_SCAN_INT && token.kind != JSONPATH_SCAN_NUMERIC)
         {

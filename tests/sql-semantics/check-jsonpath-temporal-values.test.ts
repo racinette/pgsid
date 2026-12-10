@@ -57,9 +57,10 @@ pub fn jsonpath_temporal_value_probe(input:TextValue,method:Int4Value,precision:
    if mode==4 {
     if let TextValue::Value(wanted)=expected {return BoolValue::Value(result.hard==(wanted=="true".to_owned()));};
    };
-   if result.error>0 {return BoolValue::Error(make_sql_error(result.error));};
+   let pending_error=result.error.clone();
+   if let OptionalSqlError::Error(error)=pending_error {return BoolValue::Error(error);};
    if result.kind<0 {return BoolValue::Null;};
-   let mut actual=jsonpath_temporal_render(result);
+   let mut actual=jsonpath_temporal_render(result.clone());
    if mode==1 {
     let mut name="date".to_owned();
     if result.kind==2 {name="time without time zone".to_owned();};

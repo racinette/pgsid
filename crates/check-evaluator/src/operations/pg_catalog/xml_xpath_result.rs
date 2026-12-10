@@ -5,17 +5,17 @@ const XPATH_RESULT_FLOAT_CONTEXT: i32 = 6;
 const XPATH_RESULT_NOTATION_CONTEXT: i32 = 7;
 
 #[derive(Clone)]
-struct XPathXmlResult { state: i32, error: SqlError, shaped: bool, values: Vec<XmlValue> }
+struct XPathXmlResult { state: i32, error: OptionalSqlError, shaped: bool, values: Vec<XmlValue> }
 
 fn xpath_xml_result_empty(state: i32, shaped: bool) -> XPathXmlResult {
     let values: Vec<XmlValue> = Vec::new();
-    let error = make_sql_error(0);
+    let error = OptionalSqlError::None;
     XPathXmlResult { state, error, shaped, values }
 }
 
 fn xpath_xml_result_error(error: SqlError) -> XPathXmlResult {
     let values: Vec<XmlValue> = Vec::new();
-    XPathXmlResult { state: XPATH_RESULT_SQL_ERROR, error, shaped: false, values }
+    XPathXmlResult { state: XPATH_RESULT_SQL_ERROR, error: OptionalSqlError::Error(error), shaped: false, values }
 }
 
 pub(crate) fn xpath_xml_result_push(input: XPathXmlResult, value: XmlValue, state: i32) -> XPathXmlResult {

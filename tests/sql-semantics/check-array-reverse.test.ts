@@ -378,8 +378,8 @@ pub fn array_reverse_partial_probe()->BoolValue {
  let unknown=sql__pg_catalog__array_reverse__iwk0(ArrayValue::Unknown);let plan=prepare_array_output(unknown);
  if plan.state!= -3 {return BoolValue::Value(false);};
  if array_is_null(sql__pg_catalog__array_reverse__iwk0(ArrayValue::Null))!=BoolValue::Value(true) {return BoolValue::Value(false);};
- let error=make_sql_error(3452547);let failed=sql__pg_catalog__array_reverse__iwk0(ArrayValue::Error(error));let failed_plan=prepare_array_output(failed);
- if failed_plan.state!= -2 || failed_plan.error!=error {return BoolValue::Value(false);};
+ let error=make_sql_error(3452547);let failed=sql__pg_catalog__array_reverse__iwk0(ArrayValue::Error(error.clone()));let failed_plan=prepare_array_output(failed);
+ if failed_plan.state!= -2 || failed_plan.error!=OptionalSqlError::Error(error) {return BoolValue::Value(false);};
  BoolValue::Value(true)
 }
 `,

@@ -102,7 +102,7 @@ fn line_from_origin_slope(origin: PointPayload, gradient: Float8Value) -> LineVa
     };
     let mut local_flavor_99_4: i32 = unresolved_flavor; if let Float8Value::Unknown = known { if local_flavor_99_4 < 1 { local_flavor_99_4 = 1; }; }; if let Float8Value::Unimplemented = known { local_flavor_99_4 = 2; }; line_unresolved(local_flavor_99_4)
 }
-fn line_from_points(left: PointValue, right: PointValue, invalid: u32) -> LineValue {
+fn line_from_points(left: PointValue, right: PointValue, from_input: bool) -> LineValue {
     let mut unresolved_flavor: i32 = 0;
     if let PointValue::Unknown = left { unresolved_flavor = 1; };
     if let PointValue::Unknown = right { unresolved_flavor = 1; };
@@ -123,7 +123,10 @@ fn line_from_points(left: PointValue, right: PointValue, invalid: u32) -> LineVa
     if let PointValue::Value(first) = left {
         if let PointValue::Value(second) = right {
             if point_same_value(first, second) {
-                return LineValue::Error(make_sql_error_message(invalid, "invalid line specification: must be two distinct points"));
+                if from_input {
+                    return LineValue::Error(make_sql_error_message(FLOAT_INPUT_INVALID, "invalid line specification: must be two distinct points"));
+                };
+                return LineValue::Error(make_sql_error_message(LINE_POINTS_ARGUMENT, "invalid line specification: must be two distinct points"));
             };
             return line_from_origin_slope(first, sql__pg_catalog__slope__xxph(left, right));
         };
@@ -131,7 +134,7 @@ fn line_from_points(left: PointValue, right: PointValue, invalid: u32) -> LineVa
     line_unresolved(unresolved_flavor)
 }
 pub fn sql__pg_catalog__line__qygi(left: PointValue, right: PointValue) -> LineValue {
-    line_from_points(left, right, LINE_POINTS_ARGUMENT)
+    line_from_points(left, right, false)
 }
 
 #[derive(Clone)]
@@ -261,7 +264,7 @@ fn line_parse(value: &str) -> LineValue {
         return line_parse_coefficients(&source, index + 1, value);
     };
     let pair = geometry_read_pair(&source, index, "line", value);
-    line_from_points(pair.first, pair.second, FLOAT_INPUT_INVALID)
+    line_from_points(pair.first, pair.second, true)
 }
 #[derive(Clone)]
 struct GeometryInputPair {

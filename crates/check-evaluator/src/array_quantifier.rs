@@ -4,18 +4,18 @@ pub fn prepare_array_quantifier(
     strict: bool,
 ) -> ArrayComparisonPayload {
     if let BoolValue::Error(error) = scalar {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Error(error) = input {
-        return array_comparison_state(-2, error, 0);
+        return array_comparison_error(error, 0);
     };
     if let ArrayValue::Null = input {
-        return array_comparison_state(0, make_sql_error(0), 0);
+        return array_comparison_state(0, 0);
     };
     if let ArrayValue::Value(value) = input {
         let limit = value.elements.len();
         if limit > 0 && strict && scalar == BoolValue::Value(true) {
-            return array_comparison_state(0, make_sql_error(0), 0);
+            return array_comparison_state(0, 0);
         };
         let right: Vec<ArrayElement> = Vec::new();
         return ArrayComparisonPayload {
@@ -23,7 +23,7 @@ pub fn prepare_array_quantifier(
             right: right,
             limit: limit,
             state: 1,
-            error: make_sql_error(0),
+            error: OptionalSqlError::None,
             tail: 0,
             value: 0,
             flavor: 2,
@@ -32,13 +32,17 @@ pub fn prepare_array_quantifier(
     if let ArrayValue::Unknown = input {
         return array_comparison_unresolved(1, 0);
     };
-    array_comparison_state(-1, make_sql_error(0), 0)
+    array_comparison_state(-1, 0)
 }
 
 pub(crate) fn array_quantifier_initial(input: &ArrayComparisonPayload, any: bool) -> CheckOutcome {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return CheckOutcome::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return CheckOutcome::Error(error);
+        };
+        return check_unresolved(array_comparison_flavor(input, unresolved_flavor));
     };
     if input.state == -1 {
         return check_unresolved(array_comparison_flavor(input, unresolved_flavor));

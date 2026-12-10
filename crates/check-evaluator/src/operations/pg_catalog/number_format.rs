@@ -57,8 +57,8 @@ struct NumberFormatNode {
 
 #[derive(Clone)]
 struct NumberFormat {
-    error: u32,
-    failure: SqlError,
+    unresolved_locale: bool,
+    failure: OptionalSqlError,
     characters: Vec<char>,
     nodes: Vec<NumberFormatNode>,
     pre: i32,
@@ -114,7 +114,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
         characters: scan_characters,
     };
     let mut nodes: Vec<NumberFormatNode> = Vec::new();
-    let mut failure = make_sql_error(0);
+    let mut failure = OptionalSqlError::None;
     let mut pre: i32 = 0;
     let mut post: i32 = 0;
     let mut multi: i32 = 0;
@@ -139,7 +139,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
     let mut numeric_locale = false;
     let mut monetary_locale = false;
     let mut position: usize = 0;
-    while position < characters.len() && failure.state == 0 {
+    while position < characters.len() && failure == OptionalSqlError::None {
         let found = number_format_keyword(&scanned, position);
         if found > 0 {
             let key = NUMBER_KEYWORD_IDS[found - 1];
@@ -152,10 +152,10 @@ fn number_format_parse(template: &str) -> NumberFormat {
             });
             position = position + name.len();
             if eeee && key != NUMBER_KEY_E {
-                failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"EEEE\" must be the last pattern used");
+                failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"EEEE\" must be the last pattern used"));
             } else if key == NUMBER_KEY_NINE {
                 if bracket {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"9\" must be ahead of \"PR\"");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"9\" must be ahead of \"PR\""));
                 } else if multiplied {
                     multi = multi + 1;
                 } else if decimal {
@@ -165,7 +165,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 };
             } else if key == NUMBER_KEY_ZERO {
                 if bracket {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"0\" must be ahead of \"PR\"");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"0\" must be ahead of \"PR\""));
                 } else {
                     if zero == false && decimal == false {
                         zero = true;
@@ -188,9 +188,9 @@ fn number_format_parse(template: &str) -> NumberFormat {
                     numeric_locale = true;
                 };
                 if decimal {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "multiple decimal points");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "multiple decimal points"));
                 } else if multiplied {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"V\" and decimal point together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"V\" and decimal point together"));
                 } else {
                     decimal = true;
                 };
@@ -198,9 +198,9 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 fillmode = true;
             } else if key == NUMBER_KEY_S {
                 if lsign_flag {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" twice");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" twice"));
                 } else if plus || minus || bracket {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"PL\"/\"MI\"/\"SG\"/\"PR\" together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"PL\"/\"MI\"/\"SG\"/\"PR\" together"));
                 } else if decimal == false {
                     lsign = 1;
                     pre_lsign_num = pre;
@@ -213,7 +213,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 };
             } else if key == NUMBER_KEY_MI {
                 if lsign_flag {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"MI\" together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"MI\" together"));
                 } else {
                     minus = true;
                     if decimal {
@@ -222,7 +222,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 };
             } else if key == NUMBER_KEY_PL {
                 if lsign_flag {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"PL\" together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"PL\" together"));
                 } else {
                     plus = true;
                     if decimal {
@@ -231,20 +231,20 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 };
             } else if key == NUMBER_KEY_SG {
                 if lsign_flag {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"SG\" together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"S\" and \"SG\" together"));
                 } else {
                     minus = true;
                     plus = true;
                 };
             } else if key == NUMBER_KEY_PR {
                 if lsign_flag || plus || minus {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"PR\" and \"S\"/\"PL\"/\"MI\"/\"SG\" together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"PR\" and \"S\"/\"PL\"/\"MI\"/\"SG\" together"));
                 } else {
                     bracket = true;
                 };
             } else if key == NUMBER_KEY_RN || key == NUMBER_KEY_LOWER_RN {
                 if roman {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"RN\" twice");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"RN\" twice"));
                 } else {
                     roman = true;
                 };
@@ -256,13 +256,13 @@ fn number_format_parse(template: &str) -> NumberFormat {
                 };
             } else if key == NUMBER_KEY_V {
                 if decimal {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"V\" and decimal point together");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"V\" and decimal point together"));
                 } else {
                     multiplied = true;
                 };
             } else if key == NUMBER_KEY_E {
                 if eeee {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"EEEE\" twice");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "cannot use \"EEEE\" twice"));
                 } else if blank
                     || fillmode
                     || lsign_flag
@@ -272,12 +272,12 @@ fn number_format_parse(template: &str) -> NumberFormat {
                     || roman
                     || multiplied
                 {
-                    failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"EEEE\" is incompatible with other formats");
+                    failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"EEEE\" is incompatible with other formats"));
                 } else {
                     eeee = true;
                 };
             };
-            if failure.state == 0
+            if failure == OptionalSqlError::None
                 && roman
                 && (decimal
                     || ldecimal
@@ -292,7 +292,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
                     || multiplied
                     || eeee)
             {
-                failure = make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"RN\" is incompatible with other formats");
+                failure = OptionalSqlError::Error(make_sql_error_message(NUMBER_FORMAT_SYNTAX, "\"RN\" is incompatible with other formats"));
             };
         } else if characters[position] == '"' {
             position += 1;
@@ -329,7 +329,7 @@ fn number_format_parse(template: &str) -> NumberFormat {
         };
     }
     NumberFormat {
-        error: failure.state,
+        unresolved_locale: false,
         failure: failure,
         characters: characters,
         nodes: nodes,
@@ -894,17 +894,13 @@ fn number_format_integer(
 
 fn number_format_prepare(template: &str, numeric_c: bool, monetary_c: bool) -> NumberFormat {
     let format = number_format_parse(template);
-    if format.error != 0 {
+    if format.failure != OptionalSqlError::None {
         return format;
     };
-    let mut error: u32 = 0;
-    if (format.numeric_locale && numeric_c == false)
-        || (format.monetary_locale && monetary_c == false)
-    {
-        error = 1;
-    };
+    let unresolved_locale = (format.numeric_locale && numeric_c == false)
+        || (format.monetary_locale && monetary_c == false);
     NumberFormat {
-        error: error,
+        unresolved_locale: unresolved_locale,
         failure: format.failure,
         characters: format.characters,
         nodes: format.nodes,
@@ -934,11 +930,12 @@ fn number_format_prepare(template: &str, numeric_c: bool, monetary_c: bool) -> N
 // error wins, and a template that reads an undeclared locale defers.
 fn number_format_template_state(format: &NumberFormat) -> TextValue {
     let unresolved_flavor: i32 = 0;
-    if format.error == 1 {
+    if format.unresolved_locale {
         return text_unresolved(resolution_context(unresolved_flavor));
     };
-    if format.error != 0 {
-        return TextValue::Error(format.failure.clone());
+    let pending_error = format.failure.clone();
+    if let OptionalSqlError::Error(error) = pending_error {
+        return TextValue::Error(error);
     };
     TextValue::NonNull
 }
@@ -2045,14 +2042,15 @@ fn number_parse_roman(input: &NumberParseInput, start: usize) -> NumberParseNume
 fn number_parse_numeric(text: &str, template: &str, numeric_c: bool, monetary_c: bool) -> NumericValue {
     let format = number_format_prepare(template, numeric_c, monetary_c);
     let unresolved_flavor: i32 = 0;
-    if format.error != 0 && format.error != 1 {
-        return NumericValue::Error(format.failure);
+    let pending_error = format.failure;
+    if let OptionalSqlError::Error(error) = pending_error {
+        return NumericValue::Error(error);
     };
     // The reader rejects scientific notation before it consults the locale.
     if format.eeee {
         return NumericValue::Error(make_sql_error_message(NUMBER_PARSE_UNSUPPORTED, "\"EEEE\" not supported for input"));
     };
-    if format.error == 1 {
+    if format.unresolved_locale {
         return numeric_unresolved(resolution_context(unresolved_flavor));
     };
     let input = number_parse_bytes(text);

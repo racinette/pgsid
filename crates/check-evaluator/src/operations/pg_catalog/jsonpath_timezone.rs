@@ -32,7 +32,7 @@ fn jsonpath_temporal_session_finish(
             };
         };
     };
-    jsonpath_temporal_state(kind, result, zone, 0, false, false, 0)
+    jsonpath_temporal_state(kind, result, zone, false, false, 0)
 }
 
 fn jsonpath_temporal_convert_session(
@@ -60,7 +60,7 @@ fn jsonpath_temporal_convert_session(
     if prior.unknown == false || session == "" {
         return prior;
     };
-    if parsed.unknown || parsed.error > 0 || parsed.kind < 0 {
+    if parsed.unknown || parsed.error != OptionalSqlError::None || parsed.kind < 0 {
         return prior;
     };
     if method == 104 && parsed.kind == 5 {
@@ -69,7 +69,7 @@ fn jsonpath_temporal_convert_session(
             return jsonpath_temporal_from_error(error, true);
         };
         if let DateValue::Value(day) = converted {
-            return jsonpath_temporal_state(1, day as i64, 0, 0, false, false, 0);
+            return jsonpath_temporal_state(1, day as i64, 0, false, false, 0);
         };
     };
     if method == 109 && parsed.kind == 5 {

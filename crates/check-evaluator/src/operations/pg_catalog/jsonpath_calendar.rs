@@ -361,9 +361,9 @@ fn jsonpath_template_year_group(
         value = value * 10 + numeric_wire_decimal_digit(source.characters[position]);
         position += 1;
     }
-    let mut error: u32 = 0;
+    let mut error: i32 = JSONPATH_TEMPLATE_READ_OK;
     if start == position {
-        error = JSONPATH_TEMPLATE_FORMAT;
+        error = JSONPATH_TEMPLATE_READ_FORMAT;
     };
     if negative {
         value = 0 - value;

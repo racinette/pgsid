@@ -30,7 +30,7 @@ pub struct MultirangeTextPayload {
     pub started: bool,
     pub ranges: Vec<RangeValue>,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
 }
 
 #[derive(Clone)]

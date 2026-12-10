@@ -421,7 +421,7 @@ pub fn array_rewrite_partial_probe()->BoolValue {
  let later_error=array_rewrite_step(uncertain,&plan,make_int4_value(1),Int4Value::Error(first.clone()),true);
  let error_result=finish_array_rewrite(rewrite_partial_input(),&plan,later_error,true,BoolValue::Unknown);
  let error_plan=prepare_array_output(error_result);
- if error_plan.state!= -2 || error_plan.error!=first {return BoolValue::Value(false);};
+ if error_plan.state!= -2 || error_plan.error!=OptionalSqlError::Error(first) {return BoolValue::Value(false);};
  if array_rewrite_continues(&plan,make_int4_value(1),Int4Value::Unknown)==false {return BoolValue::Value(false);};
  BoolValue::Value(true)
 }

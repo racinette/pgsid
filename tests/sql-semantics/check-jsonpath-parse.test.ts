@@ -26,14 +26,16 @@ import {
 
 const projection = String.raw`
 const PARSE_PROBE_NAMES: &[&str] = &["none","root","current","last","string","number","variable","null","true","false","key","any_key","any_array","index","subscript","descendant","filter","exists","not","is_unknown","plus","minus","add","sub","mul","div","mod","eq","ne","lt","le","gt","ge","and","or","starts","regex"];
-fn parse_probe_error(error: u32) -> String {
- if error == 0 { return "ok".to_owned(); };
- if error == JSONPATH_SCAN_SYNTAX { return "42601".to_owned(); };
- if error == JSONPATH_SCAN_SURROGATE { return "22P02".to_owned(); };
- if error == JSONPATH_SCAN_ZERO { return "22P05".to_owned(); };
- if error == JSONPATH_PARSE_RANGE { return "22003".to_owned(); };
- if error == JSONPATH_PARSE_UNSUPPORTED { return "0A000".to_owned(); };
- "unexpected".to_owned()
+fn parse_probe_error(input: OptionalSqlError) -> String {
+ if let OptionalSqlError::Error(error) = input {
+  if error.state == JSONPATH_SCAN_SYNTAX { return "42601".to_owned(); };
+  if error.state == JSONPATH_SCAN_SURROGATE { return "22P02".to_owned(); };
+  if error.state == JSONPATH_SCAN_ZERO { return "22P05".to_owned(); };
+  if error.state == JSONPATH_PARSE_RANGE { return "22003".to_owned(); };
+  if error.state == JSONPATH_PARSE_UNSUPPORTED { return "0A000".to_owned(); };
+  return "unexpected".to_owned();
+ };
+ "ok".to_owned()
 }
 pub fn parse_probe(input: &str) -> String { let tree = jsonpath_parse(input); parse_probe_error(tree.error) }
 pub fn parse_probe_requirement(input: &str) -> String {
@@ -105,7 +107,7 @@ fn parse_probe_node(tree: &JsonpathParseTree, index: usize) -> String {
 }
 pub fn parse_probe_shape(input: &str) -> String {
  let tree = jsonpath_parse(input);
- if tree.error != 0 { return parse_probe_error(tree.error); };
+ if tree.error != OptionalSqlError::None { return parse_probe_error(tree.error); };
  let mut output = String::new();
  if tree.lax { output.push_str("lax:"); } else { output.push_str("strict:"); };
  let shape = parse_probe_node(&tree,tree.root); output.push_str(shape.as_str()); output
@@ -135,7 +137,16 @@ describe('CHECK JSONPath grammar and query graph foundation', () => {
       'tools/check-jsonpath-grammar/generate.mjs',
       '--check',
     ])
-    const source = constants + '\n' + scanner + tables + parser + projection
+    const sqlErrorPrelude = `
+#[derive(Clone, PartialEq, Eq)]
+pub struct SqlError { pub state: u32, pub message: String }
+#[derive(Clone, PartialEq, Eq)]
+pub enum OptionalSqlError { None, Error(SqlError) }
+pub fn make_sql_error(state: u32) -> SqlError { SqlError { state: state, message: String::new() } }
+pub fn make_sql_error_message(state: u32, message: &str) -> SqlError { SqlError { state: state, message: message.to_owned() } }
+pub fn make_sql_error_owned(state: u32, message: String) -> SqlError { SqlError { state: state, message: message } }
+`
+    const source = sqlErrorPrelude + constants + '\n' + scanner + tables + parser + projection
     const packaged = assembleCheckRust({ items: [], callables: [] })
     for (const [name, text] of [
       ['jsonpath.rs', values],
@@ -288,6 +299,7 @@ ${rustExtra}
             name: 'checkruntime',
             dependencies: [],
             files: [
+              { path: 'sql_error_prelude.rs', source: sqlErrorPrelude },
               { path: 'jsonpath_node_constants.rs', source: constants },
               { path: 'jsonpath_scan.rs', source: scanner },
               { path: 'jsonpath_tables.generated.rs', source: tables },

@@ -135,7 +135,11 @@ pub(crate) fn json_array_input_value(
     if input.state == -3 { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let BoolValue::Unimplemented = pretty { unresolved_flavor = 2; };
     if input.state == -2 {
-        return JsonValue::Error(input.error);
+        let pending_error = input.error;
+        if let OptionalSqlError::Error(error) = pending_error {
+            return JsonValue::Error(error);
+        };
+        return json_unresolved(unresolved_flavor);
     };
     if let BoolValue::Error(error) = pretty {
         return JsonValue::Error(error);

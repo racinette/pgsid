@@ -22,7 +22,7 @@ pub(crate) struct RowSortPayload {
     pub phase: i32,
     pub tie: i32,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
 }
 
 pub(crate) fn row_buffer_start(width: i32) -> RowSortPayload {
@@ -47,7 +47,7 @@ pub(crate) fn row_buffer_start(width: i32) -> RowSortPayload {
         phase: 1,
         tie: 1,
         state: 0,
-        error: make_sql_error(0),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -235,7 +235,7 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
             };
             if let Int4Value::Error(failed) = compared {
                 state = -2;
-                error = failed;
+                error = OptionalSqlError::Error(failed);
             };
         };
         if state == 1 {
@@ -332,7 +332,11 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
 // How the sort ended: zero once sorted, or the failure or the undecided comparison that ended it.
 pub(crate) fn row_sort_status(input: &RowSortPayload) -> Int4Value {
     if input.state == -2 {
-        return Int4Value::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return Int4Value::Error(error);
+        };
+        return Int4Value::Unimplemented;
     };
     if input.state == 3 {
         return Int4Value::Unknown;

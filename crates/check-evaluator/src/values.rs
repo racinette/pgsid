@@ -613,6 +613,12 @@ pub struct SqlError {
     pub message: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum OptionalSqlError {
+    None,
+    Error(SqlError),
+}
+
 pub fn make_sql_error(state: u32) -> SqlError {
     SqlError { state: state, message: String::new() }
 }
@@ -1765,7 +1771,7 @@ pub enum JsonbInput {
 pub struct JsonRecordInputPayload {
     pub type_name: String,
     pub state: i32,
-    pub error: SqlError,
+    pub error: OptionalSqlError,
     pub fields: Vec<ArrayElement>,
     pub values: Vec<JsonbInput>,
     pub position: usize,

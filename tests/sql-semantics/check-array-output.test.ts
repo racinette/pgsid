@@ -393,8 +393,8 @@ pub fn array_box_serializer_probe(source:TextValue,expected:TextValue)->BoolValu
  let plan=prepare_array_text(source,true,1);
  let mut builder=make_array_arguments("pg_catalog.text",8);
  let mut index=make_int4_value(0);
- while array_text_has_event(&plan,index) {
-  let event=array_text_event_at(&plan,index);
+ while array_text_has_event(&plan,index.clone()) {
+  let event=array_text_event_at(&plan,index.clone());
   builder=append_array_argument(builder,array_element_from_text(event));
   index=array_text_next_index(index);
  }

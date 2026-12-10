@@ -57,7 +57,7 @@ pub fn jsonpath_offset_probe(document:TextValue,path:TextValue,expected:TextValu
     let profile_ranges:Vec<usize>=Vec::new();let profile_cases:Vec<usize>=Vec::new();
     let context=jsonpath_execution_make_context(value,vars,path,true,encoding,true,false,0,false,"",false,false,false,profile_ranges,profile_cases);
     let sequence=jsonpath_execution_walk(context.clone(),false);
-    if sequence.unknown || sequence.error>0 || sequence.items.len()!=1 {return BoolValue::Unknown;};
+    if sequence.unknown || sequence.reported!=OptionalSqlError::None || sequence.items.len()!=1 {return BoolValue::Unknown;};
     let reference=sequence.items[0];
     let offset=offsets[reference.node].clone();
     if let TextValue::Value(number)=expected {

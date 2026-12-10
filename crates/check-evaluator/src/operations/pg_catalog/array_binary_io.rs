@@ -7,7 +7,11 @@ pub(crate) fn array_binary_initial(
 ) -> ByteaValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
-        return ByteaValue::Error(input.error.clone());
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return ByteaValue::Error(error);
+        };
+        return bytea_unresolved(unresolved_flavor);
     };
     if input.state == 0 {
         return ByteaValue::Null;

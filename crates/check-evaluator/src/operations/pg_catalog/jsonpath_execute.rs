@@ -69,8 +69,7 @@ struct JsonpathSequence {
     temporals: Vec<JsonpathTemporalValue>,
     generated_nodes: Vec<JsonbNode>,
     generated_characters: Vec<char>,
-    error: u32,
-    reported: SqlError,
+    reported: OptionalSqlError,
     hard_error: bool,
     unknown: bool,
     flavor: i32,
@@ -483,12 +482,11 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
     let mut exists_stop: usize = 0;
     let mut exists_depth: usize = 0;
     let mut caught_error = false;
-    let mut error: u32 = 0;
-    let mut reported = make_sql_error(0);
+    let mut reported = OptionalSqlError::None;
     let mut hard_error = false;
     let mut unknown = false;
     let mut unknown_flavor: i32 = 0;
-    while count > 0 && error == 0 && unknown == false {
+    while count > 0 && reported == OptionalSqlError::None && unknown == false {
         count = count - 1;
         let task = tasks[count];
         let value = jsonpath_execution_node(&context, task.reference);
@@ -668,7 +666,6 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             collect_depth = collect_depth - 1;
             collect_unwrap = task.unwrap;
             if task.level - task.mark != 1 || item_count - task.level != 1 {
-                error = JSONPATH_EXEC_SINGLETON;
                 let mut left_single = task.level - task.mark == 1;
                 if left_single {
                     let first = items[task.mark];
@@ -680,7 +677,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         left_single = false;
                     };
                 };
-                reported = jsonpath_arithmetic_operand_error(context.path_nodes[task.step].kind, left_single == false);
+                reported = OptionalSqlError::Error(jsonpath_arithmetic_operand_error(context.path_nodes[task.step].kind, left_single == false));
             } else {
                 let first = items[task.mark];
                 let second = items[task.level];
@@ -779,10 +776,9 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 || ((existence == false || collect_depth > 0)
                     && (exists_stop == 0 || collect_depth != exists_depth))
             {
-                error = JSONPATH_EXEC_NUMBER;
-                reported = make_sql_error_message(JSONPATH_EXEC_NUMBER, "operand of unary jsonpath operator + is not a numeric value");
+                reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_NUMBER, "operand of unary jsonpath operator + is not a numeric value"));
                 if step.kind == JSONPATH_NODE_MINUS {
-                    reported = make_sql_error_message(JSONPATH_EXEC_NUMBER, "operand of unary jsonpath operator - is not a numeric value");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_NUMBER, "operand of unary jsonpath operator - is not a numeric value"));
                 };
             };
         };
@@ -815,8 +811,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             };
             let index_error = index.clone();
             if let Int4Value::Error(failure) = index_error {
-                error = failure.state;
-                reported = failure;
+                reported = OptionalSqlError::Error(failure);
             };
             if let Int4Value::Value(position) = index {
                 let spec = context.path_nodes[task.spec];
@@ -872,8 +867,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             let spec = context.path_nodes[task.spec];
             let size = task.level as i32;
             if task.ignore == false && (task.from < 0 || task.from > task.to || task.to >= size) {
-                error = JSONPATH_EXEC_SUBSCRIPT;
-                reported = make_sql_error_message(JSONPATH_EXEC_SUBSCRIPT, "jsonpath array subscript is out of bounds");
+                reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_SUBSCRIPT, "jsonpath array subscript is out of bounds"));
             } else {
                 if spec.next > 0 {
                     pending.push(JsonpathExecutionTask {
@@ -978,7 +972,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 let mut scanning = true;
                 let mut found = false;
                 let mut unknown_item = false;
-                while index < item_count && scanning && unknown == false && error == 0 {
+                while index < item_count && scanning && unknown == false && reported == OptionalSqlError::None {
                     let reference = items[index];
                     let mut text = jsonpath_method_text(&context, reference);
                     if reference.source == 5 {
@@ -1007,8 +1001,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         };
                     };
                     if let BoolValue::Error(failure) = result {
-                        error = failure.state;
-                        reported = failure;
+                        reported = OptionalSqlError::Error(failure);
                         hard_error = true;
                     };
                     index += 1;
@@ -1073,8 +1066,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                             };
                             let comparison_error = comparison.clone();
                             if let Int4Value::Error(failure) = comparison_error {
-                                error = failure.state;
-                                reported = failure;
+                                reported = OptionalSqlError::Error(failure);
                                 hard_error = true;
                                 ready = false;
                             };
@@ -1164,11 +1156,10 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             if item_count - task.mark == 1 {
                 predicate = jsonpath_execution_node(&context, items[task.mark]).kind;
             } else {
-                error = JSONPATH_EXEC_INTERNAL;
-                reported = make_sql_error_message(
+                reported = OptionalSqlError::Error(make_sql_error_message(
                     JSONPATH_EXEC_INTERNAL,
                     "single boolean result is expected",
-                );
+                ));
             };
             item_count = task.mark;
             collect_depth = task.scope.depth;
@@ -1185,8 +1176,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 {
                 } else {
                     if context.path_nodes[step.right].next > 0 {
-                        error = JSONPATH_EXEC_INTERNAL;
-                        reported = make_sql_error_message(JSONPATH_EXEC_INTERNAL, "boolean jsonpath item cannot have next item");
+                        reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_INTERNAL, "boolean jsonpath item cannot have next item"));
                     } else {
                         pending.push(jsonpath_execution_predicate_task(
                             19,
@@ -1284,10 +1274,9 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                 if let BoolValue::Unimplemented = admission { unknown_flavor = 2; };
             };
             if let BoolValue::Error(failure) = admission {
-                error = failure.state;
-                reported = failure;
+                reported = OptionalSqlError::Error(failure);
             };
-            if error == 0 && unknown == false {
+            if reported == OptionalSqlError::None && unknown == false {
                 let offsets = jsonb_ordered_object_offsets(&payload, context.utf8);
                 let root = context.generated_nodes.len();
                 let base = root - 1;
@@ -1427,13 +1416,12 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         var_name.push(context.path_characters[cursor]);
                         cursor += 1;
                     }
-                    error = JSONPATH_EXEC_VARIABLE;
-                    reported = sql_error_with_text(
+                    reported = OptionalSqlError::Error(sql_error_with_text(
                         JSONPATH_EXEC_VARIABLE,
                         "could not find jsonpath variable \"",
                         var_name.as_str(),
                         "\"",
-                    );
+                    ));
                 } else {
                     pending.push(jsonpath_execution_make_task(
                         0,
@@ -1485,13 +1473,12 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                                 key_name.push(context.path_characters[cursor]);
                                 cursor += 1;
                             }
-                            error = JSONPATH_EXEC_MEMBER;
-                            reported = sql_error_with_text(
+                            reported = OptionalSqlError::Error(sql_error_with_text(
                                 JSONPATH_EXEC_MEMBER,
                                 "JSON object does not contain key \"",
                                 key_name.as_str(),
                                 "\"",
-                            );
+                            ));
                         };
                     } else if jsonpath_execution_ordered(
                         &context,
@@ -1528,11 +1515,9 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         ));
                     };
                 } else if task.ignore == false {
-                    error = JSONPATH_EXEC_MEMBER;
-                    reported = make_sql_error_message(JSONPATH_EXEC_MEMBER, "jsonpath member accessor can only be applied to an object");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_MEMBER, "jsonpath member accessor can only be applied to an object"));
                     if step.kind == JSONPATH_NODE_ANY_KEY {
-                        error = JSONPATH_EXEC_OBJECT;
-                        reported = make_sql_error_message(JSONPATH_EXEC_OBJECT, "jsonpath wildcard member accessor can only be applied to an object");
+                        reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_OBJECT, "jsonpath wildcard member accessor can only be applied to an object"));
                     };
                 };
             } else if step.kind == JSONPATH_NODE_ANY_ARRAY {
@@ -1558,8 +1543,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         task.ignore,
                     ));
                 } else if task.ignore == false {
-                    error = JSONPATH_EXEC_ARRAY;
-                    reported = make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath wildcard array accessor can only be applied to an array");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath wildcard array accessor can only be applied to an array"));
                 };
             } else if step.kind == JSONPATH_NODE_INDEX {
                 if value.kind == 5 || context.lax {
@@ -1607,8 +1591,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         scope: jsonpath_execution_empty_scope(),
                     });
                 } else if task.ignore == false {
-                    error = JSONPATH_EXEC_ARRAY;
-                    reported = make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath array accessor can only be applied to an array");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath array accessor can only be applied to an array"));
                 };
             } else if step.kind == JSONPATH_NODE_LAST {
                 if innermost_size < 0 {
@@ -1737,8 +1720,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         ));
                     };
                 } else if context.path_nodes[step.left].next > 0 {
-                    error = JSONPATH_EXEC_INTERNAL;
-                    reported = make_sql_error_message(JSONPATH_EXEC_INTERNAL, "boolean jsonpath item cannot have next item");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_INTERNAL, "boolean jsonpath item cannot have next item"));
                 } else {
                     let scope = jsonpath_execution_saved_scope(
                         current,
@@ -1797,8 +1779,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         ));
                     };
                 } else if value.kind != 6 {
-                    error = JSONPATH_EXEC_OBJECT;
-                    reported = make_sql_error_message(JSONPATH_EXEC_OBJECT, "jsonpath item method .keyvalue() can only be applied to an object");
+                    reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_OBJECT, "jsonpath item method .keyvalue() can only be applied to an object"));
                 } else if value.child > 0 {
                     let terminal_exists = context.lax
                         && step.next == 0
@@ -1850,17 +1831,19 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         text = strings[task.reference.node].clone();
                     };
                     let temporal = jsonpath_temporal_apply(&context, step, text, value.kind);
-                    if temporal.error > 0 {
-                        error = temporal.error;
-                        reported =
-                            make_sql_error_owned(temporal.error, temporal.error_message.clone());
+                    let pending_error = temporal.error.clone();
+                    if let OptionalSqlError::Error(failure) = pending_error {
+                        reported = OptionalSqlError::Error(failure);
                         hard_error = temporal.hard;
                     };
                     if temporal.unknown {
                         unknown = true;
                         if temporal.flavor > unknown_flavor { unknown_flavor = temporal.flavor; };
                     };
-                    if temporal.kind > 0 && temporal.error == 0 && temporal.unknown == false {
+                    if temporal.kind > 0
+                        && temporal.error == OptionalSqlError::None
+                        && temporal.unknown == false
+                    {
                         let index = temporals.len();
                         temporals.push(temporal);
                         pending.push(jsonpath_execution_make_task(
@@ -1910,8 +1893,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                         }
                     } else if context.lax == false {
                         if task.ignore == false {
-                            error = JSONPATH_EXEC_ARRAY;
-                            reported = make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath item method .size() can only be applied to an array");
+                            reported = OptionalSqlError::Error(make_sql_error_message(JSONPATH_EXEC_ARRAY, "jsonpath item method .size() can only be applied to an array"));
                         };
                         size = -1;
                     };
@@ -1981,8 +1963,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
                             if let BoolValue::Unimplemented = result { unknown_flavor = 2; };
                         };
                         if let BoolValue::Error(failure) = result {
-                            error = failure.state;
-                            reported = failure;
+                            reported = OptionalSqlError::Error(failure);
                         };
                     } else if jsonpath_conversion_kind(step.kind) {
                         computed = jsonpath_conversion_numeric_value(
@@ -2025,8 +2006,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
         if let NumericValue::Unimplemented = computed { computed_flavor = 2; };
         let computed_error = computed.clone();
         if let NumericValue::Error(failure) = computed_error {
-            error = failure.state;
-            reported = failure;
+            reported = OptionalSqlError::Error(failure);
         };
         if let NumericValue::Value(number_numeric) = computed {
             let number = numeric_text(&number_numeric);
@@ -2042,8 +2022,7 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
         if let TextValue::Unimplemented = computed_text { text_flavor = 2; };
         let computed_text_error = computed_text.clone();
         if let TextValue::Error(failure) = computed_text_error {
-            error = failure.state;
-            reported = failure;
+            reported = OptionalSqlError::Error(failure);
         };
         if let TextValue::Value(value) = computed_text {
             strings.push(TextValue::Value(value));
@@ -2073,33 +2052,34 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
             count += 1;
             index += 1;
         }
-        if error > 0
-            && hard_error == false
-            && error != JSONPATH_EXEC_VARIABLE
-            && error != JSONPATH_EXEC_INTERNAL
-            && error != JSONPATH_EXEC_PROGRAM_LIMIT
-        {
-            let mut position = count;
-            let mut handled = false;
-            while position > 0 && handled == false {
-                position = position - 1;
-                let frame = tasks[position];
-                if frame.mode == 15 || frame.mode == 16 || frame.mode == 17 || frame.mode == 23 {
-                    item_count = frame.mark;
-                    collect_depth = frame.scope.depth;
-                    collect_base = frame.scope.base;
-                    collect_unwrap = frame.scope.unwrap;
-                    innermost_size = frame.scope.size;
-                    current = frame.scope.current;
-                    exists_stop = frame.scope.exists_stop;
-                    exists_depth = frame.scope.exists_depth;
-                    count = position + 1;
-                    caught_error = true;
-                    error = 0;
-                    reported = make_sql_error(0);
-                    handled = true;
-                };
-            }
+        let pending_error = reported.clone();
+        if let OptionalSqlError::Error(failure) = pending_error {
+            if hard_error == false
+                && failure.state != JSONPATH_EXEC_VARIABLE
+                && failure.state != JSONPATH_EXEC_INTERNAL
+                && failure.state != JSONPATH_EXEC_PROGRAM_LIMIT
+            {
+                let mut position = count;
+                let mut handled = false;
+                while position > 0 && handled == false {
+                    position = position - 1;
+                    let frame = tasks[position];
+                    if frame.mode == 15 || frame.mode == 16 || frame.mode == 17 || frame.mode == 23 {
+                        item_count = frame.mark;
+                        collect_depth = frame.scope.depth;
+                        collect_base = frame.scope.base;
+                        collect_unwrap = frame.scope.unwrap;
+                        innermost_size = frame.scope.size;
+                        current = frame.scope.current;
+                        exists_stop = frame.scope.exists_stop;
+                        exists_depth = frame.scope.exists_depth;
+                        count = position + 1;
+                        caught_error = true;
+                        reported = OptionalSqlError::None;
+                        handled = true;
+                    };
+                }
+            };
         };
     }
     if collect_depth > 0 {
@@ -2121,7 +2101,6 @@ fn jsonpath_execution_walk(input: JsonpathExecutionContext, existence: bool) -> 
         temporals: temporals,
         generated_nodes: context.generated_nodes,
         generated_characters: context.generated_characters,
-        error: error,
         reported: reported,
         hard_error: hard_error,
         unknown: unknown,
@@ -2463,16 +2442,18 @@ fn jsonpath_evaluate_session(
                         if sequence.flavor > sequence_flavor { sequence_flavor = sequence.flavor; };
                         return jsonb_unresolved(sequence_flavor);
                     };
-                    if sequence.error > 0
-                        && (suppress == false
+                    let pending_error = sequence.reported.clone();
+                    if let OptionalSqlError::Error(failure) = pending_error {
+                        if suppress == false
                             || sequence.hard_error
-                            || sequence.error == JSONPATH_EXEC_VARIABLE
-                            || sequence.error == JSONPATH_EXEC_PROGRAM_LIMIT)
-                    {
-                        return JsonbValue::Error(sequence.reported);
+                            || failure.state == JSONPATH_EXEC_VARIABLE
+                            || failure.state == JSONPATH_EXEC_PROGRAM_LIMIT
+                        {
+                            return JsonbValue::Error(failure);
+                        };
                     };
                     if mode == 0 {
-                        if sequence.error > 0 {
+                        if sequence.reported != OptionalSqlError::None {
                             return JsonbValue::Null;
                         };
                         return jsonpath_execution_boolean(sequence.items.len() > 0);

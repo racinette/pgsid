@@ -158,6 +158,10 @@ modules it declares. The generated tables link in as the asset build produces
 them. A rejection is reported at the item the transpiler stopped at, or on the
 manifest when no single item failed.
 
+Every SQL error raised in the linked graph carries a fixed, named, non-zero
+`u32` constant at the raising site; only the thin `SqlError` constructors in
+`check-evaluator/src/values.rs` forward a `u32` error-code parameter.
+
 ## `check-evaluator/src/`
 
 ### `jsonpath_grammar.rs` — the JSONPath grammar the JSONPath table generator reads

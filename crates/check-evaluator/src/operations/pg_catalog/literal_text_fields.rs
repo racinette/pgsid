@@ -71,7 +71,11 @@ pub fn literal_text_fields(input: TextValue, kind: i32) -> ArrayValue {
             ));
         };
         if cursor.state == -2 {
-            return ArrayValue::Error(cursor.error);
+            let pending_error = cursor.error;
+            if let OptionalSqlError::Error(error) = pending_error {
+                return ArrayValue::Error(error);
+            };
+            return array_unresolved(unresolved_flavor);
         };
         if cursor.state == 2 {
             return literal_text_fields_value(fields);
