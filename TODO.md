@@ -516,7 +516,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Split the Rust output into items.
 - [ ] Rust matches a composite value with its type by the type's name alone, not its schema, so two
       schemas' types (or tables' row types) of one name could be mixed up.
-- [ ] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
+- [x] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
       which the compiler warns about.
 - [x] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,

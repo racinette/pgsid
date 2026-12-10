@@ -1001,6 +1001,10 @@ export function rustCheckItems(
       pattern: rust.binding('value'),
       type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
     }
+    const decideParameter = {
+      pattern: rust.binding(referencesIdentifier(decisions, 'value') ? 'value' : '_value'),
+      type: valueParameter.type,
+    }
     return [
       {
         kind: 'impl',
@@ -1010,7 +1014,7 @@ export function rustCheckItems(
             kind: 'fn',
             name: 'decide_checks',
             visibility: 'pub(crate)',
-            parameters: [valueParameter],
+            parameters: [decideParameter],
             result: rust.vec(values('evaluator', 'checks', 'Decided')),
             body: [rust.return(decisions)],
           },
@@ -1536,4 +1540,19 @@ export function rustCheckItems(
       ],
     },
   ]
+}
+
+function referencesIdentifier(node: unknown, name: string): boolean {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some((item) => referencesIdentifier(item, name))
+  const record = node as Record<string, unknown>
+  if (
+    record['kind'] === 'path' &&
+    Array.isArray(record['path']) &&
+    record['path'].length === 1 &&
+    record['path'][0] === name
+  ) {
+    return true
+  }
+  return Object.values(record).some((value) => referencesIdentifier(value, name))
 }
