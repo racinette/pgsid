@@ -183,7 +183,6 @@ describe('config schema', () => {
     `)
     expect(cfg.schema).toEqual(['migrations/*.up.sql'])
     expect(cfg.types.jsonSchemas).toEqual({})
-    expect(cfg.engine.poolSize).toBe(2)
     expect(cfg.sql.searchPath).toEqual(['public'])
     expect(cfg.sql.typecheck.plpgsql).toBe(true)
     expect(cfg.sql.analysis.nullability.materializedViews).toEqual({
@@ -212,9 +211,6 @@ describe('config schema', () => {
               additionalProperties: false
           Anything:
             schema: true
-
-      engine:
-        poolSize: 4
 
       sql:
         paths:
@@ -288,7 +284,6 @@ describe('config schema', () => {
         additionalProperties: false,
       },
     })
-    expect(cfg.engine.poolSize).toBe(4)
     expect(cfg.sql.paths).toEqual(['sql/queries/**/*.sql'])
     expect(cfg.sql.searchPath).toEqual(['public', 'app'])
     expect(cfg.sql.typecheck.plpgsql).toBe(false)

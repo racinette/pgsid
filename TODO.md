@@ -518,7 +518,7 @@ expression handled and another not; the suites mostly take one feature at a time
       schemas' types (or tables' row types) of one name could be mixed up.
 - [ ] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
       which the compiler warns about.
-- [ ] The config's engine pool size is read by nothing: use it or remove it.
+- [x] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.
 - [ ] The check translator crashes on one module with about 200 very large CHECKs, and the error shown is

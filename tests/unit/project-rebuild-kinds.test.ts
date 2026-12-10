@@ -474,7 +474,6 @@ const settings: Change[] = [
   setting([...rust, 'queries', 'out', 'queries'], 'rust/statements'),
   setting([...rust, 'expressions', 'out', 'expressions'], 'rust/values'),
   setting([...rust, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
-  setting(['engine', 'poolSize'], 3),
 ]
 const within = (path: readonly string[]): Change[] =>
   settings.filter((change) => change.name.startsWith(`${path.join('.')}.`))
@@ -521,8 +520,6 @@ const steps: Step[] = [
   ].map((change) => ({ changes: [change] })),
   { changes: [named(files, 'a migration rewritten alike')], reaches: false },
   { changes: [named(files, 'an expression rewritten alike')], reaches: false },
-  // Read by nothing that is built.
-  { changes: [fields('engine.poolSize')], reaches: false },
   // Two changes in a row, each kept while the next is made.
   { changes: [together(...history.slice(0, 3)), fields('sql.codegen.checks.timeZone')] },
   { changes: [fields('sql.searchPath'), together(...catalog.slice(9, 13))] },

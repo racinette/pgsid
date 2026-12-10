@@ -33,13 +33,6 @@ export const typesSchema = z
   .strict()
   .default({})
 
-export const engineSchema = z
-  .object({
-    poolSize: z.number().int().min(1).max(16).default(2),
-  })
-  .strict()
-  .default({})
-
 export const typecheckSchema = z
   .object({
     plpgsql: z.boolean().default(true),
@@ -475,7 +468,6 @@ export const configSchema = z
       .union([z.string(), z.array(z.string())])
       .transform((v) => (Array.isArray(v) ? v : [v])),
     types: typesSchema,
-    engine: engineSchema,
     sql: sqlSchema.default({}),
   })
   .strict()
@@ -530,7 +522,6 @@ export type Config = z.infer<typeof configSchema>
 export type TypesConfig = z.infer<typeof typesSchema>
 export type JsonSchemaDefinition = z.infer<typeof jsonSchemaDefinitionSchema>
 export type JsonSchemaDocument = z.infer<typeof jsonSchemaDocumentSchema>
-export type EngineConfig = z.infer<typeof engineSchema>
 export type TypecheckConfig = z.infer<typeof typecheckSchema>
 export type MaterializedViewNullabilityMode = z.infer<typeof materializedViewNullabilityModeSchema>
 export type MaterializedViewsNullabilityConfig = z.infer<typeof materializedViewsNullabilitySchema>
