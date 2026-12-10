@@ -91,33 +91,353 @@ function compositeItems(
     })),
     `attribute in composite ${schema}.${name}`,
   )
+  const typeName = rustTypeName(name)
+  const self = rust.path(typeName)
+  const fields = attributes.map((attribute) => ({
+    pgName: attribute.name,
+    rustName: rustFieldName(attribute.name),
+    type: rust.option(resolveRustType(attribute.typeName, catalog, context, attribute.typeOid)),
+  }))
+  const fromSql: RustType = {
+    kind: 'path',
+    path: ['postgres_types', 'FromSql'],
+    generics: [{ kind: 'lifetime', name: 'a' }],
+  }
+  const toSql = rust.path('postgres_types', 'ToSql')
+  const boxError = rust.generic('Box', {
+    kind: 'dyn',
+    bounds: [rust.path('std', 'error', 'Error'), rust.path('Sync'), rust.path('Send')],
+  })
+  const typeParameter = {
+    pattern: rust.binding('ty'),
+    type: rust.ref(rust.path('postgres_types', 'Type')),
+  }
+  const compositeFieldsFn = {
+    kind: 'path' as const,
+    path: (rustValues(context, 'composite_fields') as { path: string[] }).path,
+  }
+  const writeCompositeFieldFn = {
+    kind: 'path' as const,
+    path: (rustValues(context, 'write_composite_field') as { path: string[] }).path,
+  }
+  const acceptsMethod = (trait: RustType) => ({
+    kind: 'fn' as const,
+    name: 'accepts',
+    parameters: [typeParameter],
+    result: rust.path('bool'),
+    body: [
+      rust.return({
+        kind: 'if' as const,
+        condition: {
+          kind: 'binary' as const,
+          operator: '&&',
+          left: {
+            kind: 'binary' as const,
+            operator: '==',
+            left: rust.method(rust.ident('ty'), 'name'),
+            right: rust.string(name),
+          },
+          right: {
+            kind: 'binary' as const,
+            operator: '==',
+            left: rust.method(rust.ident('ty'), 'schema'),
+            right: rust.string(schema),
+          },
+        },
+        then: [
+          rust.return({
+            kind: 'match' as const,
+            value: rust.method(rust.ident('ty'), 'kind'),
+            arms: [
+              {
+                pattern: {
+                  kind: 'tuple-struct' as const,
+                  path: ['postgres_types', 'Kind', 'Composite'],
+                  items: [rust.binding('fields')],
+                },
+                body: {
+                  kind: 'binary' as const,
+                  operator: '&&',
+                  left: {
+                    kind: 'binary' as const,
+                    operator: '==',
+                    left: rust.method(rust.ident('fields'), 'len'),
+                    right: rust.number(fields.length),
+                  },
+                  right:
+                    fields.length === 0
+                      ? rust.bool(true)
+                      : rust.method(rust.method(rust.ident('fields'), 'iter'), 'all', {
+                          kind: 'closure' as const,
+                          parameters: [{ pattern: rust.binding('field') }],
+                          body: {
+                            kind: 'match' as const,
+                            value: rust.method(rust.ident('field'), 'name'),
+                            arms: [
+                              ...fields.map((field) => ({
+                                pattern: {
+                                  kind: 'literal' as const,
+                                  value: rust.string(field.pgName),
+                                },
+                                body: rust.call(
+                                  {
+                                    kind: 'qualified' as const,
+                                    type: field.type,
+                                    trait,
+                                    name: 'accepts',
+                                  },
+                                  rust.method(rust.ident('field'), 'type_'),
+                                ),
+                              })),
+                              { pattern: { kind: 'wild' as const }, body: rust.bool(false) },
+                            ],
+                          },
+                        }),
+                },
+              },
+              { pattern: { kind: 'wild' as const }, body: rust.bool(false) },
+            ],
+          }),
+        ],
+        else: [rust.return(rust.bool(false))],
+      }),
+    ],
+  })
+
+  const fromSqlBody: RustStatement[] =
+    fields.length === 0
+      ? [
+          rust.expression(
+            rust.try(rust.call(compositeFieldsFn, rust.ident('ty'), rust.ident('raw'))),
+          ),
+          rust.return(rust.call(rust.ident('Ok'), { kind: 'struct', path: ['Self'], fields: [] })),
+        ]
+      : [
+          ...fields.map((field): RustStatement => ({
+            kind: 'let',
+            pattern: { kind: 'ident', name: field.rustName, mutable: true },
+            type: field.type,
+            value: rust.ident('None'),
+          })),
+          {
+            kind: 'for',
+            pattern: {
+              kind: 'tuple',
+              items: [rust.binding('field'), rust.binding('raw_field')],
+            },
+            iterable: rust.try(rust.call(compositeFieldsFn, rust.ident('ty'), rust.ident('raw'))),
+            body: [
+              rust.expression({
+                kind: 'match',
+                value: rust.method(rust.ident('field'), 'name'),
+                arms: [
+                  ...fields.map((field) => ({
+                    pattern: { kind: 'literal' as const, value: rust.string(field.pgName) },
+                    body: {
+                      kind: 'binary' as const,
+                      operator: '=',
+                      left: rust.ident(field.rustName),
+                      right: rust.try(
+                        rust.call(
+                          {
+                            kind: 'qualified' as const,
+                            type: field.type,
+                            trait: fromSql,
+                            name: 'from_sql_nullable',
+                          },
+                          rust.method(rust.ident('field'), 'type_'),
+                          rust.ident('raw_field'),
+                        ),
+                      ),
+                    },
+                  })),
+                  {
+                    pattern: rust.binding('other'),
+                    body: {
+                      kind: 'return' as const,
+                      value: rust.call(
+                        rust.ident('Err'),
+                        rust.method(
+                          rust.macro(
+                            'format',
+                            rust.string(`unexpected composite field {other} in ${schema}.${name}`),
+                          ),
+                          'into',
+                        ),
+                      ),
+                    },
+                  },
+                ],
+              }),
+            ],
+          },
+          rust.return(
+            rust.call(rust.ident('Ok'), {
+              kind: 'struct',
+              path: ['Self'],
+              fields: fields.map((field) => ({ name: field.rustName })),
+            }),
+          ),
+        ]
+
+  const toSqlBody: RustStatement[] = [
+    {
+      kind: 'let',
+      pattern: rust.binding('fields'),
+      value: {
+        kind: 'match',
+        value: rust.method(rust.ident('ty'), 'kind'),
+        arms: [
+          {
+            pattern: {
+              kind: 'tuple-struct',
+              path: ['postgres_types', 'Kind', 'Composite'],
+              items: [rust.binding('fields')],
+            },
+            body: rust.ident('fields'),
+          },
+          {
+            pattern: { kind: 'wild' },
+            body: {
+              kind: 'return',
+              value: rust.call(
+                rust.ident('Err'),
+                rust.method(
+                  rust.macro('format', rust.string('expected composite type, got {ty}')),
+                  'into',
+                ),
+              ),
+            },
+          },
+        ],
+      },
+    },
+    rust.expression(
+      rust.method(
+        rust.ident('out'),
+        'extend_from_slice',
+        rust.ref_(
+          rust.method(
+            {
+              kind: 'paren',
+              value: {
+                kind: 'cast',
+                value: rust.method(rust.ident('fields'), 'len'),
+                type: rust.path('i32'),
+              },
+            },
+            'to_be_bytes',
+          ),
+        ),
+      ),
+    ),
+    ...(fields.length === 0
+      ? []
+      : [
+          {
+            kind: 'for' as const,
+            pattern: rust.binding('field'),
+            iterable: rust.ident('fields'),
+            body: [
+              rust.expression({
+                kind: 'match',
+                value: rust.method(rust.ident('field'), 'name'),
+                arms: [
+                  ...fields.map((field) => ({
+                    pattern: { kind: 'literal' as const, value: rust.string(field.pgName) },
+                    body: rust.try(
+                      rust.call(
+                        writeCompositeFieldFn,
+                        rust.ref_(rust.field(rust.ident('self'), field.rustName)),
+                        rust.method(rust.ident('field'), 'type_'),
+                        rust.ident('out'),
+                      ),
+                    ),
+                  })),
+                  {
+                    pattern: rust.binding('other'),
+                    body: {
+                      kind: 'return' as const,
+                      value: rust.call(
+                        rust.ident('Err'),
+                        rust.method(
+                          rust.macro(
+                            'format',
+                            rust.string(`unexpected composite field {other} in ${schema}.${name}`),
+                          ),
+                          'into',
+                        ),
+                      ),
+                    },
+                  },
+                ],
+              }),
+            ],
+          },
+        ]),
+    rust.return(rust.call(rust.ident('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No'))),
+  ]
+
   return [
     {
       kind: 'struct',
-      name: rustTypeName(name),
+      name: typeName,
       visibility: 'pub',
-      attributes: [
-        rust.derive(
-          'Debug',
-          'Clone',
-          'PartialEq',
-          'postgres_types::ToSql',
-          'postgres_types::FromSql',
-        ),
-        { path: postgres(name) },
-      ],
+      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
       doc,
       fields: {
         kind: 'struct',
-        items: attributes.map((attribute) => ({
-          name: rustFieldName(attribute.name),
+        items: fields.map((field) => ({
+          name: field.rustName,
           visibility: 'pub',
-          attributes: [{ path: postgres(attribute.name) }],
-          type: rust.option(
-            resolveRustType(attribute.typeName, catalog, context, attribute.typeOid),
-          ),
+          type: field.type,
         })),
       },
+    },
+    {
+      kind: 'impl',
+      generics: [{ name: 'a', lifetime: true }],
+      trait: fromSql,
+      type: self,
+      items: [
+        {
+          kind: 'fn',
+          name: 'from_sql',
+          parameters: [
+            typeParameter,
+            {
+              pattern: rust.binding('raw'),
+              type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
+            },
+          ],
+          result: rust.generic('Result', self, boxError),
+          body: fromSqlBody,
+        },
+        acceptsMethod(fromSql),
+      ],
+    },
+    {
+      kind: 'impl',
+      trait: toSql,
+      type: self,
+      items: [
+        {
+          kind: 'fn',
+          name: 'to_sql',
+          receiver: '&self',
+          parameters: [
+            typeParameter,
+            {
+              pattern: rust.binding('out'),
+              type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
+            },
+          ],
+          result: rust.generic('Result', rust.path('postgres_types', 'IsNull'), boxError),
+          body: toSqlBody,
+        },
+        acceptsMethod(toSql),
+        { kind: 'macro', path: ['postgres_types', 'to_sql_checked'] },
+      ],
     },
   ]
 }

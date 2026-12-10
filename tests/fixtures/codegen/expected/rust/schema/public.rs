@@ -11,13 +11,78 @@ pub enum EventState {
 }
 
 /// The composite type public.event_metadata.
-#[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-#[postgres(name = "event_metadata")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventMetadata {
-    #[postgres(name = "source")]
     pub source: Option<String>,
-    #[postgres(name = "confidence")]
     pub confidence: Option<super::pgsid::Numeric>,
+}
+
+impl<'a> postgres_types::FromSql<'a> for EventMetadata {
+    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<EventMetadata, Box<dyn std::error::Error + Sync + Send>> {
+        let mut source: Option<String> = None;
+        let mut confidence: Option<super::pgsid::Numeric> = None;
+        for (field, raw_field) in super::pgsid::composite_fields(ty, raw)? {
+            match field.name() {
+                "source" => source = <Option<String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                "confidence" => confidence = <Option<super::pgsid::Numeric> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                other => return Err(format!("unexpected composite field {other} in public.event_metadata").into()),
+            };
+        }
+        Ok(Self {
+            source,
+            confidence,
+        })
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        if ty.name() == "event_metadata" && ty.schema() == "public" {
+            match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                    "source" => <Option<String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                    "confidence" => <Option<super::pgsid::Numeric> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        } else {
+            false
+        }
+    }
+}
+
+impl postgres_types::ToSql for EventMetadata {
+    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        let fields = match ty.kind() {
+            postgres_types::Kind::Composite(fields) => fields,
+            _ => return Err(format!("expected composite type, got {ty}").into()),
+        };
+        out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+        for field in fields {
+            match field.name() {
+                "source" => super::pgsid::write_composite_field(&self.source, field.type_(), out)?,
+                "confidence" => super::pgsid::write_composite_field(&self.confidence, field.type_(), out)?,
+                other => return Err(format!("unexpected composite field {other} in public.event_metadata").into()),
+            };
+        }
+        Ok(postgres_types::IsNull::No)
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        if ty.name() == "event_metadata" && ty.schema() == "public" {
+            match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                    "source" => <Option<String> as postgres_types::ToSql>::accepts(field.type_()),
+                    "confidence" => <Option<super::pgsid::Numeric> as postgres_types::ToSql>::accepts(field.type_()),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        } else {
+            false
+        }
+    }
+
+    postgres_types::to_sql_checked!();
 }
 
 /// The domain public.default_event_id.
@@ -287,62 +352,372 @@ impl From<&Events> for EventsCheckInput {
 
 pub mod row_types {
     /// The row type of public.accounts.
-    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-    #[postgres(name = "accounts")]
+    #[derive(Debug, Clone, PartialEq)]
     pub struct Accounts {
-        #[postgres(name = "id")]
         pub id: Option<i64>,
-        #[postgres(name = "display_name")]
         pub display_name: Option<String>,
+    }
+
+    impl<'a> postgres_types::FromSql<'a> for Accounts {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<Accounts, Box<dyn std::error::Error + Sync + Send>> {
+            let mut id: Option<i64> = None;
+            let mut display_name: Option<String> = None;
+            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "id" => id = <Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "display_name" => display_name = <Option<String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return Err(format!("unexpected composite field {other} in public.accounts").into()),
+                };
+            }
+            Ok(Self {
+                id,
+                display_name,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "accounts" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "display_name" => <Option<String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for Accounts {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
+                    "display_name" => super::super::pgsid::write_composite_field(&self.display_name, field.type_(), out)?,
+                    other => return Err(format!("unexpected composite field {other} in public.accounts").into()),
+                };
+            }
+            Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "accounts" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
+                        "display_name" => <Option<String> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        postgres_types::to_sql_checked!();
     }
 
     /// The row type of public.events.
-    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-    #[postgres(name = "events")]
+    #[derive(Debug, Clone, PartialEq)]
     pub struct Events {
-        #[postgres(name = "id")]
         pub id: Option<super::super::public::EventId>,
-        #[postgres(name = "default_id")]
         pub default_id: Option<super::super::public::DefaultEventId>,
-        #[postgres(name = "account_id")]
         pub account_id: Option<i64>,
-        #[postgres(name = "state")]
         pub state: Option<super::super::public::EventState>,
-        #[postgres(name = "states")]
         pub states: Option<Vec<Option<super::super::public::EventState>>>,
-        #[postgres(name = "payload")]
         pub payload: Option<super::super::pgsid::Json>,
-        #[postgres(name = "audit")]
         pub audit: Option<super::super::pgsid::Json>,
-        #[postgres(name = "metadata")]
         pub metadata: Option<super::super::public::EventMetadata>,
-        #[postgres(name = "note")]
         pub note: Option<String>,
-        #[postgres(name = "created_at")]
         pub created_at: Option<super::super::pgsid::Timestamptz>,
     }
 
+    impl<'a> postgres_types::FromSql<'a> for Events {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<Events, Box<dyn std::error::Error + Sync + Send>> {
+            let mut id: Option<super::super::public::EventId> = None;
+            let mut default_id: Option<super::super::public::DefaultEventId> = None;
+            let mut account_id: Option<i64> = None;
+            let mut state: Option<super::super::public::EventState> = None;
+            let mut states: Option<Vec<Option<super::super::public::EventState>>> = None;
+            let mut payload: Option<super::super::pgsid::Json> = None;
+            let mut audit: Option<super::super::pgsid::Json> = None;
+            let mut metadata: Option<super::super::public::EventMetadata> = None;
+            let mut note: Option<String> = None;
+            let mut created_at: Option<super::super::pgsid::Timestamptz> = None;
+            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "id" => id = <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "default_id" => default_id = <Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "account_id" => account_id = <Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "state" => state = <Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "states" => states = <Option<Vec<Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "payload" => payload = <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "audit" => audit = <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "metadata" => metadata = <Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "note" => note = <Option<String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "created_at" => created_at = <Option<super::super::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return Err(format!("unexpected composite field {other} in public.events").into()),
+                };
+            }
+            Ok(Self {
+                id,
+                default_id,
+                account_id,
+                state,
+                states,
+                payload,
+                audit,
+                metadata,
+                note,
+                created_at,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "events" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 10 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "default_id" => <Option<super::super::public::DefaultEventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "account_id" => <Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "state" => <Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "states" => <Option<Vec<Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "payload" => <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "audit" => <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "metadata" => <Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "note" => <Option<String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "created_at" => <Option<super::super::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for Events {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
+                    "default_id" => super::super::pgsid::write_composite_field(&self.default_id, field.type_(), out)?,
+                    "account_id" => super::super::pgsid::write_composite_field(&self.account_id, field.type_(), out)?,
+                    "state" => super::super::pgsid::write_composite_field(&self.state, field.type_(), out)?,
+                    "states" => super::super::pgsid::write_composite_field(&self.states, field.type_(), out)?,
+                    "payload" => super::super::pgsid::write_composite_field(&self.payload, field.type_(), out)?,
+                    "audit" => super::super::pgsid::write_composite_field(&self.audit, field.type_(), out)?,
+                    "metadata" => super::super::pgsid::write_composite_field(&self.metadata, field.type_(), out)?,
+                    "note" => super::super::pgsid::write_composite_field(&self.note, field.type_(), out)?,
+                    "created_at" => super::super::pgsid::write_composite_field(&self.created_at, field.type_(), out)?,
+                    other => return Err(format!("unexpected composite field {other} in public.events").into()),
+                };
+            }
+            Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "events" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 10 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "default_id" => <Option<super::super::public::DefaultEventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "account_id" => <Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
+                        "state" => <Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
+                        "states" => <Option<Vec<Option<super::super::public::EventState>>> as postgres_types::ToSql>::accepts(field.type_()),
+                        "payload" => <Option<super::super::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
+                        "audit" => <Option<super::super::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
+                        "metadata" => <Option<super::super::public::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
+                        "note" => <Option<String> as postgres_types::ToSql>::accepts(field.type_()),
+                        "created_at" => <Option<super::super::pgsid::Timestamptz> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        postgres_types::to_sql_checked!();
+    }
+
     /// The row type of public.event_details.
-    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-    #[postgres(name = "event_details")]
+    #[derive(Debug, Clone, PartialEq)]
     pub struct EventDetails {
-        #[postgres(name = "id")]
         pub id: Option<super::super::public::EventId>,
-        #[postgres(name = "actor")]
         pub actor: Option<super::super::pgsid::Json>,
-        #[postgres(name = "account_id")]
         pub account_id: Option<i64>,
-        #[postgres(name = "display_name")]
         pub display_name: Option<String>,
     }
 
+    impl<'a> postgres_types::FromSql<'a> for EventDetails {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<EventDetails, Box<dyn std::error::Error + Sync + Send>> {
+            let mut id: Option<super::super::public::EventId> = None;
+            let mut actor: Option<super::super::pgsid::Json> = None;
+            let mut account_id: Option<i64> = None;
+            let mut display_name: Option<String> = None;
+            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "id" => id = <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "actor" => actor = <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "account_id" => account_id = <Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "display_name" => display_name = <Option<String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return Err(format!("unexpected composite field {other} in public.event_details").into()),
+                };
+            }
+            Ok(Self {
+                id,
+                actor,
+                account_id,
+                display_name,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "event_details" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "actor" => <Option<super::super::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "account_id" => <Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "display_name" => <Option<String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for EventDetails {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
+                    "actor" => super::super::pgsid::write_composite_field(&self.actor, field.type_(), out)?,
+                    "account_id" => super::super::pgsid::write_composite_field(&self.account_id, field.type_(), out)?,
+                    "display_name" => super::super::pgsid::write_composite_field(&self.display_name, field.type_(), out)?,
+                    other => return Err(format!("unexpected composite field {other} in public.event_details").into()),
+                };
+            }
+            Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "event_details" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "actor" => <Option<super::super::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
+                        "account_id" => <Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
+                        "display_name" => <Option<String> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        postgres_types::to_sql_checked!();
+    }
+
     /// The row type of public.event_totals.
-    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-    #[postgres(name = "event_totals")]
+    #[derive(Debug, Clone, PartialEq)]
     pub struct EventTotals {
-        #[postgres(name = "state")]
         pub state: Option<super::super::public::EventState>,
-        #[postgres(name = "total")]
         pub total: Option<i64>,
+    }
+
+    impl<'a> postgres_types::FromSql<'a> for EventTotals {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<EventTotals, Box<dyn std::error::Error + Sync + Send>> {
+            let mut state: Option<super::super::public::EventState> = None;
+            let mut total: Option<i64> = None;
+            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "state" => state = <Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "total" => total = <Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return Err(format!("unexpected composite field {other} in public.event_totals").into()),
+                };
+            }
+            Ok(Self {
+                state,
+                total,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "event_totals" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                        "state" => <Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "total" => <Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for EventTotals {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "state" => super::super::pgsid::write_composite_field(&self.state, field.type_(), out)?,
+                    "total" => super::super::pgsid::write_composite_field(&self.total, field.type_(), out)?,
+                    other => return Err(format!("unexpected composite field {other} in public.event_totals").into()),
+                };
+            }
+            Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "event_totals" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 2 && fields.iter().all(|field| match field.name() {
+                        "state" => <Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
+                        "total" => <Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        postgres_types::to_sql_checked!();
     }
 }

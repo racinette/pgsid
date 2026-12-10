@@ -514,7 +514,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
       in folding.
 - [ ] Split the Rust output into items.
-- [ ] Rust matches a composite value with its type by the type's name alone, not its schema, so two
+- [x] Rust matches a composite value with its type by the type's name alone, not its schema, so two
       schemas' types (or tables' row types) of one name could be mixed up.
 - [x] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
       which the compiler warns about.

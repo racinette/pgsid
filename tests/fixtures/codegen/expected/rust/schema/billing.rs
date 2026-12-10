@@ -9,11 +9,71 @@ pub enum EventState {
 }
 
 /// The composite type billing.event_metadata.
-#[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-#[postgres(name = "event_metadata")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventMetadata {
-    #[postgres(name = "event")]
     pub event: Option<super::public::EventId>,
+}
+
+impl<'a> postgres_types::FromSql<'a> for EventMetadata {
+    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<EventMetadata, Box<dyn std::error::Error + Sync + Send>> {
+        let mut event: Option<super::public::EventId> = None;
+        for (field, raw_field) in super::pgsid::composite_fields(ty, raw)? {
+            match field.name() {
+                "event" => event = <Option<super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                other => return Err(format!("unexpected composite field {other} in billing.event_metadata").into()),
+            };
+        }
+        Ok(Self {
+            event,
+        })
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        if ty.name() == "event_metadata" && ty.schema() == "billing" {
+            match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields.len() == 1 && fields.iter().all(|field| match field.name() {
+                    "event" => <Option<super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        } else {
+            false
+        }
+    }
+}
+
+impl postgres_types::ToSql for EventMetadata {
+    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        let fields = match ty.kind() {
+            postgres_types::Kind::Composite(fields) => fields,
+            _ => return Err(format!("expected composite type, got {ty}").into()),
+        };
+        out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+        for field in fields {
+            match field.name() {
+                "event" => super::pgsid::write_composite_field(&self.event, field.type_(), out)?,
+                other => return Err(format!("unexpected composite field {other} in billing.event_metadata").into()),
+            };
+        }
+        Ok(postgres_types::IsNull::No)
+    }
+
+    fn accepts(ty: &postgres_types::Type) -> bool {
+        if ty.name() == "event_metadata" && ty.schema() == "billing" {
+            match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields.len() == 1 && fields.iter().all(|field| match field.name() {
+                    "event" => <Option<super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        } else {
+            false
+        }
+    }
+
+    postgres_types::to_sql_checked!();
 }
 
 /// The domain billing.event_id.
@@ -113,16 +173,91 @@ impl From<&Events> for EventsCheckInput {
 
 pub mod row_types {
     /// The row type of billing.events.
-    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
-    #[postgres(name = "events")]
+    #[derive(Debug, Clone, PartialEq)]
     pub struct Events {
-        #[postgres(name = "id")]
         pub id: Option<super::super::billing::EventId>,
-        #[postgres(name = "source_id")]
         pub source_id: Option<super::super::public::EventId>,
-        #[postgres(name = "state")]
         pub state: Option<super::super::billing::EventState>,
-        #[postgres(name = "metadata")]
         pub metadata: Option<super::super::billing::EventMetadata>,
+    }
+
+    impl<'a> postgres_types::FromSql<'a> for Events {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<Events, Box<dyn std::error::Error + Sync + Send>> {
+            let mut id: Option<super::super::billing::EventId> = None;
+            let mut source_id: Option<super::super::public::EventId> = None;
+            let mut state: Option<super::super::billing::EventState> = None;
+            let mut metadata: Option<super::super::billing::EventMetadata> = None;
+            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "id" => id = <Option<super::super::billing::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "source_id" => source_id = <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "state" => state = <Option<super::super::billing::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "metadata" => metadata = <Option<super::super::billing::EventMetadata> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return Err(format!("unexpected composite field {other} in billing.events").into()),
+                };
+            }
+            Ok(Self {
+                id,
+                source_id,
+                state,
+                metadata,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "events" && ty.schema() == "billing" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::billing::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "source_id" => <Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "state" => <Option<super::super::billing::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "metadata" => <Option<super::super::billing::EventMetadata> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for Events {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
+                    "source_id" => super::super::pgsid::write_composite_field(&self.source_id, field.type_(), out)?,
+                    "state" => super::super::pgsid::write_composite_field(&self.state, field.type_(), out)?,
+                    "metadata" => super::super::pgsid::write_composite_field(&self.metadata, field.type_(), out)?,
+                    other => return Err(format!("unexpected composite field {other} in billing.events").into()),
+                };
+            }
+            Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "events" && ty.schema() == "billing" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
+                        "id" => <Option<super::super::billing::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "source_id" => <Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "state" => <Option<super::super::billing::EventState> as postgres_types::ToSql>::accepts(field.type_()),
+                        "metadata" => <Option<super::super::billing::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        postgres_types::to_sql_checked!();
     }
 }
