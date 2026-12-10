@@ -34,6 +34,16 @@ export const checkEvaluatorRuntimeAsset = (
     typescriptFacts: runtime.typescriptFacts,
     typescriptGrowing: runtime.typescriptGrowing,
   }),
+  'bodies.json.gz': packed(
+    Object.fromEntries(
+      runtime.items
+        .filter(
+          (item): item is Extract<(typeof runtime.items)[number], { kind: 'function' }> =>
+            item.kind === 'function',
+        )
+        .map((item) => [item.name, item.body]),
+    ),
+  ),
 })
 
 // Every translation of a run reads this one object, so it is frozen: none can change what a later
@@ -43,6 +53,13 @@ export const checkEvaluatorRuntime = (): CheckEvaluatorRuntime =>
   (runtime ??= freezeDeep(
     JSON.parse(unpacked('runtime.json.gz').toString('utf8')) as CheckEvaluatorRuntime,
   ))
+
+// Function bodies for static outcome analysis, loaded lazily only when expression codegen runs.
+let bodies: Readonly<Record<string, readonly unknown[]>> | undefined
+export const checkEvaluatorBodies = (): Readonly<Record<string, readonly unknown[]>> =>
+  (bodies ??= JSON.parse(unpacked('bodies.json.gz').toString('utf8')) as Readonly<
+    Record<string, readonly unknown[]>
+  >)
 
 export const checkEvaluatorTextAssets = (
   name: string,

@@ -170,11 +170,12 @@ func show(label string, err pgsid.ExpressionFailure) {
 }
 
 func TestNested(t *testing.T) {
-	_, err := Listed(ListedParams{A: ptr(int32(1))})
+	var err pgsid.ExpressionFailure
+	_, err = Listed(ListedParams{A: ptr(int32(1))})
 	show("Listed", err)
-	paired, err := Paired(PairedParams{N: ptr(int32(1))})
-	if err != nil || len(paired) != 1 || *paired[0].LeftSide != 1 || paired[0].RightSide != nil {
-		t.Fatalf("Paired: %v %v", paired, err)
+	paired, pairedErr := Paired(PairedParams{N: ptr(int32(1))})
+	if pairedErr != nil || len(paired) != 1 || *paired[0].LeftSide != 1 || paired[0].RightSide != nil {
+		t.Fatalf("Paired: %v %v", paired, pairedErr)
 	}
 	_, err = Pairs(PairsParams{N: ptr(int32(1))})
 	show("Pairs", err)

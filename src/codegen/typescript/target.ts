@@ -138,6 +138,7 @@ export function createTypescriptCodegenTarget(
                   )
               : undefined,
             typesModuleSpecifier: typescriptModuleSpecifier(runtime, types),
+            typesQueryableModuleSpecifier: typescriptModuleSpecifier(types, helper),
             queryableModuleSpecifier: typescriptModuleSpecifier(runtime, helper),
             numericModuleSpecifier: typescriptModuleSpecifier(
               runtime,

@@ -3,7 +3,7 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
-import { runtimeSource } from './nulls.js'
+import { goFailureInterfaceName, goFailureMembers, runtimeSource } from './nulls.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -16,8 +16,23 @@ import { normalizeQueryName } from '../../query-file.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import {
+  createExpressionModuleOutcomeAnalyzer,
+  isFallibleOutcome,
+  isFullyOpenOutcome,
+  unwrapDomainBaseType,
+  type EncodedTextFact,
+  type TextParameterInputFact,
+} from '../shared/expression-outcomes.js'
 import { parameterTextConversion } from '../shared/parameter-text.js'
-import { go, goValueNames, printGoFile, type GoExpression, type GoStatement } from './ast.js'
+import {
+  go,
+  goValueNames,
+  printGoFile,
+  type GoDeclaration,
+  type GoExpression,
+  type GoStatement,
+} from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { normalizeGoImports } from './imports.js'
 import { goCallable } from './sql/check-public-inputs.js'
@@ -45,6 +60,8 @@ export interface GoExpressionPackage {
   evaluatorUse: GoEvaluatorUse | null
   // The pgsid value package's types the package names.
   values: ReadonlySet<string>
+  // Sealed per-expression failure interfaces to emit in the pgsid value package.
+  failures: ReadonlyMap<string, readonly string[]>
   diagnostics: readonly GoExpressionDiagnostic[]
 }
 
@@ -229,6 +246,7 @@ export function renderGoExpressionPackage(
     files: [],
     evaluatorUse: null,
     values: new Set(),
+    failures: new Map(),
     diagnostics: [{ code, severity: 'error', queryId, message }],
   })
   try {
@@ -311,10 +329,105 @@ export function renderGoExpressionPackage(
         ordered[index]!.query.id,
       )
   }
-  if (!group.parts) return { files: [], evaluatorUse: null, values: new Set(), diagnostics: [] }
+  if (!group.parts)
+    return {
+      files: [],
+      evaluatorUse: null,
+      values: new Set(),
+      failures: new Map(),
+      diagnostics: [],
+    }
+
+  const outcomeAnalyzer = createExpressionModuleOutcomeAnalyzer(group.parts)
+  const goScalarTextFact = (
+    oid: number,
+    isArray: boolean,
+    goType: GoExpression,
+  ): {
+    textFact: EncodedTextFact
+    canInputConversion: boolean
+    canOutputDecodeConversion: boolean
+  } => {
+    const unwrapGoScalarName = (expr: GoExpression): string | null => {
+      if (expr.kind === 'ident') return expr.name
+      if (expr.kind === 'parsed') return expr.value.replace(/^\*/u, '')
+      if (expr.kind === 'pointer') return unwrapGoScalarName(expr.type)
+      if (
+        expr.kind === 'index' &&
+        expr.left.kind === 'selector' &&
+        expr.left.left.kind === 'ident' &&
+        expr.left.left.name === 'pgsid'
+      ) {
+        return unwrapGoScalarName(expr.right)
+      }
+      return null
+    }
+    if (isArray) {
+      return { textFact: 'any', canInputConversion: true, canOutputDecodeConversion: true }
+    }
+    const base = unwrapDomainBaseType(oid, types)
+    const scalarName = unwrapGoScalarName(goType)
+    if (base?.kind === 'base') {
+      if (base.name === 'pg_catalog.bool' && scalarName === 'bool') {
+        return {
+          textFact: 'ascii-bool',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (base.name === 'pg_catalog.int2' && scalarName === 'int16') {
+        return {
+          textFact: 'ascii-int2',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (base.name === 'pg_catalog.int4' && scalarName === 'int32') {
+        return {
+          textFact: 'ascii-int4',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (base.name === 'pg_catalog.int8' && scalarName === 'int64') {
+        return {
+          textFact: 'ascii-int8',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (base.name === 'pg_catalog.float4' && scalarName === 'float32') {
+        return {
+          textFact: 'ascii-float4',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (base.name === 'pg_catalog.float8' && scalarName === 'float64') {
+        return {
+          textFact: 'ascii-float8',
+          canInputConversion: false,
+          canOutputDecodeConversion: false,
+        }
+      }
+      if (
+        [
+          'pg_catalog.text',
+          'pg_catalog."varchar"',
+          'pg_catalog.bpchar',
+          'pg_catalog.name',
+        ].includes(base.name) &&
+        scalarName === 'string'
+      ) {
+        return { textFact: 'utf8', canInputConversion: false, canOutputDecodeConversion: false }
+      }
+    }
+    return { textFact: 'any', canInputConversion: true, canOutputDecodeConversion: true }
+  }
 
   const structs = config.sql.codegen?.go?.nulls === 'structs'
   const values = new Set<string>(supportValues)
+  const failures = new Map<string, readonly string[]>()
   const files: { path: string; content: string }[] = []
   let arrays = false
   for (const [index, analysis] of ordered.entries()) {
@@ -392,6 +505,40 @@ export function renderGoExpressionPackage(
     addGoNullImport(imports, config, options.context, result)
     const bindEntry = bindEntries.get(index)
     const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+    const outcome = outcomeAnalyzer.analyzeTextExpression({
+      entry,
+      bindEntry: reading,
+      executionContext,
+      parameters: fields.map((field, position): TextParameterInputFact => {
+        const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
+        return {
+          nullable: !(analysis.contract.params[position]?.notNull ?? false),
+          textFact: info.textFact,
+          canInputConversion: info.canInputConversion,
+          canInputUnsupported: false,
+        }
+      }),
+      outputNullness: analysis.contract.outputs[0]?.alwaysNull
+        ? 'null'
+        : notNull
+          ? 'value'
+          : 'nullable',
+      canOutputDecodeConversion: goScalarTextFact(
+        valueOid,
+        Boolean(valueType.arrayDimensions),
+        result,
+      ).canOutputDecodeConversion,
+    })
+    const fallible = isFallibleOutcome(outcome)
+    const fullyOpen = isFullyOpenOutcome(outcome)
+    const failureInterfaceName = fallible && !fullyOpen ? goFailureInterfaceName(outcome) : null
+    if (failureInterfaceName) {
+      const members = goFailureMembers(outcome)
+      failures.set(failureInterfaceName, members)
+      values.add(failureInterfaceName)
+      values.add(`Narrow${failureInterfaceName}`)
+      for (const member of members) values.add(member)
+    }
     // Every parameter an entry reads, each converted once for both entries.
     const inputNames = [
       ...new Set([...(reading?.inputs ?? []), ...entry.inputs].map((input) => input.name)),
@@ -444,7 +591,20 @@ export function renderGoExpressionPackage(
       )
     const declared = (dimensions: readonly number[]) =>
       go.composite(go.slice(id('int')), dimensions.map(go.number))
+    const rawErr = id('rawErr')
+    const onRawErr = (): GoStatement =>
+      go.if(go.notEqual(rawErr, id('nil')), [
+        fallible
+          ? go.return(
+              id('value'),
+              failureInterfaceName
+                ? go.call(go.selector(id('pgsid'), `Narrow${failureInterfaceName}`), [rawErr])
+                : rawErr,
+            )
+          : go.expression(go.call(id('panic'), [rawErr])),
+      ])
     const body: GoStatement[] = [
+      go.variable('rawErr', go.selector(id('pgsid'), 'ExpressionFailure')),
       ...inputs.flatMap(({ field, variable, received }) => {
         const selected = go.selector(id('params'), field.field)
         const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
@@ -453,7 +613,7 @@ export function renderGoExpressionPackage(
           ...(field.array
             ? [
                 go.assign(
-                  [checked, id('err')],
+                  [checked, rawErr],
                   [
                     go.call(id('expressionArrayInput'), [
                       go.call(go.index(id('ValidateArrayInput'), field.array.element), [
@@ -467,11 +627,11 @@ export function renderGoExpressionPackage(
                     ]),
                   ],
                 ),
-                go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
+                onRawErr(),
               ]
             : []),
           go.assign(
-            [id(variable), id('err')],
+            [id(variable), rawErr],
             [
               go.call(id('expressionInput'), [
                 go.number(field.oid),
@@ -479,7 +639,7 @@ export function renderGoExpressionPackage(
               ]),
             ],
           ),
-          go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
+          onRawErr(),
           go.assign(
             [id(received)],
             [
@@ -492,15 +652,12 @@ export function renderGoExpressionPackage(
         ]
       }),
       // The server reads every parameter before it plans the statement.
-      ...(reading
-        ? [
-            go.assign([id('_'), id('err')], [textOf(reading)], '='),
-            go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
-          ]
-        : []),
-      go.assign([text, id('err')], [textOf(entry)]),
-      go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
-      go.return(go.call(id(reader), [text])),
+      ...(reading ? [go.assign([id('_'), rawErr], [textOf(reading)], '='), onRawErr()] : []),
+      go.assign([text, rawErr], [textOf(entry)]),
+      onRawErr(),
+      go.assign([id('value'), rawErr], [go.call(id(reader), [text])], '='),
+      onRawErr(),
+      go.return(),
     ]
     // The value read from the text the server would send, as a query reads its column; a NULL is
     // a failure where the analysis that types the value proves it present.
@@ -554,7 +711,7 @@ export function renderGoExpressionPackage(
               ]),
       go.return(),
     ]
-    const declarations = [
+    const declarations: GoDeclaration[] = [
       go.type(
         `${name}Params`,
         go.struct(
@@ -565,13 +722,23 @@ export function renderGoExpressionPackage(
           })),
         ),
       ),
+      ...(fallible
+        ? [
+            go.alias(
+              `${name}Failure`,
+              go.selector(id('pgsid'), failureInterfaceName ?? 'ExpressionFailure'),
+            ),
+          ]
+        : []),
       go.function(
         name,
         [{ names: ['params'], type: id(`${name}Params`) }],
-        [
-          { names: ['value'], type: result },
-          { names: ['err'], type: go.selector(id('pgsid'), 'ExpressionFailure') },
-        ],
+        fallible
+          ? [
+              { names: ['value'], type: result },
+              { names: ['err'], type: id(`${name}Failure`) },
+            ]
+          : [{ names: ['value'], type: result }],
         body,
       ),
       go.function(
@@ -684,6 +851,7 @@ export function renderGoExpressionPackage(
       sources: files.map((file) => file.content),
     },
     values,
+    failures,
     diagnostics: [],
   }
 }

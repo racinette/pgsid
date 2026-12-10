@@ -118,8 +118,17 @@ error in the expression.
 
 ## Results
 
-The function returns the three outcomes as a value: a result in TypeScript,
-the value and a failure in Go, and a result in Rust. A computed value may be
+Each generated function's return type lists only the outcomes the evaluator and
+the target's conversions can actually produce for that expression, derived
+statically from the evaluator's own syntax tree. An expression that cannot fail
+returns its value directly in TypeScript, Go and Rust; a fallible expression
+returns a result in TypeScript, the value and a sealed failure interface in Go,
+and a result in Rust, naming only the failure arms it can reach. Where every
+reachable SQL error code is proven, the SQL error is narrowed to those exact
+five-character SQLSTATEs — literal string codes on `SqlError<Code>` in
+TypeScript, per-code `*pgsid.SQLErrorXXXXX` types embedding `*pgsid.SQLError`
+in Go, and a per-expression `NameSqlCode` enum in Rust — so handling an
+unreachable outcome or SQLSTATE fails to compile. A computed value may be
 NULL where the expression can be; the nullability analysis of the expression
 types it, as it types a query's column. A SQL error carries the SQLSTATE and
 message the server would raise. An undecided result says whether the database

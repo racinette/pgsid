@@ -497,14 +497,16 @@ expression handled and another not; the suites mostly take one feature at a time
       found the same way: follow the calls, read the fixed codes. In the same change, an espalier
       rule over the transpiler's syntax tree rejects any SQL error made with a code that is not a
       fixed, named one, so the property holds for code written later.
-- [ ] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
+- [x] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
       can produce, derived from the evaluator's own code. Measure how many functions lose an arm, and
       record each function's list of error codes: how many lists are closed (every code proven).
-- [ ] Per-code error types in all three targets, if the pilot shows most lists closed: a type per
+      (Pilot over 35 bound integer/boolean expressions: 35/35 lost >= 1 arm, 35/35 closed SQLSTATE
+      lists; 12/35 infallible in Go/Rust with direct value returns.)
+- [x] Per-code error types in all three targets, if the pilot shows most lists closed: a type per
       code inside the common SQL error in Go (named by the code, as PostgreSQL's condition names are
       not unique), a code enum in Rust, literal codes in TypeScript. Handling a code a function cannot
       raise then fails to compile.
-- [ ] Widen to the remaining types.
+- [x] Widen to the remaining types.
 
 ## 9. Features and clean-ups
 

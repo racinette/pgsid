@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import type { Config } from '../../config/schema.js'
-import { go, printGoFile, type GoDeclaration, type GoExpression } from './ast.js'
+import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
 import { goNumericArtifacts } from './numeric.js'
 import { goArrayUnionDimensions } from './type-mapping.js'
+import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
 export type GoNulls = 'pointers' | 'structs'
 export const goJsonNulls = (config: Config): GoNulls =>
@@ -97,13 +99,58 @@ const goValueFiles = [
 // file of its own for each set of array dimension counts named, so that renders naming different
 // sets never write one file differently. An array interface is built from the dimension types.
 // The null wrappers come with them where a name needs them, or where the caller asks for them.
+const goSqlErrorCode = (name: string): string | null => {
+  const match = /^(?:New)?SQLError([0-9A-Z]{5})$/u.exec(name)
+  return match ? match[1]! : null
+}
+
+export function goFailureMembers(outcome: ExpressionOutcomeSummary): string[] {
+  const members: string[] = []
+  if (outcome.openSqlError) {
+    members.push('SQLError')
+  } else {
+    for (const code of outcome.sqlCodes) members.push(`SQLError${code}`)
+  }
+  if (outcome.database) members.push('UndecidedDatabase')
+  if (outcome.unsupported) members.push('Unsupported')
+  if (outcome.conversion) members.push('ConversionError')
+  return members
+}
+
+export function goFailureInterfaceName(outcome: ExpressionOutcomeSummary): string {
+  const tags: string[] = []
+  if (outcome.openSqlError) {
+    tags.push('SQL')
+  } else {
+    for (const code of outcome.sqlCodes) tags.push(`SQL${code}`)
+  }
+  if (outcome.database) tags.push('Database')
+  if (outcome.unsupported) tags.push('Unsupported')
+  if (outcome.conversion) tags.push('Conversion')
+  const joined = `Failure${tags.join('Or')}`
+  if (joined.length <= 64) return joined
+  const digest = createHash('sha256').update(tags.join(',')).digest('hex').slice(0, 12)
+  return `FailureSet_${digest}`
+}
+
 export const goValueArtifacts = (
   directory: string,
   names: ReadonlySet<string>,
   importPath: string,
   nullWrappers = false,
+  failures?: ReadonlyMap<string, readonly string[]>,
 ): { path: string; content: string }[] => {
   const unions = [...names].filter((name) => goArrayUnionDimensions(name) !== null).sort()
+  const sqlCodes = [
+    ...new Set([
+      ...[...names].map(goSqlErrorCode).filter((c): c is string => c !== null),
+      ...[...(failures?.values() ?? [])].flatMap((members) =>
+        members.map(goSqlErrorCode).filter((c): c is string => c !== null),
+      ),
+    ]),
+  ].sort()
+  const failureEntries = [...(failures?.entries() ?? [])].sort(([a], [b]) => a.localeCompare(b))
+  const needsExpressionBase = sqlCodes.length > 0 || failureEntries.length > 0
   return [
     ...(nullWrappers || ['Null', 'Undefined', 'NullOrUndefined'].some((name) => names.has(name))
       ? goNullArtifacts(directory, importPath)
@@ -113,7 +160,8 @@ export const goValueArtifacts = (
       .filter(
         (file) =>
           file.types.some((type) => names.has(type)) ||
-          (file.name === 'dimensions.go' && unions.length > 0),
+          (file.name === 'dimensions.go' && unions.length > 0) ||
+          (file.name === 'expression.go' && needsExpressionBase),
       )
       .map((file) => ({
         path: join(directory, file.name),
@@ -132,6 +180,112 @@ export const goValueArtifacts = (
         declarations: goArrayUnionDeclarations(name),
       }),
     })),
+    ...sqlCodes.map((code) => ({
+      path: join(directory, `sql_error_${code.toLowerCase()}.go`),
+      content: printGoFile({
+        package: 'pgsid',
+        imports: [],
+        declarations: goSqlErrorDeclarations(code),
+      }),
+    })),
+    ...failureEntries.map(([name, members]) => ({
+      path: join(directory, `${name.toLowerCase()}.go`),
+      content: printGoFile({
+        package: 'pgsid',
+        imports: [],
+        declarations: goFailureInterfaceDeclarations(name, members),
+      }),
+    })),
+  ]
+}
+
+const goSqlErrorDeclarations = (code: string): GoDeclaration[] => {
+  const typeName = `SQLError${code}`
+  return [
+    go.type(typeName, go.struct([{ type: go.pointer(go.ident('SQLError')) }])),
+    go.function(
+      `New${typeName}`,
+      [{ names: ['message'], type: go.ident('string') }],
+      [{ type: go.pointer(go.ident(typeName)) }],
+      [
+        go.return(
+          go.address(
+            go.composite(go.ident(typeName), [
+              go.keyValue(
+                'SQLError',
+                go.call(go.ident('NewSQLError'), [go.string(code), go.ident('message')]),
+              ),
+            ]),
+          ),
+        ),
+      ],
+    ),
+    go.function(
+      'Unwrap',
+      [],
+      [{ type: go.ident('error') }],
+      [go.return(go.selector(go.ident('e'), 'SQLError'))],
+      [{ names: ['e'], type: go.pointer(go.ident(typeName)) }],
+    ),
+  ]
+}
+
+const goFailureInterfaceDeclarations = (
+  name: string,
+  members: readonly string[],
+): GoDeclaration[] => {
+  const marker = `is${name}`
+  const closedCodes = members.map(goSqlErrorCode).filter((code): code is string => code !== null)
+  const narrowBody: GoStatement[] = [
+    go.if(go.equal(go.ident('err'), go.ident('nil')), [go.return(go.ident('nil'))]),
+    ...(closedCodes.length > 0
+      ? [
+          go.if(
+            go.ident('ok'),
+            closedCodes.map((code) =>
+              go.if(
+                go.equal(go.call(go.selector(go.ident('sqlErr'), 'SQLState')), go.string(code)),
+                [
+                  go.return(
+                    go.call(go.ident(`NewSQLError${code}`), [
+                      go.call(go.selector(go.ident('sqlErr'), 'Message')),
+                    ]),
+                  ),
+                ],
+              ),
+            ),
+            go.assign([go.ident('sqlErr'), go.ident('ok')], [go.parsed('err.(*SQLError)')]),
+          ),
+        ]
+      : []),
+    go.if(
+      go.ident('ok'),
+      [go.return(go.ident('narrowed'))],
+      go.assign([go.ident('narrowed'), go.ident('ok')], [go.parsed(`err.(${name})`)]),
+    ),
+    go.expression(
+      go.call(go.ident('panic'), [
+        go.parsed('"pgsid: unexpected expression failure: " + err.Error()'),
+      ]),
+    ),
+  ]
+  return [
+    go.type(
+      name,
+      go.interface([
+        { type: go.ident('ExpressionFailure') },
+        { names: [marker], type: go.functionType([], []) },
+      ]),
+    ),
+    ...members.map((member) =>
+      go.function(marker, [], [], [], [{ type: go.pointer(go.ident(member)) }]),
+    ),
+    go.function(
+      `Narrow${name}`,
+      [{ names: ['err'], type: go.ident('ExpressionFailure') }],
+      [{ type: go.ident(name) }],
+      narrowBody,
+    ),
   ]
 }
 

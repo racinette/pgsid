@@ -186,8 +186,8 @@ mod expressions {
 use db::pgsid::ExpressionError;
 use expressions::thirds as e;
 
-fn shown<V: std::fmt::Debug>(name: &str, result: Result<V, ExpressionError>) -> String {
-    match result {
+fn shown<V: std::fmt::Debug, E: Into<ExpressionError>>(name: &str, result: Result<V, E>) -> String {
+    match result.map_err(Into::into) {
         Err(ExpressionError::Database { reason, waits }) => format!("{name} database {waits:?} {reason}"),
         other => format!("{name} {other:?}"),
     }

@@ -40,8 +40,7 @@ struct JsonpathScanRead {
     kind: i32,
     end: usize,
     text: Vec<char>,
-    error: u32,
-    error_message: String,
+    error: OptionalSqlError,
 }
 
 const JSONPATH_SCAN_INT: i32 = 259;
@@ -147,25 +146,23 @@ fn jsonpath_scan_near(source: &JsonpathScanSource, begin: usize, end: usize, bas
     message
 }
 
-fn jsonpath_scan_error_read(end: usize, error: u32, message: String) -> JsonpathScanRead {
+fn jsonpath_scan_error_read(end: usize, error: SqlError) -> JsonpathScanRead {
     let text: Vec<char> = Vec::new();
     JsonpathScanRead {
         kind: 0,
         end: end,
         text: text,
-        error: error,
-        error_message: message,
+        error: OptionalSqlError::Error(error),
     }
 }
 
-fn jsonpath_scan_empty_read(kind: i32, end: usize, error: u32) -> JsonpathScanRead {
+fn jsonpath_scan_empty_read(kind: i32, end: usize) -> JsonpathScanRead {
     let text: Vec<char> = Vec::new();
     JsonpathScanRead {
         kind: kind,
         end: end,
         text: text,
-        error: error,
-        error_message: String::new(),
+        error: OptionalSqlError::None,
     }
 }
 
@@ -257,16 +254,16 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
     {
         junk = real + 1;
     };
-    let mut error: u32 = 0;
+    let mut syntax_failed = false;
     let mut error_reason = String::new();
     if failed_real > end {
         end = failed_real;
-        error = JSONPATH_SCAN_SYNTAX;
+        syntax_failed = true;
         error_reason = "invalid numeric literal".to_owned();
     };
     if junk > end {
         end = junk;
-        error = JSONPATH_SCAN_SYNTAX;
+        syntax_failed = true;
         error_reason = "trailing junk after numeric literal".to_owned();
     };
     let mut other = begin;
@@ -278,19 +275,21 @@ fn jsonpath_scan_number(source: &JsonpathScanSource, begin: usize) -> JsonpathSc
     if other > end
         || (other == end
             && other > begin
-            && error != 0
+            && syntax_failed
             && (source.characters[end - 1] as i32) >= 128)
     {
-        return jsonpath_scan_empty_read(0, begin, 0);
+        return jsonpath_scan_empty_read(0, begin);
     };
-    if error != 0 {
+    if syntax_failed {
         return jsonpath_scan_error_read(
             end,
-            error,
-            jsonpath_scan_near(source, begin, end, error_reason.as_str()),
+            make_sql_error_owned(
+                JSONPATH_SCAN_SYNTAX,
+                jsonpath_scan_near(source, begin, end, error_reason.as_str()),
+            ),
         );
     };
-    jsonpath_scan_empty_read(kind, end, 0)
+    jsonpath_scan_empty_read(kind, end)
 }
 
 fn jsonpath_radix_literal(source: &JsonpathScanSource, radix: i32) -> TextValue {
@@ -1928,7 +1927,7 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
             return NumericValue::Error(sql_error_invalid_input("numeric", value.as_str()));
         };
         let token = jsonpath_scan_number(&source, 0);
-        if token.error != 0
+        if token.error != OptionalSqlError::None
             || token.end != source.characters.len()
             || (token.kind != JSONPATH_SCAN_INT && token.kind != JSONPATH_SCAN_NUMERIC)
         {

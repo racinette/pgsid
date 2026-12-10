@@ -120,7 +120,8 @@ const source = (command: string) =>
 let root: string
 let db: PGlite
 type Outcome = { ok: true; value: unknown } | { ok: false; error: { kind: string; code?: string } }
-let expressionsModule: Record<string, (...args: unknown[]) => Outcome>
+let expressionsModule: Record<string, (...args: unknown[]) => unknown>
+let infallibleExpressions: Set<string>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let queryable: unknown
@@ -191,8 +192,14 @@ sql:
       ]),
   )
   expressionsModule = {}
+  infallibleExpressions = new Set()
   queriesModule = {}
   for (const name of Object.keys(expressions)) {
+    const dts = await readFile(
+      join(root, `generated/expressions/types/values/${name}.d.ts`),
+      'utf8',
+    )
+    if (!dts.includes(`export type ${name}Error`)) infallibleExpressions.add(name)
     Object.assign(
       expressionsModule,
       await import(join(root, `generated/expressions/runtime/values/${name}.ts`)),
@@ -242,7 +249,9 @@ const expected = async (name: string, args: unknown[]): Promise<string> => {
   return shown({ ok: true, value: (result.value as { value: unknown }).value })
 }
 const actual = (name: string, args: unknown[]): string => {
-  const result = expressionsModule[name[0]!.toLowerCase() + name.slice(1)]!(...args)
+  const raw = expressionsModule[name[0]!.toLowerCase() + name.slice(1)]!(...args)
+  if (infallibleExpressions.has(name)) return shown({ ok: true, value: raw })
+  const result = raw as Outcome
   if (!result.ok)
     return shown({ ok: false, error: { kind: result.error.kind, code: result.error.code } })
   return shown(result)
@@ -417,21 +426,48 @@ describe('expression functions in TypeScript', () => {
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
     expect(outcomes).toEqual({ values: 80, errors: 29 })
   })
-  it('types parameters and values with the public types queries use', async () => {
+  it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
       join(root, 'usage.ts'),
-      `import { discounted } from './generated/expressions/runtime/values/Discounted.js'
+      `import { both } from './generated/expressions/runtime/values/Both.js'
+import { discounted } from './generated/expressions/runtime/values/Discounted.js'
+import { ordered } from './generated/expressions/runtime/values/Ordered.js'
 import { positional } from './generated/expressions/runtime/values/Positional.js'
+import { quotient } from './generated/expressions/runtime/values/Quotient.js'
+import { sum } from './generated/expressions/runtime/values/Sum.js'
 import { label } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
 import { numeric, type PgsidNumeric } from './generated/expressions/runtime/values/pgsid/numeric.js'
-import type { ExpressionError, Result } from './generated/expressions/runtime/values/pgsid/queryable.js'
+import type { ConversionError, ExpressionError, Result, SqlError } from './generated/expressions/runtime/values/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })
 expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
 if (!result.ok) expectType<'sql' | 'database' | 'unsupported' | 'conversion'>(result.error.kind)
-if (!result.ok && result.error.kind === 'database') expectType<readonly string[]>(result.error.waits)
+const ord = ordered({ a: 'a', b: 'b' })
+if (!ord.ok && ord.error.kind === 'database') expectType<readonly string[]>(ord.error.waits)
+// Infallible boolean expression returns its value directly with no Result wrapper.
+expectType<boolean | null>(both({ a: true, b: false }))
+// Narrowed integer expressions carry only their reachable arms and literal SQLSTATE codes.
+const q = quotient({ a: 7, b: 2 })
+expectType<Result<number | null, SqlError<'22003' | '22012'> | ConversionError>>(q)
+if (!q.ok) {
+  // @ts-expect-error Quotient cannot return UndecidedDatabaseError
+  if (q.error.kind === 'database') void q.error
+  // @ts-expect-error Quotient cannot return UnsupportedError
+  if (q.error.kind === 'unsupported') void q.error
+  if (q.error.kind === 'sql') {
+    expectType<'22003' | '22012'>(q.error.code)
+    // @ts-expect-error Quotient cannot raise 23514
+    if (q.error.code === '23514') void q.error
+  }
+}
+const s = sum({ a: 1, b: 2 })
+if (!s.ok && s.error.kind === 'sql') {
+  expectType<'22003'>(s.error.code)
+  // @ts-expect-error Sum cannot raise 22012
+  if (s.error.code === '22012') void s.error
+}
 expectType<Result<string, ExpressionError>>(picked({ n: 1 }))
 expectType<Result<number | null, ExpressionError>>(positional(5, 7))
 expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label({ mood: 'calm' }))
@@ -550,15 +586,11 @@ void numeric
         result: shown({ ok: false, error: { kind: 'database' } }),
       })
   })
-  it('leaves undecided what turns on a WHERE equality it does not model', () => {
-    // The server reads no row past the first only when the WHERE leaves the sort no key, and
-    // the second row fails.
-    const result = expressionsModule['pinned']!({ items: [1, 0] }) as {
-      ok: boolean
-      error?: { kind: string; message: string }
-    }
-    expect({ ok: result.ok, kind: result.error?.kind }).toEqual({ ok: false, kind: 'unsupported' })
-    expect(result.error?.message).not.toBe('')
+  it('drops sort keys pinned by a WHERE equality as PostgreSQL does', async () => {
+    // With x = 1 in WHERE, PostgreSQL marks ORDER BY x redundant and stops at the first row.
+    expect(actual('Pinned', [{ items: [1, 0] }])).toEqual(
+      await expected('Pinned', [{ items: [1, 0] }]),
+    )
   })
   // The evaluator's text handed over in place of what it computes, as one that computed it would.
   const fed = async (name: string, text: string) => {
@@ -597,12 +629,10 @@ void numeric
     expect(stamp.error?.cause).toBeInstanceOf(Error)
     expect(stamp.error?.message).toBe((stamp.error?.cause as Error).message)
   })
-  it('takes one of the answers the plans cost picks between', () => {
-    // The server keeps the first row by a LIMIT 1 or hashes every row, raising on the second;
-    // without knowing the WHERE makes the row one, the evaluator takes the plan that reads them
-    // all, which the server may also take.
+  it('keeps the first row when a WHERE equality makes DISTINCT constant', async () => {
+    // With x = 1 in WHERE, PostgreSQL's planner proves DISTINCT x constant and stops at the first row.
     expect(actual('Equated', [{ items: [1, 0] }])).toEqual(
-      shown({ ok: false, error: { kind: 'sql', code: '22012' } }),
+      await expected('Equated', [{ items: [1, 0] }]),
     )
   })
 })
@@ -706,6 +736,8 @@ const goCases: [string, (string | null)[]][] = [
   ['Expanded', ['{1,0}']],
   ['Once', ['{1,0}']],
   ['Pinned', ['{3,1}']],
+  ['Pinned', ['{1,0}']],
+  ['Equated', ['{1,0}']],
   ['Hashed', ['5', '{2,1}']],
   ['Hashed', ['5', '{2,0}']],
   ['Hashed', ['10', '{2,1}']],
@@ -725,10 +757,8 @@ const goUndecided: [string, (string | null)[]][] = [
   ['Upper', ['straße']],
   ['Collated', ['1']],
 ]
-// What turns on a WHERE equality the evaluator does not model, which it does not compute.
-const goUnsupported: [string, (string | null)[]][] = [['Pinned', ['{1,0}']]]
-// One of the answers the plans cost picks between, with the SQLSTATE the evaluator's choice raises.
-const goChosen: [string, (string | null)[], string][] = [['Equated', ['{1,0}'], '22012']]
+const goUnsupported: [string, (string | null)[]][] = []
+const goChosen: [string, (string | null)[], string][] = []
 
 describe('expression functions in Go', () => {
   it('computes what PostgreSQL computes, or the error it raises', async () => {
@@ -775,7 +805,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 76, errors: 27 })
+    expect(outcomes).toEqual({ values: 78, errors: 27 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,
@@ -898,7 +928,10 @@ func TestExpressions(t *testing.T) {
 		}
 		results := function.Call([]reflect.Value{params})
 		value := results[0].Interface()
-		err, _ := results[1].Interface().(error)
+		var err error
+		if len(results) > 1 {
+			err, _ = results[1].Interface().(error)
+		}
 		switch {
 		case c.Unrepresentable:
 			var conversion *pgsid.ConversionError
@@ -941,13 +974,34 @@ func TestExpressions(t *testing.T) {
 // A success's failure is an untyped nil, so it compares equal to nil as any error does.
 func TestSuccessIsNil(t *testing.T) {
 	one := int32(1)
-	value, err := Picked(PickedParams{N: &one})
-	if err != nil || value != "positive" {
-		t.Errorf("Picked(1) = %q, %v", value, err)
+	two := int32(2)
+	zero := int32(0)
+	// Infallible expressions return their value directly without an error.
+	if pos := Positive(PositiveParams{N: &one}); pos == nil || !*pos {
+		t.Errorf("Positive(1) = %v", pos)
+	}
+	// Fallible expressions return an untyped nil interface on success.
+	value, err := Sum(SumParams{A: &one, B: &two})
+	if err != nil || value == nil || *value != 3 {
+		t.Errorf("Sum(1, 2) = %v, %v", value, err)
 	}
 	var asError error = err
 	if asError != nil {
-		t.Errorf("Picked(1) fails with %#v", asError)
+		t.Errorf("Sum(1, 2) fails with %#v", asError)
+	}
+	// Per-code SQL error types match both their own type and *pgsid.SQLError via errors.As.
+	_, qErr := Quotient(QuotientParams{A: &one, B: &zero})
+	switch typed := qErr.(type) {
+	case *pgsid.SQLError22012:
+		if typed.SQLState() != "22012" {
+			t.Errorf("Quotient(1, 0) SQLState = %q", typed.SQLState())
+		}
+	default:
+		t.Errorf("Quotient(1, 0) = %T, want *pgsid.SQLError22012", qErr)
+	}
+	var sqlErr *pgsid.SQLError
+	if !errors.As(qErr, &sqlErr) || sqlErr.SQLState() != "22012" {
+		t.Errorf("errors.As(*pgsid.SQLError) failed for %v", qErr)
 	}
 	if value, err := readPositive(nil); err != nil || value != nil {
 		t.Errorf("a NULL where the value may be NULL: %v, %v", value, err)
@@ -1023,6 +1077,66 @@ func TestFailureValues(t *testing.T) {
     }).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
+
+    // Handling an unreachable SQLSTATE or failure arm in Go fails to compile.
+    const badSnippets: [string, string][] = [
+      [
+        'unreachable SQLSTATE on Quotient',
+        `package values
+import pgsid "example.com/expressions/generated/go/pgsid"
+func badCode(err QuotientFailure) {
+	switch err.(type) {
+	case *pgsid.SQLError23514:
+	}
+}
+`,
+      ],
+      [
+        'unreachable UndecidedDatabase arm on Quotient',
+        `package values
+import pgsid "example.com/expressions/generated/go/pgsid"
+func badArm(err QuotientFailure) {
+	switch err.(type) {
+	case *pgsid.UndecidedDatabase:
+	}
+}
+`,
+      ],
+      [
+        'unreachable SQLSTATE 22012 on Sum',
+        `package values
+import pgsid "example.com/expressions/generated/go/pgsid"
+func badSumCode(err SumFailure) {
+	switch err.(type) {
+	case *pgsid.SQLError22012:
+	}
+}
+`,
+      ],
+    ]
+    for (const [label, snippet] of badSnippets) {
+      const badFile = join(root, 'generated/go/expressions/values/bad_compile_test.go')
+      await writeFile(badFile, snippet)
+      try {
+        const failed = await promisify(execFile)(
+          process.env.PGSID_GO_BINARY ?? 'go',
+          ['test', '-c', '-o', '/dev/null', './generated/go/expressions/values'],
+          {
+            cwd: root,
+            env: {
+              ...process.env,
+              GOCACHE: join(sharedTempDirectory, 'pgsid-sql-semantics-go-cache'),
+            },
+          },
+        ).then(
+          () => false,
+          () => true,
+        )
+        expect(failed, `expected Go compile error for: ${label}`).toBe(true)
+      } finally {
+        await rm(badFile, { force: true })
+      }
+    }
   }, 300_000)
 })
 

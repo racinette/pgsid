@@ -15,6 +15,14 @@ import {
   checkRustTextInput,
 } from '../shared/check-rust-value-types.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import {
+  createExpressionModuleOutcomeAnalyzer,
+  isFallibleOutcome,
+  isFullyOpenOutcome,
+  unwrapDomainBaseType,
+  type BinaryParameterInputFact,
+  type ExpressionOutcomeSummary,
+} from '../shared/expression-outcomes.js'
 import { evaluatorParameters } from '../shared/parameter-text.js'
 import {
   printItem,
@@ -22,8 +30,10 @@ import {
   rust,
   type RustExpression,
   type RustItem,
+  type RustPattern,
   type RustStatement,
   type RustType,
+  type RustVariant,
 } from './ast.js'
 import { rustEvaluatorArtifacts, splitRustItems } from './evaluator.js'
 import {
@@ -263,6 +273,7 @@ export function renderRustExpressionModule(
   }
   if (!group.parts) return { content: null, files: [], diagnostics: [] }
 
+  const outcomeAnalyzer = createExpressionModuleOutcomeAnalyzer(group.parts)
   const context: RustTypeContext = {
     depth: 0,
     root,
@@ -518,6 +529,139 @@ export function renderRustExpressionModule(
       ),
     )
     const paramsName = `${rustTypeName(name)}Params`
+    const typeName = rustTypeName(name)
+    const entryTypes = new Map((analysis.description?.types ?? []).map((t) => [t.oid, t]))
+    const unwrapRustScalar = (ty: RustType): string | null => {
+      if (
+        ty.kind === 'path' &&
+        ty.path.length === 1 &&
+        ty.path[0] === 'Option' &&
+        ty.generics?.length === 1
+      ) {
+        return unwrapRustScalar(ty.generics[0]!)
+      }
+      if (ty.kind === 'path' && !ty.generics?.length) return ty.path.join('::')
+      if (
+        ty.kind === 'path' &&
+        ty.path.length === 1 &&
+        ty.path[0] === 'Vec' &&
+        ty.generics?.length === 1
+      ) {
+        const inner = ty.generics[0]!
+        if (inner.kind === 'path' && inner.path.length === 1 && inner.path[0] === 'u8')
+          return 'Vec<u8>'
+      }
+      return null
+    }
+    const rustInfallibleScalarTypes = new Set([
+      'pg_catalog.bool:bool',
+      'pg_catalog.int2:i16',
+      'pg_catalog.int4:i32',
+      'pg_catalog.int8:i64',
+      'pg_catalog.float4:f32',
+      'pg_catalog.float8:f64',
+      'pg_catalog.bytea:Vec<u8>',
+      'pg_catalog.oid:u32',
+      'pg_catalog."char":i8',
+      'pg_catalog.uuid:uuid::Uuid',
+    ])
+    const rustParamFact = (position: number): BinaryParameterInputFact => {
+      const param = parameters[position]!
+      const nullable = !(analysis.contract.params[position]?.notNull ?? false)
+      const received = expression.parameters.find((item) => item.number === position + 1)
+      const base = unwrapDomainBaseType(param.oid, entryTypes)
+      const scalar = unwrapRustScalar(param.type)
+      if (
+        received &&
+        received.type.kind !== 'composite' &&
+        received.type.kind !== 'array' &&
+        base?.kind === 'base' &&
+        scalar
+      ) {
+        if (rustInfallibleScalarTypes.has(`${base.name}:${scalar}`)) {
+          return {
+            nullable,
+            canInputConversion: false,
+            canInputUnsupported: false,
+            infallibleScalarReceive: true,
+            describedType: base,
+          }
+        }
+        if (
+          [
+            'pg_catalog.text',
+            'pg_catalog."varchar"',
+            'pg_catalog.bpchar',
+            'pg_catalog.name',
+          ].includes(base.name) &&
+          scalar === 'String' &&
+          base.receive
+        ) {
+          const callable = builtinCallable(base.receive)
+          const fnParams =
+            callable?.kind === 'function' ? evaluatorParameters(callable.rustName) : null
+          if (callable?.kind === 'function' && fnParams) {
+            const extraArgs: (boolean | number | { kind: 'int4' | 'oid'; value: number })[] = []
+            let ok = true
+            for (const pName of fnParams.slice(1)) {
+              if (pName === 'modifier') extraArgs.push({ kind: 'int4', value: -1 })
+              else if (pName === '_element') extraArgs.push({ kind: 'oid', value: base.oid })
+              else if (pName === 'client_utf8')
+                extraArgs.push(executionContext.clientEncoding === 'UTF8')
+              else if (pName === 'server_utf8')
+                extraArgs.push(executionContext.serverEncoding === 'UTF8')
+              else if (pName === 'identifier_limit')
+                extraArgs.push(executionContext.maxIdentifierBytes ?? -1)
+              else ok = false
+            }
+            if (ok) {
+              return {
+                nullable,
+                canInputConversion: false,
+                canInputUnsupported: false,
+                infallibleScalarReceive: false,
+                receiveCallable: { rustName: callable.rustName, extraArgs },
+                describedType: base,
+              }
+            }
+          }
+        }
+      }
+      return {
+        nullable,
+        canInputConversion: true,
+        canInputUnsupported: false,
+        infallibleScalarReceive: false,
+        describedType: base,
+      }
+    }
+    const outputBase = unwrapDomainBaseType(valueOid, entryTypes)
+    const outputScalar = unwrapRustScalar(value)
+    const canOutputDecodeConversion = !(
+      outputBase?.kind === 'base' &&
+      outputScalar !== null &&
+      (rustInfallibleScalarTypes.has(`${outputBase.name}:${outputScalar}`) ||
+        (executionContext.serverEncoding === 'UTF8' &&
+          outputScalar === 'String' &&
+          [
+            'pg_catalog.text',
+            'pg_catalog."varchar"',
+            'pg_catalog.bpchar',
+            'pg_catalog.name',
+          ].includes(outputBase.name)))
+    )
+    const outcome = outcomeAnalyzer.analyzeBinaryExpression({
+      entry,
+      bindEntry: reading,
+      parameters: parameters.map((_, position) => rustParamFact(position)),
+      outputNullable: !(analysis.contract.outputs[0]?.notNull ?? false),
+      canOutputDecodeConversion,
+    })
+    const fallible = isFallibleOutcome(outcome)
+    const fullyOpen = isFullyOpenOutcome(outcome)
+    const errorTypeName = `${typeName}Error`
+    const sqlCodeTypeName = `${typeName}SqlCode`
+
     if (parameters.length)
       items.push({
         kind: 'struct',
@@ -534,6 +678,69 @@ export function renderRustExpressionModule(
           })),
         },
       })
+
+    let fnResult: RustType
+    let fnBody: RustStatement[]
+    if (!fallible) {
+      fnResult = value
+      fnBody = [
+        {
+          kind: 'let',
+          pattern: rust.binding('result'),
+          type: rust.generic('Result', value, rust.path('ExpressionError')),
+          value: rust.call({
+            kind: 'paren',
+            value: {
+              kind: 'closure',
+              parameters: [],
+              body: { kind: 'block', statements },
+            },
+          }),
+        },
+        rust.return(
+          rust.method(rust.ident('result'), 'unwrap_or_else', {
+            kind: 'closure',
+            parameters: [{ pattern: rust.binding('error') }],
+            body: rust.macro('panic', rust.string('pgsid: unexpected expression failure: {error}')),
+          }),
+        ),
+      ]
+    } else if (fullyOpen) {
+      items.push({
+        kind: 'type',
+        name: errorTypeName,
+        visibility: 'pub',
+        type: rust.path('ExpressionError'),
+        doc: `The error of ${name}.`,
+      })
+      fnResult = rust.generic('Result', value, rust.path(errorTypeName))
+      fnBody = statements
+    } else {
+      items.push(...rustNarrowedErrorItems(name, errorTypeName, sqlCodeTypeName, outcome))
+      fnResult = rust.generic('Result', value, rust.path(errorTypeName))
+      fnBody = [
+        {
+          kind: 'let',
+          pattern: rust.binding('result'),
+          type: rust.generic('Result', value, rust.path('ExpressionError')),
+          value: rust.call({
+            kind: 'paren',
+            value: {
+              kind: 'closure',
+              parameters: [],
+              body: { kind: 'block', statements },
+            },
+          }),
+        },
+        rust.return(
+          rust.method(rust.ident('result'), 'map_err', {
+            kind: 'closure',
+            parameters: [{ pattern: rust.binding('error') }],
+            body: rustNarrowErrorMatch(errorTypeName, sqlCodeTypeName, outcome),
+          }),
+        ),
+      ]
+    }
     items.push({
       kind: 'fn',
       name: rustFieldName(name),
@@ -542,8 +749,8 @@ export function renderRustExpressionModule(
       parameters: parameters.length
         ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
         : [],
-      result: rust.generic('Result', value, rust.path('ExpressionError')),
-      body: statements,
+      result: fnResult,
+      body: fnBody,
     })
   }
 
@@ -918,4 +1125,470 @@ const qualifiedParts = (name: string): [string, string] => {
   }
   parts.push(current)
   return [parts[0]!, parts.slice(1).join('.')]
+}
+
+const rustSqlCodeVariant = (code: string): string => `Code${code}`
+
+function rustNarrowedErrorItems(
+  expressionName: string,
+  errorTypeName: string,
+  sqlCodeTypeName: string,
+  outcome: ExpressionOutcomeSummary,
+): RustItem[] {
+  const items: RustItem[] = []
+  const closedSql = !outcome.openSqlError && outcome.sqlCodes.length > 0
+  if (closedSql) {
+    items.push({
+      kind: 'enum',
+      name: sqlCodeTypeName,
+      visibility: 'pub',
+      attributes: [rust.derive('Debug', 'Clone', 'Copy', 'PartialEq', 'Eq', 'Hash')],
+      doc: `The SQLSTATE codes ${expressionName} can raise.`,
+      variants: outcome.sqlCodes.map((code) => ({
+        name: rustSqlCodeVariant(code),
+      })),
+    })
+    items.push({
+      kind: 'impl',
+      type: rust.path(sqlCodeTypeName),
+      items: [
+        {
+          kind: 'fn',
+          name: 'as_str',
+          visibility: 'pub',
+          receiver: 'self',
+          parameters: [],
+          result: rust.ref(rust.path('str'), 'static'),
+          body: [
+            rust.return({
+              kind: 'match',
+              value: rust.ident('self'),
+              arms: outcome.sqlCodes.map((code) => ({
+                pattern: { kind: 'path', path: ['Self', rustSqlCodeVariant(code)] },
+                body: rust.string(code),
+              })),
+            }),
+          ],
+        },
+      ],
+    })
+    items.push({
+      kind: 'impl',
+      trait: rust.path('std', 'fmt', 'Display'),
+      type: rust.path(sqlCodeTypeName),
+      items: [
+        {
+          kind: 'fn',
+          name: 'fmt',
+          receiver: '&self',
+          parameters: [
+            {
+              pattern: rust.binding('formatter'),
+              type: {
+                kind: 'reference',
+                mutable: true,
+                type: rust.generic(['std', 'fmt', 'Formatter'], { kind: 'lifetime', name: '_' }),
+              },
+            },
+          ],
+          result: rust.path('std', 'fmt', 'Result'),
+          body: [
+            rust.return(
+              rust.method(
+                rust.ident('formatter'),
+                'write_str',
+                rust.method(rust.ident('self'), 'as_str'),
+              ),
+            ),
+          ],
+        },
+      ],
+    })
+  }
+
+  const variants: RustVariant[] = []
+  const displayArms: { pattern: RustPattern; guard?: RustExpression; body: RustExpression }[] = []
+  const sourceArms: { pattern: RustPattern; body: RustExpression }[] = []
+  const intoArms: { pattern: RustPattern; body: RustExpression }[] = []
+
+  if (closedSql) {
+    variants.push({
+      name: 'Sql',
+      fields: {
+        kind: 'struct',
+        items: [
+          { name: 'code', type: rust.path(sqlCodeTypeName) },
+          { name: 'message', type: rust.path('String') },
+        ],
+      },
+    })
+    displayArms.push({
+      pattern: {
+        kind: 'struct',
+        path: ['Self', 'Sql'],
+        fields: [{ name: 'code' }, { name: 'message' }],
+      },
+      body: rust.macro(
+        'write',
+        rust.ident('formatter'),
+        rust.string('{message} (SQLSTATE {code})'),
+      ),
+    })
+    intoArms.push({
+      pattern: {
+        kind: 'struct',
+        path: [errorTypeName, 'Sql'],
+        fields: [{ name: 'code' }, { name: 'message' }],
+      },
+      body: rust.call(
+        rust.expressionPath('ExpressionError', 'Sql'),
+        rust.call(
+          rust.expressionPath('SqlError', 'new'),
+          rust.method(rust.method(rust.ident('code'), 'as_str'), 'to_owned'),
+          rust.ident('message'),
+        ),
+      ),
+    })
+  } else if (outcome.openSqlError) {
+    variants.push({
+      name: 'Sql',
+      fields: { kind: 'tuple', items: [{ type: rust.path('SqlError') }] },
+    })
+    displayArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['Self', 'Sql'],
+        items: [rust.binding('error')],
+      },
+      body: rust.method(rust.ident('error'), 'fmt', rust.ident('formatter')),
+    })
+    sourceArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['Self', 'Sql'],
+        items: [rust.binding('error')],
+      },
+      body: rust.call(rust.ident('Some'), rust.ident('error')),
+    })
+    intoArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: [errorTypeName, 'Sql'],
+        items: [rust.binding('error')],
+      },
+      body: rust.call(rust.expressionPath('ExpressionError', 'Sql'), rust.ident('error')),
+    })
+  }
+
+  if (outcome.database) {
+    variants.push({
+      name: 'Database',
+      fields: {
+        kind: 'struct',
+        items: [
+          { name: 'waits', type: rust.vec(rust.path('String')) },
+          { name: 'reason', type: rust.path('String') },
+        ],
+      },
+    })
+    displayArms.push(
+      {
+        pattern: {
+          kind: 'struct',
+          path: ['Self', 'Database'],
+          fields: [{ name: 'waits' }, { name: 'reason' }],
+        },
+        guard: rust.method(rust.ident('waits'), 'is_empty'),
+        body: rust.macro('write', rust.ident('formatter'), rust.string('pgsid: {reason}')),
+      },
+      {
+        pattern: {
+          kind: 'struct',
+          path: ['Self', 'Database'],
+          fields: [{ name: 'waits' }, { name: 'reason' }],
+        },
+        body: rust.macro(
+          'write',
+          rust.ident('formatter'),
+          rust.string('pgsid: {reason} (waits on {})'),
+          rust.method(rust.ident('waits'), 'join', rust.string(', ')),
+        ),
+      },
+    )
+    intoArms.push({
+      pattern: {
+        kind: 'struct',
+        path: [errorTypeName, 'Database'],
+        fields: [{ name: 'waits' }, { name: 'reason' }],
+      },
+      body: {
+        kind: 'struct',
+        path: ['ExpressionError', 'Database'],
+        fields: [{ name: 'waits' }, { name: 'reason' }],
+      },
+    })
+  }
+
+  if (outcome.unsupported) {
+    variants.push({
+      name: 'Unsupported',
+      fields: {
+        kind: 'struct',
+        items: [{ name: 'reason', type: rust.path('String') }],
+      },
+    })
+    displayArms.push({
+      pattern: {
+        kind: 'struct',
+        path: ['Self', 'Unsupported'],
+        fields: [{ name: 'reason' }],
+      },
+      body: rust.macro('write', rust.ident('formatter'), rust.string('pgsid: {reason}')),
+    })
+    intoArms.push({
+      pattern: {
+        kind: 'struct',
+        path: [errorTypeName, 'Unsupported'],
+        fields: [{ name: 'reason' }],
+      },
+      body: {
+        kind: 'struct',
+        path: ['ExpressionError', 'Unsupported'],
+        fields: [{ name: 'reason' }],
+      },
+    })
+  }
+
+  if (outcome.conversion) {
+    const dynError: RustType = {
+      kind: 'dyn',
+      bounds: [rust.path('std', 'error', 'Error'), rust.path('Sync'), rust.path('Send')],
+    }
+    variants.push({
+      name: 'Conversion',
+      fields: { kind: 'tuple', items: [{ type: rust.generic('Box', dynError) }] },
+    })
+    displayArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['Self', 'Conversion'],
+        items: [rust.binding('error')],
+      },
+      body: rust.method(rust.ident('error'), 'fmt', rust.ident('formatter')),
+    })
+    sourceArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['Self', 'Conversion'],
+        items: [rust.binding('error')],
+      },
+      body: rust.call(rust.ident('Some'), rust.method(rust.ident('error'), 'as_ref')),
+    })
+    intoArms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: [errorTypeName, 'Conversion'],
+        items: [rust.binding('error')],
+      },
+      body: rust.call(rust.expressionPath('ExpressionError', 'Conversion'), rust.ident('error')),
+    })
+  }
+
+  items.push({
+    kind: 'enum',
+    name: errorTypeName,
+    visibility: 'pub',
+    attributes: [
+      outcome.conversion ? rust.derive('Debug') : rust.derive('Debug', 'Clone', 'PartialEq', 'Eq'),
+    ],
+    doc: `The error of ${expressionName}.`,
+    variants,
+  })
+  items.push({
+    kind: 'impl',
+    trait: rust.path('std', 'fmt', 'Display'),
+    type: rust.path(errorTypeName),
+    items: [
+      {
+        kind: 'fn',
+        name: 'fmt',
+        receiver: '&self',
+        parameters: [
+          {
+            pattern: rust.binding('formatter'),
+            type: {
+              kind: 'reference',
+              mutable: true,
+              type: rust.generic(['std', 'fmt', 'Formatter'], { kind: 'lifetime', name: '_' }),
+            },
+          },
+        ],
+        result: rust.path('std', 'fmt', 'Result'),
+        body: [
+          rust.return({
+            kind: 'match',
+            value: rust.ident('self'),
+            arms: displayArms,
+          }),
+        ],
+      },
+    ],
+  })
+  const errorDynStatic: RustType = {
+    kind: 'dyn',
+    bounds: [rust.path('std', 'error', 'Error'), { kind: 'lifetime', name: 'static' }],
+  }
+  const hasUnmatchedSourceArm = sourceArms.length < variants.length
+  items.push({
+    kind: 'impl',
+    trait: rust.path('std', 'error', 'Error'),
+    type: rust.path(errorTypeName),
+    items: sourceArms.length
+      ? [
+          {
+            kind: 'fn',
+            name: 'source',
+            receiver: '&self',
+            parameters: [],
+            result: rust.option(rust.ref(errorDynStatic)),
+            body: [
+              rust.return({
+                kind: 'match',
+                value: rust.ident('self'),
+                arms: [
+                  ...sourceArms,
+                  ...(hasUnmatchedSourceArm
+                    ? [{ pattern: { kind: 'wild' as const }, body: rust.ident('None') }]
+                    : []),
+                ],
+              }),
+            ],
+          },
+        ]
+      : [],
+  })
+  items.push({
+    kind: 'impl',
+    trait: rust.generic('From', rust.path(errorTypeName)),
+    type: rust.path('ExpressionError'),
+    items: [
+      {
+        kind: 'fn',
+        name: 'from',
+        parameters: [{ pattern: rust.binding('error'), type: rust.path(errorTypeName) }],
+        result: rust.path('Self'),
+        body: [
+          rust.return({
+            kind: 'match',
+            value: rust.ident('error'),
+            arms: intoArms,
+          }),
+        ],
+      },
+    ],
+  })
+  return items
+}
+
+function rustNarrowErrorMatch(
+  errorTypeName: string,
+  sqlCodeTypeName: string,
+  outcome: ExpressionOutcomeSummary,
+): RustExpression {
+  const closedSql = !outcome.openSqlError && outcome.sqlCodes.length > 0
+  const arms: { pattern: RustPattern; body: RustExpression }[] = []
+  if (closedSql) {
+    arms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['ExpressionError', 'Sql'],
+        items: [rust.binding('sql')],
+      },
+      body: {
+        kind: 'struct',
+        path: [errorTypeName, 'Sql'],
+        fields: [
+          {
+            name: 'code',
+            value: {
+              kind: 'match',
+              value: rust.method(rust.ident('sql'), 'code'),
+              arms: [
+                ...outcome.sqlCodes.map((code) => ({
+                  pattern: { kind: 'literal' as const, value: rust.string(code) },
+                  body: rust.expressionPath(sqlCodeTypeName, rustSqlCodeVariant(code)),
+                })),
+                {
+                  pattern: rust.binding('other'),
+                  body: rust.macro('panic', rust.string('pgsid: unexpected SQLSTATE: {other}')),
+                },
+              ],
+            },
+          },
+          {
+            name: 'message',
+            value: rust.method(rust.method(rust.ident('sql'), 'message'), 'to_owned'),
+          },
+        ],
+      },
+    })
+  } else if (outcome.openSqlError) {
+    arms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['ExpressionError', 'Sql'],
+        items: [rust.binding('sql')],
+      },
+      body: rust.call(rust.expressionPath(errorTypeName, 'Sql'), rust.ident('sql')),
+    })
+  }
+  if (outcome.database) {
+    arms.push({
+      pattern: {
+        kind: 'struct',
+        path: ['ExpressionError', 'Database'],
+        fields: [{ name: 'waits' }, { name: 'reason' }],
+      },
+      body: {
+        kind: 'struct',
+        path: [errorTypeName, 'Database'],
+        fields: [{ name: 'waits' }, { name: 'reason' }],
+      },
+    })
+  }
+  if (outcome.unsupported) {
+    arms.push({
+      pattern: {
+        kind: 'struct',
+        path: ['ExpressionError', 'Unsupported'],
+        fields: [{ name: 'reason' }],
+      },
+      body: {
+        kind: 'struct',
+        path: [errorTypeName, 'Unsupported'],
+        fields: [{ name: 'reason' }],
+      },
+    })
+  }
+  if (outcome.conversion) {
+    arms.push({
+      pattern: {
+        kind: 'tuple-struct',
+        path: ['ExpressionError', 'Conversion'],
+        items: [rust.binding('conversion')],
+      },
+      body: rust.call(rust.expressionPath(errorTypeName, 'Conversion'), rust.ident('conversion')),
+    })
+  }
+  if (arms.length < 4) {
+    arms.push({
+      pattern: rust.binding('other'),
+      body: rust.macro('panic', rust.string('pgsid: unexpected expression failure: {other}')),
+    })
+  }
+  return {
+    kind: 'match',
+    value: rust.ident('error'),
+    arms,
+  }
 }

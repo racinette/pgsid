@@ -2232,15 +2232,28 @@ export function renderedExpression(
 ): EvalBoolExpression | null {
   if (planned.kind !== 'run') return evaluatedExpression(planned, type, requirement)
   if (planned.expression === value) return rendered
+  // Synthetic row-column names (__pgsid_row_N) depend on counter state when each tree was bound;
+  // alpha-renaming them in traversal order lets the value match its occurrence inside `rendered`.
+  const canonicalKeyOf = (node: unknown): string => {
+    const renamed = new Map<string, string>()
+    return keyOf(node).replace(/"__pgsid_row_\d+"/gu, (match) => {
+      let alias = renamed.get(match)
+      if (alias === undefined) {
+        alias = `"__pgsid_row_${renamed.size}"`
+        renamed.set(match, alias)
+      }
+      return alias
+    })
+  }
   // The value as the rendering holds it: as bound, or without its wrapper as a value.
   const wanted = new Set([
-    keyOf(value),
-    ...(value.kind === 'eval-scalar' ? [keyOf(value.expression)] : []),
+    canonicalKeyOf(value),
+    ...(value.kind === 'eval-scalar' ? [canonicalKeyOf(value.expression)] : []),
   ])
   let found = false
   const replace = (node: unknown): unknown => {
     if (found || node === null || typeof node !== 'object') return node
-    if (wanted.has(keyOf(node))) {
+    if (wanted.has(canonicalKeyOf(node))) {
       found = true
       return fit(planned.expression, familyOf(node as IrNode) ?? 'scalar')
     }

@@ -254,6 +254,12 @@ pub struct SqlError {
     pub message: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum OptionalSqlError {
+    None,
+    Error(SqlError),
+}
+
 pub fn make_sql_error(state: u32) -> SqlError {
     SqlError { state: state, message: String::new() }
 }
@@ -261,6 +267,10 @@ pub fn make_sql_error(state: u32) -> SqlError {
 // The error a raising site gives: its SQLSTATE and the message the server's report there prints.
 pub fn make_sql_error_message(state: u32, message: &str) -> SqlError {
     SqlError { state: state, message: message.to_owned() }
+}
+
+pub fn make_sql_error_owned(state: u32, message: String) -> SqlError {
+    SqlError { state: state, message: message }
 }
 
 pub fn sql_error_invalid_input(type_name: &str, value: &str) -> SqlError {

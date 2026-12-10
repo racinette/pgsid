@@ -52,9 +52,9 @@ export type QueryText = {
     rows: readonly (readonly (string | null)[])[];
     rowCount?: number | null;
 };
-export class SqlError extends Error {
+export class SqlError<Code extends string = string> extends Error {
     readonly kind = "sql";
-    constructor(readonly code: string, message: string, readonly owner?: string, readonly constraint?: string, readonly cause?: unknown) {
+    constructor(readonly code: Code, message: string, readonly owner?: string, readonly constraint?: string, readonly cause?: unknown) {
         super(message);
         this.name = "SqlError";
     }

@@ -13,12 +13,21 @@ import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
+import {
+  createExpressionModuleOutcomeAnalyzer,
+  isFallibleOutcome,
+  isFullyOpenOutcome,
+  type EncodedTextFact,
+  type ExpressionOutcomeSummary,
+  type TextParameterInputFact,
+} from '../shared/expression-outcomes.js'
 import { parameterTextConversion } from '../shared/parameter-text.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   typescriptArrayDimensions,
   typescriptCodec,
   withTypescriptJsonValue,
+  type TypescriptCodec,
 } from './sql/codecs.js'
 import { exportModifier, factory, importDeclarations, nullableType, printFile } from './ast.js'
 import {
@@ -38,6 +47,7 @@ export interface RenderTypescriptExpressionOptions {
   catalog?: CatalogSnapshot
   nativeModuleSpecifier?: TypescriptTypeContext['nativeModuleSpecifier']
   typesModuleSpecifier: string
+  typesQueryableModuleSpecifier?: string
   queryableModuleSpecifier: string
   numericModuleSpecifier: string
   checkRustModuleSpecifier: string
@@ -101,7 +111,93 @@ function expressionValue<T>(text: string | null, decode: (text: string | null) =
   if (value === null && nullness === 'value') return { ok: false, error: new pgsid.ConversionError('The value is NULL, which its type cannot hold') }
   if (value !== null && nullness === 'null') return { ok: false, error: new pgsid.ConversionError('The value is not NULL, which its type cannot hold') }
   return { ok: true, value: value as T }
+}
+function expectOk<T>(result: pgsid.Result<T, pgsid.ExpressionError>): T {
+  if (!result.ok) throw result.error
+  return result.value
 }`
+
+function typescriptParameterInputFact(
+  codec: TypescriptCodec,
+  nullable: boolean,
+): TextParameterInputFact {
+  if (codec.kind === 'scalar') {
+    switch (codec.name) {
+      case 'Bool':
+        return {
+          nullable,
+          textFact: 'ascii-bool',
+          canInputConversion: false,
+          canInputUnsupported: false,
+        }
+      case 'Int':
+        return {
+          nullable,
+          textFact: 'ascii-safe-int',
+          canInputConversion: true,
+          canInputUnsupported: false,
+        }
+      case 'Bigint':
+        return {
+          nullable,
+          textFact: 'ascii-bigint',
+          canInputConversion: false,
+          canInputUnsupported: true,
+        }
+      case 'Float':
+        return {
+          nullable,
+          textFact: 'ascii-float8',
+          canInputConversion: false,
+          canInputUnsupported: false,
+        }
+      case 'Float4':
+        return {
+          nullable,
+          textFact: 'ascii-float4',
+          canInputConversion: false,
+          canInputUnsupported: false,
+        }
+      case 'Text':
+        return { nullable, textFact: 'utf8', canInputConversion: true, canInputUnsupported: true }
+    }
+  }
+  return {
+    nullable,
+    textFact: 'any' as EncodedTextFact,
+    canInputConversion: true,
+    canInputUnsupported: true,
+  }
+}
+
+const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
+  !(
+    codec.kind === 'scalar' &&
+    ['Bool', 'Int', 'Bigint', 'Float', 'Float4', 'Text', 'Bytea'].includes(codec.name)
+  )
+
+function typescriptErrorTypeNode(outcome: ExpressionOutcomeSummary): ts.TypeNode {
+  const pgsidRef = (name: string, typeArgs?: ts.TypeNode[]): ts.TypeNode =>
+    factory.createTypeReferenceNode(
+      factory.createQualifiedName(factory.createIdentifier('pgsid'), name),
+      typeArgs,
+    )
+  if (isFullyOpenOutcome(outcome)) return pgsidRef('ExpressionError')
+  const arms: ts.TypeNode[] = []
+  if (outcome.openSqlError) {
+    arms.push(pgsidRef('SqlError'))
+  } else if (outcome.sqlCodes.length > 0) {
+    const codeNodes = outcome.sqlCodes.map((code) =>
+      factory.createLiteralTypeNode(factory.createStringLiteral(code)),
+    )
+    const codeType = codeNodes.length === 1 ? codeNodes[0]! : factory.createUnionTypeNode(codeNodes)
+    arms.push(pgsidRef('SqlError', [codeType]))
+  }
+  if (outcome.database) arms.push(pgsidRef('UndecidedDatabaseError'))
+  if (outcome.unsupported) arms.push(pgsidRef('UnsupportedError'))
+  if (outcome.conversion) arms.push(pgsidRef('ConversionError'))
+  return arms.length === 1 ? arms[0]! : factory.createUnionTypeNode(arms)
+}
 
 export function renderTypescriptExpressionArtifacts(
   analysis: QueryAnalysisItem,
@@ -227,6 +323,26 @@ export function renderTypescriptExpressionArtifacts(
     ? factory.createLiteralTypeNode(factory.createNull())
     : nullableType(resolvedValue.type, claim?.notNull ?? false)
 
+  const outputNullness: 'value' | 'nullable' | 'null' = claim?.alwaysNull
+    ? 'null'
+    : (claim?.notNull ?? false)
+      ? 'value'
+      : 'nullable'
+  const outcome = createExpressionModuleOutcomeAnalyzer(group.parts).analyzeTextExpression({
+    entry,
+    bindEntry: reading,
+    executionContext,
+    parameters: parameters.map((parameter, index) =>
+      typescriptParameterInputFact(
+        parameter.codec,
+        !(analysis.contract.params[index]?.notNull ?? false),
+      ),
+    ),
+    outputNullness,
+    canOutputDecodeConversion: typescriptOutputDecodeCanFail(valueCodec),
+  })
+  const fallible = isFallibleOutcome(outcome)
+
   const positional = named.size === 0
   const paramsType = positional
     ? factory.createTypeOperatorNode(
@@ -236,12 +352,42 @@ export function renderTypescriptExpressionArtifacts(
     : objectType(
         parameters.map((parameter) => [parameter.key ?? `$${parameter.number}`, parameter.type]),
       )
-  const typeNames = [`${name}Params`, `${name}Value`]
+  const typeNames = fallible
+    ? [`${name}Params`, `${name}Value`, `${name}Error`]
+    : [`${name}Params`, `${name}Value`]
+  const typesNamespaceImport = (alias: string, specifier: string): ts.ImportDeclaration =>
+    factory.createImportDeclaration(
+      undefined,
+      factory.createImportClause(
+        true,
+        undefined,
+        factory.createNamespaceImport(factory.createIdentifier(alias)),
+      ),
+      factory.createStringLiteral(specifier),
+    )
   const types = withTypescriptJsonValue(
     printFile([
+      ...(fallible
+        ? [
+            typesNamespaceImport(
+              'pgsid',
+              options.typesQueryableModuleSpecifier ?? options.queryableModuleSpecifier,
+            ),
+          ]
+        : []),
       ...importDeclarations(imports),
       factory.createTypeAliasDeclaration([exportModifier], typeNames[0]!, undefined, paramsType),
       factory.createTypeAliasDeclaration([exportModifier], typeNames[1]!, undefined, value),
+      ...(fallible
+        ? [
+            factory.createTypeAliasDeclaration(
+              [exportModifier],
+              typeNames[2]!,
+              undefined,
+              typescriptErrorTypeNode(outcome),
+            ),
+          ]
+        : []),
     ]),
   )
 
@@ -333,23 +479,31 @@ export function renderTypescriptExpressionArtifacts(
         ts.NodeFlags.Const,
       ),
     )
+  const resultType: ts.TypeNode = fallible
+    ? factory.createTypeReferenceNode(
+        factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Result'),
+        [
+          factory.createTypeReferenceNode(typeNames[1]!),
+          factory.createTypeReferenceNode(typeNames[2]!),
+        ],
+      )
+    : factory.createTypeReferenceNode(typeNames[1]!)
   const failedWith = (identifier: ts.Identifier): ts.Statement =>
-    factory.createIfStatement(
-      factory.createPrefixUnaryExpression(
-        ts.SyntaxKind.ExclamationToken,
-        factory.createPropertyAccessExpression(identifier, 'ok'),
-      ),
-      factory.createReturnStatement(identifier),
-    )
-  const resultType = factory.createTypeReferenceNode(
-    factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Result'),
-    [
-      factory.createTypeReferenceNode(typeNames[1]!),
-      factory.createTypeReferenceNode(
-        factory.createQualifiedName(factory.createIdentifier('pgsid'), 'ExpressionError'),
-      ),
-    ],
-  )
+    fallible
+      ? factory.createIfStatement(
+          factory.createPrefixUnaryExpression(
+            ts.SyntaxKind.ExclamationToken,
+            factory.createPropertyAccessExpression(identifier, 'ok'),
+          ),
+          factory.createReturnStatement(factory.createAsExpression(identifier, resultType)),
+        )
+      : factory.createIfStatement(
+          factory.createPrefixUnaryExpression(
+            ts.SyntaxKind.ExclamationToken,
+            factory.createPropertyAccessExpression(identifier, 'ok'),
+          ),
+          factory.createThrowStatement(factory.createPropertyAccessExpression(identifier, 'error')),
+        )
   const decodedText = factory.createIdentifier('value')
   const decoded = factory.createCallExpression(
     factory.createIdentifier('expressionValue'),
@@ -364,11 +518,12 @@ export function renderTypescriptExpressionArtifacts(
         factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
         decodeExpression(valueCodec, decodedText),
       ),
-      factory.createStringLiteral(
-        claim?.alwaysNull ? 'null' : (claim?.notNull ?? false) ? 'value' : 'nullable',
-      ),
+      factory.createStringLiteral(outputNullness),
     ],
   )
+  const returnExpr = fallible
+    ? factory.createAsExpression(decoded, resultType)
+    : factory.createCallExpression(factory.createIdentifier('expectOk'), undefined, [decoded])
   const wrapper = factory.createFunctionDeclaration(
     [exportModifier],
     undefined,
@@ -394,7 +549,7 @@ export function renderTypescriptExpressionArtifacts(
         ...(reading ? [constant(read, textOf(reading, bindArgs)), failedWith(read)] : []),
         constant(text, textOf(entry, args)),
         failedWith(text),
-        factory.createReturnStatement(decoded),
+        factory.createReturnStatement(returnExpr),
       ],
       true,
     ),

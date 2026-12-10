@@ -234,6 +234,7 @@ export function createGoCodegenTarget(
                   rendered.values,
                   valueImportPath,
                   !schemaOutDir && usesGoNullStructs(config),
+                  rendered.failures,
                 ).map((artifact) => ({ kind: 'helpers' as const, ...artifact }))
               : []),
           ],

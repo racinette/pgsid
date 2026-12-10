@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -267,6 +267,8 @@ const cases: [string, Parameter[]][] = [
   ['Unread', ['5']],
   ['Unread', [{ rust: 'Some(db::public::Positive(-5))' }]],
   ['Unplanned', ['5']],
+  ['Pinned', ['{1,0}']],
+  ['Equated', ['{1,0}']],
   ['Unplanned', [{ rust: 'Some(db::public::Positive(-5))' }]],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
@@ -277,12 +279,8 @@ const undecided: [string, Parameter[]][] = [
   ['Ratio', ['NaN', '1']],
   ['Collated', ['1']],
 ]
-// What turns on a WHERE equality the evaluator does not model: the server reads no row past the
-// first only when the WHERE leaves the sort no key, and the second row fails.
-const unsupported: [string, Parameter[]][] = [['Pinned', ['{1,0}']]]
-// One of the answers the plans cost picks between: a LIMIT 1 keeps the first row, a hash reads
-// every row and raises; the evaluator takes the plan that reads them all.
-const chosen: [string, Parameter[], string][] = [['Equated', ['{1,0}'], '22012']]
+const unsupported: [string, Parameter[]][] = []
+const chosen: [string, Parameter[], string][] = []
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
@@ -361,6 +359,9 @@ sql:
       ]),
     )
     const snake = (name: string) => name.replace(/(?<!^)([A-Z])/gu, '_$1').toLowerCase()
+    const generatedRust = await readFile(join(root, 'src/expressions/values.rs'), 'utf8')
+    const isRustFallible = (name: string) =>
+      new RegExp(`pub fn ${snake(name)}\\([^)]*\\) -> Result<`, 'u').test(generatedRust)
     const block = (name: string, parameters: Parameter[], check: string): string => {
       const shape = shapes.get(name)!
       const fields = shape.fields.map((field, index) => {
@@ -372,7 +373,10 @@ sql:
         return `${snake(field)}: ${value}`
       })
       const params = fields.length ? `e::${name}Params { ${fields.join(', ')} }` : null
-      const call = params ? `e::${snake(name)}(&params)` : `e::${snake(name)}()`
+      const rawCall = params ? `e::${snake(name)}(&params)` : `e::${snake(name)}()`
+      const call = isRustFallible(name)
+        ? `${rawCall}.map_err(ExpressionError::from)`
+        : `Ok::<_, ExpressionError>(${rawCall})`
       const sent = shape.fields.map((field) => `&params.${snake(field)}`).join(', ')
       return `    {
 ${params ? `        let params = ${params};\n` : ''}        ${check}
@@ -451,6 +455,12 @@ async fn main() {
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();
     let mut failures = Vec::new();
     let mut outcomes = [0u32; 3];
+    // Check narrowed Rust return types directly: infallible positive + closed per-code QuotientError.
+    let pos: Option<bool> = e::positive(&e::PositiveParams { n: Some(3) });
+    assert_eq!(pos, Some(true));
+    let q_err = e::quotient(&e::QuotientParams { a: Some(1), b: Some(0) }).unwrap_err();
+    assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
+    // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Database { .. })) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
 ${unsupported.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Unsupported { .. })) { failures.push(format!("{}: computed", NAME)); }')).join('\n')}
@@ -478,7 +488,34 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 97 31 1')
+    expect(result.stdout).toContain('outcomes 99 31 1')
+
+    // Handling an unreachable SQLSTATE or failure arm in Rust fails to compile.
+    const badChecks: [string, string][] = [
+      [
+        'unreachable SQLSTATE Code23514 on QuotientSqlCode',
+        `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::QuotientError) {\n    if let expressions::values::QuotientError::Sql { code: expressions::values::QuotientSqlCode::Code23514, .. } = e {}\n}\nfn main() {}\n`,
+      ],
+      [
+        'unreachable Database arm on QuotientError',
+        `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::QuotientError) {\n    if let expressions::values::QuotientError::Database { .. } = e {}\n}\nfn main() {}\n`,
+      ],
+      [
+        'unreachable SQLSTATE Code22012 on SumSqlCode',
+        `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::SumError) {\n    if let expressions::values::SumError::Sql { code: expressions::values::SumSqlCode::Code22012, .. } = e {}\n}\nfn main() {}\n`,
+      ],
+    ]
+    for (const [label, sourceCode] of badChecks) {
+      await writeFile(join(root, 'src', 'main.rs'), sourceCode)
+      const failed = await promisify(execFile)(cargo, ['check', '--offline', '--quiet'], {
+        cwd: root,
+        env: { ...process.env, CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target') },
+      }).then(
+        () => false,
+        () => true,
+      )
+      expect(failed, `expected Rust compile error for: ${label}`).toBe(true)
+    }
   },
   1_000_000,
 )

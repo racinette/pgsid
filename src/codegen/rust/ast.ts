@@ -358,8 +358,14 @@ export function printRustType(type: RustType): string {
   switch (type.kind) {
     case 'path':
       return `${pathText(type.path)}${type.generics?.length ? `<${type.generics.map(printRustType).join(', ')}>` : ''}`
-    case 'reference':
-      return `&${type.lifetime ? `'${type.lifetime} ` : ''}${type.mutable ? 'mut ' : ''}${printRustType(type.type)}`
+    case 'reference': {
+      const inner = printRustType(type.type)
+      const wrapped =
+        (type.type.kind === 'dyn' || type.type.kind === 'impl') && type.type.bounds.length > 1
+          ? `(${inner})`
+          : inner
+      return `&${type.lifetime ? `'${type.lifetime} ` : ''}${type.mutable ? 'mut ' : ''}${wrapped}`
+    }
     case 'tuple':
       return type.items.length === 1
         ? `(${printRustType(type.items[0]!)},)`
