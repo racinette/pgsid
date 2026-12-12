@@ -5869,33 +5869,30 @@ function bindCatalogCheckTree(
   // read. A key sorts by its type's default btree comparison, ascending with NULLs last unless
   // written otherwise; descending puts NULLs first unless written otherwise.
   //
+  // DISTINCT ON names its expressions the same way, and takes the order of the ORDER BY items
+  // naming them, which must lead ORDER BY, then the rest ascending (transformDistinctOnClause).
+  // The rows are sorted by the longer of the two lists, and the first of the rows equal on the
+  // DISTINCT ON keys is kept (create_final_distinct_paths).
+  //
   // Constant and WHERE-pinned keys are eliminated later by the subquery planning step
   // (get_eclass_for_sort_expr / pathkey_is_redundant), after expression simplification.
   const bindOrder = (
     clause: unknown,
     outputs: readonly { node: unknown; bound: Bound; name: string | null }[],
     expressions: boolean,
-    distinct: boolean,
+    distinct: boolean | readonly unknown[],
   ): RowSet['order'] | null | undefined => {
-    if (clause === undefined && !distinct) return undefined
+    if (clause === undefined && distinct === false) return undefined
     if (clause !== undefined && (!Array.isArray(clause) || !clause.length)) return null
+    const on = Array.isArray(distinct) ? distinct : null
     const extras: EvalExpression[] = []
+    const extraKeys: Bound[] = []
     const keys: NonNullable<RowSet['order']>['keys'][number][] = []
     const referenced = new Set<number>()
-    for (const item of (clause ?? []) as unknown[]) {
-      const sortBy = fields(fields(item)?.['SortBy'])
-      if (!sortBy || sortBy['useOp'] !== undefined) return null
-      const direction = sortBy['sortby_dir'],
-        nulls = sortBy['sortby_nulls']
-      if (
-        !['SORTBY_DEFAULT', 'SORTBY_ASC', 'SORTBY_DESC'].includes(String(direction)) ||
-        !['SORTBY_NULLS_DEFAULT', 'SORTBY_NULLS_FIRST', 'SORTBY_NULLS_LAST'].includes(String(nulls))
-      )
-        return null
-      const descending = direction === 'SORTBY_DESC'
-      const nullsFirst =
-        nulls === 'SORTBY_NULLS_DEFAULT' ? descending : nulls === 'SORTBY_NULLS_FIRST'
-      const node = sortBy['node']
+    // The cell an item names: an output, or an expression computed after them. Under DISTINCT
+    // ON, an expression equal to an output's or to one named before is that entry of the target
+    // list (findTargetlistEntrySQL99), which is how its items meet ORDER BY's.
+    const entry = (node: unknown): { cell: number; key: Bound } | null => {
       let cell: number | null = null
       // A constant must be an integer naming an output's position; PostgreSQL rejects any other.
       const constant = fields(fields(node)?.['A_Const'])
@@ -5916,25 +5913,99 @@ function bindCatalogCheckTree(
         if (matches.length > 1) return null
         if (matches.length === 1) cell = matches[0]!
       }
-      let key: Bound
       if (cell !== null) {
-        key = outputs[cell]!.bound
         referenced.add(cell)
-      } else {
-        if (!expressions) return null
-        // An aggregate here would make the query aggregate its rows.
-        const aggregated = aggregateOutputs([{ ResTarget: { val: node } }])
-        if (!aggregated || aggregated.calls.length) return null
-        const bound = resolvedOutput(bind(node))
-        if (!bound) return null
-        cell = outputs.length + extras.length
-        extras.push(bound.value!)
-        key = bound
+        return { cell, key: outputs[cell]!.bound }
       }
+      if (!expressions) return null
+      // An aggregate here would make the query aggregate its rows.
+      const aggregated = aggregateOutputs([{ ResTarget: { val: node } }])
+      if (!aggregated || aggregated.calls.length) return null
+      const bound = resolvedOutput(bind(node))
+      if (!bound) return null
+      if (on) {
+        const written = JSON.stringify(bound.value)
+        const output = outputs.findIndex(
+          (candidate) => JSON.stringify(candidate.bound.value) === written,
+        )
+        if (output >= 0) {
+          referenced.add(output)
+          return { cell: output, key: outputs[output]!.bound }
+        }
+        const extra = extras.findIndex((candidate) => JSON.stringify(candidate) === written)
+        if (extra >= 0) return { cell: outputs.length + extra, key: extraKeys[extra]! }
+      }
+      extras.push(bound.value!)
+      extraKeys.push(bound)
+      return { cell: outputs.length + extras.length - 1, key: bound }
+    }
+    const items: { cell: number; key: Bound; descending: boolean; nullsFirst: boolean }[] = []
+    for (const item of (clause ?? []) as unknown[]) {
+      const sortBy = fields(fields(item)?.['SortBy'])
+      if (!sortBy || sortBy['useOp'] !== undefined) return null
+      const direction = sortBy['sortby_dir'],
+        nulls = sortBy['sortby_nulls']
+      if (
+        !['SORTBY_DEFAULT', 'SORTBY_ASC', 'SORTBY_DESC'].includes(String(direction)) ||
+        !['SORTBY_NULLS_DEFAULT', 'SORTBY_NULLS_FIRST', 'SORTBY_NULLS_LAST'].includes(String(nulls))
+      )
+        return null
+      const descending = direction === 'SORTBY_DESC'
+      const nullsFirst =
+        nulls === 'SORTBY_NULLS_DEFAULT' ? descending : nulls === 'SORTBY_NULLS_FIRST'
+      const named = entry(sortBy['node'])
+      if (!named) return null
       // PostgreSQL finds the key's ordering operator before it knows the key is redundant.
-      const sorted = sortKey(key, cell, descending, nullsFirst)
+      const sorted = sortKey(named.key, named.cell, descending, nullsFirst)
       if (!sorted) return null
+      items.push({ ...named, descending, nullsFirst })
       keys.push(sorted)
+    }
+    if (on) {
+      const cells: number[] = []
+      const named = new Map<number, Bound>()
+      for (const node of on) {
+        const found = entry(node)
+        if (!found) return null
+        cells.push(found.cell)
+        named.set(found.cell, found.key)
+      }
+      // ORDER BY items DISTINCT ON names, in their order, before any it does not name, which
+      // PostgreSQL rejects; then the rest of DISTINCT ON's.
+      const clauseItems: (typeof items)[number][] = []
+      let skipped = false
+      for (const item of items) {
+        if (!cells.includes(item.cell)) {
+          skipped = true
+          continue
+        }
+        if (skipped) return null
+        clauseItems.push(item)
+      }
+      for (const cell of cells) {
+        if (clauseItems.some((item) => item.cell === cell)) continue
+        if (skipped) return null
+        clauseItems.push({ cell, key: named.get(cell)!, descending: false, nullsFirst: false })
+      }
+      if (clauseItems.length < items.length)
+        return {
+          extras,
+          keys,
+          distinct: { written: keys.length, on: clauseItems.length },
+          referencedTargets: [...referenced].sort((a, b) => a - b),
+        }
+      const distinctKeys: NonNullable<RowSet['order']>['keys'][number][] = []
+      for (const item of clauseItems) {
+        const sorted = sortKey(item.key, item.cell, item.descending, item.nullsFirst)
+        if (!sorted) return null
+        distinctKeys.push(sorted)
+      }
+      return {
+        extras,
+        keys: distinctKeys,
+        distinct: { written: distinctKeys.length, on: distinctKeys.length },
+        referencedTargets: [...referenced].sort((a, b) => a - b),
+      }
     }
     // DISTINCT sorts by every output after the keys written, so that equal rows meet.
     if (distinct) {
@@ -5958,6 +6029,26 @@ function bindCatalogCheckTree(
       ...(referenced.size ? { referencedTargets: [...referenced].sort((a, b) => a - b) } : {}),
     }
   }
+  // An input of a set operation with its outputs coerced to the operation's column types. A
+  // query yielding its rows through a set operation, a sort or a limit of its own would be
+  // coerced as a projection over them, which this does not model.
+  const coercedArm = (
+    arm: { rows: RowSet; outputs: readonly { node: unknown; bound: Bound }[] },
+    types: readonly ScalarType[],
+  ): RowSet | null => {
+    if (arm.outputs.every((output, index) => output.bound.type === types[index])) return arm.rows
+    if (arm.rows.union || arm.rows.setOperation || arm.rows.order || arm.rows.limit) return null
+    const targets: EvalExpression[] = []
+    for (const [index, output] of arm.outputs.entries()) {
+      const value =
+        output.bound.type === types[index]
+          ? arm.rows.targets[index]!
+          : coerceBound(output.bound, types[index]!, output.node)
+      if (!value) return null
+      targets.push(value)
+    }
+    return { ...arm.rows, targets }
+  }
   // A query whose rows the text writes out or a set-returning call yields: VALUES, or a SELECT
   // over no relation, one VALUES list or one such call, whose outputs may hold one such call, with
   // no clause that groups rows. Each output carries the name PostgreSQL gives its column, or null
@@ -5978,18 +6069,17 @@ function bindCatalogCheckTree(
     ]
     if (shaping.some((key) => select[key] !== undefined) || select['groupDistinct'] === true)
       return null
-    // DISTINCT over every output; DISTINCT ON names keys this does not model.
+    // DISTINCT over every output, written as one empty item, or DISTINCT ON its items.
     const distinctClause = select['distinctClause']
-    if (
-      distinctClause !== undefined &&
-      !(
-        Array.isArray(distinctClause) &&
-        distinctClause.length === 1 &&
-        Object.keys(fields(distinctClause[0]) ?? { on: true }).length === 0
-      )
-    )
+    if (distinctClause !== undefined && (!Array.isArray(distinctClause) || !distinctClause.length))
       return null
-    const distinct = distinctClause !== undefined
+    const distinctOn =
+      distinctClause === undefined ||
+      (distinctClause.length === 1 &&
+        Object.keys(fields(distinctClause[0]) ?? { on: true }).length === 0)
+        ? null
+        : (distinctClause as unknown[])
+    const distinct = distinctClause !== undefined && distinctOn === null
     if (
       select['limitOption'] !== 'LIMIT_OPTION_DEFAULT' &&
       select['limitOption'] !== 'LIMIT_OPTION_COUNT'
@@ -6064,21 +6154,12 @@ function bindCatalogCheckTree(
         arm.outputs.some((output, index) => output.bound.type !== current[index]!.type),
       )
       for (const arm of bound) {
-        const targets: EvalExpression[] = []
-        for (let index = 0; index < width; index++) {
-          const output = arm.outputs[index]!
-          const type = current[index]!.type!
-          const value =
-            output.bound.type === type
-              ? arm.rows.targets[index]!
-              : coerceBound(output.bound, type, output.node)
-          if (!value) return null
-          targets.push(value)
-        }
-        union.push({
-          ...arm.rows,
-          targets,
-        })
+        const rows = coercedArm(
+          arm,
+          current.map((output) => output.type!),
+        )
+        if (!rows) return null
+        union.push(rows)
       }
       // The result's columns take the first arm's names, which ORDER BY reads.
       const outputs = current.map((output, index) => ({
@@ -6096,6 +6177,63 @@ function bindCatalogCheckTree(
           union,
           ...(all ? {} : { unionDistinct: true as const }),
           ...(!all && coerced ? { unionCoerced: true as const } : {}),
+          ...(limit ? { limit } : {}),
+          ...(order ? { order } : {}),
+          targets: [],
+        },
+        outputs,
+      }
+    }
+    // INTERSECT and EXCEPT, whose columns' types transformSetOperationTree resolves from the
+    // two inputs, left then right, and whose names are the leftmost query's.
+    if (select['op'] === 'SETOP_INTERSECT' || select['op'] === 'SETOP_EXCEPT') {
+      if (
+        select['targetList'] ||
+        select['fromClause'] ||
+        select['whereClause'] ||
+        select['valuesLists']
+      )
+        return null
+      const larg = fields(select['larg']),
+        rarg = fields(select['rarg'])
+      const left = larg ? bindRowSet(larg) : null
+      const right = rarg ? bindRowSet(rarg) : null
+      if (!left || !right || left.outputs.length !== right.outputs.length) return null
+      const unified: Bound[] = []
+      for (const [index, output] of left.outputs.entries()) {
+        const other = right.outputs[index]!
+        const both = unifyInOrder([null, other.node], [output.bound, other.bound])
+        if (!both) return null
+        unified.push({ ...both.bound, type: both.type, value: both.values[0]! })
+      }
+      const types = unified.map((output) => output.type!)
+      const arms = [coercedArm(left, types), coercedArm(right, types)]
+      if (!arms[0] || !arms[1]) return null
+      // The operation sorts or hashes by every column, with its type's default ordering.
+      const keys: NonNullable<RowSet['order']>['keys'][number][] = []
+      for (const [index, output] of unified.entries()) {
+        const key = sortKey(output, index, false, false)
+        if (!key) return null
+        keys.push(key)
+      }
+      const outputs = unified.map((output, index) => ({
+        node: null,
+        bound: output,
+        name: left.outputs[index]!.name,
+      }))
+      const order = bindOrder(select['sortClause'], outputs, false, false)
+      if (order === null) return null
+      return {
+        rows: {
+          columns: [],
+          source: { kind: 'rows', rows: [] },
+          filter: null,
+          setOperation: {
+            operation: select['op'] === 'SETOP_INTERSECT' ? 'intersect' : 'except',
+            all: select['all'] === true,
+            arms: [arms[0], arms[1]],
+            keys,
+          },
           ...(limit ? { limit } : {}),
           ...(order ? { order } : {}),
           targets: [],
@@ -6202,7 +6340,7 @@ function bindCatalogCheckTree(
     const aggregated = aggregateOutputs(targets)
     if (aggregated === null) return null
     if (aggregated.calls.length) {
-      if (limit || distinct || select['sortClause'] !== undefined) return null
+      if (limit || distinctClause !== undefined || select['sortClause'] !== undefined) return null
       const inner = withRowScope(alias, scoped, () => {
         let filter: EvalExpression | null = null
         if (select['whereClause'] !== undefined) {
@@ -6296,7 +6434,7 @@ function bindCatalogCheckTree(
         filter = { kind: 'check', type: 'pg_catalog.bool', expression: condition }
       }
       // Under DISTINCT, ORDER BY may only name outputs, which PostgreSQL requires.
-      const order = bindOrder(select['sortClause'], outputs, !distinct, distinct)
+      const order = bindOrder(select['sortClause'], outputs, !distinct, distinctOn ?? distinct)
       if (order === null) return null
       const rows: RowSet = {
         columns: columnsOf(columns),

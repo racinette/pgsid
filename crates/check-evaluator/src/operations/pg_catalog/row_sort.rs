@@ -423,3 +423,288 @@ pub(crate) fn row_sort_order_open(input: &RowSortPayload, written: i32) -> bool 
     }
     false
 }
+
+// Whether the row at this position shares its first `on` keys with the one before it.
+pub(crate) fn row_sorted_repeats(input: &RowSortPayload, position: Int4Value, on: i32) -> bool {
+    if let Int4Value::Value(index) = position {
+        let row_index = usize::try_from(index).unwrap_or(input.levels.len());
+        if index > 0 && row_index < input.levels.len() {
+            return (input.levels[row_index] as i32) >= on;
+        };
+    };
+    false
+}
+
+// Whether two rows hold the same first cells, one at a position in each buffer's sorted order.
+fn row_sort_same_rows(first: &RowSortPayload, first_position: i32, second: &RowSortPayload, second_position: i32, columns: i32) -> bool {
+    let first_row = usize::try_from(first_position).unwrap_or(first.order.len());
+    let second_row = usize::try_from(second_position).unwrap_or(second.order.len());
+    if first_row >= first.order.len() || second_row >= second.order.len() {
+        return false;
+    };
+    let mut column: i32 = 0;
+    while column < columns {
+        let left = (first.order[first_row] as i32) * first.width + column;
+        let right = (second.order[second_row] as i32) * second.width + column;
+        let left_cell = usize::try_from(left).unwrap_or(0);
+        let right_cell = usize::try_from(right).unwrap_or(0);
+        if array_sort_same_element(first.cells[left_cell].clone(), second.cells[right_cell].clone()) == false {
+            return false;
+        };
+        column = column + 1;
+    }
+    true
+}
+
+// Whether a row DISTINCT ON keeps, the first of the rows sharing its first `on` keys, ties on
+// every key with a row that differs in one of its first cells, so a sort that orders ties
+// otherwise keeps that row instead.
+pub(crate) fn row_sort_kept_ambiguous(input: &RowSortPayload, columns: i32, on: i32) -> bool {
+    let mut index: i32 = 0;
+    while index < input.rows {
+        let row_index = usize::try_from(index).unwrap_or(0);
+        if index == 0 || (input.levels[row_index] as i32) < on {
+            let mut next = index + 1;
+            while next < input.rows && input.ties[usize::try_from(next).unwrap_or(0)] == 1 {
+                if row_sort_same_rows(input, index, input, next, columns) == false {
+                    return true;
+                };
+                next = next + 1;
+            }
+        };
+        index = index + 1;
+    }
+    false
+}
+
+// Whether the buffer holds no row.
+pub(crate) fn row_buffer_empty(input: &RowSortPayload) -> bool {
+    input.cells.len() == 0
+}
+
+// An INTERSECT or EXCEPT merging the groups of its two arms' sorted rows, as nodeSetOp.c's
+// sorted strategy does, and the rows it yields: each the position of a row of the first arm in
+// its sorted order, once per copy. Each group it yields from keeps where its rows start in the
+// first arm, and one past where they start in the second, 0 for none. The command is 0 INTERSECT, 1 INTERSECT ALL, 2 EXCEPT
+// and 3 EXCEPT ALL. A state of 1 is merging, 4 merged; -2 a comparison failed, 3 one waited on
+// database state and 5 one was not computed.
+#[derive(Clone)]
+pub(crate) struct SetOpPayload {
+    pub emitted: Vec<usize>,
+    pub groups: Vec<usize>,
+    pub matches: Vec<usize>,
+    pub command: i32,
+    pub left: i32,
+    pub right: i32,
+    pub state: i32,
+    pub error: OptionalSqlError,
+}
+
+pub(crate) fn set_operation_start(command: i32, left: &RowSortPayload) -> SetOpPayload {
+    let emitted: Vec<usize> = Vec::new();
+    let groups: Vec<usize> = Vec::new();
+    let matches: Vec<usize> = Vec::new();
+    let mut state: i32 = 1;
+    if left.rows == 0 {
+        state = 4;
+    };
+    SetOpPayload {
+        emitted: emitted,
+        groups: groups,
+        matches: matches,
+        command: command,
+        left: 0,
+        right: 0,
+        state: state,
+        error: OptionalSqlError::None,
+    }
+}
+
+pub(crate) fn set_operation_continues(input: &SetOpPayload) -> bool {
+    input.state == 1
+}
+
+// How many sorted rows from this position on tie with the row there.
+fn set_operation_group(input: &RowSortPayload, start: i32) -> i32 {
+    let mut end = start + 1;
+    while end < input.rows && input.ties[usize::try_from(end).unwrap_or(0)] == 1 {
+        end = end + 1;
+    }
+    end - start
+}
+
+// Whether this step compares the first rows of the two arms' current groups, which it does
+// while the second arm has a group left.
+pub(crate) fn set_operation_needs_pair(input: &SetOpPayload, right: &RowSortPayload) -> bool {
+    input.state == 1 && input.right < right.rows
+}
+
+pub(crate) fn set_operation_left(input: &SetOpPayload) -> Int4Value {
+    Int4Value::Value(input.left)
+}
+
+pub(crate) fn set_operation_right(input: &SetOpPayload) -> Int4Value {
+    Int4Value::Value(input.right)
+}
+
+// One step, given how the current groups' first rows compare: the first arm's group goes first
+// with no match, the two groups match, or the second's goes first and is passed over. A group of
+// the first arm yields as many copies as set_output_count gives.
+pub(crate) fn set_operation_step(input: SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, compared: Int4Value) -> SetOpPayload {
+    let mut emitted = input.emitted;
+    let mut groups = input.groups;
+    let mut matches = input.matches;
+    let mut state = input.state;
+    let mut error = input.error;
+    let mut left_start = input.left;
+    let mut right_start = input.right;
+    if state == 1 {
+        let mut comparison: i32 = -1;
+        if right_start < right.rows {
+            comparison = 0;
+            if compared == Int4Value::Unknown {
+                state = 3;
+            };
+            if compared == Int4Value::Unimplemented || compared == Int4Value::Null {
+                state = 5;
+            };
+            if let Int4Value::Value(value) = compared {
+                comparison = value;
+            };
+            if let Int4Value::Error(failed) = compared {
+                state = -2;
+                error = OptionalSqlError::Error(failed);
+            };
+        };
+        if state == 1 {
+            if comparison > 0 {
+                right_start = right_start + set_operation_group(right, right_start);
+            } else {
+                let left_count = set_operation_group(left, left_start);
+                let mut right_count: i32 = 0;
+                let mut matched: i32 = -1;
+                if comparison == 0 {
+                    right_count = set_operation_group(right, right_start);
+                    matched = right_start;
+                    right_start = right_start + right_count;
+                };
+                let mut output: i32 = 0;
+                if input.command == 0 && left_count > 0 && right_count > 0 {
+                    output = 1;
+                };
+                if input.command == 1 {
+                    output = left_count;
+                    if right_count < left_count {
+                        output = right_count;
+                    };
+                };
+                if input.command == 2 && left_count > 0 && right_count == 0 {
+                    output = 1;
+                };
+                if input.command == 3 && left_count > right_count {
+                    output = left_count - right_count;
+                };
+                if output > 0 {
+                    groups.push(usize::try_from(left_start).unwrap_or(0));
+                    matches.push(usize::try_from(matched + 1).unwrap_or(0));
+                };
+                let mut copy: i32 = 0;
+                while copy < output {
+                    emitted.push(usize::try_from(left_start).unwrap_or(0));
+                    copy = copy + 1;
+                }
+                left_start = left_start + left_count;
+                if left_start >= left.rows {
+                    state = 4;
+                };
+            };
+        };
+    };
+    SetOpPayload {
+        emitted: emitted,
+        groups: groups,
+        matches: matches,
+        command: input.command,
+        left: left_start,
+        right: right_start,
+        state: state,
+        error: error,
+    }
+}
+
+// How the merge ended: zero once merged, or the failure or the undecided comparison that ended it.
+pub(crate) fn set_operation_status(input: &SetOpPayload) -> Int4Value {
+    if input.state == -2 {
+        let pending_error = input.error.clone();
+        if let OptionalSqlError::Error(error) = pending_error {
+            return Int4Value::Error(error);
+        };
+        return Int4Value::Unimplemented;
+    };
+    if input.state == 3 {
+        return Int4Value::Unknown;
+    };
+    if input.state == 5 {
+        return Int4Value::Unimplemented;
+    };
+    Int4Value::Value(0)
+}
+
+// Whether the merged rows have another to yield while the scan goes on.
+pub(crate) fn set_operation_more(running: CheckOutcome, position: Int4Value, input: &SetOpPayload) -> bool {
+    if running != CheckOutcome::True || input.state != 4 {
+        return false;
+    };
+    if let Int4Value::Value(index) = position {
+        return index >= 0 && index < (input.emitted.len() as i32);
+    };
+    false
+}
+
+// The sorted position, in the first arm, of the row yielded at this position.
+pub(crate) fn set_operation_row(input: &SetOpPayload, position: Int4Value) -> Int4Value {
+    if let Int4Value::Value(index) = position {
+        let row_index = usize::try_from(index).unwrap_or(input.emitted.len());
+        if row_index < input.emitted.len() {
+            return Int4Value::Value(input.emitted[row_index] as i32);
+        };
+    };
+    Int4Value::Unimplemented
+}
+
+// Whether a group yielded holds a row that differs from the one it keeps, in its first arm's
+// rows or, where `both`, in the matching rows of the second arm, so a plan that keeps another
+// of them yields that row instead.
+pub(crate) fn set_operation_ambiguous(input: &SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, both: bool) -> bool {
+    let mut group: i32 = 0;
+    while group < (input.groups.len() as i32) {
+        let group_index = usize::try_from(group).unwrap_or(0);
+        let start = input.groups[group_index] as i32;
+        let count = set_operation_group(left, start);
+        let mut index: i32 = 1;
+        while index < count {
+            if row_sort_same_rows(left, start, left, start + index, left.width) == false {
+                return true;
+            };
+            index = index + 1;
+        }
+        let matched = (input.matches[group_index] as i32) - 1;
+        if both && matched >= 0 {
+            let others = set_operation_group(right, matched);
+            let mut other: i32 = 0;
+            while other < others {
+                if row_sort_same_rows(left, start, right, matched + other, left.width) == false {
+                    return true;
+                };
+                other = other + 1;
+            }
+        };
+        group = group + 1;
+    }
+    false
+}
+
+// Whether the operation yields groups a hash would yield in another order.
+pub(crate) fn set_operation_order_open(input: &SetOpPayload) -> bool {
+    input.groups.len() > 1
+}

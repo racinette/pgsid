@@ -20,13 +20,15 @@ the file is read, since nothing the expression names may come from the
 database. A subquery inside the expression is allowed where its rows are
 written out in the text or yielded by an integer `generate_series` or an
 `unnest`: a VALUES list, or a SELECT over no relation, over one VALUES list or
-over one such call, filtered by WHERE, deduplicated by DISTINCT, sorted by ORDER
-BY, limited by LIMIT and OFFSET, and by nothing else, whose outputs may aggregate
-its rows, or such subqueries joined by UNION or UNION ALL. Rows that tie under
-ORDER BY come out in the order they were read, one of the orders the server may
-return, and of rows that DISTINCT or UNION make one, the first in that order is
-kept. Where the server's plan, chosen by cost or by its estimate against a
-memory setting, decides which rows it computes, the function takes one of the
+over one such call, filtered by WHERE, deduplicated by DISTINCT or DISTINCT ON,
+sorted by ORDER BY, limited by LIMIT and OFFSET, and by nothing else, whose
+outputs may aggregate its rows, or such subqueries combined by UNION, INTERSECT
+or EXCEPT, with or without ALL. Rows that tie under ORDER BY come out in the
+order they were read, one of the orders the server may return, and of rows that
+DISTINCT, DISTINCT ON or a set operation make one, the first in that order is
+kept. INTERSECT and EXCEPT take the plan that sorts both inputs, reading the
+first as written first. Where the server's plan, chosen by cost or by its
+estimate against a memory setting, decides which rows it computes, the function takes one of the
 plans: for a DISTINCT whose outputs are each one value across the rows, the one
 that keeps the first row and reads no further, and otherwise the one that reads
 every row, such as an IN that hashes every row before it compares. Where a WHERE

@@ -2246,6 +2246,9 @@ function rowSetNames(rows: RowSet): Set<string> {
   for (const aggregate of rows.aggregates ?? []) names.add(aggregate.name)
   for (const key of rows.order?.keys ?? []) for (const input of key.inputs) names.add(input)
   for (const arm of rows.union ?? []) for (const name of rowSetNames(arm)) names.add(name)
+  for (const key of rows.setOperation?.keys ?? []) for (const input of key.inputs) names.add(input)
+  for (const arm of rows.setOperation?.arms ?? [])
+    for (const name of rowSetNames(arm)) names.add(name)
   return names
 }
 
@@ -2270,6 +2273,8 @@ function rowSetExpressions(rows: RowSet): EvalExpression[] {
     ...(rows.junk ?? []),
     ...rows.targets,
     ...(rows.union ?? []).flatMap(rowSetExpressions),
+    ...(rows.setOperation?.keys ?? []).map((key) => key.comparison),
+    ...(rows.setOperation?.arms ?? []).flatMap(rowSetExpressions),
   ]
 }
 
@@ -6405,6 +6410,7 @@ class Simplifier {
     if (
       sub.sublink === 'exists' &&
       !rows.union &&
+      !rows.setOperation &&
       !rows.aggregates &&
       !rows.expand &&
       !rows.limit?.offset
@@ -6462,6 +6468,49 @@ class Simplifier {
     }
   }
 
+  // The LIMIT/OFFSET and ORDER BY of a set operation's result, whose keys name its outputs: a
+  // key naming an output an earlier key names is redundant.
+  private planSetClauses(
+    rawRows: RowSet,
+    preSimplifiedLimitCount: PlannedExpr | undefined,
+  ): Pick<PlannedRowSet, 'limit' | 'order'> {
+    const limit = rawRows.limit
+      ? {
+          offset: rawRows.limit.offset
+            ? {
+                simplified: this.root(rawRows.limit.offset, 'limit'),
+                bound: rawRows.limit.offset,
+              }
+            : null,
+          count: rawRows.limit.count
+            ? (preSimplifiedLimitCount ?? {
+                simplified: this.root(rawRows.limit.count, 'limit'),
+                bound: rawRows.limit.count,
+              })
+            : null,
+        }
+      : undefined
+    let order: PlannedRowSet['order']
+    if (rawRows.order) {
+      const seenCells = new Set<number>()
+      const keptKeys: NonNullable<RowSet['order']>['keys'][number][] = []
+      const writtenLimit = rawRows.order.distinct?.written ?? rawRows.order.keys.length
+      let keptWritten = 0
+      rawRows.order.keys.forEach((key, index) => {
+        if (seenCells.has(key.cell)) return
+        seenCells.add(key.cell)
+        keptKeys.push(key)
+        if (index < writtenLimit) keptWritten++
+      })
+      order = {
+        extras: [],
+        keys: keptKeys,
+        ...(rawRows.order.distinct ? { distinct: { written: keptWritten } } : {}),
+      }
+    }
+    return { ...(limit ? { limit } : {}), ...(order ? { order } : {}) }
+  }
+
   // Port of subquery_planner (planner.c:664) for a table-free RowSet.
   private planRowSet(
     rawRows: RowSet,
@@ -6500,48 +6549,35 @@ class Simplifier {
           }
           return arm
         })
-        const limit = rawRows.limit
-          ? {
-              offset: rawRows.limit.offset
-                ? {
-                    simplified: this.root(rawRows.limit.offset, 'limit'),
-                    bound: rawRows.limit.offset,
-                  }
-                : null,
-              count: rawRows.limit.count
-                ? (preSimplifiedLimitCount ?? {
-                    simplified: this.root(rawRows.limit.count, 'limit'),
-                    bound: rawRows.limit.count,
-                  })
-                : null,
-            }
-          : undefined
-        let order: PlannedRowSet['order']
-        if (rawRows.order) {
-          const seenCells = new Set<number>()
-          const keptKeys: NonNullable<RowSet['order']>['keys'][number][] = []
-          const writtenLimit = rawRows.order.distinct?.written ?? rawRows.order.keys.length
-          let keptWritten = 0
-          rawRows.order.keys.forEach((key, index) => {
-            if (seenCells.has(key.cell)) return
-            seenCells.add(key.cell)
-            keptKeys.push(key)
-            if (index < writtenLimit) keptWritten++
-          })
-          order = {
-            extras: [],
-            keys: keptKeys,
-            ...(rawRows.order.distinct ? { distinct: { written: keptWritten } } : {}),
-          }
-        }
         return {
           rows: {
             columns: [],
             source: { kind: 'rows', rows: [] },
             filters: [],
             union,
-            ...(limit ? { limit } : {}),
-            ...(order ? { order } : {}),
+            ...this.planSetClauses(rawRows, preSimplifiedLimitCount),
+            targets: [],
+          },
+          eqClasses: [],
+          ownColumns: new Set(),
+        }
+      }
+
+      // INTERSECT / EXCEPT: each arm is planned to fetch every row (generate_nonunion_paths sets
+      // tuple_fraction to 0 for them), then the outer LIMIT/OFFSET and ORDER BY.
+      if (rawRows.setOperation) {
+        const operation = rawRows.setOperation
+        const arms = operation.arms.map((arm) => this.planRowSet(arm, 0).rows) as [
+          PlannedRowSet,
+          PlannedRowSet,
+        ]
+        return {
+          rows: {
+            columns: [],
+            source: { kind: 'rows', rows: [] },
+            filters: [],
+            setOperation: { ...operation, arms },
+            ...this.planSetClauses(rawRows, preSimplifiedLimitCount),
             targets: [],
           },
           eqClasses: [],
@@ -6777,7 +6813,7 @@ class Simplifier {
 
       if (rows.order) {
         const cells = [...plannedTargets, ...plannedExtras]
-        const { keptKeys, keptWritten } = eliminateRedundantSortKeys(
+        const { keptKeys, keptWritten, keptOn } = eliminateRedundantSortKeys(
           rows.order.keys,
           cells,
           rows.order.distinct,
@@ -6787,8 +6823,14 @@ class Simplifier {
           expandColName,
           !!plannedAggregates,
         )
+        const on = rows.order.distinct?.on
         if (keptKeys.length === 0) {
-          if (rows.order.distinct) {
+          if (on !== undefined) {
+            // DISTINCT ON whose keys are all one value: the only path is a LIMIT 1, since a hash
+            // is refused DISTINCT ON while a sorted path exists (create_final_distinct_paths).
+            firstOnly = true
+            if (plannedExtras.length > 0) junk = plannedExtras
+          } else if (rows.order.distinct) {
             if (hasFromScan && !plannedExpand) {
               lazy = 'plan'
               firstOnly = true
@@ -6800,7 +6842,14 @@ class Simplifier {
           plannedOrder = {
             extras: plannedExtras,
             keys: keptKeys,
-            ...(rows.order.distinct ? { distinct: { written: keptWritten } } : {}),
+            ...(rows.order.distinct
+              ? {
+                  distinct: {
+                    written: keptWritten,
+                    ...(on !== undefined ? { on: keptOn } : {}),
+                  },
+                }
+              : {}),
           }
         }
       }

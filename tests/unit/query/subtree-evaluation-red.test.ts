@@ -999,17 +999,17 @@ describe('sublink set-operation bodies', () => {
     ).toBe(true)
   })
 
-  it('INTERSECT and EXCEPT bodies claim nothing either', async () => {
+  it('INTERSECT and EXCEPT bodies that leave one row claim their guard', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 INTERSECT SELECT 1) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 EXCEPT SELECT 2) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('an IN over an unsorted UNION body claims nothing', async () => {
@@ -1252,10 +1252,10 @@ describe('sublink free body clauses', () => {
     ).toBe(false)
   })
 
-  it('GUARD: DISTINCT ON and ORDER BY ... USING stay refused', async () => {
-    // DISTINCT ON returns an unspecified row per group without an ORDER
-    // BY; USING names an ordering operator by its symbol. Both
-    // memberships are TRUE and every row fires the NULL arm (adjudicated).
+  it('GUARD: DISTINCT ON keeps its one row and ORDER BY ... USING stays refused', async () => {
+    // DISTINCT ON over a constant key keeps the first row; USING names an
+    // ordering operator by its symbol. Both memberships are TRUE and every
+    // row fires the NULL arm (adjudicated).
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT DISTINCT ON (1) 1) THEN NULL ELSE 5 END AS c FROM orders o',

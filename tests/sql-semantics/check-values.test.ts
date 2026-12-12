@@ -267,6 +267,45 @@ const expressions = [
   'ARRAY(SELECT x FROM unnest(ARRAY[1, 2]) x UNION SELECT 2 UNION SELECT 3 ORDER BY 1 DESC LIMIT 2)',
   'EXISTS (SELECT 10 / x FROM generate_series(0, 1) x UNION SELECT 1)',
   'ARRAY(SELECT 1 UNION SELECT 1.5 UNION SELECT 1.0 ORDER BY 1)',
+  // INTERSECT and EXCEPT: the first arm's rows grouped with the second's equal to them, NULLs
+  // equal, each group yielded as many times as the operation counts it.
+  'ARRAY(SELECT x FROM generate_series(1, 5) x INTERSECT SELECT x FROM generate_series(3, 8) x ORDER BY 1)',
+  'ARRAY(SELECT x % 3 FROM generate_series(1, 7) x INTERSECT ALL SELECT x % 3 FROM generate_series(1, 4) x ORDER BY 1)',
+  'ARRAY(SELECT x % 3 FROM generate_series(1, 7) x EXCEPT SELECT 1 ORDER BY 1 DESC)',
+  'ARRAY(SELECT x % 3 FROM generate_series(1, 7) x EXCEPT ALL SELECT x % 3 FROM generate_series(1, 4) x ORDER BY 1)',
+  '(SELECT 1 EXCEPT SELECT 1)',
+  'EXISTS (SELECT 1 INTERSECT SELECT 2)',
+  'EXISTS (SELECT x FROM generate_series(1, 5) x EXCEPT SELECT x FROM generate_series(1, 5) x)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[2, NULL, NULL, 1]) x INTERSECT ALL SELECT x FROM unnest(ARRAY[NULL, 2, NULL]::int[]) x ORDER BY 1)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[2, NULL, 1]) x EXCEPT SELECT NULL::int ORDER BY 1)',
+  "ARRAY(SELECT x FROM unnest(ARRAY['b', 'a']) x INTERSECT SELECT 'a' COLLATE \"C\" ORDER BY 1)",
+  // INTERSECT binds tighter than UNION and EXCEPT, which group left to right.
+  'ARRAY(SELECT x FROM generate_series(1, 5) x EXCEPT SELECT x FROM generate_series(2, 3) x INTERSECT SELECT x FROM generate_series(3, 4) x ORDER BY 1)',
+  'ARRAY((SELECT x FROM generate_series(1, 5) x EXCEPT SELECT x FROM generate_series(2, 3) x) INTERSECT SELECT x FROM generate_series(3, 4) x ORDER BY 1)',
+  'ARRAY(SELECT 1 UNION ALL SELECT x FROM generate_series(1, 3) x INTERSECT SELECT 2 UNION ALL SELECT 2 ORDER BY 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x UNION SELECT 7 EXCEPT ALL SELECT 2 ORDER BY 1)',
+  'ARRAY((SELECT 1 UNION ALL SELECT 1 UNION ALL SELECT 2) EXCEPT ALL (SELECT 1 UNION ALL SELECT 3) ORDER BY 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x INTERSECT SELECT 2 EXCEPT SELECT 3 UNION ALL SELECT 5 ORDER BY 1 DESC)',
+  // Each column's type unified across the arms.
+  'ARRAY(SELECT x::int8 FROM generate_series(1, 3) x EXCEPT SELECT 2 ORDER BY 1)',
+  'ARRAY(SELECT 2 EXCEPT SELECT x::float8 FROM generate_series(1, 3) x)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x INTERSECT SELECT count(*) FROM generate_series(1, 2))',
+  // ORDER BY and LIMIT over the result.
+  'ARRAY(SELECT x FROM generate_series(1, 4) x INTERSECT SELECT x FROM generate_series(2, 9) x ORDER BY 1 DESC LIMIT 2)',
+  'ARRAY(SELECT x FROM generate_series(1, 4) x EXCEPT SELECT 2 ORDER BY 1 LIMIT 1 OFFSET 1)',
+  // The first arm is read whole, then the second only where the first has a row.
+  '(SELECT x FROM generate_series(1, 0) x EXCEPT SELECT 10 / x FROM generate_series(0, 1) x)',
+  '(SELECT x FROM generate_series(1, 2) x EXCEPT SELECT 10 / x FROM generate_series(0, 1) x)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT x FROM generate_series(1, 2) x)',
+  // DISTINCT ON: of the rows equal on its keys, the first in the order ORDER BY gives them.
+  'ARRAY(SELECT DISTINCT ON (x % 3) x FROM generate_series(1, 9) x ORDER BY x % 3, x DESC)',
+  'ARRAY(SELECT DISTINCT ON (x % 2, x % 3) x FROM generate_series(1, 12) x ORDER BY x % 3, x % 2, x)',
+  'ARRAY(SELECT DISTINCT ON (m) x % 3 AS m FROM generate_series(1, 9) x ORDER BY x % 3 DESC)',
+  'ARRAY(SELECT DISTINCT ON (x % 3) x * 10 FROM generate_series(1, 9) x ORDER BY x % 3, x * 10 DESC)',
+  '(SELECT DISTINCT ON (1 = 1) x FROM generate_series(1, 9) x ORDER BY 1 = 1, x DESC)',
+  '(SELECT DISTINCT ON (1 = 1) 10 / x FROM generate_series(1, 0, -1) x)',
+  'ARRAY(SELECT DISTINCT ON (x % 2) 10 / (x - 3) FROM generate_series(1, 4) x ORDER BY x % 2, x)',
+  'ARRAY((SELECT DISTINCT ON (x % 3) x FROM generate_series(1, 9) x ORDER BY x % 3, x DESC) INTERSECT SELECT x FROM generate_series(7, 8) x ORDER BY 1)',
   // IN and ANY whose comparison hashes take the hashed plan, which reads every row before it
   // compares, as the server does for rows this few; ALL, and a comparison that does not hash,
   // stop at the row that decides.
@@ -296,6 +335,8 @@ const contextual = [
   // Which branch the planner keeps turns on the database's collation, and with it whether
   // planning fails.
   "CASE WHEN 'a' < 'B' THEN 1 ELSE 1 / 0 END",
+  // The sorted set operation compares its text rows by the database's collation.
+  "ARRAY(SELECT x FROM unnest(ARRAY['b', 'a']) x INTERSECT SELECT 'a' ORDER BY 1)",
 ]
 
 const context = {
@@ -499,6 +540,22 @@ const planned = [
   '5 <> ALL (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   "B'0101' = ANY (SELECT (10 / x)::bit(4) FROM generate_series(2, 0, -1) x)",
   'ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 1, -1) x)',
+  'ARRAY(SELECT x FROM generate_series(1, 5) x INTERSECT SELECT x FROM generate_series(3, 8) x ORDER BY 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 4) x INTERSECT SELECT x FROM generate_series(2, 9) x ORDER BY 1 DESC LIMIT 2)',
+  '(SELECT x FROM generate_series(1, 4) x INTERSECT SELECT 3)',
+  'EXISTS (SELECT x FROM generate_series(1, 5) x EXCEPT SELECT x FROM generate_series(1, 5) x)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT x FROM generate_series(1, 2) x)',
+  '(SELECT x FROM generate_series(1, 2) x INTERSECT SELECT 10 / x FROM generate_series(0, 1) x)',
+  'ARRAY(SELECT DISTINCT ON (x % 3) x FROM generate_series(1, 9) x ORDER BY x % 3, x DESC)',
+  'ARRAY(SELECT x FROM generate_series(1, 5) x INTERSECT SELECT x FROM generate_series(3, 8) x)',
+  'ARRAY(SELECT x FROM generate_series(1, 4) x INTERSECT SELECT x FROM generate_series(2, 9) x LIMIT 2)',
+  'ARRAY(SELECT 1.0 INTERSECT SELECT 1)',
+  'ARRAY(SELECT 1.0 UNION ALL SELECT 1.00 EXCEPT ALL SELECT 1)',
+  '(SELECT x FROM generate_series(1, 0) x INTERSECT SELECT 10 / x FROM generate_series(0, 1) x)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT 1 WHERE false)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT 10 / (x - 1) FROM generate_series(1, 2) x)',
+  'ARRAY(SELECT DISTINCT ON (x % 3) x FROM generate_series(1, 9) x ORDER BY x % 3)',
+  'ARRAY(SELECT DISTINCT ON (x) x FROM unnest(ARRAY[1.0, 2, 1.00]) x ORDER BY x)',
   ...typeHashed,
 ]
 // A plan that stops after the first row and one that reads every row part where a later row
@@ -511,6 +568,21 @@ const parted = [
   '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   '3 = ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  // A set operation's groups come in the order a hash leaves them, and below a limit only the
+  // first of them in that order.
+  'ARRAY(SELECT x FROM generate_series(1, 5) x INTERSECT SELECT x FROM generate_series(3, 8) x)',
+  'ARRAY(SELECT x FROM generate_series(1, 4) x INTERSECT SELECT x FROM generate_series(2, 9) x LIMIT 2)',
+  // A group keeps a row of the arm read first, the first as read, or the first an unstable sort
+  // leaves; DISTINCT ON likewise of the rows tying on every key.
+  'ARRAY(SELECT 1.0 INTERSECT SELECT 1)',
+  'ARRAY(SELECT 1.0 UNION ALL SELECT 1.00 EXCEPT ALL SELECT 1)',
+  'ARRAY(SELECT DISTINCT ON (x % 3) x FROM generate_series(1, 9) x ORDER BY x % 3)',
+  'ARRAY(SELECT DISTINCT ON (x) x FROM unnest(ARRAY[1.0, 2, 1.00]) x ORDER BY x)',
+  // INTERSECT reads first the arm with fewer estimated groups, which the other order's failure
+  // or empty arm tells apart.
+  '(SELECT x FROM generate_series(1, 0) x INTERSECT SELECT 10 / x FROM generate_series(0, 1) x)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT 1 WHERE false)',
+  '(SELECT 10 / x FROM generate_series(0, 1) x INTERSECT SELECT 10 / (x - 1) FROM generate_series(1, 2) x)',
 ]
 it('leaves open what the plan cost picks decides, unless the context takes its own', async () => {
   const { rowOrder: _rowOrder, ...undeclared } = context

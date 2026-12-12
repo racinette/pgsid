@@ -515,8 +515,12 @@ expression handled and another not; the suites mostly take one feature at a time
 
 - [x] NOT NULL in the validators. (Done in 6dd79ca4: column NOT NULL with 23502 in column order, after
       the readings and before the checks, in all three targets.)
-- [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
-      in folding.
+- [x] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
+      in folding. (INTERSECT and EXCEPT [ALL] by the sorted strategy, nested and mixed with UNION,
+      with ORDER BY and LIMIT over them; DISTINCT ON. Unknown by design where the plan decides: the
+      hashed strategy's group order, which of equal-comparing rows a group or DISTINCT ON keeps, and
+      INTERSECT's input order by estimated groups when an input fails or is empty. A coerced input
+      that is itself a set operation, sort or limit stays with the server.)
 - [ ] Split the Rust output into items.
 - [x] Rust matches a composite value with its type by the type's name alone, not its schema, so two
       schemas' types (or tables' row types) of one name could be mixed up.

@@ -9,6 +9,7 @@ import type {
   EvalExpression,
   FunctionRows,
   RowSet,
+  SortKey,
 } from './eval-expressions.js'
 import type { ScalarType } from './expressions.js'
 import type {
@@ -74,10 +75,16 @@ export type PlannedRowSet = {
     readonly count: PlannedExpr | null
   }
   readonly union?: readonly PlannedRowSet[]
+  readonly setOperation?: {
+    readonly operation: 'intersect' | 'except'
+    readonly all: boolean
+    readonly arms: readonly [PlannedRowSet, PlannedRowSet]
+    readonly keys: readonly SortKey[]
+  }
   readonly order?: {
     readonly extras: readonly PlannedExpr[]
-    readonly keys: readonly NonNullable<RowSet['order']>['keys'][number][]
-    readonly distinct?: { readonly written: number }
+    readonly keys: readonly SortKey[]
+    readonly distinct?: { readonly written: number; readonly on?: number }
   }
   readonly lazy?: 'plan'
   readonly firstOnly?: true
@@ -102,6 +109,7 @@ export function plannedRowSetChildren(rows: PlannedRowSet): Simplified[] {
   if (rows.union) {
     for (const arm of rows.union) out.push(...plannedRowSetChildren(arm))
   }
+  for (const arm of rows.setOperation?.arms ?? []) out.push(...plannedRowSetChildren(arm))
   pushSource(rows.source)
   if (rows.expand) pushSource(rows.expand.source)
   if (rows.oneTimeFilter) out.push(rows.oneTimeFilter.simplified)
@@ -124,6 +132,9 @@ export function ownRowSetNames(rows: RowSet): Set<string> {
   for (const aggregate of rows.aggregates ?? []) names.add(aggregate.name)
   for (const key of rows.order?.keys ?? []) for (const input of key.inputs) names.add(input)
   for (const arm of rows.union ?? []) for (const name of ownRowSetNames(arm)) names.add(name)
+  for (const key of rows.setOperation?.keys ?? []) for (const input of key.inputs) names.add(input)
+  for (const arm of rows.setOperation?.arms ?? [])
+    for (const name of ownRowSetNames(arm)) names.add(name)
   return names
 }
 
@@ -244,6 +255,15 @@ export function substituteRowSet(
   const junk = rows.junk?.map((item) => substituteRowValues(item, substitutions))
   const targets = rows.targets.map((target) => substituteRowValues(target, substitutions))
   const union = rows.union?.map((arm) => substituteRowSet(arm, substitutions))
+  const setOperation = rows.setOperation
+    ? {
+        ...rows.setOperation,
+        arms: rows.setOperation.arms.map((arm) => substituteRowSet(arm, substitutions)) as [
+          RowSet,
+          RowSet,
+        ],
+      }
+    : undefined
   return {
     ...rows,
     source,
@@ -255,6 +275,7 @@ export function substituteRowSet(
     ...(order ? { order } : {}),
     ...(junk ? { junk } : {}),
     ...(union ? { union } : {}),
+    ...(setOperation ? { setOperation } : {}),
     targets,
   }
 }
@@ -363,7 +384,7 @@ function boundRowSetContainsVolatile(rows: RowSet, facts: SimplificationFacts): 
     if (inner === 'yes') return 'yes'
     if (inner === 'maybe') result = 'maybe'
   }
-  for (const arm of rows.union ?? []) {
+  for (const arm of [...(rows.union ?? []), ...(rows.setOperation?.arms ?? [])]) {
     const inner = boundRowSetContainsVolatile(arm, facts)
     if (inner === 'yes') return 'yes'
     if (inner === 'maybe') result = 'maybe'
@@ -531,6 +552,9 @@ function plannedRowSetOwnNames(rows: PlannedRowSet): Set<string> {
   for (const agg of rows.aggregates ?? []) names.add(agg.name)
   for (const key of rows.order?.keys ?? []) for (const input of key.inputs) names.add(input)
   for (const arm of rows.union ?? []) for (const name of plannedRowSetOwnNames(arm)) names.add(name)
+  for (const key of rows.setOperation?.keys ?? []) for (const input of key.inputs) names.add(input)
+  for (const arm of rows.setOperation?.arms ?? [])
+    for (const name of plannedRowSetOwnNames(arm)) names.add(name)
   return names
 }
 
@@ -1234,7 +1258,7 @@ export function outputIsConstantInEc(
 export function eliminateRedundantSortKeys(
   keys: readonly NonNullable<RowSet['order']>['keys'][number][],
   cells: readonly PlannedExpr[],
-  distinct: { readonly written: number } | undefined,
+  distinct: { readonly written: number; readonly on?: number } | undefined,
   eqClasses: EquivalenceClass[],
   ownColumns: ReadonlySet<string>,
   facts: SimplificationFacts,
@@ -1243,11 +1267,15 @@ export function eliminateRedundantSortKeys(
 ): {
   readonly keptKeys: NonNullable<RowSet['order']>['keys'][number][]
   readonly keptWritten: number
+  // DISTINCT ON: how many of the keys its expressions sort by are kept.
+  readonly keptOn: number
 } {
   const keptKeys: NonNullable<RowSet['order']>['keys'][number][] = []
   const keptEcs: EquivalenceClass[] = []
   let keptWritten = 0
+  let keptOn = 0
   const writtenLimit = distinct?.written ?? keys.length
+  const onLimit = distinct?.on ?? keys.length
 
   for (let index = 0; index < keys.length; index++) {
     const key = keys[index]!
@@ -1255,6 +1283,7 @@ export function eliminateRedundantSortKeys(
     if (!cell) {
       keptKeys.push(key)
       if (index < writtenLimit) keptWritten++
+      if (index < onLimit) keptOn++
       continue
     }
     const ec = getEclassForSortExpr(
@@ -1271,9 +1300,10 @@ export function eliminateRedundantSortKeys(
     keptEcs.push(ec)
     keptKeys.push(key)
     if (index < writtenLimit) keptWritten++
+    if (index < onLimit) keptOn++
   }
 
-  return { keptKeys, keptWritten }
+  return { keptKeys, keptWritten, keptOn }
 }
 
 // Port of PostgreSQL 18.6's make_sort_input_target (src/backend/optimizer/plan/planner.c:6574).

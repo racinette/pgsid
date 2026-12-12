@@ -624,25 +624,30 @@ export type RowSet = {
   // UNION without ALL where at least one arm coerced an output to a wider union column type,
   // preventing MergeAppend from reading arms lazily.
   unionCoerced?: true
+  // INTERSECT or EXCEPT, with or without ALL: the rows of the first arm grouped with the rows of
+  // the second arm equal to them on every column, each group yielding its first row of the first
+  // arm as many times as the operation counts. Each arm's rows are all read before the
+  // operation yields any, the second's only where the first has one. Each key compares one
+  // column, ascending with NULLs last, and so tells the groups apart and orders them.
+  setOperation?: {
+    operation: 'intersect' | 'except'
+    all: boolean
+    arms: readonly [RowSet, RowSet]
+    keys: readonly SortKey[]
+  }
   // ORDER BY: every row is read before any reaches the limit or the consumer, sorted by each key
   // in turn. A key reads one of the row's cells: its targets, then the extra values computed
   // after them for keys no target yields. Two rows' keys are compared by reading them as the
   // two inputs of the key type's btree comparison.
   order?: {
     extras: readonly EvalExpression[]
-    keys: readonly {
-      cell: number
-      type: ScalarType
-      descending: boolean
-      nullsFirst: boolean
-      inputs: readonly [string, string]
-      comparison: EvalExpression
-    }[]
+    keys: readonly SortKey[]
     // DISTINCT, or a UNION without ALL: the keys then cover every output but those that are
     // one value across the rows, and rows equal on every key are one row, the first of them in
     // the sorted order. The first `written` keys are the ones ORDER BY wrote; the order among
-    // rows that share them is left open.
-    distinct?: { written: number }
+    // rows that share them is left open. DISTINCT ON: rows equal on the first `on` keys are one
+    // row, the first of them in the order every key sorts them in.
+    distinct?: { written: number; on?: number }
     // Target indices (0..targets.length-1) that carried a sortgroupref in the written ORDER BY or
     // DISTINCT clause, so make_sort_input_target knows which outputs may be postponed.
     referencedTargets?: readonly number[]
@@ -664,6 +669,17 @@ export type RowSet = {
   // but still computes.
   junk?: readonly EvalExpression[]
   targets: readonly EvalExpression[]
+}
+
+// One sort key: a cell of the row compared by its type's btree comparison, which reads two rows'
+// cells as its inputs.
+export type SortKey = {
+  cell: number
+  type: ScalarType
+  descending: boolean
+  nullsFirst: boolean
+  inputs: readonly [string, string]
+  comparison: EvalExpression
 }
 
 // One aggregate as the executor advances it: its state starts from the initial value, or NULL

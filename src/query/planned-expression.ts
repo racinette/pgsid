@@ -838,6 +838,14 @@ export class Lowering {
         }
       : undefined
     const union = planned.union?.map((arm) => this.lowerRowSet(arm))
+    const setOperation = planned.setOperation
+      ? {
+          operation: planned.setOperation.operation,
+          all: planned.setOperation.all,
+          arms: planned.setOperation.arms.map((arm) => this.lowerRowSet(arm)) as [RowSet, RowSet],
+          keys: planned.setOperation.keys.map((key) => this.plain(key)),
+        }
+      : undefined
     const order = planned.order
       ? {
           extras: planned.order.extras.map(
@@ -862,6 +870,7 @@ export class Lowering {
       ...(aggregates ? { aggregates } : {}),
       ...(limit ? { limit } : {}),
       ...(union ? { union } : {}),
+      ...(setOperation ? { setOperation } : {}),
       ...(order ? { order } : {}),
       ...(planned.lazy ? { lazy: planned.lazy } : {}),
       ...(planned.firstOnly ? { firstOnly: planned.firstOnly } : {}),
