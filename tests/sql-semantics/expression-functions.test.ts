@@ -46,6 +46,9 @@ const expressions: Record<string, string> = {
   Same: '@id::uuid = @other::uuid',
   Field: "@doc::jsonb -> 'a'",
   Merged: '@doc::jsonb || @more::jsonb',
+  // Failures raised inside the jsonpath executor and inside the setter of a jsonb path.
+  Queried: 'jsonb_path_query_first(@doc::jsonb, @path::jsonpath)',
+  Replaced: "jsonb_set(@doc::jsonb, '{a,b}', @v::jsonb)",
   // Texts the server converts from the client's encoding before the type's input reads them.
   Path: '@path::jsonpath',
   Markup: '@doc::xml',
@@ -124,6 +127,7 @@ let expressionsModule: Record<string, (...args: unknown[]) => unknown>
 let infallibleExpressions: Set<string>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
+let json: (text: string) => unknown
 let queryable: unknown
 let described: Record<string, unknown>
 let oids: Record<string, { parameters: readonly number[]; value: number }>
@@ -217,6 +221,10 @@ sql:
     if (!parsed.ok) throw parsed.error
     return parsed.value
   }
+  const runtime = (await import(
+    join(root, 'generated/expressions/runtime/values/pgsid/queryable.ts')
+  )) as { jsonText(text: string): unknown }
+  json = runtime.jsonText
   db = new PGlite()
   await db.exec(schema)
   // A generated function holds for every argument, so it takes the plan made without the
@@ -336,6 +344,13 @@ describe('expression functions in TypeScript', () => {
     ['Stamp', [{ at: { localMicroseconds: 0n } }]],
     ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a' }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a / 0' }]],
+    ['Queried', [{ doc: json('{"a": "x"}'), path: '$.a.datetime()' }]],
+    ['Queried', [{ doc: json('[1, 2]'), path: 'strict $[5]' }]],
+    ['Queried', [{ doc: json('{"a": 1}'), path: '$.a + "x"' }]],
+    ['Replaced', [{ doc: json('{"a": {"b": 1}}'), v: json('2') }]],
+    ['Replaced', [{ doc: json('1'), v: json('2') }]],
     ['Built', [{ n: 1, name: 'one' }]],
     // A NUL in any parameter's text is refused before the type's input reads it.
     ['Greeting', [{ name: 'a\u0000b' }]],
@@ -424,7 +439,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 80, errors: 29 })
+    expect(outcomes).toEqual({ values: 82, errors: 34 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -437,6 +452,8 @@ import { quotient } from './generated/expressions/runtime/values/Quotient.js'
 import { sum } from './generated/expressions/runtime/values/Sum.js'
 import { label } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
+import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
+import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
 import { numeric, type PgsidNumeric } from './generated/expressions/runtime/values/pgsid/numeric.js'
 import type { ConversionError, ExpressionError, Result, SqlError } from './generated/expressions/runtime/values/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
@@ -469,6 +486,13 @@ if (!s.ok && s.error.kind === 'sql') {
   if (s.error.code === '22012') void s.error
 }
 expectType<Result<string, ExpressionError>>(picked({ n: 1 }))
+// The SQLSTATEs the server raises inside the jsonpath executor and jsonb_set are declared ones.
+type QueriedCode = Extract<QueriedError, { kind: 'sql' }>['code']
+expectType<QueriedCode>('22012')
+expectType<QueriedCode>('22031')
+expectType<QueriedCode>('22033')
+expectType<QueriedCode>('22038')
+expectType<Extract<ReplacedError, { kind: 'sql' }>['code']>('22023')
 expectType<Result<number | null, ExpressionError>>(positional(5, 7))
 expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label({ mood: 'calm' }))
 // @ts-expect-error a numeric is the numeric module's value, not its text
@@ -681,6 +705,13 @@ const goCases: [string, (string | null)[]][] = [
   ['Same', ['6f1c2c3e-8c4b-4b55-9f37-3f1d2c3b4a59', '6F1C2C3E-8C4B-4B55-9F37-3F1D2C3B4A59']],
   ['Field', ['{"a": [1, 2]}']],
   ['Merged', ['{"a": 1}', '{"b": 2}']],
+  ['Queried', ['{"a": 1}', '$.a']],
+  ['Queried', ['{"a": 1}', '$.a / 0']],
+  ['Queried', ['{"a": "x"}', '$.a.datetime()']],
+  ['Queried', ['[1, 2]', 'strict $[5]']],
+  ['Queried', ['{"a": 1}', '$.a + "x"']],
+  ['Replaced', ['{"a": {"b": 1}}', '2']],
+  ['Replaced', ['1', '2']],
   ['Bytes', ['\\x010203']],
   ['Coalesced', [null, null]],
   ['Coalesced', [null, '7']],
@@ -805,7 +836,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 78, errors: 27 })
+    expect(outcomes).toEqual({ values: 80, errors: 32 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

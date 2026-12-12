@@ -9,6 +9,7 @@ import {
   type RustExpression,
   type RustItem,
   type RustPattern,
+  type RustStatement,
   type RustType,
 } from './ast.js'
 import {

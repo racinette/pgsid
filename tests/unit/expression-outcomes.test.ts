@@ -9,6 +9,7 @@ import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-na
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   createExpressionModuleOutcomeAnalyzer,
+  evaluatorFunctionOutcome,
   hasSqlError,
   isFallibleOutcome,
   unwrapDomainBaseType,
@@ -57,6 +58,174 @@ const context: CheckExecutionContext = {
   serverEncoding: 'UTF8',
   rowOrder: 'sorted',
 }
+
+// Functions analyzed beside the evaluator, each returning a SqlError with state 1 ("00001") only
+// on a path the analysis must not lose.
+describe('expression outcome analysis of evaluator functions', () => {
+  const error = 'Int4Value::Error(make_sql_error_message(1, "x"))'
+
+  it('joins a value stored through an index into the vector it is stored in', () => {
+    expect(
+      evaluatorFunctionOutcome(
+        `pub fn t(n: i32) -> Int4Value {
+    let mut v: Vec<Int4Value> = Vec::new();
+    v.push(Int4Value::Null);
+    v[0] = ${error};
+    v[0].clone()
+}`,
+        't',
+      ),
+    ).toMatchObject({ null: true, sqlCodes: ['00001'], openSqlError: false })
+    expect(
+      evaluatorFunctionOutcome(
+        `struct Holder { items: Vec<Int4Value> }
+pub fn t(n: i32) -> Int4Value {
+    let mut v: Vec<Int4Value> = Vec::new();
+    v.push(Int4Value::Null);
+    let mut holder = Holder { items: v };
+    holder.items[0] = ${error};
+    holder.items[0].clone()
+}`,
+        't',
+      ),
+    ).toMatchObject({ null: true, sqlCodes: ['00001'], openSqlError: false })
+  })
+
+  it('reuses no result computed from an approximation that has since grown', () => {
+    expect(
+      evaluatorFunctionOutcome(
+        `pub fn t(n: i32) -> Int4Value {
+    let first = t_a(n);
+    t_c(n)
+}
+pub fn t_a(n: i32) -> Int4Value {
+    if n > 0 { return Int4Value::Value(1); };
+    t_c(n)
+}
+pub fn t_c(n: i32) -> Int4Value {
+    if n < -5 { return Int4Value::Null; };
+    t_a((n + 1) as i32)
+}`,
+        't',
+      ),
+    ).toMatchObject({ value: true, null: true })
+  })
+
+  it('iterates a recursive call inside a cycle through an enclosing call', () => {
+    expect(
+      evaluatorFunctionOutcome(
+        `pub fn t(n: i32) -> Int4Value { t_member(n) }
+pub fn t_member(n: i32) -> Int4Value {
+    if n > 100 { return t((n - 1) as i32); };
+    if n > 0 { return t_flip(t_member((n - 1) as i32)); };
+    Int4Value::Value(1)
+}
+pub fn t_flip(v: Int4Value) -> Int4Value {
+    if let Int4Value::Value(x) = v { return ${error}; };
+    v
+}`,
+        't',
+      ),
+    ).toMatchObject({ value: true, sqlCodes: ['00001'], openSqlError: false })
+  })
+
+  it('keeps every value a loop can leave after its passes are cut short', () => {
+    expect(
+      hasSqlError(
+        evaluatorFunctionOutcome(
+          `pub fn t(n: i32) -> Int4Value {
+    let mut a = Int4Value::Null;
+    let mut b = Int4Value::Null;
+    let mut c = Int4Value::Null;
+    let mut d = Int4Value::Null;
+    let mut e = Int4Value::Null;
+    let mut f = Int4Value::Null;
+    let mut g = Int4Value::Null;
+    let mut h = Int4Value::Null;
+    let mut i: i32 = 0;
+    while i < 10 {
+        h = g.clone(); g = f.clone(); f = e.clone(); e = d.clone();
+        d = c.clone(); c = b.clone(); b = a.clone();
+        a = ${error};
+        i = i + 1;
+    }
+    h
+}`,
+          't',
+        ),
+      ),
+    ).toBe(true)
+  })
+
+  it('forgets what the encoder proved of a text once it is appended to', () => {
+    const parsed = (append: string) =>
+      evaluatorFunctionOutcome(
+        `pub fn t(input: TextValue) -> BoolValue {
+    if let TextValue::Value(text) = input {
+        let mut s = text;
+        ${append}
+        return scalar_boolean_from_text(TextValue::Value(s));
+    };
+    BoolValue::Null
+}`,
+        't',
+        [{ text: 'ascii-bool', nullable: false }],
+      )
+    expect(parsed('')).toMatchObject({ sqlCodes: [], openSqlError: false })
+    expect(parsed('s.push_str("x");')).toMatchObject({ sqlCodes: ['22P02'] })
+    expect(parsed("s.push('x');")).toMatchObject({ sqlCodes: ['22P02'] })
+  })
+
+  it('reads a name a block shadowed as it was before the block', () => {
+    expect(
+      evaluatorFunctionOutcome(
+        `pub fn t(n: i32) -> Int4Value {
+    let x = ${error};
+    if true { let x = Int4Value::Null; };
+    x
+}`,
+        't',
+      ),
+    ).toMatchObject({ null: false, sqlCodes: ['00001'] })
+  })
+
+  it('leaves every outcome open for a result in no variant', () => {
+    expect(
+      evaluatorFunctionOutcome('pub fn t(x: CheckOutcome) -> CheckOutcome { x }', 't', [
+        { text: 'any', nullable: false },
+      ]),
+    ).toMatchObject({
+      value: true,
+      null: true,
+      database: true,
+      unsupported: true,
+      openSqlError: true,
+    })
+  })
+
+  // Runs before any other analysis of sublink_cardinality_violation, whose cached result would
+  // otherwise hide what a replaced evaluator function leaves in the shared cache.
+  it('keeps results computed with a replaced evaluator function out of the shared cache', () => {
+    expect(
+      evaluatorFunctionOutcome(
+        `pub fn make_sql_error_message(state: u32, message: &str) -> SqlError {
+    SqlError { state: 1, message: message.to_owned() }
+}
+pub fn t() -> CheckOutcome {
+    let replaced = make_sql_error_message(3405888, "x");
+    sublink_cardinality_violation()
+}`,
+        't',
+      ),
+    ).toMatchObject({ sqlCodes: ['00001'] })
+    expect(
+      evaluatorFunctionOutcome(
+        'pub fn t() -> CheckOutcome { sublink_cardinality_violation() }',
+        't',
+      ),
+    ).toMatchObject({ sqlCodes: ['21000'] })
+  })
+})
 
 describe('expression outcome analysis', () => {
   it('derives exact narrowed outcomes and closed SQLSTATE sets across Go, TypeScript, and Rust', async () => {

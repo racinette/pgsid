@@ -199,6 +199,84 @@ function typescriptErrorTypeNode(outcome: ExpressionOutcomeSummary): ts.TypeNode
   return arms.length === 1 ? arms[0]! : factory.createUnionTypeNode(arms)
 }
 
+// The failure as the declared error type, which holds every failure the evaluator can return. Any
+// other is a defect of that claim and is thrown, as a panic.
+function declaredFailureFunction(
+  name: ts.Identifier,
+  errorType: string,
+  outcome: ExpressionOutcomeSummary,
+): ts.FunctionDeclaration {
+  const error = factory.createIdentifier('error')
+  const kind = factory.createPropertyAccessExpression(error, 'kind')
+  const is = (left: ts.Expression, value: string): ts.Expression =>
+    factory.createBinaryExpression(
+      left,
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      factory.createStringLiteral(value),
+    )
+  const either = (conditions: readonly ts.Expression[]): ts.Expression =>
+    conditions.reduce((all, condition) =>
+      factory.createBinaryExpression(all, ts.SyntaxKind.BarBarToken, condition),
+    )
+  const declared: ts.Expression[] = []
+  if (outcome.openSqlError) declared.push(is(kind, 'sql'))
+  else if (outcome.sqlCodes.length > 0)
+    declared.push(
+      factory.createBinaryExpression(
+        is(kind, 'sql'),
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        factory.createParenthesizedExpression(
+          either(
+            outcome.sqlCodes.map((code) =>
+              is(factory.createPropertyAccessExpression(error, 'code'), code),
+            ),
+          ),
+        ),
+      ),
+    )
+  if (outcome.database) declared.push(is(kind, 'database'))
+  if (outcome.unsupported) declared.push(is(kind, 'unsupported'))
+  if (outcome.conversion) declared.push(is(kind, 'conversion'))
+  return factory.createFunctionDeclaration(
+    undefined,
+    undefined,
+    name,
+    undefined,
+    [
+      factory.createParameterDeclaration(
+        undefined,
+        undefined,
+        error,
+        undefined,
+        factory.createTypeReferenceNode(
+          factory.createQualifiedName(factory.createIdentifier('pgsid'), 'ExpressionError'),
+        ),
+      ),
+    ],
+    factory.createTypeReferenceNode(errorType),
+    factory.createBlock(
+      [
+        factory.createIfStatement(
+          either(declared),
+          factory.createReturnStatement(
+            factory.createAsExpression(error, factory.createTypeReferenceNode(errorType)),
+          ),
+        ),
+        factory.createThrowStatement(
+          factory.createNewExpression(factory.createIdentifier('Error'), undefined, [
+            factory.createBinaryExpression(
+              factory.createStringLiteral('pgsid: unexpected expression failure: '),
+              ts.SyntaxKind.PlusToken,
+              factory.createPropertyAccessExpression(error, 'message'),
+            ),
+          ]),
+        ),
+      ],
+      true,
+    ),
+  )
+}
+
 export function renderTypescriptExpressionArtifacts(
   analysis: QueryAnalysisItem,
   config: Config,
@@ -488,6 +566,24 @@ export function renderTypescriptExpressionArtifacts(
         ],
       )
     : factory.createTypeReferenceNode(typeNames[1]!)
+  // A failure the declared error type holds is returned; any other is a defect, thrown.
+  const declaredFailure = factory.createIdentifier('declaredFailure')
+  const narrowedFailure =
+    fallible && !isFullyOpenOutcome(outcome)
+      ? declaredFailureFunction(declaredFailure, typeNames[2]!, outcome)
+      : null
+  const failure = (error: ts.Expression): ts.Statement =>
+    factory.createReturnStatement(
+      factory.createObjectLiteralExpression([
+        factory.createPropertyAssignment('ok', factory.createFalse()),
+        factory.createPropertyAssignment(
+          'error',
+          narrowedFailure
+            ? factory.createCallExpression(declaredFailure, undefined, [error])
+            : error,
+        ),
+      ]),
+    )
   const failedWith = (identifier: ts.Identifier): ts.Statement =>
     fallible
       ? factory.createIfStatement(
@@ -495,7 +591,7 @@ export function renderTypescriptExpressionArtifacts(
             ts.SyntaxKind.ExclamationToken,
             factory.createPropertyAccessExpression(identifier, 'ok'),
           ),
-          factory.createReturnStatement(factory.createAsExpression(identifier, resultType)),
+          failure(factory.createPropertyAccessExpression(identifier, 'error')),
         )
       : factory.createIfStatement(
           factory.createPrefixUnaryExpression(
@@ -521,9 +617,14 @@ export function renderTypescriptExpressionArtifacts(
       factory.createStringLiteral(outputNullness),
     ],
   )
-  const returnExpr = fallible
-    ? factory.createAsExpression(decoded, resultType)
-    : factory.createCallExpression(factory.createIdentifier('expectOk'), undefined, [decoded])
+  const result = factory.createIdentifier('result')
+  const returned: ts.Statement[] = fallible
+    ? [constant(result, decoded), failedWith(result), factory.createReturnStatement(result)]
+    : [
+        factory.createReturnStatement(
+          factory.createCallExpression(factory.createIdentifier('expectOk'), undefined, [decoded]),
+        ),
+      ]
   const wrapper = factory.createFunctionDeclaration(
     [exportModifier],
     undefined,
@@ -549,7 +650,7 @@ export function renderTypescriptExpressionArtifacts(
         ...(reading ? [constant(read, textOf(reading, bindArgs)), failedWith(read)] : []),
         constant(text, textOf(entry, args)),
         failedWith(text),
-        factory.createReturnStatement(returnExpr),
+        ...returned,
       ],
       true,
     ),
@@ -602,6 +703,7 @@ export function renderTypescriptExpressionArtifacts(
       ...synthesizedStatements(evaluatorTextSource),
       ...codecs,
       wrapper,
+      ...(narrowedFailure ? [narrowedFailure] : []),
     ]),
   )
   return {

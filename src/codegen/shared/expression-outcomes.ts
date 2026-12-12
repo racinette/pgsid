@@ -166,8 +166,9 @@ export interface ExpressionOutcomeSummary {
   readonly openSqlError: boolean
 }
 
-export const hasSqlError = (outcome: ExpressionOutcomeSummary): boolean =>
-  outcome.openSqlError || outcome.sqlCodes.length > 0
+export const hasSqlError = (
+  outcome: Pick<ExpressionOutcomeSummary, 'openSqlError' | 'sqlCodes'>,
+): boolean => outcome.openSqlError || outcome.sqlCodes.length > 0
 
 export const isFallibleOutcome = (outcome: ExpressionOutcomeSummary): boolean =>
   hasSqlError(outcome) || outcome.database || outcome.unsupported || outcome.conversion
@@ -244,7 +245,54 @@ function getBaseEvaluatorStore(): BaseEvaluatorStore {
   return cachedBaseStore
 }
 
-type ExecCtx = { returned: Val; breaks: Map<string, Val>[] }
+// `loopScopes` is the depth of the scope stack where the innermost loop's body begins, so a break
+// leaves every block opened inside that body.
+type ExecCtx = { returned: Val; breaks: Map<string, Val>[]; loopScopes: number }
+
+// A function call being analyzed. `reads` holds the stack positions of enclosing calls whose
+// current approximation the result was computed from; such a result holds only while every one of
+// them stays in the pass that `pass` numbers for the deepest of them. `unstable` marks a pass in
+// which the approximation of a call inside this one's cycle still grew.
+type ActiveCall = {
+  readonly key: string
+  readonly index: number
+  approx: Val
+  revisited: boolean
+  readonly reads: Set<number>
+  usesLocal: boolean
+  pass: number
+  iteration: number
+  unstable: boolean
+}
+
+type MemoizedCall = {
+  readonly val: Val
+  readonly reads: readonly number[]
+  readonly usesLocal: boolean
+  readonly owner: number
+  readonly pass: number
+}
+
+// A block's names declared by `let` (or bound by a pattern), each with the value the same name had
+// before the block shadowed it, or undefined where it had none.
+type Scope = Map<string, Val | undefined>
+
+const FUNCTION_PASSES = 8
+const LOOP_PASSES = 6
+
+// Methods that leave their receiver as it was; any other method may change it.
+const NON_MUTATING_METHODS = new Set([
+  'abs',
+  'as_str',
+  'chars',
+  'clone',
+  'collect',
+  'is_empty',
+  'len',
+  'sqrt',
+  'to_ascii_lowercase',
+  'to_owned',
+])
 
 class OverlayEvaluatorAnalyzer {
   private readonly base: BaseEvaluatorStore
@@ -253,19 +301,17 @@ class OverlayEvaluatorAnalyzer {
   private readonly localStructs = new Map<string, StructItem>()
   private readonly localFunctions = new Map<string, FunctionItem>()
   private readonly localCache = new Map<string, Val>()
-  private readonly active = new Map<
-    string,
-    { index: number; approx: Val; revisited: boolean; minCycleDepth: number; usesLocal: boolean }
-  >()
-  private readonly activeStack: {
-    key: string
-    index: number
-    approx: Val
-    revisited: boolean
-    minCycleDepth: number
-    usesLocal: boolean
-  }[] = []
-  private readonly iterMemoStack: Map<string, { val: Val; minCycleDepth: number }>[] = []
+  // Results in the process-wide cache hold for the evaluator's items alone, so an analyzer whose
+  // items replace one of the evaluator's names neither reads nor writes them.
+  private readonly sharesBaseCache: boolean
+  private readonly active = new Map<string, ActiveCall>()
+  private readonly activeStack: ActiveCall[] = []
+  private readonly memo = new Map<string, MemoizedCall>()
+  // The approximations of calls inside a cycle through an enclosing call, kept between that call's
+  // passes so that each pass continues from the last.
+  private readonly members = new Map<string, Val>()
+  private passes = 0
+  private readonly scopes: Scope[] = []
 
   constructor(base: BaseEvaluatorStore, extraItems: readonly Item[]) {
     this.base = base
@@ -274,6 +320,13 @@ class OverlayEvaluatorAnalyzer {
       else if (item.kind === 'struct') this.localStructs.set(item.name, item)
       else if (item.kind === 'function') this.localFunctions.set(item.name, item)
     }
+    this.sharesBaseCache = !extraItems.some(
+      (item) =>
+        base.functions.has(item.name) ||
+        base.enums.has(item.name) ||
+        base.structs.has(item.name) ||
+        base.constants.has(item.name),
+    )
     for (const item of extraItems) {
       if (item.kind === 'constant') {
         const val = evalStaticConstant(item.value, {
@@ -538,10 +591,10 @@ class OverlayEvaluatorAnalyzer {
     const out = new Map<string, Val>()
     for (const [k, av] of a) {
       const bv = b.get(k)
-      out.set(k, bv ? this.join(av, bv, widenInts) : av)
+      out.set(k, bv ? this.join(av, bv, widenInts) : OPAQUE)
     }
-    for (const [k, bv] of b) {
-      if (!a.has(k)) out.set(k, bv)
+    for (const k of b.keys()) {
+      if (!a.has(k)) out.set(k, OPAQUE)
     }
     return out
   }
@@ -560,11 +613,19 @@ class OverlayEvaluatorAnalyzer {
    * statically proven EncodedTextFact from a target's typed parameter encoder.
    */
   private analyzeEncodedInputCall(name: string, args: readonly Val[]): Val | null {
+    // Each refinement maps the variants it names; an input holding another leaves the call to the
+    // function's own body.
+    const holdsOnly = (input: Val, variants: readonly string[]): boolean =>
+      input.kind === 'enum' && [...input.variants.keys()].every((k) => variants.includes(k))
     // text_receive_context / sql__pg_catalog__textrecv__df5v:
     // Pure ASCII without NUL always passes UTF-8/encoding conversion in PostgreSQL regardless of settings.
     if (name === 'text_receive_context' || name === 'sql__pg_catalog__textrecv__df5v') {
       const input = args[0]
-      if (input?.kind === 'enum' && input.name === 'ByteaValue') {
+      if (
+        input?.kind === 'enum' &&
+        input.name === 'ByteaValue' &&
+        holdsOnly(input, ['Value', 'Null', 'Error', 'Unknown', 'Unimplemented'])
+      ) {
         const valPayload = input.variants.get('Value')
         if (valPayload?.kind === 'text' && isAsciiNoNulFact(valPayload.fact)) {
           const outVariants = new Map<string, Val>()
@@ -583,7 +644,11 @@ class OverlayEvaluatorAnalyzer {
 
     if (name === 'scalar_boolean_from_text') {
       const input = args[0]
-      if (input?.kind === 'enum' && input.name === 'TextValue') {
+      if (
+        input?.kind === 'enum' &&
+        input.name === 'TextValue' &&
+        holdsOnly(input, ['Value', 'Null', 'Error', 'Unknown', 'NonNull', 'Unimplemented'])
+      ) {
         const valPayload = input.variants.get('Value')
         if (valPayload?.kind === 'text' && valPayload.fact === 'ascii-bool') {
           const outVariants = new Map<string, Val>()
@@ -613,7 +678,11 @@ class OverlayEvaluatorAnalyzer {
         if (bits === 64) return intRange(-9223372036854775808n, 9223372036854775807n)
         return INT_ANY
       }
-      if (input?.kind === 'enum' && input.name === 'TextValue') {
+      if (
+        input?.kind === 'enum' &&
+        input.name === 'TextValue' &&
+        holdsOnly(input, ['Value', 'Null', 'Error', 'Unknown', 'NonNull', 'Unimplemented'])
+      ) {
         const valPayload = input.variants.get('Value')
         if (valPayload?.kind === 'text') {
           const fact = valPayload.fact
@@ -682,28 +751,8 @@ class OverlayEvaluatorAnalyzer {
     if (refined) return refined
 
     const key = `${name}(${normArgs.map((a) => this.serialize(a)).join('|')})`
-    const cached = this.localCache.get(key) ?? this.base.cache.get(key)
-    if (cached) return cached
-
-    const curIterMemo = this.iterMemoStack[this.iterMemoStack.length - 1]
-    if (curIterMemo) {
-      const memoized = curIterMemo.get(key)
-      if (memoized) {
-        const caller = this.activeStack[this.activeStack.length - 1]
-        if (caller && memoized.minCycleDepth < caller.minCycleDepth) {
-          caller.minCycleDepth = memoized.minCycleDepth
-        }
-        return memoized.val
-      }
-    }
-
-    const active = this.active.get(key)
-    if (active) {
-      active.revisited = true
-      const caller = this.activeStack[this.activeStack.length - 1]
-      if (caller && active.index < caller.minCycleDepth) caller.minCycleDepth = active.index
-      return active.approx
-    }
+    const known = this.lookup(key)
+    if (known) return known
 
     // Cap distinct active contexts per function to guarantee finite state space.
     let sameFnActive = 0
@@ -711,51 +760,72 @@ class OverlayEvaluatorAnalyzer {
     if (sameFnActive >= 2) {
       const wideArgs = fn.parameters.map((p) => this.topForType(p.type))
       const wideKey = `${name}(${wideArgs.map((a) => this.serialize(a)).join('|')})`
-      const wideCached = this.localCache.get(wideKey) ?? this.base.cache.get(wideKey)
-      if (wideCached) return wideCached
-      const wideActive = this.active.get(wideKey)
-      if (wideActive) {
-        wideActive.revisited = true
-        const caller = this.activeStack[this.activeStack.length - 1]
-        if (caller && wideActive.index < caller.minCycleDepth) {
-          caller.minCycleDepth = wideActive.index
-        }
-        return wideActive.approx
-      }
-      return this.runFunctionFixedPoint(fn, wideArgs, wideKey)
+      return this.lookup(wideKey) ?? this.runFunctionFixedPoint(fn, wideArgs, wideKey)
     }
 
     return this.runFunctionFixedPoint(fn, normArgs, key)
   }
 
+  // A result already known for the call: finished, the approximation of a call in progress, or one
+  // computed from approximations that still hold.
+  private lookup(key: string): Val | undefined {
+    const caller = this.activeStack[this.activeStack.length - 1]
+    const local = this.localCache.get(key)
+    if (local) {
+      if (caller) caller.usesLocal = true
+      return local
+    }
+    if (this.sharesBaseCache) {
+      const shared = this.base.cache.get(key)
+      if (shared) return shared
+    }
+    const active = this.active.get(key)
+    if (active) {
+      this.readActive(active.index)
+      if (caller && active.usesLocal) caller.usesLocal = true
+      return active.approx
+    }
+    const memoized = this.memo.get(key)
+    if (memoized && this.activeStack[memoized.owner]?.pass === memoized.pass) {
+      for (const index of memoized.reads) this.readActive(index)
+      if (caller && memoized.usesLocal) caller.usesLocal = true
+      return memoized.val
+    }
+    return undefined
+  }
+
+  private readActive(index: number): void {
+    this.activeStack[index]!.revisited = true
+    const caller = this.activeStack[this.activeStack.length - 1]
+    if (caller && caller.index !== index) caller.reads.add(index)
+  }
+
   private runFunctionFixedPoint(fn: FunctionItem, args: Val[], key: string): Val {
     const myIndex = this.activeStack.length
-    const entry = {
+    const entry: ActiveCall = {
       key,
       index: myIndex,
-      approx: BOTTOM as Val,
+      approx: this.members.get(key) ?? BOTTOM,
       revisited: false,
-      minCycleDepth: Number.POSITIVE_INFINITY,
+      reads: new Set(),
       usesLocal: this.isLocalFunction(fn.name),
+      pass: 0,
+      iteration: 0,
+      unstable: false,
     }
     this.active.set(key, entry)
     this.activeStack.push(entry)
     try {
       let converged = false
-      for (let iter = 0; iter < 8; iter++) {
+      for (let iter = 0; iter < FUNCTION_PASSES; iter++) {
         entry.revisited = false
-        entry.minCycleDepth = Number.POSITIVE_INFINITY
-        const ownsMemo = iter > 0 || this.iterMemoStack.length === 0
-        if (ownsMemo) this.iterMemoStack.push(new Map())
-        let res: { env: Map<string, Val> | null; value: Val }
-        const ctx: ExecCtx = { returned: BOTTOM, breaks: [] }
-        try {
-          const env = new Map<string, Val>()
-          for (let i = 0; i < fn.parameters.length; i++) env.set(fn.parameters[i]!.name, args[i]!)
-          res = this.execBlock(fn.body, env, ctx)
-        } finally {
-          if (ownsMemo) this.iterMemoStack.pop()
-        }
+        entry.unstable = false
+        entry.iteration = iter
+        entry.pass = ++this.passes
+        const ctx: ExecCtx = { returned: BOTTOM, breaks: [], loopScopes: 0 }
+        const env = new Map<string, Val>()
+        for (let i = 0; i < fn.parameters.length; i++) env.set(fn.parameters[i]!.name, args[i]!)
+        const res = this.execBlock(fn.body, env, ctx)
         let next = ctx.returned
         if (res.env && res.value.kind !== 'bottom') next = this.join(next, res.value)
         // Narrow scalar_integer_from_text's returned Value payload to the exact bit width it enforces.
@@ -782,39 +852,59 @@ class OverlayEvaluatorAnalyzer {
           }
         }
         const prev = entry.approx
+        const outer = Math.min(...entry.reads)
+        if (outer < myIndex) {
+          // Inside a cycle through an enclosing call this takes one pass per pass of the cycle's
+          // outermost call, which passes again while an approximation read inside it still grows;
+          // its last pass then finds every approximation of the cycle holding.
+          const root = this.activeStack[outer]!
+          const joined = this.join(prev, next, root.iteration >= 3)
+          entry.approx = joined
+          if (entry.revisited && !this.equal(prev, joined)) {
+            this.members.set(key, joined)
+            root.unstable = true
+          }
+          // A cycle this call closes inside the larger one still grew, so the larger one passes
+          // again.
+          if (entry.unstable) root.unstable = true
+          converged = true
+          break
+        }
         const joined = this.join(prev, next, iter >= 3)
         entry.approx = joined
-        if (entry.minCycleDepth < myIndex) {
-          converged = true
-          break
-        }
-        if (!entry.revisited || (iter > 0 && this.equal(prev, joined))) {
+        if (!entry.unstable && (!entry.revisited || (iter > 0 && this.equal(prev, joined)))) {
           converged = true
           break
         }
       }
-      // Guarantee soundness if an SCC root did not converge within the iteration bound.
-      if (!converged) {
-        entry.approx = this.topForType(fn.returnType)
-      }
+      if (!converged) entry.approx = this.topForType(fn.returnType)
       const caller = this.activeStack[myIndex - 1]
-      if (caller && entry.usesLocal) caller.usesLocal = true
-      if (entry.minCycleDepth >= myIndex) {
+      if (caller) {
+        if (entry.usesLocal) caller.usesLocal = true
+        for (const index of entry.reads) if (index !== caller.index) caller.reads.add(index)
+      }
+      if (entry.reads.size === 0) {
         if (entry.usesLocal) this.localCache.set(key, entry.approx)
-        else this.base.cache.set(key, entry.approx)
+        else if (this.sharesBaseCache) this.base.cache.set(key, entry.approx)
+        else this.localCache.set(key, entry.approx)
       } else {
-        if (caller && entry.minCycleDepth < caller.minCycleDepth) {
-          caller.minCycleDepth = entry.minCycleDepth
-        }
-        const curIterMemo = this.iterMemoStack[this.iterMemoStack.length - 1]
-        if (curIterMemo) {
-          curIterMemo.set(key, { val: entry.approx, minCycleDepth: entry.minCycleDepth })
-        }
+        const owner = Math.max(...entry.reads)
+        this.memo.set(key, {
+          val: entry.approx,
+          reads: [...entry.reads],
+          usesLocal: entry.usesLocal,
+          owner,
+          pass: this.activeStack[owner]!.pass,
+        })
       }
       return entry.approx
     } finally {
       this.activeStack.pop()
       this.active.delete(key)
+      if (this.activeStack.length === 0) {
+        this.memo.clear()
+        this.members.clear()
+      }
     }
   }
 
@@ -822,30 +912,52 @@ class OverlayEvaluatorAnalyzer {
     stmts: readonly Stmt[],
     startEnv: Map<string, Val>,
     ctx: ExecCtx,
+    bindings?: ReadonlyMap<string, Val>,
   ): { env: Map<string, Val> | null; value: Val } {
     let env: Map<string, Val> | null = this.cloneEnv(startEnv)
-    let value: Val = OPAQUE
-    for (let i = 0; i < stmts.length; i++) {
-      if (!env) return { env: null, value: BOTTOM }
-      const stmt = stmts[i]!
-      if (stmt.kind === 'local') {
-        const res = this.evalExpr(stmt.initializer, env, ctx)
-        env = res.env
-        if (!env) return { env: null, value: BOTTOM }
-        let v = res.value
-        if (v.kind === 'opaque' && stmt.type) {
-          const t = this.topForType(stmt.type)
-          if (t.kind !== 'opaque') v = t
-        }
-        env.set(stmt.binding.name, v)
-        value = OPAQUE
-      } else {
-        const res = this.evalExpr(stmt.value, env, ctx)
-        env = res.env
-        value = stmt.semicolon ? OPAQUE : res.value
-      }
+    const scope: Scope = new Map()
+    for (const [name, bound] of bindings ?? []) {
+      scope.set(name, startEnv.get(name))
+      env.set(name, bound)
     }
-    return { env, value }
+    this.scopes.push(scope)
+    try {
+      let value: Val = OPAQUE
+      for (let i = 0; i < stmts.length; i++) {
+        if (!env) return { env: null, value: BOTTOM }
+        const stmt = stmts[i]!
+        if (stmt.kind === 'local') {
+          const res = this.evalExpr(stmt.initializer, env, ctx)
+          env = res.env
+          if (!env) return { env: null, value: BOTTOM }
+          let v = res.value
+          if (v.kind === 'opaque' && stmt.type) {
+            const t = this.topForType(stmt.type)
+            if (t.kind !== 'opaque') v = t
+          }
+          if (!scope.has(stmt.binding.name))
+            scope.set(stmt.binding.name, env.get(stmt.binding.name))
+          env.set(stmt.binding.name, v)
+          value = OPAQUE
+        } else {
+          const res = this.evalExpr(stmt.value, env, ctx)
+          env = res.env
+          value = stmt.semicolon ? OPAQUE : res.value
+        }
+      }
+      if (env) this.leaveScope(env, scope)
+      return { env, value }
+    } finally {
+      this.scopes.pop()
+    }
+  }
+
+  // A name a block declared names again what it named before the block.
+  private leaveScope(env: Map<string, Val>, scope: Scope): void {
+    for (const [name, outer] of scope) {
+      if (outer === undefined) env.delete(name)
+      else env.set(name, outer)
+    }
   }
 
   private evalExpr(
@@ -1006,16 +1118,17 @@ class OverlayEvaluatorAnalyzer {
       case 'assign': {
         const r = this.evalExpr(expr.right, env, ctx)
         if (!r.env) return r
-        this.writePlace(expr.left, r.value, r.env)
+        this.assignPlace(expr.left, r.value, r.env)
         return { env: r.env, value: OPAQUE }
       }
       case 'binary': {
-        if (expr.operator === 'add-assign') {
+        if (expr.operator.endsWith('-assign')) {
           const r1 = this.evalExpr(expr.left, env, ctx)
           if (!r1.env) return r1
           const r2 = this.evalExpr(expr.right, r1.env, ctx)
           if (!r2.env) return r2
-          this.writePlace(expr.left, this.evalBinaryOp('add', r1.value, r2.value), r2.env)
+          const op = expr.operator.slice(0, -'-assign'.length)
+          this.assignPlace(expr.left, this.evalBinaryOp(op, r1.value, r2.value), r2.env)
           return { env: r2.env, value: OPAQUE }
         }
         if (expr.operator === 'and' || expr.operator === 'or') {
@@ -1041,10 +1154,18 @@ class OverlayEvaluatorAnalyzer {
         }
         if (!cur) return { env: null, value: BOTTOM }
         if (expr.method === 'clone') return { env: cur, value: rRecv.value }
-        if (expr.method === 'push' && argVals.length === 1) {
-          if (rRecv.value.kind === 'vec') {
-            const updated: Val = { kind: 'vec', elem: this.join(rRecv.value.elem, argVals[0]!) }
-            this.writePlace(expr.receiver, updated, cur)
+        if (!NON_MUTATING_METHODS.has(expr.method)) {
+          const receiver = rRecv.value
+          // A receiver without a value comes only from a call that does not return, so nothing
+          // after it runs.
+          if (receiver.kind !== 'bottom' && receiver.kind !== 'opaque') {
+            const changed: Val =
+              receiver.kind === 'vec' && expr.method === 'push' && argVals.length === 1
+                ? { kind: 'vec', elem: this.join(receiver.elem, argVals[0]!) }
+                : receiver.kind === 'text'
+                  ? { kind: 'text', fact: 'any' }
+                  : OPAQUE
+            this.assignPlace(expr.receiver, changed, cur)
           }
           return { env: cur, value: OPAQUE }
         }
@@ -1092,7 +1213,11 @@ class OverlayEvaluatorAnalyzer {
         return { env: null, value: BOTTOM }
       }
       case 'break': {
-        ctx.breaks.push(this.cloneEnv(env))
+        const left = this.cloneEnv(env)
+        for (let depth = this.scopes.length - 1; depth >= ctx.loopScopes; depth--) {
+          this.leaveScope(left, this.scopes[depth]!)
+        }
+        ctx.breaks.push(left)
         return { env: null, value: BOTTOM }
       }
       case 'if-let': {
@@ -1133,11 +1258,12 @@ class OverlayEvaluatorAnalyzer {
               thenEnv,
             )
           }
-          if (expr.payloadBinding) thenEnv.set(expr.payloadBinding, matchedPayload)
-          thenOut = this.execBlock(expr.body, thenEnv, ctx)
-          if (thenOut.env && expr.payloadBinding && !src.env.has(expr.payloadBinding)) {
-            thenOut.env.delete(expr.payloadBinding)
-          }
+          thenOut = this.execBlock(
+            expr.body,
+            thenEnv,
+            ctx,
+            expr.payloadBinding ? new Map([[expr.payloadBinding, matchedPayload]]) : undefined,
+          )
         }
         let elseEnv: Map<string, Val> | null = null
         if (canMiss) {
@@ -1169,41 +1295,38 @@ class OverlayEvaluatorAnalyzer {
       case 'while': {
         let loopEnv = this.cloneEnv(env)
         const savedBreaks = ctx.breaks
+        const savedLoopScopes = ctx.loopScopes
         const loopBreaks: Map<string, Val>[] = []
         ctx.breaks = loopBreaks
+        ctx.loopScopes = this.scopes.length
         let exitEnv: Map<string, Val> | null = null
-        let converged = false
-        for (let iter = 0; iter < 6; iter++) {
-          const cond = this.evalCondition(expr.condition, loopEnv, ctx)
-          if (cond.bool.canFalse && cond.falseEnv) exitEnv = this.joinEnvs(exitEnv, cond.falseEnv)
-          if (!cond.bool.canTrue || !cond.trueEnv) {
-            converged = true
-            break
+        try {
+          for (let iter = 0; ; iter++) {
+            const cond = this.evalCondition(expr.condition, loopEnv, ctx)
+            if (cond.bool.canFalse && cond.falseEnv) {
+              exitEnv = this.joinEnvs(exitEnv, cond.falseEnv)
+            }
+            if (!cond.bool.canTrue || !cond.trueEnv) break
+            const bodyOut = this.execBlock(expr.body, cond.trueEnv, ctx)
+            if (!bodyOut.env) break
+            let nextEnv = this.joinEnvs(loopEnv, bodyOut.env, iter >= 2)!
+            if (this.envsEqual(loopEnv, nextEnv)) break
+            // Past the bound every variable still changing takes the top value, which no pass
+            // changes, so passes continue to the fixed point and stop.
+            if (iter >= LOOP_PASSES) {
+              const widened = new Map<string, Val>()
+              for (const [k, v] of nextEnv) {
+                const before = loopEnv.get(k)
+                widened.set(k, before && this.equal(before, v) ? v : OPAQUE)
+              }
+              nextEnv = widened
+            }
+            loopEnv = nextEnv
           }
-          const bodyOut = this.execBlock(expr.body, cond.trueEnv, ctx)
-          if (!bodyOut.env) {
-            converged = true
-            break
-          }
-          const nextEnv = this.joinEnvs(loopEnv, bodyOut.env, iter >= 2)!
-          if (this.envsEqual(loopEnv, nextEnv)) {
-            converged = true
-            break
-          }
-          loopEnv = nextEnv
+        } finally {
+          ctx.breaks = savedBreaks
+          ctx.loopScopes = savedLoopScopes
         }
-        // Guarantee a sound post-fixed-point if the loop did not converge within 6 iterations.
-        if (!converged) {
-          const widened = new Map<string, Val>()
-          for (const [k, v] of loopEnv) {
-            const orig = env.get(k)
-            widened.set(k, orig && this.equal(orig, v) ? v : OPAQUE)
-          }
-          const cond = this.evalCondition(expr.condition, widened, ctx)
-          if (cond.bool.canFalse && cond.falseEnv) exitEnv = this.joinEnvs(exitEnv, cond.falseEnv)
-          if (cond.bool.canTrue && cond.trueEnv) this.execBlock(expr.body, cond.trueEnv, ctx)
-        }
-        ctx.breaks = savedBreaks
         for (const b of loopBreaks) exitEnv = this.joinEnvs(exitEnv, b)
         return { env: exitEnv, value: OPAQUE }
       }
@@ -1221,9 +1344,11 @@ class OverlayEvaluatorAnalyzer {
     return null
   }
 
+  // Narrows what a condition proved about a local or one of its fields; a place it cannot follow
+  // keeps its value, which still holds.
   private writePlace(place: Expr, value: Val, env: Map<string, Val>): void {
     if (place.kind === 'path' && place.segments.length === 1) {
-      env.set(place.segments[0]!, value)
+      if (env.has(place.segments[0]!)) env.set(place.segments[0]!, value)
       return
     }
     if (place.kind === 'field') {
@@ -1236,13 +1361,83 @@ class OverlayEvaluatorAnalyzer {
     }
   }
 
+  // Stores a value through a place. A local or a field is replaced. A vector element is any one of
+  // its elements, so the value joins the one value standing for all of them. A place this cannot
+  // follow leaves its local holding any value.
+  private assignPlace(place: Expr, value: Val, env: Map<string, Val>): void {
+    switch (place.kind) {
+      case 'parenthesized':
+        return this.assignPlace(place.inner, value, env)
+      case 'borrow':
+        return this.assignPlace(place.value, value, env)
+      case 'path':
+        if (place.segments.length === 1) {
+          env.set(place.segments[0]!, value)
+          return
+        }
+        break
+      case 'field': {
+        const base = this.readPlace(place.base, env)
+        if (base?.kind === 'struct') {
+          const fields = new Map(base.fields)
+          fields.set(place.member, value)
+          return this.assignPlace(place.base, { kind: 'struct', name: base.name, fields }, env)
+        }
+        // A field of any value, or of a value that never exists, reads as any value whatever it
+        // holds.
+        if (base?.kind === 'opaque' || base?.kind === 'bottom') return
+        break
+      }
+      case 'index': {
+        const base = this.readPlace(place.base, env)
+        if (base?.kind === 'vec') {
+          return this.assignPlace(
+            place.base,
+            { kind: 'vec', elem: this.join(base.elem, value) },
+            env,
+          )
+        }
+        if (base?.kind === 'opaque' || base?.kind === 'bottom') return
+        break
+      }
+      default:
+        // A temporary, such as a call's result, is no local's storage.
+        return
+    }
+    const root = this.placeRoot(place)
+    if (root !== null && env.has(root)) env.set(root, OPAQUE)
+  }
+
+  private placeRoot(place: Expr): string | null {
+    switch (place.kind) {
+      case 'path':
+        return place.segments.length === 1 ? place.segments[0]! : null
+      case 'parenthesized':
+        return this.placeRoot(place.inner)
+      case 'borrow':
+        return this.placeRoot(place.value)
+      case 'field':
+      case 'index':
+        return this.placeRoot(place.base)
+      default:
+        return null
+    }
+  }
+
   private readPlace(place: Expr, env: Map<string, Val>): Val | null {
     if (place.kind === 'path' && place.segments.length === 1) {
       return env.get(place.segments[0]!) ?? null
     }
+    if (place.kind === 'parenthesized') return this.readPlace(place.inner, env)
     if (place.kind === 'field') {
       const base = this.readPlace(place.base, env)
       if (base && base.kind === 'struct') return base.fields.get(place.member) ?? null
+      if (base?.kind === 'opaque') return OPAQUE
+    }
+    if (place.kind === 'index') {
+      const base = this.readPlace(place.base, env)
+      if (base?.kind === 'vec') return base.elem
+      if (base?.kind === 'opaque') return OPAQUE
     }
     return null
   }
@@ -1615,7 +1810,9 @@ function summarizeVal(val: Val): {
   sqlCodes: string[]
   openSqlError: boolean
 } {
-  if (val.kind !== 'enum') {
+  // Every call of an entry returns, so a result naming no variant is one the analysis could not
+  // place, never a proof that the entry has no outcome.
+  if (val.kind !== 'enum' || val.variants.size === 0) {
     return {
       value: true,
       null: true,
@@ -1656,6 +1853,50 @@ function summarizeVal(val: Val): {
     sqlCodes: [...codes].sort(),
     openSqlError,
   }
+}
+
+function parseOverlayItems(source: string): Item[] {
+  const graph = JSON.stringify({
+    schemaVersion: 1,
+    validate: false,
+    inferredTypes: false,
+    modules: [{ name: 'checks', dependencies: [], files: [{ path: 'checks.rs', source }] }],
+  })
+  const parsed = JSON.parse(parseRust(graph, checkRustAsset('check-rust-parser.wasm'))) as {
+    items: Item[]
+  }
+  return parsed.items
+}
+
+/** An argument of {@link evaluatorFunctionOutcome}: a value of the parameter's enum. */
+export interface EvaluatorFunctionInput {
+  /** The text the Value variant holds, by what is known of it. */
+  readonly text: EncodedTextFact
+  readonly nullable: boolean
+}
+
+/**
+ * The outcomes of a function of Rust source analyzed beside the evaluator, each parameter given
+ * its input where one is given and any value of its type otherwise.
+ */
+export function evaluatorFunctionOutcome(
+  source: string,
+  functionName: string,
+  inputs: readonly (EvaluatorFunctionInput | undefined)[] = [],
+): Omit<ExpressionOutcomeSummary, 'conversion'> {
+  const analyzer = new OverlayEvaluatorAnalyzer(getBaseEvaluatorStore(), parseOverlayItems(source))
+  const fn = analyzer.getFunction(functionName)
+  if (!fn) throw new Error(`The source declares no function ${functionName}`)
+  const args = fn.parameters.map((parameter, index) => {
+    const input = inputs[index]
+    const type = parameter.type
+    if (!input || type.kind !== 'path') return analyzer.topForType(type)
+    return analyzer.makeValueEnum(type.segments[type.segments.length - 1]!, {
+      value: { kind: 'text', fact: input.text },
+      null: input.nullable,
+    })
+  })
+  return summarizeVal(analyzer.analyzeFunction(functionName, args))
 }
 
 export interface TextParameterInputFact {
@@ -1711,21 +1952,10 @@ export class ExpressionModuleOutcomeAnalyzer {
       ...parts.evaluatorItems.map((item) => printItem(item)),
       ...parts.sharedDeclarations.flatMap((decl) => decl.items.map((item) => printItem(item))),
     ].join('\n\n')
-    const genGraph = JSON.stringify({
-      schemaVersion: 1,
-      validate: false,
-      inferredTypes: false,
-      modules: [
-        {
-          name: 'checks',
-          dependencies: [],
-          files: [{ path: 'checks.rs', source: genRust }],
-        },
-      ],
-    })
-    const wasm = checkRustAsset('check-rust-parser.wasm')
-    const genDoc = JSON.parse(parseRust(genGraph, wasm)) as { items: Item[] }
-    this.analyzer = new OverlayEvaluatorAnalyzer(getBaseEvaluatorStore(), genDoc.items)
+    this.analyzer = new OverlayEvaluatorAnalyzer(
+      getBaseEvaluatorStore(),
+      parseOverlayItems(genRust),
+    )
   }
 
   /**

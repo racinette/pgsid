@@ -51,6 +51,9 @@ const expressions: Record<string, string> = {
   Document: '@doc::json',
   Field: "@doc::jsonb -> 'a'",
   Merged: '@doc::jsonb || @more::jsonb',
+  // Failures raised inside the jsonpath executor and inside the setter of a jsonb path.
+  Queried: 'jsonb_path_query_first(@doc::jsonb, @path::jsonpath)',
+  Replaced: "jsonb_set(@doc::jsonb, '{a,b}', @v::jsonb)",
   Path: '@path::jsonpath',
   // Values tokio-postgres sends as their text, which the server converts before the input reads.
   Markup: '@doc::xml',
@@ -180,6 +183,13 @@ const cases: [string, Parameter[]][] = [
   ['Document', ['{"b": 1,  "a": [true]}']],
   ['Field', ['{"a": [1, 2]}']],
   ['Merged', ['{"a": 1}', '{"b": 2}']],
+  ['Queried', ['{"a": 1}', '$.a']],
+  ['Queried', ['{"a": 1}', '$.a / 0']],
+  ['Queried', ['{"a": "x"}', '$.a.datetime()']],
+  ['Queried', ['[1, 2]', 'strict $[5]']],
+  ['Queried', ['{"a": 1}', '$.a + "x"']],
+  ['Replaced', ['{"a": {"b": 1}}', '2']],
+  ['Replaced', ['1', '2']],
   ['Path', ['$.a[*] ? (@ > 1)']],
   ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a[".to_owned()))' }]],
   ['Matched', ['{"a": [1, 2]}', '$.a[*] ? (@ > 1)']],
@@ -488,7 +498,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 99 31 1')
+    expect(result.stdout).toContain('outcomes 101 36 1')
 
     // Handling an unreachable SQLSTATE or failure arm in Rust fails to compile.
     const badChecks: [string, string][] = [
