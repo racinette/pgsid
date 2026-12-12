@@ -513,7 +513,8 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 9. Features and clean-ups
 
-- [ ] NOT NULL in the validators.
+- [x] NOT NULL in the validators. (Done in 6dd79ca4: column NOT NULL with 23502 in column order, after
+      the readings and before the checks, in all three targets.)
 - [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
       in folding.
 - [ ] Split the Rust output into items.
