@@ -383,27 +383,57 @@ const settingOnlyStableNames: ReadonlySet<string> = new Set([
   // Only the encoding-counting overload is stable.
   'length',
 ])
-// What left the current lowering unbound: a missing or inconsistent database fact, or anything else,
-// and the values of the session it reads that the database has.
-let unboundObstacles: { context: boolean; other: boolean; waits: Wait[] } = {
-  context: false,
-  other: false,
-  waits: [],
-}
-// Whether a nested binding of the node being bound came back unbound, so that an unbound result of
-// the node only passes that obstacle on.
-let unboundChild = false
+// What left a lowering unbound: a missing or inconsistent database fact, or anything else, and the
+// values of the session it reads that the database has.
+type Obstacles = { context: boolean; other: boolean; waits: Wait[] }
 // The longest value a type modifier of a length names: MaxAttrSize, ten megabytes, in characters
 // for varchar and bpchar and in bits for bit and varbit.
 const lengthModifierLimit = 10 * 1024 * 1024
 const bitModifierLimit = lengthModifierLimit * 8
 // An error the server raises while it parses, before it computes anything.
 type ParseFailure = { readonly state: string; readonly message: string }
-// The parse failures met while binding the current tree, each keyed by the type modifiers of the
-// cast whose target's modifier input raises it.
-let parseFailures = new Map<unknown, ParseFailure>()
-// Whether the tree being bound is part of one whose literals' order is read.
-let literalsOrdered = false
+// What one binding keeps while it runs. A binding of part of the tree, nested in it, runs in the
+// run of the binding it is part of; every other binding starts a run of its own.
+type BindingRun = {
+  // What left the current lowering unbound.
+  unboundObstacles: Obstacles
+  // Whether a nested binding of the node being bound came back unbound, so that an unbound result
+  // of the node only passes that obstacle on.
+  unboundChild: boolean
+  // The parse failures met while binding the current tree, each keyed by the type modifiers of the
+  // cast whose target's modifier input raises it.
+  parseFailures: Map<unknown, ParseFailure>
+  // Whether the tree being bound is part of one whose literals' order is read.
+  literalsOrdered: boolean
+  // Set while classifying an unbound expression: text callables then bind under any collation, so
+  // a binding that succeeds shows the collation provider's behavior was the only obstacle.
+  assumeCollationProvider: boolean
+  // Whether the assumption reached anything but a strict scalar call, which cannot be evaluated
+  // row by row and so keeps the whole expression waiting on the provider.
+  collationAssumedBeyondStrictCalls: boolean
+  // Set while the caller asks for the parse facts evaluation does not read.
+  parseFacts: boolean
+  // The deployment's routines a call may name, while parse facts are asked for.
+  parseRoutines: RoutineResolver | undefined
+  // The role a SQL function body runs as where the catalog names it, as fmgr_security_definer runs
+  // a SECURITY DEFINER function as its owner; null for the session's current user.
+  runningUser: string | null
+  // What current_schema gives where a SQL function body runs, where its search path and role tell
+  // it; null for the session's.
+  runningSchema: { readonly name: string | null } | null
+}
+const bindingRun = (): BindingRun => ({
+  unboundObstacles: { context: false, other: false, waits: [] },
+  unboundChild: false,
+  parseFailures: new Map(),
+  literalsOrdered: false,
+  assumeCollationProvider: false,
+  collationAssumedBeyondStrictCalls: false,
+  parseFacts: false,
+  parseRoutines: undefined,
+  runningUser: null,
+  runningSchema: null,
+})
 // The text typenameTypeMod hands a type's modifier input for a type modifier: an integer as
 // written in decimal, a decimal or string constant as written, or a bare identifier; null for
 // anything else, which it refuses.
@@ -716,7 +746,7 @@ const sessionNameFunctions: ReadonlyMap<
 
 // The current user's name where the role a body runs as is known: GetUserNameFromId of the
 // running role, computed where the node runs, never while planning.
-const runningUserName = (): Bound | null =>
+const runningUserName = ({ runningUser }: BindingRun): Bound | null =>
   runningUser === null
     ? null
     : {
@@ -730,7 +760,7 @@ const runningUserName = (): Bound | null =>
 
 // current_schema where the search path a body runs under and the role it runs as are known: the
 // first schema the path keeps, or NULL for none, computed where the node runs.
-const runningSchemaName = (): Bound | null =>
+const runningSchemaName = ({ runningSchema }: BindingRun): Bound | null =>
   runningSchema === null
     ? null
     : {
@@ -742,34 +772,18 @@ const runningSchemaName = (): Bound | null =>
         },
       }
 
-const unbound = (): Bound => {
-  if (!unboundChild) unboundObstacles.other = true
+const unboundIn = (run: BindingRun): Bound => {
+  if (!run.unboundChild) run.unboundObstacles.other = true
   return unboundBinding
 }
 // The session values an unbound lowering read, kept with the result left to the database.
-const waitsOf = ({ waits }: typeof unboundObstacles): { waits?: readonly Wait[] } =>
+const waitsOf = ({ waits }: Obstacles): { waits?: readonly Wait[] } =>
   waits.length > 0 ? { waits } : {}
-const unboundContext = (wait?: Wait): Bound => {
-  unboundObstacles.context = true
-  if (wait !== undefined) unboundObstacles.waits.push(wait)
+const unboundContextIn = (run: BindingRun, wait?: Wait): Bound => {
+  run.unboundObstacles.context = true
+  if (wait !== undefined) run.unboundObstacles.waits.push(wait)
   return unboundBinding
 }
-// Set while classifying an unbound expression: text callables then bind under any collation, so a
-// binding that succeeds shows the collation provider's behavior was the only obstacle.
-let assumeCollationProvider = false
-// Whether the assumption reached anything but a strict scalar call, which cannot be evaluated row by
-// row and so keeps the whole expression waiting on the provider.
-let collationAssumedBeyondStrictCalls = false
-// Set while the caller asks for the parse facts evaluation does not read.
-let parseFacts = false
-// The deployment's routines a call may name, while parse facts are asked for.
-let parseRoutines: RoutineResolver | undefined
-// The role a SQL function body runs as where the catalog names it, as fmgr_security_definer runs a
-// SECURITY DEFINER function as its owner; null for the session's current user.
-let runningUser: string | null = null
-// What current_schema gives where a SQL function body runs, where its search path and role tell
-// it; null for the session's.
-let runningSchema: { readonly name: string | null } | null = null
 
 // The collation a type gives its values (typcollation), where that is known. An array type has its
 // element's; ranges, multiranges, enums and composites have none. A domain may declare its own.
@@ -845,12 +859,15 @@ const identityFact = (identity: string | number): CollationFact | null => {
 const inputForm = (operand: Bound): InputForm =>
   operand.type === null && operand.literal ? 'constant' : 'coerce-via-io'
 // The input form of a cast through text, where parse facts are asked for.
-const ioFacts = (operand: Bound): { parsed?: InputForm } =>
-  parseFacts ? { parsed: inputForm(operand) } : {}
+const ioFactsIn = (run: BindingRun, operand: Bound): { parsed?: InputForm } =>
+  run.parseFacts ? { parsed: inputForm(operand) } : {}
 
 // The facts of a cast through text to an array type, where parse facts are asked for.
-const arrayIoFacts = (operand: Bound): { parsed?: InputForm; parsedInput?: string } =>
-  parseFacts
+const arrayIoFacts = (
+  run: BindingRun,
+  operand: Bound,
+): { parsed?: InputForm; parsedInput?: string } =>
+  run.parseFacts
     ? {
         parsed: inputForm(operand),
         ...(arrayInput === undefined ? {} : { parsedInput: arrayInput }),
@@ -858,8 +875,8 @@ const arrayIoFacts = (operand: Bound): { parsed?: InputForm; parsedInput?: strin
     : {}
 // A cast through text reads a string operand as it is: the bound tree's conversion of it to text
 // is no node of the parser's.
-const ioInput = (operand: Bound, text: EvalExpression): EvalExpression =>
-  parseFacts &&
+const ioInputIn = (run: BindingRun, operand: Bound, text: EvalExpression): EvalExpression =>
+  run.parseFacts &&
   text.kind === 'call' &&
   text.call.kind === 'cast' &&
   text.call.signature === null &&
@@ -876,8 +893,8 @@ const withOmitted = (bound: Bound, node: OmittedNode): Bound =>
 
 // The bound value under a CollateExpr of the collation, which the CollateExpr gives it; a literal
 // not yet given a type carries the node until it has a value.
-const underCollate = (inner: Bound, collation: BoundCollation): Bound => {
-  const fact = parseFacts ? identityFact(collation.identity) : null
+const underCollate = (run: BindingRun, inner: Bound, collation: BoundCollation): Bound => {
+  const fact = run.parseFacts ? identityFact(collation.identity) : null
   // The parser rejects COLLATE on a type without collations, which this binder does not.
   const omitted: OmittedNode | null =
     fact === null
@@ -899,12 +916,13 @@ const underCollate = (inner: Bound, collation: BoundCollation): Bound => {
 // the input has the base type. A parameter records that it is one, since the parser's node for it
 // is a Param.
 const columnFacts = (
+  run: BindingRun,
   column: CheckColumn,
   type: ScalarType,
   domain: DomainInfo | undefined,
   collation: BoundCollation | undefined,
 ): { facts?: ModifierFacts; nominalType?: string; parameter?: true } => {
-  if (!parseFacts) return {}
+  if (!run.parseFacts) return {}
   const nominal = {
     ...(domain && !type.startsWith('domain:')
       ? {
@@ -1065,18 +1083,19 @@ const nodeType = (value: EvalExpression): string | null =>
 // ordering or character classification under a non-C collation. A conflict raises 42P22 and a
 // deterministic comparison is bytewise, so neither depends on the provider.
 const providerCollationAssumed = (
+  run: BindingRun,
   signature: string,
   collation?: BoundCollation | null,
   scalarCall = false,
 ): boolean => {
   const assumed =
-    assumeCollationProvider &&
+    run.assumeCollationProvider &&
     !!collation &&
     collation.identity !== 'conflict' &&
     (collation.kind === 'other' ||
       (collation.kind !== 'C' && (isTextOrderingCallable(signature) || isCtypeCallable(signature))))
   if (assumed && !(scalarCall && strictScalarCall(signature)))
-    collationAssumedBeyondStrictCalls = true
+    run.collationAssumedBeyondStrictCalls = true
   return assumed
 }
 const strictScalarCall = (signature: string): boolean => {
@@ -1273,12 +1292,13 @@ const literalValue = (literal: Literal, type: ScalarType): SqlExpression | null 
 }
 // The value of a bound operand as the type, with the parse nodes recorded above a literal that had
 // none: a COLLATE the parser rejects on a type without collations is not told.
-const materialize = (
+const materializeIn = (
+  run: BindingRun,
   bound: Bound,
   type: ScalarType,
   definition = bound.enum,
 ): EvalExpression | null => {
-  const value = materializeValue(bound, type, definition)
+  const value = materializeValue(run, bound, type, definition)
   const pending = bound.pendingOmitted
   if (!value || !pending?.length) return value
   const above = pending.map((node): OmittedNode =>
@@ -1287,6 +1307,7 @@ const materialize = (
   return { ...value, omitted: [...(value.omitted ?? []), ...above] }
 }
 const materializeValue = (
+  run: BindingRun,
   bound: Bound,
   type: ScalarType,
   definition = bound.enum,
@@ -1389,7 +1410,7 @@ const materializeValue = (
           kind: 'certain',
           expression: { kind: 'text', type: 'pg_catalog.text', value: bound.literal.value },
         },
-        ...(parseFacts ? { parsed: 'constant' as const } : {}),
+        ...(run.parseFacts ? { parsed: 'constant' as const } : {}),
       }
 
     if (type === 'pg_catalog.bytea' && bound.literal.kind === 'string')
@@ -1400,7 +1421,7 @@ const materializeValue = (
           kind: 'certain',
           expression: { kind: 'text', type: 'pg_catalog.text', value: bound.literal.value },
         },
-        ...(parseFacts ? { parsed: 'constant' as const } : {}),
+        ...(run.parseFacts ? { parsed: 'constant' as const } : {}),
       }
     if (type.startsWith('enum:') && definition && enumType(definition) === type) {
       const value = bound.literal.value
@@ -1477,8 +1498,12 @@ type ResolvedCallable = {
 const boundType = (arg: Bound): ScalarType | null =>
   arg.type ?? (arg.literal?.kind === 'integer' ? 'pg_catalog.int4' : null)
 // An untyped literal passed to a parameter of type "any", which the parser leaves of type unknown.
-const untypedLiteral = (arg: Bound, value: EvalExpression | null): EvalExpression | null =>
-  parseFacts && value?.kind === 'certain' && boundType(arg) === null && arg.literal
+const untypedLiteral = (
+  run: BindingRun,
+  arg: Bound,
+  value: EvalExpression | null,
+): EvalExpression | null =>
+  run.parseFacts && value?.kind === 'certain' && boundType(arg) === null && arg.literal
     ? { ...value, untyped: true }
     : value
 const isIntegerType = (
@@ -1486,9 +1511,13 @@ const isIntegerType = (
 ): type is 'pg_catalog.int2' | 'pg_catalog.int4' | 'pg_catalog.int8' =>
   type !== null && /^pg_catalog\.int[248]$/u.test(type)
 
-const materializeInteger = (arg: Bound, target: ScalarType): EvalExpression | null => {
+const materializeInteger = (
+  run: BindingRun,
+  arg: Bound,
+  target: ScalarType,
+): EvalExpression | null => {
   const source = boundType(arg)
-  const value = materialize(arg, source ?? target)
+  const value = materializeIn(run, arg, source ?? target)
   if (!value || source === null || source === target) return value
   const cast = builtinCast(source, target)
   return cast?.context === 'i' && cast.method === 'f' && cast.implementation !== null
@@ -1542,6 +1571,7 @@ const integerCommonType = (arms: readonly Bound[]): ScalarType | undefined => {
 }
 
 const integerCandidate = (
+  run: BindingRun,
   kind: 'operator' | 'function' | 'aggregate',
   name: string,
   args: readonly Bound[],
@@ -1586,7 +1616,9 @@ const integerCandidate = (
     return null
   const operands = args.map((arg, index): EvalExpression | null => {
     const target = selected.item.args[index]! as ScalarType
-    return isIntegerType(target) ? materializeInteger(arg, target) : implicitOperand(arg, target)
+    return isIntegerType(target)
+      ? materializeInteger(run, arg, target)
+      : implicitOperand(run, arg, target)
   })
   return operands.every((value): value is EvalExpression => value !== null)
     ? { ...selected, operands }
@@ -1677,16 +1709,17 @@ const typeNameCall = (name: string, argument: Bound): 'coercion' | 'call' | null
 }
 
 const candidate = (
+  run: BindingRun,
   kind: 'operator' | 'function' | 'aggregate',
   name: string,
   args: readonly Bound[],
   bindDefault?: (node: unknown) => Bound,
   explicitVariadic = false,
-  coerce: (
-    arg: Bound,
-    target: ScalarType,
-    definition?: EnumInfo,
-  ) => EvalExpression | null = implicitOperand,
+  coerce: (arg: Bound, target: ScalarType, definition?: EnumInfo) => EvalExpression | null = (
+    arg,
+    target,
+    definition,
+  ) => implicitOperand(run, arg, target, definition),
   selectedSignature?: string,
   pool: typeof callables = callables,
 ): ResolvedCallable | null => {
@@ -1705,7 +1738,7 @@ const candidate = (
         item.args.every((type) => type === 'pg_catalog.record'),
     )
   )
-    return comparisonCandidate(args, name, true, kind, false)
+    return comparisonCandidate(run, args, name, true, kind, false)
   const hasOmittedDefaults =
     kind === 'function' &&
     choices.some(
@@ -1759,11 +1792,11 @@ const candidate = (
           isOidType(arg.type),
       ))
   )
-    return comparisonCandidate(args, name, true, kind, false)
+    return comparisonCandidate(run, args, name, true, kind, false)
   const integer =
     selectedSignature || hasOmittedDefaults || hasAnyElement || hasVariadicAny || hasTypedVariadic
       ? undefined
-      : integerCandidate(kind, name, args, pool)
+      : integerCandidate(run, kind, name, args, pool)
   if (integer !== undefined) return integer
   const expandedMatches = choices.flatMap(({ signature, item }) => {
     const variadicAny =
@@ -1807,7 +1840,7 @@ const candidate = (
       if (!array?.startsWith('array:') || !element || array !== `array:${element}`) return []
       const fixed = item.args.length - 1
       const tail = args.slice(fixed)
-      const values = tail.map((arg) => implicitOperand(arg, element, arg.enum))
+      const values = tail.map((arg) => implicitOperand(run, arg, element, arg.enum))
       if (!values.every((value): value is EvalExpression => value !== null)) return []
       fullArgs = [
         ...args.slice(0, fixed),
@@ -1839,7 +1872,7 @@ const candidate = (
       const expanded = defaults.slice(defaults.length - missing).map((node, index) => {
         const bound = bindDefault(node)
         const type = catalogScalarType(item.args[args.length + index]!)
-        const value = type ? implicitOperand(bound, type) : null
+        const value = type ? implicitOperand(run, bound, type) : null
         return value && type ? { ...bound, type, value, literal: undefined } : bound
       })
       if (expanded.some((arg) => !arg.value && !arg.literal)) return []
@@ -1862,7 +1895,7 @@ const candidate = (
       ) &&
       !supportsBoundTextCallableCollation(signature, collation) &&
       !isRegexArrayCallable(signature) &&
-      !providerCollationAssumed(signature, collation, true) &&
+      !providerCollationAssumed(run, signature, collation, true) &&
       !(collation?.identity === 'conflict' && raisesOnCollationConflict(signature)) &&
       !(
         collation?.nondeterministic &&
@@ -1992,10 +2025,14 @@ const candidate = (
             isTextConcatCallable(item) ||
             isTextFormatCallable(item)) &&
             isArrayLikeType(boundType(arg)))
-          ? materialize(arg, boundType(arg)!, arg.enum)
+          ? materializeIn(run, arg, boundType(arg)!, arg.enum)
           : null
         : variadicAny && index >= item.args.length - 1
-          ? untypedLiteral(arg, materialize(arg, boundType(arg) ?? 'pg_catalog.text', arg.enum))
+          ? untypedLiteral(
+              run,
+              arg,
+              materializeIn(run, arg, boundType(arg) ?? 'pg_catalog.text', arg.enum),
+            )
           : item.args[index] === 'pg_catalog.anycompatiblearray'
             ? coerce(arg, compatibleArray!, definition)
             : item.args[index] === 'pg_catalog.anycompatible'
@@ -2003,34 +2040,37 @@ const candidate = (
               : item.args[index] === 'pg_catalog.record' &&
                   (compositeProfile(boundType(arg) ?? '') ||
                     anonymousRecordProfile(boundType(arg) ?? ''))
-                ? materialize(arg, boundType(arg)!)
+                ? materializeIn(run, arg, boundType(arg)!)
                 : item.args[index] === 'pg_catalog.anyarray'
                   ? coerce(arg, arrayIdentity!, definition)
                   : item.args[index] === 'pg_catalog.anymultirange'
-                    ? materialize(arg, multirangeIdentity!)
+                    ? materializeIn(run, arg, multirangeIdentity!)
                     : item.args[index] === 'pg_catalog.anyrange'
-                      ? materialize(arg, rangeIdentity!)
+                      ? materializeIn(run, arg, rangeIdentity!)
                       : item.args[index] === 'pg_catalog.anyelement'
                         ? coerce(arg, elementType!, arg.enum)
                         : item.args[index] === 'pg_catalog."any"'
                           ? boundType(arg)
-                            ? materialize(arg, boundType(arg)!, arg.enum)
+                            ? materializeIn(run, arg, boundType(arg)!, arg.enum)
                             : null
                           : catalogScalarType(item.args[index]!)?.startsWith('array:')
                             ? implicitOperand(
+                                run,
                                 arg,
                                 catalogScalarType(item.args[index]!)!,
                                 definition,
                               )
                             : isIntegerType(item.args[index]!)
-                              ? materializeInteger(arg, item.args[index]! as ScalarType)
+                              ? materializeInteger(run, arg, item.args[index]! as ScalarType)
                               : catalogScalarType(item.args[index]!)
                                 ? implicitOperand(
+                                    run,
                                     arg,
                                     catalogScalarType(item.args[index]!)!,
                                     definition,
                                   )
-                                : materialize(
+                                : materializeIn(
+                                    run,
                                     arg,
                                     item.args[index] === 'pg_catalog.anyenum'
                                       ? enumType(definition!)
@@ -2216,12 +2256,13 @@ const commonType = (args: readonly Bound[]): ScalarType | null => {
 }
 
 const implicitOperand = (
+  run: BindingRun,
   arg: Bound,
   target: ScalarType,
   definition = arg.enum,
 ): EvalExpression | null => {
   const source = boundType(arg)
-  const value = materialize(arg, source ?? target, definition)
+  const value = materializeIn(run, arg, source ?? target, definition)
   if (!value || source === null || source === target) return value
   const mapping = compositeAncestorMapping(source, target, 'i')
   if (mapping) return { kind: 'composite-coerce', type: target, operand: value, mapping }
@@ -2384,6 +2425,7 @@ const coerceArray = (
 }
 
 const comparisonCandidate = (
+  run: BindingRun,
   args: readonly Bound[],
   name = '=',
   requireCollation = true,
@@ -2400,7 +2442,7 @@ const comparisonCandidate = (
     args = args.map((arg) => ({
       ...arg,
       type: 'pg_catalog.text',
-      value: materialize(arg, 'pg_catalog.text'),
+      value: materializeIn(run, arg, 'pg_catalog.text'),
       literal: undefined,
       collation: arg.collation ?? defaultCollation,
     }))
@@ -2539,7 +2581,7 @@ const comparisonCandidate = (
         type,
       ),
     ) &&
-    !providerCollationAssumed(selected.signature, collation) &&
+    !providerCollationAssumed(run, selected.signature, collation) &&
     !supportsBoundTextCallableCollation(selected.signature, collation)
   )
     return null
@@ -2561,6 +2603,7 @@ const comparisonCandidate = (
           },
         }
       : implicitOperand(
+          run,
           arg,
           arrayElementBaseType(concrete(selected.item.args[index]!, index)!) as ScalarType,
           definition,
@@ -2690,25 +2733,23 @@ export function bindCatalogValue(
     schema?: { readonly name: string | null } | null
   } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
-  const outerParseFacts = parseFacts
-  const outerRoutines = parseRoutines
-  const outerUser = runningUser
-  const outerSchema = runningSchema
-  parseFacts = options.parseFacts === true
-  parseRoutines = parseFacts ? options.routines : undefined
-  runningUser = options.user ?? null
-  runningSchema = options.schema ?? null
-  try {
-    return bindCatalogValueTree(root, columns, catalog)
-  } finally {
-    parseFacts = outerParseFacts
-    parseRoutines = outerRoutines
-    runningUser = outerUser
-    runningSchema = outerSchema
-  }
+  const parseFacts = options.parseFacts === true
+  return bindCatalogValueTree(
+    {
+      ...bindingRun(),
+      parseFacts,
+      parseRoutines: parseFacts ? options.routines : undefined,
+      runningUser: options.user ?? null,
+      runningSchema: options.schema ?? null,
+    },
+    root,
+    columns,
+    catalog,
+  )
 }
 
 function bindCatalogValueTree(
+  run: BindingRun,
   root: unknown,
   columns: readonly CheckColumn[],
   catalog: {
@@ -2718,7 +2759,8 @@ function bindCatalogValueTree(
     compositeGraph?: CompositeTypeGraph
   },
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
-  const bound = bindCatalogCheck(
+  const bound = bindCatalogCheckIn(
+    run,
     columns,
     root,
     [],
@@ -4195,9 +4237,17 @@ function firstParseFailure(
 }
 
 // An expression as a CHECK binds it over the given columns. With parse facts, the tree also
-// records what PostgreSQL's parser builds that evaluation does not read; without the option, a
-// nested binding keeps the setting of the binding it is part of.
+// records what PostgreSQL's parser builds that evaluation does not read.
 export function bindCatalogCheck(
+  ...args: Parameters<typeof bindCatalogCheckIn> extends [BindingRun, ...infer Rest] ? Rest : never
+): ReturnType<typeof bindCatalogCheckIn> {
+  return bindCatalogCheckIn(bindingRun(), ...args)
+}
+
+// A binding in the run given; without the option, a binding nested in another keeps the other's
+// setting of parse facts.
+function bindCatalogCheckIn(
+  run: BindingRun,
   columns: readonly CheckColumn[],
   root: unknown,
   specialForms: readonly ((node: unknown) => {
@@ -4237,6 +4287,7 @@ export function bindCatalogCheck(
     form: typeof result = result,
   ) =>
     bindCatalogCheckTree(
+      run,
       columns,
       tree,
       specialForms,
@@ -4262,23 +4313,25 @@ export function bindCatalogCheck(
     )
   // A part of the tree that binds without a parse failure, as a value of its own.
   const bindPart = (part: unknown): EvalBoolExpression | null => {
-    const outerFailures = parseFailures
-    parseFailures = new Map()
+    const outerFailures = run.parseFailures
+    run.parseFailures = new Map()
     try {
       const bound = bindTree(part, undefined, 'value')
-      return parseFailures.size || bound.expression.kind === 'uncertain' ? null : bound.expression
+      return run.parseFailures.size || bound.expression.kind === 'uncertain'
+        ? null
+        : bound.expression
     } finally {
-      parseFailures = outerFailures
+      run.parseFailures = outerFailures
     }
   }
   const bind = () => {
-    const outerFailures = parseFailures
-    const outerOrdering = literalsOrdered
+    const outerFailures = run.parseFailures
+    const outerOrdering = run.literalsOrdered
     // The parser reads the literals of the text it parses; a nested binding is part of that
     // text, a stored tree's constants were read when it was stored, and a text bound beside the
     // tree the server stored for it was parsed without a failure.
     const ordering =
-      !literalsOrdered &&
+      !run.literalsOrdered &&
       literalOrigin === 'source' &&
       [
         coercionContext,
@@ -4288,48 +4341,50 @@ export function bindCatalogCheck(
         rowFieldBindings,
         arrayConstructorBindings,
       ].every((context) => context === undefined)
-    parseFailures = new Map()
-    literalsOrdered = true
+    run.parseFailures = new Map()
+    run.literalsOrdered = true
     try {
       const bound = bindTree()
-      if (parseFailures.size) return parseFailed(root, parseFailures, bound, bindPart)
+      if (run.parseFailures.size) return parseFailed(root, run.parseFailures, bound, bindPart)
       if (!ordering) return bound
-      if (parseFacts) return orderedLiterals(root, bound, { whole: bound.expression, bindPart })
+      if (run.parseFacts) return orderedLiterals(root, bound, { whole: bound.expression, bindPart })
       // Only parse facts tell some literals the parser reads from other values.
-      const withFacts = <R>(run: () => R): R => {
-        const outer = parseFacts
-        parseFacts = true
+      const withFacts = <R>(compute: () => R): R => {
+        const outer = run.parseFacts
+        run.parseFacts = true
         try {
-          return run()
+          return compute()
         } finally {
-          parseFacts = outer
+          run.parseFacts = outer
         }
       }
       const rich = withFacts(() => bindTree(root, undefined))
-      if (parseFailures.size) return bound
+      if (run.parseFailures.size) return bound
       return orderedLiterals(root, bound, {
         whole: rich.expression,
         bindPart: (part) => withFacts(() => bindPart(part)),
       })
     } finally {
-      parseFailures = outerFailures
-      literalsOrdered = outerOrdering
+      run.parseFailures = outerFailures
+      run.literalsOrdered = outerOrdering
     }
   }
   if (options.parseFacts === undefined) return bind()
-  const outer = parseFacts
-  const outerRoutines = parseRoutines
-  parseFacts = options.parseFacts
-  if (options.routines !== undefined) parseRoutines = parseFacts ? options.routines : undefined
+  const outer = run.parseFacts
+  const outerRoutines = run.parseRoutines
+  run.parseFacts = options.parseFacts
+  if (options.routines !== undefined)
+    run.parseRoutines = run.parseFacts ? options.routines : undefined
   try {
     return bind()
   } finally {
-    parseFacts = outer
-    parseRoutines = outerRoutines
+    run.parseFacts = outer
+    run.parseRoutines = outerRoutines
   }
 }
 
 function bindCatalogCheckTree(
+  run: BindingRun,
   columns: readonly CheckColumn[],
   root: unknown,
   specialForms: readonly ((node: unknown) => {
@@ -4361,6 +4416,13 @@ function bindCatalogCheckTree(
   // three-valued logic covers forms a scalar binding does not.
   result: 'check' | 'value' = 'check',
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type?: ScalarType | null } {
+  // The helpers outside the tree that read the run, reading this one.
+  const unbound = (): Bound => unboundIn(run)
+  const unboundContext = (wait?: Wait): Bound => unboundContextIn(run, wait)
+  const ioFacts = (operand: Bound) => ioFactsIn(run, operand)
+  const ioInput = (operand: Bound, text: EvalExpression) => ioInputIn(run, operand, text)
+  const materialize = (bound: Bound, type: ScalarType, definition = bound.enum) =>
+    materializeIn(run, bound, type, definition)
   if (rowCoercionContext && !rowCoercionContext.complete)
     return { expression: { kind: 'uncertain', reason: 'context' }, inputs: [] }
   rowCoercionSites ??= rowCoercionContext
@@ -4516,18 +4578,19 @@ function bindCatalogCheckTree(
     const ownTypmod = (value: EvalExpression): number | null =>
       value.kind === 'input' && value.nominalType !== undefined ? null : parsedTypmod(value)
     const parsedSourceTypmod = (): number | null => {
-      if (parseFacts || operandNode === undefined) return ownTypmod(operand.value!)
+      if (run.parseFacts || operandNode === undefined) return ownTypmod(operand.value!)
       // The modifier is a parse fact, which a binding without them reads from one with them.
-      parseFacts = true
+      run.parseFacts = true
       try {
         const again = bind(operandNode)
         return again.value ? ownTypmod(again.value) : null
       } finally {
-        parseFacts = false
+        run.parseFacts = false
       }
     }
     const sourceTypmod = parsedSourceTypmod()
-    const converted = bindCatalogCheck(
+    const converted = bindCatalogCheckIn(
+      run,
       [
         {
           name: '__pgsid_domain_element',
@@ -4603,7 +4666,8 @@ function bindCatalogCheckTree(
     operand: EvalExpression,
     target: ScalarType,
   ): EvalExpression | null => {
-    const parsed = bindCatalogCheck(
+    const parsed = bindCatalogCheckIn(
+      run,
       [{ name: '__pgsid_composite_io_text', typeName: 'pg_catalog.text', collationIsC: true }],
       {
         NullTest: {
@@ -4680,7 +4744,8 @@ function bindCatalogCheckTree(
     }
     const domain = domainElementDefinition(target)
     if (domain) {
-      if (nominalScalarType(arg) === target) return implicitOperand(arg, domain.base, definition)
+      if (nominalScalarType(arg) === target)
+        return implicitOperand(run, arg, domain.base, definition)
       if (node === undefined) return null
       return bind(
         { TypeCast: { arg: node, typeName: elementTypeName(target as ArrayElementType) } },
@@ -4717,7 +4782,7 @@ function bindCatalogCheckTree(
         true,
       ).value
     }
-    return implicitOperand(arg, target, definition)
+    return implicitOperand(run, arg, target, definition)
   }
   const modifyScalar = (
     operand: EvalExpression,
@@ -4795,7 +4860,7 @@ function bindCatalogCheckTree(
     if (cast?.method !== 'f' || value.call.signature !== cast.implementation) return null
     return {
       ...value,
-      ...(parseFacts ? { parsed: { form: 'length' as const, typmod: modifier } } : {}),
+      ...(run.parseFacts ? { parsed: { form: 'length' as const, typmod: modifier } } : {}),
       operands: [
         value.operands[0]!,
         {
@@ -4833,7 +4898,7 @@ function bindCatalogCheckTree(
   // operand's own type the parser builds no node, and the modifier step follows unless the cast
   // is the inner step of a cast whose target has a modifier.
   const castFacts = (result: Bound, operand: Bound, modifierStep: boolean): Bound => {
-    if (!parseFacts || !result.value || !operand.value) return result
+    if (!run.parseFacts || !result.value || !operand.value) return result
     const value = result.value
     // A value of a domain has the domain's type in the parser's tree, which a cast to the base
     // type relabels; the bound tree gives it the base type.
@@ -5034,7 +5099,7 @@ function bindCatalogCheckTree(
             TypeCast: {
               arg: member,
               typeName: target.name,
-              ...(parseFacts && common ? { __pgsid_modifier_step: false } : {}),
+              ...(run.parseFacts && common ? { __pgsid_modifier_step: false } : {}),
             },
           },
           undefined,
@@ -5126,7 +5191,7 @@ function bindCatalogCheckTree(
         wholeRow: true,
         operands,
         projectable: operands.map(() => true),
-        ...(parseFacts ? { parsedNode: 'var' as const } : {}),
+        ...(run.parseFacts ? { parsedNode: 'var' as const } : {}),
       },
     }
   }
@@ -5429,7 +5494,7 @@ function bindCatalogCheckTree(
           },
         ],
         otherwise: { ...result.value, operands: [converted.value] },
-        ...(parseFacts ? { parsedCall: { ...result.value, operands: [operand.value] } } : {}),
+        ...(run.parseFacts ? { parsedCall: { ...result.value, operands: [operand.value] } } : {}),
       },
     }
   }
@@ -5489,7 +5554,7 @@ function bindCatalogCheckTree(
           ? coerceBound(arg, type, nodes[index], definition)
           : integerType === undefined
             ? materialize(arg, type, definition)
-            : materializeInteger(arg, type),
+            : materializeInteger(run, arg, type),
     )
     if (!operands.every((value): value is EvalExpression => value !== null)) return null
     const bound = {
@@ -5682,8 +5747,14 @@ function bindCatalogCheckTree(
     if (nodes.some((item) => fields(item)?.['NamedArgExpr'] !== undefined)) return null
     const args = nodes.map((item) => bind(item))
     if (args.some((arg) => arg.unknownField || (!arg.value && !arg.literal))) return null
-    const resolved = candidate('aggregate', name, args, bind, false, (arg, target, definition) =>
-      coerceBound(arg, target, nodes[args.indexOf(arg)], definition),
+    const resolved = candidate(
+      run,
+      'aggregate',
+      name,
+      args,
+      bind,
+      false,
+      (arg, target, definition) => coerceBound(arg, target, nodes[args.indexOf(arg)], definition),
     )
     const item = resolved?.item
     if (!resolved || !item || item.kind !== 'aggregate' || item.schema !== 'pg_catalog') return null
@@ -5768,6 +5839,7 @@ function bindCatalogCheckTree(
     const args = nodes.map((item) => bind(item))
     if (args.some((arg) => arg.unknownField || (!arg.value && !arg.literal))) return null
     const resolved = candidate(
+      run,
       'function',
       name,
       args,
@@ -6607,7 +6679,7 @@ function bindCatalogCheckTree(
       ? arrayCollations([subject, ...members].map((member) => member.collation))
       : combineCollations([subject, ...members].map((member) => member.collation))
     const resolved = members.map((member) =>
-      candidate('operator', name!, [
+      candidate(run, 'operator', name!, [
         { ...subject, type, value, literal: undefined, collation },
         {
           ...member,
@@ -6832,7 +6904,7 @@ function bindCatalogCheckTree(
       if (selected.expression === null || selected.expression === undefined) {
         const result = selected.expression === null ? unboundContext() : unbound()
         // Callers see an unbound child, so they pass its obstacle on instead of adding their own.
-        unboundChild = true
+        run.unboundChild = true
         return result
       }
       return bind(selected.expression, expectedType, implicitDomainInput, rowSite)
@@ -6860,34 +6932,34 @@ function bindCatalogCheckTree(
         value: { kind: 'check', type: 'pg_catalog.bool', expression: selected.expression },
       }
     }
-    const parentChild = unboundChild,
-      priorOther = unboundObstacles.other,
-      priorWaits = unboundObstacles.waits.length
-    unboundChild = false
+    const parentChild = run.unboundChild,
+      priorOther = run.unboundObstacles.other,
+      priorWaits = run.unboundObstacles.waits.length
+    run.unboundChild = false
     let result: Bound
     try {
       result = bindNode(node, expectedType, implicitDomainInput, rowSite)
     } finally {
-      unboundChild = parentChild
+      run.unboundChild = parentChild
     }
     // A call left to the database for a read it names keeps that name.
     const strict =
       result.value === null &&
       result.type === null &&
       fields(node)?.['FuncCall'] &&
-      unboundObstacles.waits.length === priorWaits
+      run.unboundObstacles.waits.length === priorWaits
         ? strictRuntimeCall(node)
         : null
     if (strict) {
-      unboundObstacles.other = priorOther
+      run.unboundObstacles.other = priorOther
       result = strict
     } else if (result.value === null && result.type === null) {
-      unboundChild = true
+      run.unboundChild = true
       // A stable or volatile call over plain operands is computed only when the database runs it,
       // and a function that is not a builtin is defined by the deployment's catalog.
       if (fields(node)?.['FuncCall'] && (runtimeOpaque(node) || deploymentFunction(node))) {
-        unboundObstacles.other = priorOther
-        unboundObstacles.context = true
+        run.unboundObstacles.other = priorOther
+        run.unboundObstacles.context = true
       }
     }
     if (capturedExpressions?.has(node))
@@ -6901,7 +6973,7 @@ function bindCatalogCheckTree(
     // A cast the parser builds as a call of the cast's function over the operand as it is.
     const value = result.value
     if (
-      parseFacts &&
+      run.parseFacts &&
       fields(node)?.['TypeCast'] &&
       value?.kind === 'call' &&
       value.call.kind === 'function' &&
@@ -6954,7 +7026,7 @@ function bindCatalogCheckTree(
     }
     // The collation parse analysis fixed for a node that chooses among its inputs.
     if (
-      parseFacts &&
+      run.parseFacts &&
       result.value &&
       result.value.parsedCollation === undefined &&
       ['case', 'coalesce', 'minmax', 'array-constructor', 'nullif'].includes(result.value.kind)
@@ -7053,9 +7125,9 @@ function bindCatalogCheckTree(
         // ExecEvalSQLValueFunction reads these three through current_user(), and CURRENT_SCHEMA
         // through current_schema().
         const running = ['current_role', 'current_user', 'user'].includes(operation ?? '')
-          ? runningUserName()
+          ? runningUserName(run)
           : String(sessionValue['op']) === 'SVFOP_CURRENT_SCHEMA'
-            ? runningSchemaName()
+            ? runningSchemaName(run)
             : null
         if (running !== null) return running
         return unboundContext(
@@ -7156,7 +7228,7 @@ function bindCatalogCheckTree(
               operands,
               projectable: operands.map(() => true),
               wholeRow: true,
-              ...(parseFacts ? { parsedNode: 'const' as const } : {}),
+              ...(run.parseFacts ? { parsedNode: 'const' as const } : {}),
             },
           }
         : unbound()
@@ -7433,7 +7505,8 @@ function bindCatalogCheckTree(
         domain = sourceDomain
           ? domains.find((d) => d.schema === sourceDomain.schema && d.name === sourceDomain.name)
           : undefined,
-        converted = bindCatalogCheck(
+        converted = bindCatalogCheckIn(
+          run,
           [
             {
               name: '__pgsid_domain_element',
@@ -7714,7 +7787,7 @@ function bindCatalogCheckTree(
       // An explicit collation is a CollateExpr the server stored; any other is the collation the
       // annotated node holds.
       if (annotation['explicit'] === true)
-        return underCollate(bind(annotation['arg']), { ...collation, explicit: true })
+        return underCollate(run, bind(annotation['arg']), { ...collation, explicit: true })
       return { ...bind(annotation['arg']), collation }
     }
     const storedCoercion = fields(wrapper['PgsidStoredCoercion'])
@@ -7865,6 +7938,7 @@ function bindCatalogCheckTree(
           )
       if (!subject.value || !array.value || !element || !base || !dummy) return unbound()
       const resolved = candidate(
+        run,
         'operator',
         selected.item.name,
         [
@@ -7873,7 +7947,7 @@ function bindCatalogCheckTree(
         ],
         undefined,
         false,
-        implicitOperand,
+        (arg, target, definition) => implicitOperand(run, arg, target, definition),
         selected.signature,
       )
       if (!resolved || resolved.operands[0] !== subject.value || resolved.operands[1] !== dummy)
@@ -7932,7 +8006,7 @@ function bindCatalogCheckTree(
             builtinCast(arg.type, target)?.method !== 'b'
           )
             return arg
-          const value = implicitOperand(arg, target)
+          const value = implicitOperand(run, arg, target)
           return value ? { ...arg, type: target, value } : arg
         }),
         carrier = storedType(storedCall['result'] ?? selected.item.result),
@@ -7943,6 +8017,7 @@ function bindCatalogCheckTree(
           variadic !== null || selected.item.args.some((type) => !catalogScalarType(type)),
         resolved = polymorphic
           ? candidate(
+              run,
               'function',
               selected.item.name,
               args,
@@ -7969,7 +8044,7 @@ function bindCatalogCheckTree(
             'pg_catalog.name',
           ].includes(type),
         ) &&
-          !providerCollationAssumed(selected.signature, collation) &&
+          !providerCollationAssumed(run, selected.signature, collation) &&
           !supportsBoundTextCallableCollation(selected.signature, collation)) ||
         (polymorphic
           ? !resolved ||
@@ -8035,8 +8110,8 @@ function bindCatalogCheckTree(
             ...((resolved?.enum ?? carrier?.enum) ? { enum: resolved?.enum ?? carrier?.enum } : {}),
           },
           operands: quoteArgument ? [quoteArgument.value!] : args.map((arg) => arg.value!),
-          ...(parseFacts && quoteArgument ? { parsedOperands: [args[0]!.value!] } : {}),
-          ...(parseFacts && lengthTypmod !== null
+          ...(run.parseFacts && quoteArgument ? { parsedOperands: [args[0]!.value!] } : {}),
+          ...(run.parseFacts && lengthTypmod !== null
             ? { parsed: { form: 'length' as const, typmod: lengthTypmod } }
             : {}),
         },
@@ -8518,7 +8593,7 @@ function bindCatalogCheckTree(
       // transformContainerSubscripts stores the container's modifier, a domain's being the one
       // getBaseTypeAndTypmod reads: that of the innermost domain over the base type.
       let containerTypmod: number | null = null
-      if (parseFacts) {
+      if (run.parseFacts) {
         let container = operand.nominalDomain
           ? domains.find(
               (item) => JSON.stringify([item.schema, item.name]) === operand.nominalDomain,
@@ -8563,7 +8638,7 @@ function bindCatalogCheckTree(
           lower,
           ...(containerTypmod !== null ? { containerTypmod } : {}),
           // The parser gives a subscript its container's collation, the subscripts having none.
-          ...(parseFacts && collationFact(type, operand.collation)
+          ...(run.parseFacts && collationFact(type, operand.collation)
             ? { parsedCollation: collationFact(type, operand.collation)! }
             : {}),
         },
@@ -8612,6 +8687,7 @@ function bindCatalogCheckTree(
       )
       const subject: Bound = { type, value: operands[0]!, enum: definition, collation }
       const resolved = comparisonCandidate(
+        run,
         [subject, subject],
         operation === 'greatest' ? '<' : '>',
         operands.length > 1 && !allNull,
@@ -8729,7 +8805,7 @@ function bindCatalogCheckTree(
             )
           : integerType === undefined
             ? materialize(arm, type, definition)
-            : materializeInteger(arm, type),
+            : materializeInteger(run, arm, type),
       )
       if (type !== 'pg_catalog.bool' && values.some((value) => !value)) return unbound()
       const collation = type.startsWith('array:')
@@ -8782,7 +8858,7 @@ function bindCatalogCheckTree(
         const value = materialize(scrutinee, compareType)
         if (!value) return unbound()
         const resolved = matches.map((match) =>
-          candidate('operator', '=', [
+          candidate(run, 'operator', '=', [
             { ...scrutinee, type: compareType, value, literal: undefined },
             match,
           ]),
@@ -8790,7 +8866,7 @@ function bindCatalogCheckTree(
         if (resolved.some((match) => !match)) return unbound()
         simple = {
           expression: resolved[0]!.operands[0]!,
-          ...(parseFacts ? { parsedOperand: value } : {}),
+          ...(run.parseFacts ? { parsedOperand: value } : {}),
         }
         equalities = resolved.map((match) => ({
           kind: 'operator',
@@ -8862,7 +8938,7 @@ function bindCatalogCheckTree(
           const input = castModifierInput(target)
           const failure = input === undefined ? undefined : typeModifierFailure(target, input)
           if (failure) {
-            parseFailures.set(modifiers, failure)
+            run.parseFailures.set(modifiers, failure)
             return bind({ TypeCast: { ...cast, typeName: { ...target, typmods: [] } } })
           }
         }
@@ -8870,7 +8946,7 @@ function bindCatalogCheckTree(
       // A cast whose target has a type modifier binds as the cast without it under a coercion to
       // the modifier, where the parser checks the modifier once, against the target's.
       const modifierStep = cast['__pgsid_modifier_step'] !== false
-      const innerModifierStep = parseFacts ? { __pgsid_modifier_step: false } : {}
+      const innerModifierStep = run.parseFacts ? { __pgsid_modifier_step: false } : {}
       const capturedCoercion = storedCoercions?.get(wrapper)
       const castInput = implicitDomainInput ?? domainInput ?? capturedCoercion?.input
       let castType = fields(cast['typeName'])
@@ -8895,7 +8971,7 @@ function bindCatalogCheckTree(
           ? {
               ...operand,
               unknownField: undefined,
-              ...(parseFacts ? { unknownSource: true as const } : {}),
+              ...(run.parseFacts ? { unknownSource: true as const } : {}),
             }
           : unbound()
       }
@@ -8958,7 +9034,7 @@ function bindCatalogCheckTree(
                 kind: 'text-to-array',
                 ...common,
                 operand: operand.value,
-                ...arrayIoFacts(operand),
+                ...arrayIoFacts(run, operand),
               },
             }
         }
@@ -9080,7 +9156,8 @@ function bindCatalogCheckTree(
             ].includes(operand.type ?? '')
           ) {
             const conversion = (stored: boolean): EvalExpression | null => {
-              const parsed = bindCatalogCheck(
+              const parsed = bindCatalogCheckIn(
+                run,
                 [
                   {
                     name: '__pgsid_array_text_element',
@@ -9153,7 +9230,7 @@ function bindCatalogCheckTree(
                       kind: 'text-to-array',
                       ...common,
                       operand: operand.value,
-                      ...arrayIoFacts(operand),
+                      ...arrayIoFacts(run, operand),
                     }
                   : null
             return value ? { type, value } : unbound()
@@ -9218,7 +9295,8 @@ function bindCatalogCheckTree(
             const baseArray = arrayType(baseType)
             let inputConversion: EvalExpression | undefined
             if (baseType.startsWith('array:')) {
-              const parsed = bindCatalogCheck(
+              const parsed = bindCatalogCheckIn(
+                run,
                 [
                   {
                     name: '__pgsid_array_text_element',
@@ -9342,7 +9420,7 @@ function bindCatalogCheckTree(
                       ...(inputConversion ? { inputConversion } : {}),
                       conversion: mapping.conversion,
                       ...(baseEnum ? { enum: baseEnum } : {}),
-                      ...arrayIoFacts(operand),
+                      ...arrayIoFacts(run, operand),
                     }
                   : null
             return value
@@ -9473,7 +9551,7 @@ function bindCatalogCheckTree(
                 elementType: element as ArrayElementType,
                 operand: ioInput(operand, text),
                 ...(definition ? { enum: definition } : {}),
-                ...arrayIoFacts(operand),
+                ...arrayIoFacts(run, operand),
               }
           }
           bound = value
@@ -9647,7 +9725,7 @@ function bindCatalogCheckTree(
                         : elementTypeName(scalarType as ArrayElementType),
                       // coerce_to_domain applies the base type's modifier in one step, which a
                       // modifier the domain gives its base type takes.
-                      ...(parseFacts &&
+                      ...(run.parseFacts &&
                       memberModifiers.length > 0 &&
                       !scalarType.startsWith('array:')
                         ? { __pgsid_modifier_step: false }
@@ -9670,14 +9748,14 @@ function bindCatalogCheckTree(
                 ?.method === 'b')
           const own = (): number | null => {
             if (!relabelled || !operand.value) return null
-            if (parseFacts) return parsedTypmod(operand.value)
+            if (run.parseFacts) return parsedTypmod(operand.value)
             // The modifier is a parse fact, which a binding without them reads from one with them.
-            parseFacts = true
+            run.parseFacts = true
             try {
               const again = bind(cast['arg'])
               return again.value ? parsedTypmod(again.value) : null
             } finally {
-              parseFacts = false
+              run.parseFacts = false
             }
           }
           for (const item of [...chain].reverse()) {
@@ -9713,7 +9791,7 @@ function bindCatalogCheckTree(
             const modified = modifyScalar(value, scalarType, modifier, !(castInput ?? false))
             if (!modified) return unbound()
             // coerce_to_domain applies the base type's modifier as coerce_type_typmod does.
-            value = parseFacts
+            value = run.parseFacts
               ? ({ ...modified, parsed: lengthForm(value, modifier) } as EvalExpression)
               : modified
           }
@@ -9746,7 +9824,8 @@ function bindCatalogCheckTree(
                   check.tsqueryConstants,
                 )
                 restoreStoredXmlNames(constraint['raw_expr'], check.definition, check.xmlConstants)
-                expression = bindCatalogCheck(
+                expression = bindCatalogCheckIn(
+                  run,
                   [
                     {
                       name: 'value',
@@ -9800,7 +9879,7 @@ function bindCatalogCheckTree(
           // Without constraints the bound tree keeps no node for the domain; the parser keeps a
           // CoerceToDomain, which planning turns into a RelabelType.
           const unconstrained =
-            parseFacts && !native
+            run.parseFacts && !native
               ? withOmitted(
                   { ...base, value },
                   {
@@ -9911,7 +9990,9 @@ function bindCatalogCheckTree(
                 TypeCast: {
                   arg: args[index],
                   typeName: targetName,
-                  ...(parseFacts && field.typeMod !== -1 ? { __pgsid_modifier_step: false } : {}),
+                  ...(run.parseFacts && field.typeMod !== -1
+                    ? { __pgsid_modifier_step: false }
+                    : {}),
                 },
               },
               undefined,
@@ -9938,7 +10019,7 @@ function bindCatalogCheckTree(
               else {
                 const coerced = modifyScalar(operand, type, field.typeMod, true)
                 if (!coerced) return unbound()
-                operand = parseFacts
+                operand = run.parseFacts
                   ? ({ ...coerced, parsed: lengthForm(operand, field.typeMod) } as EvalExpression)
                   : coerced
               }
@@ -10030,7 +10111,8 @@ function bindCatalogCheckTree(
               : declared.kind === 'd'
                 ? { names: [declared.schema, declared.name].map((sval) => ({ String: { sval } })) }
                 : elementTypeName(type)
-            const converted = bindCatalogCheck(
+            const converted = bindCatalogCheckIn(
+              run,
               [
                 {
                   name: '__pgsid_composite_text_field',
@@ -10200,7 +10282,7 @@ function bindCatalogCheckTree(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
-            ...(parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
+            ...(run.parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
             operands: [
               operand.value,
               {
@@ -10234,7 +10316,7 @@ function bindCatalogCheckTree(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
-            ...(parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
+            ...(run.parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
             operands: [
               operand.value,
               {
@@ -10272,7 +10354,9 @@ function bindCatalogCheckTree(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
-            ...(parseFacts ? { parsed: lengthForm(operand.value, Math.min(precision, 6)) } : {}),
+            ...(run.parseFacts
+              ? { parsed: lengthForm(operand.value, Math.min(precision, 6)) }
+              : {}),
             operands: [
               operand.value,
               {
@@ -10425,7 +10509,7 @@ function bindCatalogCheckTree(
               operand: operand.value,
               output,
             },
-            ...(parseFacts ? { parsed: 'operand-io' as const } : {}),
+            ...(run.parseFacts ? { parsed: 'operand-io' as const } : {}),
           },
         }
       }
@@ -10585,7 +10669,7 @@ function bindCatalogCheckTree(
               return unbound()
             const argument = catalogScalarType(implementation.args[0]!)
             const result = catalogScalarType(implementation.result)
-            const converted = argument ? implicitOperand(operand, argument) : null
+            const converted = argument ? implicitOperand(run, operand, argument) : null
             if (!result || !converted) return unbound()
             value = {
               kind: 'call',
@@ -10601,7 +10685,7 @@ function bindCatalogCheckTree(
                 kind: 'call',
                 call: { kind: 'cast', signature: null, type },
                 operands: [value],
-                ...(parseFacts ? { parsed: { form: 'none' as const } } : {}),
+                ...(run.parseFacts ? { parsed: { form: 'none' as const } } : {}),
               }
             }
           }
@@ -10611,7 +10695,7 @@ function bindCatalogCheckTree(
         // tree takes through text: through input and output where the catalog has no cast
         // between the two builtin types, otherwise by the cast it has, which is not recorded.
         if (
-          parseFacts &&
+          run.parseFacts &&
           operand !== written &&
           value.kind === 'call' &&
           value.call.kind === 'cast' &&
@@ -10642,7 +10726,7 @@ function bindCatalogCheckTree(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
-            ...(parseFacts ? { parsed: lengthForm(coerced, width + 4) } : {}),
+            ...(run.parseFacts ? { parsed: lengthForm(coerced, width + 4) } : {}),
             operands: [
               coerced,
               {
@@ -10690,7 +10774,7 @@ function bindCatalogCheckTree(
               kind: 'call',
               call: { kind: 'function', signature: conversion.implementation, type },
               // The cast function takes the target modifier, so the call reports it.
-              ...(parseFacts ? { parsed: { form: 'length' as const, typmod: width } } : {}),
+              ...(run.parseFacts ? { parsed: { form: 'length' as const, typmod: width } } : {}),
               operands: [
                 input,
                 {
@@ -10712,7 +10796,7 @@ function bindCatalogCheckTree(
               kind: 'text-to-bit',
               type,
               operand: ioInput(operand, text),
-              ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+              ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
             }
         } else if (operand.type === 'pg_catalog."bit"' || operand.type === 'pg_catalog.varbit') {
           value = materialize(operand, type)
@@ -10727,7 +10811,7 @@ function bindCatalogCheckTree(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
-            ...(parseFacts ? { parsed: lengthForm(value, width) } : {}),
+            ...(run.parseFacts ? { parsed: lengthForm(value, width) } : {}),
             operands: [
               value,
               {
@@ -10825,7 +10909,7 @@ function bindCatalogCheckTree(
                 kind: 'text-to-bytea',
                 type,
                 operand: ioInput(operand, text),
-                ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+                ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
               },
             }
           : unbound()
@@ -10876,7 +10960,7 @@ function bindCatalogCheckTree(
                 kind: 'text-to-float',
                 type,
                 operand: ioInput(operand, text),
-                ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+                ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
               },
             }
           : unbound()
@@ -11466,7 +11550,7 @@ function bindCatalogCheckTree(
             kind: 'text-to-date',
             type,
             operand: operand.value,
-            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+            ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
           },
         }
       if (type === 'pg_catalog."timestamp"' && operand.type === 'pg_catalog.text' && operand.value)
@@ -11476,7 +11560,7 @@ function bindCatalogCheckTree(
             kind: 'text-to-timestamp',
             type,
             operand: operand.value,
-            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+            ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
           },
         }
       if (type === 'pg_catalog.timestamptz' && operand.type === 'pg_catalog.text' && operand.value)
@@ -11486,7 +11570,7 @@ function bindCatalogCheckTree(
             kind: 'text-to-timestamptz',
             type,
             operand: operand.value,
-            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+            ...(run.parseFacts ? { parsed: inputForm(operand) } : {}),
           },
         }
       if (
@@ -11571,7 +11655,7 @@ function bindCatalogCheckTree(
             internalCharPhysicalCast || argumentType === conversionSource
               ? value
               : argumentType
-                ? implicitOperand(operand, argumentType)
+                ? implicitOperand(run, operand, argumentType)
                 : null
           if (!argument) return unbound()
           let converted: EvalExpression = {
@@ -11775,7 +11859,7 @@ function bindCatalogCheckTree(
             type,
             name: column.name,
             enum: definition,
-            ...columnFacts(column, type, domain, undefined),
+            ...columnFacts(run, column, type, domain, undefined),
           },
         }
       }
@@ -11831,7 +11915,7 @@ function bindCatalogCheckTree(
             kind: 'input',
             type,
             name: column.name,
-            ...columnFacts(column, type, domain, collation),
+            ...columnFacts(run, column, type, domain, collation),
           },
           nominalDomain,
           ...(enumDefinition ? { enum: enumDefinition } : {}),
@@ -11856,7 +11940,7 @@ function bindCatalogCheckTree(
                   : `explicit:${JSON.stringify(names)}`,
               explicit: true,
             }
-      return underCollate(bind(collate['arg']), collation)
+      return underCollate(run, bind(collate['arg']), collation)
     }
     const operator = fields(wrapper['A_Expr'])
     if (
@@ -11902,7 +11986,7 @@ function bindCatalogCheckTree(
         const distinct = operator['kind'] !== 'AEXPR_OP'
         if (!distinct && !['=', '<>', '<', '<=', '>', '>='].includes(name)) return unbound()
         const pairs = left.map((node, index) =>
-          comparisonCandidate([bind(node), bind(right[index])], distinct ? '=' : name),
+          comparisonCandidate(run, [bind(node), bind(right[index])], distinct ? '=' : name),
         )
         if (pairs.some((pair) => !pair)) return unbound()
         if (distinct || name === '=' || name === '<>') {
@@ -12066,6 +12150,7 @@ function bindCatalogCheckTree(
         arrayCollations([subject.collation, array.collation]) ??
         arrayElementCollation(sourceElement)
       const resolved = comparisonCandidate(
+        run,
         [
           { ...subject, collation },
           { type: baseElement, value: dummy, enum: array.enum, collation },
@@ -12162,7 +12247,10 @@ function bindCatalogCheckTree(
           },
         })
       }
-      const resolved = comparisonCandidate(nodes.map((node) => bind(node)))
+      const resolved = comparisonCandidate(
+        run,
+        nodes.map((node) => bind(node)),
+      )
       if (!resolved || resolved.item.result !== 'pg_catalog.bool' || resolved.operands.length !== 2)
         return unbound()
       const comparison = {
@@ -12245,8 +12333,8 @@ function bindCatalogCheckTree(
           : undefined
       if (sessionName !== undefined)
         return (
-          (sessionName === 'current_user' ? runningUserName() : null) ??
-          (sessionName === 'current_schema' ? runningSchemaName() : null) ??
+          (sessionName === 'current_user' ? runningUserName(run) : null) ??
+          (sessionName === 'current_schema' ? runningSchemaName(run) : null) ??
           unboundContext({ kind: 'session-read', operation: sessionName })
         )
       // current_schemas reads the session's search path as current_schema does, and with its
@@ -12268,8 +12356,8 @@ function bindCatalogCheckTree(
         !call['agg_within_group']
       )
         return unboundContext({ kind: 'session-read', operation: 'current_schemas' })
-      if (parseRoutines && !selected && names) {
-        const user = bindUserCall(call, names, parseRoutines)
+      if (run.parseRoutines && !selected && names) {
+        const user = bindUserCall(call, names, run.parseRoutines)
         if (user) return user
       }
       if (
@@ -12284,7 +12372,7 @@ function bindCatalogCheckTree(
               call['func_variadic'] === true,
             ) ??
               // A stored call of a routine of the deployment's other than a range constructor.
-              (parseRoutines ? bindUserCall(call, selected.names, parseRoutines) : null) ??
+              (run.parseRoutines ? bindUserCall(call, selected.names, run.parseRoutines) : null) ??
               unbound())
           : unbound()
       // An untyped constant reaches the call without a collation, so the server reports none
@@ -12653,7 +12741,8 @@ function bindCatalogCheckTree(
             ]),
           )
         : undefined
-      const converted = bindCatalogCheck(
+      const converted = bindCatalogCheckIn(
+        run,
         [],
         {
           NullTest: {
@@ -12986,6 +13075,7 @@ function bindCatalogCheckTree(
         },
       }
     const resolved = candidate(
+      run,
       kind,
       name,
       args,
@@ -13382,8 +13472,8 @@ function bindCatalogCheckTree(
           ...callDefaultCollation(resolved.signature, collation),
         },
         operands: quoteArgument ? [quoteArgument.value!] : resolved.operands,
-        ...(parseFacts && quoteArgument ? { parsedOperands: [resolved.operands[0]!] } : {}),
-        ...(parseFacts ? callFacts(type, collation) : {}),
+        ...(run.parseFacts && quoteArgument ? { parsedOperands: [resolved.operands[0]!] } : {}),
+        ...(run.parseFacts ? callFacts(type, collation) : {}),
       },
     }
     if (isJsonPopulateCallable(resolved.item)) return jsonPopulateDomainResult(result, args[0])
@@ -13505,10 +13595,10 @@ function bindCatalogCheckTree(
           ),
       )
     if (!fixedConcrete) return { candidates, chosen: null, boundArgs: [], types: [], args }
-    const priorObstacles = { ...unboundObstacles, waits: [...unboundObstacles.waits] }
+    const priorObstacles = { ...run.unboundObstacles, waits: [...run.unboundObstacles.waits] }
     const priorInputs = new Set(inputs)
     const restore = (): null => {
-      unboundObstacles = priorObstacles
+      run.unboundObstacles = priorObstacles
       inputs.clear()
       for (const name of priorInputs) inputs.add(name)
       return null
@@ -13718,14 +13808,14 @@ function bindCatalogCheckTree(
         return result.expression
       }
     }
-    const outer = unboundObstacles
-    unboundObstacles = { context: false, other: false, waits: [] }
-    let value: Bound, obstacles: typeof unboundObstacles
+    const outer = run.unboundObstacles
+    run.unboundObstacles = { context: false, other: false, waits: [] }
+    let value: Bound, obstacles: Obstacles
     try {
       value = bind(node)
     } finally {
-      obstacles = unboundObstacles
-      unboundObstacles = {
+      obstacles = run.unboundObstacles
+      run.unboundObstacles = {
         context: outer.context || obstacles.context,
         other: outer.other || obstacles.other,
         waits: [...outer.waits, ...obstacles.waits],
@@ -13749,16 +13839,16 @@ function bindCatalogCheckTree(
   }
   // An expression that binds once collation behavior is assumed needs only the collation provider.
   const collationProviderBinding = (node: unknown) => {
-    if (assumeCollationProvider) return null
-    assumeCollationProvider = true
-    collationAssumedBeyondStrictCalls = false
+    if (run.assumeCollationProvider) return null
+    run.assumeCollationProvider = true
+    run.collationAssumedBeyondStrictCalls = false
     try {
       const value = bind(node)
       return value.type === 'pg_catalog.bool' && value.value !== null
-        ? { expression: value.value, strictCallsOnly: !collationAssumedBeyondStrictCalls }
+        ? { expression: value.value, strictCallsOnly: !run.collationAssumedBeyondStrictCalls }
         : null
     } finally {
-      assumeCollationProvider = false
+      run.assumeCollationProvider = false
     }
   }
   const hasMoneyArrayElement = (type: string): boolean => {
@@ -13801,7 +13891,8 @@ function bindCatalogCheckTree(
         ? [profile.subtypeEnum.schema, profile.subtypeEnum.name]
         : catalogTypeNames(stored ? rangeSubtypeCarrierIdentity(profile) : profile.subtype)
     if (!names) return null
-    const converted = bindCatalogCheck(
+    const converted = bindCatalogCheckIn(
+      run,
       [
         {
           name: '__pgsid_range_text_bound',
@@ -13855,7 +13946,8 @@ function bindCatalogCheckTree(
     const key = JSON.stringify([type, stored])
     if (compositeConversions.has(key)) return compositeConversions.get(key)!
     compositeConversions.set(key, null)
-    const parsed = bindCatalogCheck(
+    const parsed = bindCatalogCheckIn(
+      run,
       [
         {
           name: '__pgsid_array_text_element',
@@ -14018,15 +14110,15 @@ function bindCatalogCheckTree(
     return literalOrigin === 'stored' ? (annotate(expression) as EvalBoolExpression) : expression
   }
   if (result === 'value') {
-    const outer = unboundObstacles
+    const outer = run.unboundObstacles
     const bound = new Set(inputs)
-    unboundObstacles = { context: false, other: false, waits: [] }
-    let value: Bound, obstacles: typeof unboundObstacles
+    run.unboundObstacles = { context: false, other: false, waits: [] }
+    let value: Bound, obstacles: Obstacles
     try {
       value = bind(root)
     } finally {
-      obstacles = unboundObstacles
-      unboundObstacles = {
+      obstacles = run.unboundObstacles
+      run.unboundObstacles = {
         context: outer.context || obstacles.context,
         other: outer.other || obstacles.other,
         waits: [...outer.waits, ...obstacles.waits],
