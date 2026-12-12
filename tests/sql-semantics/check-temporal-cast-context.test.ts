@@ -173,7 +173,7 @@ it('matches selected temporal casts through declared session zones, DST transiti
       ),
     )
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
-      callables = [...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!))],
+      callables = [...new Set(groups.flatMap((g) => g.callables ?? []))],
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
@@ -377,7 +377,7 @@ it('casts already-projected dates without repeating date input validation before
         ),
       ),
       evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
-      callables = [...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!))],
+      callables = [...new Set(groups.flatMap((g) => g.callables ?? []))],
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,

@@ -169,9 +169,7 @@ it('matches SQL datetime templates, native input grammar, calendars, zone prefix
       source: assembleWrittenCheckRust({
         source: evaluatorSource,
         callsTimezone: groups.some((g) => g.callsTimezone),
-        callables: [
-          ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-        ],
+        callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
       }),
       requiresRegex: false,
     }
@@ -421,9 +419,7 @@ it('preserves parsing validation order, offset boundaries and template independe
         source: assembleWrittenCheckRust({
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
         requiresRegex: false,
       }

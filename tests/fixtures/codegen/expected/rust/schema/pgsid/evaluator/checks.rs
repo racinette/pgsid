@@ -552,10 +552,6 @@ pub fn timestamptz(value: &super::super::Timestamptz) -> TimestamptzValue {
     }
 }
 
-pub fn time(value: &super::super::Time) -> TimeValue {
-    make_time_value(value.microseconds())
-}
-
 const INVALID_TEXT_REPRESENTATION: u32 = 3484946;
 
 pub fn enumeration(ordinal: i32) -> EnumValue {

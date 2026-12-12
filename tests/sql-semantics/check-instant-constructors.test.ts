@@ -387,9 +387,7 @@ it('matches native local and instant constructors with numeric timezone grammar,
         source: assembleWrittenCheckRust({
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
         requiresRegex: false,
       }

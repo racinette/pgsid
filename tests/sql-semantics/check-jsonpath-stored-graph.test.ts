@@ -9,14 +9,22 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 import { jsonpathStoragePaths } from './check-jsonpath-storage-fixtures.js'
 import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
+import { rustCalls } from '../support/rust-evaluator-calls.js'
 
 const packet = 'artifacts/goal-checks/jsonpath-stored-graph-active'
 const literal = (s: string) => "'" + s.replaceAll("'", "''") + "'"
+// The reads of a JSONPath from its text, which stored and captured paths never need.
+const textReads = new Set([
+  'jsonpath_from_text',
+  'jsonpath_from_stored_text',
+  'jsonpath_from_coerced_source_utf8',
+])
 const contexts = [{ defaultCollation: 'C' as const, serverEncoding: 'UTF8' as const }, {}]
 const known = (value: string | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
@@ -91,16 +99,17 @@ it('builds captured JSONPath node families and recursive containers without repa
             expression,
           })
         }
-    const groups = contexts.map((ctx, index) =>
-      prepareCheckRustGroup(
+    const prepared = contexts.map((ctx, index) =>
+      prepareCheckRustGroupParts(
         plans.slice(index * forms.length * 2, (index + 1) * forms.length * 2),
         ctx,
       ),
     )
-    for (const group of groups) {
+    const groups = prepared.map(({ group }) => group)
+    for (const { group, parts } of prepared) {
       expect(group.requiresRegex).toBe(false)
-      expect(group.evaluatorSource).not.toMatch(
-        /\bjsonpath_from_(?:text|stored_text|coerced_source_utf8)\(/u,
+      expect(rustCalls(parts!.evaluatorItems).filter((call) => textReads.has(call.name))).toEqual(
+        [],
       )
     }
     const evaluatorSource = groups.map((g) => g.evaluatorSource).join('\n'),
@@ -111,9 +120,7 @@ it('builds captured JSONPath node families and recursive containers without repa
         source: assembleWrittenCheckRust({
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
       }
     for (const [index, check] of group.checks.entries())
@@ -232,15 +239,16 @@ it('executes captured grouping without a text round trip while retaining source-
             expression: portableCheckAtoms(lowered.expression),
           })
         }
-    const groups = contexts.map((ctx, index) =>
-      prepareCheckRustGroup(
+    const prepared = contexts.map((ctx, index) =>
+      prepareCheckRustGroupParts(
         plans.slice(index * forms.length * 2, (index + 1) * forms.length * 2),
         ctx,
       ),
     )
-    for (const group of groups)
-      expect(group.evaluatorSource).not.toMatch(
-        /\bjsonpath_from_(?:text|stored_text|coerced_source_utf8)\(/u,
+    const groups = prepared.map(({ group }) => group)
+    for (const { parts } of prepared)
+      expect(rustCalls(parts!.evaluatorItems).filter((call) => textReads.has(call.name))).toEqual(
+        [],
       )
     const executor = builtinMetadata(
       'function:["pg_catalog","jsonb_path_query_first"](pg_catalog.jsonb,pg_catalog.jsonpath,pg_catalog.jsonb,pg_catalog.bool)',
@@ -255,10 +263,7 @@ it('executes captured grouping without a text round trip while retaining source-
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
           requiresRegex: true,
-          callables: [
-            executor.rustName,
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [executor.rustName, ...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
       }
     for (const [index, check] of group.checks.entries())

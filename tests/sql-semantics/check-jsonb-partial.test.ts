@@ -264,9 +264,7 @@ it('retains nonnull JSONB builders through owned carriers without hiding convers
       }
     }
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n')
-    const callables = [
-      ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-    ]
+    const callables = [...new Set(groups.flatMap((g) => g.callables ?? []))]
     const group = {
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,

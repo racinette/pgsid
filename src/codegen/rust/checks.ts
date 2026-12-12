@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import {
@@ -14,7 +13,7 @@ import {
   checkRustTextInput,
   checkRustValueType,
 } from '../shared/check-rust-value-types.js'
-import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
+import { prepareCheckRustGroupParts } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
@@ -27,7 +26,6 @@ import {
   serverCheckGroups,
 } from '../shared/check-inputs.js'
 import {
-  printItem,
   rust,
   type RustExpression,
   type RustItem,
@@ -35,7 +33,7 @@ import {
   type RustStatement,
   type RustType,
 } from './ast.js'
-import { splitRustItems, type RustSourceModule } from './evaluator.js'
+import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
 import { isCatalogVectorType } from '../../sql-semantics/expressions.js'
 import { rustDeclaredType } from './type-mapping.js'
@@ -45,7 +43,7 @@ import { rustEnumVariants } from './names.js'
 // read a struct of its columns' public values, a domain's checks its value, each converted to the
 // evaluator's value of its type as the server reads a parameter.
 
-type Prepared = ReturnType<typeof prepareCheckRustGroup>
+type Prepared = ReturnType<typeof prepareCheckRustGroupParts>['group']
 type PreparedCheck = Prepared['checks'][number]
 type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
 
@@ -71,11 +69,6 @@ export interface RustCheckPlan {
   containers: RustCheckContainers
   /** The evaluator's checks module, once every generated check has named its converters. */
   module: () => RustSourceModule | null
-}
-
-const asset = (name: string): string => {
-  const source = new URL(`./assets/${name}`, import.meta.url)
-  return readFileSync(existsSync(source) ? source : new URL(`./${name}`, import.meta.url), 'utf8')
 }
 
 /** Every CHECK of the catalog's tables and domains, prepared for the evaluator at once. */
@@ -162,7 +155,7 @@ export function planRustChecks(
       },
     })),
   )
-  const prepared = prepareCheckRustGroup(flat, context)
+  const { group: prepared, parts } = prepareCheckRustGroupParts(flat, context)
   let index = 0
   groups_ = groups.map((group) => {
     const planned = entries.get(group)!.map(({ owner, plan }) => ({
@@ -197,16 +190,14 @@ export function planRustChecks(
     module: () => ({
       name: 'checks',
       dependencies: ['checkruntime', 'pg_catalog'],
-      items: splitRustItems(
-        [
-          ...(prepared.evaluatorSource ? [prepared.evaluatorSource] : []),
-          ...(prepared.sharedDeclarations ?? []).flatMap((declaration) =>
-            declaration.items.map((item) => printItem(item)),
-          ),
-          asset('check-inputs.rs'),
-          ...containers.items.map((item) => printItem(item)),
-        ].join('\n'),
-      ),
+      items: [
+        ...rustSourceItems(parts?.evaluatorItems ?? []),
+        ...rustSourceItems(
+          (prepared.sharedDeclarations ?? []).flatMap((declaration) => declaration.items),
+        ),
+        ...rustCheckInputItems(),
+        ...rustSourceItems(containers.items),
+      ],
     }),
   }
 }

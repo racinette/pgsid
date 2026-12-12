@@ -1126,6 +1126,7 @@ export function renderRustSchemaArtifacts(
     return {
       path: join(directory, `${rustSchemaModule(schema, { modules })}.rs`),
       content: printRustFile(items),
+      items,
     }
   })
   return [
@@ -1145,10 +1146,10 @@ export function renderRustSchemaArtifacts(
         [{ path: 'allow', arguments: ['dead_code', 'unused_imports'] }],
       ),
     },
-    ...artifacts,
+    ...artifacts.map(({ path, content }) => ({ path, content })),
     ...rustValueArtifacts(
       join(directory, 'pgsid'),
-      artifacts.map((artifact) => artifact.content),
+      artifacts.flatMap((artifact) => artifact.items),
       (() => {
         const checks = checkPlan.module()
         return { ...needs, ...(checks ? { checks } : {}) }

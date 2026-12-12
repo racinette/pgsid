@@ -193,9 +193,7 @@ it('decides default-collation casing and regex only under a declared C ctype in 
       }
     }
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n')
-    const callables = [
-      ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-    ]
+    const callables = [...new Set(groups.flatMap((g) => g.callables ?? []))]
     await runCheckParity(
       directory,
       'pgsid-default-ctype',

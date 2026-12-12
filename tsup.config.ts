@@ -16,7 +16,6 @@ export default defineConfig((overrides) => {
     // The Rust assets sit beside the bundle where the Rust generator looks for them.
     async onSuccess() {
       await cp('src/codegen/rust/assets/values', join(outDir, 'values'), { recursive: true })
-      await cp('src/codegen/rust/assets/check-inputs.rs', join(outDir, 'check-inputs.rs'))
     },
   }
 })

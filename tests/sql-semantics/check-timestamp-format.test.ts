@@ -343,9 +343,7 @@ it('matches local and instant timestamp templates with explicit locale and timez
         source: assembleWrittenCheckRust({
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
         requiresRegex: false,
       }
@@ -621,9 +619,7 @@ it.skipIf(!functions.some((fn) => fn.args[0] === 'pg_catalog.timestamptz'))(
           source: assembleWrittenCheckRust({
             source: evaluatorSource,
             callsTimezone: groups.some((g) => g.callsTimezone),
-            callables: [
-              ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-            ],
+            callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
           }),
           requiresRegex: false,
         }

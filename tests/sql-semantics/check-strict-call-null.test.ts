@@ -300,7 +300,7 @@ it('uses catalog strictness across scalar and container calls without discarding
     for (const g of groups)
       for (const check of g.checks) expect(check.kind, JSON.stringify(check)).toBe('supported')
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
-      callables = [...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!))],
+      callables = [...new Set(groups.flatMap((g) => g.callables ?? []))],
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,

@@ -525,7 +525,9 @@ expression handled and another not; the suites mostly take one feature at a time
       hashed strategy's group order, which of equal-comparing rows a group or DISTINCT ON keeps, and
       INTERSECT's input order by estimated groups when an input fails or is empty. A coerced input
       that is itself a set operation, sort or limit stays with the server.)
-- [ ] Split the Rust output into items.
+- [x] Split the Rust output into items. (The Rust parser outlines the evaluator and the hand-written
+      Rust carried beside it when the package is built; generated items are read from their trees;
+      tests read the evaluator's items and callables instead of matching its text.)
 - [x] Rust matches a composite value with its type by the type's name alone, not its schema, so two
       schemas' types (or tables' row types) of one name could be mixed up.
 - [x] For a domain whose checks read no input, the Rust output leaves its value parameter unused,

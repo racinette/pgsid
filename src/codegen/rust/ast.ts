@@ -806,6 +806,296 @@ export function rustBareExpressionNames(items: readonly RustItem[]): Set<string>
   return names
 }
 
+// The paths an item names outside itself, in types, expressions and patterns, with the names
+// macros are called by. A one-segment path a local binding shadows names the binding, so it is left
+// out; so are field and method names, which belong to a value's type. An identifier pattern binds.
+// Attributes and use declarations, held as text, name nothing.
+export function rustItemPaths(root: RustItem): string[][] {
+  const paths: string[][] = []
+  const scopes: Set<string>[] = []
+  const scoped = (body: () => void): void => {
+    scopes.push(new Set())
+    body()
+    scopes.pop()
+  }
+  const path = (segments: readonly string[]): void => {
+    if (segments.length === 1 && scopes.some((scope) => scope.has(segments[0]!))) return
+    paths.push([...segments])
+  }
+  const type = (node: RustType): void => {
+    switch (node.kind) {
+      case 'path':
+        path(node.path)
+        node.generics?.forEach(type)
+        return
+      case 'reference':
+      case 'slice':
+        type(node.type)
+        return
+      case 'tuple':
+        node.items.forEach(type)
+        return
+      case 'impl':
+      case 'dyn':
+        node.bounds.forEach(type)
+        return
+      case 'function':
+        node.parameters.forEach(type)
+        if (node.result) type(node.result)
+        return
+      case 'infer':
+      case 'lifetime':
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  const pattern = (node: RustPattern): void => {
+    switch (node.kind) {
+      case 'ident':
+        scopes.at(-1)!.add(node.name)
+        return
+      case 'wild':
+        return
+      case 'path':
+        path(node.path)
+        return
+      case 'tuple-struct':
+        path(node.path)
+        node.items.forEach(pattern)
+        return
+      case 'struct':
+        path(node.path)
+        for (const field of node.fields)
+          if (field.pattern) pattern(field.pattern)
+          else scopes.at(-1)!.add(field.name)
+        return
+      case 'tuple':
+      case 'or':
+        node.items.forEach(pattern)
+        return
+      case 'literal':
+        expression(node.value)
+        return
+      case 'reference':
+        pattern(node.pattern)
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  const statements = (list: readonly RustStatement[]): void =>
+    scoped(() => {
+      for (const statement of list)
+        switch (statement.kind) {
+          case 'let':
+            if (statement.type) type(statement.type)
+            if (statement.value) expression(statement.value)
+            if (statement.else) statements(statement.else)
+            pattern(statement.pattern)
+            break
+          case 'expression':
+            expression(statement.value)
+            break
+          case 'item':
+            item(statement.item)
+            break
+          case 'for':
+            expression(statement.iterable)
+            scoped(() => {
+              pattern(statement.pattern)
+              statements(statement.body)
+            })
+            break
+          case 'while':
+            expression(statement.condition)
+            statements(statement.body)
+            break
+          default:
+            unreachable(statement)
+        }
+    })
+  const expression = (node: RustExpression): void => {
+    switch (node.kind) {
+      case 'path':
+        path(node.path)
+        node.generics?.forEach(type)
+        return
+      case 'string':
+      case 'number':
+      case 'bool':
+      case 'char':
+        return
+      case 'qualified':
+        type(node.type)
+        type(node.trait)
+        paths.push([node.name])
+        return
+      case 'call':
+        expression(node.callee)
+        node.arguments.forEach(expression)
+        return
+      case 'method':
+        expression(node.receiver)
+        node.generics?.forEach(type)
+        node.arguments.forEach(expression)
+        return
+      case 'field':
+        expression(node.receiver)
+        return
+      case 'index':
+        expression(node.receiver)
+        expression(node.index)
+        return
+      case 'struct':
+        path(node.path)
+        // A field written without a value takes the binding of its own name.
+        for (const field of node.fields)
+          if (field.value) expression(field.value)
+          else path([field.name])
+        if (node.base) expression(node.base)
+        return
+      case 'tuple':
+      case 'array':
+        node.items.forEach(expression)
+        return
+      case 'macro':
+        paths.push([node.name])
+        node.arguments.forEach(expression)
+        return
+      case 'unary':
+        expression(node.operand)
+        return
+      case 'binary':
+        expression(node.left)
+        expression(node.right)
+        return
+      case 'cast':
+        expression(node.value)
+        type(node.type)
+        return
+      case 'try':
+      case 'await':
+      case 'paren':
+        expression(node.value)
+        return
+      case 'closure':
+        scoped(() => {
+          for (const parameter of node.parameters) {
+            if (parameter.type) type(parameter.type)
+            pattern(parameter.pattern)
+          }
+          expression(node.body)
+        })
+        return
+      case 'block':
+        statements(node.statements)
+        return
+      case 'if':
+        expression(node.condition)
+        statements(node.then)
+        if (Array.isArray(node.else)) statements(node.else)
+        else if (node.else) expression(node.else)
+        return
+      case 'if-let':
+        expression(node.value)
+        scoped(() => {
+          pattern(node.pattern)
+          statements(node.then)
+        })
+        if (node.else) statements(node.else)
+        return
+      case 'match':
+        expression(node.value)
+        for (const arm of node.arms)
+          scoped(() => {
+            pattern(arm.pattern)
+            if (arm.guard) expression(arm.guard)
+            expression(arm.body)
+          })
+        return
+      case 'return':
+        if (node.value) expression(node.value)
+        return
+      case 'range':
+        if (node.from) expression(node.from)
+        if (node.to) expression(node.to)
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  const generics = (list: readonly RustGeneric[] = []): void => {
+    for (const generic of list) generic.bounds?.forEach(type)
+  }
+  const where = (clauses: RustFunction['where'] = []): void => {
+    for (const clause of clauses) {
+      type(clause.type)
+      clause.bounds.forEach(type)
+    }
+  }
+  const fields = (list: readonly RustField[]): void => {
+    for (const field of list) type(field.type)
+  }
+  const item = (node: RustItem): void => {
+    switch (node.kind) {
+      case 'use':
+        return
+      case 'struct':
+        generics(node.generics)
+        fields(node.fields.items)
+        return
+      case 'enum':
+        generics(node.generics)
+        for (const variant of node.variants) if (variant.fields) fields(variant.fields.items)
+        return
+      case 'impl':
+        generics(node.generics)
+        if (node.trait) type(node.trait)
+        type(node.type)
+        where(node.where)
+        for (const member of node.items)
+          if (member.kind === 'fn') item(member)
+          else if (member.kind === 'type') type(member.type)
+          else if (member.kind === 'const') {
+            type(member.type)
+            expression(member.value)
+          } else path(member.path)
+        return
+      case 'fn':
+        scoped(() => {
+          generics(node.generics)
+          where(node.where)
+          for (const parameter of node.parameters) {
+            type(parameter.type)
+            pattern(parameter.pattern)
+          }
+          if (node.result) type(node.result)
+          if (node.body) statements(node.body)
+        })
+        return
+      case 'type':
+        generics(node.generics)
+        type(node.type)
+        return
+      case 'const':
+        type(node.type)
+        expression(node.value)
+        return
+      case 'mod':
+        node.items?.forEach(item)
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  item(root)
+  return paths
+}
+
+/** Every segment of the paths an item names outside itself. */
+export const rustItemNames = (item: RustItem): Set<string> => new Set(rustItemPaths(item).flat())
+
 const unreachable = (node: never): never => {
   throw new Error(`Unhandled Rust syntax node: ${JSON.stringify(node)}`)
 }

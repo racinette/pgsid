@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   printRustFile,
   rust,
+  rustItemPaths,
   type RustExpression,
   type RustItem,
   type RustPattern,
@@ -51,6 +52,20 @@ export const rustNumericRoots = [
   'checkruntime::sql_error_message',
 ] as const
 
+// The values module's types that call the evaluator, and the evaluator's modules generated code
+// calls.
+const evaluatorValues = new Set(['Numeric', 'Tsvector', 'Tsquery', 'Xml', 'Jsonpath', 'Aclitem'])
+const evaluatorModules = new Set(['checkruntime', 'pg_catalog', 'checks'])
+
+// The dimension counts a union of arrays is named by, `Array1Or2` for one or two; none for a name
+// of another type.
+const dimensionCounts = (name: string): number[] | null => {
+  const counts = name.startsWith('Array') ? name.slice('Array'.length).split('Or') : []
+  return counts.length > 1 && counts.every((count) => /^\d$/u.test(count))
+    ? counts.map(Number)
+    : null
+}
+
 const source = (name: string): string => {
   const asset = new URL(`./assets/values/${name}`, import.meta.url)
   return readFileSync(
@@ -61,36 +76,36 @@ const source = (name: string): string => {
 
 /**
  * The values module, with the values that call the CHECK evaluator, and the evaluator itself, only
- * where generated code names one of them. Code rendered apart from `contents`, such as queries,
- * names what `needs` adds.
+ * where generated items name one of them. Code rendered apart from `items`, such as queries, names
+ * what `needs` adds.
  */
 export const rustValueArtifacts = (
   directory: string,
-  contents: readonly string[],
+  items: readonly RustItem[],
   needs: { evaluator?: boolean; unions?: readonly string[]; checks?: RustSourceModule } = {},
 ): { path: string; content: string }[] => {
+  // What the items' paths name after a segment, such as the values module's or the evaluator's.
+  const paths = items.flatMap(rustItemPaths)
+  const after = (segment: string): string[][] =>
+    paths.flatMap((path) =>
+      path.flatMap((name, index) =>
+        name === segment && index + 1 < path.length ? [path.slice(index + 1)] : [],
+      ),
+    )
+  const named = after('pgsid').map((rest) => rest[0]!)
   // Each set of dimension counts a generated type names, as its own enum.
   const unions = [
-    ...new Set([
-      ...(needs.unions ?? []),
-      ...contents.flatMap((content) =>
-        [...content.matchAll(/\bpgsid::(Array\d(?:Or\d)+)\b/gu)].map((match) => match[1]!),
-      ),
-    ]),
+    ...new Set([...(needs.unions ?? []), ...named.filter((name) => dimensionCounts(name))]),
   ].sort()
-  const values =
-    needs.evaluator === true ||
-    contents.some((content) =>
-      /\bpgsid::(?:Numeric|Tsvector|Tsquery|Xml|Jsonpath|Aclitem)\b/u.test(content),
-    )
+  const values = needs.evaluator === true || named.some((name) => evaluatorValues.has(name))
   // What generated code calls in the evaluator, besides the values.
-  const called = contents.flatMap((content) =>
-    [
-      ...content.matchAll(
-        /\bevaluator::(checkruntime|pg_catalog|checks)::([A-Za-z_][A-Za-z0-9_]*)/gu,
+  const called = [
+    ...new Set(
+      after('evaluator').flatMap(([module, name]) =>
+        name && evaluatorModules.has(module!) ? [`${module}::${name}`] : [],
       ),
-    ].map((match) => `${match[1]}::${match[2]}`),
-  )
+    ),
+  ]
   const evaluator = values || called.length > 0
   return [
     {
@@ -135,7 +150,7 @@ export const rustValueArtifacts = (
 // count. An array of another count is a dimension error, and the empty array reads as the variant
 // of the lowest count.
 function dimensionUnion(name: string): RustItem[] {
-  const counts = name.slice('Array'.length).split('Or').map(Number)
+  const counts = dimensionCounts(name)!
   const t = rust.path('T')
   const nested = (depth: number): RustType => (depth === 0 ? t : rust.vec(nested(depth - 1)))
   const self = rust.generic(name, t)

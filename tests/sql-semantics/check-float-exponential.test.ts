@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
+} from '../../src/codegen/shared/check-rust-source.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { type FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import {
@@ -14,6 +17,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { rustCalls } from '../support/rust-evaluator-calls.js'
 
 const value = (value: bigint | string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -171,9 +175,15 @@ describe('float8 exponentials, logarithms, roots and powers under the declared m
       }
     })
     const group = prepareCheckRustGroup(checks, context)
-    expect(prepareCheckRustGroup(checks).evaluatorSource).toMatch(
-      /sql__pg_catalog__dexp__we7o\([^()]*, false\)/u,
-    )
+    expect(
+      rustCalls(prepareCheckRustGroupParts(checks).parts!.evaluatorItems).some(
+        (call) =>
+          call.name === 'sql__pg_catalog__dexp__we7o' &&
+          call.arguments.length > 1 &&
+          call.arguments.at(-1)!.kind === 'bool' &&
+          !(call.arguments.at(-1) as { value: boolean }).value,
+      ),
+    ).toBe(true)
     for (const [index, check] of group.checks.entries())
       expect(check.kind, constraints[index]!.name).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

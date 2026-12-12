@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import {
   checkEvaluatorTextAssets,
   readCheckEvaluatorTexts,
 } from '../shared/check-evaluator-assets.js'
+import { checkRustAsset } from '../shared/check-rust-assets.js'
 import type { CheckRustSource } from '../shared/check-rust-source.js'
+import { printItem, rustItemNames, type RustItem } from './ast.js'
 
 // The CHECK evaluator's Rust source, carried by generated Rust as modules of its own, pruned to
 // the items the generated code reaches. The evaluator's modules hold only top-level functions,
@@ -22,167 +26,167 @@ export interface RustSourceModule {
   items: readonly RustSourceItem[]
 }
 
-const identifier = /[A-Za-z_][A-Za-z0-9_]*/uy
+// A top-level item as the Rust parser outlines it: where it ends in its file, what it declares,
+// the names its paths and macros reach, and the bare identifier patterns that name a constant
+// where one of that name is declared and bind otherwise.
+type OutlinedItem = {
+  kind: string
+  name: string | null
+  end: number
+  references: string[]
+  paths: string[][]
+  patterns: string[]
+}
 
 /**
- * The top-level items of Rust source, each with the comments and attributes before it, the name
- * it declares and every identifier it holds outside literals and comments. An item without a
- * name, such as a use declaration, is kept with any module that keeps an item.
+ * The top-level items of each Rust source, parsed: each item's text runs from the end of the item
+ * before it, so that it holds the comments before it, and text after a file's last item stays with
+ * the module as an item without a name.
  */
-export function splitRustItems(source: string): RustSourceItem[] {
-  const items: RustSourceItem[] = []
-  let start = 0
-  let depth = 0
-  let tokens: string[] = []
-  let names = new Set<string>()
-  // Names the item binds, as a local, a parameter or a field, and names it calls: a name only
-  // bound refers to nothing outside the item.
-  let bound = new Set<string>()
-  let called = new Set<string>()
-  let previous = ''
-  let index = 0
-  const finish = (end: number) => {
-    const text = source.slice(start, end).trim()
-    if (text) {
-      const keyword = tokens.findIndex((token) =>
-        ['fn', 'struct', 'enum', 'const', 'static', 'type', 'trait', 'union', 'mod'].includes(
-          token,
-        ),
-      )
-      const name = keyword >= 0 ? (tokens[keyword + 1] ?? null) : null
-      for (const item of bound) if (!called.has(item) && item !== name) names.delete(item)
-      items.push({ name, text, names })
-    }
-    start = end
-    tokens = []
-    names = new Set()
-    bound = new Set()
-    called = new Set()
-    previous = ''
-  }
-  while (index < source.length) {
-    const char = source[index]!
-    const next = source[index + 1]
-    if (char === '/' && next === '/') {
-      const end = source.indexOf('\n', index)
-      index = end < 0 ? source.length : end + 1
-      continue
-    }
-    if (char === '/' && next === '*') {
-      let level = 1
-      index += 2
-      while (index < source.length && level > 0) {
-        if (source.startsWith('/*', index)) (level++, (index += 2))
-        else if (source.startsWith('*/', index)) (level--, (index += 2))
-        else index++
-      }
-      continue
-    }
-    const raw = /^b?r(#*)"/u.exec(source.slice(index, index + 260))
-    if (raw && (index === 0 || !/[A-Za-z0-9_]/u.test(source[index - 1]!))) {
-      const close = `"${raw[1]}`
-      const end = source.indexOf(close, index + raw[0].length)
-      index = end + close.length
-      continue
-    }
-    if (
-      char === '"' ||
-      (char === 'b' && next === '"' && !/[A-Za-z0-9_]/u.test(source[index - 1] ?? ''))
-    ) {
-      index += char === 'b' ? 2 : 1
-      while (source[index] !== '"') index += source[index] === '\\' ? 2 : 1
-      index++
-      continue
-    }
-    if (char === "'") {
-      // A character literal, or a lifetime, which is an identifier after the quote.
-      const literal = /^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^\\'])'/u.exec(
-        source.slice(index, index + 12),
-      )
-      index += literal ? literal[0].length : 1
-      continue
-    }
-    if (char === '{' || char === '(' || char === '[') depth++
-    else if (char === '}' || char === ')' || char === ']') {
-      depth--
-      if (depth === 0 && char === '}') {
-        index++
-        // A struct or enum body ends the item; so does a function's, unless a semicolon follows.
-        const rest = /^\s*;/u.exec(source.slice(index))
-        if (rest) index += rest[0].length
-        finish(index)
-        continue
-      }
-    } else if (char === ';' && depth === 0) {
-      index++
-      finish(index)
-      continue
-    }
-    identifier.lastIndex = index
-    const word = identifier.exec(source)
-    if (word && (index === 0 || !/[A-Za-z0-9_]/u.test(source[index - 1]!))) {
-      if (depth === 0) tokens.push(word[0])
-      names.add(word[0])
-      index += word[0].length
-      // A path, a call or a struct after `let` is a pattern naming an outside item.
-      const after = /^\s*(::|:|\(|\{)?/u.exec(source.slice(index, index + 64))![1]
-      if (after === '(') called.add(word[0])
-      if (
-        after === ':' ||
-        (after === undefined && ['let', 'for', 'mut'].includes(previous) && word[0] !== 'self')
-      )
-        bound.add(word[0])
-      previous = word[0]
-      continue
-    }
-    if (!/\s/u.test(char)) previous = char
-    index++
-  }
-  finish(source.length)
-  return items
+export function outlineRustSources(
+  sources: readonly string[],
+): (OutlinedItem & { text: string })[][] {
+  const { files } = JSON.parse(
+    parseRust(
+      JSON.stringify({ schemaVersion: 1, outline: sources }),
+      checkRustAsset('check-rust-parser.wasm'),
+    ),
+  ) as { files: OutlinedItem[][] }
+  return files.map((items, index) => {
+    const source = sources[index]!
+    let start = 0
+    const outlined = items.map((item) => {
+      const text = source.slice(start, item.end).trim()
+      start = item.end
+      return { ...item, text }
+    })
+    const rest = source.slice(start).trim()
+    return rest
+      ? [
+          ...outlined,
+          {
+            kind: 'other',
+            name: null,
+            end: source.length,
+            references: [],
+            paths: [],
+            patterns: [],
+            text: rest,
+          },
+        ]
+      : outlined
+  })
 }
 
-// The maintained modules as the package ships them, split when it is built.
+/** Generated items as the pruner reads them, each printed and with the names its tree reaches. */
+export function rustSourceItems(items: readonly RustItem[]): RustSourceItem[] {
+  return items.map((item) => ({
+    name: item.kind === 'use' || item.kind === 'impl' ? null : item.name,
+    text: printItem(item),
+    names: rustItemNames(item),
+  }))
+}
+
+// The maintained modules as the package ships them, outlined when it is built, with the
+// hand-written files generated code carries beside them: the checks module's input adapters, and
+// the support an expression file appends after its functions.
+type IndexedItem = { name: string | null; names: string[] }
 type EvaluatorIndex = {
-  name: string
-  dependencies: readonly string[]
-  items: { name: string | null; names: string[] }[]
-}[]
+  modules: { name: string; dependencies: readonly string[]; items: IndexedItem[] }[]
+  checkInputs: IndexedItem[]
+  // The evaluator items the expression support names, by their path from the evaluator's root.
+  expressionSupport: { roots: string[] }
+}
+
+const declarations = (items: readonly OutlinedItem[]): Map<string, string> =>
+  new Map(items.flatMap((item) => (item.name ? [[item.name, item.kind] as const] : [])))
+
+// What an item names among the declarations it sees, or among all it reaches where those are not
+// all known; a bare pattern names a constant or a unit struct only.
+const named = (
+  item: OutlinedItem,
+  seen: readonly Map<string, string>[],
+  open = false,
+): string[] => [
+  ...new Set([
+    ...item.references.filter((name) => open || seen.some((names) => names.has(name))),
+    ...item.patterns.filter((name) =>
+      seen.some((names) => ['const', 'static', 'struct'].includes(names.get(name) ?? '')),
+    ),
+  ]),
+]
 
 export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buffer> {
+  const files = source.modules.flatMap((module) =>
+    module.files.map((file) => ({ module: module.name, source: file.source })),
+  )
+  const [checkInputs, expressionSupport] = ['check-inputs.rs', 'expression-support.rs'].map(
+    (name) => readFileSync(new URL(`./assets/${name}`, import.meta.url), 'utf8'),
+  ) as [string, string]
+  const outlined = outlineRustSources([
+    ...files.map((file) => file.source),
+    checkInputs,
+    expressionSupport,
+  ])
   const modules = source.modules.map((module) => ({
     ...module,
-    items: module.files.flatMap((file) => splitRustItems(file.source)),
+    items: files.flatMap((file, index) => (file.module === module.name ? outlined[index]! : [])),
   }))
-  // Names an item can reach; the rest of what it holds keeps nothing.
-  const declared = new Map(
-    modules.map((module) => [module.name, new Set(module.items.map((item) => item.name))]),
-  )
+  const declared = new Map(modules.map((module) => [module.name, declarations(module.items)]))
+  const inputs = outlined[files.length]!
+  const support = outlined[files.length + 1]!
   return checkEvaluatorTextAssets(
     'rust',
-    modules.map(({ name, dependencies, items }) => {
-      const seen = [name, ...dependencies].map((module) => declared.get(module)!)
-      return {
-        name,
-        dependencies,
-        items: items.map((item) => ({
-          name: item.name,
-          names: [...item.names].filter((name) => seen.some((names) => names.has(name))),
-        })),
-      }
-    }) satisfies EvaluatorIndex,
-    modules.flatMap((module) => module.items.map((item) => item.text)),
+    {
+      modules: modules.map(({ name, dependencies, items }) => {
+        const seen = [name, ...dependencies].map((module) => declared.get(module)!)
+        return {
+          name,
+          dependencies,
+          items: items.map((item) => ({ name: item.name, names: named(item, seen) })),
+        }
+      }),
+      // The checks module holds generated items beside these.
+      checkInputs: inputs.map((item) => ({
+        name: item.name,
+        names: named(
+          item,
+          [declarations(inputs), declared.get('checkruntime')!, declared.get('pg_catalog')!],
+          true,
+        ),
+      })),
+      expressionSupport: {
+        roots: [
+          ...new Set(
+            support.flatMap((item) =>
+              item.paths.flatMap((path) =>
+                path[0] === 'evaluator' && path.length >= 3 ? [`${path[1]}::${path[2]}`] : [],
+              ),
+            ),
+          ),
+        ],
+      },
+    } satisfies EvaluatorIndex,
+    [
+      ...modules.flatMap((module) => module.items.map((item) => item.text)),
+      ...inputs.map((item) => item.text),
+      expressionSupport,
+    ],
   )
 }
 
-let shipped: RustSourceModule[] | undefined
-export function rustEvaluatorModules(): readonly RustSourceModule[] {
+type Shipped = {
+  modules: RustSourceModule[]
+  checkInputs: RustSourceItem[]
+  expressionSupport: { text: string; roots: readonly string[] }
+}
+let shipped: Shipped | undefined
+function shippedEvaluator(): Shipped {
   if (!shipped) {
     const { index, text } = readCheckEvaluatorTexts<EvaluatorIndex>('rust')
     let position = 0
-    shipped = index.map((module) => ({
-      ...module,
-      items: module.items.map((item) => {
+    const items = (list: readonly IndexedItem[]): RustSourceItem[] =>
+      list.map((item) => {
         const own = position++
         return {
           name: item.name,
@@ -191,10 +195,33 @@ export function rustEvaluatorModules(): readonly RustSourceModule[] {
             return text(own)
           },
         }
-      }),
-    }))
+      })
+    const modules = index.modules.map((module) => ({ ...module, items: items(module.items) }))
+    const checkInputs = items(index.checkInputs)
+    shipped = {
+      modules,
+      checkInputs,
+      expressionSupport: { text: text(position), roots: index.expressionSupport.roots },
+    }
   }
   return shipped
+}
+
+export function rustEvaluatorModules(): readonly RustSourceModule[] {
+  return shippedEvaluator().modules
+}
+
+/** The items of the checks module's input adapters, written by hand. */
+export function rustCheckInputItems(): readonly RustSourceItem[] {
+  return shippedEvaluator().checkInputs
+}
+
+/**
+ * The support an expression file appends after its functions, written by hand, with the
+ * evaluator items it names as `module::name`.
+ */
+export function rustExpressionSupport(): { text: string; roots: readonly string[] } {
+  return shippedEvaluator().expressionSupport
 }
 
 /**
@@ -207,10 +234,6 @@ export function pruneRustEvaluator(
 ): { name: string; source: string }[] {
   const modules = [...rustEvaluatorModules(), ...extra]
   const byName = new Map(modules.map((module) => [module.name, module]))
-  const dependents = new Map<string, string[]>()
-  for (const module of modules)
-    for (const dependency of module.dependencies)
-      dependents.set(dependency, [...(dependents.get(dependency) ?? []), module.name])
   const declared = new Map<string, Map<string, number[]>>()
   for (const module of modules) {
     const names = new Map<string, number[]>()
@@ -248,7 +271,7 @@ export function pruneRustEvaluator(
       .filter((dependency) =>
         byName.get(dependency)!.items.some((_, index) => kept.get(dependency)!.has(index)),
       )
-      .map((dependency) => `use super::${dependency}::*;\n`)
+      .map((dependency) => `${printItem({ kind: 'use', path: `super::${dependency}::*` })}\n`)
       .join('')
     const unnamed = module.items.filter((item) => !item.name)
     return [
@@ -271,7 +294,7 @@ export function rustEvaluatorArtifacts(
     {
       path: join(directory, 'mod.rs'),
       content: `//! The CHECK evaluator, pruned to what the generated code calls.\n\n${modules
-        .map((module) => `pub mod ${module.name};\n`)
+        .map((module) => `${printItem({ kind: 'mod', name: module.name, visibility: 'pub' })}\n`)
         .join('')}`,
     },
     ...modules.map((module) => ({

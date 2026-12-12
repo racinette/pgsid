@@ -12,7 +12,8 @@ import { parseTree, tree, type Tree } from '../../../src/catalog/expression-tree
 import { storedRowExpression } from '../../../src/catalog/stored-row-expressions.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRustGroup } from '../../../src/codegen/shared/check-rust-source.js'
+import { prepareCheckRustGroupParts } from '../../../src/codegen/shared/check-rust-source.js'
+import { rustNames } from '../../support/rust-evaluator-calls.js'
 
 const constant = (bytes: Buffer, id: number): Tree => ({
   kind: 'CONST',
@@ -168,7 +169,7 @@ it('captures full-text values recursively across independent catalogs and change
             c.rangeTypes,
             c.compositeTypeGraph,
           )!,
-          g = prepareCheckRustGroup(
+          { group: g, parts } = prepareCheckRustGroupParts(
             [
               {
                 identity: { schema: 'public', kind: 'table', owner: name, constraint: 'stored' },
@@ -178,7 +179,11 @@ it('captures full-text values recursively across independent catalogs and change
             { serverEncoding: 'UTF8' },
           )
         expect(g.checks[0]!.kind, name).toBe('supported')
-        expect(g.evaluatorSource).not.toMatch(/tsvector_from_(?:stored_)?text|tsquery_from_text/u)
+        expect(
+          rustNames(parts!.evaluatorItems).filter((name) =>
+            /tsvector_from_(?:stored_)?text|tsquery_from_text/u.test(name),
+          ),
+        ).toEqual([])
         out.push(k.rowCoercionContext)
       }
       await pg.exec('INSERT INTO history VALUES(1)')

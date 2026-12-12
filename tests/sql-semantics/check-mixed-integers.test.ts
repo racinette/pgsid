@@ -9,13 +9,17 @@ import type { FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
+} from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
   type Input,
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
+import { rustCalls } from '../support/rust-evaluator-calls.js'
 
 const source = readFileSync(
   new URL('../../crates/check-evaluator/src/operations/pg_catalog/smallint.rs', import.meta.url),
@@ -205,14 +209,20 @@ describe('mixed smallint/integer CHECK arithmetic', () => {
         [],
         catalog.domains,
       )!
-      const group = prepareCheckRustGroup([
+      const { group, parts } = prepareCheckRustGroupParts([
         {
           expression: lowered.expression,
           identity: { schema: table.schema, kind: 'table', owner: table.name, constraint: 'probe' },
         },
       ])
       expect(group.checks[0]!.kind).toBe('supported')
-      expect(group.evaluatorSource).not.toMatch(/check_unknown\(\)|check_unresolved\(/)
+      expect(
+        rustCalls(parts!.evaluatorItems).filter(
+          (call) =>
+            (call.name === 'check_unknown' && !call.arguments.length) ||
+            call.name === 'check_unresolved',
+        ),
+      ).toEqual([])
     }
   })
 })

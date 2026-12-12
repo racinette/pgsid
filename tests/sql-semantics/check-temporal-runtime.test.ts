@@ -15,10 +15,11 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   checkRustCallableNames,
-  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
 import { isTemporalCurrentAge } from '../../src/sql-semantics/temporal-casts.js'
+import { rustNames } from '../support/rust-evaluator-calls.js'
 
 const packet = 'artifacts/goal-checks/temporal-runtime-active'
 const callables = builtinCallables().filter((item) => temporalRuntimeRequirements(item))
@@ -275,7 +276,7 @@ it('keeps reached runtime reads unknown and skipped branches definite in raw and
         }
       }),
     )
-    const group = prepareCheckRustGroup(checks, context)
+    const { group, parts } = prepareCheckRustGroupParts(checks, context)
     for (const [index, check] of group.checks.entries()) {
       expect(check.kind, names[index]).toBe('supported')
       if (check.kind === 'supported') {
@@ -286,9 +287,11 @@ it('keeps reached runtime reads unknown and skipped branches definite in raw and
         expect(check.inputs.map((i) => i.name).sort()).toEqual(inputs.sort())
       }
     }
-    expect(group.evaluatorSource).not.toMatch(
-      /sql__pg_catalog__(?:now|clock_timestamp|timeofday)__/u,
-    )
+    expect(
+      rustNames(parts!.evaluatorItems).filter((name) =>
+        /^sql__pg_catalog__(?:now|clock_timestamp|timeofday)__/u.test(name),
+      ),
+    ).toEqual([])
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     for (const name of names) {
       for (const bypass of [true, false, null])

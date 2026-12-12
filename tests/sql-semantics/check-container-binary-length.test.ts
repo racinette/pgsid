@@ -262,9 +262,7 @@ it('preserves native child send error order when an earlier encoding-dependent r
         source: assembleWrittenCheckRust({
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
       }
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
@@ -479,9 +477,7 @@ it('retains geometry and JSONPath binary lengths through casts, semantic NaNs, m
           source: evaluatorSource,
           callsTimezone: groups.some((g) => g.callsTimezone),
           requiresRegex: groups.some((g) => g.requiresRegex),
-          callables: [
-            ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-          ],
+          callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
         }),
       }
     for (const [index, c] of group.checks.entries()) expect(c.kind, names[index]).toBe('supported')

@@ -6,10 +6,14 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
+} from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { quoteContext as full, quoteProfiles as profiles } from './check-quote-fixtures.js'
+import { rustCalls } from '../support/rust-evaluator-calls.js'
 
 const packet = 'artifacts/goal-checks/generic-literal-quote-active'
 const known = (value: string | number | boolean | null) =>
@@ -174,13 +178,15 @@ it('retains output context only after a non-NULL datum and evaluates a failing a
           expression: portableCheckAtoms(lowered.expression),
         })
       }
-    const group = prepareCheckRustGroup(plans),
+    const { group, parts } = prepareCheckRustGroupParts(plans),
       fixtures: { name: string; row: Row; expected: Outcome }[] = []
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index]).toBe('supported')
-    expect([
-      ...group.evaluatorSource!.matchAll(/\bsql__pg_catalog__int4div__\w+\(/gu),
-    ]).toHaveLength(2)
+    expect(
+      rustCalls(parts!.evaluatorItems).filter((call) =>
+        call.name.startsWith('sql__pg_catalog__int4div__'),
+      ),
+    ).toHaveLength(2)
     for (const form of forms)
       for (const origin of ['source', 'stored']) {
         const base: Row = {

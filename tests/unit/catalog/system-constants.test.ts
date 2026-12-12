@@ -9,7 +9,11 @@ import { storedRowExpression } from '../../../src/catalog/stored-row-expressions
 import { parseTree, tree, type Tree } from '../../../src/catalog/expression-tree.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRustGroup } from '../../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
+} from '../../../src/codegen/shared/check-rust-source.js'
+import { rustCalls } from '../../support/rust-evaluator-calls.js'
 const node = (bytes: Buffer, width: number, byval: boolean, id = 41001): Tree => ({
   kind: 'CONST',
   fields: {
@@ -140,14 +144,18 @@ it('captures native numeric values independently of catalog IDs and leaves symbo
             c.rangeTypes,
             c.compositeTypeGraph,
           )!,
-          g = prepareCheckRustGroup([
+          { group: g, parts } = prepareCheckRustGroupParts([
             {
               identity: { schema: 'public', kind: 'table', owner: name, constraint: 'stored' },
               expression: p.expression,
             },
           ])
         expect(g.checks[0]!.kind).toBe('supported')
-        expect(g.evaluatorSource).not.toMatch(/oid_from_text\(|tid_from_text\(/u)
+        expect(
+          rustCalls(parts!.evaluatorItems).filter(
+            (call) => call.name.endsWith('oid_from_text') || call.name.endsWith('tid_from_text'),
+          ),
+        ).toEqual([])
         contexts.push(k.rowCoercionContext)
       }
       const t = c.tables.find((t) => t.name === 'symbolic')!,

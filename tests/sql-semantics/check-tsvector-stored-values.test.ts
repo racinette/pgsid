@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import { prepareCheckRustGroupParts } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import { rustNames } from '../support/rust-evaluator-calls.js'
 
 type Lexeme = { text: string; positions: number[] }
 const datum = (lexemes: readonly Lexeme[]) => {
@@ -125,13 +126,17 @@ it('captures binary-origin stored document constants through historical rows wit
             )!.expression,
           }))
         }),
-      group = prepareCheckRustGroup(plans, {
+      { group, parts } = prepareCheckRustGroupParts(plans, {
         serverEncoding: 'UTF8',
         clientEncoding: 'UTF8',
         defaultCollation: 'C',
       })
     expect(group.checks.filter((c) => c.kind === 'unsupported')).toEqual([])
-    expect(group.evaluatorSource).not.toMatch(/tsvector_from_(?:stored_)?text/u)
+    expect(
+      rustNames(parts!.evaluatorItems).filter((name) =>
+        /tsvector_from_(?:stored_)?text/u.test(name),
+      ),
+    ).toEqual([])
     const input = (value: string | number | boolean | null): Row[string] =>
       value === null ? { kind: 'Null' } : { kind: 'Value', value }
     for (const [index, sample] of samples.entries()) {

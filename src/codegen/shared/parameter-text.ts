@@ -1,28 +1,14 @@
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
-import { rustEvaluatorModules } from '../rust/evaluator.js'
+import { checkEvaluatorRuntime } from './check-evaluator-assets.js'
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
 
 // The parameter names of a pg_catalog function the evaluator implements, or null.
 export function evaluatorParameters(name: string): string[] | null {
-  const module = rustEvaluatorModules().find((item) => item.name === 'pg_catalog')
-  const item = module?.items.find((candidate) => candidate.name === name)
-  if (!item) return null
-  const open = item.text.indexOf('(', item.text.indexOf(`fn ${name}`))
-  const names: string[] = []
-  let depth = 0
-  let start = open + 1
-  for (let index = open + 1; index < item.text.length; index++) {
-    const char = item.text[index]
-    if (char === '(' || char === '<') depth++
-    else if ((char === ')' || char === '>') && depth > 0) depth--
-    else if ((char === ',' || char === ')') && depth === 0) {
-      const parameter = item.text.slice(start, index).trim()
-      if (parameter) names.push(parameter.slice(0, parameter.indexOf(':')).trim())
-      if (char === ')') break
-      start = index + 1
-    }
-  }
-  return names
+  const item = checkEvaluatorRuntime().items.find(
+    (candidate) =>
+      candidate.kind === 'function' && candidate.module === 'pg_catalog' && candidate.name === name,
+  )
+  return item?.kind === 'function' ? item.parameters.map((parameter) => parameter.name) : null
 }
 
 // The evaluator's port of the conversion the server applies to a parameter's text from the

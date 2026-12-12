@@ -14,6 +14,7 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
@@ -22,6 +23,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { rustNames } from '../support/rust-evaluator-calls.js'
 
 const profiles = [
   { name: 'operator', sql: 'a < b' },
@@ -179,9 +181,7 @@ it('preserves default ordering provenance, context, strict states and native INS
       }
     }
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n')
-    const callables = [
-      ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-    ]
+    const callables = [...new Set(groups.flatMap((g) => g.callables ?? []))]
     const group = {
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,
@@ -227,7 +227,7 @@ it('does not reinterpret explicit non-C ordering or character classification as 
         // Each binds, so a NULL argument decides its row, and defers the rest without a declared
         // ctype or a C ordering.
         expect(hasUncertain(expression), constraint.name + origin).toBe(false)
-        const group = prepareCheckRustGroup(
+        const { parts } = prepareCheckRustGroupParts(
           [
             {
               identity: {
@@ -241,7 +241,11 @@ it('does not reinterpret explicit non-C ordering or character classification as 
           ],
           { defaultCollation: 'C' },
         )
-        expect(group.evaluatorSource).not.toMatch(/sql__pg_catalog__(text_lt|lower|texticlike)__/u)
+        expect(
+          rustNames(parts?.evaluatorItems ?? []).filter((name) =>
+            /^sql__pg_catalog__(text_lt|lower|texticlike)__/u.test(name),
+          ),
+        ).toEqual([])
       }
   } finally {
     await pg.close()

@@ -78,9 +78,7 @@ it('keeps structural and ASCII range ordering known while deferring reached CRC 
       source: assembleWrittenCheckRust({
         source: evaluatorSource,
         callsTimezone: programs.some((p) => p.callsTimezone),
-        callables: [
-          ...new Set([...evaluatorSource.matchAll(/\b(sql__[a-z0-9_]+)\(/gu)].map((m) => m[1]!)),
-        ],
+        callables: [...new Set(programs.flatMap((g) => g.callables ?? []))],
       }),
       requiresRegex: false,
     }

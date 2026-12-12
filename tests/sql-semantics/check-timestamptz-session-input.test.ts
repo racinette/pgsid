@@ -180,9 +180,7 @@ it('resolves timestamptz text through the configured session time zone and date 
       source: assembleWrittenCheckRust({
         source: evaluatorSource,
         callsTimezone: groups.some((group) => group.callsTimezone),
-        callables: [
-          ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-        ],
+        callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
       }),
       requiresRegex: false,
     }
@@ -328,9 +326,7 @@ it('reads short leading date fields in the configured date order for date and ti
       source: assembleWrittenCheckRust({
         source: evaluatorSource,
         callsTimezone: groups.some((group) => group.callsTimezone),
-        callables: [
-          ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-        ],
+        callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
       }),
       requiresRegex: false,
     }
@@ -417,9 +413,7 @@ it('gives timetz text without a zone the offset of a fixed session zone', async 
       source: assembleWrittenCheckRust({
         source: evaluatorSource,
         callsTimezone: groups.some((group) => group.callsTimezone),
-        callables: [
-          ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
-        ],
+        callables: [...new Set(groups.flatMap((g) => g.callables ?? []))],
       }),
       requiresRegex: false,
     }

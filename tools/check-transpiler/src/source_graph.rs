@@ -16,10 +16,14 @@ use syn::visit::{self, Visit};
 // output they are what parsing the combined graph returns. Dialect checks read a graph's
 // syntax alone ("validate": false, or "syntax" to check each file's syntax), the source position of each node ("locations"), and the
 // types validation inferred where a dialect restricts a construct by type ("inferredTypes").
+// A request for an outline ("outline", a list of file sources) reads only its files' items.
 pub fn parse(source: &str) -> Result<String> {
     let graph: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
     if graph["schemaVersion"] != 1 {
         return Err("unsupported source graph version".into());
+    }
+    if let Some(sources) = graph.get("outline") {
+        return crate::outline::outline(sources);
     }
     if graph["locations"] == true {
         with_locations(|| parse_graph(&graph))
