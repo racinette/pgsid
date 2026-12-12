@@ -828,9 +828,15 @@ describe('evaluation protocol', () => {
     ).toEqual([{ isNull: false, value: 2, type: 'pg_catalog.int4' }])
     expect(
       await answers(
-        'SELECT (SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1) AS g',
+        'SELECT (SELECT DISTINCT x FROM (VALUES (1, 1), (1, 0)) v(x, y) WHERE 10 / y > 0 AND x = 1) AS g',
       ),
     ).toEqual([])
+    // The filter tests the cheaper equality first, so a row it rejects fails under neither plan.
+    expect(
+      await answers(
+        'SELECT (SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: 1, type: 'pg_catalog.int4' }])
   })
 
   it('a sort key without a column of the row sorts nothing, so a consumer stops early', async () => {
@@ -860,24 +866,30 @@ describe('evaluation protocol', () => {
     ).toEqual([{ isNull: false, value: 4, type: 'pg_catalog.int4' }])
   })
 
-  it('a sort WHERE may leave without keys is open only where a later row fails', async () => {
-    // A WHERE equality can make every key a constant to the planner, which then reads lazily;
-    // which equalities do is not modelled, so a failure in a row past the first is not known.
-    for (const where of ['x = 1', 'x IN (1)', 'NOT (x <> 1)'])
+  it('a sort key WHERE equates with a constant sorts nothing, so a consumer stops early', async () => {
+    // The planner holds such a key constant and drops it; with no key left there is one plan,
+    // which reads lazily and never reaches a row past the first that passes.
+    for (const where of ['x = 1', 'x IN (1)', 'NOT (x <> 1)', '10 / x > 0 AND x = 1'])
       expect(
         await answers(
           `SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE ${where} ORDER BY x LIMIT 1) AS g`,
         ),
       ).toEqual([{ isNull: false, value: 10, type: 'pg_catalog.int4' }])
-    expect(
-      await answers(
-        'SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1) AS g',
-      ),
-    ).toEqual([])
     // An uncorrelated subquery is a constant to the planner too.
     expect(
       await answers(
         'SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = (SELECT 1) ORDER BY x LIMIT 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: 10, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT (SELECT 10 / y FROM (VALUES (1, 1), (1, 0)) v(x, y) WHERE x = 1 ORDER BY x LIMIT 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: 10, type: 'pg_catalog.int4' }])
+    // A key the equality leaves free keeps the sort, which computes every row's output first.
+    expect(
+      await answers(
+        'SELECT (SELECT 10 / y FROM (VALUES (1, 1), (1, 0)) v(x, y) WHERE x = 1 ORDER BY y LIMIT 1) AS g',
       ),
     ).toEqual([])
     // ARRAY reads every row whichever way the server runs it.

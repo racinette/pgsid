@@ -7,28 +7,25 @@ import { createExpressionEvaluator } from '../../../src/query/expression-evaluat
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
 
-// The evaluator computes a closed subquery as written, while the server's planner may compute its
-// constant parts first and raise from a row the scan never reaches. That moves where an error is
-// raised, never what a value is, so a claim made from the as-written value is either confirmed by
-// the rows the server returns or never meets a row at all. Each statement here is claimed from
-// such a value and executed under both plan modes: a custom plan knows the parameter and drops
-// the arm holding the subquery, a generic plan keeps it and raises while planning it.
+// The server computes a subquery's constant parts while it plans it, a VALUES list's rows and a
+// target list included, so a part that fails makes planning fail even where the scan would never
+// reach its row. The evaluator plans each subquery as the server does, so it has no value for one
+// whose planning fails, and the walk claims nothing from it. Each statement is executed under
+// both plan modes: a custom plan knows the parameter and drops the arm holding the subquery, a
+// generic plan keeps it and fails while planning it, so the rows the server returns are the
+// guarded arm's alone.
 const statements = [
   {
     sql: "SELECT CASE WHEN $1::int > 0 THEN 'a' WHEN EXISTS (VALUES (1), (1 / 0)) THEN 'b' END AS v",
-    claim: 'notNull',
+    held: 'notNull',
   },
-  // An IN over a subquery the server may hash reads every row before it compares, and a row
-  // after the match fails only then: folding leaves that open, so the walk claims nothing, while
-  // the rows the server returns still hold the value as written.
   {
     sql: "SELECT CASE WHEN $1::int > 0 THEN 'a' WHEN 1 IN (VALUES (1), (1 / 0)) THEN 'b' END AS v",
-    claim: 'notNull',
-    open: true,
+    held: 'notNull',
   },
   {
     sql: 'SELECT CASE WHEN $1::int > 0 THEN NULL ELSE (SELECT 1 / 0 WHERE false) END AS v',
-    claim: 'alwaysNull',
+    held: 'alwaysNull',
   },
 ] as const
 
@@ -44,18 +41,14 @@ afterAll(async () => {
   if (!pg.closed) await pg.close()
 })
 
-it('claims from an as-written subquery value only what every plan confirms or never returns', async () => {
+it('claims nothing from a subquery whose planning fails', async () => {
   const evaluate = createExpressionEvaluator()
-  for (const [index, statement] of statements.entries()) {
-    const { sql, claim } = statement
+  for (const [index, { sql, held }] of statements.entries()) {
     const contract = await inferQueryContract((await parseSql(sql)).stmts![0]!.stmt!, catalog, {
       evaluate,
     })
     const output = contract.outputs[0]!
-    if ('open' in statement)
-      expect([sql, output.notNull, output.alwaysNull === true]).toEqual([sql, false, false])
-    else
-      expect([sql, claim === 'notNull' ? output.notNull : output.alwaysNull]).toEqual([sql, true])
+    expect([sql, output.notNull, output.alwaysNull === true]).toEqual([sql, false, false])
     for (const mode of ['force_custom_plan', 'force_generic_plan']) {
       await pg.exec(`SET plan_cache_mode = ${mode}`)
       const name = `plan_${index}_${mode}`
@@ -79,7 +72,7 @@ it('claims from an as-written subquery value only what every plan confirms or ne
             sql,
             mode,
             argument,
-            claim === 'alwaysNull',
+            held === 'alwaysNull',
           ])
       }
     }

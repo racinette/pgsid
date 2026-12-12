@@ -201,7 +201,7 @@ it('retains array-valued domain cells through columns, constructors, metadata, f
       const declarations: string[] = []
       const args = check.inputs.map((input, inputIndex) => {
         const name = 'argument_' + inputIndex
-        declarations.push(`let ${name}=nested_fixture_${input.name}(mode);`)
+        declarations.push(`let ${name}=nested_fixture_${input.name}(mode.clone());`)
         if (input.nullness) {
           declarations.push(`let ${name}_nullness=array_is_null(${name});`)
           return name + '_nullness'
@@ -370,7 +370,7 @@ it('retains independently shaped array-valued domains at two nominal levels over
           input.name === 'groups'
             ? 'profile_value_' + Math.floor(index / 2)
             : 'profile_' + input.name
-        declarations.push(`let ${variable}=${helper}(mode);`)
+        declarations.push(`let ${variable}=${helper}(mode.clone());`)
         if (input.nullness) {
           declarations.push(`let ${variable}_nullness=array_is_null(${variable});`)
           return variable + '_nullness'

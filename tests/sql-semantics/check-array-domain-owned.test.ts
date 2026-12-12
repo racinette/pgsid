@@ -92,7 +92,7 @@ it('retains whole-array domain ownership, partial shape knowledge, already-coerc
       )
       const declarations = [
         ...(check.inputs.some((input) => input.name !== 'bypass')
-          ? ['let value=owned_array_domain_fixture(mode);']
+          ? ['let value=owned_array_domain_fixture(mode.clone());']
           : []),
         ...(check.inputs.some((input) => input.nullness)
           ? ['let nullness=array_is_null(value.clone());']

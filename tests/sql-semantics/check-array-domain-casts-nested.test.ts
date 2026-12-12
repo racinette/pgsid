@@ -408,7 +408,7 @@ it('casts already-coerced nested domain arrays after source constraints change w
             input.name === 'expected'
               ? 'nested_cast_expected_' + Math.floor(index / 2)
               : 'nested_cast_' + input.name
-        declarations.push(`let ${name}=${helper}(mode);`)
+        declarations.push(`let ${name}=${helper}(mode.clone());`)
         return name
       })
       wrappers.push(

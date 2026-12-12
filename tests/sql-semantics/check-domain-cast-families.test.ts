@@ -83,7 +83,7 @@ it('uses every represented scalar carrier through constrained domain casts with 
       })
       const args = check.inputs.map((input) => (input.name === 'source' ? 'value' : 'bypass'))
       wrappers.push(`pub fn ${entryName}(mode:Int4Value)->CheckOutcome {
- let original=domain_family_input(mode,${family},${rustStringLiteral(input.type)},${modifier});
+ let original=domain_family_input(mode.clone(),${family},${rustStringLiteral(input.type)},${modifier});
  let value=array_element_to_${prefix}(original);let bypass=domain_family_skip(mode);${check.entryName}(${args.join(',')})
 }`)
       for (const mode of [0, 1, 2, 3, 4])

@@ -351,7 +351,7 @@ it('retains nested output partial states and propagates declared JSONB encoding 
               : input.name === 'expected'
                 ? `context_expected_${profile}_${operation}`
                 : 'context_bypass'
-          declarations.push(`let ${name}=${helper}(mode);`)
+          declarations.push(`let ${name}=${helper}(mode.clone());`)
           return name
         })
         wrappers.push(
