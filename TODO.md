@@ -458,6 +458,10 @@ expression handled and another not; the suites mostly take one feature at a time
       the parser refuses) is refused: it needs a node raising a given SQLSTATE where the call runs. A
       CHECK whose planning fails that way over constants plans to the error but is lowered as
       unsupported instead of the server's error.
+- [ ] A subquery whose planning fails (EXISTS (VALUES (1), (1 / 0)), SELECT 1 / 0 WHERE false) leaves
+      the nullability walk claiming nothing. No returned row holds its value, since the statement fails
+      before any row, so the walk could claim what it likes there (NOT NULL). It changes the walk's
+      design; low value, as such a query always fails.
 
 ## 6. Project rule violations in tests
 
