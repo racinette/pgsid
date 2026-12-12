@@ -527,8 +527,11 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
       which the compiler warns about.
 - [x] The config's engine pool size is read by nothing: use it or remove it.
-- [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
-      the suspected defects list, old type errors.
+- [x] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
+      the suspected defects list, old type errors. (The binder's state is held by one binding's run;
+      the emitter's local inputs travel in its scope; of the suspected defects, a requirement code
+      assigned as a bare integer broke the evaluator dialect and is fixed, the rest were gone; the
+      tools' type errors are fixed and the tools are type-checked with the rest.)
 - [x] The check translator crashed on deeply nested CHECKs, and the error shown was that of its clean-up,
       which hid the first. Its Go part had a stack of 64 KiB and its Rust parser one of 1 MiB; both now
       have 8 MiB, and a trap is reported as it happened. AND and OR chains bind as balanced trees, and a

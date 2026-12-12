@@ -123,16 +123,16 @@ fn generated_check_distinguishes_null_unknown_and_errors() {
     let error = make_sql_error(3452591);
     assert!(
         evaluate_check(
-            Int4Value::Error(error),
+            Int4Value::Error(error.clone()),
             make_text_value("abc"),
             make_text_value("a"),
             open.clone()
-        ) == CheckOutcome::Error(error)
+        ) == CheckOutcome::Error(error.clone())
     );
     assert!(
         evaluate_check(
             make_int4_value(-1),
-            TextValue::Error(error),
+            TextValue::Error(error.clone()),
             make_text_value("a"),
             open.clone()
         ) == CheckOutcome::False
@@ -142,15 +142,15 @@ fn generated_check_distinguishes_null_unknown_and_errors() {
             make_int4_value(1),
             make_text_value("abc"),
             make_text_value("a"),
-            TextValue::Error(error)
-        ) == CheckOutcome::Error(error)
+            TextValue::Error(error.clone())
+        ) == CheckOutcome::Error(error.clone())
     );
     assert!(
         evaluate_check(
             make_int4_value(-1),
             make_text_value("abc"),
             make_text_value("("),
-            TextValue::Error(error)
+            TextValue::Error(error.clone())
         ) == CheckOutcome::False
     );
 }

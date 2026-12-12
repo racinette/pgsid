@@ -23,7 +23,8 @@
     "src",
     "tests",
     "scripts",
-    "tools/check-rust-timezones/**/*.ts",
+    "tools/*.ts",
+    "tools/check-rust-*/**/*.ts",
     "tools/check-combinations/*.ts",
     "tools/check-rust/*.ts",
     "vitest.config.ts"

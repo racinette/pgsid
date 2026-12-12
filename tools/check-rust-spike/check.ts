@@ -169,7 +169,12 @@ function wrapText(value: string | null | undefined): unknown {
       : generated.makeTextValue(value)
 }
 
-function evaluateRow(row: Row): { owner: string; constraint: string; result: { kind: string } }[] {
+// The outcome the generated evaluator returns.
+type Outcome =
+  | { kind: 'True' | 'False' | 'Null' | 'Unknown' | 'Unimplemented' }
+  | { kind: 'Error'; value: { state: number; message: string } }
+
+function evaluateRow(row: Row): { owner: string; constraint: string; result: Outcome }[] {
   return [
     {
       owner: 'public.sample',

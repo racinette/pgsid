@@ -6,6 +6,7 @@ import {
 import { writeCheckRustSources } from '../check-rust/sources.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
+import { rustCallableName } from '../../src/postgres/builtins/rust-name.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 
 const expression: EvalBoolExpression = {
@@ -35,17 +36,20 @@ const expression: EvalBoolExpression = {
       operation: 'and',
       operands: [
         {
-          kind: 'eval-regex',
-          subject: { kind: 'input', type: 'pg_catalog.text', name: 'email' },
-          pattern: { kind: 'input', type: 'pg_catalog.text', name: 'pattern' },
-          options: {
-            syntax: 'advanced',
-            caseSensitive: true,
-            expanded: false,
-            newline: 'ordinary',
+          kind: 'eval-scalar',
+          expression: {
+            kind: 'call',
+            call: {
+              kind: 'operator',
+              type: 'pg_catalog.bool',
+              signature: 'operator:["pg_catalog","~"](pg_catalog.text,pg_catalog.text)',
+              collation: 'C',
+            },
+            operands: [
+              { kind: 'input', type: 'pg_catalog.text', name: 'email' },
+              { kind: 'input', type: 'pg_catalog.text', name: 'pattern' },
+            ],
           },
-          negated: false,
-          collation: 'C',
         },
         {
           kind: 'eval-scalar',
@@ -81,7 +85,7 @@ const source = assembleCheckRust({
 const catalogNames = new Set(
   builtinCallables()
     .filter((callable) => callable.kind === 'function')
-    .map((callable) => callable.rustName),
+    .map((callable) => rustCallableName(callable)),
 )
 const implementationNames = [
   ...source.modules.flatMap((module) =>
