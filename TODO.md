@@ -529,9 +529,12 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.
-- [ ] The check translator crashes on one module with about 200 very large CHECKs, and the error shown is
-      that of its clean-up, which hides the first. Find the cause (a long expression may nest too deep for
-      its stack), show the first error, and make a long CHECK either work or be refused with a reason.
+- [x] The check translator crashed on deeply nested CHECKs, and the error shown was that of its clean-up,
+      which hid the first. Its Go part had a stack of 64 KiB and its Rust parser one of 1 MiB; both now
+      have 8 MiB, and a trap is reported as it happened. AND and OR chains bind as balanced trees, and a
+      CHECK nested deeper than the generator's recursive walks follow is unsupported, saying why.
+- [ ] A COALESCE of many arguments generates code quadratic in their count: one of 300 makes tens of
+      megabytes of Rust, and the CHECK parser runs out of memory. Generate it in linear size.
 
 ## 10. Release
 

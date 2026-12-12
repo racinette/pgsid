@@ -192,23 +192,22 @@ export function planRustChecks(
     context,
     groups: groups_,
     containers,
-    module: () =>
-      prepared.evaluatorSource
-        ? {
-            name: 'checks',
-            dependencies: ['checkruntime', 'pg_catalog'],
-            items: splitRustItems(
-              [
-                prepared.evaluatorSource,
-                ...(prepared.sharedDeclarations ?? []).flatMap((declaration) =>
-                  declaration.items.map((item) => printItem(item)),
-                ),
-                asset('check-inputs.rs'),
-                ...containers.items.map((item) => printItem(item)),
-              ].join('\n'),
-            ),
-          }
-        : null,
+    // The code reporting the checks' evaluations calls the module's helpers even where the
+    // evaluator supports none of the checks.
+    module: () => ({
+      name: 'checks',
+      dependencies: ['checkruntime', 'pg_catalog'],
+      items: splitRustItems(
+        [
+          ...(prepared.evaluatorSource ? [prepared.evaluatorSource] : []),
+          ...(prepared.sharedDeclarations ?? []).flatMap((declaration) =>
+            declaration.items.map((item) => printItem(item)),
+          ),
+          asset('check-inputs.rs'),
+          ...containers.items.map((item) => printItem(item)),
+        ].join('\n'),
+      ),
+    }),
   }
 }
 

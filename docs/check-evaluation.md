@@ -107,7 +107,9 @@ hides one from the other, each have an evaluator of their own.
 
 The generator lowers each constraint separately. A constraint outside the
 supported expression or value subset is unsupported, saying why, and keeps its
-place in the result order. An operation that waits only
+place in the result order. So is one nested deeper than the generator's
+recursive walks can follow, which is measured on its parse tree before it is
+bound. An operation that waits only
 on an undeclared database setting, such as JSONB ordering without the declared
 collation, is unknown by itself, so the rest of its constraint can still
 decide.

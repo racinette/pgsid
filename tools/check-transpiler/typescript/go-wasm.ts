@@ -9,7 +9,6 @@ interface Bridge {
   references(): number
   output_ptr(): number
   output_len(): number
-  dispose(): void
 }
 
 // The names Go files select from the packages beneath an import path.
@@ -85,17 +84,16 @@ function call(
   const bridge = instance.exports as unknown as Bridge
   bridge._initialize()
   const pointer = bridge.alloc(input.length) >>> 0
-  try {
-    new Uint8Array(bridge.memory.buffer, pointer, input.length).set(input)
-    const status = bridge[operation]()
-    const result = Buffer.from(
-      new Uint8Array(bridge.memory.buffer, bridge.output_ptr() >>> 0, bridge.output_len() >>> 0),
-    ).toString('utf8')
-    if (status !== 0) throw new Error(result)
-    return result
-  } finally {
-    bridge.dispose()
-  }
+  new Uint8Array(bridge.memory.buffer, pointer, input.length).set(input)
+  // The instance serves this one call and is dropped, so nothing in it is cleaned up: after a trap
+  // its stack and state are left where they failed, and a clean-up call would fail too, hiding the
+  // first error.
+  const status = bridge[operation]()
+  const result = Buffer.from(
+    new Uint8Array(bridge.memory.buffer, bridge.output_ptr() >>> 0, bridge.output_len() >>> 0),
+  ).toString('utf8')
+  if (status !== 0) throw new Error(result)
+  return result
 }
 
 if (process.argv[1]?.endsWith('/go-wasm.ts')) {

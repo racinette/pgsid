@@ -16,13 +16,17 @@ if [[ ! -d "$wasm_lib_dir" ]]; then
   exit 1
 fi
 
-cargo build --locked --manifest-path "$repo_dir/tools/check-transpiler/Cargo.toml" \
+# The parser recurses once per level its Rust input nests; a generated CHECK nests deeper than the
+# linker's default stack of 1 MiB holds.
+RUSTFLAGS="$RUSTFLAGS -C link-arg=-zstack-size=8388608" \
+  cargo build --locked --manifest-path "$repo_dir/tools/check-transpiler/Cargo.toml" \
   --target wasm32-unknown-unknown --lib --release --target-dir "$target_dir"
 cp "$target_dir/wasm32-unknown-unknown/release/pgsid_check_transpiler.wasm" \
   "$asset_dir/check-rust-parser.wasm"
 bash "$repo_dir/scripts/build-check-catalog-grammar.sh"
 bash "$repo_dir/scripts/build-tinygo-wasm.sh" \
-  "$repo_dir/tools/check-transpiler/go/wasm" "$asset_dir/check-go-transpiler.wasm"
+  "$repo_dir/tools/check-transpiler/go/wasm" "$asset_dir/check-go-transpiler.wasm" \
+  "$repo_dir/tools/check-transpiler/go/wasm-target.json"
 node --input-type=module - "$repo_dir" "$asset_dir" /tmp/pgsid-check-timezone-data/tables.rs /tmp/pgsid-check-unicode-data/tables.rs <<'JS'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 const [repo, assets, timezoneTables, unicodeTables] = process.argv.slice(2)

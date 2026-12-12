@@ -8,7 +8,8 @@ type ParsedLiterals = { literals?: readonly EvalExpression[] }
 export type EvalBoolExpression =
   | ({ kind: 'eval-scalar'; expression: EvalExpression } & ParsedLiterals)
   | { kind: 'certain'; expression: SqlExpression }
-  | { kind: 'uncertain'; preparation?: 'runtime'; reason?: undefined }
+  // Not bound, saying why where the binder refused it.
+  | { kind: 'uncertain'; preparation?: 'runtime'; reason?: undefined; refused?: string }
   // Left to the database, with the requirement code of the execution settings whose declaration
   // would tell it, where one is named, and what leaves it so, where that is known.
   | {

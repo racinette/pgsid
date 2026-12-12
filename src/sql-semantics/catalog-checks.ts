@@ -1070,12 +1070,57 @@ const expressionTree = (text: string): unknown => {
 const checkStatement = (definition: string): string =>
   `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`
 
-function parseCheck(parsed: ReturnType<typeof parseSync>): Fields | null {
+function parsedConstraint(parsed: ReturnType<typeof parseSync>): Fields | null {
   const alter = fields(fields(parsed.stmts?.[0]?.stmt)?.['AlterTableStmt'])
   const commands = alter?.['cmds']
   const command = Array.isArray(commands) ? fields(commands[0]) : null
   const body = fields(command?.['AlterTableCmd'])?.['def']
-  const check = fields(fields(body)?.['Constraint'])
+  return fields(fields(body)?.['Constraint'])
+}
+
+// How many expressions deep a CHECK may nest. Binding, planning and generating its evaluator walk
+// it recursively, each level taking stack, and a CHECK nested deeper runs out of it.
+export const checkNestingLimit = 100
+
+// How many expressions deep a parsed CHECK nests, walked without recursion. An AND or OR of many
+// terms binds as a balanced tree of pairs, which nests as deep as the logarithm of their count; the
+// evaluator tests a CASE's conditions each within the one before, so each one nests a level.
+function checkNesting(parsed: ReturnType<typeof parseSync>): number {
+  let deepest = 0
+  const pending: [unknown, number][] = [[parsedConstraint(parsed)?.['raw_expr'], 0]]
+  while (pending.length) {
+    const [value, depth] = pending.pop()!
+    if (Array.isArray(value)) {
+      for (const item of value) pending.push([item, depth])
+      continue
+    }
+    const record = fields(value)
+    if (!record) continue
+    const keys = Object.keys(record)
+    const kind = keys.length === 1 ? keys[0]! : ''
+    // A node is the one field named for its kind, which begins with a capital letter.
+    if (kind[0] === undefined || kind[0] === kind[0].toLowerCase()) {
+      for (const item of Object.values(record)) pending.push([item, depth])
+      continue
+    }
+    const body = fields(record[kind])
+    const terms = kind === 'BoolExpr' && body?.['boolop'] !== 'NOT_EXPR' ? body?.['args'] : null
+    const branches = kind === 'CaseExpr' ? body?.['args'] : null
+    const level =
+      depth +
+      (Array.isArray(terms) && terms.length > 2
+        ? Math.ceil(Math.log2(terms.length))
+        : Array.isArray(branches) && branches.length > 1
+          ? branches.length
+          : 1)
+    deepest = Math.max(deepest, level)
+    pending.push([body, level])
+  }
+  return deepest
+}
+
+function parseCheck(parsed: ReturnType<typeof parseSync>): Fields | null {
+  const check = parsedConstraint(parsed)
   const normalize = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(normalize)
     const record = fields(node)
@@ -1197,7 +1242,20 @@ function bindTableCheck(
     sourceDefinition === undefined ? undefined : parseIfSql(checkStatement(sourceDefinition))
   if (written === null)
     return { name: constraint.name, expression: { kind: 'uncertain' }, inputs: [] }
-  check = parseCheck(written ?? parseSync(checkStatement(constraint.definition)))
+  const parsed = written ?? parseSync(checkStatement(constraint.definition))
+  const parsedStored =
+    sourceDefinition === undefined ? parsed : parseSync(checkStatement(constraint.definition))
+  const nesting = Math.max(checkNesting(parsed), checkNesting(parsedStored))
+  if (nesting > checkNestingLimit)
+    return {
+      name: constraint.name,
+      expression: {
+        kind: 'uncertain',
+        refused: `CHECK ${JSON.stringify(constraint.name)} nests ${nesting} expressions deep, beyond the ${checkNestingLimit} the generator handles`,
+      },
+      inputs: [],
+    }
+  check = parseCheck(parsed)
   if (
     literalOrigin === 'stored' &&
     (sourceDefinition === undefined || sourceDefinition === constraint.definition)
@@ -1219,10 +1277,7 @@ function bindTableCheck(
       constraint.tsqueryConstants,
     )
   }
-  const stored =
-      sourceDefinition === undefined
-        ? check
-        : parseCheck(parseSync(checkStatement(constraint.definition))),
+  const stored = sourceDefinition === undefined ? check : parseCheck(parsedStored),
     context = constraint.rowCoercionContext
   storedCheck = stored
   if (stored && stored !== check) {

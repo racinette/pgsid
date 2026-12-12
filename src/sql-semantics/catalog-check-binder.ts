@@ -13698,14 +13698,18 @@ function bindCatalogCheckTree(
       const operation =
         bool['boolop'] === 'AND_EXPR' ? 'and' : bool['boolop'] === 'OR_EXPR' ? 'or' : null
       if (!operation) return { kind: 'uncertain' }
-      return args.slice(1).reduce<EvalBoolExpression>(
-        (left, right) => ({
+      // Evaluated left to right, any grouping of the terms gives what the flat chain does; a
+      // balanced one nests only as deep as the logarithm of their count.
+      const grouped = (terms: readonly unknown[]): EvalBoolExpression => {
+        if (terms.length === 1) return lower(terms[0])
+        const half = Math.ceil(terms.length / 2)
+        return {
           kind: 'eval-boolean-logic',
           operation,
-          operands: [left, lower(right)],
-        }),
-        lower(args[0]),
-      )
+          operands: [grouped(terms.slice(0, half)), grouped(terms.slice(half))],
+        }
+      }
+      return grouped(args)
     }
     for (const form of specialForms) {
       const result = form(node)

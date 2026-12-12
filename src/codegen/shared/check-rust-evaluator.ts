@@ -13073,6 +13073,8 @@ export function emitCheckRustEvaluator(
       return { block: lines, name, inputs: new Set() }
     }
     if (node.kind === 'uncertain') {
+      if ('refused' in node && node.refused !== undefined)
+        throw new UnsupportedCheckRustExpression(node.refused)
       const name = fresh('unknown_result')
       if (node.preparation !== 'runtime') prepareOpaque(scope, node.reason === 'context' ? 1 : 2)
       // An unbound expression is unimplemented unless its binder found it needs database context.
