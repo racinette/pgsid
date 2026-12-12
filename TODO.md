@@ -407,8 +407,11 @@ expression handled and another not; the suites mostly take one feature at a time
       partition the row cannot land in reads) are not read, so the server may fail those first. A
       default's own computation (an exhausted sequence) is not read; a default's NULL-ness is decided only
       for constants, the session clock, identity and never-NULL builtins.
-- [ ] A domain level's CHECKs are planned in stored order, which no validator has: two failing with
-      different errors are undecided (constraint-order).
+- [x] A domain level's CHECKs are planned in stored order, which no validator has: two failing with
+      different errors are undecided (constraint-order). Kept: the order is the heap order of the
+      pg_constraint rows, which a rename changes, so it is database state; only a "fails, code
+      undecided" outcome could say more, for a domain no write can pass, which is not worth a new arm
+      in every target's result type.
 - [x] EXECUTE on a CHECK's functions: functions in partition key expressions and bounds are not checked;
       calls that planning may rewrite stay undecided even when the declared role is refused.
 - [x] A row compared with a subquery whose references to the row vanish in the subquery's own constant
