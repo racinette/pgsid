@@ -30,6 +30,8 @@ CREATE TABLE dn (x dnn, k integer, CONSTRAINT k_pos CHECK (k > 0));
 CREATE TABLE pn (k integer, v integer, CONSTRAINT v_pos CHECK (v > 0)) PARTITION BY LIST (k);
 CREATE TABLE pn1 PARTITION OF pn (v NOT NULL) FOR VALUES IN (1);
 CREATE TABLE pn2 PARTITION OF pn FOR VALUES IN (2);
+CREATE DOMAIN dshort AS text CONSTRAINT dshort_short CHECK (length(VALUE) < 3);
+CREATE TABLE tg (tags dshort[] CONSTRAINT tg_some CHECK (cardinality(tags) > 0));
 `
 const queries = `-- name: InsertR1 :exec
 INSERT INTO r1 (t, d) VALUES (@t, @d);
@@ -146,6 +148,7 @@ const nulByte = 'invalid byte sequence for encoding "UTF8": 0x00'
 const nullA = 'null value in column "a" of relation "nn" violates not-null constraint'
 const nullV = 'null value in column "v" of relation "pn1" violates not-null constraint'
 const nullDomain = 'domain dnn does not allow null values'
+const elementViolation = 'value for domain dshort violates check constraint "dshort_short"'
 
 it('the server reads every value, then refuses NULL, then plans every check, then checks', async () => {
   // A value is read in its column's place, a domain's checked as it is read.
@@ -174,6 +177,8 @@ it('the server reads every value, then refuses NULL, then plans every check, the
   expect(await server('INSERT INTO dn VALUES ($1, $2)', [200, 0])).toBe(
     'value for domain dnn violates check constraint "dnn_small"',
   )
+  // A domain's check on an element is met reading the value, before the table's checks.
+  expect(await server('INSERT INTO tg VALUES ($1)', ['{long}'])).toBe(elementViolation)
   // The partition a row lands in holds its own NOT NULL constraints.
   expect(await server('INSERT INTO pn VALUES ($1, $2)', [1, null])).toBe(nullV)
   expect(await server('INSERT INTO pn VALUES ($1, $2)', [2, null])).toBe('accepted')
@@ -282,6 +287,22 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
     ['new row for relation "nn" violates check constraint "k_pos"', []],
   ])
   expect(zod['withPlChecks']!(z.object({ n: z.number() })).safeParse({ n: 0 }).success).toBe(true)
+  // A domain's check false for an element is that check's violation, as for any domain value.
+  expect(checks['validatePublicTgChecks']!({ tags: ['long'] })).toEqual({
+    ok: false,
+    error: {
+      kind: 'violation',
+      owner: 'public.dshort',
+      constraint: 'dshort_short',
+      domain: 'dshort',
+    },
+  })
+  const element = zod['withTgChecks']!(z.object({ tags: z.array(z.string()) })).safeParse({
+    tags: ['long'],
+  }) as { error?: { issues: { message: string; path: unknown[]; params?: unknown }[] } }
+  expect(element.error?.issues.map(({ message, path, params }) => [message, path, params])).toEqual(
+    [[elementViolation, [], { code: '23514', constraint: 'dshort_short' }]],
+  )
 })
 
 it('rejects a TypeScript statement unsent where the server refuses NULL first', async () => {
@@ -407,6 +428,9 @@ func TestFailureOrder(t *testing.T) {
 	}
 	if domain, ok := ValidatePublicDnChecks(PublicDnCheckInput{X: NullCheckValue[Dnn](), K: KnownCheckValue(pointer(int32(0)))}).(*pgsid.NotNullViolation); !ok || domain.Error() != ${JSON.stringify(nullDomain)} || domain.Owner() != "public.dnn" {
 		t.Errorf("a NULL a domain refuses: %v", domain)
+	}
+	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: KnownCheckValue([]Dshort{"long"})}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
+		t.Errorf("a domain's check false for an element: %v", element)
 	}
 	if partition, ok := ValidatePublicPnChecks(PublicPnCheckInput{K: KnownCheckValue(pointer(int32(1))), V: NullCheckValue[*int32]()}).(*pgsid.NotNullViolation); !ok || partition.Error() != ${JSON.stringify(nullV)} {
 		t.Errorf("a NULL the partition refuses: %v", partition)

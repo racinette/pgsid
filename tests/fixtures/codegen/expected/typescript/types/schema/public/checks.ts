@@ -56,6 +56,7 @@ type CheckEvaluated = {
     readonly readCheck?: {
         readonly owner: string;
         readonly constraint: string;
+        readonly domain: string;
     };
     readonly column?: string;
 };
@@ -141,11 +142,13 @@ function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
     for (const evaluation of evaluated.value) {
-        const { owner, constraint, result, read, column } = evaluation;
+        const { owner, constraint, result, read, readCheck, column } = evaluation;
         if (result.ok) {
             if (result.value === false)
                 return { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } };
         }
+        else if (result.error.kind === "sql" && readCheck !== undefined)
+            return { ok: false, error: { kind: "violation", owner: readCheck.owner, constraint: readCheck.constraint, domain: readCheck.domain } };
         else if (result.error.kind === "sql")
             return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } };
         else
@@ -195,6 +198,7 @@ class CheckReadFault {
     constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: {
         readonly owner: string;
         readonly constraint: string;
+        readonly domain: string;
     }) { }
 }
 function checkRustMalformed(name: string): CheckReadFault {
