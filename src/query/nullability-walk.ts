@@ -17,6 +17,7 @@ import {
   type EvalResult,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
+import type { PlanningError } from '../sql-semantics/expression-simplification.js'
 import {
   writtenColumnConstants,
   writtenGuardTruths,
@@ -161,6 +162,8 @@ export interface MaterializedViewNullabilityPolicy {
 
 interface StatementEvaluation {
   expressions: ReadonlyMap<Node, EvalResult>
+  // The closed subtrees whose planning fails, each with its error.
+  planningFails: ReadonlyMap<Node, PlanningError>
   written: WrittenConstantMaps
 }
 
@@ -175,7 +178,8 @@ function statementEvaluation(
   // requirement); a catalog without it belongs to a caller that never
   // passes `evaluate`.
   const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-  const map = evaluateClosedSubtrees(stmt, face, evaluate)
+  const planningFails = new Map<Node, PlanningError>()
+  const map = evaluateClosedSubtrees(stmt, face, evaluate, planningFails)
   // Written-value guards (written-value-guards.ts) answer the same question
   // for trees the scope-blind collector must call open — a RETURNING CASE
   // guard over a column the statement WROTE as a constant. Keyed by the
@@ -184,7 +188,11 @@ function statementEvaluation(
   for (const [node, result] of writtenGuardTruths(stmt, face, evaluate)) {
     if (!map.has(node)) map.set(node, result)
   }
-  return { expressions: map, written: evaluateWrittenConstants(stmt, face, evaluate) }
+  return {
+    expressions: map,
+    planningFails,
+    written: evaluateWrittenConstants(stmt, face, evaluate),
+  }
 }
 
 /** The entailment consumer's pre-walk round (comparison-groundings.ts):
@@ -381,6 +389,13 @@ export interface QueryContract {
    */
   alwaysRaises: boolean
   /**
+   * The error of each closed part of the statement whose planning fails.
+   * The statement fails wherever its plan keeps such a part; a custom plan
+   * may drop one under a guard its parameters decide. Absent when there is
+   * none, or without `evaluate`.
+   */
+  planningFails?: readonly PlanningError[]
+  /**
    * What the validated CHECKs of the rows the statement reads say about its
    * bare pass-through columns: literal sets and case unions (see
    * `check-cases.ts`). Absent when they say nothing, or when the catalog has
@@ -447,6 +462,9 @@ export async function inferQueryContract(
     paramRejectionSets: facts.rejectionSets,
     outputPresenceGroups: engine.presenceGroups(),
     alwaysRaises: mechanismE?.alwaysRaises ?? false,
+    ...(evaluation?.planningFails.size
+      ? { planningFails: [...evaluation.planningFails.values()] }
+      : {}),
     ...(outputCases ? { outputCases } : {}),
   }
 }
@@ -1376,6 +1394,16 @@ class NullabilityEngine {
    * everything else identical.
    */
   private readonly evaluation: ReadonlyMap<Node, EvalResult> | undefined
+
+  /**
+   * The closed subtrees whose planning fails. The planner folds every
+   * closed expression it keeps and plans every subquery it keeps, so a row
+   * the statement returns never computes one: the statement failed wherever
+   * planning kept it, and where planning dropped it no row reads it. Every
+   * claim about its value holds on every returned row, so the walk makes
+   * each: not NULL, always NULL, and a guard that fires.
+   */
+  private readonly planningFails: ReadonlyMap<Node, PlanningError> | undefined
   private readonly writtenConstants: WrittenConstantMaps | undefined
 
   /**
@@ -1424,6 +1452,7 @@ class NullabilityEngine {
     this.onUnhandled = onUnhandled
     this.paramTypes = paramTypes
     this.evaluation = evaluation?.expressions
+    this.planningFails = evaluation?.planningFails
     this.writtenConstants = evaluation?.written
     this.comparisons = comparisons
     this.delegatedTypes = delegatedTypes
@@ -8562,10 +8591,13 @@ class NullabilityEngine {
    * `true` when the guard evaluated TRUE, `false` when it can never fire
    * the arm (evaluated FALSE or NULL — CASE treats both alike), undefined
    * when the map has no answer or the answer is not a plain boolean. The
-   * only map reading besides `isNull`, per the consumption rule.
+   * only map reading besides `isNull`, per the consumption rule. A guard
+   * whose planning fails reads `true`: no returned row evaluates it, so no
+   * row reaches the arms after it.
    */
   private evaluatedGuardTruth(expr: Node | undefined): boolean | undefined {
     if (!expr) return undefined
+    if (this.planningFails?.has(expr)) return true
     const answered = this.evaluation?.get(expr)
     if (answered === undefined) return undefined
     if (answered.isNull) return false
@@ -8616,6 +8648,7 @@ class NullabilityEngine {
     // other way. Symmetric, and strictly better verified: a wrong alwaysNull
     // is falsified by any non-NULL value.
     if (this.evaluation?.get(expr)?.isNull === true) return true
+    if (this.planningFails?.has(expr)) return true
 
     const node = expr as Record<string, unknown>
 
@@ -9171,6 +9204,11 @@ class NullabilityEngine {
     // value, so the map hit is exact wherever the walk meets the node. Only
     // `isNull` is read: non-null claims notNull, an evaluated NULL keeps
     // today's word (nullable — now exactly true) without walking children.
+    if (this.planningFails?.has(expr)) {
+      trace.addFact('statementMap', 'planning fails')
+      trace.conclude(true, 'closed subtree fails while planned → no returned row computes it')
+      return true
+    }
     const answered = this.evaluation?.get(expr)
     if (answered !== undefined) {
       trace.addFact('statementMap', answered.isNull ? 'NULL' : 'non-null')

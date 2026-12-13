@@ -83,8 +83,12 @@ says whether the value is NULL, the value where one is known, and the type it
 resolved to.
 
 A closed subtree can raise on its own — dividing by a literal zero is perfectly
-closed — so a raising subtree contributes nothing and its neighbours still
-answer. An evaluator that fails outright leaves the round with no answers, and
+closed. One that raises as it runs contributes nothing, and its neighbours
+still answer. One whose planning raises is reported apart, with its error: the
+planner folds every closed expression it keeps and plans every subquery it
+keeps, so the statement fails wherever planning keeps that subtree, and where
+planning drops it, as an arm behind a guard a custom plan decides, no row reads
+it. An evaluator that fails outright leaves the round with no answers, and
 a sink the caller may pass records the failure. With no evaluator supplied, no
 evaluation claims are made and everything else is identical.
 
@@ -105,6 +109,11 @@ subtree never null. A NULL answer claims it ALWAYS null — the same argument ru
 the other way, since closure means nothing can move the value. A wrong
 always-null claim is falsified by ANY non-null value, so every returned row
 tests it.
+
+_A subtree whose planning fails holds every claim._ No returned row computes
+it, so it is never null, always null, and a guard that fires, all at once; a
+column then takes what its other arms allow. The statement's analysis warns of
+each such subtree, since every execution whose plan keeps it fails.
 
 **The constraint grounder** substitutes a statement's written values into
 enforced constraint bodies, each cast to the target column's declared type,

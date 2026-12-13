@@ -41,6 +41,7 @@ export type QueryAnalysisDiagnosticCode =
   | 'lineage-unsupported'
   | 'nullability-unsupported'
   | 'parameter-types-shape'
+  | 'planning-fails'
 
 export interface QueryAnalysisDiagnostic {
   code: QueryAnalysisDiagnosticCode
@@ -166,6 +167,14 @@ const analyzeQuery = async (
   let contractGate: GateOutcome | null = null
   try {
     const inferred = await inferQueryContract(query.definition.stmt, options.catalog, walkOptions)
+    for (const message of new Set(
+      (inferred.planningFails ?? []).map((error) => `${error.code}: ${error.message}`),
+    ))
+      diagnostics.push({
+        code: 'planning-fails',
+        severity: 'warning',
+        message: `PostgreSQL fails while planning a part of this statement (${message}), so every execution whose plan keeps that part fails`,
+      })
     const gated = gateContract(inferred, described)
     contractGate = gated.gate
     contract = withoutGate(gated)

@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { describeThrough } from '../../src/contract-gate.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
+import { createExpressionEvaluator } from '../../src/query/expression-evaluation.js'
 import {
   EMPTY_QUERY_ANALYSIS_STATE,
   reconcileQueryAnalysis,
@@ -294,6 +295,29 @@ describe('reconcileQueryAnalysis', () => {
       severity: 'error',
       message: 'column "nope" does not exist',
     })
+  })
+
+  it('warns of a part of a statement whose planning fails', async () => {
+    const sql =
+      "SELECT CASE WHEN id > 0 THEN 'a' ELSE (SELECT 'b' || 1 / 0 WHERE false) END AS v FROM events"
+    await expect(pg.query(`EXPLAIN ${sql}`)).rejects.toMatchObject({ code: '22012' })
+    const batch = await reconcileQueryBatch([source(`-- name: Fails :many\n${sql};`)])
+    const analysis = (
+      await reconcileQueryAnalysis(batch.state, {
+        ...options,
+        walkOptions: { evaluate: createExpressionEvaluator() },
+      })
+    ).state.analyses['queries.sql#Fails']!
+
+    expect(analysis.contract.outputs).toEqual([{ name: 'v', notNull: true }])
+    expect(analysis.diagnostics).toEqual([
+      {
+        code: 'planning-fails',
+        severity: 'warning',
+        message:
+          'PostgreSQL fails while planning a part of this statement (22012: division by zero), so every execution whose plan keeps that part fails',
+      },
+    ])
   })
 
   it('degrades a statement PostgreSQL accepts but nests deeper than the walk descends', async () => {

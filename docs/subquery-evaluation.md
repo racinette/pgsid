@@ -79,6 +79,8 @@ array's looks its hashing up on the compared type; neither is modelled, so a
 failure in a row past the first, or past the match, stays open there in every
 context, unless an ARRAY reads every row.
 
-The rows are evaluated as written: that the planner may compute a subquery's
-constant parts first, and so raise an error from a row the scan never reaches or
-from outputs a filter rejects, is a plan's behaviour and is not reproduced.
+A subquery is planned before its rows are evaluated, as the server plans it.
+The planner computes the constant parts it keeps — a VALUES list's rows, the
+outputs, the filter — so one that fails makes planning fail even where the scan
+would never reach its row or a filter rejects it. A subquery whose planning
+fails has no value: no row the statement returns ever computes it.

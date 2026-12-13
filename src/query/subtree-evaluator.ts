@@ -12,6 +12,7 @@
 import type { Node } from 'libpg-query'
 import type { SubtreeEvaluationCatalog } from './types.js'
 import type { ExpressionEvaluator } from './expression-evaluation.js'
+import type { PlanningError } from '../sql-semantics/expression-simplification.js'
 
 export type { ExpressionEvaluator } from './expression-evaluation.js'
 
@@ -28,11 +29,13 @@ export interface EvalResult {
 
 /** Every outermost closed subtree under `root`, computed by the CHECK evaluator inside the
  *  generator, keyed by node identity over the caller's own AST. A subtree the evaluator cannot
- *  decide contributes nothing; an evaluator that throws fails the statement. */
+ *  decide contributes nothing; one whose planning fails goes to `planningFails` instead; an
+ *  evaluator that throws fails the statement. */
 export function evaluateClosedSubtrees(
   root: Node,
   catalog: SubtreeEvaluationCatalog,
   evaluator: ExpressionEvaluator,
+  planningFails?: Map<Node, PlanningError>,
 ): Map<Node, EvalResult> {
-  return evaluator.evaluateClosed(root, catalog)
+  return evaluator.evaluateClosed(root, catalog, planningFails)
 }

@@ -24,6 +24,7 @@ import {
   type Evaluation,
   type IrNode,
   type PlanningCatalog,
+  type PlanningError,
   type RootContext,
   type Simplification,
   type SimplificationFacts,
@@ -51,8 +52,14 @@ import type { SubtreeEvaluationCatalog } from './types.js'
 // or NULL with no setting declared; anything it cannot decide that way yields none, which every
 // consumer reads as no knowledge.
 export interface ExpressionEvaluator {
-  // Every outermost subtree under the root that names nothing and binds, evaluated at once.
-  evaluateClosed(root: Node, catalog: NameResolution): Map<Node, EvalResult>
+  // Every outermost subtree under the root that names nothing and binds, evaluated at once. Each
+  // such subtree whose planning fails is given to `planningFails` with the error, and has no
+  // answer.
+  evaluateClosed(
+    root: Node,
+    catalog: NameResolution,
+    planningFails?: Map<Node, PlanningError>,
+  ): Map<Node, EvalResult>
 }
 
 export type NameResolution = Pick<
@@ -364,6 +371,11 @@ export function namesReachBuiltins(
   }
   return visit(root)
 }
+
+// What the evaluator learns of a closed subtree: its value, or that its planning fails.
+type Answer =
+  | { readonly kind: 'value'; readonly result: EvalResult }
+  | { readonly kind: 'planning-fails'; readonly error: PlanningError }
 
 type Candidate = {
   node: Node
@@ -815,7 +827,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
   }
   // A bound expression's answer is a fact of the expression alone, so one learned for any
   // statement serves every later one; null records an expression with no answer.
-  const known = new Map<string, EvalResult | null>()
+  const known = new Map<string, Answer | null>()
   const keyOf = (candidate: Candidate): string =>
     JSON.stringify([candidate.withFacts, candidate.type], (_, value: unknown) =>
       typeof value === 'bigint' ? `${value}n` : value,
@@ -823,6 +835,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
   const evaluateCandidates = (
     candidates: readonly Candidate[],
     names: NameResolution,
+    planningFails: Map<Node, PlanningError> | undefined,
   ): Map<Node, EvalResult> => {
     const answers = new Map<Node, EvalResult>()
     const keys = candidates.map(keyOf)
@@ -836,36 +849,43 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     }
     candidates.forEach((candidate, index) => {
       const answer = known.get(keys[index]!)
-      if (answer) answers.set(candidate.node, answer)
+      if (answer?.kind === 'value') answers.set(candidate.node, answer.result)
+      else if (answer?.kind === 'planning-fails') planningFails?.set(candidate.node, answer.error)
     })
     return answers
   }
   // A closed subtree is answered by what the server runs for it. One the planner fails on has no
-  // answer: the statement fails wherever planning reaches it, and never computes it where
-  // planning does not. One not told has none either.
+  // value: the statement fails wherever planning reaches it, and never computes it where
+  // planning does not. One not told has no answer.
   const computeAnswers = (
     candidates: readonly Candidate[],
     names: NameResolution,
-  ): (EvalResult | undefined)[] => {
+  ): (Answer | undefined)[] => {
     const plans = planBound(engine, candidates, names.valueBindingCatalog().domains ?? [])
-    const results: (EvalResult | undefined)[] = []
+    const results: (Answer | undefined)[] = []
     const run: { index: number; expression: EvalBoolExpression; type: string }[] = []
+    const valued = (result: EvalResult | undefined): Answer | undefined =>
+      result === undefined ? undefined : { kind: 'value', result }
     plans.forEach(({ planned, simplification }, index) => {
+      if (planned.kind === 'raises') {
+        results[index] = { kind: 'planning-fails', error: planned.error }
+        return
+      }
       if (planned.kind !== 'run') return
       const computed = simplification === null ? undefined : computedResult(engine, simplification)
       if (computed !== undefined) {
-        results[index] = answer(computed, candidates[index]!.type)
+        results[index] = valued(answer(computed, candidates[index]!.type))
         return
       }
       run.push({ index, expression: planned.expression, type: candidates[index]!.type })
     })
     ;(evaluateBound(run) ?? []).forEach((result, at) => {
-      if (result !== undefined) results[run[at]!.index] = answer(result, run[at]!.type)
+      if (result !== undefined) results[run[at]!.index] = valued(answer(result, run[at]!.type))
     })
     return results
   }
   return {
-    evaluateClosed(root, names) {
+    evaluateClosed(root, names, planningFails) {
       const open = new WeakMap<object, boolean>()
       const holdsOpen = (value: unknown): boolean => {
         if (!value || typeof value !== 'object') return false
@@ -912,7 +932,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
         for (const [key, child] of Object.entries(fields)) if (key !== 'typeName') visit(child)
       }
       visit(root)
-      return evaluateCandidates(candidates, names)
+      return evaluateCandidates(candidates, names, planningFails)
     },
   }
 }
