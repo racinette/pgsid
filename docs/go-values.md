@@ -197,9 +197,9 @@ Query prevalidation that finds the server would fail reading a parameter, as
 its type's input or its encoding conversion refuses the value, returns an error
 naming the parameter as the query names it, or `$1` where it has no name. It
 carries the SQL error's message and SQLSTATE and unwraps to it, so unwrapping
-finds either; its fields are unexported and set only by its constructor, which
-panics on an empty name or a missing error. A constraint's failure, a domain's
-check or NOT NULL included, names no parameter.
+finds either; its fields are unexported, and only the generated helpers make
+one. A constraint's failure, a domain's check or NOT NULL included, names no
+parameter.
 
 A NOT NULL column of a nullable domain gives its value to the domain's checks
 in the domain's nullable type. A column mapped to a Go type that is neither its

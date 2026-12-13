@@ -212,7 +212,7 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
     await writeFile(
       join(root, 'schema/public/range_test.go'),
       `package public
-import("testing";checkruntime "rangepayload/schema/public/checkrust/checkruntime";pgsid "rangepayload/pgsid")
+import("testing";checkruntime "rangepayload/schema/public/checkrust/checkruntime";pgsid "rangepayload/schema/pgsid")
 func ptr[T any](value T) *T { return &value }
 func evaluateRanges(t *testing.T, input PublicRangePayloadsCheckInput) map[string]CheckEvaluation {
  r, e := EvaluatePublicRangePayloadsChecks(input); if e != nil {t.Fatal(e)}

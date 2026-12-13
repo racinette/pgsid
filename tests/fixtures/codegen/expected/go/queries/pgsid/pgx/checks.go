@@ -1856,15 +1856,6 @@ type ParameterReadingError struct {
 	err       *pgsid.SQLError
 }
 
-func NewParameterReadingError(parameter string, err *pgsid.SQLError) *ParameterReadingError {
-	if parameter == "" {
-		panic("pgsid: a parameter reading error without its parameter")
-	}
-	if err == nil {
-		panic("pgsid: a parameter reading error without its error")
-	}
-	return &ParameterReadingError{parameter: parameter, err: err}
-}
 func (e *ParameterReadingError) Error() string {
 	return e.err.Error()
 }
@@ -1881,7 +1872,7 @@ func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
 	if err.SQLState()[:2] == "23" {
 		return err
 	}
-	return NewParameterReadingError(parameter, err)
+	return &ParameterReadingError{parameter: parameter, err: err}
 }
 func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
 	if _, ok := failure.(*pgsid.ConversionError); ok {
@@ -2158,7 +2149,7 @@ func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEnco
 		return errParameterUndecided
 	}
 	if message != "" {
-		return NewParameterReadingError(parameter, pgsid.NewSQLError(code, message))
+		return parameterReadingFailure(parameter, pgsid.NewSQLError(code, message))
 	}
 	return nil
 }

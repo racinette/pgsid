@@ -3249,17 +3249,11 @@ type ParameterError struct { Parameter string }
 func (e *ParameterError) Error() string { return "Parameter " + e.Parameter + " holds a malformed value" }
 // ParameterReadingError is a statement's parameter whose reading the server refuses before the
 // statement runs: the parameter, as the query names it, and the error the server raises reading
-// it, which Unwrap returns and whose message and SQLSTATE it reports.
+// it, which Unwrap returns and whose message and SQLSTATE it reports. Only the package makes one,
+// from a parameter the query names and the server's error.
 type ParameterReadingError struct {
   parameter string
   err *pgsid.SQLError
-}
-// NewParameterReadingError panics on an empty parameter or a nil error, since such a failure is
-// the server's error reading a parameter the query names.
-func NewParameterReadingError(parameter string, err *pgsid.SQLError) *ParameterReadingError {
-  if parameter == "" { panic("pgsid: a parameter reading error without its parameter") }
-  if err == nil { panic("pgsid: a parameter reading error without its error") }
-  return &ParameterReadingError{parameter: parameter, err: err}
 }
 func (e *ParameterReadingError) Error() string { return e.err.Error() }
 func (e *ParameterReadingError) SQLState() string { return e.err.SQLState() }
@@ -3269,7 +3263,7 @@ func (e *ParameterReadingError) Unwrap() error { return e.err }
 // it is a constraint's, SQLSTATE class 23, such as the NOT NULL of a domain within the value.
 func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
   if err.SQLState()[:2] == "23" { return err }
-  return NewParameterReadingError(parameter, err)
+  return &ParameterReadingError{parameter: parameter, err: err}
 }
 // CheckParameter is the error a statement fails with before it is sent where a domain's validation
 // fails for its parameter. A domain's only input is its value, which the server reads as the base
@@ -3501,7 +3495,7 @@ func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEnco
   if text.Kind() != reflect.String { return nil }
   code, message, decided := checkTextRefusal(text.String(), clientUtf8, serverEncoding)
   if !decided { return errParameterUndecided }
-  if message != "" { return NewParameterReadingError(parameter, pgsid.NewSQLError(code, message)) }
+  if message != "" { return parameterReadingFailure(parameter, pgsid.NewSQLError(code, message)) }
   return nil
 }
 // ParameterPart is how the server reads a parameter or a part of an array or composite one:
