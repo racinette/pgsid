@@ -4002,14 +4002,19 @@ describe('world CHECK INSERT parity', () => {
           : [],
       )
       expect(substringErrors.length).toBeGreaterThan(0)
-      for (const check of substringErrors) expect(check.message).toContain('substring error')
+      for (const check of substringErrors)
+        expect(check.message).toBe('negative substring length not allowed')
       const escapeErrors = caseResults.flatMap((row) =>
         row.name.startsWith('017_feature_masks/')
           ? row.checks.filter((check) => check.result.error === '22025')
           : [],
       )
       expect(escapeErrors.length).toBeGreaterThan(0)
-      for (const check of escapeErrors) expect(check.message).toContain('invalid escape sequence')
+      // PostgreSQL's 22025 messages for LIKE's escape: like_match.c and the ESCAPE clause.
+      for (const check of escapeErrors)
+        expect(check.message).toMatch(
+          /^(?:LIKE pattern must not end with escape character|invalid escape string)$/u,
+        )
       const skippedInput = caseResults.find(
         (row) => row.name === '017_feature_masks/binary_text_input_skips_invalid_default',
       )!
@@ -4035,11 +4040,23 @@ describe('world CHECK INSERT parity', () => {
       ).toBe('22011')
       const indexErrors = caseResults.flatMap((row) =>
         row.name.startsWith('017_feature_masks/')
-          ? row.checks.filter((check) => check.result.error === '2202E')
+          ? row.checks
+              .filter((check) => check.result.error === '2202E')
+              .map((check) => ({ relation: row.relation, check }))
           : [],
       )
       expect(indexErrors.length).toBeGreaterThan(0)
-      for (const check of indexErrors) expect(check.message).toContain('array subscript error')
+      // get_bit and set_bit's messages: varbit.c's for the bit strings of mask_patches,
+      // varlena.c's for the bytea of payload_patches.
+      for (const { relation, check } of indexErrors)
+        expect(check.message, `${relation}.${check.constraint}`).toMatch(
+          relation === 'mask_patches'
+            ? /^bit index -?\d+ out of valid range \(0\.\.-?\d+\)$/u
+            : /^index -?\d+ out of valid range, 0\.\.-?\d+$/u,
+        )
+      expect(new Set(indexErrors.map(({ relation }) => relation))).toEqual(
+        new Set(['mask_patches', 'payload_patches']),
+      )
       const orderedErrors = caseResults.find(
         (row) => row.name === '017_feature_masks/mask_patch_checks_index_before_replacement',
       )!
@@ -4079,7 +4096,11 @@ describe('world CHECK INSERT parity', () => {
               : [],
           )
           expect(errors.length, identity).toBeGreaterThan(0)
-          for (const check of errors) expect(check.message).toContain('numeric value out of range')
+          // bittoint4's and bittoint8's messages.
+          for (const check of errors)
+            expect(check.message).toBe(
+              name === 'encoding_decode_bigint' ? 'bigint out of range' : 'integer out of range',
+            )
         }
       }
       for (const name of [
@@ -4122,7 +4143,7 @@ describe('world CHECK INSERT parity', () => {
       )
       expect(truncationErrors.length).toBeGreaterThan(0)
       for (const check of truncationErrors)
-        expect(check.message).toContain('string data right truncation')
+        expect(check.message).toMatch(/^bit string too long for type bit varying\(\d+\)$/u)
       for (const name of [
         'transform_intersection',
         'transform_union',
@@ -4147,7 +4168,11 @@ describe('world CHECK INSERT parity', () => {
             if (!row.name.startsWith('017_feature_masks/')) continue
             for (const check of row.checks) {
               if (check.constraint !== name || check.result.error !== '22026') continue
-              expect(check.message).toContain('string data length mismatch')
+              expect(check.message).toBe(
+                name === 'transform_direct'
+                  ? 'cannot XOR bit strings of different sizes'
+                  : 'cannot AND bit strings of different sizes',
+              )
               describedErrors++
             }
           }
