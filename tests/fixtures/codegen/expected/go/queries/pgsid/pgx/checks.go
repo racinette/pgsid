@@ -1877,6 +1877,12 @@ func (e *ParameterReadingError) Parameter() string {
 func (e *ParameterReadingError) Unwrap() error {
 	return e.err
 }
+func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
+	if err.SQLState()[:2] == "23" {
+		return err
+	}
+	return NewParameterReadingError(parameter, err)
+}
 func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
 	if _, ok := failure.(*pgsid.ConversionError); ok {
 		return pgsid.NewConversionError(&ParameterError{Parameter: parameter})
@@ -1929,7 +1935,7 @@ func (r CheckReading) Failure() error {
 			if check.readConstraint != "" {
 				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
 			} else {
-				failed = NewParameterReadingError(r.parameter, sql)
+				failed = parameterReadingFailure(r.parameter, sql)
 			}
 		}
 	}
@@ -2265,19 +2271,10 @@ func CheckParameterParts(parameter string, value any, part ParameterPart, binary
 	if !decided {
 		return errParameterUndecided
 	}
-	switch failure := failure.(type) {
-	case *parameterDomainNull:
-		return failure.err
-	case *pgsid.SQLError:
-		return NewParameterReadingError(parameter, failure)
+	if sql, ok := failure.(*pgsid.SQLError); ok {
+		return parameterReadingFailure(parameter, sql)
 	}
 	return failure
-}
-
-type parameterDomainNull struct{ err *pgsid.SQLError }
-
-func (e *parameterDomainNull) Error() string {
-	return e.err.Error()
 }
 func parameterValue(value any) (reflect.Value, bool) {
 	for {
@@ -2943,7 +2940,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 			return failure, decided
 		}
 		if !set && p.notNull {
-			return &parameterDomainNull{pgsid.NewSQLError("23502", "domain "+p.printed+" does not allow null values")}, true
+			return pgsid.NewSQLError("23502", "domain "+p.printed+" does not allow null values"), true
 		}
 		if !known {
 			return nil, false

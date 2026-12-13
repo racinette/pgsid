@@ -53,6 +53,10 @@ type CheckEvaluated = {
     readonly constraint: string;
     readonly result: CheckResult;
     readonly read?: string;
+    readonly readCheck?: {
+        readonly owner: string;
+        readonly constraint: string;
+    };
     readonly column?: string;
 };
 export type CheckEvaluation = CheckEvaluated & ({
@@ -188,7 +192,10 @@ function checkColumnDomain(row: object, name: string, evaluate: (value: never) =
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) { }
+    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: {
+        readonly owner: string;
+        readonly constraint: string;
+    }) { }
 }
 function checkRustMalformed(name: string): CheckReadFault {
     return new CheckReadFault({ kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" });
@@ -209,7 +216,7 @@ function checkRustRead<T extends {
     kind: string;
 }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
     if (value instanceof CheckReadFault)
-        return value.input === undefined ? new CheckReadFault(value.failure, name) : value;
+        return value.input === undefined ? new CheckReadFault(value.failure, name, value.check) : value;
     if (value.kind === "Error")
         return new CheckReadFault(checkRustErrorFault((value as unknown as {
             value: _checkRust.SqlError;
@@ -477,7 +484,7 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
-        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) };
+        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
 function checkRustArray0(value: unknown, name: string): _checkRust.ArrayValue | CheckReadFault {

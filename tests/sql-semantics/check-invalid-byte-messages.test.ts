@@ -235,7 +235,7 @@ it('gives the server message for refused bytes in Go', async () => {
   await writeFile(
     join(package_, 'messages_test.go'),
     `package public
-import ("encoding/json";"os";"strings";"testing";"invalidbytes/pgsid")
+import ("encoding/json";"os";"strings";"testing";"invalidbytes/refused/pgsid")
 func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {

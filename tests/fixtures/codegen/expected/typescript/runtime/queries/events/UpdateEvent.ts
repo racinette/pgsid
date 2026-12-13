@@ -45,6 +45,10 @@ type CheckEvaluated = {
     readonly constraint: string;
     readonly result: CheckResult;
     readonly read?: string;
+    readonly readCheck?: {
+        readonly owner: string;
+        readonly constraint: string;
+    };
     readonly column?: string;
 };
 export type CheckEvaluation = CheckEvaluated & ({
@@ -181,14 +185,22 @@ function checkColumnDomain(row: object, name: string, evaluate: (value: never) =
 function checkUnsent(evaluated: CheckEvaluations): CheckInputError | undefined {
     return !evaluated.ok && evaluated.error.kind === "conversion" ? evaluated.error : undefined;
 }
-function checkReading(evaluated: CheckEvaluations): CheckFailure | undefined {
-    let failed: CheckFailure | undefined;
+type CheckReadFailure = Exclude<CheckFailure, {
+    readonly kind: "sql";
+}> | (Extract<CheckFailure, {
+    readonly kind: "sql";
+}> & {
+    readonly owner?: string;
+    readonly constraint?: string;
+});
+function checkReading(evaluated: CheckEvaluations): CheckReadFailure | undefined {
+    let failed: CheckReadFailure | undefined;
     if (evaluated.ok)
-        for (const { result, read } of evaluated.value)
+        for (const { result, read, readCheck } of evaluated.value)
             if (read !== undefined && !result.ok) {
                 if (result.error.kind !== "sql")
                     return result.error;
-                failed ??= result.error;
+                failed ??= readCheck === undefined ? result.error : { ...result.error, ...readCheck };
             }
     return failed;
 }
@@ -204,7 +216,10 @@ function checkUndecided(evaluated: CheckEvaluations): boolean {
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) { }
+    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: {
+        readonly owner: string;
+        readonly constraint: string;
+    }) { }
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
     return new CheckReadFault({ kind: "sql", code, message });
@@ -219,7 +234,7 @@ function checkRustRead<T extends {
     kind: string;
 }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
     if (value instanceof CheckReadFault)
-        return value.input === undefined ? new CheckReadFault(value.failure, name) : value;
+        return value.input === undefined ? new CheckReadFault(value.failure, name, value.check) : value;
     if (value.kind === "Error")
         return new CheckReadFault(checkRustErrorFault((value as unknown as {
             value: _checkRust.SqlError;
@@ -273,7 +288,7 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
-        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) };
+        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
 function evaluatePublicEventsChecksFilled(row: object, filled: readonly string[], kept: readonly string[] = []): CheckEvaluations {

@@ -2816,9 +2816,10 @@ function checkRustInvalid(name?: string): never { throw new TypeError(name === u
 // error the server's input raises, or undecided because only the database decides the reading or
 // the evaluator does not read the value. Converters return it in place of the value. A value its
 // type allows but no driver sends, such as a fractional integer or a lone surrogate in text, fails
-// the whole evaluation instead, naming the input. The input whose reading it is, where known.
+// the whole evaluation instead, naming the input. The input whose reading it is, where known, and
+// the check of a domain within the value that is false, where that refuses it.
 class CheckReadFault {
-  constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) {}
+  constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: { readonly owner: string; readonly constraint: string }) {}
 }
 function checkRustMalformed(name: string): CheckReadFault {
   return new CheckReadFault({ kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' })
@@ -2829,6 +2830,10 @@ function checkRustLoneSurrogate(value: string): boolean {
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
   return new CheckReadFault({ kind: 'sql', code, message })
+}
+// A domain's check that is false for a part of a value, refusing the value as the server reads it.
+function checkRustDomainViolation(domain: string, owner: string, constraint: string): CheckReadFault {
+  return new CheckReadFault({ kind: 'sql', code: '23514', message: 'value for domain ' + domain + ' violates check constraint "' + constraint + '"' }, undefined, { owner, constraint })
 }
 function checkRustErrorFault(error: _checkRust.SqlError): CheckReadFault {
   return checkRustSqlFault(error.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(error).message)
@@ -2936,7 +2941,7 @@ function checkRustPublicMultirange(value: unknown, name: string, typeName: strin
 // The server reads a supplied value before any check runs: a value its input rejects fails every
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
 function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
-  if (value instanceof CheckReadFault) return value.input === undefined ? new CheckReadFault(value.failure, name) : value
+  if (value instanceof CheckReadFault) return value.input === undefined ? new CheckReadFault(value.failure, name, value.check) : value
   if (value.kind === 'Error') return new CheckReadFault(checkRustErrorFault((value as unknown as { value: _checkRust.SqlError }).value).failure, name)
   if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) return new CheckReadFault(checkRustUndecidedFault(name, value.kind === 'Unknown' ? 'database' : 'unsupported').failure, name)
   return value
@@ -2988,9 +2993,9 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
   if (plan !== undefined) {
     const plannedEval = plan()
     if (!plannedEval.ok) return checkRustMalformed(name)
-    for (const { constraint, result } of plannedEval.value) {
+    for (const { owner, constraint, result } of plannedEval.value) {
       if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
-      if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
+      if (result.value === false) return checkRustDomainViolation(domain, owner, constraint)
     }
   }
   let results: readonly CheckEvaluation[] | undefined
@@ -3000,9 +3005,9 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
       if (!evaluated.ok) return checkRustMalformed(name)
       results = evaluated.value
     }
-    for (const { constraint, result } of results.slice(from, to)) {
+    for (const { owner, constraint, result } of results.slice(from, to)) {
       if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
-      if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
+      if (result.value === false) return checkRustDomainViolation(domain, owner, constraint)
     }
     return undefined
   }
@@ -3601,14 +3606,14 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
 function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) }
   return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
 function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) }
   const description = _checkRust.checkRequirementMessage(value.reason)
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
   return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
@@ -3625,10 +3630,11 @@ type CheckResult = { readonly ok: true; readonly value: boolean | null } | { rea
 // One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL as
 // the server evaluates it, or why it has no value here. \`read\` names the input whose reading
 // gave the result instead: the server reads every value before any check runs, and reading this
-// one fails, or is undecided here. \`column\` names the column a table's NOT NULL constraint holds,
+// one fails, or is undecided here; \`readCheck\` names the check of a domain within the value that
+// is false, where that refuses it. \`column\` names the column a table's NOT NULL constraint holds,
 // whose result is true where the value is not NULL and the server's refusal where it is; a
 // domain's NOT NULL constraint holds its value.
-type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult; readonly read?: string; readonly column?: string }
+type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult; readonly read?: string; readonly readCheck?: { readonly owner: string; readonly constraint: string }; readonly column?: string }
 // A check's result with what its violation names: for a domain's check, the domain the value is
 // read as; for a table's, the relation the row is checked in, unqualified, or null where that is
 // not decided here, as a row written through a partitioned table lands in the partition its key
@@ -3905,13 +3911,18 @@ const typescriptCheckDomainNotNullOnlySource = `function checkDomainNotNullOnly(
 const typescriptCheckReadingSource = `function checkUnsent(evaluated: CheckEvaluations): CheckInputError | undefined {
   return !evaluated.ok && evaluated.error.kind === 'conversion' ? evaluated.error : undefined
 }
-function checkReading(evaluated: CheckEvaluations): CheckFailure | undefined {
-  let failed: CheckFailure | undefined
+// The error the server raises reading a value, with the check of a domain within it that refuses
+// it, where one does; undecided where any reading of it is.
+type CheckReadFailure =
+  | Exclude<CheckFailure, { readonly kind: 'sql' }>
+  | (Extract<CheckFailure, { readonly kind: 'sql' }> & { readonly owner?: string; readonly constraint?: string })
+function checkReading(evaluated: CheckEvaluations): CheckReadFailure | undefined {
+  let failed: CheckReadFailure | undefined
   if (evaluated.ok)
-    for (const { result, read } of evaluated.value)
+    for (const { result, read, readCheck } of evaluated.value)
       if (read !== undefined && !result.ok) {
         if (result.error.kind !== 'sql') return result.error
-        failed ??= result.error
+        failed ??= readCheck === undefined ? result.error : { ...result.error, ...readCheck }
       }
   return failed
 }
@@ -3937,7 +3948,9 @@ const typescriptParameterDomainSource = `function checkParameterDomain(
   if (unsent !== undefined) return { kind: 'conversion', error: unsent }
   const failed = checkReading(evaluated)
   if (failed !== undefined)
-    return failed.kind !== 'sql' ? 'undecided' : { kind: 'sql', code: failed.code, message: failed.message }
+    return failed.kind !== 'sql'
+      ? 'undecided'
+      : { kind: 'sql', code: failed.code, message: failed.message, ...(failed.owner === undefined ? {} : { owner: failed.owner, constraint: failed.constraint }) }
   if (checkUndecided(evaluated)) return 'undecided'
   const first = checkFirstFailure(evaluated)
   if (!first.ok) {

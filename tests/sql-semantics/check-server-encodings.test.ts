@@ -404,7 +404,7 @@ import (
   "testing"
   "github.com/jackc/pgx/v5"
   "github.com/jackc/pgx/v5/pgconn"
-  "encquery/${encoding.toLowerCase()}/go/pgsid"
+  "encquery/${encoding.toLowerCase()}/go/schema/pgsid"
   schema "encquery/${encoding.toLowerCase()}/go/schema/public"
 )
 type fakeExec struct { sent bool }

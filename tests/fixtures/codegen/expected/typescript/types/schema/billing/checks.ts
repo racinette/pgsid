@@ -52,6 +52,10 @@ type CheckEvaluated = {
     readonly constraint: string;
     readonly result: CheckResult;
     readonly read?: string;
+    readonly readCheck?: {
+        readonly owner: string;
+        readonly constraint: string;
+    };
     readonly column?: string;
 };
 export type CheckEvaluation = CheckEvaluated & ({
@@ -187,13 +191,19 @@ function checkColumnDomain(row: object, name: string, evaluate: (value: never) =
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) { }
+    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: {
+        readonly owner: string;
+        readonly constraint: string;
+    }) { }
 }
 function checkRustMalformed(name: string): CheckReadFault {
     return new CheckReadFault({ kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" });
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
     return new CheckReadFault({ kind: "sql", code, message });
+}
+function checkRustDomainViolation(domain: string, owner: string, constraint: string): CheckReadFault {
+    return new CheckReadFault({ kind: "sql", code: "23514", message: "value for domain " + domain + " violates check constraint \"" + constraint + "\"" }, undefined, { owner, constraint });
 }
 function checkRustErrorFault(error: _checkRust.SqlError): CheckReadFault {
     return checkRustSqlFault(error.state.toString(36).toUpperCase().padStart(5, "0"), _checkRust.sqlErrorMessage(error).message);
@@ -205,7 +215,7 @@ function checkRustRead<T extends {
     kind: string;
 }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
     if (value instanceof CheckReadFault)
-        return value.input === undefined ? new CheckReadFault(value.failure, name) : value;
+        return value.input === undefined ? new CheckReadFault(value.failure, name, value.check) : value;
     if (value.kind === "Error")
         return new CheckReadFault(checkRustErrorFault((value as unknown as {
             value: _checkRust.SqlError;
@@ -263,11 +273,11 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
         const plannedEval = plan();
         if (!plannedEval.ok)
             return checkRustMalformed(name);
-        for (const { constraint, result } of plannedEval.value) {
+        for (const { owner, constraint, result } of plannedEval.value) {
             if (!result.ok)
                 return result.error.kind === "sql" ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind);
             if (result.value === false)
-                return checkRustSqlFault("23514", "value for domain " + domain + " violates check constraint \"" + constraint + "\"");
+                return checkRustDomainViolation(domain, owner, constraint);
         }
     }
     let results: readonly CheckEvaluation[] | undefined;
@@ -278,11 +288,11 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
                 return checkRustMalformed(name);
             results = evaluated.value;
         }
-        for (const { constraint, result } of results.slice(from, to)) {
+        for (const { owner, constraint, result } of results.slice(from, to)) {
             if (!result.ok)
                 return result.error.kind === "sql" ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind);
             if (result.value === false)
-                return checkRustSqlFault("23514", "value for domain " + domain + " violates check constraint \"" + constraint + "\"");
+                return checkRustDomainViolation(domain, owner, constraint);
         }
         return undefined;
     };
@@ -407,7 +417,7 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
-        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) };
+        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
 function checkRustComposite0(value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {

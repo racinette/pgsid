@@ -38,6 +38,7 @@ CREATE TABLE boxes (
   i interval CONSTRAINT i_pos CHECK (i > '0'),
   sp span
 );
+CREATE TABLE tagged (tags tag[] CONSTRAINT tags_some CHECK (cardinality(tags) > 0));
 `
 const queries = `-- name: InsertAB :exec
 INSERT INTO notes (a, b) VALUES (@a, @b);
@@ -74,6 +75,9 @@ INSERT INTO boxes (i) VALUES (@i);
 
 -- name: InsertSpan :exec
 INSERT INTO boxes (sp) VALUES (@sp);
+
+-- name: InsertTagged :exec
+INSERT INTO tagged (tags) VALUES (@tags);
 `
 const statements: Record<string, string> = {
   insertAB: 'INSERT INTO notes (a, b) VALUES ($1, $2)',
@@ -81,6 +85,7 @@ const statements: Record<string, string> = {
   insertCA: 'INSERT INTO notes (c, a) VALUES ($1, $2)',
   insertED: 'INSERT INTO notes (e, d) VALUES ($1, $2)',
   insertPositional: 'INSERT INTO notes (c, a) VALUES ($1, $2)',
+  insertTagged: 'INSERT INTO tagged (tags) VALUES ($1)',
 }
 
 const nul = String.fromCharCode(0)
@@ -88,7 +93,7 @@ const long = 'far too long text'
 // Each call, its parameters in order, and what the server answers sent them.
 const cases: {
   query: string
-  params: readonly (string | number)[]
+  params: readonly (string | number | readonly string[])[]
   server: string
 }[] = [
   {
@@ -136,6 +141,18 @@ const cases: {
     params: [nul, long],
     server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @$1',
   },
+  // A domain's check on an element, met reading the parameter through the table's input, is the
+  // check's failure, naming no parameter; the element's bytes are the parameter's reading.
+  {
+    query: 'insertTagged',
+    params: [[long]],
+    server: '23514 value for domain tag violates check constraint "tag_short" [tag_short]',
+  },
+  {
+    query: 'insertTagged',
+    params: [['ok', 'x' + nul]],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @tags',
+  },
   { query: 'insertAB', params: ['ok', 'ok'], server: 'stored' },
 ]
 
@@ -144,6 +161,7 @@ const named: Record<string, readonly string[]> = {
   insertBA: ['b', 'a'],
   insertCA: ['c', 'a'],
   insertED: ['e', 'd'],
+  insertTagged: ['tags'],
 }
 
 // Each value through the generated query and through pgx alone, which shows what the server and
@@ -289,6 +307,10 @@ func TestParameterReading(t *testing.T) {
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, "sent"},
 		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
 			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: []public.Tag{"x\\x00"}, A: tag(long)}) }, ""},
+		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{public.Tag(long)}},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: []public.Tag{public.Tag(long)}}) }, ""},
+		{"domain element's bytes through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{"ok", "x\\x00"}},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: []public.Tag{"ok", "x\\x00"}}) }, ""},
 		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []string{"i"}, []any{&negative},
 			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: &negative}) }, ""},
 		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []string{"sp"}, []any{&negative},
@@ -366,7 +388,14 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
-  for (const name of ['InsertAB', 'InsertBA', 'InsertCA', 'InsertED', 'InsertPositional'])
+  for (const name of [
+    'InsertAB',
+    'InsertBA',
+    'InsertCA',
+    'InsertED',
+    'InsertPositional',
+    'InsertTagged',
+  ])
     Object.assign(runtime, await import(join(root, `generated/runtime/notes/${name}.ts`)))
   const helpers = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
@@ -386,7 +415,13 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
     `${error.code} ${error.message} [${error.constraint ?? ''}]` +
     (parameter === undefined ? '' : ` @${parameter}`)
   for (const { query, params, server: expected } of cases) {
-    const answer = await db.query(statements[query]!, [...params]).then(
+    // An array is sent to the server as its text, elements quoted.
+    const values = params.map((param) =>
+      typeof param === 'object'
+        ? `{${param.map((item) => `"${item.replace(/["\\]/gu, '\\$&')}"`).join(',')}}`
+        : param,
+    )
+    const answer = await db.query(statements[query]!, values).then(
       () => 'stored',
       (error: { code: string; message: string; constraint?: string; where?: string }) => {
         // The server names the parameter it fails reading in the error's context; a constraint's

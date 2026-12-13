@@ -3265,6 +3265,12 @@ func (e *ParameterReadingError) Error() string { return e.err.Error() }
 func (e *ParameterReadingError) SQLState() string { return e.err.SQLState() }
 func (e *ParameterReadingError) Parameter() string { return e.parameter }
 func (e *ParameterReadingError) Unwrap() error { return e.err }
+// parameterReadingFailure is the error the server raises reading the parameter, naming it, unless
+// it is a constraint's, SQLSTATE class 23, such as the NOT NULL of a domain within the value.
+func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
+  if err.SQLState()[:2] == "23" { return err }
+  return NewParameterReadingError(parameter, err)
+}
 // CheckParameter is the error a statement fails with before it is sent where a domain's validation
 // fails for its parameter. A domain's only input is its value, which the server reads as the base
 // type before any of the domain's checks, so a value of the base type the server cannot read
@@ -3313,7 +3319,7 @@ func (r CheckReading) Failure() error {
       if check.readConstraint != "" {
         failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
       } else {
-        failed = NewParameterReadingError(r.parameter, sql)
+        failed = parameterReadingFailure(r.parameter, sql)
       }
     }
   }
@@ -3591,16 +3597,9 @@ type parameterDomainCheck struct {
 func CheckParameterParts(parameter string, value any, part ParameterPart, binary, clientUtf8 bool, serverEncoding string) error {
   failure, decided := part.read(value, binary, false, clientUtf8, serverEncoding)
   if !decided { return errParameterUndecided }
-  switch failure := failure.(type) {
-  case *parameterDomainNull: return failure.err
-  case *pgsid.SQLError: return NewParameterReadingError(parameter, failure)
-  }
+  if sql, ok := failure.(*pgsid.SQLError); ok { return parameterReadingFailure(parameter, sql) }
   return failure
 }
-// parameterDomainNull is the NULL a domain within a parameter refuses, which its NOT NULL
-// constraint reports rather than the parameter's reading.
-type parameterDomainNull struct{ err *pgsid.SQLError }
-func (e *parameterDomainNull) Error() string { return e.err.Error() }
 // parameterValue is the value pgx sends for a part, and false where it sends NULL.
 func parameterValue(value any) (reflect.Value, bool) {
   for {
@@ -4043,7 +4042,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
       }
     }
     if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
-    if !set && p.notNull { return &parameterDomainNull{pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values")}, true }
+    if !set && p.notNull { return pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values"), true }
     if !known { return nil, false }
     return parameterDomainFailure(checks[planned:], p.printed)
   }

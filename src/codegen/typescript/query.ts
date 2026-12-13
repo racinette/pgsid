@@ -1324,6 +1324,14 @@ const renderWrapper = (
     readingFailures.add(statement)
     return statement
   }
+  // Whether an error the server raises reading a value is a constraint's, SQLSTATE class 23, such
+  // as a domain's check on a part of the value, which names no parameter.
+  const constraintFailure = (code: ts.Expression): ts.Expression =>
+    factory.createCallExpression(
+      factory.createPropertyAccessExpression(code, 'startsWith'),
+      undefined,
+      [factory.createStringLiteral('23')],
+    )
   const rejection = (call: ts.Expression, parameter?: string): ts.Statement => {
     const validation = factory.createIdentifier('validation')
     const failed = factory.createIdentifier('failed')
@@ -1829,11 +1837,16 @@ const renderWrapper = (
                   ]),
                 ),
               ),
-              // A failure naming no domain is the reading of a part, not a domain's constraint.
+              // A failure naming no domain, and no constraint's, is the reading of a part.
               factory.createIfStatement(
-                factory.createStrictEquality(
-                  factory.createPropertyAccessExpression(outcome, 'owner'),
-                  undefinedValue,
+                factory.createLogicalAnd(
+                  factory.createStrictEquality(
+                    factory.createPropertyAccessExpression(outcome, 'owner'),
+                    undefinedValue,
+                  ),
+                  factory.createLogicalNot(
+                    constraintFailure(factory.createPropertyAccessExpression(outcome, 'code')),
+                  ),
                 ),
                 readingFailure(
                   parameterName(parameter),
@@ -1932,6 +1945,17 @@ const renderWrapper = (
                   factory.createStringLiteral('sql'),
                 ),
                 undecided,
+              ),
+              factory.createIfStatement(
+                constraintFailure(factory.createPropertyAccessExpression(failed, 'code')),
+                failure(
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createPropertyAccessExpression(failed, 'code'),
+                    factory.createPropertyAccessExpression(failed, 'message'),
+                    factory.createPropertyAccessExpression(failed, 'owner'),
+                    factory.createPropertyAccessExpression(failed, 'constraint'),
+                  ]),
+                ),
               ),
               readingFailure(
                 parameterName(parameter),

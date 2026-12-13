@@ -1771,6 +1771,12 @@ func (e *ParameterReadingError) Parameter() string {
 func (e *ParameterReadingError) Unwrap() error {
 	return e.err
 }
+func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
+	if err.SQLState()[:2] == "23" {
+		return err
+	}
+	return NewParameterReadingError(parameter, err)
+}
 func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
 	if _, ok := failure.(*pgsid.ConversionError); ok {
 		return pgsid.NewConversionError(&ParameterError{Parameter: parameter})
@@ -1823,7 +1829,7 @@ func (r CheckReading) Failure() error {
 			if check.readConstraint != "" {
 				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
 			} else {
-				failed = NewParameterReadingError(r.parameter, sql)
+				failed = parameterReadingFailure(r.parameter, sql)
 			}
 		}
 	}
