@@ -1,6 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { expect, it } from 'vitest'
+import { withGeneratedHeader } from '../../src/codegen/generated-header.js'
 import { checkRustAsset } from '../../src/codegen/shared/check-rust-assets.js'
 import { Block, entryFunction, invoke } from '../../src/codegen/shared/check-rust-block.js'
 import {
@@ -112,7 +113,10 @@ it('writes the evaluator that translating and pruning the selected sources does'
       ),
     ).toEqual([])
     const pruned = checkTypescriptArtifacts(files, consumers)
-    expect(renderTypescriptEvaluator([selected], consumers)).toEqual(pruned)
+    // What pgsid writes opens with its header.
+    expect(renderTypescriptEvaluator([selected], consumers)).toEqual(
+      pruned.map((file) => ({ ...file, content: withGeneratedHeader('typescript', file.content) })),
+    )
     expect(pruned.map((file) => file.path)).toContain('checks.ts')
     headers.add(described.find((file) => file.path === 'checkruntime/runtime.ts')!.header)
   }

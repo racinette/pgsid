@@ -192,10 +192,7 @@ export function createTypescriptCodegenTarget(
               ? [{ kind: 'runtime', path: helper, content: renderTypescriptQueryHelpers() }]
               : []),
             ...(usesNumeric
-              ? (sharedCheckRust.length
-                  ? [{ path: 'numeric.ts', content: typescriptNumericModule }]
-                  : typescriptNumericArtifacts()
-                ).map((artifact) => ({
+              ? typescriptNumericArtifacts(!sharedCheckRust.length).map((artifact) => ({
                   kind: 'runtime',
                   path: join(runtimeDirectory, 'pgsid', artifact.path),
                   content: artifact.content,
@@ -412,10 +409,7 @@ export function createTypescriptCodegenTarget(
             // The numeric module, beside the support module, once a query here reads a numeric,
             // with an evaluator of its own only where no check needs one.
             ...(runtimeDirectory && usesNumeric
-              ? (sharedCheckRust.length
-                  ? [{ path: 'numeric.ts', content: typescriptNumericModule }]
-                  : typescriptNumericArtifacts()
-                ).map((artifact) => ({
+              ? typescriptNumericArtifacts(!sharedCheckRust.length).map((artifact) => ({
                   kind: 'runtime',
                   path: join(runtimeDirectory, 'pgsid', artifact.path),
                   content: artifact.content,

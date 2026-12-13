@@ -33,7 +33,7 @@ import {
   usesGoNullStructs,
   goValueArtifacts,
   goJsonNulls,
-  runtimeSource,
+  goArrayRuntimeFile,
 } from './nulls.js'
 import {
   goJsonSchemasOutDir,
@@ -344,7 +344,7 @@ export function createGoCodegenTarget(
                     {
                       kind: 'helpers' as const,
                       path: join(dirname(helper.path), 'array.go'),
-                      content: runtimeSource('array.go'),
+                      content: goArrayRuntimeFile('pgsidpgx'),
                     },
                     ...(Object.values(goJsonSchemaBindings(config, schemas).columns).some(
                       (binding) => binding.runtimeValidation,

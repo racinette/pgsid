@@ -5,6 +5,7 @@ import {
   checkEvaluatorTextAssets,
   readCheckEvaluatorTexts,
 } from '../shared/check-evaluator-assets.js'
+import { withGeneratedHeader } from '../generated-header.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 import type { CheckRustSource } from '../shared/check-rust-source.js'
 import { fileNotices, postgresqlModules, sourceNotice } from '../shared/source-notices.js'
@@ -331,5 +332,5 @@ export function rustEvaluatorArtifacts(
       path: join(directory, `${module.name}.rs`),
       content: module.source,
     })),
-  ]
+  ].map((file) => ({ ...file, content: withGeneratedHeader('rust', file.content) }))
 }

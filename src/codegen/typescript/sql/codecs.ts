@@ -1,4 +1,5 @@
 import { typescriptNumericDeclaration } from '../numeric-module.js'
+import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
@@ -82,6 +83,8 @@ export const typescriptJsonValueDeclaration =
 export const typescriptJsonDeclaration =
   'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }'
 
+// The declarations go after the header a printed module opens with, which stays its first line,
+// or first in fixed source without one.
 export const withTypescriptJsonValue = (source: string): string => {
   // A numeric is declared where it is used, as a JSON value is; the numeric module exports it.
   const numeric =
@@ -89,11 +92,15 @@ export const withTypescriptJsonValue = (source: string): string => {
       ? `${typescriptNumericDeclaration}\n`
       : ''
   // A source that exports them, as the inlined runtime support does, declares them already.
-  if (/\bexport (?:type PgsidJsonValue|interface PgsidJson)\b/u.test(source))
-    return numeric + source
-  const container = /\bPgsidJson\b/u.test(source)
-  const value = container || /\bPgsidJsonValue\b/u.test(source)
-  return `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}${source}`
+  const exported = /\bexport (?:type PgsidJsonValue|interface PgsidJson)\b/u.test(source)
+  const container = !exported && /\bPgsidJson\b/u.test(source)
+  const value = !exported && (container || /\bPgsidJsonValue\b/u.test(source))
+  const declarations = `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}`
+  if (!declarations) return source
+  const header = `${generatedHeaderLine('typescript')}\n`
+  return source.startsWith(header)
+    ? `${header}${declarations}${source.slice(header.length)}`
+    : `${declarations}${source}`
 }
 
 const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {

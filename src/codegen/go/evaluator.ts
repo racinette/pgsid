@@ -4,6 +4,7 @@ import {
   checkEvaluatorTextAssets,
   readCheckEvaluatorTexts,
 } from '../shared/check-evaluator-assets.js'
+import { withGeneratedHeader } from '../generated-header.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   goEvaluatorReferences,
@@ -166,7 +167,7 @@ export function renderGoEvaluators(
         use.checks.parses,
       )
       for (const name of translated.references) roots.add(name)
-      return { path: use.checks.path, content: translated.checks }
+      return { path: use.checks.path, content: withGeneratedHeader('go', translated.checks) }
     })
     const declared = new Map(
       evaluator.evaluator.flatMap((item) => item.names.map((name) => [name, item.package])),
@@ -226,6 +227,7 @@ export function pruneGoEvaluator(
     )
     const header = printGoFile({
       package: name,
+      notices,
       imports: [
         ...own.flatMap((item) => item.imports.map((path) => ({ path }))),
         ...[...used]
@@ -237,7 +239,7 @@ export function pruneGoEvaluator(
     return [
       {
         path,
-        content: `${[...notices, header.trimEnd(), ...own.map((item) => item.source)].join('\n\n')}\n`,
+        content: `${[header.trimEnd(), ...own.map((item) => item.source)].join('\n\n')}\n`,
       },
     ]
   })

@@ -2,14 +2,16 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import type { ZodTypeAny } from 'zod'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { comparableStates, emptyCatalogSnapshot } from '../../src/catalog/diff.js'
-import { parseConfigString } from '../../src/config/loader.js'
+import { loadConfig, parseConfigString } from '../../src/config/loader.js'
+import { createCodegenTargets } from '../../src/codegen/registry.js'
+import { loadJsonSchemaDocuments } from '../../src/codegen/shared/json-schema-loader.js'
 import { configSchema } from '../../src/config/schema.js'
 import { ProjectRuntime } from '../../src/project-runtime.js'
 
@@ -541,7 +543,6 @@ const made = steps.flatMap(transitions)
 
 const project = fileURLToPath(new URL('../..', import.meta.url))
 const inputPaths = (inputs: Inputs): string[] => [...Object.keys(inputs.files), 'pgsid.yaml']
-const manifestPath = '.pgsid/pgsid.yaml.outputs.json'
 const configText = (inputs: Inputs): string => JSON.stringify(inputs.config, null, 2)
 const stateKey = (inputs: Inputs): string =>
   JSON.stringify([configText(inputs), Object.entries(inputs.files).sort()])
@@ -713,50 +714,41 @@ describe('a project built again in one process after a change of each kind', () 
 
   // The inputs the runtime's directory holds, which a step that fails part way leaves behind.
   let current = initial
-  const live = async (inputs: Inputs): Promise<Built> => {
+  const live = async (
+    inputs: Inputs,
+  ): Promise<Built & { comparable: (path: string) => boolean }> => {
     const directory = join(root, 'live')
     await writeInputs(directory, inputs, current)
     current = inputs
     const update = await runtime.build()
+    const config = loadConfig({ configPath: join(directory, 'pgsid.yaml') })
+    const roots = createCodegenTargets(
+      config,
+      loadJsonSchemaDocuments(config, { baseDirectory: directory }),
+      { baseDirectory: directory },
+    ).flatMap((target) => target.outputRoots)
+    const held = update.state.held.flatMap((output) => output.paths)
+    const within = (parents: readonly string[], path: string): boolean =>
+      parents.some((parent) => {
+        const local = relative(parent, join(directory, path))
+        return local === '' || (!local.startsWith('..') && !isAbsolute(local))
+      })
     return {
-      files: await withoutHeld(await tree(directory), update.state.held, directory),
+      files: await tree(directory),
       diagnostics: json(update.state.diagnostics, directory),
       sections: {},
+      // What a new process writes too: the inputs and what lies in the output directories, but
+      // for what a source with an error keeps from before. A change of config leaves the files of
+      // a directory that is no output directory any more, which are not pgsid's to remove.
+      comparable: (path) =>
+        inputPaths(inputs).includes(path) || (within(roots, path) && !within(held, path)),
     }
-  }
-  // A source with an error keeps what the runtime generated from it before, which a new process
-  // never generated; the rest, and the record of it, are what a new process writes.
-  const withoutHeld = async (
-    files: Record<string, string>,
-    held: readonly { target: string; sourcePath: string }[],
-    directory: string,
-  ): Promise<Record<string, string>> => {
-    if (!held.length) return files
-    const keys = new Set(
-      held.map(
-        ({ target, sourcePath }) =>
-          `${target}\u0000${relative(directory, resolve(directory, sourcePath))}`,
-      ),
-    )
-    const manifest = JSON.parse(await readFile(join(directory, manifestPath), 'utf8')) as {
-      files: { path: string; source: string; target: string }[]
-    }
-    const kept = manifest.files.filter((file) => !keys.has(`${file.target}\u0000${file.source}`))
-    const result = Object.fromEntries(
-      Object.entries(files).filter(
-        ([path]) => !manifest.files.some((file) => file.path === path && !kept.includes(file)),
-      ),
-    )
-    if (kept.length)
-      result[manifestPath] = createHash('sha256')
-        .update(`${JSON.stringify({ files: kept }, null, 2)}\n`)
-        .digest('hex')
-    else delete result[manifestPath]
-    return result
   }
   const same = async (inputs: Inputs): Promise<void> => {
     const [rebuilt, again] = await Promise.all([live(inputs), built(inputs)])
-    expect(differing(rebuilt.files, again.files)).toEqual([])
+    const comparable = (files: Record<string, string>) =>
+      Object.fromEntries(Object.entries(files).filter(([path]) => rebuilt.comparable(path)))
+    expect(differing(comparable(rebuilt.files), comparable(again.files))).toEqual([])
     expect(rebuilt.diagnostics).toEqual(again.diagnostics)
   }
 

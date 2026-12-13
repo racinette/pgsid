@@ -178,7 +178,7 @@ describe('project build parity', () => {
     ])
   })
 
-  it('converges when the final edit is invalid, keeping what the source generated last', async () => {
+  it('converges when the final edit is invalid, holding the source', async () => {
     const buildOptions = options(true)
     const valid = [generated('events.sql', '-- name: GetEvent :one\nSELECT id FROM events;')]
     const invalid = [generated('events.sql', '-- name: GetEvent :one\nSELECT +;')]
@@ -187,14 +187,12 @@ describe('project build parity', () => {
       { sources: invalid, options: buildOptions },
     ])
     const batch = (await reconcileProjectBuild(invalid, buildOptions)).state
-    const last = (await reconcileProjectBuild(valid, buildOptions)).state
 
     expect(incremental.held).toEqual(batch.held)
-    expect(batch.held.length).toBeGreaterThan(0)
-    expect(observed(incremental)).toEqual({
-      ...observed(batch),
-      artifacts: { ...observed(batch).artifacts, ...observed(last).artifacts },
-    })
+    expect(batch.held.map((output) => output.paths)).toEqual([
+      ['/generated/v1/events', '/generated/v1/runtime/events'],
+    ])
+    expect(observed(incremental)).toEqual(observed(batch))
   })
 
   it('is deterministic for repeated one-shot builds', async () => {

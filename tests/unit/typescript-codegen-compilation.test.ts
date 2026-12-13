@@ -438,8 +438,12 @@ describe('generated TypeScript project', () => {
           (event) => event.kind === 'artifact-removed' && event.artifact.kind === 'runtime',
         ),
       ).toBe(true)
-      await expect(access(join(root, 'backend/queries/events/GetEvent.ts'))).rejects.toThrow()
-      await expect(access(join(root, 'packages/validation/Document.ts'))).rejects.toThrow()
+      // The runtime directories are no output directories any more, so nothing in them is removed.
+      expect(removed.outputs).toEqual({ removed: [] })
+      await expect(
+        access(join(root, 'backend/queries/events/GetEvent.ts')),
+      ).resolves.toBeUndefined()
+      await expect(access(join(root, 'packages/validation/Document.ts'))).resolves.toBeUndefined()
       await expect(
         access(join(root, 'packages/types/queries/events/GetEvent.d.ts')),
       ).resolves.toBeUndefined()

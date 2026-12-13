@@ -3,7 +3,7 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
-import { goFailureInterfaceName, goFailureMembers, runtimeSource } from './nulls.js'
+import { goArrayRuntimeFile, goFailureInterfaceName, goFailureMembers } from './nulls.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -834,10 +834,7 @@ export function renderGoExpressionPackage(
       ? [
           {
             path: 'pgsid_array.go',
-            content: runtimeSource('array.go').replace(
-              /^package pgsidpgx\b/u,
-              `package ${options.packageName}`,
-            ),
+            content: goArrayRuntimeFile(options.packageName),
           },
         ]
       : []),

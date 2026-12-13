@@ -18,6 +18,7 @@ import {
   type CheckRustFileParts,
   type CheckRustParses,
 } from '../shared/check-rust-transpile.js'
+import { withGeneratedHeader } from '../generated-header.js'
 import { combineCheckRustParts } from './sql/check-rust-parts.js'
 
 // The evaluator's TypeScript files as pruning reads them, described when the package is built. A
@@ -95,7 +96,10 @@ export function renderTypescriptEvaluator(
         new Set([checksPath, ...files.map((file) => file.path)]),
       ),
       ...files.map((file) => ({ ...file, header: notices.get(file.path) ?? '' })),
-    ],
+    ].map((file) => ({
+      ...file,
+      header: withGeneratedHeader('typescript', file.header).trimEnd(),
+    })),
     consumers,
   )
 }

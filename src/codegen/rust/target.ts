@@ -72,7 +72,14 @@ export function createRustCodegenTarget(
     },
     routeExpression(path) {
       const output = outputFor(path, expressionRoutes, baseDirectory)
-      return output ? { target: 'rust', outputs: [output], expressions: true } : undefined
+      // The module's own directory holds the modules it declares.
+      return output
+        ? {
+            target: 'rust',
+            outputs: [output, { kind: 'modules', path: output.path.replace(/\.rs$/u, '') }],
+            expressions: true,
+          }
+        : undefined
     },
     renderExpressions(analyses, route): CodegenRenderResult {
       const queryId = analyses[0]?.query.id ?? '<expressions>'
@@ -84,8 +91,7 @@ export function createRustCodegenTarget(
       if (root instanceof Error) return error(queryId, root.message)
       const path = route.outputs.find((output) => output.kind === 'types')!.path
       const rendered = renderRustExpressionModule(analyses, options.catalog, config, root)
-      // The module's own directory, where Rust looks for the modules it declares.
-      const directory = path.replace(/\.rs$/u, '')
+      const directory = route.outputs.find((output) => output.kind === 'modules')!.path
       return {
         artifacts: rendered.content
           ? [

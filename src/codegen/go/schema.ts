@@ -8,6 +8,7 @@ import type {
 } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
+import { withGeneratedHeader } from '../generated-header.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -271,7 +272,7 @@ export function renderGoSchemaArtifacts(
       if (checks.rust)
         artifacts.push({
           path: join(outDir, directory, 'checkrust', 'checks.go'),
-          content: checks.rustFiles?.checks ?? checks.rust,
+          content: withGeneratedHeader('go', checks.rustFiles?.checks ?? checks.rust),
         })
       if (checks.rustFiles) {
         for (const [module, content] of [
@@ -280,16 +281,16 @@ export function renderGoSchemaArtifacts(
         ] as const)
           artifacts.push({
             path: join(outDir, directory, 'checkrust', module, 'runtime.go'),
-            content,
+            content: withGeneratedHeader('go', content),
           })
         artifacts.push({
           path: join(outDir, directory, 'checkrust', 'pg_catalog', 'operations.go'),
-          content: checks.rustFiles.operations,
+          content: withGeneratedHeader('go', checks.rustFiles.operations),
         })
         if (checks.rustFiles.regex)
           artifacts.push({
             path: join(outDir, directory, 'checkrust', 'regexengine', 'regex.go'),
-            content: checks.rustFiles.regex,
+            content: withGeneratedHeader('go', checks.rustFiles.regex),
           })
       }
     }

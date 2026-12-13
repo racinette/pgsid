@@ -142,12 +142,7 @@ const formatUpdate = (update: ProjectBuildUpdate, strict: boolean): string => {
   const errors = severities.filter((severity) => severity === 'error').length
   const warnings = severities.filter((severity) => severity === 'warning').length
   const information = severities.filter((severity) => severity === 'info').length
-  const outputs = [
-    ...(update.outputs?.removed ?? []).map((path) => `pgsid: removed ${path}`),
-    ...(update.outputs?.kept ?? []).map(
-      (path) => `pgsid: left ${path}, no longer generated, because it changed after it was written`,
-    ),
-  ].map((line) => `${line}\n`)
+  const outputs = (update.outputs?.removed ?? []).map((path) => `pgsid: removed ${path}\n`)
   if (diagnostics.length === 0) return `${outputs.join('')}pgsid: check passed\n`
   return `${diagnostics.join('\n')}\n${outputs.join('')}pgsid: ${errors} error(s), ${warnings} warning(s), ${information} info\n`
 }

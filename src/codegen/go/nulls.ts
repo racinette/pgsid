@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { withGeneratedHeader } from '../generated-header.js'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
 import { goNumericArtifacts } from './numeric.js'
@@ -38,6 +39,12 @@ export const runtimeSource = (
   const source = new URL(`./assets/${name}`, import.meta.url)
   return readFileSync(existsSync(source) ? source : new URL(`./${name}`, import.meta.url), 'utf8')
 }
+// The array dimension checks, copied whole into a package with their comments.
+export const goArrayRuntimeFile = (packageName: string): string =>
+  withGeneratedHeader(
+    'go',
+    runtimeSource('array.go').replace(/^package pgsidpgx\b/u, `package ${packageName}`),
+  )
 // The null wrappers' own package, beneath the pgsid package, which names the same types.
 export const goNullWrappersImportPath = (nullsImportPath: string): string =>
   `${nullsImportPath}/null`

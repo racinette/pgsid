@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { generatedHeaderLine } from '../generated-header.js'
 
 export interface GoImport {
   alias?: string
@@ -74,6 +75,8 @@ export interface GoFile {
   imports: GoImport[]
   declarations: GoDeclaration[]
   source?: string
+  // Comments to keep before the package clause, such as a license notice, each whole.
+  notices?: readonly string[]
 }
 
 interface GoAstExports {
@@ -244,7 +247,16 @@ export function goValueNames(declarations: readonly GoDeclaration[]): Set<string
 
 export function printGoFile(file: GoFile): string {
   const runtime = loadBridge()
-  const input = Buffer.from(JSON.stringify(file))
+  const { notices = [], ...rest } = file
+  // The block comments that open a runtime source, such as its license, stay above its package.
+  const sourceNotices =
+    file.source?.match(/^(?:\s*\/\*[\s\S]*?\*\/\s*)+/u)?.[0].match(/\/\*[\s\S]*?\*\//gu) ?? []
+  const input = Buffer.from(
+    JSON.stringify({
+      ...rest,
+      comments: [generatedHeaderLine('go'), ...notices, ...sourceNotices],
+    }),
+  )
   const pointer = runtime.alloc(input.length) >>> 0
   try {
     new Uint8Array(runtime.memory.buffer, pointer, input.length).set(input)
@@ -253,8 +265,7 @@ export function printGoFile(file: GoFile): string {
       new Uint8Array(runtime.memory.buffer, runtime.output_ptr() >>> 0, runtime.output_len() >>> 0),
     ).toString('utf8')
     if (status !== 0) throw new Error(output)
-    const notices = file.source?.match(/^(?:\s*\/\*[\s\S]*?\*\/\s*)+/)?.[0] ?? ''
-    return notices + output
+    return output
   } finally {
     runtime.dispose()
   }

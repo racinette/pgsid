@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { SqlDiagnostic } from './errors.js'
 import type { CatalogSnapshot } from './catalog/types.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from './schema-analysis.js'
+import { hasGeneratedHeader } from './codegen/generated-header.js'
 import {
   type CodegenArtifact,
   type CodegenDiagnostic,
@@ -53,10 +54,13 @@ export interface ProjectSchemaRenderCacheEntry extends ProjectRenderCacheEntry {
 }
 
 // The outputs of one source for one target, which an error kept from being generated again; the
-// files generated from it before stay as they are.
+// files generated from it before stay as they are. They lie at or under `paths`, which follow from
+// the source's name: a query file's outputs, or every output root of a target whose own files
+// failed.
 export interface HeldOutput {
   target: string
   sourcePath: string
+  paths: readonly string[]
 }
 
 export interface ProjectBuildState {
@@ -88,11 +92,10 @@ export interface ProjectBuildStats {
   renderCacheMisses: number
 }
 
-// Files generated before that the build no longer generates: removed, or left because they changed
-// after they were written. Paths are relative to the project where they lie inside it.
+// Files generated before that the build no longer generates, removed. Paths are relative to the
+// project where they lie inside it.
 export interface ProjectOutputChanges {
   removed: readonly string[]
-  kept: readonly string[]
 }
 
 export interface ProjectBuildUpdate {
@@ -177,7 +180,7 @@ export async function reconcileProjectBuild(
       })),
     )
     if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource })
+      held.push({ target: target.id, sourcePath: configSource, paths: target.outputRoots })
       continue
     }
     for (const artifact of rendered.artifacts)
@@ -242,7 +245,11 @@ export async function reconcileProjectBuild(
         })),
       )
       if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        held.push({ target: target.id, sourcePath: options.schema.sourcePath })
+        held.push({
+          target: target.id,
+          sourcePath: options.schema.sourcePath,
+          paths: target.outputRoots,
+        })
         continue
       }
       for (const artifact of rendered.artifacts) {
@@ -262,7 +269,13 @@ export async function reconcileProjectBuild(
         item.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
       )
     if (hasErrors) {
-      held.push(...options.targets.map((target) => ({ target: target.id, sourcePath: file.path })))
+      held.push(
+        ...file.routes.map((route) => ({
+          target: route.target,
+          sourcePath: file.path,
+          paths: route.outputs.map((output) => output.path),
+        })),
+      )
       continue
     }
 
@@ -301,7 +314,11 @@ export async function reconcileProjectBuild(
         })),
       )
       if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        held.push({ target: target.id, sourcePath: file.path })
+        held.push({
+          target: target.id,
+          sourcePath: file.path,
+          paths: route.outputs.map((output) => output.path),
+        })
         continue
       }
       for (const artifact of rendered.artifacts) {
@@ -332,19 +349,12 @@ export async function reconcileProjectBuild(
       })),
     )
     if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource })
+      held.push({ target: target.id, sourcePath: configSource, paths: target.outputRoots })
       continue
     }
     for (const artifact of rendered.artifacts)
       addArtifact(artifacts, artifact, configSource, target.id)
   }
-
-  // A source an error keeps from being generated keeps what it generated last, unless a source
-  // generated now took the path over.
-  const heldKeys = new Set(held.map(heldKey))
-  for (const artifact of Object.values(previous.artifacts))
-    if (!artifacts[artifact.path] && heldKeys.has(heldKey(artifact)))
-      artifacts[artifact.path] = artifact
 
   diagnostics.sort((left, right) => compareText(diagnosticKey(left), diagnosticKey(right)))
   // Renders that meet the same problem of their target, such as an output it cannot place, each
@@ -354,10 +364,7 @@ export async function reconcileProjectBuild(
     queryBatch: batch.state,
     queryAnalysis: analysis.state,
     artifacts,
-    held: [...heldKeys].sort(compareText).map((key) => {
-      const [target, sourcePath] = key.split('\u0000') as [string, string]
-      return { target, sourcePath }
-    }),
+    held: mergeHeld(held),
     renderCache,
     schemaRenderCache,
     diagnostics: diagnostics.filter((diagnostic) => {
@@ -415,6 +422,11 @@ const addArtifact = (
   sourcePath: string,
   target: string,
 ): void => {
+  // Only a file opening with the header is ever replaced or removed, so one without it is a defect.
+  if (!hasGeneratedHeader(artifact.path, artifact.content))
+    throw new Error(
+      `Codegen target ${JSON.stringify(target)} emits ${JSON.stringify(artifact.path)} without pgsid's header`,
+    )
   const owner = artifacts[artifact.path]
   // A target writes a shared support file from each render that needs it.
   if (owner?.target === target && owner.content === artifact.content) return
@@ -431,7 +443,18 @@ const addArtifact = (
   }
 }
 
-const heldKey = (output: HeldOutput): string => `${output.target}\u0000${output.sourcePath}`
+// One entry for each source and target, with the paths of every route that held it.
+const mergeHeld = (held: readonly HeldOutput[]): HeldOutput[] => {
+  const merged = new Map<string, HeldOutput>()
+  for (const output of held) {
+    const key = `${output.target}\u0000${output.sourcePath}`
+    const paths = [...(merged.get(key)?.paths ?? []), ...output.paths]
+    merged.set(key, { ...output, paths: [...new Set(paths)].sort(compareText) })
+  }
+  return [...merged.entries()]
+    .sort(([left], [right]) => compareText(left, right))
+    .map(([, output]) => output)
+}
 
 const targetIndex = (targets: readonly CodegenTarget[]): Record<string, CodegenTarget> => {
   const result: Record<string, CodegenTarget> = {}

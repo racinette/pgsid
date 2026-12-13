@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"strconv"
 	"strings"
@@ -14,7 +15,9 @@ import (
 )
 
 type wireFile struct {
-	Package      string       `json:"package"`
+	Package string `json:"package"`
+	// The comments before the package clause, each whole, in order.
+	Comments     []string     `json:"comments,omitempty"`
 	Source       string       `json:"source,omitempty"`
 	Imports      []wireImport `json:"imports"`
 	Declarations []wireNode   `json:"declarations"`
@@ -182,11 +185,77 @@ func renderFile(input []byte) ([]byte, error) {
 		file.Decls = append(file.Decls, declaration)
 	}
 
+	fset, err := leadingComments(file, source.Comments)
+	if err != nil {
+		return nil, err
+	}
 	var result bytes.Buffer
-	if err := format.Node(&result, token.NewFileSet(), file); err != nil {
+	if err := format.Node(&result, fset, file); err != nil {
 		return nil, fmt.Errorf("format AST: %w", err)
 	}
 	return result.Bytes(), nil
+}
+
+// Places the comments before the package clause, each text apart from the next and from the clause
+// by a blank line, so that none is the package's doc comment. A text is one or more comments,
+// laid out as written. The printer separates comments by their lines, so they and the clause get
+// positions in a file of their own; it lies past every position a parsed runtime declaration
+// keeps, which stay without a line as the generated nodes are.
+func leadingComments(file *ast.File, texts []string) (*token.FileSet, error) {
+	fset := token.NewFileSet()
+	if len(texts) == 0 {
+		return fset, nil
+	}
+	type placed struct {
+		offset int
+		text   string
+	}
+	var layout strings.Builder
+	var comments []placed
+	for index, text := range texts {
+		text = strings.TrimSpace(text)
+		start := layout.Len()
+		found := 0
+		var problem error
+		var scan scanner.Scanner
+		scanned := token.NewFileSet().AddFile("", -1, len(text))
+		scan.Init(scanned, []byte(text), func(_ token.Position, message string) {
+			problem = fmt.Errorf("leading comment %d: %s", index, message)
+		}, scanner.ScanComments)
+		for {
+			pos, tok, literal := scan.Scan()
+			if tok == token.EOF {
+				break
+			}
+			if tok != token.COMMENT {
+				return nil, fmt.Errorf("leading comment %d is not a comment", index)
+			}
+			comments = append(comments, placed{start + scanned.Offset(pos), literal})
+			found++
+		}
+		if problem != nil {
+			return nil, problem
+		}
+		if found == 0 {
+			return nil, fmt.Errorf("leading comment %d is empty", index)
+		}
+		layout.WriteString(text)
+		layout.WriteString("\n\n")
+	}
+	clause := layout.Len()
+	layout.WriteString("package")
+	const base = 1 << 30
+	lines := fset.AddFile("leading.go", base, layout.Len())
+	lines.SetLinesForContent([]byte(layout.String()))
+	// One group, held as the file's doc so that the printer still writes the declarations' own docs
+	// from their nodes; the blank line before the clause keeps it from being the package's doc.
+	group := &ast.CommentGroup{}
+	for _, comment := range comments {
+		group.List = append(group.List, &ast.Comment{Slash: lines.Pos(comment.offset), Text: comment.text})
+	}
+	file.Doc = group
+	file.Package = lines.Pos(clause)
+	return fset, nil
 }
 
 // The directives of a doc comment, without its prose.

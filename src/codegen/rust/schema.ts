@@ -1279,7 +1279,6 @@ export function renderRustSchemaArtifacts(
             visibility: 'pub',
           })),
         ],
-        undefined,
         [{ path: 'allow', arguments: ['dead_code', 'unused_imports'] }],
       ),
     },

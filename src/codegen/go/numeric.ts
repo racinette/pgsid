@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { withGeneratedHeader } from '../generated-header.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 import { printGoFile } from './ast.js'
 
@@ -56,7 +57,7 @@ export function goNumericArtifacts(
     },
     ...goNumericFiles().map((file) => ({
       path: join(directory, 'internal', 'numeric', file.path),
-      content: file.content.replaceAll(goNumericPlaceholder, evaluator),
+      content: withGeneratedHeader('go', file.content.replaceAll(goNumericPlaceholder, evaluator)),
     })),
   ]
 }

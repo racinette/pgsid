@@ -1,9 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rmdir, unlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants, type Dirent } from 'node:fs'
+import { lstat, mkdir, open, readdir, readFile, rename, rmdir, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { z } from 'zod'
+import {
+  generatedHeaderLine,
+  generatedLanguage,
+  hasGeneratedHeader,
+} from './codegen/generated-header.js'
 import type {
-  HeldOutput,
   ProjectArtifact,
   ProjectBuildEvent,
   ProjectBuildState,
@@ -47,13 +51,14 @@ export async function applyProjectBuildEvents(
 
 export interface ProjectOutputOptions {
   baseDirectory: string
-  // Where the files written are recorded, so that a later build removes only files it wrote.
-  manifestPath: string
+  // The directories the targets write into; nothing outside them is removed.
+  outputRoots: readonly string[]
 }
 
-// Writes what the build generated and removes what it generated before and no longer does. A file
-// is removed only while the manifest or the previous build records it with the content it still
-// holds; one changed since stays, and is reported.
+// Writes what the build generated, then removes each regular file under an output directory that
+// opens with pgsid's header for its kind, that the build did not generate and that no source held
+// by an error owns, with the directories that leaves empty. A file without the header, such as one
+// written by hand beside generated ones, and a symbolic link are never touched.
 export async function syncProjectOutputs(
   events: readonly ProjectBuildEvent[],
   state: ProjectBuildState,
@@ -61,105 +66,84 @@ export async function syncProjectOutputs(
 ): Promise<ProjectOutputChanges> {
   await applyProjectBuildEvents(events.filter((event) => event.kind !== 'artifact-removed'))
   const baseDirectory = resolve(options.baseDirectory)
-  const local = (path: string): string => displayPath(baseDirectory, path)
-  const source = (path: string): string => (isAbsolute(path) ? local(path) : path)
-  const held = new Set(
-    state.held.map((output) =>
-      outputKey({ target: output.target, sourcePath: source(output.sourcePath) }),
-    ),
-  )
-  const owned = new Map<string, ManifestEntry>()
-  for (const artifact of Object.values(state.artifacts))
-    owned.set(resolve(artifact.path), {
-      path: local(artifact.path),
-      source: source(artifact.sourcePath),
-      target: artifact.target,
-      sha256: artifact.hash,
-    })
-  const stale = new Map<string, string>()
-  for (const entry of await readManifest(options.manifestPath)) {
-    const path = resolve(baseDirectory, entry.path)
-    if (owned.has(path)) continue
-    if (held.has(outputKey({ target: entry.target, sourcePath: entry.source })))
-      owned.set(path, entry)
-    else stale.set(path, entry.sha256)
-  }
-  for (const event of events)
-    if (event.kind === 'artifact-removed' && !owned.has(resolve(event.artifact.path)))
-      stale.set(resolve(event.artifact.path), event.artifact.hash)
-
-  const removed: string[] = []
-  const kept: string[] = []
-  for (const [path, hash] of [...stale].sort(([left], [right]) => compareText(left, right))) {
-    const content = await existingBytes(path)
-    if (content === undefined) continue
-    if (createHash('sha256').update(content).digest('hex') !== hash) {
-      kept.push(local(path))
-      continue
+  const generated = new Set(Object.keys(state.artifacts).map((path) => resolve(path)))
+  const held = state.held.flatMap((output) => output.paths.map((path) => resolve(path)))
+  const roots = [...new Set(options.outputRoots.map((root) => resolve(root)))].sort(compareText)
+  const removed = new Set<string>()
+  // Whether anything under the directory was removed.
+  const sweep = async (directory: string): Promise<boolean> => {
+    let swept = false
+    for (const entry of await directoryEntries(directory)) {
+      const path = join(directory, entry.name)
+      if (held.some((root) => path === root || isInside(root, path))) continue
+      if (entry.isDirectory()) {
+        if (!(await sweep(path))) continue
+        swept = true
+        if (!roots.includes(path) && (await directoryEntries(path)).length === 0)
+          await removeDirectory(path)
+      } else if (entry.isFile() && !generated.has(path) && (await opensWithHeader(path))) {
+        await unlinkIfPresent(path)
+        removed.add(path)
+        swept = true
+      }
     }
-    await unlink(path)
-    await removeEmptyDirectories(dirname(path), baseDirectory)
-    removed.push(local(path))
+    return swept
   }
-  await writeManifest(
-    options.manifestPath,
-    [...owned.values()].sort((left, right) => compareText(left.path, right.path)),
-  )
-  return { removed, kept }
+  for (const root of roots) if ((await entryKind(root)) === 'directory') await sweep(root)
+  return {
+    removed: [...removed].sort(compareText).map((path) => displayPath(baseDirectory, path)),
+  }
 }
 
-interface ManifestEntry {
-  path: string
-  source: string
-  target: string
-  sha256: string
-}
-
-const manifestSchema = z.object({
-  files: z.array(
-    z.object({ path: z.string(), source: z.string(), target: z.string(), sha256: z.string() }),
-  ),
-})
-
-// A manifest that cannot be read proves nothing owned, so nothing is removed on its account.
-const readManifest = async (path: string): Promise<readonly ManifestEntry[]> => {
-  const content = await existingBytes(path)
-  if (content === undefined) return []
-  let parsed: unknown
+// Whether a file opens with pgsid's header for its kind, read without following a link.
+const opensWithHeader = async (path: string): Promise<boolean> => {
+  const language = generatedLanguage(path)
+  if (!language) return false
+  const expected = `${generatedHeaderLine(language)}\n`
+  const buffer = Buffer.alloc(Buffer.byteLength(expected))
+  let file
   try {
-    parsed = JSON.parse(content.toString('utf8'))
-  } catch {
-    return []
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (isMissing(error) || isCode(error, 'ELOOP')) return false
+    throw error
   }
-  const manifest = manifestSchema.safeParse(parsed)
-  return manifest.success ? manifest.data.files : []
-}
-
-const writeManifest = async (path: string, files: readonly ManifestEntry[]): Promise<void> => {
-  if (files.length === 0) {
-    await unlinkIfPresent(path)
-    await removeEmptyDirectories(dirname(path), dirname(dirname(path)))
-    return
-  }
-  const content = `${JSON.stringify({ files }, null, 2)}\n`
-  if ((await existingContent(path)) !== content) await writeAtomically(path, content)
-}
-
-// The directories a removed file leaves empty, up to the project's directory, which stays.
-const removeEmptyDirectories = async (directory: string, baseDirectory: string): Promise<void> => {
-  let current = directory
-  while (isInside(baseDirectory, current)) {
-    try {
-      await rmdir(current)
-    } catch (error) {
-      if (error instanceof Error && 'code' in error) return
-      throw error
-    }
-    current = dirname(current)
+  try {
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+    return hasGeneratedHeader(path, buffer.subarray(0, bytesRead).toString('utf8'))
+  } finally {
+    await file.close()
   }
 }
 
-const outputKey = (output: HeldOutput): string => `${output.target}\u0000${output.sourcePath}`
+const directoryEntries = async (directory: string): Promise<Dirent[]> => {
+  try {
+    return (await readdir(directory, { withFileTypes: true })).sort((left, right) =>
+      compareText(left.name, right.name),
+    )
+  } catch (error) {
+    if (isMissing(error) || isCode(error, 'ENOTDIR')) return []
+    throw error
+  }
+}
+
+const entryKind = async (path: string): Promise<'directory' | 'other' | undefined> => {
+  try {
+    return (await lstat(path)).isDirectory() ? 'directory' : 'other'
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
+// A directory another process filled again meanwhile stays.
+const removeDirectory = async (path: string): Promise<void> => {
+  try {
+    await rmdir(path)
+  } catch (error) {
+    if (!isMissing(error) && !isCode(error, 'ENOTEMPTY') && !isCode(error, 'EEXIST')) throw error
+  }
+}
 
 const isInside = (root: string, path: string): boolean => {
   const local = relative(root, path)
@@ -218,15 +202,6 @@ const existingContent = async (path: string): Promise<string | undefined> => {
   }
 }
 
-const existingBytes = async (path: string): Promise<Buffer | undefined> => {
-  try {
-    return await readFile(path)
-  } catch (error) {
-    if (isMissing(error)) return undefined
-    throw error
-  }
-}
-
 const unlinkIfPresent = async (path: string): Promise<void> => {
   try {
     await unlink(path)
@@ -235,8 +210,9 @@ const unlinkIfPresent = async (path: string): Promise<void> => {
   }
 }
 
-const isMissing = (error: unknown): boolean =>
-  error instanceof Error && 'code' in error && error.code === 'ENOENT'
+const isMissing = (error: unknown): boolean => isCode(error, 'ENOENT')
+const isCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && 'code' in error && error.code === code
 
 const count = (
   results: readonly ArtifactWriteResult[],

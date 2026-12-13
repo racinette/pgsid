@@ -1,3 +1,4 @@
+import { generatedHeaderLine } from '../generated-header.js'
 import { rustStringLiteral } from '../shared/rust-literals.js'
 
 // Generated Rust is built as a syntax tree and printed here, so that no generated declaration is
@@ -636,31 +637,29 @@ export function printItem(item: RustItem, depth = 0): string {
   }
 }
 
-// A source file of items, separated by blank lines, with an optional header comment.
+// A generated source file of items, separated by blank lines, opening with pgsid's header.
 export function printRustFile(
   items: readonly RustItem[],
-  header?: string,
   innerAttributes: readonly RustAttribute[] = [],
 ): string {
-  const uses = items.filter((item) => item.kind === 'use')
-  const rest = items.filter((item) => item.kind !== 'use')
   const inner = innerAttributes
     .map(
       (attribute) =>
         `#![${attribute.path}${attribute.arguments ? `(${attribute.arguments.join(', ')})` : ''}]\n`,
     )
     .join('')
-  return `${
-    header
-      ? `${header
-          .split('\n')
-          .map((line) => `//${line ? ` ${line}` : ''}`)
-          .join('\n')}\n\n`
-      : ''
-  }${inner ? `${inner}\n` : ''}${[
-    uses.map((item) => printItem(item)).join('\n'),
-    ...rest.map((item) => printItem(item)),
-  ]
+  const parts = [generatedHeaderLine('rust'), inner, items.length ? printRustItems(items) : '']
+  return `${parts
+    .map((part) => part.trimEnd())
+    .filter(Boolean)
+    .join('\n\n')}\n`
+}
+
+// Items as a part of a file, the uses first.
+export function printRustItems(items: readonly RustItem[]): string {
+  const uses = items.filter((item) => item.kind === 'use')
+  const rest = items.filter((item) => item.kind !== 'use')
+  return `${[uses.map((item) => printItem(item)).join('\n'), ...rest.map((item) => printItem(item))]
     .filter(Boolean)
     .join('\n\n')}\n`
 }

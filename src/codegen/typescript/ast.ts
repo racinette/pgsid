@@ -1,5 +1,6 @@
 import ts from 'typescript'
 import type { TypeImport } from '../../config/schema.js'
+import { generatedHeader } from '../generated-header.js'
 
 export const factory = ts.factory
 
@@ -15,11 +16,23 @@ const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed })
 export const printNode = (node: ts.Node): string =>
   printer.printNode(ts.EmitHint.Unspecified, node, sourceFile)
 
+// A generated module, opening with pgsid's header; no statements make no module.
 export const printFile = (statements: readonly ts.Statement[]): string => {
   if (statements.length === 0) return ''
-  const file = factory.updateSourceFile(sourceFile, factory.createNodeArray(statements))
+  const file = factory.updateSourceFile(
+    sourceFile,
+    factory.createNodeArray([generatedHeaderStatement(), ...statements]),
+  )
   return `${printer.printFile(file).trimEnd()}\n`
 }
+
+const generatedHeaderStatement = (): ts.Statement =>
+  ts.addSyntheticLeadingComment(
+    factory.createNotEmittedStatement(factory.createEmptyStatement()),
+    ts.SyntaxKind.SingleLineCommentTrivia,
+    ` ${generatedHeader.typescript}`,
+    true,
+  )
 
 export const parseType = (source: string): ts.TypeNode => {
   const file = ts.createSourceFile(

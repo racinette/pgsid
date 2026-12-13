@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { withGeneratedHeader } from '../generated-header.js'
 import {
   printRustFile,
+  printRustItems,
   rust,
   rustItemPaths,
   type RustExpression,
@@ -74,6 +76,9 @@ const source = (name: string): string => {
   )
 }
 
+// A file of the values module as the project gets it.
+const copied = (name: string): string => withGeneratedHeader('rust', source(name))
+
 /**
  * The values module, with the values that call the CHECK evaluator, and the evaluator itself, only
  * where generated items name one of them. Code rendered apart from `items`, such as queries, names
@@ -116,21 +121,23 @@ export const rustValueArtifacts = (
   return [
     {
       path: join(directory, 'mod.rs'),
-      content:
+      content: withGeneratedHeader(
+        'rust',
         source('mod.rs') +
-        (evaluator ? source('evaluator-mod.rs') : '') +
-        (values ? source('evaluator-values-mod.rs') : '') +
-        (unions.length || needs.parameters?.length
-          ? `\n${printRustFile([
-              ...unions.flatMap((name): RustItem[] => [
-                { kind: 'mod', name: name.toLowerCase() },
-                { kind: 'use', visibility: 'pub', path: `${name.toLowerCase()}::${name}` },
-              ]),
-              ...(needs.parameters?.length
-                ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
-                : []),
-            ])}`
-          : ''),
+          (evaluator ? source('evaluator-mod.rs') : '') +
+          (values ? source('evaluator-values-mod.rs') : '') +
+          (unions.length || needs.parameters?.length
+            ? `\n${printRustItems([
+                ...unions.flatMap((name): RustItem[] => [
+                  { kind: 'mod', name: name.toLowerCase() },
+                  { kind: 'use', visibility: 'pub', path: `${name.toLowerCase()}::${name}` },
+                ]),
+                ...(needs.parameters?.length
+                  ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
+                  : []),
+              ])}`
+            : ''),
+      ),
     },
     ...(needs.parameters?.length
       ? [{ path: join(directory, 'parameters.rs'), content: printRustFile(needs.parameters) }]
@@ -139,13 +146,13 @@ export const rustValueArtifacts = (
       path: join(directory, `${name.toLowerCase()}.rs`),
       content: printRustFile(dimensionUnion(name)),
     })),
-    ...files.map((name) => ({ path: join(directory, name), content: source(name) })),
+    ...files.map((name) => ({ path: join(directory, name), content: copied(name) })),
     ...(evaluator
       ? [
           ...(values
             ? [
-                { path: join(directory, 'numeric.rs'), content: source('numeric.rs') },
-                { path: join(directory, 'text.rs'), content: source('text.rs') },
+                { path: join(directory, 'numeric.rs'), content: copied('numeric.rs') },
+                { path: join(directory, 'text.rs'), content: copied('text.rs') },
               ]
             : []),
           ...rustEvaluatorArtifacts(

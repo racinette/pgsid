@@ -18,6 +18,7 @@ export interface ProjectBuildRequest {
 export type ProjectBuildApply = (
   events: readonly ProjectBuildEvent[],
   state: ProjectBuildState,
+  options: ReconcileProjectBuildOptions,
 ) => Promise<ProjectOutputChanges | void>
 
 export interface ProjectBuildCoordinatorOptions {
@@ -81,7 +82,7 @@ export class ProjectBuildCoordinator {
           pending.request.options,
           this.#state,
         )
-        const outputs = await this.#apply(update.events, update.state)
+        const outputs = await this.#apply(update.events, update.state, pending.request.options)
         this.#state = update.state
         const applied = outputs ? { ...update, outputs } : update
         for (const waiter of pending.waiters) waiter.resolve(applied)

@@ -1,3 +1,4 @@
+import { withGeneratedHeader } from '../generated-header.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 
 // A PostgreSQL numeric: exact, carrying its scale, NaN and the infinities, with PostgreSQL's own
@@ -169,10 +170,13 @@ export function typescriptNumericFiles(): TypescriptNumericFile[] {
   ).files
 }
 
-// The numeric module and its evaluator files, at paths relative to the directory that holds it.
-export function typescriptNumericArtifacts(): TypescriptNumericFile[] {
+// The numeric module, at a path relative to the directory that holds it, with its evaluator files
+// unless the directory's own evaluator serves it.
+export function typescriptNumericArtifacts(evaluator = true): TypescriptNumericFile[] {
   return [
     { path: 'numeric.ts', content: typescriptNumericModule },
-    ...typescriptNumericFiles().map((file) => ({ ...file, path: `check-rust/${file.path}` })),
-  ]
+    ...(evaluator
+      ? typescriptNumericFiles().map((file) => ({ ...file, path: `check-rust/${file.path}` }))
+      : []),
+  ].map((file) => ({ ...file, content: withGeneratedHeader('typescript', file.content) }))
 }

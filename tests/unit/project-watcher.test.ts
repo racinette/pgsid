@@ -75,6 +75,8 @@ describe('ProjectBuildWatcher', () => {
     const runtimePath = join(root, 'generated/runtime/value/ReadValue.ts')
     await mkdir(sqlDirectory, { recursive: true })
     await writeFile(queryPath, '-- name: ReadValue :one\nSELECT 1 AS value;')
+    // A second file, so that the glob still matches one when the other is removed.
+    await writeFile(join(sqlDirectory, 'other.sql'), '-- name: ReadOther :one\nSELECT 2 AS other;')
     const config = parseConfigString(`
       schema: migrations/*.sql
       sql:
@@ -123,7 +125,10 @@ describe('ProjectBuildWatcher', () => {
       { timeout: 5_000, interval: 20 },
     )
     await watcher.drain()
-    const batch = await reconcileProjectBuild([], { ...options, targets })
+    const batch = await reconcileProjectBuild(
+      await loadQuerySources(config, { baseDirectory: root, targets }),
+      { ...options, targets },
+    )
 
     expect(watcher.state.artifacts).toEqual(batch.state.artifacts)
     expect(watcher.state.diagnostics).toEqual(batch.state.diagnostics)
