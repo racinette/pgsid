@@ -355,6 +355,7 @@ const FLOOR: Record<string, Outcome> = {
   'catalog.notNull=⟨*⟩ && join ⟨*⟩': 'both',
   'closed subtree evaluated non-null': 'true',
   'closed subtree evaluated to NULL': 'false',
+  'closed subtree fails while planned → no returned row computes it': 'true',
   'column is collapsed by ROLLUP/CUBE/GROUPING SETS → NULL in super-aggregate rows': 'false',
   'conservative nullable': 'false',
   'count never returns NULL': 'true',

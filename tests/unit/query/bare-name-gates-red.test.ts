@@ -4,8 +4,14 @@ import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
-import type { NullabilityCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+import { describeThrough } from '../../../src/contract-gate.js'
+import {
+  reconcileQueryAnalysis,
+  type QueryAnalysisCatalog,
+  type QueryAnalysisDiagnostic,
+} from '../../../src/query-analysis.js'
+import { reconcileQueryBatch } from '../../../src/query-batch.js'
 
 const expressionEvaluator = createExpressionEvaluator()
 
@@ -49,7 +55,8 @@ const expressionEvaluator = createExpressionEvaluator()
 
 interface Scenario {
   pg: PGlite
-  catalog: NullabilityCatalog
+  catalog: QueryAnalysisCatalog
+  searchPath: string[]
 }
 
 const scenarios: Record<string, Scenario> = {}
@@ -63,6 +70,29 @@ async function claim(s: Scenario, sql: string): Promise<boolean> {
 async function oracle(s: Scenario, sql: string): Promise<unknown> {
   const r = await s.pg.query<Record<string, unknown>>(sql)
   return Object.values(r.rows[0] ?? {})[0] ?? null
+}
+
+/** What query analysis reports of a statement, describing it through the scenario's server. */
+async function diagnostics(s: Scenario, sql: string): Promise<readonly QueryAnalysisDiagnostic[]> {
+  const batch = await reconcileQueryBatch([
+    {
+      path: 'queries.sql',
+      content: `-- name: V :one\n${sql};`,
+      routes: [{ target: 'test', outputs: [{ kind: 'types', path: '/generated/queries.ts' }] }],
+    },
+  ])
+  const analysis = await reconcileQueryAnalysis(batch.state, {
+    schemaKey: 'schema',
+    analysisKey: 'analysis',
+    catalog: s.catalog,
+    searchPath: s.searchPath,
+    describe: describeThrough(s.pg, (described) => ({
+      columns: described.resultFields.map((field) => field.name),
+      params: described.queryParams.length,
+    })),
+    walkOptions: { evaluate: expressionEvaluator },
+  })
+  return analysis.state.analyses['queries.sql#V']!.diagnostics
 }
 
 /** The error PostgreSQL raises for a query, or null if it answers. The
@@ -88,7 +118,7 @@ async function build(ddl: string, searchPath: string[] = ['public']): Promise<Sc
     await pg.exec(`SET search_path = ${searchPath.join(', ')};`)
   }
   const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath })
-  return { pg, catalog }
+  return { pg, catalog, searchPath }
 }
 
 /** Relations named after pg_catalog types. Every one of these is an ordinary
@@ -266,15 +296,28 @@ describe('type gate — targets', () => {
 })
 
 describe('type gate — boundary guards', () => {
-  it('a SHADOWING path is the real thing, and the engine must cede to it', async () => {
-    // Adjudicated: under `search_path = public, pg_catalog` these casts do
-    // not merely resolve differently, they RAISE — PostgreSQL is parsing the
-    // literal as a record for the table's rowtype. Nothing may be claimed
-    // from a fold the database will not perform.
+  it('a SHADOWING path is the real thing, and the engine follows it', async () => {
+    // Under `search_path = public, pg_catalog` these casts do not merely
+    // resolve differently, they RAISE: PostgreSQL reads the literal as a
+    // record of the table's rowtype. The engine resolves the same rowtype and
+    // fails with the server's own error, so no returned row computes the
+    // nullif and its claim holds vacuously; the analysis warns of the failure
+    // beside the server's refusal to describe the statement.
     const s = scenarios.typeShadowLate!
     expect(await raises(s, "SELECT '2020-01-01'::date AS v")).toMatch(/malformed record literal/)
     expect(await raises(s, `SELECT '{"a":1}'::jsonb AS v`)).toMatch(/malformed record literal/)
-    expect(await claim(s, `SELECT nullif('{"a":1}'::jsonb, '{}'::jsonb) AS v`)).toBe(false)
+    const shadowed = `SELECT nullif('{"a":1}'::jsonb, '{}'::jsonb) AS v`
+    expect(await raises(s, shadowed)).toBe('malformed record literal: "{"a":1}"')
+    expect(await claim(s, shadowed)).toBe(true)
+    expect(await diagnostics(s, shadowed)).toEqual([
+      { code: 'describe-error', severity: 'error', message: 'malformed record literal: "{"a":1}"' },
+      {
+        code: 'planning-fails',
+        severity: 'warning',
+        message:
+          'PostgreSQL fails while planning a part of this statement (22P02: malformed record literal: "{"a":1}"), so every execution whose plan keeps that part fails',
+      },
+    ])
     const q = "SELECT CASE WHEN d.d <= '2019-06-01' THEN NULL ELSE 5 END AS v FROM dt d"
     expect(await claim(s, q)).toBe(false)
   })
