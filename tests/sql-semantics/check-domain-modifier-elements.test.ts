@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
+import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 
 const run = promisify(execFile)
@@ -33,9 +34,20 @@ CREATE TABLE coded (
   CONSTRAINT b_codes CHECK (cardinality(codes) > 0)
 );
 CREATE TABLE coded_column (id integer, c code, CONSTRAINT a_id CHECK (id > 0));
+CREATE DOMAIN short AS varchar(3);
+CREATE TABLE written (
+  id integer CONSTRAINT z_id CHECK (id > 0),
+  vs varchar(3)[] CONSTRAINT w_vs CHECK (cardinality(vs) > 0),
+  ns numeric(4,1)[] CONSTRAINT w_ns CHECK (ns[1] <> 5),
+  codes code[] CONSTRAINT w_codes CHECK (cardinality(codes) > 0),
+  s short
+);
 `
 const queries = `-- name: InsertCoded :exec
 INSERT INTO coded (id, codes, stricts) VALUES (@id, @codes, @stricts);
+
+-- name: InsertWritten :exec
+INSERT INTO written (id, vs, ns, codes, s) VALUES (@id, @vs, @ns, @codes, @s);
 `
 
 type Case = {
@@ -190,39 +202,58 @@ const cases: Case[] = [
 
 // Rust's query parameter readers, each of a parameter alone, as the server reads it before any
 // CHECK.
-const readings: { label: string; text: Record<string, string>; parameter: string; rust: string }[] =
-  [
-    {
-      label: 'parameter element too long',
-      text: { codes: '{abcd}' },
-      parameter: 'codes',
-      rust: `CheckValue::Value(&vec![${rustCode('abcd')}])`,
-    },
-    {
-      label: 'parameter element failing the domain CHECK',
-      text: { codes: '{bad}' },
-      parameter: 'codes',
-      rust: `CheckValue::Value(&vec![${rustCode('bad')}])`,
-    },
-    {
-      label: 'parameter NULL element of a NOT NULL domain',
-      text: { stricts: '{NULL}' },
-      parameter: 'stricts',
-      rust: `CheckValue::Value(&vec![${rustStrict(null)}])`,
-    },
-    {
-      label: 'parameter element too long for the domain beneath',
-      text: { stricts: '{abcd}' },
-      parameter: 'stricts',
-      rust: `CheckValue::Value(&vec![${rustStrict('abcd')}])`,
-    },
-    {
-      label: 'valid parameter',
-      text: { codes: '{ok}' },
-      parameter: 'codes',
-      rust: `CheckValue::Value(&vec![${rustCode('ok')}])`,
-    },
-  ]
+const readings: {
+  label: string
+  table?: string
+  text: Record<string, string>
+  parameter: string
+  rust: string
+}[] = [
+  {
+    label: 'parameter element too long',
+    text: { codes: '{abcd}' },
+    parameter: 'codes',
+    rust: `CheckValue::Value(&vec![${rustCode('abcd')}])`,
+  },
+  {
+    label: 'parameter element failing the domain CHECK',
+    text: { codes: '{bad}' },
+    parameter: 'codes',
+    rust: `CheckValue::Value(&vec![${rustCode('bad')}])`,
+  },
+  {
+    label: 'parameter NULL element of a NOT NULL domain',
+    text: { stricts: '{NULL}' },
+    parameter: 'stricts',
+    rust: `CheckValue::Value(&vec![${rustStrict(null)}])`,
+  },
+  {
+    label: 'parameter element too long for the domain beneath',
+    text: { stricts: '{abcd}' },
+    parameter: 'stricts',
+    rust: `CheckValue::Value(&vec![${rustStrict('abcd')}])`,
+  },
+  {
+    label: 'valid parameter',
+    text: { codes: '{ok}' },
+    parameter: 'codes',
+    rust: `CheckValue::Value(&vec![${rustCode('ok')}])`,
+  },
+  {
+    label: 'parameter of a modifier domain too long',
+    table: 'written',
+    text: { s: 'abcd' },
+    parameter: 's',
+    rust: 'CheckValue::Value(&Short("abcd".to_owned()))',
+  },
+  {
+    label: 'parameter of a modifier domain cut to the modifier',
+    table: 'written',
+    text: { s: 'ok  ' },
+    parameter: 's',
+    rust: 'CheckValue::Value(&Short("ok  ".to_owned()))',
+  },
+]
 
 // What a target prints for a case: "ok", "violation <constraint>" for a table's CHECK that is false,
 // or the SQLSTATE and message of the error it reports. The server's answer matches it when it
@@ -274,6 +305,9 @@ ${grid}      schema: { outDir: generated/schema }
           queries: { types: generated/types, runtime: generated/runtime }
     go:
 ${grid}      schema: { outDir: generated/go/schema }
+      queries:
+        out:
+          queries: generated/go/queries
     rust:
 ${grid}      schema: { outDir: src/db }
       queries:
@@ -413,6 +447,66 @@ describe('elements of a domain whose chain applies a type modifier', () => {
       expect(result.error?.message, JSON.stringify(params)).toBe(expected!.message)
     }
     expect(sent).toBe(0)
+    // The same writes as the Go query's: the parameters are read before any written column's own
+    // modifier, which applies in column order before the CHECKs.
+    const { insertWritten } = (await import(
+      join(root, 'generated/runtime/coded/InsertWritten.ts')
+    )) as {
+      insertWritten(
+        db: unknown,
+        params: Record<string, unknown>,
+      ): Promise<{ ok: boolean; error?: { code?: string; message?: string } }>
+    }
+    const written = (
+      params: { id: number; vs?: string[]; ns?: string[]; codes?: string[]; s?: string },
+      ok = false,
+    ) => ({ params, ok })
+    for (const { params, ok } of [
+      written({ id: 1, vs: ['abcd'] }),
+      written({ id: 1, vs: ['ab  '] }, true),
+      written({ id: 1, ns: ['1000'] }),
+      written({ id: 1, ns: ['4.96'] }),
+      written({ id: 1, codes: ['abcd'] }),
+      written({ id: 1, codes: ['bad'] }),
+      written({ id: 1, ns: ['1000'], codes: ['abcd'] }),
+      written({ id: 1, vs: ['abcd'], ns: ['1000'] }),
+      written({ id: -1, vs: ['ok'], ns: ['1.25'], codes: ['ok'] }),
+      written({ id: 1, vs: ['ok'], ns: ['1.25'], codes: ['ok'] }, true),
+      written({ id: 1, s: 'abcd' }),
+      written({ id: -1, s: 'ok  ' }),
+      written({ id: 1, s: 'ok  ' }, true),
+    ]) {
+      const label = JSON.stringify(params)
+      const array = (items?: string[]) =>
+        items ? `{${items.map((item) => `"${item}"`).join(',')}}` : null
+      const expected = await server(
+        {
+          id: String(params.id),
+          vs: array(params.vs),
+          ns: array(params.ns),
+          codes: array(params.codes),
+          s: params.s ?? null,
+        },
+        'written',
+      )
+      sent = 0
+      const result = await insertWritten(queryable, {
+        id: params.id,
+        vs: params.vs ?? null,
+        ns: params.ns?.map((text) => numeric(text)) ?? null,
+        codes: params.codes ?? null,
+        s: params.s ?? null,
+      })
+      if (ok) {
+        expect(expected, label).toBeNull()
+        expect(sent, label).toBe(1)
+        continue
+      }
+      expect(sent, label).toBe(0)
+      expect(result.ok, label).toBe(false)
+      expect(result.error?.code, label).toBe(expected!.code)
+      expect(result.error?.message, label).toBe(expected!.message)
+    }
   })
 
   it('fail as the server does in Go, with its message', async () => {
@@ -487,6 +581,183 @@ ${lines.join('\n')}
       result.stdout,
       cases.filter((item) => item.go),
     )
+  }, 300_000)
+
+  // A Go query writing varchar(3)[], numeric(4,1)[] and code[] columns gives the server's answer:
+  // the parameters are read first, a domain's under its chain's modifier, then each written column
+  // through its own modifier, then the table's CHECKs. It sends the statement only where the server
+  // stores the row.
+  it('send or refuse a Go query writing such columns as the server answers', async () => {
+    const queryCases: [string, string][] = [
+      ['written varchar(3)[] element too long', 'Id: ptr(int32(1)), Vs: []string{"abcd"}'],
+      [
+        'written varchar(3)[] element cut to the modifier',
+        'Id: ptr(int32(1)), Vs: []string{"ab  "}',
+      ],
+      [
+        'written numeric(4,1)[] element beyond the modifier',
+        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("1000")}',
+      ],
+      [
+        "written numeric(4,1)[] element rounded onto the CHECK's value",
+        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("4.96")}',
+      ],
+      ['written domain element too long', 'Id: ptr(int32(1)), Codes: []public.Code{"abcd"}'],
+      [
+        'written domain element failing its CHECK',
+        'Id: ptr(int32(1)), Codes: []public.Code{"bad"}',
+      ],
+      [
+        "a later parameter's input before an earlier column's modifier",
+        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("1000")}, Codes: []public.Code{"abcd"}',
+      ],
+      [
+        "an earlier column's modifier before a later one's",
+        'Id: ptr(int32(1)), Vs: []string{"abcd"}, Ns: []pgsid.Numeric{num("1000")}',
+      ],
+      [
+        'valid arrays and a later CHECK false',
+        'Id: ptr(int32(-1)), Vs: []string{"ok"}, Ns: []pgsid.Numeric{num("1.25")}, Codes: []public.Code{"ok"}',
+      ],
+      [
+        'valid row',
+        'Id: ptr(int32(1)), Vs: []string{"ok"}, Ns: []pgsid.Numeric{num("1.25")}, Codes: []public.Code{"ok"}',
+      ],
+      [
+        'written modifier-domain column too long',
+        'Id: ptr(int32(1)), S: ptr(public.Short("abcd"))',
+      ],
+      [
+        'valid modifier-domain column and a later CHECK false',
+        'Id: ptr(int32(-1)), S: ptr(public.Short("ok  "))',
+      ],
+      ['valid modifier-domain column', 'Id: ptr(int32(1)), S: ptr(public.Short("ok  "))'],
+    ]
+    const served = await PGlite.create()
+    await served.exec(schema)
+    const listener = await servePglite(served)
+    try {
+      await writeFile(
+        join(root, 'generated/go/queries/coded/written_test.go'),
+        `package coded
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	pgsid "example.com/pgsid-domain-modifier-elements/generated/go/schema/pgsid"
+	pgsidpgx "example.com/pgsid-domain-modifier-elements/generated/go/queries/pgsid/pgx"
+	public "example.com/pgsid-domain-modifier-elements/generated/go/schema/public"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+var _ = public.Code("")
+
+type counting struct {
+	pgsidpgx.DBTX
+	sent int
+}
+
+func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.sent++
+	return c.DBTX.Exec(ctx, sql, args...)
+}
+
+func ptr[T any](value T) *T { return &value }
+
+func num(text string) pgsid.Numeric {
+	value, err := pgsid.NumericOf(text)
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+// The server's error, or the generated query's, as its SQLSTATE, message and constraint.
+func describe(err error) string {
+	var server *pgconn.PgError
+	var violation *pgsid.CheckViolation
+	var refused *pgsid.SQLError
+	switch {
+	case err == nil:
+		return "stored"
+	case errors.As(err, &server):
+		return server.Code + " " + server.Message + " [" + server.ConstraintName + "]"
+	case errors.As(err, &violation):
+		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
+	case errors.As(err, &refused):
+		return refused.SQLState() + " " + refused.Message() + " []"
+	}
+	return "unsent " + err.Error()
+}
+
+func TestWritten(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	// Only the types the query sends: registering the whole schema fails on the multirange of
+	// amount_range, which sorts before the range it holds.
+	types, err := conn.LoadTypes(ctx, []string{"code", "_code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.TypeMap().RegisterTypes(types)
+	for _, c := range []struct {
+		name   string
+		params InsertWrittenParams
+	}{
+${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWrittenParams{${params}}},`).join('\n')}
+	} {
+		_, err := conn.Exec(ctx, InsertWrittenSQL, c.params.Id, c.params.Vs, c.params.Ns, c.params.Codes, c.params.S)
+		server := describe(err)
+		db := &counting{DBTX: conn}
+		got := describe(New(db).InsertWritten(ctx, c.params))
+		if got != server {
+			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, server)
+		}
+		if (got == "stored") != (db.sent == 1) || db.sent > 1 {
+			t.Errorf("%s: sent %d", c.name, db.sent)
+		}
+		t.Logf("%s: %s", c.name, got)
+	}
+}
+`,
+      )
+      const result = await run(
+        'go',
+        [
+          'test',
+          '-p',
+          '1',
+          '-count=1',
+          '-run',
+          'TestWritten',
+          '-v',
+          './generated/go/queries/coded/',
+        ],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GOTOOLCHAIN: 'local',
+            PGSID_GO_TEST_DATABASE_URL: `postgres://postgres@127.0.0.1:${listener.port}/postgres?sslmode=disable`,
+          },
+        },
+      ).catch((error: { stdout?: string; stderr?: string }) => {
+        throw new Error(`${error.stdout}${error.stderr}`)
+      })
+      for (const [name] of queryCases) expect(result.stdout).toContain(`${name}: `)
+      expect(result.stdout).toContain('valid row: stored')
+    } finally {
+      await listener.close()
+      await served.close()
+    }
   }, 300_000)
 
   const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'

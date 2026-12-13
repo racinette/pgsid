@@ -3520,6 +3520,11 @@ type ParameterField struct {
 // ParameterText is text the server converts, which its input then refuses only beyond the
 // characters its type modifier allows, -1 for none.
 func ParameterText(characters int) ParameterPart { return ParameterPart{kind: 't', characters: characters} }
+// ParameterCharacters is character varying, or character where padded, under a type modifier
+// allowing that many characters.
+func ParameterCharacters(characters int, padded bool) ParameterPart {
+  return ParameterPart{kind: 't', characters: characters, flag: padded}
+}
 // ParameterFixed is a part whose receive function refuses nothing pgx sends.
 func ParameterFixed() ParameterPart { return ParameterPart{kind: 'f'} }
 // ParameterOther is a part whose receive function may refuse what pgx sends, other than NULL.
@@ -4052,9 +4057,22 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
       if code == "22021" && !binary && !parameterTextWindow(text) { return nil, false }
       return pgsid.NewSQLError(code, message), true
     }
-    length := utf8.RuneCountInString(text)
-    if serverEncoding == "SQL_ASCII" { length = len(text) }
-    if p.characters >= 0 && length > p.characters { return nil, false }
+    if p.characters < 0 { return nil, true }
+    // varchar_input and bpchar_input: past the characters the modifier allows, only spaces,
+    // which they cut.
+    characters := []rune(text)
+    if serverEncoding == "SQL_ASCII" {
+      characters = make([]rune, 0, len(text))
+      for _, b := range []byte(text) { characters = append(characters, rune(b)) }
+    }
+    if len(characters) <= p.characters { return nil, true }
+    for _, character := range characters[p.characters:] {
+      if character != ' ' {
+        name := "character varying"
+        if p.flag { name = "character" }
+        return pgsid.NewSQLError("22001", "value too long for type "+name+"("+strconv.Itoa(p.characters)+")"), true
+      }
+    }
     return nil, true
   case 'e':
     if failure, decided := ParameterText(-1).read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }

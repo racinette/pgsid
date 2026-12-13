@@ -2173,6 +2173,9 @@ type ParameterField struct {
 func ParameterText(characters int) ParameterPart {
 	return ParameterPart{kind: 't', characters: characters}
 }
+func ParameterCharacters(characters int, padded bool) ParameterPart {
+	return ParameterPart{kind: 't', characters: characters, flag: padded}
+}
 func ParameterFixed() ParameterPart {
 	return ParameterPart{kind: 'f'}
 }
@@ -2960,12 +2963,27 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 			}
 			return pgsid.NewSQLError(code, message), true
 		}
-		length := utf8.RuneCountInString(text)
-		if serverEncoding == "SQL_ASCII" {
-			length = len(text)
+		if p.characters < 0 {
+			return nil, true
 		}
-		if p.characters >= 0 && length > p.characters {
-			return nil, false
+		characters := []rune(text)
+		if serverEncoding == "SQL_ASCII" {
+			characters = make([]rune, 0, len(text))
+			for _, b := range []byte(text) {
+				characters = append(characters, rune(b))
+			}
+		}
+		if len(characters) <= p.characters {
+			return nil, true
+		}
+		for _, character := range characters[p.characters:] {
+			if character != ' ' {
+				name := "character varying"
+				if p.flag {
+					name = "character"
+				}
+				return pgsid.NewSQLError("22001", "value too long for type "+name+"("+strconv.Itoa(p.characters)+")"), true
+			}
 		}
 		return nil, true
 	case 'e':

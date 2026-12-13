@@ -71,7 +71,9 @@ however deep the domain declaring the check lies. The message qualifies the
 name with its schema, where the server prints it bare when the session's search
 path makes the domain visible. A check whose evaluation raises fails with the
 error it raised, and a table check's violation keeps the message each target
-gives it.
+gives it. A parameter carries no type modifier: a column's own modifier applies
+to the value written to it with the row, once every parameter is read, where a
+domain's applies as the domain's input reads the parameter.
 
 ## Execution assumptions
 

@@ -366,7 +366,7 @@ sql:
       latin1_nul_euro: await probe(insertLatin1, `${nul}€`, 'ok', 0),
       latin1_ok_nul: await probe(insertLatin1, `é${nul}`, 'ok', 0),
       sql_ascii_non_ascii_then_check: await probe(insertAscii, '€', 'é', 0),
-      sql_ascii_varchar_byte_overflow_sent: await probe(insertAscii, 'ok', '€', 0),
+      sql_ascii_varchar_byte_overflow: await probe(insertAscii, 'ok', '€', 0),
       sql_ascii_euro_nul: await probe(insertAscii, `€${nul}`, 'ok', 0),
     }
 
@@ -385,7 +385,12 @@ sql:
         code: '23514',
         message: 'new row for relation "items" violates check constraint "n_positive"',
       },
-      sql_ascii_varchar_byte_overflow_sent: { sent: true, code: null, message: null },
+      // Under SQL_ASCII a character is a byte, so the euro's three bytes are past varchar(2).
+      sql_ascii_varchar_byte_overflow: {
+        sent: false,
+        code: '22001',
+        message: 'value too long for type character varying(2)',
+      },
       sql_ascii_euro_nul: { sent: false, code: '22021', message: nulMessage },
     }
     expect(tsQueryOut).toEqual(expectedQuery)
@@ -443,7 +448,7 @@ func TestEncQuery(t *testing.T) {
     out["latin1_ok_nul"] = probe("\\u00e9\\x00", "ok", 0)
   } else {
     out["sql_ascii_non_ascii_then_check"] = probe("\\u20ac", "\\u00e9", 0)
-    out["sql_ascii_varchar_byte_overflow_sent"] = probe("ok", "\\u20ac", 0)
+    out["sql_ascii_varchar_byte_overflow"] = probe("ok", "\\u20ac", 0)
     out["sql_ascii_euro_nul"] = probe("\\u20ac\\x00", "ok", 0)
   }
   encoded, _ := json.Marshal(out)

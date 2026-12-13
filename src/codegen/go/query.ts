@@ -7,7 +7,8 @@ import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
 import { goParameterParts } from './parameter-parts.js'
 import type { GoTypeContext } from './type-mapping.js'
-import type { CatalogSnapshot } from '../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
+import { domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
@@ -278,8 +279,17 @@ const renderQuery = (
               const info = domains.find(
                 (item) => item.schema === dom.schema && item.name === dom.name,
               )
-              if (!info || (info.baseTypeMod ?? -1) >= 0) return false
-              return typeSupported(dom.base, -1, next)
+              const chain: DomainInfo[] = []
+              for (
+                let layer = info;
+                layer && !chain.includes(layer);
+                layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+              )
+                chain.push(layer)
+              // The base type's input reads the value under the modifier the chain applies.
+              const baseTypeMod = domainChainTypeMod(chain)
+              if (!info || baseTypeMod === null) return false
+              return typeSupported(dom.base, baseTypeMod, next)
             }
             if (isArrayLikeType(type)) {
               const element = arrayLikeElementType(type)
@@ -301,11 +311,6 @@ const renderQuery = (
               })
             }
             if (type.startsWith('enum:')) return true
-            if (
-              typeMod >= 0 &&
-              (type === 'pg_catalog."varchar"' || type === 'pg_catalog."numeric"')
-            )
-              return false
             return supportedScalars.has(type)
           }
           if (

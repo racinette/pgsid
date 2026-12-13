@@ -1502,6 +1502,19 @@ const renderWrapper = (
     )
   const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
   const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  // A parameter carries no type modifier: the server reads it by its type, and applies a written
+  // column's own modifier as the statement runs, once every parameter is read. A parameter
+  // written to such a column is read here by its type, and the column's modifier with the table's
+  // checks.
+  const modifiedColumn = new Set(
+    checkedTables.flatMap((plan) =>
+      plan.columns.flatMap(({ name, parameter }) =>
+        (plan.table.columns.find((item) => item.name === name)?.typeMod ?? -1) >= 0
+          ? [parameter]
+          : [],
+      ),
+    ),
+  )
   // Container parameters holding a constrained domain that neither a table's checks nor a
   // top-level domain check reads: walked part by part through each inner domain's checks.
   const parameterParts = new Map<number, TypescriptParameterParts>()
@@ -1534,7 +1547,11 @@ const renderWrapper = (
   // do not leave later checks undecided and invalid elements report the server's error.
   if (catalog) {
     for (let parameter = 1; parameter <= lastChecked; parameter++) {
-      if (tableRead.has(parameter) || domainRead.has(parameter) || parameterParts.has(parameter))
+      if (
+        (tableRead.has(parameter) && !modifiedColumn.has(parameter)) ||
+        domainRead.has(parameter) ||
+        parameterParts.has(parameter)
+      )
         continue
       const { domain, checked } = constraints(parameter)
       if (domain && checked) continue
@@ -1545,11 +1562,35 @@ const renderWrapper = (
         catalog,
         config,
       )
-      if (!parts?.container) continue
+      // A scalar is read by its parts where its type's input reading leaves it undecided, as that
+      // of a domain whose chain applies a type modifier does.
+      if (
+        !parts ||
+        (!parts.container &&
+          parameterInputReading(
+            analysis.description?.parameterTypeOids?.[parameter - 1],
+            analysis.description?.types,
+            domains,
+          ).kind !== 'undecided')
+      )
+        continue
       parameterParts.set(parameter, parts)
       for (const inner of parts.domains) containerDomainsMap.set(inner.oid, inner)
     }
   }
+  // Those read by their parts or their type's input; one neither reads is read through the table's
+  // checks, its column's modifier too.
+  const modified = new Set(
+    [...modifiedColumn].filter(
+      (parameter) =>
+        parameterParts.has(parameter) ||
+        parameterInputReading(
+          analysis.description?.parameterTypeOids?.[parameter - 1],
+          analysis.description?.types,
+          domains,
+        ).kind !== 'undecided',
+    ),
+  )
   const parameterName = (parameter: number) =>
     named.find((item) => item.index === parameter)?.name ?? `$${parameter}`
   // Each parameter is encoded in order, and one whose encoder may refuse its value is bound so a
@@ -1872,7 +1913,11 @@ const renderWrapper = (
       continue
     }
     const { domain, checked, notNull, within } = constraints(parameter)
-    if (!tableRead.has(parameter) && !domainRead.has(parameter) && !(domain && checked))
+    if (
+      (!tableRead.has(parameter) || modified.has(parameter)) &&
+      !domainRead.has(parameter) &&
+      !(domain && checked)
+    )
       reading(parameter, ...typeReading(parameter))
     // A domain parameter whose checks are not run here, as where the column's type maps to
     // another value, may be refused by them.
@@ -1905,7 +1950,11 @@ const renderWrapper = (
   // A parameter read through a group's checks: a value no driver sends fails the query before
   // anything else, and the error the server's input raises reading it fails it in its turn, unless
   // that reading is undecided here.
-  const readThrough = (parameter: number, evaluation: ts.Expression): ts.Identifier => {
+  const readThrough = (
+    parameter: number,
+    evaluation: ts.Expression,
+    withRow = false,
+  ): ts.Identifier => {
     const number = ++readCount
     const evaluated = factory.createIdentifier(`read${number}`)
     const unsent = factory.createIdentifier(`unsent${number}`)
@@ -1926,6 +1975,8 @@ const renderWrapper = (
         ]),
       ),
     )
+    // A column's own modifier fails the value with the row's checks, after every parameter.
+    if (withRow) return evaluated
     reading(
       parameter,
       constant(
@@ -1984,6 +2035,7 @@ const renderWrapper = (
           factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
         ]),
       ]),
+      modified.has(parameter),
     )
   // A parameter of a domain column meets the domain's checks as the server reads it through the
   // domain's input, whose message names the column's domain however deep the domain declaring the

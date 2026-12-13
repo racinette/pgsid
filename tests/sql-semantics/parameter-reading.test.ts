@@ -304,7 +304,7 @@ func TestParameterReading(t *testing.T) {
 		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, A: tag(long)}) }, ""},
 		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, "sent"},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, ""},
 		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
 			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: []public.Tag{"x\\x00"}, A: tag(long)}) }, ""},
 		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{public.Tag(long)}},

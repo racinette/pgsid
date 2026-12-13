@@ -12,9 +12,10 @@ import { evaluating } from './check-evaluations.js'
 // Names that sort against declaration order: the server checks a table's CHECKs by name and a
 // domain's base domain first, after the columns' domains in column order. An XPath number's text
 // follows a session setting the project does not declare: that check stays undecided with every
-// input given, and sorting last, it leaves nothing after it to report. The array of a varchar(3)
-// domain is one the evaluator does not read, and the server reads every value before any check,
-// so a value of it leaves every check of its row undecided, whether a check reads it or not: the
+// input given, and sorting last, it leaves nothing after it to report. The array of a domain whose
+// CHECK parses text through a text search configuration is one the evaluator does not read, and
+// the server reads every value before any check, so a value of it leaves every check of its row
+// undecided, whether a check reads it or not: the
 // ledger's rows give it NULL, and a check reading it has a table of its own. A domain of another
 // schema has its type in that schema's module. A NOT NULL column of a nullable domain gives its value to the
 // domain's checks made nullable, and an empty polygon is a value Go holds but no server input
@@ -26,7 +27,7 @@ const schema = `CREATE SCHEMA other;
 CREATE DOMAIN other.tiny AS integer CONSTRAINT tiny_bound CHECK (VALUE < 10);
 CREATE DOMAIN nonzero AS integer CONSTRAINT z_nonzero CHECK (VALUE <> 0);
 CREATE DOMAIN negative AS nonzero CONSTRAINT a_negative CHECK (VALUE < 0);
-CREATE DOMAIN code AS varchar(3);
+CREATE DOMAIN code AS varchar(3) CONSTRAINT code_words CHECK (length(to_tsvector('simple', VALUE)) >= 0);
 CREATE TABLE ledger (
   id integer PRIMARY KEY,
   amount negative,

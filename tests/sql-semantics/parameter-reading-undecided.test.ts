@@ -213,7 +213,7 @@ const clientUtf8Cases: Case[] = [
     params: [{ v: '123456', w: '1' }, long],
     sentParams: ['(123456,1)', long],
     server: '22001 value too long for type character varying(5) []',
-    sends: true,
+    sends: false,
   },
   {
     query: 'insertBwA',

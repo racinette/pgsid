@@ -446,11 +446,26 @@ export function goExecutorDeclaration(
         ],
       ),
     )
-    reading(parameter, checked(go.call(go.selector(read, 'Failure'), [])))
+    if (!modified.has(parameter))
+      reading(parameter, checked(go.call(go.selector(read, 'Failure'), [])))
     return read
   }
   const tableRead = new Set(tablePlans.flatMap((plan) => plan.columns.map((c) => c.parameter)))
   const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  // A parameter carries no type modifier: the server reads it by its type, and applies a written
+  // column's own modifier as the statement runs, once every parameter is read. A parameter
+  // written to such a column is read here by its parts, and the column's modifier with the table's
+  // checks.
+  const modified = new Set(
+    tablePlans.flatMap((plan) =>
+      plan.columns.flatMap(({ name: column, parameter }) =>
+        (plan.table.columns.find((item) => item.name === column)?.typeMod ?? -1) >= 0 &&
+        encodings.parts?.get(parameter)
+          ? [parameter]
+          : [],
+      ),
+    ),
+  )
   for (let parameter = 1; parameter <= lastChecked; parameter++) {
     const item = parameterFields[parameter - 1]
     if (!item?.names?.[0]) continue
@@ -474,7 +489,10 @@ export function goExecutorDeclaration(
     // refuse what pgx sends: as the parts of a container are.
     const untouched = !tableRead.has(parameter) && !domainRead.has(parameter) && !constrained
     const parts =
-      !tableRead.has(parameter) && !domainRead.has(parameter) && (described?.container || untouched)
+      modified.has(parameter) ||
+      (!tableRead.has(parameter) &&
+        !domainRead.has(parameter) &&
+        (described?.container || untouched))
         ? described
         : undefined
     reading(

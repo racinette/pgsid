@@ -177,9 +177,12 @@ export function goParameterParts(
         const text = receive ? textReceives[receive] : undefined
         if (text === 'text') return part('ParameterText', [go.number(-1)])
         if (text === 'limited' && typeMod !== null)
-          return part('ParameterText', [
-            go.number(typeMod >= varlenaHeader ? typeMod - varlenaHeader : -1),
-          ])
+          return typeMod >= varlenaHeader
+            ? part('ParameterCharacters', [
+                go.number(typeMod - varlenaHeader),
+                go.ident(receive === 'bpcharrecv' ? 'true' : 'false'),
+              ])
+            : part('ParameterText', [go.number(-1)])
         if (text) return part('ParameterChecked', [part('ParameterText', [go.number(-1)])])
         const unlimited = typeMod === -1
         switch (receive) {

@@ -22,12 +22,12 @@ import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
-// The modifier a domain over varchar(3) applies to an array element is one the conversion does not
-// build, so a check reading the array is not supported. A label the captured catalog does not list
+// A domain whose CHECK the evaluator does not compute, a text search configuration's parse, leaves
+// an element of it unread, so a check reading the array is not supported. A label the captured catalog does not list
 // may have been added since, and an omitted column is the database's to fill: both are the
 // database's to decide. An empty polygon is a value its Go type holds and no input reads.
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'glad');
-CREATE DOMAIN code AS varchar(3);
+CREATE DOMAIN code AS varchar(3) CONSTRAINT code_words CHECK (length(to_tsvector('simple', VALUE)) >= 0);
 CREATE TABLE kinds (
   codes code[],
   moods mood[],
@@ -570,7 +570,7 @@ it.skipIf(!cargoAvailable)(
     // declare, whether the server computes it while planning or for the row.
     expect(result.stdout.trim().split('\n')).toEqual([
       ...sized,
-      'codes_present unsupported Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
+      'codes_present unsupported The evaluator does not read the value given for codes.',
       'moods_present Some(true)',
       `n_positive database [] ${omitted.message}`,
       `planned_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
