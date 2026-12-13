@@ -34,7 +34,9 @@ CHECK constraints too, base domains first, and the evaluator's own
 constructors then build the value, so a range is ordered and made canonical
 and a multirange sorted and merged as the server would. The parts are read in
 order: the first part the server would refuse fails the whole value with its
-error, and a part whose reading is undecided leaves the whole value undecided,
+error, a part a domain's NOT NULL or CHECK refuses failing as that domain's
+constraint, as the server reports it, and a part whose reading is undecided
+leaves the whole value undecided,
 since it may be the part refused. An array has the dimension counts its
 column declares, and sub-arrays of differing lengths are refused as array
 input refuses them. A column's type modifier applies to each element through

@@ -75,6 +75,8 @@ export function renderRustQueryModule(
   config: Config,
   root: readonly string[],
   checkCases?: CheckCaseCatalog,
+  // Where the parameter types the functions read by their readers are told, by OID.
+  reads?: Map<number, ParameterType>,
 ): { content: string | null; diagnostics: RustQueryDiagnostic[] } {
   const diagnostics: RustQueryDiagnostic[] = []
   const ordered = [...analyses].sort(
@@ -113,7 +115,9 @@ export function renderRustQueryModule(
   const inputs = checkCases ? checkInputs(catalog, config, context, checkCases) : undefined
   for (const analysis of ordered) {
     try {
-      items.push(...queryItems(analysis, catalog, config, context, taken, diagnostics, inputs))
+      items.push(
+        ...queryItems(analysis, catalog, config, context, taken, diagnostics, inputs, reads),
+      )
     } catch (error) {
       if (!(
         error instanceof GeneratedRustNameCollisionError ||
@@ -136,6 +140,29 @@ export function renderRustQueryModule(
   return { content: printRustFile(items), diagnostics }
 }
 
+/** A type a query parameter has, as the server describes it. */
+export interface ParameterType {
+  typeName: string
+  typeOid: number
+}
+
+/**
+ * The parameter types the functions of the queries read through the readers the schema tree holds,
+ * each once, in OID order: what rendering each query alone reads.
+ */
+export function rustParameterReads(
+  analyses: readonly QueryAnalysisItem[],
+  catalog: CatalogSnapshot,
+  config: Config,
+  root: readonly string[],
+  checkCases?: CheckCaseCatalog,
+): ParameterType[] {
+  const reads = new Map<number, ParameterType>()
+  for (const analysis of analyses)
+    renderRustQueryModule([analysis], catalog, config, root, checkCases, reads)
+  return [...reads.values()].sort((left, right) => left.typeOid - right.typeOid)
+}
+
 const values = (context: RustTypeContext, name: string): string[] =>
   (rustValues(context, name) as { path: string[] }).path
 
@@ -147,6 +174,7 @@ function queryItems(
   taken: Set<string>,
   diagnostics: RustQueryDiagnostic[],
   inputs: CheckInputs | undefined,
+  reads: Map<number, ParameterType> | undefined,
 ): RustItem[] {
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const name = rustTypeName(analysis.query.name)
@@ -237,7 +265,7 @@ function queryItems(
 
   const queryError = rust.path(...values(context, 'QueryError'))
   const checks = inputs
-    ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes)
+    ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes, reads)
     : []
   const command = analysis.query.definition.command
   const call = (method: string): RustExpression =>
@@ -636,6 +664,7 @@ function writeChecks(
   inputs: CheckInputs,
   parameters: readonly { field: string; source: string; type: RustType }[],
   parameterTypes: readonly string[],
+  reads: Map<number, ParameterType> | undefined,
 ): RustStatement[] {
   const oids = analysis.description?.parameterTypeOids
   const plans = planCheckInputs(
@@ -825,15 +854,13 @@ function writeChecks(
       stopped = true
       break
     }
+    const type = { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid ?? 0 }
     const reading =
-      oid === undefined
-        ? ({ kind: 'unread' } as const)
-        : rustParameterReading(
-            { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid },
-            catalog,
-          )
-    if (reading.kind === 'reader') steps.push(typeRead(number, oid!))
-    else if (reading.kind !== 'infallible')
+      oid === undefined ? ({ kind: 'unread' } as const) : rustParameterReading(type, catalog)
+    if (reading.kind === 'reader') {
+      reads?.set(type.typeOid, type)
+      steps.push(typeRead(number, type.typeOid))
+    } else if (reading.kind !== 'infallible')
       steps.push(rust.call(pgsid('given_parameter'), set(number)))
     if (domain && notNull && optional(number))
       steps.push(

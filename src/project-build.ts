@@ -193,23 +193,29 @@ export async function reconcileProjectBuild(
         ...query.definition.dimensions.columns.values(),
       ])
       .map((mapping) => mapping.dimensions)
-    const parameterTypes = [
-      ...new Map(
-        Object.values(analysis.state.analyses)
-          .filter((item) => item.writeLineage?.length)
-          .flatMap((item) =>
-            (item.description?.parameterTypeOids ?? []).map((typeOid, index) => ({
-              typeName: item.description?.parameterTypes?.[index] ?? 'unknown',
-              typeOid,
-            })),
-          )
-          .map((type) => [type.typeOid, type]),
-      ).values(),
-    ].sort((left, right) => left.typeOid - right.typeOid)
+    // The queries writing rows, with the targets their files are routed to.
+    const writing = Object.values(batch.state.files)
+      .sort((left, right) => compareText(left.path, right.path))
+      .flatMap((file) =>
+        file.queries.flatMap((query) => {
+          const item = analysis.state.analyses[query.id]
+          return item?.writeLineage?.length ? [{ item, routes: file.routes }] : []
+        }),
+      )
     for (const target of options.targets) {
       if (!target.renderSchema) continue
+      const queries = writing
+        .filter(({ routes }) =>
+          routes.some((route) => route.target === target.id && !route.expressions),
+        )
+        .map(({ item }) => item)
       const renderKey = hash(
-        JSON.stringify([target.key, options.schema.key, declaredDimensions, parameterTypes]),
+        JSON.stringify([
+          target.key,
+          options.schema.key,
+          declaredDimensions,
+          queries.map((item) => [item.query.id, item.query.semanticHash, item.resultHash]),
+        ]),
       )
       let rendered = previous.schemaRenderCache[target.id]
       if (rendered?.key === renderKey) renderCacheHits++
@@ -221,7 +227,7 @@ export async function reconcileProjectBuild(
             relations: options.schema.relations,
             ...(options.schema.domains ? { domains: options.schema.domains } : {}),
             declaredDimensions,
-            parameterTypes,
+            queries,
           }),
         }
         renderCacheMisses++

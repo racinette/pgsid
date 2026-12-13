@@ -533,13 +533,15 @@ use db::pgsid::*;
 use db::public::*;
 
 // Each case's violation of its table's own CHECK, or its error's SQLSTATE and message: a domain
-// violation's as it displays.
+// violation's as it displays, and a domain's NOT NULL refusal's.
 fn show(label: &str, table: &str, result: Result<(), CheckError>) {
     match result {
         Ok(()) => println!("case {label}: ok"),
         Err(CheckError::Violation { owner, constraint, .. }) if owner == table => println!("case {label}: violation {constraint}"),
         Err(error @ CheckError::DomainViolation { .. }) => println!("case {label}: {} {error}", error.sqlstate()),
-        Err(CheckError::Evaluation { error, .. }) => println!("case {label}: {} {}", error.code(), error.message()),
+        Err(CheckError::Evaluation { error, .. } | CheckError::NotNull { column: None, error, .. }) => {
+            println!("case {label}: {} {}", error.code(), error.message())
+        }
         Err(error) => panic!("{error}"),
     }
 }

@@ -9,9 +9,9 @@ export interface CodegenSchemaInput {
   // The dimension counts query and expression entries declare, which values the schema output
   // holds may have to represent.
   declaredDimensions?: readonly (number | readonly number[])[]
-  // The types the parameters of writing queries have, which code the schema output holds may read
-  // before a statement is sent, each once.
-  parameterTypes?: readonly { typeName: string; typeOid: number }[]
+  // The analysed queries routed to the target that write rows, whose checks before a statement is
+  // sent may call code the schema output holds.
+  queries?: readonly QueryAnalysisItem[]
 }
 
 export interface CodegenOutput {

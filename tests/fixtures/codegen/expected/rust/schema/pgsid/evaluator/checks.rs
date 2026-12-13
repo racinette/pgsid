@@ -134,6 +134,20 @@ pub fn supplied<T>(value: &super::super::CheckValue<T>, input: &'static str, fau
     }
 }
 
+/// The failure of the domain constraint a fault is, as the server reports it, naming the domain;
+/// none for another fault.
+fn rejection_failure(fault: &Fault) -> Option<super::super::CheckError> {
+    match *fault {
+        Fault::Rejected(rejection @ Rejection::Null { owner, .. }) => {
+            Some(super::super::CheckError::NotNull { owner, column: None, error: rejection_error(rejection) })
+        }
+        Fault::Rejected(Rejection::Check { domain, owner, constraint }) => {
+            Some(super::super::CheckError::DomainViolation { domain, owner, constraint })
+        }
+        _ => None,
+    }
+}
+
 fn state_code(error: &SqlError) -> String {
     let mut code = String::new();
     let mut state = error.state;
@@ -306,7 +320,7 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
 }
 
 fn report(decided: Decided) -> super::super::CheckEvaluation {
-    let mut read = None;
+    let (mut read, mut rejected) = (None, None);
     let result = match decided.decision {
         Decision::True => Ok(Some(true)),
         Decision::False => Ok(Some(false)),
@@ -317,6 +331,7 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         ))),
         Decision::Reading(input, fault) => {
             read = Some(input);
+            rejected = rejection_failure(&fault);
             reading_result(input, fault)
         }
         Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
@@ -326,7 +341,14 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
         Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
     };
-    super::super::CheckEvaluation { owner: decided.owner, constraint: decided.constraint, result, read, column: decided.column }
+    super::super::CheckEvaluation {
+        owner: decided.owner,
+        constraint: decided.constraint,
+        result,
+        read,
+        column: decided.column,
+        rejected,
+    }
 }
 
 /// The checks' results as they are reported.
@@ -364,15 +386,12 @@ pub fn parameter_reading<T>(
     };
     match fault {
         None => Ok(true),
-        Some(Fault::Rejected(rejection @ Rejection::Null { owner, .. })) => Err(super::super::QueryError::Check(
-            super::super::CheckError::NotNull { owner, column: None, error: rejection_error(rejection) },
-        )),
-        Some(Fault::Rejected(Rejection::Check { domain, owner, constraint })) => Err(super::super::QueryError::Check(
-            super::super::CheckError::DomainViolation { domain, owner, constraint },
-        )),
-        Some(fault) => match reading_result(parameter, fault) {
-            Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
-            _ => Ok(false),
+        Some(fault) => match rejection_failure(&fault) {
+            Some(rejected) => Err(super::super::QueryError::Check(rejected)),
+            None => match reading_result(parameter, fault) {
+                Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
+                _ => Ok(false),
+            },
         },
     }
 }
@@ -389,6 +408,7 @@ pub fn unread_read<T>(
         super::super::CheckValue::Value(_) => fault().map(|fault| super::super::CheckEvaluation {
             owner,
             constraint: "",
+            rejected: rejection_failure(&fault),
             result: reading_result(input, fault),
             read: Some(input),
             column: None,
@@ -517,7 +537,10 @@ fn row_failure(
 ) -> Result<bool, super::super::CheckError> {
     let (relation, met) = row_met(columns, domains, row)?;
     for (evaluation, domain) in met {
-        let super::super::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
+        let super::super::CheckEvaluation { owner, constraint, result, column, rejected, .. } = evaluation;
+        if let (Err(super::super::CheckFailure::Sql(_)), Some(rejected)) = (&result, rejected) {
+            return Err(rejected);
+        }
         match result {
             Ok(Some(false)) => {
                 return Err(match domain {

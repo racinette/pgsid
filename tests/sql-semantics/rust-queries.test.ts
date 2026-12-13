@@ -31,7 +31,9 @@ CREATE TABLE spans (id int PRIMARY KEY, low int NOT NULL, high int NOT NULL, lab
   CONSTRAINT spans_ordered CHECK (low <= high), CONSTRAINT spans_label CHECK (length(label) < 4));
 CREATE TABLE products (name text PRIMARY KEY, price numeric NOT NULL CONSTRAINT products_price CHECK (price > 0));
 CREATE DOMAIN dpos AS integer CONSTRAINT dpos_positive CHECK (VALUE > 0);
-CREATE TABLE baskets (id int PRIMARY KEY, counts dpos[], total int NOT NULL CONSTRAINT baskets_total CHECK (total >= 0));
+CREATE DOMAIN dnn AS integer NOT NULL;
+CREATE TABLE baskets (id int PRIMARY KEY, counts dpos[], marks dnn[],
+  total int NOT NULL CONSTRAINT baskets_total CHECK (total >= 0));
 `
 const seed = `INSERT INTO accounts VALUES (1, 'ann'), (2, 'bob'), (3, 'cat');
 INSERT INTO payments VALUES (10, 1, 'paid', '2026-01-02'), (11, 1, 'pending', NULL), (12, 2, 'refunded', NULL);
@@ -41,7 +43,7 @@ INSERT INTO levels VALUES (1, -1, 'banned'), (2, 3, NULL);
 INSERT INTO flags VALUES (1, true, '2026-01-01'), (2, false, NULL);
 INSERT INTO shipments VALUES (20, 1, 'paid', '2026-02-03', true, 'r-1'), (21, 2, 'pending', NULL, false, NULL);
 INSERT INTO products VALUES ('widget', 3), ('é', 4);
-INSERT INTO baskets VALUES (1, '{1}', 1);
+INSERT INTO baskets VALUES (1, '{1}', '{1}', 1);
 `
 const queries = `-- name: ListAccountPayments :many
 SELECT a.id, a.name, p.id AS payment_id, p.kind, p.paid_at FROM accounts a LEFT JOIN payments p ON p.account_id = a.id ORDER BY a.id, p.id;
@@ -98,8 +100,8 @@ mod queries {
 }
 
 use chrono::NaiveDate;
-use db::pgsid::{Array1Or2, CheckError, Date, Numeric, QueryError, D2};
-use db::public::{Dpos, PayKind};
+use db::pgsid::{Array1Or2, CheckError, CheckValue, Date, Numeric, QueryError, D2};
+use db::public::{BasketsCheckInput, Dnn, Dpos, PayKind};
 use queries::groups::*;
 
 fn day(year: i32, month: u32, date: u32) -> Date {
@@ -299,6 +301,37 @@ async fn main() {
         match fill_basket(&client, &FillBasketParams { counts, total: -1, id: Some(1) }).await {
             Err(QueryError::Check(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. })) => Some(error.to_string()),
             _ => None,
+        },
+        Some(refused.clone())
+    );
+    // So is one the row's own reading meets, in a value given to a CheckInput: the element's
+    // domain's CHECK, or its NOT NULL, as the server reports either.
+    let basket = |counts: Vec<Option<Dpos>>, marks: Vec<Option<Dnn>>| BasketsCheckInput {
+        counts: CheckValue::Value(counts),
+        marks: CheckValue::Value(marks),
+        total: CheckValue::Value(-1),
+        ..Default::default()
+    };
+    check!(
+        failures,
+        match basket(vec![Some(Dpos(-1))], vec![]).validate() {
+            Err(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. }) => Some(error.to_string()),
+            other => Some(format!("{other:?}")),
+        },
+        Some(refused)
+    );
+    let db = client.transaction().await.unwrap();
+    let marks: Vec<Option<Dnn>> = vec![None];
+    let refused = match db.execute("UPDATE baskets SET marks = $1 WHERE id = 1", &[&marks]).await {
+        Ok(_) => "accepted".to_owned(),
+        Err(error) => error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned()),
+    };
+    db.rollback().await.unwrap();
+    check!(
+        failures,
+        match basket(vec![], vec![None]).validate() {
+            Err(CheckError::NotNull { owner: "public.dnn", column: None, error }) => Some(error.message().to_owned()),
+            other => Some(format!("{other:?}")),
         },
         Some(refused)
     );

@@ -7,7 +7,7 @@ import type { CheckCaseCatalog } from '../../query/types.js'
 import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { renderRustExpressionModule } from './expression.js'
-import { renderRustQueryModule, rustDimensionUnions } from './query.js'
+import { renderRustQueryModule, rustDimensionUnions, rustParameterReads } from './query.js'
 import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
 import { UnsupportedRustTypeError } from './type-mapping.js'
@@ -139,7 +139,15 @@ export function createRustCodegenTarget(
                         unions: rustDimensionUnions(config, input.declaredDimensions),
                       }
                     : undefined,
-                  queries ? input.parameterTypes : undefined,
+                  queries && Array.isArray(root)
+                    ? rustParameterReads(
+                        input.queries ?? [],
+                        input.catalog,
+                        config,
+                        root,
+                        options.checkCases,
+                      )
+                    : undefined,
                 ).map((artifact) => ({ ...artifact, kind: 'schema' })),
                 diagnostics: [],
               }

@@ -100,7 +100,9 @@ impl Error for CheckFailure {
 /// NULL. `read` names the input whose reading gave the result instead: the server reads every
 /// value before any check runs, and reading this one fails, or is undecided here. `column` names
 /// the column a NOT NULL constraint holds, whose result is true where the value is not NULL and
-/// the server's refusal where it is; for a domain's NOT NULL constraint, its value.
+/// the server's refusal where it is; for a domain's NOT NULL constraint, its value. `rejected` is
+/// set where reading the value `read` names fails because a domain constraint refuses a part of it
+/// read as that domain: the constraint's failure, as the server reports it, naming the domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckEvaluation {
     pub owner: &'static str,
@@ -108,6 +110,7 @@ pub struct CheckEvaluation {
     pub result: Result<Option<bool>, CheckFailure>,
     pub read: Option<&'static str>,
     pub column: Option<&'static str>,
+    pub rejected: Option<CheckError>,
 }
 
 /// The error the server would raise for a row: a check that is false, for the row or for a value
@@ -189,9 +192,12 @@ fn first_failure(
         match evaluation.result {
             Ok(Some(false)) => return Err(violation(evaluation.owner, evaluation.constraint)),
             Err(CheckFailure::Sql(error)) => {
-                return Err(match evaluation.column {
-                    Some(column) => CheckError::NotNull { owner: evaluation.owner, column: null(column), error },
-                    None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
+                return Err(match evaluation.rejected {
+                    Some(rejected) => rejected,
+                    None => match evaluation.column {
+                        Some(column) => CheckError::NotNull { owner: evaluation.owner, column: null(column), error },
+                        None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
+                    },
                 })
             }
             Err(_) => return Ok(false),
