@@ -74,8 +74,8 @@ describe('CHECK SQL error diagnostics', () => {
 
   it('preserves condition descriptions and unknown-state fallback in Rust and both targets', async () => {
     const values = await readFile('crates/check-evaluator/src/values.rs', 'utf8')
-    const start = values.indexOf('#[derive(Clone, Copy, PartialEq, Eq)]\npub struct SqlError {')
-    const end = values.indexOf('#[derive(Clone, Copy, PartialEq, Eq)]\npub enum BoolValue {')
+    const start = values.indexOf('#[derive(Clone, PartialEq, Eq)]\npub struct SqlError {')
+    const end = values.indexOf('#[derive(Clone, PartialEq, Eq)]\npub enum BoolValue {')
     expect(start).toBeGreaterThanOrEqual(0)
     expect(end).toBeGreaterThan(start)
     const source = values.slice(start, end)
@@ -116,7 +116,7 @@ if value := SqlErrorMessage(SqlError{State: ${carried.state}, Message: ${JSON.st
       await writeFile(
         join(root, 'diagnostics.rs'),
         source +
-          `\n#[test] fn conditions() {\n${conditions.map(([state, message]) => `assert_eq!(sql_error_message(make_sql_error(${parseInt(state, 36)})).message, ${JSON.stringify(message)});`).join('\n')}\nassert_eq!(sql_error_message(SqlError { state: ${carried.state}, message: ${JSON.stringify(carried.message)} }).message, ${JSON.stringify(carried.message)});\n}\n`,
+          `\n#[test] fn conditions() {\n${conditions.map(([state, message]) => `assert_eq!(sql_error_message(make_sql_error(${parseInt(state, 36)})).message, ${JSON.stringify(message)});`).join('\n')}\nassert_eq!(sql_error_message(SqlError { state: ${carried.state}, message: ${JSON.stringify(carried.message)}.to_owned() }).message, ${JSON.stringify(carried.message)});\n}\n`,
       )
       const run = promisify(execFile)
       await run('go', ['test', './...'], {
