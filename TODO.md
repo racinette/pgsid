@@ -549,7 +549,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 - [ ] Decide the license; add LICENSE and the package's license field.
 - [x] Decide which targets ship as stable: all three (TypeScript, Go and Rust).
-- [ ] User-facing docs: a README and documentation of every config key (today's docs are for
+- [x] User-facing docs: a README and documentation of every config key (today's docs are for
       maintainers).
 - [ ] Package metadata: supported Node versions, description.
 - [x] The built wasm files hold absolute paths of the machine they were built on, which publishes the

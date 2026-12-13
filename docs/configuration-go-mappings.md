@@ -1,0 +1,139 @@
+# Configuration: Go type mappings
+
+The `sql.codegen.go.mappings` object replaces the Go types pgsid picks, for a
+PostgreSQL type everywhere or for one column, and refines columns whose type
+does not say enough: an array's dimension count, or the JSON Schema of a JSON
+value.
+
+```yaml
+sql:
+  codegen:
+    go:
+      mappings:
+        pgType:
+          pg_catalog.numeric:
+            type: decimal.Decimal
+            imports: [{ path: github.com/shopspring/decimal }]
+        column:
+          public.grids.cells: { dimensions: 2 }
+          public.events.payload: { jsonSchema: Payload }
+```
+
+A column is keyed `schema.table.column`, with the schema always given, and may
+be a column of a table, view or materialized view. A key naming no column is
+ignored. A dimension count or JSON Schema also applies to a query parameter
+written to the column and to a result read from it.
+
+## Keys
+
+### `sql.codegen.go.mappings`
+
+Type: object. Optional.
+
+Replacements for the Go types pgsid picks.
+
+### `sql.codegen.go.mappings.pgType`
+
+Type: map from a PostgreSQL type to a Go type. Optional.
+
+Replaces the Go type of every value of a PostgreSQL type. An array of the type
+becomes a slice of the mapped type.
+
+### `sql.codegen.go.mappings.pgType.<type>`
+
+Type: Go type, or object of `type` and `imports`.
+
+A type named as `pg_catalog.<name>` (`pg_catalog.int8`, `pg_catalog.numeric`)
+or as the catalog prints it (`bigint`, `character varying(20)`). Example:
+`pg_catalog.numeric: { type: decimal.Decimal, imports: [{ path: github.com/shopspring/decimal }] }`.
+
+### `sql.codegen.go.mappings.pgType.<type>.type`
+
+Type: Go type expression. Required in this form.
+
+The Go type. Example: `type: decimal.Decimal`.
+
+### `sql.codegen.go.mappings.pgType.<type>.imports`
+
+Type: list of imports. Optional.
+
+The packages the type needs, imported by each file that uses it. Example:
+`imports: [{ path: github.com/shopspring/decimal }]`.
+
+### `sql.codegen.go.mappings.pgType.<type>.imports[].path`
+
+Type: import path. Required.
+
+Example: `path: github.com/shopspring/decimal`.
+
+### `sql.codegen.go.mappings.pgType.<type>.imports[].as`
+
+Type: package name. Optional.
+
+An alias for the import. Example: `as: decimal`.
+
+### `sql.codegen.go.mappings.column`
+
+Type: map from a column to a mapping. Optional.
+
+Per-column replacements and refinements.
+
+### `sql.codegen.go.mappings.column.<column>`
+
+Type: Go type, object of `type` and `imports`, `{ dimensions }`, or
+`{ jsonSchema, runtime }`.
+
+One column's mapping. A Go type replaces the column's type in the schema's structs and in results read
+straight from it. Example:
+`public.invoices.total: { type: decimal.Decimal, imports: [{ path: github.com/shopspring/decimal }] }`.
+
+### `sql.codegen.go.mappings.column.<column>.type`
+
+Type: Go type expression. Required in this form.
+
+Example: `type: decimal.Decimal`.
+
+### `sql.codegen.go.mappings.column.<column>.imports`
+
+Type: list of imports. Optional.
+
+As for `pgType`. Example: `imports: [{ path: github.com/shopspring/decimal }]`.
+
+### `sql.codegen.go.mappings.column.<column>.imports[].path`
+
+Type: import path. Required.
+
+Example: `path: github.com/shopspring/decimal`.
+
+### `sql.codegen.go.mappings.column.<column>.imports[].as`
+
+Type: package name. Optional.
+
+Example: `as: decimal`.
+
+### `sql.codegen.go.mappings.column.<column>.dimensions`
+
+Type: integer from `1` to `6`, or a list of distinct ones. Required in this form.
+
+The array column's dimension count, which PostgreSQL types do not record. The
+column must be an array. Example: `public.grids.cells: { dimensions: 2 }`.
+
+### `sql.codegen.go.mappings.column.<column>.jsonSchema`
+
+Type: name of a `types.jsonSchemas` entry. Required in this form.
+
+Types a `json` or `jsonb` column as `pgsid.JSON` of the schema's generated
+type. An unknown name is an error. Example: `jsonSchema: Payload`.
+
+### `sql.codegen.go.mappings.column.<column>.runtime`
+
+Type: object. Optional.
+
+Runtime handling of the mapped JSON value. Example: `runtime: { validate: true }`.
+
+### `sql.codegen.go.mappings.column.<column>.runtime.validate`
+
+Type: boolean. Optional.
+
+Whether query methods validate this column's JSON. Unset, it follows
+`jsonSchemas.runtime.validate`. Example: `validate: false`.
