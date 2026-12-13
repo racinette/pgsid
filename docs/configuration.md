@@ -37,12 +37,20 @@ sql:
 Type: glob, or list of globs. Required.
 
 The migrations. pgsid applies them in order to an embedded PostgreSQL 18.6 and
-reads the resulting catalog. Globs apply in the order listed; the files one
-glob matches apply in byte order of their paths, so `10_x.sql` comes before
-`2_x.sql` unless the numbers are padded. Each file runs in a transaction of its
-own. An entry starting with `!` excludes its matches from every glob. Every
-other entry must match at least one file, and no file may be matched twice.
-Example: `schema: [db/base.sql, db/migrations/*.sql]`.
+reads the resulting catalog. Globs apply in the order listed. The files one
+glob matches apply in path order, directory by directory, where a run of digits
+compares by its value: `2_x.sql` before `10_x.sql`, version prefixes of any
+width and timestamps in order, and `V1.9__x.sql` before `V1.10__x.sql`. Names
+equal but for leading zeros, such as `1_x.sql` and `01_x.sql`, follow byte
+order. Each file runs in a transaction of its own.
+
+Rollbacks are not applied. A file named `*.down.sql` is skipped, and a file
+stops at the line that starts its rollback: `-- +goose Down`,
+`-- +migrate Down`, `-- migrate:down` or `---- create above / drop below ----`.
+
+An entry starting with `!` excludes its matches from every glob. Every other
+entry must match at least one file that is not a `*.down.sql`, and no file may
+be matched twice. Example: `schema: [db/base.sql, db/migrations/*.sql]`.
 
 ### `types`
 

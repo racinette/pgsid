@@ -547,7 +547,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 9a. Found while writing the user docs (not yet triaged)
 
-- [ ] Migrations run in plain path order, so `10_x.sql` runs before `2_x.sql`.
+- [x] Migrations run in plain path order, so `10_x.sql` runs before `2_x.sql`.
 - [ ] Go checks CHECKs before sending only for `:exec`/`:execrows`; `:one`/`:many` (INSERT … RETURNING)
       send unchecked, where TypeScript checks every command. Rust query functions never check.
       Deliberate per a code comment; decide whether it stays for the release.

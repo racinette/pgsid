@@ -12,7 +12,11 @@ import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, loadConfig } from './config/loader.js'
 import type { Config } from './config/schema.js'
 import { DatabaseError, type SqlDiagnostic } from './errors.js'
-import { discoverMigrationFiles, type DiscoveredMigrationFile } from './migration-discovery.js'
+import {
+  discoverMigrationFiles,
+  migrationUpSection,
+  type DiscoveredMigrationFile,
+} from './migration-discovery.js'
 import { ProjectBuildCoordinator, type ProjectBuildRequest } from './project-coordinator.js'
 import {
   type ProjectBuildState,
@@ -321,7 +325,7 @@ const loadMigrations = async (
   const discovered = await discoverMigrationFiles(config, { baseDirectory })
   return Promise.all(
     discovered.map(async (migration) => {
-      const content = await read(migration.absolutePath)
+      const content = migrationUpSection(await read(migration.absolutePath))
       return { ...migration, content, hash: hash(content) }
     }),
   )

@@ -251,6 +251,29 @@ describe('ProjectRuntime', () => {
     )
   })
 
+  it('applies numbered migrations by number, without their rollbacks', async () => {
+    const root = await project()
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/2_events.sql'),
+        '-- +goose Up\nCREATE TABLE events (id bigint);\n-- +goose Down\nDROP TABLE events;\n',
+      ),
+      writeFile(
+        join(root, 'migrations/10_note.sql'),
+        '-- migrate:up\nALTER TABLE events ADD note text;\n-- migrate:down\nALTER TABLE events DROP note;\n',
+      ),
+      writeFile(join(root, 'migrations/10_note.down.sql'), 'DROP TABLE events;'),
+      writeFile(join(root, 'queries/events.sql'), '-- name: Notes :many\nSELECT note FROM events;'),
+    ])
+
+    const update = await buildProject({ baseDirectory: root })
+
+    expect(update.state.diagnostics).toEqual([])
+    await expect(
+      readFile(join(root, 'generated/types/events/Notes.d.ts'), 'utf8'),
+    ).resolves.toContain('"note": string | null;')
+  })
+
   it('reports deferred schema diagnostics with their migration path', async () => {
     const root = await project()
     await writeFile(
