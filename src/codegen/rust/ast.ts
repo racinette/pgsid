@@ -448,9 +448,15 @@ function printExpression(expression: RustExpression, depth: number): string {
           ? `${rustIdentifier(field.name)}: ${printExpression(field.value, depth + 1)}`
           : rustIdentifier(field.name),
       )
-      if (expression.base) fields.push(`..${printExpression(expression.base, depth + 1)}`)
-      if (!fields.length) return `${pathText(expression.path)} {}`
-      return `${pathText(expression.path)} {\n${fields.map((field) => `${indentation(depth + 1)}${field},`).join('\n')}\n${indentation(depth)}}`
+      // The base takes no comma after it.
+      const lines = [
+        ...fields.map((field) => `${indentation(depth + 1)}${field},`),
+        ...(expression.base
+          ? [`${indentation(depth + 1)}..${printExpression(expression.base, depth + 1)}`]
+          : []),
+      ]
+      if (!lines.length) return `${pathText(expression.path)} {}`
+      return `${pathText(expression.path)} {\n${lines.join('\n')}\n${indentation(depth)}}`
     }
     case 'tuple':
       return `(${expression.items.map((item) => printExpression(item, depth)).join(', ')}${expression.items.length === 1 ? ',' : ''})`

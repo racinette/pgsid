@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import picomatch from 'picomatch'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import type { CheckCaseCatalog } from '../../query/types.js'
 import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { renderRustExpressionModule } from './expression.js'
@@ -15,6 +16,8 @@ export interface CreateRustCodegenTargetOptions {
   baseDirectory: string
   key: string
   catalog?: CatalogSnapshot
+  // The analysis catalog, which tells the columns of a table's CHECK input that hold literals.
+  checkCases?: CheckCaseCatalog
 }
 
 interface OutputRoute {
@@ -106,7 +109,13 @@ export function createRustCodegenTarget(
         )
       if (root instanceof Error) return error(queryId, root.message)
       const path = route.outputs.find((output) => output.kind === 'types')!.path
-      const rendered = renderRustQueryModule(analyses, options.catalog, config, root)
+      const rendered = renderRustQueryModule(
+        analyses,
+        options.catalog,
+        config,
+        root,
+        options.checkCases,
+      )
       return {
         artifacts: rendered.content ? [{ kind: 'types', path, content: rendered.content }] : [],
         diagnostics: rendered.diagnostics,

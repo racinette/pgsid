@@ -565,10 +565,8 @@ const renderQuery = (
         message,
       })
   }
-  // The checks of a row whose relation only the stored data decides are the server's. Only a
-  // statement run for its effect checks its rows before it is sent.
+  // The checks of a row whose relation only the stored data decides are the server's.
   if (
-    ['exec', 'execrows'].includes(analysis.query.definition.command) &&
     checkPlans.some(
       (plan) =>
         plan.domains.length ||
@@ -587,6 +585,25 @@ const renderQuery = (
 
   const command = analysis.query.definition.command
   if (executor) imports.push({ path: 'context' })
+  const encodings = {
+    clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
+    serverEncoding: config.sql.codegen?.checks?.serverEncoding ?? '',
+    parts: new Map(
+      checkCatalog && executor && checkPlans.length
+        ? (analysis.description?.parameterTypeOids ?? []).flatMap((oid, index) => {
+            const parts = goParameterParts(
+              oid,
+              analysis.description?.types ?? [],
+              checkCatalog,
+              config,
+            )
+            return parts ? [[index + 1, parts] as const] : []
+          })
+        : [],
+    ),
+    domains: checkCatalog?.domains ?? [],
+    quoteAllIdentifiers: config.sql.codegen?.checks?.quoteAllIdentifiers,
+  }
   if (command === 'exec' || command === 'execrows') {
     if (executor)
       declarations.push(
@@ -597,25 +614,7 @@ const renderQuery = (
           config.sql.codegen?.go?.nulls === 'structs',
           checkPlans,
           [],
-          {
-            clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
-            serverEncoding: config.sql.codegen?.checks?.serverEncoding ?? '',
-            parts: new Map(
-              checkCatalog
-                ? (analysis.description?.parameterTypeOids ?? []).flatMap((oid, index) => {
-                    const parts = goParameterParts(
-                      oid,
-                      analysis.description?.types ?? [],
-                      checkCatalog,
-                      config,
-                    )
-                    return parts ? [[index + 1, parts] as const] : []
-                  })
-                : [],
-            ),
-            domains: checkCatalog?.domains ?? [],
-            quoteAllIdentifiers: config.sql.codegen?.checks?.quoteAllIdentifiers,
-          },
+          encodings,
         ),
       )
     return
@@ -706,7 +705,6 @@ const renderQuery = (
       sqlNullable:
         !(analysis.contract.outputs[index]?.notNull ?? false) &&
         config.sql.codegen?.go?.nulls === 'structs',
-      checkInputs,
       type: nullableGoType(
         resolved.type,
         analysis.contract.outputs[index]?.notNull ?? false,
@@ -765,12 +763,13 @@ const renderQuery = (
         parameterFields,
         outputFields,
         config.sql.codegen?.go?.nulls === 'structs',
-        [],
+        checkPlans,
         groups.fields.map(({ group, field, builder }) => ({
           field: field.names![0]!,
           builder,
           columns: group.columns,
         })),
+        encodings,
       ),
     )
 }

@@ -453,6 +453,39 @@ pub fn validate_row(
     domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
     row: Routed,
 ) -> Result<(), super::super::CheckError> {
+    row_failure(columns, domains, row).map(|_| ())
+}
+
+/// As `validate_row` for a row a statement writes, and whether the row is decided: not where a
+/// result undecided here comes before any that rejects it, nor where a check is false in a relation
+/// tuple routing leaves undecided here, which the server's message names. The checks of a domain
+/// column an UPDATE keeps are left out, as the server does not read its value again.
+pub fn validate_written(
+    columns: &[&'static str],
+    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    kept: &[&str],
+    row: Routed,
+) -> Result<bool, super::super::CheckError> {
+    let domains = domains.into_iter().filter(|(column, _, _)| !kept.contains(column)).collect();
+    match row_failure(columns, domains, row) {
+        Err(super::super::CheckError::Violation { relation: None, .. }) => Ok(false),
+        other => other,
+    }
+}
+
+/// Whether a NOT NULL constraint finds a value the row leaves to the database filled: where the
+/// statement writing it says so, or else where the database always fills it.
+pub fn filled(stated: Option<&[&str]>, column: &str, always: bool) -> bool {
+    stated.map_or(always, |stated| stated.contains(&column))
+}
+
+// The first of a row's results that rejects it, in the order the server meets them; `false` where
+// one undecided here comes first, and `true` where every result passes.
+fn row_failure(
+    columns: &[&'static str],
+    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    row: Routed,
+) -> Result<bool, super::super::CheckError> {
     let (relation, met) = row_met(columns, domains, row)?;
     for (evaluation, domain) in met {
         let super::super::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
@@ -471,11 +504,11 @@ pub fn validate_row(
                     None => super::super::CheckError::Evaluation { owner, constraint, error },
                 })
             }
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(false),
             Ok(_) => {}
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;

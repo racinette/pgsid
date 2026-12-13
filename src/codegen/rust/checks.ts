@@ -56,6 +56,9 @@ type RustPlannedCheck = {
   planFails: boolean
   hasDynamicPlan: boolean
   planningHint?: string
+  // The columns a validated, immutable table check reads, which an UPDATE keeping all of them
+  // leaves satisfied by the stored row.
+  keptInputs?: readonly string[]
 }
 
 export interface RustCheckPlan {
@@ -173,6 +176,7 @@ export function planRustChecks(
         ...(hasRuntimePlanning(plan)
           ? { planningHint: checkDatabaseHints(plan.planningExpression!, context) }
           : {}),
+        ...(plan.keptPass ? { keptInputs: plan.inputs } : {}),
       },
     }))
     return {
@@ -226,6 +230,35 @@ export interface RustCheckSubject {
 }
 
 const path = (...segments: string[]): RustExpression => ({ kind: 'path', path: segments })
+
+// The evaluator's value types whose reading of any value the Rust inputs hold succeeds, as the
+// server's input reads what tokio-postgres sends of it.
+export const rustInfallibleReadings: ReadonlySet<string> = new Set([
+  'BoolValue',
+  'Int2Value',
+  'Int4Value',
+  'Int8Value',
+  'Float4Value',
+  'Float8Value',
+  'ByteaValue',
+  'UuidValue',
+  'TimeValue',
+  'TimetzValue',
+  'IntervalValue',
+  'PointValue',
+  'LsegValue',
+  'BoxValue',
+  'XidValue',
+  'CidValue',
+  'Xid8Value',
+  'PgLsnValue',
+  'TidValue',
+  'OidValue',
+  'MoneyValue',
+  'InternalCharValue',
+  'EnumValue',
+  'NumericValue',
+])
 
 /**
  * The text representation of a Rust input value whose text conversion under LATIN1 can fail with
@@ -880,7 +913,11 @@ export function rustCheckItems(
       const pushStmt: RustStatement = {
         kind: 'expression',
         semicolon: true,
-        value: rust.method(rust.ident('all'), 'push', evaluation(item)),
+        value: rust.method(
+          rust.ident('all'),
+          'push',
+          kind === 'table' ? tableEvaluation(item) : evaluation(item),
+        ),
       }
       if (item.hasDynamicPlan) {
         statements.push({
@@ -938,7 +975,7 @@ export function rustCheckItems(
     relation: string,
     column: { constraint: string; name: string; message: string },
     value: RustExpression,
-    filled: boolean,
+    filled: RustExpression,
   ): RustExpression =>
     rust.call(
       valueExpression('evaluator', 'checks', 'not_null'),
@@ -947,8 +984,30 @@ export function rustCheckItems(
       rust.string(column.name),
       rust.string(column.message),
       value,
-      rust.bool(filled),
+      filled,
     )
+  // Whether a value a row leaves to the database is filled: where the statement writing the row
+  // says, else where the database always fills it.
+  const stated = (column: string, always: boolean): RustExpression =>
+    rust.call(
+      valueExpression('evaluator', 'checks', 'filled'),
+      rust.ident('filled'),
+      rust.string(column),
+      rust.bool(always),
+    )
+  // A table check's result, which an UPDATE keeping every column it reads leaves passed where the
+  // check is validated and immutable.
+  const tableEvaluation = (check: (typeof checks)[number]): RustExpression =>
+    check.keptInputs
+      ? rust.call(
+          valueExpression('evaluator', 'checks', 'kept_evaluation'),
+          rust.ident('kept'),
+          rust.ref_({ kind: 'array', items: check.keptInputs.map((input) => rust.string(input)) }),
+          rust.string(check.owner),
+          rust.string(check.constraint),
+          { kind: 'closure', parameters: [], body: evaluation(check) },
+        )
+      : evaluation(check)
   if (owner.kind === 'domain') {
     // The checks the server plans first, where it may fail, then the value's reading, the
     // domain's NOT NULL constraint, whichever domain of its chain declares it, and the rest.
@@ -971,7 +1030,7 @@ export function rustCheckItems(
               message: `domain ${domainMessageName(owner.domain, context.quoteAllIdentifiers)} does not allow null values`,
             },
             rust.ref_(rust.ident('value')),
-            false,
+            rust.bool(false),
           ),
         ]
       : []
@@ -1081,7 +1140,7 @@ export function rustCheckItems(
         `${relation.schema}.${relation.name}`,
         column,
         field(column.name),
-        column.computed && column.kept,
+        stated(column.name, column.computed && column.kept),
       ),
     )
   }
@@ -1097,16 +1156,31 @@ export function rustCheckItems(
       reported(
         items.some((item) => item.hasDynamicPlan)
           ? stagedDecisions('table', items, nns)
-          : rust.macro('vec', ...nns, ...items.map(evaluation)),
+          : rust.macro('vec', ...nns, ...items.map(tableEvaluation)),
       ),
     )
   }
   const routedType = rust.path(...subject.values, 'evaluator', 'checks', 'Routed')
+  // What a statement writing the row says of it: the columns it leaves to the database that are
+  // never NULL, none where nothing says, and the columns an UPDATE keeps; bound unused where `body`
+  // reads neither.
+  const columnNames = rust.ref({ kind: 'slice', type: rust.ref(rust.path('str')) })
+  const written = (body: unknown) => [
+    {
+      pattern: rust.binding(referencesIdentifier(body, 'filled') ? 'filled' : '_filled'),
+      type: rust.option(columnNames),
+    },
+    {
+      pattern: rust.binding(referencesIdentifier(body, 'kept') ? 'kept' : '_kept'),
+      type: columnNames,
+    },
+  ]
+  const writtenArguments = [rust.ident('filled'), rust.ident('kept')]
   const routeMethods: {
     kind: 'fn'
     name: string
     receiver: '&self'
-    parameters: []
+    parameters: ReturnType<typeof written>
     result: typeof routedType
     body: RustStatement[]
   }[] = []
@@ -1115,13 +1189,14 @@ export function rustCheckItems(
       kind: 'fn' as const,
       name: `route_${routeMethods.length + 1}`,
       receiver: '&self' as const,
-      parameters: [] as [],
+      parameters: [] as ReturnType<typeof written>,
       result: routedType,
       body: [] as RustStatement[],
     }
     routeMethods.push(method)
     method.body = [rust.return(route(node))]
-    return rust.method(rust.ident('self'), method.name)
+    method.parameters = written(method.body)
+    return rust.method(rust.ident('self'), method.name, ...writtenArguments)
   }
   const route = (node: CatalogRoute): RustExpression => {
     if (node.kind === 'leaf')
@@ -1267,32 +1342,6 @@ export function rustCheckItems(
   // faults on unread columns stand in their exact column position ahead of NOT NULLs and CHECKs.
   const checkedNames = new Set(inputs.map((input) => input.name))
   const checkedDomainNames = new Set(owner.domains.map((item) => item.column))
-  const rustInfallibleUnread: ReadonlySet<string> = new Set([
-    'BoolValue',
-    'Int2Value',
-    'Int4Value',
-    'Int8Value',
-    'Float4Value',
-    'Float8Value',
-    'ByteaValue',
-    'UuidValue',
-    'TimeValue',
-    'TimetzValue',
-    'IntervalValue',
-    'PointValue',
-    'LsegValue',
-    'BoxValue',
-    'XidValue',
-    'CidValue',
-    'Xid8Value',
-    'PgLsnValue',
-    'TidValue',
-    'OidValue',
-    'MoneyValue',
-    'InternalCharValue',
-    'EnumValue',
-    'NumericValue',
-  ])
   const tableOwner = `${table.schema}.${table.name}`
   const unreadReadExprs: RustExpression[] = []
   for (const column of table.columns) {
@@ -1308,7 +1357,7 @@ export function rustCheckItems(
     const typeMod = found?.typeMod ?? -1
     if (
       resolved &&
-      rustInfallibleUnread.has(resolved.rustType) &&
+      rustInfallibleReadings.has(resolved.rustType) &&
       (typeMod < 0 || checkTypeModifierCoercion(resolved.type).kind === 'relabel')
     )
       continue
@@ -1360,9 +1409,12 @@ export function rustCheckItems(
     items: table.columns.map((column) => rust.string(column.name)),
   })
   // Each domain column's checks, which the server meets as it reads the column's value, a
-  // violation of one naming the column's domain.
-  const domainChecks = rust.method(rust.ident('self'), 'domain_checks')
-  const row = rust.method(rust.ident('self'), 'row')
+  // violation of one naming the column's domain; and the row's own, as a statement writing it says
+  // where it says nothing.
+  const none = rust.ident('None')
+  const nothingKept = rust.ref_({ kind: 'array', items: [] })
+  const domainChecks = rust.method(rust.ident('self'), 'domain_checks', none)
+  const row = rust.method(rust.ident('self'), 'row', none, nothingKept)
   const domainValues = rust.vec({
     kind: 'tuple',
     items: [
@@ -1383,9 +1435,51 @@ export function rustCheckItems(
         reported(
           checks.some((item) => item.hasDynamicPlan)
             ? stagedDecisions('table', checks, notNullChecks(table))
-            : rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation)),
+            : rust.macro('vec', ...notNullChecks(table), ...checks.map(tableEvaluation)),
         ),
       )
+  const domainChecksBody: RustExpression = rust.macro(
+    'vec',
+    ...owner.domains.map((item) => ({
+      kind: 'tuple' as const,
+      items: [
+        rust.string(item.column),
+        rust.string(item.domain),
+        rust.call(
+          path(...(item.type as { path: string[] }).path, 'check_constraints'),
+          rust.method(
+            rust.field(rust.ident('self'), owner.fields.get(item.column)!.field),
+            'as_ref',
+          ),
+        ),
+      ],
+    })),
+    ...notNullOnlyDomains.map((item) => {
+      const printed = domainMessageName(item.domain, context.quoteAllIdentifiers)
+      return {
+        kind: 'tuple' as const,
+        items: [
+          rust.string(item.column),
+          rust.string(printed),
+          reported(
+            rust.macro(
+              'vec',
+              notNull(
+                `${item.domain.schema}.${item.domain.name}`,
+                {
+                  constraint: 'NOT NULL',
+                  name: 'value',
+                  message: `domain ${printed} does not allow null values`,
+                },
+                field(item.column),
+                stated(item.column, item.filled),
+              ),
+            ),
+          ),
+        ],
+      }
+    }),
+  )
   const rowExpr: RustExpression = unreadReadExprs.length
     ? rust.call(
         checksModule('unread_merge'),
@@ -1433,60 +1527,15 @@ export function rustCheckItems(
           kind: 'fn' as const,
           name: 'domain_checks',
           receiver: '&self' as const,
-          parameters: [],
+          parameters: written(domainChecksBody).slice(0, 1),
           result: domainValues,
-          body: [
-            rust.return(
-              rust.macro(
-                'vec',
-                ...owner.domains.map((item) => ({
-                  kind: 'tuple' as const,
-                  items: [
-                    rust.string(item.column),
-                    rust.string(item.domain),
-                    rust.call(
-                      path(...(item.type as { path: string[] }).path, 'check_constraints'),
-                      rust.method(
-                        rust.field(rust.ident('self'), owner.fields.get(item.column)!.field),
-                        'as_ref',
-                      ),
-                    ),
-                  ],
-                })),
-                ...notNullOnlyDomains.map((item) => {
-                  const printed = domainMessageName(item.domain, context.quoteAllIdentifiers)
-                  return {
-                    kind: 'tuple' as const,
-                    items: [
-                      rust.string(item.column),
-                      rust.string(printed),
-                      reported(
-                        rust.macro(
-                          'vec',
-                          notNull(
-                            `${item.domain.schema}.${item.domain.name}`,
-                            {
-                              constraint: 'NOT NULL',
-                              name: 'value',
-                              message: `domain ${printed} does not allow null values`,
-                            },
-                            field(item.column),
-                            item.filled,
-                          ),
-                        ),
-                      ),
-                    ],
-                  }
-                }),
-              ),
-            ),
-          ],
+          body: [rust.return(domainChecksBody)],
         },
         {
           kind: 'fn' as const,
           name: 'row',
           receiver: '&self' as const,
-          parameters: [],
+          parameters: written(rowExpr),
           result: routedType,
           body: [rust.return(rowExpr)],
         },
@@ -1496,6 +1545,40 @@ export function rustCheckItems(
           'The first constraint of the table the columns fail, as the server would report it.',
           [rust.return(rust.call(checksModule('validate_row'), readOrder, domainChecks, row))],
         ),
+        {
+          kind: 'fn' as const,
+          name: 'validate_written',
+          visibility: 'pub(crate)' as const,
+          // Only a generated query that checks the rows it writes calls it.
+          attributes: [{ path: 'allow', arguments: ['dead_code'] }],
+          doc: 'As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.',
+          receiver: '&self' as const,
+          parameters: [
+            { pattern: rust.binding('filled'), type: columnNames },
+            { pattern: rust.binding('kept'), type: columnNames },
+          ],
+          result: rust.generic('Result', rust.path('bool'), values('CheckError')),
+          body: [
+            rust.return(
+              rust.call(
+                checksModule('validate_written'),
+                readOrder,
+                rust.method(
+                  rust.ident('self'),
+                  'domain_checks',
+                  rust.call(rust.ident('Some'), rust.ident('filled')),
+                ),
+                rust.ident('kept'),
+                rust.method(
+                  rust.ident('self'),
+                  'row',
+                  rust.call(rust.ident('Some'), rust.ident('filled')),
+                  rust.ident('kept'),
+                ),
+              ),
+            ),
+          ],
+        },
       ],
     },
     {

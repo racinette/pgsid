@@ -271,6 +271,7 @@ describe('CHECK write boundary', () => {
         notNullColumns: [{ name: 'j', parameter: 1 }],
         filled: ['id', 'i'],
         kept: ['id', 'i'],
+        written: [{ name: 'j', parameter: 1 }],
       },
     ])
     expect(

@@ -14,8 +14,9 @@ directory of a crate (the nearest `Cargo.toml` above it), or takes from
 the `derive` feature), `postgres-protocol`, `chrono`, `serde` (with the
 `derive` feature), `serde_json` and `bytes`.
 
-Rust query functions send their statements as they are. A row can be checked
-before it is written through the schema module's CHECK validators.
+Rust query functions check the rows a statement writes before sending it, as
+the schema module's CHECK validators do, and leave a statement certain to fail
+unsent.
 
 ```yaml
 sql:

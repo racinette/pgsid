@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
 import { buildProject } from '../../src/project-runtime.js'
+import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -50,6 +51,21 @@ INSERT INTO dn (x, k) VALUES (@x, @k);
 
 -- name: InsertPn :exec
 INSERT INTO pn (k, v) VALUES (@k, @v);
+
+-- name: InsertNnReturning :one
+INSERT INTO nn (a, k) VALUES (@a, @k) RETURNING a, k;
+
+-- name: UpdateNnReturning :many
+UPDATE nn SET k = @k WHERE a = @key RETURNING a, k;
+
+-- name: UpdateNnRows :execrows
+UPDATE nn SET k = @k WHERE a = @key;
+
+-- name: InsertR1Returning :many
+INSERT INTO r1 (t, d) VALUES (@t, @d) RETURNING t;
+
+-- name: InsertPlReturning :one
+INSERT INTO pl (n) VALUES (@n) RETURNING n;
 `
 
 let root: string
@@ -84,6 +100,9 @@ sql:
           queries: generated/go/queries
     rust:
       schema: { outDir: rust/src/db }
+      queries:
+        out:
+          queries: rust/src/queries
 `,
   )
   await writeGoModule(root, 'example.com/pgsid-check-failure-order')
@@ -138,9 +157,34 @@ it('the server reads every value, then refuses NULL, then plans every check, the
   )
   // A domain's NOT NULL refuses the value as the server reads it.
   expect(await server('INSERT INTO dn VALUES ($1, $2)', [null, 0])).toBe(nullDomain)
+  expect(await server('INSERT INTO dn VALUES ($1, $2)', [200, 0])).toBe(
+    'value for domain dnn violates check constraint "dnn_small"',
+  )
   // The partition a row lands in holds its own NOT NULL constraints.
   expect(await server('INSERT INTO pn VALUES ($1, $2)', [1, null])).toBe(nullV)
   expect(await server('INSERT INTO pn VALUES ($1, $2)', [2, null])).toBe('accepted')
+  // A write returning rows meets them alike.
+  expect(await server('INSERT INTO nn (a, k) VALUES ($1, $2) RETURNING a, k', [1, 0])).toBe(
+    'new row for relation "nn" violates check constraint "k_pos"',
+  )
+  expect(await server('INSERT INTO nn (a, k) VALUES ($1, $2) RETURNING a, k', [null, 5])).toBe(
+    nullA,
+  )
+  expect(await server('INSERT INTO r1 (t, d) VALUES ($1, $2) RETURNING t', ['a\0b', -1])).toBe(
+    nulByte,
+  )
+  expect(await server('INSERT INTO pl (n) VALUES ($1) RETURNING n', [0])).toBe('division by zero')
+  await db.exec('BEGIN')
+  try {
+    await db.query('INSERT INTO nn (a, k) VALUES (1, 5)')
+    expect(
+      await db
+        .query('UPDATE nn SET k = $1 WHERE a = $2 RETURNING a, k', [0, 1])
+        .catch((error: { message: string }) => error.message),
+    ).toBe('new row for relation "nn" violates check constraint "k_pos"')
+  } finally {
+    await db.exec('ROLLBACK')
+  }
 })
 
 type Validation = {
@@ -280,6 +324,23 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
   expect(await run('InsertDn', 'insertDn', { x: null, k: 0 })).toEqual([nullDomain, 0])
   expect(await run('InsertPn', 'insertPn', { k: 1, v: null })).toEqual([nullV, 0])
   expect(await run('InsertPn', 'insertPn', { k: 2, v: null })).toEqual(['accepted', 1])
+  // Writes returning rows check them alike.
+  const kPos = 'new row for relation "nn" violates check constraint "k_pos"'
+  expect(await run('InsertNnReturning', 'insertNnReturning', { a: 1, k: 0 })).toEqual([kPos, 0])
+  expect(await run('InsertNnReturning', 'insertNnReturning', { a: null, k: 5 })).toEqual([nullA, 0])
+  expect(await run('InsertNnReturning', 'insertNnReturning', { a: 1, k: 5 })).toEqual([
+    'accepted',
+    1,
+  ])
+  expect(await run('UpdateNnReturning', 'updateNnReturning', { k: 0, key: 1 })).toEqual([kPos, 0])
+  expect(await run('InsertR1Returning', 'insertR1Returning', { t: 'a\0b', d: -1 })).toEqual([
+    nulByte,
+    0,
+  ])
+  expect(await run('InsertPlReturning', 'insertPlReturning', { n: 0 })).toEqual([
+    'division by zero',
+    1,
+  ])
 })
 
 const goValidators = `package public
@@ -336,8 +397,10 @@ const goQueries = `package rows
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	public "example.com/pgsid-check-failure-order/generated/go/schema/public"
 	pgsidpgx "example.com/pgsid-check-failure-order/generated/go/queries/pgsid/pgx"
@@ -351,6 +414,22 @@ type recordingDB struct {
 func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	db.calls++
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+type sentRow struct{}
+
+func (sentRow) Scan(...any) error { return nil }
+
+func (db *recordingDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	db.calls++
+	return sentRow{}
+}
+
+var errSent = errors.New("sent")
+
+func (db *recordingDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	db.calls++
+	return nil, errSent
 }
 
 func pointer[T any](value T) *T { return &value }
@@ -378,6 +457,28 @@ func TestRows(t *testing.T) {
 	expect("a NULL the partition refuses", New(db).InsertPn(context.Background(), InsertPnParams{K: pointer(int32(1))}), db, ${JSON.stringify(nullV)}, 0)
 	db = &recordingDB{}
 	expect("a NULL the partition holds", New(db).InsertPn(context.Background(), InsertPnParams{K: pointer(int32(2))}), db, "", 1)
+	kPos := "new row for relation \\"nn\\" violates check constraint \\"k_pos\\""
+	db = &recordingDB{}
+	_, err := New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pointer(int32(0))})
+	expect("a check of a row returned", err, db, kPos, 0)
+	db = &recordingDB{}
+	_, err = New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pointer(int32(5))})
+	expect("a row returned that passes", err, db, "", 1)
+	db = &recordingDB{}
+	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pointer(int32(0)), Key: pointer(int32(1))})
+	expect("an UPDATE returning rows", err, db, kPos, 0)
+	db = &recordingDB{}
+	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pointer(int32(5)), Key: pointer(int32(1))})
+	expect("an UPDATE returning rows that pass", err, db, "sent", 1)
+	db = &recordingDB{}
+	_, err = New(db).UpdateNnRows(context.Background(), UpdateNnRowsParams{K: pointer(int32(0)), Key: pointer(int32(1))})
+	expect("an UPDATE counting rows", err, db, kPos, 0)
+	db = &recordingDB{}
+	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))})
+	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021)`)}, 0)
+	db = &recordingDB{}
+	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pointer(int32(0))})
+	expect("an undecided planning, returning a row", err, db, "", 1)
 }
 `
 
@@ -462,6 +563,113 @@ fn main() {
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     expect(result.stdout.trim()).toBe('ok')
+  },
+  1_000_000,
+)
+
+// Each Rust query in a transaction of its own against the server: whether it sent its statement,
+// and the server's message, which a statement left unsent gives as the server would.
+const rustQueries = `mod db;
+mod queries {
+    pub mod rows;
+}
+
+use db::pgsid::{CheckError, QueryError};
+use db::public::{Dnn, Dpos};
+use queries::rows::*;
+
+fn outcome<T>(result: Result<T, QueryError>) -> (bool, String) {
+    match result {
+        Ok(_) => (true, "accepted".to_owned()),
+        Err(QueryError::Database(error)) => (true, error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned())),
+        Err(QueryError::Parameter { error, .. }) => (false, error.message().to_owned()),
+        Err(QueryError::Check(CheckError::Evaluation { error, .. } | CheckError::NotNull { error, .. } | CheckError::PartitionKey { error, .. })) => {
+            (false, error.message().to_owned())
+        }
+        Err(QueryError::Check(other)) => (false, other.to_string()),
+        Err(QueryError::NoMember { .. }) => (true, "no member".to_owned()),
+    }
+}
+
+macro_rules! case {
+    ($client:ident, $name:literal, $db:ident => $call:expr) => {{
+        let $db = $client.transaction().await.unwrap();
+        let (sent, message) = outcome($call.await);
+        $db.rollback().await.unwrap();
+        println!("{}\\t{}\\t{}", $name, if sent { "sent" } else { "unsent" }, message);
+    }};
+}
+
+#[tokio::main]
+async fn main() {
+    let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
+    let (mut client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
+    tokio::spawn(async move { connection.await.unwrap() });
+    client.batch_execute("INSERT INTO nn (a, k) VALUES (1, 5)").await.unwrap();
+    case!(client, "InsertR1", db => insert_r1(&db, &InsertR1Params { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
+    case!(client, "InsertPl", db => insert_pl(&db, &InsertPlParams { n: Some(0) }));
+    case!(client, "InsertNn", db => insert_nn(&db, &InsertNnParams { a: 1, k: Some(0) }));
+    case!(client, "InsertNnNull", db => insert_nn_null(&db, &InsertNnNullParams { k: Some(5) }));
+    case!(client, "UpdateNn", db => update_nn(&db, &UpdateNnParams { k: Some(0), key: Some(1) }));
+    case!(client, "InsertDn", db => insert_dn(&db, &InsertDnParams { x: Dnn(200), k: Some(0) }));
+    case!(client, "InsertPn 1", db => insert_pn(&db, &InsertPnParams { k: Some(1), v: None }));
+    case!(client, "InsertPn 2", db => insert_pn(&db, &InsertPnParams { k: Some(2), v: None }));
+    case!(client, "InsertNnReturning 0", db => insert_nn_returning(&db, &InsertNnReturningParams { a: 1, k: Some(0) }));
+    case!(client, "InsertNnReturning 5", db => insert_nn_returning(&db, &InsertNnReturningParams { a: 1, k: Some(5) }));
+    case!(client, "UpdateNnReturning 0", db => update_nn_returning(&db, &UpdateNnReturningParams { k: Some(0), key: Some(1) }));
+    case!(client, "UpdateNnReturning 5", db => update_nn_returning(&db, &UpdateNnReturningParams { k: Some(5), key: Some(1) }));
+    case!(client, "UpdateNnRows 0", db => update_nn_rows(&db, &UpdateNnRowsParams { k: Some(0), key: Some(1) }));
+    case!(client, "UpdateNnRows 5", db => update_nn_rows(&db, &UpdateNnRowsParams { k: Some(5), key: Some(1) }));
+    case!(client, "InsertR1Returning", db => insert_r1_returning(&db, &InsertR1ReturningParams { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
+    case!(client, "InsertPlReturning", db => insert_pl_returning(&db, &InsertPlReturningParams { n: Some(0) }));
+    client.batch_execute("DELETE FROM nn").await.unwrap();
+}
+`
+
+it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
+  'rejects a Rust statement unsent where the server refuses it, for every command, and sends what it cannot decide',
+  async () => {
+    await writeFile(join(root, 'rust/src/main.rs'), rustQueries)
+    const served = await servePglite(db)
+    try {
+      const result = await promisify(execFile)(cargo, ['run', '--offline', '--quiet'], {
+        cwd: join(root, 'rust'),
+        env: {
+          ...process.env,
+          CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+          PGSID_RUST_TEST_DATABASE_URL: `postgres://postgres@127.0.0.1:${served.port}/postgres?sslmode=disable`,
+        },
+        timeout: 900_000,
+        maxBuffer: 64 * 1024 * 1024,
+      }).catch((error: { stdout?: string; stderr?: string }) => {
+        throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+      })
+      const kPos = 'new row for relation "nn" violates check constraint "k_pos"'
+      expect(result.stdout.trim().split('\n')).toEqual(
+        [
+          ['InsertR1', 'unsent', nulByte],
+          // Sent, as the server's planning of z_boom is undecided here; it fails there.
+          ['InsertPl', 'sent', 'division by zero'],
+          ['InsertNn', 'unsent', kPos],
+          ['InsertNnNull', 'unsent', nullA],
+          // The columns an UPDATE keeps hold no NULL, as their NOT NULL constraints are validated.
+          ['UpdateNn', 'unsent', kPos],
+          ['InsertDn', 'unsent', 'value for domain dnn violates check constraint "dnn_small"'],
+          ['InsertPn 1', 'unsent', nullV],
+          ['InsertPn 2', 'sent', 'accepted'],
+          ['InsertNnReturning 0', 'unsent', kPos],
+          ['InsertNnReturning 5', 'sent', 'accepted'],
+          ['UpdateNnReturning 0', 'unsent', kPos],
+          ['UpdateNnReturning 5', 'sent', 'accepted'],
+          ['UpdateNnRows 0', 'unsent', kPos],
+          ['UpdateNnRows 5', 'sent', 'accepted'],
+          ['InsertR1Returning', 'unsent', nulByte],
+          ['InsertPlReturning', 'sent', 'division by zero'],
+        ].map((line) => line.join('\t')),
+      )
+    } finally {
+      await served.close()
+    }
   },
   1_000_000,
 )

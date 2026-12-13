@@ -18,8 +18,22 @@ it through any tokio-postgres client, a connection or a transaction alike. A
 query returning one row gives the first row the server returns, or none; one
 returning many gives every row in order; one executing gives nothing, or the
 number of rows it affected. Every function fails with one error type: the
-database's error, which also carries a value that failed to read, or a row
-that no member of one of the query's groups describes.
+database's error, which also carries a value that failed to read; a statement
+left unsent because the server would refuse it, for a constraint a row it
+writes fails or a parameter the server cannot read; or a row that no member of
+one of the query's groups describes.
+
+## Checks before sending
+
+A function writing rows reads its parameters and checks those rows before it
+sends the statement, in the order the server meets them, whatever its command.
+A parameter written to a column of a table with CHECK constraints is read as
+the table's input reads that column, a parameter of a domain with CHECKs
+through the domain's checks, and a parameter of another type whose reading may
+fail is undecided wherever it holds a value. Each row then meets its table's
+constraints, told which columns the statement leaves to the database that are
+never NULL and which an UPDATE keeps. Once a step is undecided the server
+decides the rest, and the statement is sent.
 
 ## Parameter and column types
 

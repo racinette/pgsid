@@ -27,6 +27,8 @@ CREATE TABLE shipments (id int PRIMARY KEY, account_id int NOT NULL, kind pay_ki
 CREATE TABLE plans (id int PRIMARY KEY, tier text NOT NULL CHECK (tier IN ('free', 'pro')), price numeric NOT NULL,
   note text, CHECK ((tier = 'pro') = (note IS NOT NULL)));
 CREATE TABLE grids (id int PRIMARY KEY, cells int[], wide int[]);
+CREATE TABLE spans (id int PRIMARY KEY, low int NOT NULL, high int NOT NULL, label text,
+  CONSTRAINT spans_ordered CHECK (low <= high), CONSTRAINT spans_label CHECK (length(label) < 4));
 `
 const seed = `INSERT INTO accounts VALUES (1, 'ann'), (2, 'bob'), (3, 'cat');
 INSERT INTO payments VALUES (10, 1, 'paid', '2026-01-02'), (11, 1, 'pending', NULL), (12, 2, 'refunded', NULL);
@@ -64,6 +66,16 @@ UPDATE plans SET price = price * @factor WHERE tier = @tier;
 INSERT INTO grids (id, cells, wide) VALUES (@id, @cells, @wide);
 -- name: GetGrid :one
 SELECT cells, wide FROM grids WHERE id = @id;
+-- name: AddSpan :exec
+INSERT INTO spans (id, low, high, label) VALUES (@id, @low, @high, @label);
+-- name: MoveSpans :execrows
+UPDATE spans SET low = @low, high = @high, label = @label WHERE id = @id;
+-- name: AddSpanReturning :one
+INSERT INTO spans (id, low, high, label) VALUES (@id, @low, @high, @label) RETURNING id, low, high;
+-- name: ShiftSpans :execrows
+UPDATE spans SET low = @low, high = @high WHERE id = @id;
+-- name: MoveSpansReturning :many
+UPDATE spans SET low = @low, high = @high, label = @label WHERE id = @id RETURNING id, low, high;
 `
 
 // The generated query functions against the server through tokio-postgres: each group of a row
@@ -75,12 +87,20 @@ mod queries {
 }
 
 use chrono::NaiveDate;
-use db::pgsid::{Array1Or2, Date, Numeric, D2};
+use db::pgsid::{Array1Or2, Date, Numeric, QueryError, D2};
 use db::public::PayKind;
 use queries::groups::*;
 
 fn day(year: i32, month: u32, date: u32) -> Date {
     Date::Finite(NaiveDate::from_ymd_opt(year, month, date).unwrap())
+}
+
+// The constraint a statement left unsent fails, as the server's message names it.
+fn rejection<T>(result: Result<T, QueryError>) -> Option<String> {
+    match result {
+        Err(QueryError::Check(error)) => Some(error.to_string()),
+        _ => None,
+    }
 }
 
 macro_rules! check {
@@ -186,15 +206,33 @@ async fn main() {
         wide: Some(D2(vec![vec![Some(4)]])),
     }));
 
-    // A row the CHECKs refuse is the server's error. The test server serves nothing after an error,
-    // so this comes last.
-    match add_plan(&client, &AddPlanParams { id: 3, tier: "pro".to_owned(), price: price("1"), note: None }).await {
-        Err(db::pgsid::QueryError::Database(error)) if error.code() == Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION) => {}
-        other => {
-            eprintln!("a row the CHECKs refuse was stored: {other:?}");
-            failures += 1;
+    // Every command checks the rows it writes before it sends the statement: a row the CHECKs
+    // refuse is refused unsent with the server's error, and one they pass is sent. Text beyond ASCII
+    // reads as the server encoding, not declared here, decides, so a row holding it is sent and the
+    // server decides it.
+    let ordered = Some("new row for relation \\"spans\\" violates check constraint \\"spans_ordered\\"".to_owned());
+    let label = |text: &str| Some(text.to_owned());
+    check!(failures, rejection(add_span(&client, &AddSpanParams { id: 1, low: 5, high: 1, label: label("a") }).await), ordered.clone());
+    check!(failures, rejection(move_spans(&client, &MoveSpansParams { low: 5, high: 1, label: label("a"), id: Some(1) }).await), ordered.clone());
+    check!(failures, rejection(add_span_returning(&client, &AddSpanReturningParams { id: 1, low: 5, high: 1, label: label("a") }).await), ordered.clone());
+    check!(failures, rejection(move_spans_returning(&client, &MoveSpansReturningParams { low: 5, high: 1, label: label("a"), id: Some(1) }).await), ordered.clone());
+    // An UPDATE keeping the label leaves its validated check passed, which the server meets first.
+    check!(failures, rejection(shift_spans(&client, &ShiftSpansParams { low: 5, high: 1, id: Some(1) }).await), ordered.clone());
+    add_span(&client, &AddSpanParams { id: 1, low: 1, high: 5, label: label("a") }).await.unwrap();
+    check!(failures, shift_spans(&client, &ShiftSpansParams { low: 1, high: 6, id: Some(1) }).await.unwrap(), 1);
+    check!(failures, move_spans(&client, &MoveSpansParams { low: 2, high: 6, label: label("b"), id: Some(1) }).await.unwrap(), 1);
+    check!(failures, add_span_returning(&client, &AddSpanReturningParams { id: 2, low: 3, high: 3, label: None }).await.unwrap(), Some(AddSpanReturningRow { id: 2, low: 3, high: 3 }));
+    check!(failures, move_spans_returning(&client, &MoveSpansReturningParams { low: 0, high: 9, label: None, id: Some(2) }).await.unwrap(), vec![MoveSpansReturningRow { id: 2, low: 0, high: 9 }]);
+    let short = |error: QueryError| match error {
+        QueryError::Database(error) if error.code() == Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION) => {
+            error.as_db_error().map(|db| db.constraint() == Some("spans_label")).unwrap_or(false)
         }
-    }
+        _ => false,
+    };
+    check!(failures, add_span(&client, &AddSpanParams { id: 3, low: 1, high: 2, label: label("éééé") }).await.map_err(short), Err(true));
+    check!(failures, move_spans(&client, &MoveSpansParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
+    check!(failures, add_span_returning(&client, &AddSpanReturningParams { id: 3, low: 1, high: 2, label: label("éééé") }).await.map_err(short), Err(true));
+    check!(failures, move_spans_returning(&client, &MoveSpansReturningParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
 
     if failures > 0 {
         std::process::exit(1);

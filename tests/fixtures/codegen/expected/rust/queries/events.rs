@@ -93,6 +93,20 @@ impl UpdateEventRow {
 
 /// Runs UpdateEvent and reads its first row, if it returns one.
 pub async fn update_event(client: &impl tokio_postgres::GenericClient, params: &UpdateEventParams) -> Result<Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
+    let mut reading = crate::db::pgsid::ParameterReading::default();
+    reading.check(crate::db::pgsid::read_parameter("payload", crate::db::public::EventsCheckInput {
+        payload: crate::db::pgsid::CheckValue::Value(params.payload.clone()),
+        ..Default::default()
+    }.evaluate()))?;
+    reading.check(crate::db::pgsid::read_parameter("note", crate::db::public::EventsCheckInput {
+        note: crate::db::pgsid::CheckValue::from(params.note.clone()),
+        ..Default::default()
+    }.evaluate()))?;
+    reading.check(crate::db::public::EventsCheckInput {
+        payload: crate::db::pgsid::CheckValue::Value(params.payload.clone()),
+        note: crate::db::pgsid::CheckValue::from(params.note.clone()),
+        ..Default::default()
+    }.validate_written(&crate::db::pgsid::filled_when(&["id", "state", "created_at"], &[]), &["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]).map_err(crate::db::pgsid::QueryError::Check))?;
     client.query(UPDATE_EVENT_SQL, &[&params.payload, &params.note, &params.id]).await?.first().map(UpdateEventRow::from_row).transpose()
 }
 

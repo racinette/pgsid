@@ -106,6 +106,9 @@ export interface CheckWritePlan {
   // The non-generated columns an UPDATE leaves unchanged from the stored row: never read through
   // their domain, and validated immutable CHECKs reading only them already hold.
   kept: readonly string[]
+  // Every column given a parameter of the column's own type; none for a row the statement can
+  // never write.
+  written: readonly { name: string; parameter: number }[]
   canPrevalidate: boolean
 }
 
@@ -127,6 +130,9 @@ export interface CheckInputPlan {
   filled: readonly string[]
   // The non-generated columns an UPDATE leaves unchanged from the stored row.
   kept: readonly string[]
+  // Every column the target's input takes that is given a parameter of the column's own type,
+  // which the server reads as that type's input reads it.
+  written: readonly { name: string; parameter: number }[]
 }
 
 // The relations a row written to a table is checked in: the table, or the partitions storing rows
@@ -194,7 +200,7 @@ export function notNullOnlyDomain(
 // The evaluator type and Rust value kind of a table column, matching catalog-check-binder's
 // resolution of column references. Returns null for types the evaluator does not represent.
 export function resolveColumnCheckType(
-  column: ColumnInfo,
+  column: Pick<ColumnInfo, 'typeName' | 'typeOid'>,
   domains: readonly DomainInfo[],
   enums: readonly EnumInfo[] = [],
   rangeTypes: readonly RangeTypeInfo[] = [],
@@ -986,6 +992,14 @@ export function planCheckWrites(
             )
             .map((column) => column.name)
         : [],
+    written: row.reached
+      ? table.columns.flatMap((column) => {
+          const source = columnSource(table, column, row, catalog, parameterTypes)
+          return source.kind === 'parameter'
+            ? [{ name: column.name, parameter: source.number }]
+            : []
+        })
+      : [],
     canPrevalidate: !row.rewritten,
   }))
 }
@@ -1044,6 +1058,13 @@ export function planCheckInputs(
         notNullColumns,
         filled,
         kept: plan.kept,
+        written: plan.written.filter(({ name }) =>
+          takesColumn(
+            plan.table.columns.find((item) => item.name === name)!,
+            catalog,
+            inputMode,
+          ),
+        ),
       })
   }
   return [...plans.values()]

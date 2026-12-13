@@ -273,14 +273,14 @@ pub struct EventsCheckInput {
 impl EventsCheckInput {
     /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given, in the order the server meets them.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(), self.row()))
+        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(None), self.row(None, &[])))
     }
 
-    fn domain_checks(&self) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
+    fn domain_checks(&self, _filled: Option<&[&str]>) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
         vec!(("id", "event_id", EventId::check_constraints(self.id.as_ref())), ("default_id", "default_event_id", DefaultEventId::check_constraints(self.default_id.as_ref())))
     }
 
-    fn row(&self) -> super::pgsid::evaluator::checks::Routed {
+    fn row(&self, filled: Option<&[&str]>, _kept: &[&str]) -> super::pgsid::evaluator::checks::Routed {
         super::pgsid::evaluator::checks::unread_merge(vec!(super::pgsid::evaluator::checks::unread_read(&self.states, "public.events", "states", || {
             let value = super::pgsid::evaluator::checks::read(&self.states, Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Null), |value| super::pgsid::evaluator::checks::part_3(&value));
             super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
@@ -324,12 +324,18 @@ impl EventsCheckInput {
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             }
-        })).into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, false), super::pgsid::evaluator::checks::not_null("public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, true), super::pgsid::evaluator::checks::not_null("public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", &self.payload, false), super::pgsid::evaluator::checks::not_null("public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", &self.created_at, true)))))
+        })).into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, super::pgsid::evaluator::checks::filled(filled, "id", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, super::pgsid::evaluator::checks::filled(filled, "state", true)), super::pgsid::evaluator::checks::not_null("public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", &self.payload, super::pgsid::evaluator::checks::filled(filled, "payload", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", &self.created_at, super::pgsid::evaluator::checks::filled(filled, "created_at", true))))))
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::evaluator::checks::validate_row(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(), self.row())
+        super::pgsid::evaluator::checks::validate_row(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(None), self.row(None, &[]))
+    }
+
+    /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.
+    #[allow(dead_code)]
+    pub(crate) fn validate_written(&self, filled: &[&str], kept: &[&str]) -> Result<bool, super::pgsid::CheckError> {
+        super::pgsid::evaluator::checks::validate_written(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(Some(filled)), kept, self.row(Some(filled), kept))
     }
 }
 

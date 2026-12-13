@@ -44,6 +44,7 @@ export function createCodegenTargets(
       baseDirectory: options.baseDirectory ?? process.cwd(),
       key: key(config.sql.codegen?.rust ?? null),
       catalog: options.catalog,
+      ...(options.checkCases ? { checkCases: options.checkCases } : {}),
     }),
   ].filter((target): target is CodegenTarget => target !== undefined)
   assertUniqueTargetIds(targets)

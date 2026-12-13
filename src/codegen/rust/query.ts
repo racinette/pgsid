@@ -1,6 +1,8 @@
-import type { CatalogSnapshot, ColumnInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
+import { tableColumnCases } from '../../query/check-cases.js'
+import type { CheckCaseCatalog } from '../../query/types.js'
 import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
 import {
   assertDeclaredDimensionTargets,
@@ -11,6 +13,17 @@ import {
 } from '../shared/array-dimensions.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import {
+  checkParameterTypes,
+  domainChecked,
+  domainMessageName,
+  inParameterOrder,
+  parameterDomainConstraints,
+  planCheckInputs,
+  resolveColumnCheckType,
+  serverCheckGroups,
+} from '../shared/check-inputs.js'
+import { rustInfallibleReadings } from './checks.js'
+import {
   printRustFile,
   printRustType,
   rust,
@@ -18,6 +31,7 @@ import {
   type RustField,
   type RustItem,
   type RustPattern,
+  type RustStatement,
   type RustType,
 } from './ast.js'
 import {
@@ -62,6 +76,7 @@ export function renderRustQueryModule(
   catalog: CatalogSnapshot,
   config: Config,
   root: readonly string[],
+  checkCases?: CheckCaseCatalog,
 ): { content: string | null; diagnostics: RustQueryDiagnostic[] } {
   const diagnostics: RustQueryDiagnostic[] = []
   const ordered = [...analyses].sort(
@@ -97,9 +112,10 @@ export function renderRustQueryModule(
   }
   const taken = new Set<string>()
   const items: RustItem[] = []
+  const inputs = checkCases ? checkInputs(catalog, config, context, checkCases) : undefined
   for (const analysis of ordered) {
     try {
-      items.push(...queryItems(analysis, catalog, config, context, taken, diagnostics))
+      items.push(...queryItems(analysis, catalog, config, context, taken, diagnostics, inputs))
     } catch (error) {
       if (!(
         error instanceof GeneratedRustNameCollisionError ||
@@ -132,6 +148,7 @@ function queryItems(
   context: RustTypeContext,
   taken: Set<string>,
   diagnostics: RustQueryDiagnostic[],
+  inputs: CheckInputs | undefined,
 ): RustItem[] {
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const name = rustTypeName(analysis.query.name)
@@ -221,6 +238,9 @@ function queryItems(
     })
 
   const queryError = rust.path(...values(context, 'QueryError'))
+  const checks = inputs
+    ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes)
+    : []
   const command = analysis.query.definition.command
   const call = (method: string): RustExpression =>
     rust.try(
@@ -254,9 +274,12 @@ function queryItems(
         : []),
     ],
     result: rust.generic('Result', result, queryError),
-    body: body.map((expression, index) =>
-      index === body.length - 1 ? rust.return(expression) : rust.expression(expression),
-    ),
+    body: [
+      ...checks,
+      ...body.map((expression, index) =>
+        index === body.length - 1 ? rust.return(expression) : rust.expression(expression),
+      ),
+    ],
   })
   if (command === 'exec') {
     items.push(
@@ -529,6 +552,309 @@ function queryItems(
     )
   }
   return items
+}
+
+// A table's CHECK input, as the schema tree declares it: its path, and the type of each column it
+// takes a value of, none for a column that holds one of a set of literals, an enum no parameter
+// has; or none where the table has no input.
+interface CheckInput {
+  path: string[]
+  column: (name: string) => RustType | null
+}
+type CheckInputs = (table: TableInfo) => CheckInput | null
+
+const checkInputs = (
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: RustTypeContext,
+  checkCases: CheckCaseCatalog,
+): CheckInputs => {
+  const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
+  const found = new Map<TableInfo, CheckInput | null>()
+  return (table) => {
+    if (found.has(table)) return found.get(table)!
+    const cases = tableColumnCases(
+      checkCases,
+      table.schema,
+      table.name,
+      table.columns.map((column) => column.name),
+      'stored',
+    )
+    const types = table.columns.map((column, index) => {
+      const type = resolveRustColumnType(
+        column,
+        mappings[`${table.schema}.${table.name}.${column.name}`]?.dimensions,
+        catalog,
+        context,
+      )
+      const literals = cases?.literals[index]
+      return literals && literalBase(type, literals) ? null : type
+    })
+    // A table has an input where it has CHECKs, a partitioned table's routing, or a column of a
+    // domain with CHECKs that holds no literal set of its own.
+    const group = serverCheckGroups(
+      [table],
+      catalog.domains,
+      [],
+      catalog.enums,
+      catalog.rangeTypes,
+      catalog.compositeTypeGraph,
+      {},
+      catalog.functions,
+      catalog.tables,
+    ).find(
+      (item) =>
+        item.kind === 'table' &&
+        item.source.schema === table.schema &&
+        item.source.name === table.name,
+    )
+    const domainColumns = table.columns.some((column, index) => {
+      const domain = catalog.domains.find((item) => item.oid === column.typeOid)
+      return domain && domainChecked(domain, catalog.domains) && types[index] !== null
+    })
+    const declared = rustDeclaredType(table.schema, table.name, context) as { path: string[] }
+    const input: CheckInput | null =
+      group?.checks.length || group?.routing || domainColumns
+        ? {
+            path: [...declared.path.slice(0, -1), `${declared.path.at(-1)!}CheckInput`],
+            column: (name) => types[table.columns.findIndex((item) => item.name === name)] ?? null,
+          }
+        : null
+    found.set(table, input)
+    return input
+  }
+}
+
+// The checks a write makes before it sends its statement, in the order the server meets them:
+// each parameter read in order, a parameter written to a column through that column's input and a
+// domain's through the domain's, then each row the statement writes against its table's
+// constraints. Each is a step of the statement's reading, which rejects the statement where it
+// is decided to fail and leaves every step after it to the server where it is undecided.
+function writeChecks(
+  analysis: QueryAnalysisItem,
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: RustTypeContext,
+  inputs: CheckInputs,
+  parameters: readonly { field: string; source: string; type: RustType }[],
+  parameterTypes: readonly string[],
+): RustStatement[] {
+  const oids = analysis.description?.parameterTypeOids
+  const plans = planCheckInputs(
+    analysis.query.definition.stmt,
+    analysis.writeLineage ?? [],
+    catalog,
+    checkParameterTypes(parameterTypes, oids),
+    () => 'public',
+  )
+  if (!plans.length) return []
+  const pgsid = (...names: string[]): RustExpression =>
+    rust.expressionPath(...values(context, 'QueryError').slice(0, -1), ...names)
+  const parameter = (number: number) =>
+    rust.field(rust.ident('params'), parameters[number - 1]!.field)
+  const printed = (type: RustType) => printRustType(type)
+  // A parameter as an input of `type` takes it: its value, or its value or NULL; none where the
+  // parameter has another type.
+  const given = (number: number, type: RustType, borrowed: boolean): RustExpression | null => {
+    const item = parameters[number - 1]
+    if (!item) return null
+    if (printed(item.type) === printed(type))
+      return rust.call(
+        pgsid('CheckValue', 'Value'),
+        borrowed ? rust.ref_(parameter(number)) : rust.method(parameter(number), 'clone'),
+      )
+    if (printed(item.type) === printed(rust.option(type)))
+      return rust.call(
+        pgsid('CheckValue', 'from'),
+        rust.method(parameter(number), borrowed ? 'as_ref' : 'clone'),
+      )
+    return null
+  }
+  const optional = (number: number) => {
+    const type = parameters[number - 1]?.type
+    return type?.kind === 'path' && type.path.length === 1 && type.path[0] === 'Option'
+  }
+  // Whether the parameter holds a value: an optional one where it is set.
+  const set = (number: number): RustExpression =>
+    optional(number) ? rust.method(parameter(number), 'is_some') : rust.bool(true)
+  const name = (number: number) => parameters[number - 1]?.source ?? `$${number}`
+  const tablePlans = plans.flatMap((plan) => {
+    const input = inputs(plan.table)
+    return input &&
+      plan.relation !== 'stored' &&
+      (plan.columns.length || plan.notNullColumns.length || plan.nulls.length)
+      ? [{ plan, input }]
+      : []
+  })
+  // Each parameter given to a column of a table's input, as that input takes it.
+  const columnValues = (
+    input: CheckInput,
+    columns: readonly { name: string; parameter: number }[],
+  ) =>
+    columns.flatMap(({ name: column, parameter: number }) => {
+      const type = input.column(column)
+      const value = type && given(number, type, false)
+      return value ? [{ column, parameter: number, value }] : []
+    })
+  const inputOf = (input: CheckInput, fields: { name: string; value: RustExpression }[]) => ({
+    kind: 'struct' as const,
+    path: input.path,
+    fields: fields.map(({ name: column, value }) => ({ name: rustFieldName(column), value })),
+    base: rust.call(rust.expressionPath('Default', 'default')),
+  })
+  // A parameter read through each column of an input it is given to, alone.
+  const tableReads = new Map<number, RustExpression[]>()
+  for (const { plan, input } of tablePlans)
+    for (const { column, parameter: number, value } of columnValues(input, plan.written))
+      tableReads.set(number, [
+        ...(tableReads.get(number) ?? []),
+        rust.call(
+          pgsid('read_parameter'),
+          rust.string(name(number)),
+          rust.method(inputOf(input, [{ name: column, value }]), 'evaluate'),
+        ),
+      ])
+  // A parameter written to a column of a domain with CHECKs, read as that domain.
+  const domainReads = new Map(
+    inParameterOrder(
+      plans.flatMap((plan) =>
+        plan.domainColumns.flatMap(({ name: column, parameter: number }) => {
+          const typeOid = plan.table.columns.find((item) => item.name === column)?.typeOid
+          const domain = catalog.domains.find((item) => item.oid === typeOid)
+          if (!domain || !domainChecked(domain, catalog.domains)) return []
+          const type = rustDeclaredType(domain.schema, domain.name, context) as {
+            kind: 'path'
+            path: string[]
+          }
+          const value = given(number, type, true)
+          return value ? [{ parameter: number, domain, type, value }] : []
+        }),
+      ),
+    ).map(({ parameter: number, domain, type, value }) => [
+      number,
+      rust.call(
+        pgsid('read_domain_parameter'),
+        rust.string(name(number)),
+        rust.string(domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)),
+        rust.call(rust.expressionPath(...type.path, 'check_constraints'), value),
+      ),
+    ]),
+  )
+  // The last parameter a check runs after: every one where a row is checked, else the last
+  // parameter read as a domain.
+  const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())
+  const steps: RustExpression[] = []
+  let stopped = false
+  for (let number = 1; number <= last && !stopped; number++) {
+    const { domain, checked, notNull, within } = parameterDomainConstraints(
+      oids?.[number - 1],
+      analysis.description?.types,
+      catalog.domains,
+    )
+    const read = tableReads.has(number)
+    const domainRead = domainReads.has(number)
+    // A parameter no input reads is read by its type's input all the same, which refuses no value
+    // of some types.
+    const resolved = resolveColumnCheckType(
+      { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oids?.[number - 1] ?? 0 },
+      catalog.domains,
+      catalog.enums,
+      catalog.rangeTypes,
+      catalog.compositeTypeGraph,
+    )
+    const untouched = !read && !domainRead && !checked
+    if (untouched && !(resolved && rustInfallibleReadings.has(resolved.rustType)))
+      steps.push(rust.call(pgsid('given_parameter'), set(number)))
+    // A domain parameter whose checks are not run here may be refused by them: nothing after it
+    // is decided here.
+    if (domain && checked && !domainRead) stopped = true
+    else if (domain && notNull && !domainRead && optional(number))
+      steps.push(
+        rust.call(
+          pgsid('refuse_domain_null'),
+          rust.method(parameter(number), 'is_none'),
+          rust.string(`${domain.schema}.${domain.name}`),
+          rust.string(
+            `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
+          ),
+        ),
+      )
+    // A value holding a constrained domain's value within it is read through that domain's
+    // input, which may refuse it.
+    else if (!domain && within && !read && !untouched)
+      steps.push(rust.call(pgsid('given_parameter'), set(number)))
+    if (stopped) break
+    steps.push(...(tableReads.get(number) ?? []))
+    const domainStep = domainReads.get(number)
+    if (domainStep) steps.push(domainStep)
+  }
+  // Then each row against its table's constraints, a column given a value, NULL where the
+  // statement writes NULL, or, where a NOT NULL constraint reads only whether it is NULL, NULL or
+  // filled as its parameter is.
+  if (!stopped)
+    for (const { plan, input } of tablePlans) {
+      const values = columnValues(input, plan.written)
+      const fields = [
+        ...values.map(({ column, value }) => ({ name: column, value })),
+        ...plan.nulls
+          .filter((column) => !values.some((item) => item.column === column))
+          .map((column) => ({ name: column, value: pgsid('CheckValue', 'Null') })),
+      ]
+      const nullOnly = plan.notNullColumns.filter(
+        ({ name: column }) => !fields.some((item) => item.name === column),
+      )
+      const optionalNulls = nullOnly.filter(({ parameter: number }) => optional(number))
+      const filled = rust.call(
+        pgsid('filled_when'),
+        rust.ref_({
+          kind: 'array',
+          items: [
+            ...plan.filled,
+            ...nullOnly
+              .filter(({ parameter: number }) => !optional(number))
+              .map(({ name: column }) => column),
+          ].map((column) => rust.string(column)),
+        }),
+        rust.ref_({
+          kind: 'array',
+          items: optionalNulls.map(({ name: column, parameter: number }) => ({
+            kind: 'tuple' as const,
+            items: [rust.string(column), set(number)],
+          })),
+        }),
+      )
+      const row = inputOf(input, [
+        ...fields,
+        ...optionalNulls.map(({ name: column, parameter: number }) => ({
+          name: column,
+          value: {
+            kind: 'if' as const,
+            condition: rust.method(parameter(number), 'is_none'),
+            then: [rust.return(pgsid('CheckValue', 'Null'))],
+            else: [rust.return(pgsid('CheckValue', 'Omitted'))],
+          } satisfies RustExpression,
+        })),
+      ])
+      steps.push(
+        rust.method(
+          rust.method(
+            row,
+            'validate_written',
+            rust.ref_(filled),
+            rust.ref_({ kind: 'array', items: plan.kept.map((column) => rust.string(column)) }),
+          ),
+          'map_err',
+          pgsid('QueryError', 'Check'),
+        ),
+      )
+    }
+  if (!steps.length) return []
+  return [
+    rust.let('reading', rust.call(pgsid('ParameterReading', 'default')), undefined, true),
+    ...steps.map((step) =>
+      rust.expression(rust.try(rust.method(rust.ident('reading'), 'check', step))),
+    ),
+  ]
 }
 
 const storedColumn = (

@@ -160,9 +160,9 @@ The query routes described above. Example: `out: { queries: internal/db/queries 
 
 Type: path, or object of `outDir` and `importPath`.
 
-Where a route writes. A `:exec` or `:execrows` method checks its parameters
-against the CHECKs it writes before sending the statement; `:one` and `:many`
-methods send it as is. Example: `queries: internal/db/queries`.
+Where a route writes. A method checks its parameters against the CHECKs it
+writes before sending the statement, whatever its command. Example:
+`queries: internal/db/queries`.
 
 ### `sql.codegen.go.queries.out.<path>.outDir`
 
