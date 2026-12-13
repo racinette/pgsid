@@ -53,9 +53,9 @@ pub fn range_core_state_probe() -> BoolValue {
  if sql__pg_catalog__range_contains_elem__wtfe(empty, ArrayElement::Unknown) != BoolValue::Unknown { return BoolValue::Value(false); };
  let first = make_sql_error(${parseInt('22012', 36)});
  let second = make_sql_error(${parseInt('22003', 36)});
- if sql__pg_catalog__range_contained_by__ok2x(RangeValue::Error(first), RangeValue::Error(second)) != BoolValue::Error(first) { return BoolValue::Value(false); };
- if sql__pg_catalog__range_contains_elem__wtfe(RangeValue::Error(first), ArrayElement::Error(second)) != BoolValue::Error(first) { return BoolValue::Value(false); };
- if sql__pg_catalog__elem_contained_by_range__wkbk(ArrayElement::Error(second), RangeValue::Error(first)) != BoolValue::Error(second) { return BoolValue::Value(false); };
+ if sql__pg_catalog__range_contained_by__ok2x(RangeValue::Error(first.clone()), RangeValue::Error(second.clone())) != BoolValue::Error(first.clone()) { return BoolValue::Value(false); };
+ if sql__pg_catalog__range_contains_elem__wtfe(RangeValue::Error(first.clone()), ArrayElement::Error(second.clone())) != BoolValue::Error(first.clone()) { return BoolValue::Value(false); };
+ if sql__pg_catalog__elem_contained_by_range__wkbk(ArrayElement::Error(second.clone()), RangeValue::Error(first)) != BoolValue::Error(second) { return BoolValue::Value(false); };
  let original = range_core_state_span(ArrayElement::Int4(1), ArrayElement::Int4(3));
  let result = sql__pg_catalog__range_merge__b43r(original.clone(), right);
  if let RangeValue::Value(payload) = result {

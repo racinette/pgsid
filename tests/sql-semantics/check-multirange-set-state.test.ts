@@ -93,7 +93,7 @@ it('preserves strict algebra states, empty identities, partial hulls and indepen
       constraint: 'algebra',
     })
     entries.push(
-      `pub fn ${entryName}(left:MultirangeValue,right:MultirangeValue,mode:Int4Value,bypass:BoolValue)->CheckOutcome {let guard=check_from_bool(bypass);let mut result:CheckOutcome=check_unknown();if case_guard_stops(guard) {result=guard;} else {if case_guard_takes(guard) {result=guard;} else {let actual=multirange_set_state(left,right,mode);result=check_from_bool(actual);};};result}`,
+      `pub fn ${entryName}(left:MultirangeValue,right:MultirangeValue,mode:Int4Value,bypass:BoolValue)->CheckOutcome {let guard=check_from_bool(bypass);let mut result:CheckOutcome=check_unknown();if case_guard_stops(guard.clone()) {result=guard;} else {if case_guard_takes(guard.clone()) {result=guard;} else {let actual=multirange_set_state(left,right,mode);result=check_from_bool(actual);};};result}`,
     )
     names.push('states')
     checks.push({

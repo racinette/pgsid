@@ -339,8 +339,8 @@ pub fn integer_state_probe(mode:Int4Value,operation:Int4Value)->BoolValue {
   if selected==10 || selected==11 {amount=Int4Value::Null;small=Int2Value::Null;};
   if selected==15 || selected==16 {amount=Int4Value::Error(make_sql_error(3452547));small=Int2Value::Error(make_sql_error(3452547));};
   let mut result=ArrayValue::Unknown;
-  if op==2 {result=sql__pg_catalog__int2_avg_accum__7nj2(original.clone(),small);};
-  if op==3 {result=sql__pg_catalog__int4_avg_accum__tsby(original.clone(),amount);};
+  if op==2 {result=sql__pg_catalog__int2_avg_accum__7nj2(original.clone(),small.clone());};
+  if op==3 {result=sql__pg_catalog__int4_avg_accum__tsby(original.clone(),amount.clone());};
   if op==4 {result=sql__pg_catalog__int2_avg_accum_inv__vtyq(original.clone(),small);};
   if op==5 {result=sql__pg_catalog__int4_avg_accum_inv__dt0r(original.clone(),amount);};
   let count=sql__pg_catalog__cardinality__m1rn(result.clone());

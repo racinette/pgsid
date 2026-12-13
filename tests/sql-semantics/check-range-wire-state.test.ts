@@ -166,7 +166,7 @@ pub fn range_wire_state_probe() -> BoolValue {
  let empty=range_from_text(make_text_value("empty"),"pg_catalog.int4range","pg_catalog.int4",2);
  let all=range_from_text(make_text_value("(,)"),"pg_catalog.int4range","pg_catalog.int4",2);
  let failure=make_sql_error(${parseInt('22012', 36)});
- let error=ByteaValue::Error(failure);
+ let error=ByteaValue::Error(failure.clone());
  if sql__pg_catalog__range_send__b1w5(empty.clone(),error.clone(),error.clone()) != make_bytea_value("01") {return BoolValue::Value(false);};
  if sql__pg_catalog__range_send__b1w5(all,error.clone(),error.clone()) != make_bytea_value("18") {return BoolValue::Value(false);};
  if sql__pg_catalog__range_send__b1w5(span.clone(),ByteaValue::Unknown,error.clone()) != ByteaValue::Unknown {return BoolValue::Value(false);};
@@ -178,10 +178,10 @@ pub fn range_wire_state_probe() -> BoolValue {
  let a=sql__pg_catalog__hash_range_extended__axg0(span.clone(),make_int8_value(0i64),make_int8_value(0i64),make_int8_value(1i64),make_int8_value(0i64));
  let b=sql__pg_catalog__hash_range_extended__axg0(span.clone(),make_int8_value(0i64),make_int8_value(0i64),make_int8_value(2i64),make_int8_value(6i64));
  if array_hash_finish64(a,b) != make_int8_value(2i64) {return BoolValue::Value(false);};
- if sql__pg_catalog__hash_range_extended__axg0(RangeValue::Null,Int8Value::Error(failure),Int8Value::Unknown,Int8Value::Unknown,Int8Value::Unknown) != Int8Value::Error(failure) {return BoolValue::Value(false);};
- if sql__pg_catalog__hash_range_extended__axg0(RangeValue::Error(failure),Int8Value::Null,Int8Value::Unknown,Int8Value::Unknown,Int8Value::Unknown) != Int8Value::Error(failure) {return BoolValue::Value(false);};
+ if sql__pg_catalog__hash_range_extended__axg0(RangeValue::Null,Int8Value::Error(failure.clone()),Int8Value::Unknown,Int8Value::Unknown,Int8Value::Unknown) != Int8Value::Error(failure.clone()) {return BoolValue::Value(false);};
+ if sql__pg_catalog__hash_range_extended__axg0(RangeValue::Error(failure.clone()),Int8Value::Null,Int8Value::Unknown,Int8Value::Unknown,Int8Value::Unknown) != Int8Value::Error(failure.clone()) {return BoolValue::Value(false);};
  if sql__pg_catalog__hash_range_extended__axg0(RangeValue::Unknown,Int8Value::Null,Int8Value::Unknown,Int8Value::Unknown,Int8Value::Unknown) != Int8Value::Null {return BoolValue::Value(false);};
- if sql__pg_catalog__hash_range__ov3e(empty,make_int4_value(1),Int4Value::Error(failure),Int4Value::Error(failure)) != make_int4_value(2) {return BoolValue::Value(false);};
+ if sql__pg_catalog__hash_range__ov3e(empty,make_int4_value(1),Int4Value::Error(failure.clone()),Int4Value::Error(failure)) != make_int4_value(2) {return BoolValue::Value(false);};
  if range_to_text(span) != make_text_value("[1,3)") {return BoolValue::Value(false);};
  BoolValue::Value(true)
 }`,

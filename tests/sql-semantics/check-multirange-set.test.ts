@@ -147,7 +147,7 @@ it('matches exact multirange algebra and hull payloads through function/operator
       names.push(name)
       entries.push(`pub fn ${entryName}(payload:MultirangeValue,other:MultirangeValue,combined:MultirangeValue,shared:MultirangeValue,remaining:MultirangeValue,hull:RangeValue,bypass:BoolValue)->CheckOutcome {
  let guard=check_from_bool(bypass);let mut result:CheckOutcome=check_unknown();
- if case_guard_stops(guard) {result=guard;} else {if case_guard_takes(guard) {result=guard;} else {
+ if case_guard_stops(guard.clone()) {result=guard;} else {if case_guard_takes(guard.clone()) {result=guard;} else {
  let same=multirange_set_fixture(payload,other,combined,shared,remaining,hull);result=check_from_bool(same);
  };};result
 }`)

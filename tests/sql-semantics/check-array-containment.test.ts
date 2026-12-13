@@ -265,15 +265,15 @@ fn array_containment_partial_match(left:ArrayValue,right:ArrayValue,all:bool)->B
  let payload=prepare_array_membership(left,right,false,true);
  let mut result=array_membership_initial(&payload,all);
  let first=make_int4_value(0);
- let mut index=first;
- while array_membership_continues(&payload,index,result,all) {
-  let mut scan=first;
-  let mut matched=array_membership_match_initial(&payload,index);
-  while array_membership_scan_continues(&payload,index,scan,matched) {
-   let left_cell=array_membership_element_at(&payload,index,false);
-   let right_cell=array_membership_element_at(&payload,scan,true);
+ let mut index=first.clone();
+ while array_membership_continues(&payload,index.clone(),result.clone(),all) {
+  let mut scan=first.clone();
+  let mut matched=array_membership_match_initial(&payload,index.clone());
+  while array_membership_scan_continues(&payload,index.clone(),scan.clone(),matched.clone()) {
+   let left_cell=array_membership_element_at(&payload,index.clone(),false);
+   let right_cell=array_membership_element_at(&payload,scan.clone(),true);
    let pair=array_membership_pair(left_cell.clone(),right_cell.clone());
-   let mut comparison=pair;
+   let mut comparison=pair.clone();
    if array_pair_requires_scalar(pair) {
     let a=array_element_to_int4(left_cell);let b=array_element_to_int4(right_cell);
     comparison=array_equality_step(sql__pg_catalog__int4eq__lrxe(a,b));

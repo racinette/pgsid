@@ -47,7 +47,7 @@ pub fn xpath_sql_context_probe(input:TextValue,path:TextValue,mapping:ArrayValue
   if operation==1 {value=sql__pg_catalog__cardinality__m1rn(result.output);};
   if operation==2 {
    value=Int4Value::Unknown;let existence=result.present;
-   if let BoolValue::Error(error)=existence {value=Int4Value::Error(error);};
+   let failed=existence.clone();if let BoolValue::Error(error)=failed {value=Int4Value::Error(error);};
    if let BoolValue::Null=existence {value=Int4Value::Null;};
    if let BoolValue::Value(present)=existence {let mut number: i32=0;if present{number=1;};value=Int4Value::Value(number);};
   };

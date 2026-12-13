@@ -171,8 +171,8 @@ it('evaluates SQL-coerced scalar-domain arrays through raw and stored CHECKs in 
         source: String.raw`
 pub fn domain_fixture_array(input:TextValue,identity:&str,family:i32)->ArrayValue {
  let plan=prepare_array_text(input,false,1);let mut index=make_int4_value(0);let mut builder=make_array_arguments(identity,family);
- while array_text_has_event(&plan,index) {
-  let event=array_text_event_at(&plan,index);let mut cell=array_integer_text_element(event.clone(),2);
+ while array_text_has_event(&plan,index.clone()) {
+  let event=array_text_event_at(&plan,index.clone());let mut cell=array_integer_text_element(event.clone(),2);
   if family==6 {
    cell=ArrayElement::Null;
    if let TextValue::Value(label)=event {

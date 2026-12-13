@@ -39,8 +39,8 @@ fn bitmap_input(input:TextValue,textual:bool)->ArrayValue {
  let mut kind:i32=2;let mut identity="pg_catalog.int4".to_owned();
  if textual {kind=8;identity="pg_catalog.text".to_owned();};
  let mut builder=make_array_arguments(identity.as_str(),kind);let mut index=make_int4_value(0);
- while array_text_has_event(&plan,index) {
-  let text=array_text_event_at(&plan,index);let mut element=array_integer_text_element(text.clone(),2);
+ while array_text_has_event(&plan,index.clone()) {
+  let text=array_text_event_at(&plan,index.clone());let mut element=array_integer_text_element(text.clone(),2);
   if textual {element=array_element_from_text(text);};
   builder=append_array_argument(builder,element);index=array_text_next_index(index);
  }
@@ -52,8 +52,8 @@ fn bitmap_coerce(input:ArrayValue,binary:bool,textual:bool)->ArrayValue {
  if textual {family=8;identity="pg_catalog.\"varchar\"".to_owned();}
  else if binary==false {family=3;identity="pg_catalog.int8".to_owned();};
  let mut builder=make_array_arguments(identity.as_str(),family);
- while array_output_has_element(&plan,index) {
-  let mut element=array_output_element_at(&plan,index);
+ while array_output_has_element(&plan,index.clone()) {
+  let mut element=array_output_element_at(&plan,index.clone());
   if textual && binary==false {element=array_element_typmod(element,identity.as_str(),7);}
   else if textual==false && binary==false {element=array_element_from_int8(${name('int8', 1, 'pg_catalog.int4')}(array_element_to_int4(element)));};
   builder=append_array_argument(builder,element);index=array_text_next_index(index);
@@ -70,16 +70,16 @@ fn bitmap_rewrite(input:ArrayValue,mode:i32,textual:bool)->ArrayValue {
  let mut kind:i32=2;let mut identity="pg_catalog.int4".to_owned();if textual {kind=8;identity="pg_catalog.text".to_owned();};
  let mut builder=make_array_arguments(identity.as_str(),kind);let mut index=make_int4_value(0);
  let mut status=array_search_initial(&plan);let mut changed=make_bool_value(false);
- while array_rewrite_continues(&plan,index,status) {
-  let left=array_membership_element_at(&plan,index,false);let right=array_rewrite_needle(&plan);
+ while array_rewrite_continues(&plan,index.clone(),status) {
+  let left=array_membership_element_at(&plan,index.clone(),false);let right=array_rewrite_needle(&plan);
   let mut compared=array_comparison_pair(left.clone(),right.clone(),true);
-  if array_pair_requires_scalar(compared) {
+  if array_pair_requires_scalar(compared.clone()) {
    let mut eq=${name('int4eq', 2)}(array_element_to_int4(left.clone()),array_element_to_int4(right.clone()));
    if textual {eq=${name('texteq', 2)}(array_element_to_text(left),array_element_to_text(right));};
    compared=array_equality_step(eq);
   };
-  builder=array_rewrite_step(builder,&plan,index,compared,remove);
-  changed=array_bitmap_union(changed,array_rewrite_changed(&plan,compared,remove));
+  builder=array_rewrite_step(builder,&plan,index.clone(),compared.clone(),remove);
+  changed=array_bitmap_union(changed,array_rewrite_changed(&plan,compared.clone(),remove));
   status=compared;index=array_text_next_index(index);
  }
  finish_array_rewrite(input,&plan,builder,remove,changed)
@@ -90,10 +90,10 @@ fn bitmap_sort(input:ArrayValue,textual:bool)->ArrayValue {
   let mut result=make_int4_value(0);
   if array_sort_needs_pair(&plan) {
    let mut index=make_int4_value(0);
-   while array_sort_pair_continues(&plan,index,result) {
-    let left=array_sort_element_at(&plan,index,false);let right=array_sort_element_at(&plan,index,true);
+   while array_sort_pair_continues(&plan,index.clone(),result.clone()) {
+    let left=array_sort_element_at(&plan,index.clone(),false);let right=array_sort_element_at(&plan,index.clone(),true);
     let mut compared=array_sort_cell_pair(&plan,left.clone(),right.clone());
-    if array_pair_requires_scalar(compared) {
+    if array_pair_requires_scalar(compared.clone()) {
      compared=${name('btint4cmp', 2)}(array_element_to_int4(left.clone()),array_element_to_int4(right.clone()));
      if textual {compared=${name('bttextcmp', 2)}(array_element_to_text(left),array_element_to_text(right),true,true);};
     };
@@ -106,8 +106,8 @@ fn bitmap_sort(input:ArrayValue,textual:bool)->ArrayValue {
 }
 fn bitmap_roundtrip(input:ArrayValue,textual:bool)->ArrayValue {
  let plan=prepare_array_output(input);let mut rendered=make_array_conversion();let mut index=make_int4_value(0);
- while array_output_has_element(&plan,index) {
-  let cell=array_output_element_at(&plan,index);let mut text=int4_to_text(array_element_to_int4(cell.clone()));
+ while array_output_has_element(&plan,index.clone()) {
+  let cell=array_output_element_at(&plan,index.clone());let mut text=int4_to_text(array_element_to_int4(cell.clone()));
   if textual {text=array_element_to_text(cell);};
   rendered=append_array_conversion(rendered,array_element_from_text(text),true);index=array_text_next_index(index);
  }

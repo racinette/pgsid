@@ -213,9 +213,9 @@ ${singlePatterns.map((bits) => `println!("{} {}", single_roundtrip(${bits}), wid
   it('supports a real-narrowing CHECK scaffold with NULL, Unknown, SQL errors and lazy branches', async () => {
     const primitiveSource = await readFile('tools/check-transpiler/float_bits_smoke.rs', 'utf8')
     const evaluatorSource = `pub fn evaluate_check(input_bits: Int8Value, input_expected: Int4Value, input_skip: BoolValue) -> CheckOutcome {
-    let guard = check_from_bool(input_skip);
+    let guard = check_from_bool(input_skip.clone());
     let mut result: CheckOutcome = check_unknown();
-    if case_guard_stops(guard) {
+    if case_guard_stops(guard.clone()) {
         result = guard;
     } else {
         if case_guard_takes(guard) {

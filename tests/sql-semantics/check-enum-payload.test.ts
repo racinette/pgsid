@@ -89,17 +89,17 @@ describe('CHECK enum catalog payload', () => {
 #[test] fn enum_payload() {
     for oid in [1i64, 2147483648, 4294967295] {
         let value = make_catalog_enum_value(1, oid);
-        if let EnumValue::Value(payload) = value {
+        if let EnumValue::Value(payload) = &value {
             assert_eq!(payload.ordinal, 1); assert_eq!(payload.label_oid, oid);
         } else { panic!("missing payload"); }
-        assert!(sql__pg_catalog__enum_eq__w63e(value, make_enum_value(1)) == BoolValue::Value(true));
-        assert!(sql__pg_catalog__enum_ne__tph2(value, make_enum_value(0)) == BoolValue::Value(true));
-        assert!(enum_is_null(value) == BoolValue::Value(false));
+        assert!(sql__pg_catalog__enum_eq__w63e(value.clone(), make_enum_value(1)) == BoolValue::Value(true));
+        assert!(sql__pg_catalog__enum_ne__tph2(value.clone(), make_enum_value(0)) == BoolValue::Value(true));
+        assert!(enum_is_null(value.clone()) == BoolValue::Value(false));
         let legacy = make_enum_value(1);
-        assert!(sql__pg_catalog__enum_larger__em2s(legacy, value) == value);
-        assert!(sql__pg_catalog__enum_smaller__whhx(legacy, value) == value);
-        assert!(sql__pg_catalog__enum_larger__em2s(value, legacy) == legacy);
-        assert!(sql__pg_catalog__enum_smaller__whhx(value, legacy) == legacy);
+        assert!(sql__pg_catalog__enum_larger__em2s(legacy.clone(), value.clone()) == value);
+        assert!(sql__pg_catalog__enum_smaller__whhx(legacy.clone(), value.clone()) == value);
+        assert!(sql__pg_catalog__enum_larger__em2s(value.clone(), legacy.clone()) == legacy);
+        assert!(sql__pg_catalog__enum_smaller__whhx(value, legacy.clone()) == legacy);
     }
     for oid in [-1i64, 0, 4294967296] { assert!(make_catalog_enum_value(1, oid) == EnumValue::Unimplemented); }
     assert!(make_catalog_enum_value(-1, 1) == EnumValue::Unimplemented);

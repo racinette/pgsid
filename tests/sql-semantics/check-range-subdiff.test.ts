@@ -547,9 +547,9 @@ it('preserves strict partial states, constant preparation and lazy runtime dista
       const source = `pub fn distance_state_${index}()->BoolValue {
         let first=make_sql_error(${failure});
         let second=make_sql_error(${parseInt('22003', 36)});
-        if ${fn}(${scalar('Error(first)')},${scalar('Error(second)')}) != Float8Value::Error(first) {return make_bool_value(false);};
-        if ${fn}(${scalar('Unknown')},${scalar('Error(second)')}) != Float8Value::Error(second) {return make_bool_value(false);};
-        if ${fn}(${scalar('Null')},${scalar('Error(first)')}) != Float8Value::Error(first) {return make_bool_value(false);};
+        if ${fn}(${scalar('Error(first.clone())')},${scalar('Error(second.clone())')}) != Float8Value::Error(first.clone()) {return make_bool_value(false);};
+        if ${fn}(${scalar('Unknown')},${scalar('Error(second.clone())')}) != Float8Value::Error(second) {return make_bool_value(false);};
+        if ${fn}(${scalar('Null')},${scalar('Error(first.clone())')}) != Float8Value::Error(first) {return make_bool_value(false);};
         if ${fn}(${scalar('Null')},${scalar('Null')}) != Float8Value::Null {return make_bool_value(false);};
         if ${fn}(${scalar('Unknown')},${scalar('Unknown')}) != Float8Value::Unknown {return make_bool_value(false);};
         make_bool_value(true)

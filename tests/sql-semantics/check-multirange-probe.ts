@@ -70,7 +70,7 @@ pub fn multirange_fixture_check(input:MultirangeValue,expected:BoolValue,head:Ra
   String.raw`
  let left=${multirangeMetadata('lower').rustName}(input.clone());let right=range_bound(head,false);
  let first=multirange_fixture_bound_equal(left,right,kind);let guard=check_from_bool(first);
- if and_stops(guard) {return bool_from_check(guard);};
+ if and_stops(guard.clone()) {return bool_from_check(guard);};
  let left_upper=${multirangeMetadata('upper').rustName}(input);let right_upper=range_bound(tail,true);
  let second=multirange_fixture_bound_equal(left_upper,right_upper,kind);let upper_state=check_from_bool(second);
  bool_from_check(and_finish(guard,upper_state))

@@ -57,7 +57,7 @@ it('preserves strict state precedence for all multirange predicates and retains 
       const args = fields.map((f) => (f === 'element' ? 'cell.clone()' : f + '.clone()')).join(',')
       entries.push(`pub fn ${entryName}(a:MultirangeValue,b:MultirangeValue,span:RangeValue,element:Int4Value,bypass:BoolValue)->CheckOutcome {
  let guard=check_from_bool(bypass);let mut result:CheckOutcome=check_unknown();
- if case_guard_stops(guard) {result=guard;} else {if case_guard_takes(guard) {result=guard;} else {
+ if case_guard_stops(guard.clone()) {result=guard;} else {if case_guard_takes(guard.clone()) {result=guard;} else {
  ${fields.includes('element') ? 'let cell=array_element_from_int4(element);' : ''}let actual=${c.rustName}(${args}${runtimeContext(c)});
  ${c.result === 'pg_catalog.int4' ? 'let boolean=multirange_state_cmp(actual);result=check_from_bool(boolean);' : 'result=check_from_bool(actual);'}
  };};result

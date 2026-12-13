@@ -216,7 +216,7 @@ fn text_range_partial_states()->BoolValue {
  let error=make_sql_error(3452582);
  if range_is_null(text_range_input(TextValue::Null,8,1))!=BoolValue::Value(true){return BoolValue::Value(false);};
  if range_is_null(text_range_input(TextValue::Unknown,8,1))!=BoolValue::Unknown{return BoolValue::Value(false);};
- if range_is_null(text_range_input(TextValue::Error(error),8,1))!=BoolValue::Error(error){return BoolValue::Value(false);};
+ if range_is_null(text_range_input(TextValue::Error(error.clone()),8,1))!=BoolValue::Error(error.clone()){return BoolValue::Value(false);};
  if range_empty_state(text_range_input(make_text_value("empty"),0,0))!=BoolValue::Value(true){return BoolValue::Value(false);};
  if range_is_null(text_range_input(make_text_value("[a,z)"),0,1))!=BoolValue::Unknown{return BoolValue::Value(false);};
  if range_is_null(text_range_input(make_text_value("[a,z)"),8,0))!=BoolValue::Unknown{return BoolValue::Value(false);};
@@ -225,7 +225,7 @@ fn text_range_partial_states()->BoolValue {
  if array_element_to_text(range_bound(stored.clone(),false))!=make_text_value("a"){return BoolValue::Value(false);};
  if range_support_valid(make_range_support(2,1),8){return BoolValue::Value(false);};
  if range_support_valid(make_range_support(8,8),8){return BoolValue::Value(false);};
- let failed=range_construct_with_support("public.text_span","pg_catalog.text",8,ArrayElement::Unknown,ArrayElement::Error(error),TextValue::Null,make_range_support(8,1));
+ let failed=range_construct_with_support("public.text_span","pg_catalog.text",8,ArrayElement::Unknown,ArrayElement::Error(error.clone()),TextValue::Null,make_range_support(8,1));
  BoolValue::Value(range_is_null(failed)==BoolValue::Error(error))
 }
 fn text_range_snapshots()->BoolValue {

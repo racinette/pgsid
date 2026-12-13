@@ -56,7 +56,7 @@ it('preserves owned XML storage separately from rendered output, explicit parse 
     const operations = source.modules.find((module) => module.name === 'pg_catalog')!
     operations.files.find((file) => file.path.endsWith('/xml_scalar.rs'))!.source += `
 fn xml_value_probe_error(error: SqlError) -> BoolValue {
- let description = sql_error_message(error);
+ let description = sql_error_message(error.clone());
  if error.state == 3452566 && description.message != "invalid XML document" { return BoolValue::Value(false); };
  if error.state == 3452567 && description.message != "invalid XML content" { return BoolValue::Value(false); };
  if error.state == 3452572 && description.message != "invalid XML comment" { return BoolValue::Value(false); };

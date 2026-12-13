@@ -217,8 +217,8 @@ fn support_missing_canonical()->BoolValue {
 fn support_states()->BoolValue {
  let first=make_sql_error(3452582);let second=make_sql_error(3452547);
  if range_is_null(range_require_support(RangeValue::Null,RangeSupport {comparison:2,canonical:1}))!=BoolValue::Value(true) {return BoolValue::Value(false);};
- if range_is_null(range_require_support(RangeValue::Error(first),range_unknown_support()))!=BoolValue::Error(first) {return BoolValue::Value(false);};
- let value=range_construct_with_support("public.continuous","pg_catalog.int4",2,ArrayElement::Error(first),ArrayElement::Error(second),TextValue::Null,range_unknown_support());
+ if range_is_null(range_require_support(RangeValue::Error(first.clone()),range_unknown_support()))!=BoolValue::Error(first.clone()) {return BoolValue::Value(false);};
+ let value=range_construct_with_support("public.continuous","pg_catalog.int4",2,ArrayElement::Error(first.clone()),ArrayElement::Error(second),TextValue::Null,range_unknown_support());
  if range_is_null(value)!=BoolValue::Error(first) {return BoolValue::Value(false);};
  let invalid=range_construct_with_support("public.continuous","pg_catalog.int4",2,ArrayElement::Int4(1),ArrayElement::Int4(2),TextValue::Null,RangeSupport {comparison:2,canonical:1});
  BoolValue::Value(range_is_null(invalid)==BoolValue::Error(make_sql_error_message(3452544,"range constructor flags argument must not be null")))

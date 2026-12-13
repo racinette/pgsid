@@ -105,7 +105,7 @@ pub fn jsonpath_regex_probe(document:TextValue,path:TextValue,variables:TextValu
   let mut answer=BoolValue::Unknown;
   if mode==0 {answer=jsonpath_exists_context(input,query,vars,silent,c_collation,utf8,ctype);} else if mode==1 {answer=jsonpath_match_context(input,query,vars,silent,c_collation,utf8,ctype);} else if mode==4 {answer=jsonpath_exists_opr_context(input,query,c_collation,utf8,ctype);} else if mode==5 {answer=jsonpath_match_opr_context(input,query,c_collation,utf8,ctype);};
   if let BoolValue::Value(value)=answer {result=jsonpath_execution_boolean(value);};
-  if let BoolValue::Error(failure)=answer {result=JsonbValue::Error(failure);};
+  let failed=answer.clone();if let BoolValue::Error(failure)=failed {result=JsonbValue::Error(failure);};
   if let BoolValue::Null=answer {result=JsonbValue::Null;};
  };
  if let JsonbValue::Error(failure)=result {return BoolValue::Error(failure);};

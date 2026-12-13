@@ -209,9 +209,9 @@ fn jsonb_span_hash(input:RangeValue)->Int4Value {
  sql__pg_catalog__hash_range__ov3e(input,flags,lower,upper)
 }
 fn jsonb_span_hash_extended(input:RangeValue,seed:Int8Value)->Int8Value {
- let flags=sql__pg_catalog__hashint4extended__xf6v(range_hash_flags(input.clone()),seed);
- let lower=sql__pg_catalog__jsonb_hash_extended__h75l(array_element_to_jsonb(range_bound(input.clone(),false)),seed,1,true);
- let upper=sql__pg_catalog__jsonb_hash_extended__h75l(array_element_to_jsonb(range_bound(input.clone(),true)),seed,1,true);
+ let flags=sql__pg_catalog__hashint4extended__xf6v(range_hash_flags(input.clone()),seed.clone());
+ let lower=sql__pg_catalog__jsonb_hash_extended__h75l(array_element_to_jsonb(range_bound(input.clone(),false)),seed.clone(),1,true);
+ let upper=sql__pg_catalog__jsonb_hash_extended__h75l(array_element_to_jsonb(range_bound(input.clone(),true)),seed.clone(),1,true);
  sql__pg_catalog__hash_range_extended__axg0(input,seed,flags,lower,upper)
 }
 fn jsonb_span_coerced(lower:ArrayElement,upper:ArrayElement,support:RangeSupport)->RangeValue {

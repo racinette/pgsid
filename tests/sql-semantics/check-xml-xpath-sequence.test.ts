@@ -48,7 +48,7 @@ pub fn xpath_sequence_diagnostic(input: &XPathXmlResult) -> String {
  let length=text_number(input.values.len() as i32,10);output.push_str(length.as_str());output
 }
 pub fn xpath_sequence_encode(input: XPathXmlResult, mode: i32) -> TextValue {
- if input.state==XPATH_RESULT_SQL_ERROR {return TextValue::Error(input.error);};
+ if input.state==XPATH_RESULT_SQL_ERROR {let pending=input.error;if let OptionalSqlError::Error(error)=pending {return TextValue::Error(error);};return TextValue::Unknown;};
  if input.state<0 {return TextValue::Error(make_sql_error(1687400));};
  if input.state!=0 {return TextValue::Unknown;};
  let mut output=text_number(input.values.len() as i32,10);output.push('|');let mut index: usize=0;

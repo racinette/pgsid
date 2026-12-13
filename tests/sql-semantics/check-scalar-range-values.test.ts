@@ -339,10 +339,10 @@ fn scalar_multirange_wire(input:MultirangeValue,profile:i32)->ByteaValue {
  let state=multirange_is_null(input.clone());
  let payload=multirange_binary_payload(input);
  let count=multirange_binary_count(&payload);
- let mut result=multirange_binary_initial_send(state,count);
+ let mut result=multirange_binary_initial_send(state,count.clone());
  let mut index=make_int4_value(0);
- while multirange_binary_continues_send(count,index,result.clone()) {
-  let member=multirange_binary_member(&payload,index);
+ while multirange_binary_continues_send(count.clone(),index.clone(),result.clone()) {
+  let member=multirange_binary_member(&payload,index.clone());
   result=multirange_binary_append(result,scalar_range_wire(member,profile));
   index=array_text_next_index(index);
  };
@@ -354,7 +354,7 @@ fn scalar_range_states(profile:i32,kind:i32,text:&str)->BoolValue {
  if range_support_valid(make_range_support(kind,2),kind){return BoolValue::Value(false);};
  if range_is_null(scalar_range_input(TextValue::Null,profile))!=BoolValue::Value(true){return BoolValue::Value(false);};
  if range_is_null(scalar_range_input(TextValue::Unknown,profile))!=BoolValue::Unknown{return BoolValue::Value(false);};
- if range_is_null(scalar_range_input(TextValue::Error(error),profile))!=BoolValue::Error(error){return BoolValue::Value(false);};
+ if range_is_null(scalar_range_input(TextValue::Error(error.clone()),profile))!=BoolValue::Error(error.clone()){return BoolValue::Value(false);};
  let original=scalar_range_input(make_text_value(text),profile);
  let saved=original.clone();
  let mut identity=String::new();
@@ -364,7 +364,7 @@ fn scalar_range_states(profile:i32,kind:i32,text:&str)->BoolValue {
   identity=payload.type_name.clone();
   let lower=payload.bounds[0].clone();let upper=payload.bounds[1].clone();
   if range_is_null(range_construct_with_support(payload.type_name.as_str(),payload.element_type.as_str(),kind,lower,upper,make_text_value("[]"),make_range_support(0,1)))!=BoolValue::Unknown{return BoolValue::Value(false);};
-  let failed=range_construct_with_support(payload.type_name.as_str(),payload.element_type.as_str(),kind,ArrayElement::Unknown,ArrayElement::Error(error),TextValue::Null,make_range_support(kind,1));
+  let failed=range_construct_with_support(payload.type_name.as_str(),payload.element_type.as_str(),kind,ArrayElement::Unknown,ArrayElement::Error(error.clone()),TextValue::Null,make_range_support(kind,1));
   if range_is_null(failed)!=BoolValue::Error(error){return BoolValue::Value(false);};
   let mut changed=payload.bounds;changed[0]=ArrayElement::Unknown;
  };
