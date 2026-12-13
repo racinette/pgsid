@@ -17,10 +17,11 @@ import { writeGoModule } from '../support/go-module.js'
 const schema = `CREATE TYPE mood AS ENUM ('ok', 'sad');
 CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 10);
 CREATE TABLE r (
-  i2 smallint, i4 integer, i8 bigint, o oid, f4 real, u uuid, m mood, ts timestamp, t text, a tag
+  i2 smallint, i4 integer, i8 bigint, o oid, f4 real, u uuid, m mood, ts timestamp, l pg_lsn, t text,
+  a tag
 );
 `
-const columns = ['i2', 'i4', 'i8', 'o', 'f4', 'u', 'm', 'ts', 't'] as const
+const columns = ['i2', 'i4', 'i8', 'o', 'f4', 'u', 'm', 'ts', 'l', 't'] as const
 type Column = (typeof columns)[number]
 const pascal = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 const queries = columns
@@ -120,15 +121,18 @@ const both: Case[] = [
     sends: true,
   },
   { column: 'm', value: 'sad', server: tagShort, sends: false },
-  // A type whose reading the generated code does not port, given a value and NULL.
+  // A timestamp, given a value and NULL.
   {
     column: 'ts',
     value: { localMicroseconds: 0n },
     sent: '1970-01-01 00:00:00',
     server: tagShort,
-    sends: true,
+    sends: false,
   },
   { column: 'ts', value: null, server: tagShort, sends: false },
+  // A type whose reading the generated code does not port, given a value and NULL.
+  { column: 'l', value: '0/16', server: tagShort, sends: true },
+  { column: 'l', value: null, server: tagShort, sends: false },
 ]
 // Under declared UTF8 client and server encodings, text beyond ASCII converts.
 const declaredCases: Case[] = [
@@ -247,15 +251,18 @@ const goCase = (
 			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: ${value}, A: ${a}}) }, ${sends}},`
 }
 // pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
-// enum's label and text as text; a time as microseconds, which the server checks against its range.
+// enum's label and text as text; a time as microseconds, which the server checks against its range;
+// a WAL location as text, whose reading the generated code does not port.
 const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
   goCase('an identifier', 'o', 'pointer(uint32(4000000000))', false),
   goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
   goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', true),
   goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
-  goCase('a time', 'ts', 'pointer(pgsid.TimestampOf(time.Unix(0, 0).UTC()))', true),
+  goCase('a time', 'ts', 'pointer(pgsid.TimestampOf(time.Unix(0, 0).UTC()))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
+  goCase('an LSN', 'l', 'pointer("0/16")', true),
+  goCase('no LSN', 'l', '(*string)(nil)', false),
   goCase('text beyond ASCII', 't', 'pointer("é")', false),
   goCase('a domain beyond ASCII', 't', 'pointer("ok")', false, 'tag("éééééééééé")'),
 ].join('\n')

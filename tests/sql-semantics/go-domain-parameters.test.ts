@@ -24,7 +24,9 @@ INSERT INTO people (id, mail) VALUES ($1, $2);
 
 // Each value through the generated query, which may send nothing, and through pgx alone, which
 // shows what the server and pgx do with it: the domain's input reads the base type before the
-// domain's check, so the malformed value is refused even where the check would fail.
+// domain's check, so the malformed value is refused even where the check would fail. The generated
+// query gives the server's error for a value the server refuses, and names the parameter for one
+// pgx refuses to send.
 const goTest = `package people
 
 import (
@@ -66,6 +68,7 @@ func TestDomainParameters(t *testing.T) {
 		t.Fatal(err)
 	}
 	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
+	polygon := "22P03 invalid number of points in external \\"polygon\\" value"
 	for _, c := range []struct {
 		name   string
 		number int32
@@ -73,8 +76,8 @@ func TestDomainParameters(t *testing.T) {
 		span   *pgsid.Interval
 		server string
 	}{
-		{"empty polygon, failing check", 0, &pgsid.Polygon{}, nil, "22P03"},
-		{"empty polygon", 1, &pgsid.Polygon{}, nil, "22P03"},
+		{"empty polygon, failing check", 0, &pgsid.Polygon{}, nil, polygon},
+		{"empty polygon", 1, &pgsid.Polygon{}, nil, polygon},
 		{"infinite interval, failing check", 0, nil, &infinite, "unsent"},
 		{"infinite interval", 1, nil, &infinite, "unsent"},
 	} {
@@ -84,7 +87,7 @@ func TestDomainParameters(t *testing.T) {
 		var pgErr *pgconn.PgError
 		got := "stored"
 		if errors.As(err, &pgErr) {
-			got = pgErr.Code
+			got = pgErr.Code + " " + pgErr.Message
 		} else if err != nil {
 			got = "unsent"
 		}
@@ -99,7 +102,12 @@ func TestDomainParameters(t *testing.T) {
 			err := send(New(db))
 			var conversion *pgsid.ConversionError
 			var refused *pgsidpgx.ParameterError
-			if !errors.As(err, &conversion) || !errors.As(err, &refused) || refused.Parameter != parameter || err.Error() != "Parameter "+parameter+" holds a malformed value" || db.sent != 0 {
+			var server *pgsid.SQLError
+			if c.server == "unsent" {
+				if !errors.As(err, &conversion) || !errors.As(err, &refused) || refused.Parameter != parameter || err.Error() != "Parameter "+parameter+" holds a malformed value" || db.sent != 0 {
+					t.Errorf("%s as %s: %T %v, sent %d", c.name, parameter, err, err, db.sent)
+				}
+			} else if !errors.As(err, &server) || server.SQLState()+" "+server.Message() != c.server || db.sent != 0 {
 				t.Errorf("%s as %s: %T %v, sent %d", c.name, parameter, err, err, db.sent)
 			}
 			var input *pgsidpgx.CheckInputError
@@ -160,7 +168,7 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-it('fails a domain parameter its base type cannot read as the parameter, before its checks', async () => {
+it('fails a domain parameter its base type cannot read or pgx cannot send, before its checks', async () => {
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   await writeFile(join(root, 'generated/go/queries/people/domain_parameters_test.go'), goTest)

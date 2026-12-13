@@ -462,6 +462,11 @@ expression handled and another not; the suites mostly take one feature at a time
       the nullability walk claiming nothing. No returned row holds its value, since the statement fails
       before any row, so the walk could claim what it likes there (NOT NULL). It changes the walk's
       design; low value, as such a query always fails.
+- [ ] The CHECK converters of every target do not read an element of a domain whose chain applies a
+      type modifier (`code[]` over a `varchar(3)` domain) and leave it undecided, where the server
+      reads it through varcharin under the modifier, then the domain's constraints. Since validators
+      read every supplied value before any check, a row giving such a column is left to the server
+      whole, even where another check decides it.
 
 ## 6. Project rule violations in tests
 
