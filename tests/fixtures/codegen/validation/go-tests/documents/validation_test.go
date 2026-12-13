@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"example.com/pgsid-validation/generated/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
+	"example.com/pgsid-validation/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

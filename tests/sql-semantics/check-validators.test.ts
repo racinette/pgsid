@@ -523,7 +523,7 @@ import (
 	"reflect"
 	"testing"
 
-	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-validators/generated/go/schema/pgsid"
 	other "example.com/pgsid-check-validators/generated/go/schema/other"
 )
 
@@ -683,7 +683,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-validators/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
 	other "example.com/pgsid-check-validators/generated/go/schema/other"
 	public "example.com/pgsid-check-validators/generated/go/schema/public"
@@ -1004,7 +1004,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-validators/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-check-validators/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1102,7 +1102,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-validators/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-check-validators/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgconn"

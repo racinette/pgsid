@@ -108,9 +108,10 @@ A name line is `-- name: <Name> :one|:many|:exec|:execrows` and is followed by
 exactly one statement. Every comment line starting `-- name:` is a name line,
 so one of another form, such as one naming another sqlc command, is an
 error. Parameters are named, `@id`, or positional, `$1`, but
-not both in one statement. A glob that matches nothing is not an error. Every
-matched file is analyzed, whether or not a target generates code for it.
-Example: `paths: [queries/**/*.sql]`.
+not both in one statement. An entry starting with `!` excludes its matches from
+every glob; every other entry must match at least one file. Every matched file
+is analyzed, whether or not a target generates code for it. Example:
+`paths: [queries/**/*.sql]`.
 
 ### `sql.expressions`
 
@@ -120,7 +121,8 @@ Expression files: named SQL expressions that the generated code evaluates
 itself, without a database. An entry is `-- name: <Name>` with no command,
 followed by one `SELECT` of a single expression over its parameters, without
 `FROM`, `WHERE` or other clauses. An expression may call only immutable
-built-in functions and operators. A file may not match both `paths` and
+built-in functions and operators. Globs work as in `paths`: each entry not
+starting with `!` must match a file. A file may not match both `paths` and
 `expressions`. Example: `expressions: [expressions/*.sql]`.
 
 ### `sql.searchPath`
@@ -196,5 +198,7 @@ Type: object. Optional.
 The generated code. It holds `checks`, the settings that CHECK evaluation
 assumes of the deployment, and one object per target: `typescript`, `go` and
 `rust`. A target is generated exactly when its object is present, even empty.
-Without `sql.codegen`, pgsid only checks the project. Example:
+Every file a target generates lies under the output paths its object names. An
+output path may not be empty, nor name the project directory or a directory
+holding it. Without `sql.codegen`, pgsid only checks the project. Example:
 `codegen: { typescript: {}, go: {} }`.

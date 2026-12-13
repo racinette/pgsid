@@ -77,8 +77,6 @@ export function createGoCodegenTarget(
     schemaOutDir && referencedGoJsonSchemas(config).length
       ? goJsonSchemasOutDir(schemaOutDir)
       : undefined
-  if (jsonOutDir) roots.push(jsonOutDir)
-  if (schemaOutDir) roots.push(goNullsOutDir(schemaOutDir))
   const schemaModule = schemaOutDir
     ? (target.schema?.importPath ?? findGoImportPath(schemaOutDir))
     : undefined
@@ -213,7 +211,7 @@ export function createGoCodegenTarget(
         const valueImportPath = schemaImportPath
           ? goNullsImportPath(schemaImportPath)
           : `${rootImportPath}/pgsid`
-        const localContext = createGoTypeContext(`${rootImportPath}/schema`, config)
+        const localContext = createGoTypeContext(rootImportPath, config)
         const rendered = renderGoExpressionPackage(analyses, config, options.catalog, {
           packageName: target.package ?? goPackageName(basename(directory)),
           importPath,
@@ -495,7 +493,7 @@ export function createGoCodegenTarget(
         return { artifacts: [], diagnostics: [unresolvedDiagnostic(problem)] }
       const helper = helperRoot === undefined ? undefined : helpers.get(helperRoot)
       const helperContext = helper
-        ? createGoTypeContext(`${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/schema`, config)
+        ? createGoTypeContext(helper.importPath.replace(/\/pgsid\/pgx$/u, ''), config)
         : undefined
       const outsideContext =
         usesGoNullStructs(config) || referencedGoJsonSchemas(config).length > 0

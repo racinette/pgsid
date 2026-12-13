@@ -1,4 +1,4 @@
-import { join, dirname } from 'node:path'
+import { join, resolve } from 'node:path'
 import ts from 'typescript'
 import type { CatalogSnapshot, ColumnInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
@@ -111,6 +111,7 @@ export function renderTypescriptSchemaArtifacts(
   const artifacts: TypescriptSchemaArtifact[] = [
     { path: join(outDir, 'helpers.d.ts'), content: printFile(helperDeclarations()) },
   ]
+  const jsonSchemasDirectory = options.jsonSchemasDirectory ?? join(outDir, 'jsonschemas')
   let context: TypescriptTypeContext
   try {
     context = {
@@ -118,23 +119,14 @@ export function renderTypescriptSchemaArtifacts(
         importedTypescriptType(
           typescriptModuleSpecifier(
             join(outDir, 'public', 'tables.d.ts'),
-            join(
-              options.jsonSchemasDirectory ?? join(dirname(outDir), 'jsonschemas'),
-              'index.d.ts',
-            ),
+            join(jsonSchemasDirectory, 'index.d.ts'),
           ),
           name,
         ),
       jsonSchemaTypes: createTypescriptJsonSchemaGraphs(config, schemas),
     }
     if (options.emitJsonSchemaTypes !== false)
-      artifacts.push(
-        ...renderTypescriptJsonSchemaArtifacts(
-          config,
-          schemas,
-          options.jsonSchemasDirectory ?? join(dirname(outDir), 'jsonschemas'),
-        ),
-      )
+      artifacts.push(...renderTypescriptJsonSchemaArtifacts(config, schemas, jsonSchemasDirectory))
   } catch (error) {
     if (!(error instanceof InvalidTypeMappingError)) throw error
     return {
@@ -149,6 +141,20 @@ export function renderTypescriptSchemaArtifacts(
     ...catalog.enums.map((item) => item.schema),
     ...catalog.domains.map((item) => item.schema),
   ])
+  if (context.jsonSchemaTypes?.size)
+    for (const schema of [...schemaNames].sort(compareText))
+      if (resolve(outDir, schemaDirectory(schema)) === resolve(jsonSchemasDirectory))
+        return {
+          artifacts: [],
+          diagnostics: [
+            ...diagnostics,
+            {
+              code: 'generated-name-collision',
+              severity: 'error',
+              message: `Database schema ${JSON.stringify(schema)} and the JSON Schema types both generate ${jsonSchemasDirectory}; set sql.codegen.typescript.jsonSchemas.types`,
+            },
+          ],
+        }
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
       const tables = catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S')

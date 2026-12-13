@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import { z } from 'zod'
 import { validRegexCharacterProfile } from '../codegen/shared/check-regex-profile.js'
 import { isPortableGoSchemaDirectory } from '../codegen/go/names.js'
@@ -25,6 +26,15 @@ export const jsonSchemaDefinitionSchema = z.union([
   z.object({ file: z.string().min(1) }).strict(),
   z.object({ schema: jsonSchemaDocumentSchema }).strict(),
 ])
+
+// A directory a target writes under, relative to the config file's. One that is or holds the
+// project directory would make every input an output.
+export const outputPathSchema = z
+  .string()
+  .refine(
+    (path) => !/^(?:\.\.?(?:\/|$))*$/u.test(posix.normalize(path.replaceAll('\\', '/'))),
+    'An output path cannot be empty, the project directory or a directory holding it',
+  )
 
 export const typesSchema = z
   .object({
@@ -112,15 +122,15 @@ export const mappingsSchema = z
 
 export const typescriptJsonSchemasSchema = z
   .object({
-    types: z.string().min(1).optional(),
+    types: outputPathSchema.optional(),
     runtime: z
       .union([
-        z
-          .string()
-          .min(1)
-          .transform((outDir) => ({ outDir, validate: true })),
-        z.object({ outDir: z.string().min(1), validate: z.boolean().default(true) }).strict(),
+        outputPathSchema,
+        z.object({ outDir: outputPathSchema, validate: z.boolean().default(true) }).strict(),
       ])
+      .transform((runtime) =>
+        typeof runtime === 'string' ? { outDir: runtime, validate: true } : runtime,
+      )
       .optional(),
   })
   .strict()
@@ -128,18 +138,18 @@ export const typescriptJsonSchemasSchema = z
 
 export const typescriptSchemaCodegenSchema = z
   .object({
-    outDir: z.string(),
+    outDir: outputPathSchema,
     // zod v4 schemas of each table's select, insert and update shapes, beside its CHECK validators.
     zod: z.boolean().default(false),
   })
   .strict()
 
 export const queryOutEntrySchema = z.union([
-  z.string(),
+  outputPathSchema,
   z
     .object({
-      types: z.string(),
-      runtime: z.string().optional(),
+      types: outputPathSchema,
+      runtime: outputPathSchema.optional(),
     })
     .strict(),
 ])
@@ -158,7 +168,7 @@ export const queriesCodegenSchema = z
 export const typescriptExpressionsCodegenSchema = z
   .object({
     out: z
-      .record(z.string(), z.object({ types: z.string(), runtime: z.string() }).strict())
+      .record(z.string(), z.object({ types: outputPathSchema, runtime: outputPathSchema }).strict())
       .default({}),
   })
   .strict()
@@ -216,8 +226,8 @@ const goOutRoutesSchema = z
   .record(
     z.string(),
     z.union([
-      z.string(),
-      z.object({ outDir: z.string(), importPath: z.string().min(1).optional() }).strict(),
+      outputPathSchema,
+      z.object({ outDir: outputPathSchema, importPath: z.string().min(1).optional() }).strict(),
     ]),
   )
   .default({})
@@ -283,7 +293,7 @@ export const goCodegenSchema = z
     mappings: goMappingsSchema,
     schema: z
       .object({
-        outDir: z.string(),
+        outDir: outputPathSchema,
         importPath: z.string().min(1).optional(),
         names: z
           .record(
@@ -311,7 +321,7 @@ export const rustCodegenSchema = z
   .object({
     schema: z
       .object({
-        outDir: z.string(),
+        outDir: outputPathSchema,
         module: z
           .string()
           .regex(
@@ -327,6 +337,10 @@ export const rustCodegenSchema = z
               .regex(
                 /^[a-z_][a-z0-9_]*$/u,
                 'Rust schema module names must be lowercase identifiers',
+              )
+              .refine(
+                (name) => !['self', 'super', 'crate', '_'].includes(name),
+                'Rust schema module names cannot be self, super, crate or _',
               ),
           )
           .default({}),
@@ -336,13 +350,13 @@ export const rustCodegenSchema = z
     queries: z
       .object({
         exclude: z.array(z.string()).default([]),
-        out: z.record(z.string(), z.string()).default({}),
+        out: z.record(z.string(), outputPathSchema).default({}),
       })
       .strict()
       .default({}),
     // Expression files routed to Rust module files, as queries are.
     expressions: z
-      .object({ out: z.record(z.string(), z.string()).default({}) })
+      .object({ out: z.record(z.string(), outputPathSchema).default({}) })
       .strict()
       .default({}),
     mappings: z
@@ -473,12 +487,17 @@ export const configSchema = z
   .superRefine((config, context) => {
     const typescript = config.sql.codegen?.typescript
     if (
-      typescript &&
-      !typescript.jsonSchemas.runtime &&
-      Object.values(typescript.queries.out).some(
+      typescript?.queries.zod &&
+      !Object.values(typescript.queries.out).some(
         (output) => typeof output === 'object' && output.runtime !== undefined,
       )
-    ) {
+    )
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Query zod schemas go in runtime modules, and no queries.out route has a runtime',
+        path: ['sql', 'codegen', 'typescript', 'queries', 'zod'],
+      })
+    if (typescript && !typescript.jsonSchemas.runtime) {
       for (const [column, mapping] of Object.entries(typescript.mappings.column)) {
         if (
           typeof mapping === 'object' &&

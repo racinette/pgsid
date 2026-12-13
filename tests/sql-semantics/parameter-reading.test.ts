@@ -158,7 +158,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-parameter-reading/generated/go/pgsid"
+	pgsid "example.com/pgsid-parameter-reading/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-reading/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

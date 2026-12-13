@@ -2,8 +2,8 @@ package items
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-validation/generated/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
+	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const InsertUncheckedSQL = "INSERT INTO items (payload, unchecked) VALUES ('{\"actor\":1}', $1);"

@@ -532,6 +532,114 @@ describe('config schema', () => {
     ).toThrow()
   })
 
+  it.each(['{}', '{queries: generated/types}', '{queries: {types: generated/types}}'])(
+    'rejects query zod schemas when no route of %s has a runtime',
+    (out) => {
+      expect(() =>
+        parseConfigString(`
+        schema: schema.sql
+        sql:
+          codegen:
+            typescript:
+              queries: {zod: true, out: ${out}}
+      `),
+      ).toThrow(
+        'at sql.codegen.typescript.queries.zod: Query zod schemas go in runtime modules, and no queries.out route has a runtime',
+      )
+    },
+  )
+
+  it('accepts query zod schemas when a route has a runtime', () => {
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql:
+        codegen:
+          typescript:
+            queries:
+              zod: true
+              out:
+                reports: generated/reports
+                queries: {types: generated/types, runtime: generated/runtime}
+    `)
+    expect(config.sql.codegen?.typescript?.queries.zod).toBe(true)
+  })
+
+  it('rejects column validation without validators, whatever the routes', () => {
+    expect(() =>
+      parseConfigString(`
+        schema: schema.sql
+        types:
+          jsonSchemas:
+            Payload: {schema: true}
+        sql:
+          codegen:
+            typescript:
+              mappings:
+                column:
+                  public.events.payload: {jsonSchema: Payload, runtime: {validate: true}}
+      `),
+    ).toThrow(
+      'at sql.codegen.typescript.mappings.column.public.events.payload.runtime.validate: Automatic JSON Schema validation requires jsonSchemas.runtime output',
+    )
+  })
+
+  it.each([
+    ['typescript', 'schema: {outDir: ""}', 'sql.codegen.typescript.schema.outDir'],
+    ['typescript', 'jsonSchemas: {types: .}', 'sql.codegen.typescript.jsonSchemas.types'],
+    ['typescript', 'jsonSchemas: {runtime: ./}', 'sql.codegen.typescript.jsonSchemas.runtime'],
+    [
+      'typescript',
+      'queries: {out: {queries: {types: generated, runtime: a/..}}}',
+      'sql.codegen.typescript.queries.out.queries.runtime',
+    ],
+    [
+      'typescript',
+      'expressions: {out: {expressions: {types: "", runtime: generated}}}',
+      'sql.codegen.typescript.expressions.out.expressions.types',
+    ],
+    ['go', 'schema: {outDir: .}', 'sql.codegen.go.schema.outDir'],
+    ['go', 'queries: {out: {queries: ""}}', 'sql.codegen.go.queries.out.queries'],
+    [
+      'go',
+      'expressions: {out: {expressions: {outDir: "./."}}}',
+      'sql.codegen.go.expressions.out.expressions.outDir',
+    ],
+    ['rust', 'schema: {outDir: ""}', 'sql.codegen.rust.schema.outDir'],
+    ['rust', 'queries: {out: {queries: .}}', 'sql.codegen.rust.queries.out.queries'],
+    ['rust', 'queries: {out: {queries: ../..}}', 'sql.codegen.rust.queries.out.queries'],
+    [
+      'rust',
+      'expressions: {out: {expressions: ""}}',
+      'sql.codegen.rust.expressions.out.expressions',
+    ],
+  ])('rejects a %s output path naming the project directory: %s', (target, option, path) => {
+    expect(() =>
+      parseConfigString(`
+        schema: schema.sql
+        sql:
+          codegen:
+            ${target}:
+              ${option}
+      `),
+    ).toThrow(
+      `at ${path}: An output path cannot be empty, the project directory or a directory holding it`,
+    )
+  })
+
+  it.each(['self', 'super', 'crate', '_'])('rejects the Rust schema module name %s', (name) => {
+    expect(() =>
+      parseConfigString(`
+        schema: schema.sql
+        sql:
+          codegen:
+            rust:
+              schema: {outDir: src/db, names: {billing: ${JSON.stringify(name)}}}
+      `),
+    ).toThrow(
+      'at sql.codegen.rust.schema.names.billing: Rust schema module names cannot be self, super, crate or _',
+    )
+  })
+
   it('rejects missing schema', () => {
     expect(() => parseConfigString(`sql: { paths: [] }`)).toThrow()
   })

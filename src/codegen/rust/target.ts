@@ -143,11 +143,19 @@ export function createRustCodegenTarget(
                 diagnostics: [],
               }
             } catch (cause) {
-              if (!(
-                cause instanceof GeneratedRustNameCollisionError ||
-                cause instanceof UnsupportedRustTypeError
-              ))
-                throw cause
+              if (cause instanceof GeneratedRustNameCollisionError)
+                return {
+                  artifacts: [],
+                  diagnostics: [
+                    {
+                      code: 'generated-name-collision',
+                      severity: 'error',
+                      queryId: '<schema>',
+                      message: cause.message,
+                    },
+                  ],
+                }
+              if (!(cause instanceof UnsupportedRustTypeError)) throw cause
               return error('<schema>', cause.message)
             }
           },

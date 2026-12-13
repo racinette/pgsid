@@ -41,7 +41,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-range/generated/go/pgsid"
+	pgsid "example.com/pgsid-range/generated/go/schema/pgsid"
 	support "example.com/pgsid-range/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-range/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

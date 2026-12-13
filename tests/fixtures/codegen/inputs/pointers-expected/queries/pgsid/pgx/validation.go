@@ -1,6 +1,6 @@
 package pgsidpgx
 
-import validation "example.com/pgsid-validation/generated/jsonschemas/pgsid"
+import validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
 
 type QueryValidationError = validation.QueryValidationError
 

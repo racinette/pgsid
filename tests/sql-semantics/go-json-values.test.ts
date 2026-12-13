@@ -31,8 +31,8 @@ import (
 	"os"
 	"testing"
 
-	"example.com/pgsid-json/generated/go/jsonschemas"
-	pgsid "example.com/pgsid-json/generated/go/pgsid"
+	"example.com/pgsid-json/generated/go/schema/jsonschemas"
+	pgsid "example.com/pgsid-json/generated/go/schema/pgsid"
 	"github.com/jackc/pgx/v5"
 )
 

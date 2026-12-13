@@ -58,7 +58,7 @@ import (
  "errors"
  "testing"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
- values "example.com/pgsid-fixture/generated/pgsid"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingPointDB struct {
@@ -99,7 +99,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}

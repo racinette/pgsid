@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
+import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
@@ -21,6 +22,7 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 
 const roots: string[] = []
+const payload = { Payload: { type: 'object' as const } }
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -54,6 +56,30 @@ describe('Go codegen target', () => {
     ).toEqual([])
   })
 
+  it.each([
+    ['go', 'go: {schema: {outDir: /workspace, importPath: example.com/app}}', '/workspace'],
+    ['typescript', 'typescript: {queries: {out: {queries: /}}}', '/'],
+    ['rust', 'rust: {queries: {out: {queries: /workspace/..}}}', '/'],
+  ])('rejects a %s output directory that is or holds the project directory', (id, target, root) => {
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql: {codegen: {${target}}}
+    `)
+    expect(() => createCodegenTargets(config, {}, { baseDirectory: '/workspace' })).toThrow(
+      `The ${id} output directory ${root} is or holds the project directory /workspace`,
+    )
+  })
+
+  it('accepts an output directory beside the project directory', () => {
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql: {codegen: {rust: {queries: {out: {queries: ../web/src/queries}}}}}
+    `)
+    expect(
+      createCodegenTargets(config, {}, { baseDirectory: '/workspace/app' })[0]!.outputRoots,
+    ).toEqual(['/workspace/web/src/queries'])
+  })
+
   it('allows separate schema and query roots with an explicit schema import path', () => {
     const config = parseConfigString(`
       schema: migrations/*.sql
@@ -68,11 +94,7 @@ describe('Go codegen target', () => {
                 sql/queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
     `)
     const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-    expect(target.outputRoots).toEqual([
-      '/workspace/internal/db',
-      '/workspace/internal/queries',
-      '/workspace/internal/pgsid',
-    ])
+    expect(target.outputRoots).toEqual(['/workspace/internal/db', '/workspace/internal/queries'])
   })
 
   it('routes executable queries and emits shared helpers with explicit query import paths', () => {
@@ -121,7 +143,7 @@ describe('Go codegen target', () => {
     },
   )
 
-  it('owns the sibling JSON Schema package and rejects SQL output in that directory', () => {
+  it('writes the value and JSON Schema packages inside the schema output, and reserves them', () => {
     const config = parseConfigString(`
       schema: schema.sql
       types:
@@ -136,14 +158,67 @@ describe('Go codegen target', () => {
                 public.events.payload: {jsonSchema: Payload}
             queries:
               out:
-                queries: {outDir: internal, importPath: example.com/app/internal}
+                queries: {outDir: internal/schema, importPath: example.com/app/internal/schema}
     `)
-    const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-    expect(target.outputRoots).toContain('/workspace/internal/jsonschemas')
-    expect(
-      target.renderQueries([], target.routeQuery('queries/jsonschemas.sql')!).diagnostics,
-    ).toMatchObject([{ code: 'reserved-output-path', severity: 'error' }])
+    const target = createCodegenTargets(config, payload, { baseDirectory: '/workspace' })[0]!
+    expect(target.outputRoots).toEqual(['/workspace/internal/schema'])
+    for (const path of ['pgsid.sql', 'jsonschemas.sql'])
+      expect(
+        target.renderQueries([], target.routeQuery(`queries/${path}`)!).diagnostics,
+      ).toMatchObject([{ code: 'reserved-output-path', severity: 'error' }])
+    const catalog = {
+      ...emptyCatalogSnapshot(),
+      schemas: [{ name: 'public', owner: 'postgres' }],
+      enums: [{ schema: 'public', name: 'mood', values: ['sad', 'ok'] }],
+    } as CatalogSnapshot
+    const paths = target.renderSchema!({ catalog, relations: {} })
+      .artifacts.map((artifact) => artifact.path)
+      .filter((path) => !path.includes('/checkrust/'))
+    expect(paths).toContain('/workspace/internal/schema/public/schema.go')
+    expect(paths).toContain('/workspace/internal/schema/jsonschemas/payload.go')
+    expect(paths.every((path) => path.startsWith('/workspace/internal/schema/'))).toBe(true)
   })
+
+  it.each([
+    ['pgsid', '', 'pgsid'],
+    ['jsonschemas', '', 'jsonschemas'],
+    ['public', ', names: {public: pgsid}', 'pgsid'],
+  ])(
+    'reports a PostgreSQL schema %s whose directory is a generated package %s',
+    (schema, names, directory) => {
+      const config = parseConfigString(`
+        schema: schema.sql
+        types:
+          jsonSchemas:
+            Payload: {schema: {type: object}}
+        sql:
+          codegen:
+            go:
+              schema: {outDir: internal/schema, importPath: example.com/app/internal/schema${names}}
+              mappings:
+                column:
+                  public.events.payload: {jsonSchema: Payload}
+      `)
+      const target = createCodegenTargets(config, payload, { baseDirectory: '/workspace' })[0]!
+      const catalog = {
+        ...emptyCatalogSnapshot(),
+        schemas: [{ name: schema, owner: 'postgres' }],
+        enums: [{ schema, name: 'mood', values: ['sad', 'ok'] }],
+      } as CatalogSnapshot
+      expect(target.renderSchema!({ catalog, relations: {} })).toEqual({
+        shared: [],
+        artifacts: [],
+        diagnostics: [
+          {
+            code: 'generated-name-collision',
+            severity: 'error',
+            queryId: '<schema>',
+            message: `Database schema ${JSON.stringify(schema)} generates Go directory ${JSON.stringify(directory)}, which holds generated ${directory === 'pgsid' ? 'values' : 'JSON Schema types'}; set a sql.codegen.go.schema.names override`,
+          },
+        ],
+      })
+    },
+  )
 
   it('emits null and JSON helpers without schema output and reserves their namespaces', () => {
     const config = parseConfigString(`

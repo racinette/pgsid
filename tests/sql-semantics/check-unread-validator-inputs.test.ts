@@ -423,7 +423,7 @@ import (
 	"strings"
 	"testing"
 
-	pgsid "example.com/pgsid-unread-inputs/generated/go/pgsid"
+	pgsid "example.com/pgsid-unread-inputs/generated/go/schema/pgsid"
 )
 
 func ptr[T any](v T) *T { return &v }

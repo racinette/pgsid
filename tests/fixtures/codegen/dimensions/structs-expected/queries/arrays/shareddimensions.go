@@ -2,8 +2,8 @@ package arrays
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const SharedDimensionsSQL = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES (1, ARRAY[1], $1, $1, ARRAY[1]::user_id[]);"

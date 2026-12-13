@@ -137,7 +137,7 @@ import (
 	"fmt"
 	"testing"
 
-	pgsid "example.com/expression-waits/generated/go/pgsid"
+	pgsid "example.com/expression-waits/generated/go/schema/pgsid"
 )
 
 func shown(name string, err error) string {

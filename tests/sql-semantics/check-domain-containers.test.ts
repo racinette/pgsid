@@ -462,7 +462,7 @@ import (
 	"fmt"
 	"testing"
 
-	pgsid "example.com/pgsid-domain-containers/generated/go/pgsid"
+	pgsid "example.com/pgsid-domain-containers/generated/go/schema/pgsid"
 )
 
 func ptr[T any](value T) *T { return &value }

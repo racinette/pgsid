@@ -2,8 +2,8 @@ package arrays
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const GetNestedSQL = "WITH first AS (SELECT matrix, flexible FROM arrays),\nsecond AS (SELECT matrix AS renamed, flexible FROM first)\nSELECT renamed, flexible FROM second;"

@@ -87,19 +87,19 @@ describe('renderGoSchemaArtifacts', () => {
       '/generated/public/checkrust/checkruntime/runtime.go',
       '/generated/public/checkrust/langruntime/runtime.go',
       '/generated/public/checkrust/pg_catalog/operations.go',
-      '/jsonschemas/eventpayload.go',
-      '/pgsid/null/null.go',
-      '/pgsid/null.go',
-      '/pgsid/temporal.go',
-      '/pgsid/json.go',
-      '/pgsid/expression.go',
+      '/generated/jsonschemas/eventpayload.go',
+      '/generated/pgsid/null/null.go',
+      '/generated/pgsid/null.go',
+      '/generated/pgsid/temporal.go',
+      '/generated/pgsid/json.go',
+      '/generated/pgsid/expression.go',
     ])
     const source = result.artifacts.map((artifact) => artifact.content).join('\n')
     expect(source).toContain('"github.com/shopspring/decimal"')
     expect(
       result.artifacts.find((artifact) => artifact.path === '/generated/public/schema.go')!.content,
     ).not.toContain('"time"')
-    expect(source).toContain('pgsid "pgsid"')
+    expect(source).toContain('pgsid "db/pgsid"')
     expect(source).toContain('type EventPayload struct {')
     expect(source).not.toContain('type UnusedPayload')
     expect(source).toContain('Actor int64')

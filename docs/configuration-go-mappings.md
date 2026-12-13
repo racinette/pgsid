@@ -20,8 +20,8 @@ sql:
 ```
 
 A column is keyed `schema.table.column`, with the schema always given, and may
-be a column of a table, view or materialized view. A key naming no column is
-ignored. A dimension count or JSON Schema also applies to a query parameter
+be a column of a table, view or materialized view. A key naming no column is an
+error. A dimension count or JSON Schema also applies to a query parameter
 written to the column and to a result read from it.
 
 ## Keys

@@ -358,7 +358,7 @@ import (
  "errors"
  "testing"
  pgsid "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
- values "example.com/pgsid-fixture/generated/go/pgsid"
+ values "example.com/pgsid-fixture/generated/go/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingDB struct {

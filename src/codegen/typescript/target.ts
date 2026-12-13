@@ -1,7 +1,7 @@
 import { renderTypescriptEvaluator } from './evaluator.js'
 import picomatch from 'picomatch'
 import ts from 'typescript'
-import { dirname, isAbsolute, posix, resolve, sep, join } from 'node:path'
+import { isAbsolute, posix, resolve, sep, join } from 'node:path'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
@@ -51,7 +51,7 @@ export function createTypescriptCodegenTarget(
   const jsonTypes = target.jsonSchemas.types
     ? resolve(baseDirectory, target.jsonSchemas.types)
     : schemaOutDir
-      ? join(dirname(schemaOutDir), 'jsonschemas')
+      ? join(schemaOutDir, 'jsonschemas')
       : jsonRuntime && routes[0]
         ? resolve(baseDirectory, routes[0].types, 'jsonschemas')
         : undefined

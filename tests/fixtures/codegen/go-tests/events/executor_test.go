@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
+	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	support "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

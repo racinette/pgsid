@@ -163,7 +163,7 @@ func TestQueryDeclarations(t *testing.T) {
       if (project.nullTests || project.jsonTests)
         await cp(
           join(fixtureRoot, 'nulls/go-tests/jsonschemas'),
-          join(root, 'generated/jsonschemas'),
+          join(root, 'generated/schema/jsonschemas'),
           { recursive: true },
         )
       if (project.validationTests)
@@ -175,7 +175,7 @@ func TestQueryDeclarations(t *testing.T) {
       if (project.validationTests)
         await cp(
           join(fixtureRoot, 'validation/go-tests/support'),
-          join(root, 'generated/jsonschemas/pgsid'),
+          join(root, 'generated/schema/jsonschemas/pgsid'),
           { recursive: true },
         )
       if (project.inputTests)
@@ -187,7 +187,7 @@ func TestQueryDeclarations(t *testing.T) {
       if (project.inputTests || project.standaloneTests)
         await cp(
           join(fixtureRoot, 'inputs/go-tests/jsonschemas'),
-          join(root, 'generated/jsonschemas'),
+          join(root, 'generated/schema/jsonschemas'),
           { recursive: true },
         )
       if (project.dimensionTests)
@@ -241,7 +241,7 @@ func TestQueryDeclarations(t *testing.T) {
       if (project.inputTests || project.standaloneTests) {
         const dependencies = await runFile(
           goBinary,
-          ['list', '-deps', '-mod=readonly', './generated/jsonschemas'],
+          ['list', '-deps', '-mod=readonly', './generated/schema/jsonschemas'],
           {
             cwd: root,
             env: {

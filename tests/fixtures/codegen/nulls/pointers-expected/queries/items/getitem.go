@@ -2,8 +2,8 @@ package items
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-nulls/generated/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/pgsid"
+	jsonschemas "example.com/pgsid-nulls/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-nulls/generated/schema/pgsid"
 	public "example.com/pgsid-nulls/generated/schema/public"
 )
 

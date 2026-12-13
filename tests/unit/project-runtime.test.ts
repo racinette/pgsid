@@ -10,6 +10,7 @@ import {
   ProjectSchemaError,
   watchProject,
 } from '../../src/project-runtime.js'
+import { ConfigError } from '../../src/config/loader.js'
 
 const roots: string[] = []
 
@@ -252,6 +253,61 @@ describe('ProjectRuntime', () => {
     )
   })
 
+  it('rejects column mappings and schema names that name nothing the migrations create', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-'))
+    roots.push(root)
+    await mkdir(join(root, 'migrations'))
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        'CREATE TABLE events (id bigint PRIMARY KEY, tags text[]);\n' +
+          'CREATE VIEW event_tags AS SELECT tags FROM events;\n' +
+          'CREATE SCHEMA billing;',
+      ),
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        `schema: migrations/*.sql
+sql:
+  typecheck: { plpgsql: false }
+  codegen:
+    typescript:
+      mappings:
+        column:
+          public.events.tags: { dimensions: 1 }
+          public.event_tags.tags: { dimensions: 1 }
+          pg_catalog.pg_class.relacl: { dimensions: 1 }
+          public.events.tag: { dimensions: 1 }
+    go:
+      mappings:
+        column:
+          public.event.tags: { dimensions: 1 }
+      schema:
+        outDir: generated/go
+        importPath: example.com/app/generated/go
+        names: { billing: bills, accounting: accounts }
+    rust:
+      mappings:
+        column:
+          public.events.tags: { dimensions: 1 }
+      schema:
+        outDir: generated/rust
+        names: { public: public_schema, billng: bills }
+`,
+      ),
+    ])
+    const failure = buildProject({ baseDirectory: root })
+    await expect(failure).rejects.toThrow(
+      [
+        `Invalid config in ${join(root, 'pgsid.yaml')}:`,
+        '  at sql.codegen.typescript.mappings.column.public.events.tag: names no column of a table, view or materialized view',
+        '  at sql.codegen.go.mappings.column.public.event.tags: names no column of a table, view or materialized view',
+        '  at sql.codegen.go.schema.names.accounting: names no schema',
+        '  at sql.codegen.rust.schema.names.billng: names no schema',
+      ].join('\n'),
+    )
+    await expect(failure).rejects.toBeInstanceOf(ConfigError)
+  })
+
   it('applies numbered migrations by number, without their rollbacks', async () => {
     const root = await project()
     await Promise.all([
@@ -277,11 +333,14 @@ describe('ProjectRuntime', () => {
 
   it('reports deferred schema diagnostics with their migration path', async () => {
     const root = await project()
-    await writeFile(
-      join(root, 'migrations/001.sql'),
-      `CREATE FUNCTION broken() RETURNS integer
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        `CREATE FUNCTION broken() RETURNS integer
        LANGUAGE sql AS 'SELECT missing FROM absent';`,
-    )
+      ),
+      writeFile(join(root, 'queries/one.sql'), '-- name: One :one\nSELECT 1 AS one;'),
+    ])
 
     const update = await buildProject({ baseDirectory: root })
 
@@ -483,6 +542,51 @@ describe('ProjectRuntime', () => {
       .files
     expect(now.map((file) => file.path).filter((path) => path.includes('/events/'))).toEqual([])
     expect(now.map((file) => file.path)).not.toContain('generated/types/edited/Edited.d.ts')
+  })
+
+  it('writes default JSON Schema types inside the schema output, removing those it recorded beside it', async () => {
+    const root = await project({ jsonSchema: true, schemaCodegen: true })
+    const manifest = join(root, '.pgsid/pgsid.yaml.outputs.json')
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        'CREATE TABLE events (id bigint PRIMARY KEY, payload jsonb NOT NULL);',
+      ),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        '-- name: GetEvent :one\nSELECT id, payload FROM events WHERE id = @id;',
+      ),
+      writeFile(join(root, 'schemas/payload.json'), JSON.stringify({ type: 'object' })),
+    ])
+    expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    type Entry = { path: string; source: string; target: string; sha256: string }
+    const recorded = (JSON.parse(await readFile(manifest, 'utf8')) as { files: Entry[] }).files
+    const moved = recorded.filter((entry) => entry.path.startsWith('generated/schema/jsonschemas/'))
+    expect(moved.map((entry) => entry.path).sort()).toEqual([
+      'generated/schema/jsonschemas/Payload.d.ts',
+      'generated/schema/jsonschemas/index.d.ts',
+    ])
+    expect(recorded.every((entry) => entry.path.startsWith('generated/'))).toBe(true)
+
+    // The files an earlier version wrote beside the schema output, as its manifest records them.
+    const earlier = moved.map((entry) => ({
+      ...entry,
+      path: entry.path.replace('generated/schema/jsonschemas/', 'generated/jsonschemas/'),
+    }))
+    await mkdir(join(root, 'generated/jsonschemas'))
+    for (const [index, entry] of earlier.entries())
+      await writeFile(join(root, entry.path), await readFile(join(root, moved[index]!.path)))
+    await writeFile(manifest, JSON.stringify({ files: [...recorded, ...earlier] }))
+
+    const update = await buildProject({ baseDirectory: root })
+    expect(update.outputs).toEqual({
+      removed: earlier.map((entry) => entry.path).sort(),
+      kept: [],
+    })
+    await expect(access(join(root, 'generated/jsonschemas'))).rejects.toThrow()
+    await expect(
+      readFile(join(root, 'generated/schema/jsonschemas/index.d.ts'), 'utf8'),
+    ).resolves.toContain('Payload')
   })
 
   it('keeps the last output of a query file with an error, built anew or watched', async () => {

@@ -2,8 +2,8 @@ package items
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const SelectActorFromCteSQL = "WITH source AS (SELECT payload FROM items WHERE id = $1),\nprojected AS (SELECT payload -> 'actor' AS actor FROM source)\nSELECT actor FROM projected;"

@@ -142,7 +142,7 @@ func TestPublicAliases(t *testing.T) {
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
 func TestPortableAliases(t *testing.T) {
  wire:=[]byte{0,0,0,125}

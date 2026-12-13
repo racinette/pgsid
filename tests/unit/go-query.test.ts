@@ -233,7 +233,7 @@ describe('renderGoQueryArtifacts', () => {
         createGoTypeContext('example.com/app/schema', config),
       )
       expect(result.diagnostics).toEqual([])
-      expect(result.types).toContain('jsonschemas "example.com/app/jsonschemas"')
+      expect(result.types).toContain('jsonschemas "example.com/app/schema/jsonschemas"')
       expect(result.types).toMatch(/Casted\s+pgsid\.JSON\[jsonschemas\.Payload\]\s+`db:"casted"`/u)
       for (const name of ['Payload', 'Joined', 'Chosen']) {
         if (nulls === 'structs')

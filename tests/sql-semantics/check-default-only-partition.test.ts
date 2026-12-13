@@ -214,7 +214,7 @@ import (
   "testing"
   "github.com/jackc/pgx/v5"
   "github.com/jackc/pgx/v5/pgconn"
-  pgsid "example.com/default-only-partition/generated/go/pgsid"
+  pgsid "example.com/default-only-partition/generated/go/schema/pgsid"
 )
 type fakeExec struct { sent int }
 func (f *fakeExec) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {

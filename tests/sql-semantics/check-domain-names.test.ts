@@ -50,7 +50,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-check-domain-names/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-domain-names/generated/go/schema/pgsid"
 )
 
 // NULL as the input field given takes it.

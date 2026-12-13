@@ -14,6 +14,7 @@ import {
 } from './ast.js'
 import {
   assertUniqueRustNames,
+  GeneratedRustNameCollisionError,
   rustEnumVariants,
   rustFieldName,
   rustTypeName,
@@ -1028,6 +1029,11 @@ export function renderRustSchemaArtifacts(
     schemas.map((schema) => ({ source: schema, generated: rustSchemaModule(schema, { modules }) })),
     'schema',
   )
+  for (const schema of schemas)
+    if (rustSchemaModule(schema, { modules }) === 'pgsid')
+      throw new GeneratedRustNameCollisionError(
+        `Database schema ${JSON.stringify(schema)} generates Rust module pgsid, which holds the generated values; set a sql.codegen.rust.schema.names override`,
+      )
   const artifacts = schemas.map((schema) => {
     const context: RustTypeContext = {
       depth: 1,

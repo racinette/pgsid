@@ -40,6 +40,47 @@ describe('renderTypescriptSchemaArtifacts', () => {
     if (!pg.closed) await pg.close()
   })
 
+  it('reports a PostgreSQL schema whose directory is the JSON Schema types directory', async () => {
+    const config = parseConfigString(`
+      schema: migrations/*.sql
+      types:
+        jsonSchemas:
+          EventPayload: { schema: { type: object } }
+      sql:
+        codegen:
+          typescript:
+            mappings:
+              column:
+                public.events.payload: { jsonSchema: EventPayload }
+            schema: { outDir: generated }
+    `)
+    const catalog = await snapshotCatalog(pg)
+    const colliding = {
+      ...catalog,
+      enums: [...catalog.enums, { schema: 'jsonschemas', name: 'mood', values: ['ok'] }],
+    }
+    const schemas = loadJsonSchemaDocuments(config)
+    expect(renderTypescriptSchemaArtifacts(catalog, config, schemas, '/generated')).toMatchObject({
+      diagnostics: [],
+    })
+    expect(renderTypescriptSchemaArtifacts(colliding, config, schemas, '/generated')).toEqual({
+      artifacts: [],
+      diagnostics: [
+        {
+          code: 'generated-name-collision',
+          severity: 'error',
+          message:
+            'Database schema "jsonschemas" and the JSON Schema types both generate /generated/jsonschemas; set sql.codegen.typescript.jsonSchemas.types',
+        },
+      ],
+    })
+    expect(
+      renderTypescriptSchemaArtifacts(colliding, config, schemas, '/generated', {
+        jsonSchemasDirectory: '/types',
+      }).diagnostics,
+    ).toEqual([])
+  })
+
   it('emits helpers, relation operations, enums, domains, and barrels from the catalog', async () => {
     const config = parseConfigString(`
       schema: migrations/*.sql
@@ -85,8 +126,8 @@ describe('renderTypescriptSchemaArtifacts', () => {
     // modules ship beside the schema.
     expect(Object.keys(artifacts)).toEqual([
       '/generated/helpers.d.ts',
-      '/jsonschemas/EventPayload.d.ts',
-      '/jsonschemas/index.d.ts',
+      '/generated/jsonschemas/EventPayload.d.ts',
+      '/generated/jsonschemas/index.d.ts',
       '/generated/billing/domains.d.ts',
       '/generated/billing/index.d.ts',
       '/generated/public/tables.d.ts',
@@ -124,7 +165,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
     )
     expect(tables).toContain(
-      '"payload"?: PgsidJson<import("../../jsonschemas/index.js").EventPayload> | null;',
+      '"payload"?: PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
     )
     expect(tables).toContain('"label": string;')
     expect(tables.match(/"external_id": import\("\.\/domains\.js"\)\.EventId;/gu)).toHaveLength(2)

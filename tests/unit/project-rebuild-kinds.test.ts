@@ -173,6 +173,8 @@ const initial: Inputs = {
     'queries/items.sql': itemQueries,
     'queries/readings.sql': readingQueries,
     'expressions/values.sql': valueExpressions,
+    // A second file, so that the glob still matches one when the other is removed.
+    'expressions/rounding.sql': '-- name: Rounded\nSELECT round(@x::numeric, 2);\n',
   },
 }
 
@@ -461,7 +463,6 @@ const settings: Change[] = [
   setting([...go, 'mappings', 'pgType'], { 'pg_catalog.int8': 'int' }),
   setting([...go, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...go, 'schema', 'outDir'], 'go/tables'),
-  setting([...go, 'schema', 'zod'], true),
   setting([...go, 'schema', 'importPath'], 'example.com/elsewhere/schema'),
   setting([...go, 'schema', 'names'], { other: 'elsewhere' }),
   setting([...go, 'queries', 'exclude'], ['queries/readings.sql']),

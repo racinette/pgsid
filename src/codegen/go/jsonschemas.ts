@@ -1,4 +1,4 @@
-import { dirname, join, posix } from 'node:path'
+import { join, posix } from 'node:path'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoExpression } from './ast.js'
@@ -8,10 +8,10 @@ import { assertUniqueGoNames, goName, goSchemaDirectory } from './names.js'
 import { goJsonSchemaResourceUri, renderGoValidationRuntime } from './json-schema-validation.js'
 
 export const goJsonSchemasOutDir = (schemaOutDir: string): string =>
-  join(dirname(schemaOutDir), 'jsonschemas')
+  join(schemaOutDir, 'jsonschemas')
 
 export const goJsonSchemasImportPath = (schemaImportPath: string): string =>
-  posix.join(posix.dirname(schemaImportPath.replace(/\/$/u, '')), 'jsonschemas')
+  posix.join(schemaImportPath.replace(/\/$/u, ''), 'jsonschemas')
 
 export const referencedGoJsonSchemas = (config: Config): string[] =>
   [

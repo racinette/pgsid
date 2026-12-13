@@ -2,8 +2,8 @@ package items
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const SelectActorChoiceSQL = "SELECT CASE WHEN id > 0 THEN payload -> 'actor' ELSE audit -> 'actor' END AS actor\nFROM items WHERE id = $1;"

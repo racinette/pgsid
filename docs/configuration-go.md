@@ -102,8 +102,9 @@ Type: path. Required.
 
 A package per PostgreSQL schema: tables and views as structs, enums, domains,
 and the CHECK validators of its tables and domains. The shared value package
-goes in `pgsid` beside this directory, and JSON Schema types in `jsonschemas`
-beside it. Example: `outDir: internal/db/schema`.
+goes in its `pgsid` directory, and JSON Schema types in its `jsonschemas`
+directory, so a PostgreSQL schema whose directory would take one of those names
+needs another from `schema.names`. Example: `outDir: internal/db/schema`.
 
 ### `sql.codegen.go.schema.importPath`
 
@@ -122,8 +123,9 @@ Directory names for schemas whose own names do not make one.
 
 Type: lowercase portable path segment.
 
-The directory, and so the package, for one PostgreSQL schema. Unset, a schema
-whose name is not a portable segment gets `schema_` and the hex of its bytes.
+The directory, and so the package, for one PostgreSQL schema; a key naming no
+schema is an error. Unset, a schema whose name is not a portable segment gets
+`schema_` and the hex of its bytes.
 Example: `提供: supplied`.
 
 ### `sql.codegen.go.queries`

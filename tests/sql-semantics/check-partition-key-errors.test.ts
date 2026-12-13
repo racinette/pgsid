@@ -233,7 +233,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-partition-key-errors/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-partition-key-errors/generated/go/schema/pgsid"
 )
 
 func pointer[T any](value T) *T { return &value }

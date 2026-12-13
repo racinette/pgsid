@@ -237,7 +237,7 @@ import (
   "encoding/json"
   "os"
   "testing"
-  pgsid "example.com/runtime-planning-order/generated/go/pgsid"
+  pgsid "example.com/runtime-planning-order/generated/go/schema/pgsid"
 )
 func describe(evals []CheckEvaluation) []string {
   out := make([]string, 0, len(evals))

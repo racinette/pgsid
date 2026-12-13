@@ -75,10 +75,12 @@ Module names for schemas whose own names do not make a good one.
 
 ### `sql.codegen.rust.schema.names.<schema>`
 
-Type: lowercase Rust identifier.
+Type: lowercase Rust identifier, not `self`, `super`, `crate` or `_`.
 
-The module name of one PostgreSQL schema. Unset, it is the schema's name in
-snake case. Example: `billing.extra: billing_extra`.
+The module name of one PostgreSQL schema; a key naming no schema is an error.
+Unset, it is the schema's name in snake case. The name `pgsid` belongs to the
+values module, so a schema whose module would take it needs another here.
+Example: `billing.extra: billing_extra`.
 
 ### `sql.codegen.rust.queries`
 
@@ -138,7 +140,8 @@ Refinements of how columns are represented.
 Type: map from a column to a mapping. Optional.
 
 Per-column refinements, keyed `schema.table.column` with the schema always
-given, for a column of a table, view or materialized view. A query parameter
+given, for a column of a table, view or materialized view. A key naming no
+column is an error. A query parameter
 written to the column and a result read from it take the refinement too.
 
 ### `sql.codegen.rust.mappings.column.<column>`

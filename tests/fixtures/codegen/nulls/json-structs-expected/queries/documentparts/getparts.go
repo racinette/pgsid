@@ -2,8 +2,8 @@ package documentparts
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-nulls/generated/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/pgsid"
+	jsonschemas "example.com/pgsid-nulls/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-nulls/generated/schema/pgsid"
 )
 
 const GetPartsSQL = "WITH selected AS (\n  SELECT payload FROM public.items WHERE id = $1\n)\nSELECT\n  payload -> 'nested' AS nested,\n  payload -> 'members' AS members,\n  payload -> 'members' -> 0 AS first_member,\n  payload -> 'members' -> -1 AS last_member,\n  payload -> 'members' -> 0 -> 'profile' AS profile,\n  payload -> 'lookup' -> 'key' AS lookup_value,\n  payload -> 'node' AS node\nFROM selected;"

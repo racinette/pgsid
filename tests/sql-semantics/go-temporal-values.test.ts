@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-temporal/generated/go/pgsid"
+	pgsid "example.com/pgsid-temporal/generated/go/schema/pgsid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )

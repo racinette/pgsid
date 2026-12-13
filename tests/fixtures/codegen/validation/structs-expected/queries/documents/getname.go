@@ -2,8 +2,8 @@ package documents
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const GetNameSQL = "SELECT payload ->> 'name' AS name FROM documents;"

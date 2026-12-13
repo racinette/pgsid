@@ -122,7 +122,7 @@ import (
  "testing"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  schema "example.com/pgsid-fixture/generated/schema/public"
- values "example.com/pgsid-fixture/generated/pgsid"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
@@ -302,7 +302,7 @@ func TestJSONBRelationWrites(t *testing.T){
 import (
  "encoding/json"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func (o CheckOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}

@@ -2,9 +2,9 @@ package items
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-validation/generated/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const CastJSONSQL = "INSERT INTO items (payload) VALUES ($1::json::jsonb);"

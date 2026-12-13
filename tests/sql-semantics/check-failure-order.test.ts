@@ -348,7 +348,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-failure-order/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-failure-order/generated/go/schema/pgsid"
 )
 
 func pointer[T any](value T) *T { return &value }

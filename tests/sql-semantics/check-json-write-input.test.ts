@@ -59,7 +59,7 @@ import (
  "testing"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  schema "example.com/pgsid-fixture/generated/schema/public"
- values "example.com/pgsid-fixture/generated/pgsid"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
@@ -142,7 +142,7 @@ func TestJSONFieldValues(t *testing.T){
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
 func TestCoercedJSONInputs(t *testing.T){
  source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";value:=checkruntime.MakeJsonValue(source)

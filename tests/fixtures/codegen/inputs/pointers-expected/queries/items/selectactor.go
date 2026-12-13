@@ -2,8 +2,8 @@ package items
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 const SelectActorSQL = "SELECT payload -> 'actor' AS actor FROM items WHERE id = $1;"

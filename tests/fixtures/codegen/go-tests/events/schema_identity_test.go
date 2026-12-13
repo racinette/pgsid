@@ -2,8 +2,8 @@ package events
 
 import (
 	"errors"
-	"example.com/pgsid-fixture/generated/go/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
+	"example.com/pgsid-fixture/generated/go/schema/jsonschemas"
+	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	"example.com/pgsid-fixture/generated/go/schema/public"
 	"reflect"
 	"testing"

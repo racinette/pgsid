@@ -140,7 +140,7 @@ export type CreateUserRow = {
 ```
 
 Go writes the packages `gen/go/schema/public` and `gen/go/queries/users`, with
-shared value types in `gen/go/pgsid`. Rust writes the module tree `src/db`
+shared value types in `gen/go/schema/pgsid`. Rust writes the module tree `src/db`
 (`mod.rs`, `public.rs` and the `pgsid` module) and the module
 `src/queries/users.rs`.
 

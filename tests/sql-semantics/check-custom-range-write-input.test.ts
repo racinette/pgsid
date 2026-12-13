@@ -43,7 +43,7 @@ sql:
     await writeFile(
       join(root, 'generated/queries/windows/custom_test.go'),
       `package windows
-import("context";"errors";"testing";pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx";schema "example.com/pgsid-fixture/generated/schema/public";values "example.com/pgsid-fixture/generated/pgsid";"github.com/jackc/pgx/v5/pgconn")
+import("context";"errors";"testing";pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx";schema "example.com/pgsid-fixture/generated/schema/public";values "example.com/pgsid-fixture/generated/schema/pgsid";"github.com/jackc/pgx/v5/pgconn")
 type customDB struct{pgsid.DBTX;args []any;calls int;failure error}
 func(db *customDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestCustomWrites(t *testing.T){

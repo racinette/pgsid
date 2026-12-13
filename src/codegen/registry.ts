@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { ConfigError } from '../config/loader.js'
 import type { Config, JsonSchemaDocument } from '../config/schema.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type { CodegenTarget } from './target.js'
@@ -48,7 +50,24 @@ export function createCodegenTargets(
     }),
   ].filter((target): target is CodegenTarget => target !== undefined)
   assertUniqueTargetIds(targets)
+  assertOutputsBesideProject(targets, resolve(options.baseDirectory ?? process.cwd()))
   return targets
+}
+
+// An output directory that is or holds the project directory would count every input among the
+// outputs.
+const assertOutputsBesideProject = (
+  targets: readonly CodegenTarget[],
+  baseDirectory: string,
+): void => {
+  for (const target of targets)
+    for (const root of target.outputRoots) {
+      const local = relative(root, baseDirectory)
+      if (local === '' || (local.split(sep)[0] !== '..' && !isAbsolute(local)))
+        throw new ConfigError(
+          `The ${target.id} output directory ${root} is or holds the project directory ${baseDirectory}`,
+        )
+    }
 }
 
 const assertUniqueTargetIds = (targets: readonly CodegenTarget[]): void => {

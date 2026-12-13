@@ -103,7 +103,10 @@ export function renderGoSchemaArtifacts(
         ].map((item) => item.schema),
       ),
     ].sort(compareText)
-    assertUniqueGoSchemaDirectories(scopes, target.schema.names)
+    assertUniqueGoSchemaDirectories(scopes, target.schema.names, {
+      pgsid: 'values',
+      ...(jsonArtifacts.length ? { jsonschemas: 'JSON Schema types' } : {}),
+    })
     for (const scope of scopes) {
       const context = createGoTypeContext(importPath, config, catalog, scope)
       const declarations: GoDeclaration[] = []

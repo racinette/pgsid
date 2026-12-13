@@ -2,8 +2,8 @@ package arrays
 
 import (
 	"context"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	public "example.com/pgsid-validation/generated/schema/public"
 )
 

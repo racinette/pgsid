@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
+import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -368,7 +369,7 @@ describe('the Rust schema generator', () => {
   it('reports generated names that collide and a type it has no mapping for', () => {
     expect(rust(colliding).diagnostics).toEqual([
       expect.objectContaining({
-        code: 'rust-codegen',
+        code: 'generated-name-collision',
         message: expect.stringContaining('both generate'),
       }),
     ])
@@ -380,6 +381,37 @@ describe('the Rust schema generator', () => {
     } finally {
       injected.rustTypes.clear()
     }
+  })
+
+  it.each([
+    ['pgsid', ''],
+    ['PGSID', ''],
+    ['billing', ', names: {billing: pgsid}'],
+  ])('reports a schema %s whose module would be the values module', (schema, names) => {
+    const target = createRustCodegenTarget(
+      parseConfigString(`schema: schema.sql
+sql:
+  codegen:
+    rust:
+      schema: {outDir: src/db, module: crate::db${names}}
+`),
+      { baseDirectory: '/project', key: 'rust' },
+    )!
+    const catalog = {
+      ...emptyCatalogSnapshot(),
+      enums: [{ schema, name: 'mood', values: ['sad', 'ok'] }],
+    } as CatalogSnapshot
+    expect(target.renderSchema!({ catalog, relations: {} })).toEqual({
+      artifacts: [],
+      diagnostics: [
+        {
+          code: 'generated-name-collision',
+          severity: 'error',
+          queryId: '<schema>',
+          message: `Database schema ${JSON.stringify(schema)} generates Rust module pgsid, which holds the generated values; set a sql.codegen.rust.schema.names override`,
+        },
+      ],
+    })
   })
 
   it("fails on a defect met resolving a column's type", () => {

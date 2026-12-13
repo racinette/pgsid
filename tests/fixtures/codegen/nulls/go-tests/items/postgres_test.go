@@ -3,7 +3,7 @@ package items
 import (
 	"context"
 	"encoding/json"
-	"example.com/pgsid-nulls/generated/pgsid"
+	"example.com/pgsid-nulls/generated/schema/pgsid"
 	"example.com/pgsid-nulls/generated/queries/documentparts"
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	"example.com/pgsid-nulls/generated/schema/public"

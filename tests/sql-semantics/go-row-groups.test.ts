@@ -63,7 +63,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-groups/generated/go/pgsid"
+	pgsid "example.com/pgsid-groups/generated/go/schema/pgsid"
 	public "example.com/pgsid-groups/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 )

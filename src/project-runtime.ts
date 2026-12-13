@@ -198,6 +198,7 @@ export class ProjectRuntime {
     }
     const generation = this.#generation!
     validateMaterializedViewOverrides(config, generation.snapshot)
+    await validateCatalogKeys(config, generation, this.configPath)
     const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
     await setSearchPath(generation.pg, config.sql.searchPath)
     if (generation.catalogKey !== catalogKey) {
@@ -314,6 +315,44 @@ const validateMaterializedViewOverrides = (config: Config, snapshot: CatalogSnap
         : `Materialized-view nullability override ${JSON.stringify(name)} names no materialized view`,
     )
   }
+}
+
+// The config keys that name a column or a schema, each of which must name one the migrations
+// create.
+const validateCatalogKeys = async (
+  config: Config,
+  generation: SchemaGeneration,
+  configPath: string,
+): Promise<void> => {
+  const codegen = config.sql.codegen
+  const columns = (['typescript', 'go', 'rust'] as const).flatMap((target) =>
+    Object.keys(codegen?.[target]?.mappings.column ?? {}).map((key) => ({ target, key })),
+  )
+  const problems: string[] = []
+  if (columns.length) {
+    const { rows } = await generation.pg.query<{ key: string }>(
+      `SELECT n.nspname || '.' || c.relname || '.' || a.attname AS key
+         FROM pg_catalog.pg_attribute a
+         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped
+          AND n.nspname || '.' || c.relname || '.' || a.attname = ANY($1::text[])`,
+      [[...new Set(columns.map((column) => column.key))]],
+    )
+    const named = new Set(rows.map((row) => row.key))
+    for (const { target, key } of columns)
+      if (!named.has(key))
+        problems.push(
+          `  at sql.codegen.${target}.mappings.column.${key}: names no column of a table, view or materialized view`,
+        )
+  }
+  const schemas = new Set(generation.snapshot.schemas.map((schema) => schema.name))
+  for (const target of ['go', 'rust'] as const)
+    for (const key of Object.keys(codegen?.[target]?.schema?.names ?? {}))
+      if (!schemas.has(key))
+        problems.push(`  at sql.codegen.${target}.schema.names.${key}: names no schema`)
+  if (problems.length)
+    throw new ConfigError(`Invalid config in ${configPath}:\n${problems.join('\n')}`)
 }
 
 export async function buildProject(

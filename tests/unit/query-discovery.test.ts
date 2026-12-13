@@ -109,6 +109,22 @@ describe('discoverQueryFiles', () => {
     ).rejects.toBeInstanceOf(QueryDiscoveryError)
   })
 
+  it.each([
+    ['paths', '[sql/**/*.sql, sql/missing/*.sql]', 'sql.paths entry "sql/missing/*.sql"'],
+    ['paths', '[sql/accounts/*.sql, "!sql/accounts/**"]', 'sql.paths entry "sql/accounts/*.sql"'],
+    ['expressions', '[sql/none/*.sql]', 'sql.expressions entry "sql/none/*.sql"'],
+  ])('rejects a %s glob %s that matches no file', async (key, globs, entry) => {
+    const root = await fixture()
+    const config = parseConfigString(`
+      schema: migrations/*.sql
+      sql:
+        ${key}: ${globs}
+    `)
+    await expect(discoverQueryFiles(config, { baseDirectory: root })).rejects.toThrow(
+      new QueryDiscoveryError(`${entry} matched no files`),
+    )
+  })
+
   it('returns no files for an empty path set', async () => {
     const root = await fixture()
     const config = parseConfigString(`schema: migrations/*.sql`)

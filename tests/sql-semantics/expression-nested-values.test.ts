@@ -160,7 +160,7 @@ import (
 	"fmt"
 	"testing"
 
-	pgsid "example.com/pgsid-nested-values/generated/go/pgsid"
+	pgsid "example.com/pgsid-nested-values/generated/go/schema/pgsid"
 )
 
 func ptr[T any](value T) *T { return &value }

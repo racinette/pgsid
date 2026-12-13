@@ -556,7 +556,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-check-partition-relations/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-partition-relations/generated/go/schema/pgsid"
 )
 
 func pointer[T any](value T) *T { return &value }

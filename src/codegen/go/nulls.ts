@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { join, posix } from 'node:path'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
 import { goNumericArtifacts } from './numeric.js'
@@ -12,9 +12,9 @@ export const goJsonNulls = (config: Config): GoNulls =>
   config.sql.codegen?.go?.jsonSchemas.nulls ?? config.sql.codegen?.go?.nulls ?? 'pointers'
 export const usesGoNullStructs = (config: Config): boolean =>
   config.sql.codegen?.go?.nulls === 'structs' || goJsonNulls(config) === 'structs'
-export const goNullsOutDir = (schemaOutDir: string): string => join(dirname(schemaOutDir), 'pgsid')
+export const goNullsOutDir = (schemaOutDir: string): string => join(schemaOutDir, 'pgsid')
 export const goNullsImportPath = (schemaImportPath: string): string =>
-  posix.join(posix.dirname(schemaImportPath.replace(/\/$/u, '')), 'pgsid')
+  posix.join(schemaImportPath.replace(/\/$/u, ''), 'pgsid')
 export const nullStruct = (
   kind: 'Null' | 'Undefined' | 'NullOrUndefined',
   type: GoExpression,

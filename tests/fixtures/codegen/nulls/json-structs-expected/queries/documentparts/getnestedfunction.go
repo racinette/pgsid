@@ -2,8 +2,8 @@ package documentparts
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-nulls/generated/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/pgsid"
+	jsonschemas "example.com/pgsid-nulls/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-nulls/generated/schema/pgsid"
 )
 
 const GetNestedFunctionSQL = "SELECT jsonb_extract_path(payload, 'nested') AS nested FROM public.items WHERE id = $1;"

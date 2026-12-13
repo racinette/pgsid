@@ -28,24 +28,12 @@ export async function discoverQueryFiles(
   options: DiscoverQueryFilesOptions = {},
 ): Promise<readonly DiscoveredQueryFile[]> {
   const baseDirectory = resolve(options.baseDirectory ?? process.cwd())
-  const paths = await fg(config.sql.paths, {
-    cwd: baseDirectory,
-    absolute: false,
-    onlyFiles: true,
-    unique: true,
-    dot: true,
-    followSymbolicLinks: false,
-  })
-  const expressionPaths = config.sql.expressions.length
-    ? await fg(config.sql.expressions, {
-        cwd: baseDirectory,
-        absolute: false,
-        onlyFiles: true,
-        unique: true,
-        dot: true,
-        followSymbolicLinks: false,
-      })
-    : []
+  const paths = await matchSources(config.sql.paths, 'sql.paths', baseDirectory)
+  const expressionPaths = await matchSources(
+    config.sql.expressions,
+    'sql.expressions',
+    baseDirectory,
+  )
   const targets = options.targets ?? createCodegenTargets(config, {}, { baseDirectory })
   const queryFiles = paths.map(normalizePath)
   // A file is either sent to the database or evaluated by the generated code, never both.
@@ -71,6 +59,32 @@ export async function discoverQueryFiles(
   ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
   assertNoOutputCollisions(files)
   return files
+}
+
+// The files a list of globs names. An entry starting with `!` excludes its matches from every
+// other entry, and each other entry must match a file.
+const matchSources = async (
+  entries: readonly string[],
+  key: 'sql.paths' | 'sql.expressions',
+  baseDirectory: string,
+): Promise<readonly string[]> => {
+  const exclusions = entries.filter((entry) => entry.startsWith('!'))
+  const matched = new Set<string>()
+  for (const entry of entries) {
+    if (entry.startsWith('!')) continue
+    const found = await fg([entry, ...exclusions], {
+      cwd: baseDirectory,
+      absolute: false,
+      onlyFiles: true,
+      unique: true,
+      dot: true,
+      followSymbolicLinks: false,
+    })
+    if (!found.length)
+      throw new QueryDiscoveryError(`${key} entry ${JSON.stringify(entry)} matched no files`)
+    for (const path of found) matched.add(path)
+  }
+  return [...matched]
 }
 
 const assertNoOutputCollisions = (files: readonly DiscoveredQueryFile[]): void => {

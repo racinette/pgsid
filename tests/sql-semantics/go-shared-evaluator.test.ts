@@ -210,7 +210,7 @@ it('shares one evaluator among packages whose checks use different parts of it',
       expressions: { out: { expressions: generated/expressions } }
 `,
   })
-  expect(evaluators).toEqual(['generated/pgsid/checkrust'])
+  expect(evaluators).toEqual(['generated/schema/pgsid/checkrust'])
   expect(checks).toEqual([
     'generated/expressions/names',
     'generated/queries/pgsid/pgx',
@@ -219,7 +219,7 @@ it('shares one evaluator among packages whose checks use different parts of it',
     'generated/schema/times',
     'generated/schema/words',
   ])
-  expect(await run('gofmt', ['-l', 'generated/pgsid/checkrust'], project)).toBe('')
+  expect(await run('gofmt', ['-l', 'generated/schema/pgsid/checkrust'], project)).toBe('')
 
   // The evaluator does not depend on the order its users come in.
   const uses = goEvaluatorUses(built)
@@ -282,7 +282,7 @@ import (
 	"time"
 
 	expressions "example.com/app/generated/expressions/names"
-	"example.com/app/generated/pgsid"
+	"example.com/app/generated/schema/pgsid"
 	helpers "example.com/app/generated/queries/pgsid/pgx"
 	"example.com/app/generated/schema/docs"
 	"example.com/app/generated/schema/public"
@@ -344,7 +344,7 @@ ${answers.join('\n')}
   await run('go', ['test', '-mod=mod', '-count=1', './answers'], project)
 
   // Each part is there because a check uses it.
-  const packages = await goPackages(join(project, 'generated/pgsid/checkrust'))
+  const packages = await goPackages(join(project, 'generated/schema/pgsid/checkrust'))
   expect(Object.keys(packages).sort()).toEqual([
     'checkruntime',
     'langruntime',
@@ -357,7 +357,9 @@ ${answers.join('\n')}
     go: `      schema: { outDir: generated/schema }
 `,
   })
-  const integerPackages = await goPackages(join(integer.project, 'generated/pgsid/checkrust'))
+  const integerPackages = await goPackages(
+    join(integer.project, 'generated/schema/pgsid/checkrust'),
+  )
   expect(Object.keys(integerPackages).sort()).toEqual(['checkruntime', 'langruntime', 'pg_catalog'])
   const names = (found: typeof packages) =>
     new Set(Object.values(found).flatMap((item) => item.Names))
@@ -374,7 +376,7 @@ describe('places the evaluator in every output layout', () => {
     {
       name: 'a schema alone',
       go: schemaOut,
-      evaluators: ['generated/pgsid/checkrust'],
+      evaluators: ['generated/schema/pgsid/checkrust'],
       checks: ['generated/schema/public'],
     },
     {
@@ -394,7 +396,7 @@ describe('places the evaluator in every output layout', () => {
       go: `      schema: { outDir: db/schema }
       queries: { out: { queries: app/queries } }
 `,
-      evaluators: ['db/pgsid/checkrust'],
+      evaluators: ['db/schema/pgsid/checkrust'],
       checks: ['app/queries/pgsid/pgx', 'db/schema/public'],
     },
     {
@@ -406,7 +408,7 @@ describe('places the evaluator in every output layout', () => {
         'example.com/db': { directory: 'db' },
         'example.com/app': { directory: 'app', requires: ['example.com/db'] },
       },
-      evaluators: ['db/pgsid/checkrust'],
+      evaluators: ['db/schema/pgsid/checkrust'],
       checks: ['app/more/pgsid/pgx', 'app/queries/pgsid/pgx', 'db/schema/public'],
     },
     {

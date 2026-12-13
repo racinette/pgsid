@@ -2,9 +2,9 @@ package public
 
 import (
 	"encoding/json"
-	jsonschemas "example.com/pgsid-fixture/generated/go/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
-	checkruntime "example.com/pgsid-fixture/generated/go/pgsid/checkrust/checkruntime"
+	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
+	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/checkruntime"
 	checkrust "example.com/pgsid-fixture/generated/go/schema/public/checkrust"
 	"github.com/jackc/pgx/v5/pgtype"
 	"reflect"

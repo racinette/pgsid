@@ -2,8 +2,8 @@ package events
 
 import (
 	"context"
-	jsonschemas "example.com/pgsid-fixture/generated/go/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
+	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
+	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 )
 

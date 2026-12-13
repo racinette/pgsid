@@ -33,7 +33,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-numeric/generated/go/pgsid"
+	pgsid "example.com/pgsid-numeric/generated/go/schema/pgsid"
 	public "example.com/pgsid-numeric/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

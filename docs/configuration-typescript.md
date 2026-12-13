@@ -68,7 +68,7 @@ read from it take the refinement too.
 Type: object with either `dimensions`, or `jsonSchema` and `runtime`.
 
 A column of a table, view or materialized view, keyed `schema.table.column`
-with the schema always given. A key naming no column is ignored. Example:
+with the schema always given. A key naming no column is an error. Example:
 `public.events.payload: { jsonSchema: Payload }`.
 
 ### `sql.codegen.typescript.mappings.column.<column>.dimensions`
@@ -98,7 +98,8 @@ Type: boolean. Optional.
 
 Whether query functions validate this column's JSON against its schema, on the
 way in and out; a failure is a `validation` error. Unset, it follows
-`jsonSchemas.runtime.validate`. Setting it `true` needs `jsonSchemas.runtime`.
+`jsonSchemas.runtime.validate`. Setting it `true` without `jsonSchemas.runtime`
+is an error.
 Example: `validate: true`.
 
 ### `sql.codegen.typescript.jsonSchemas`
@@ -112,8 +113,9 @@ Where the JSON Schema types and validators go.
 Type: path. Optional.
 
 The directory of the JSON Schema types. Unset, it is a `jsonschemas`
-directory beside `schema.outDir`, or else under a query route's types
-directory. Example: `types: src/db/jsonschemas-types`.
+directory inside `schema.outDir`, or else inside a query route's types
+directory; a PostgreSQL schema named `jsonschemas` then needs this set.
+Example: `types: src/db/jsonschemas-types`.
 
 ### `sql.codegen.typescript.jsonSchemas.runtime`
 
@@ -206,7 +208,8 @@ The directory of the query functions, which must differ from `types`. Example:
 Type: boolean. Default: `false`.
 
 Adds zod schemas of each query's parameters and rows to its runtime module.
-Routes without `runtime` get none. Example: `zod: true`.
+Routes without `runtime` get none, and `true` with no route that has `runtime`
+is an error. Example: `zod: true`.
 
 ### `sql.codegen.typescript.expressions`
 

@@ -79,13 +79,20 @@ export const goSchemaDirectory = (
       ? schema
       : `schema_${Buffer.from(schema, 'utf8').toString('hex')}`
 
+// `reserved`: the directories of the schema output that generated packages other than a schema's
+// take, with what each holds.
 export const assertUniqueGoSchemaDirectories = (
   schemas: readonly string[],
   overrides: Readonly<Record<string, string>> = {},
+  reserved: Readonly<Record<string, string>> = {},
 ): void => {
   const directories = new Map<string, string>()
   for (const schema of schemas) {
     const directory = goSchemaDirectory(schema, overrides)
+    if (Object.hasOwn(reserved, directory))
+      throw new GeneratedGoNameCollisionError(
+        `Database schema ${JSON.stringify(schema)} generates Go directory ${JSON.stringify(directory)}, which holds generated ${reserved[directory]}; set a sql.codegen.go.schema.names override`,
+      )
     const previous = directories.get(directory)
     if (previous !== undefined && previous !== schema) {
       throw new GeneratedGoNameCollisionError(

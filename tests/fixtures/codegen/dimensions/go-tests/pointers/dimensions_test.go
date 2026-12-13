@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	pgsid "example.com/pgsid-validation/generated/pgsid"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"github.com/jackc/pgx/v5/pgtype"
 )

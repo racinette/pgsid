@@ -1,8 +1,8 @@
 package public
 
 import (
-	jsonschemas "example.com/pgsid-validation/generated/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/pgsid"
+	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 )
 
 type Items struct {

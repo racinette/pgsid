@@ -1,6 +1,6 @@
 package public
 
-import pgsid "example.com/pgsid-validation/generated/pgsid"
+import pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 
 type UserId int32
 type Arrays struct {

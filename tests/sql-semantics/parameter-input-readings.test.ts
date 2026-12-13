@@ -163,7 +163,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-parameter-input-readings/generated/go/pgsid"
+	pgsid "example.com/pgsid-parameter-input-readings/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-parameter-input-readings/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-input-readings/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

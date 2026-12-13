@@ -185,7 +185,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-parameter-order/generated/go/pgsid"
+	pgsid "example.com/pgsid-check-parameter-order/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-check-parameter-order/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-check-parameter-order/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgconn"

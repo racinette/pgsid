@@ -293,7 +293,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-parameter-undecided/generated/go/pgsid"
+	pgsid "example.com/pgsid-parameter-undecided/generated/go/schema/pgsid"
 	pgsidpgx "example.com/pgsid-parameter-undecided/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-undecided/generated/go/schema/public"
 	app "example.com/pgsid-parameter-undecided/generated/go/schema/app"

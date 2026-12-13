@@ -563,16 +563,16 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Config keys read by nothing: `typescript.driver`, `typescript.convention`, `go.driver` (one allowed
       value each); `go.schema.zod` is accepted and ignored. `go.package` is not applied to expression
       packages.
-- [ ] Silently ignored config: an `sql.paths` glob matching nothing (a `schema` glob must match), column
+- [x] Silently ignored config: an `sql.paths` glob matching nothing (a `schema` glob must match), column
       mapping keys and `go.schema.names` keys naming nothing, `typescript.queries.zod` on a route without
       `runtime`, `runtime.validate: true` without `jsonSchemas.runtime` unless a route has a runtime.
-- [ ] Outputs outside the configured `outDir`: TypeScript's default `jsonSchemas.types` beside
+- [x] Outputs outside the configured `outDir`: TypeScript's default `jsonSchemas.types` beside
       `schema.outDir`; Go's `schema.outDir` writes sibling `pgsid/` and `jsonschemas/`. Output paths
       accept `""` (the project directory as an output root; `watch` then never fires — read, not run).
 - [x] Error messages: a Go output with no enclosing go.mod reports `<helpers>: error invalid-type-mapping`;
       a missing config names only `pgsid.yaml` (`pgsid.yml` works too); `rust:` with an empty value is
       rejected as null.
-- [ ] Rust `schema.names` values `self`/`super`/`crate`, or a schema named `pgsid`, may collide with
+- [x] Rust `schema.names` values `self`/`super`/`crate`, or a schema named `pgsid`, may collide with
       generated names (read, not run).
 
 ## 10. Release

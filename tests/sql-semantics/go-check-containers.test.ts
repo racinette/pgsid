@@ -91,7 +91,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-containers/generated/pgsid"
+	pgsid "example.com/pgsid-containers/generated/schema/pgsid"
 )
 
 func ptr[T any](value T) *T { return &value }
