@@ -69,6 +69,17 @@ fn format_merge_bounds(left: TextFormatBounds, right: TextFormatBounds) -> TextF
     if left.status == right.status {
         return left;
     };
+    // Each candidate's error quotes its own text, which the settings choose: the SQLSTATE is the
+    // same whichever text the server reads, and the message is the one the settings decide.
+    let left_status = left.status;
+    let right_status = right.status;
+    if let CheckOutcome::Error(left_error) = left_status {
+        if let CheckOutcome::Error(right_error) = right_status {
+            if left_error.state == right_error.state {
+                return format_error_bounds(make_sql_error(left_error.state));
+            };
+        };
+    };
     format_unknown_bounds()
 }
 
