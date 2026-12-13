@@ -215,7 +215,7 @@ export function createGoCodegenTarget(
           : `${rootImportPath}/pgsid`
         const localContext = createGoTypeContext(`${rootImportPath}/schema`, config)
         const rendered = renderGoExpressionPackage(analyses, config, options.catalog, {
-          packageName: goPackageName(basename(directory)),
+          packageName: target.package ?? goPackageName(basename(directory)),
           importPath,
           valueImportPath,
           evaluator: goEvaluatorLocation(valueDirectory, valuePackages),

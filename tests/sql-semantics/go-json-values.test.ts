@@ -195,7 +195,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      driver: pgx
       mappings:
         column:
           public.documents.typed: { jsonSchema: Doc }

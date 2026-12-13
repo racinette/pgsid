@@ -555,7 +555,7 @@ expression handled and another not; the suites mostly take one feature at a time
       in `watch`, a query file with an error has its generated module deleted until it is fixed.
 - [x] A typo in a name line (`:manyy`) or an unsupported sqlc command makes the line a comment, and the
       error shown is "must contain exactly one statement".
-- [ ] Config keys read by nothing: `typescript.driver`, `typescript.convention`, `go.driver` (one allowed
+- [x] Config keys read by nothing: `typescript.driver`, `typescript.convention`, `go.driver` (one allowed
       value each); `go.schema.zod` is accepted and ignored. `go.package` is not applied to expression
       packages.
 - [ ] Silently ignored config: an `sql.paths` glob matching nothing (a `schema` glob must match), column

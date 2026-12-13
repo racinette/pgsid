@@ -160,7 +160,6 @@ sql:
       timeZoneAbbreviations: Default
       maxIdentifierBytes: 63
     go:
-      driver: pgx
 ${go}`,
   })) {
     await mkdir(dirname(join(project, path)), { recursive: true })

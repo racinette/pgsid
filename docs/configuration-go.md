@@ -42,8 +42,9 @@ Present, even empty, generates Go. Example: `go: {}`.
 
 Type: Go identifier, not a keyword. Optional.
 
-The package name of every query package. Unset, each takes its directory's
-name. Schema and expression packages keep theirs. Example: `package: db`.
+The package name of every query and expression package. Unset, each takes its
+directory's name. Schema packages are named after their directories. Example:
+`package: db`.
 
 ### `sql.codegen.go.domains`
 
@@ -51,12 +52,6 @@ Type: boolean. Default: `true`.
 
 Whether each domain becomes a named Go type that its columns use. `false`
 types those columns as the domain's base type. Example: `domains: false`.
-
-### `sql.codegen.go.driver`
-
-Values: `pgx`. Default: `pgx`.
-
-The only value: the generated code uses pgx v5. Example: `driver: pgx`.
 
 ### `sql.codegen.go.nulls`
 
@@ -109,12 +104,6 @@ A package per PostgreSQL schema: tables and views as structs, enums, domains,
 and the CHECK validators of its tables and domains. The shared value package
 goes in `pgsid` beside this directory, and JSON Schema types in `jsonschemas`
 beside it. Example: `outDir: internal/db/schema`.
-
-### `sql.codegen.go.schema.zod`
-
-Type: boolean. Default: `false`.
-
-Accepted and ignored: Go has no zod output. Example: `zod: false`.
 
 ### `sql.codegen.go.schema.importPath`
 

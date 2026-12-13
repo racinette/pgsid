@@ -40,7 +40,6 @@ const outputs = {
       schema: { outDir: generated/schema }
       queries: { out: { queries: { types: generated/types, runtime: generated/runtime } } }`,
   go: `go:
-      driver: pgx
       schema: { outDir: generated/schema }
       queries: { out: { queries: generated/queries } }`,
   rust: `rust:

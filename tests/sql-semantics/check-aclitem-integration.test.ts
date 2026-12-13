@@ -711,7 +711,6 @@ sql:
       types: generated/typescript/types/queries
       runtime: generated/typescript/runtime/queries
   go:
-   driver: pgx
    schema: {outDir: generated/schema}
    queries:
     out: {queries: generated/queries}

@@ -248,7 +248,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      driver: pgx
       mappings:
         column:
           public.containers.grid: { dimensions: [1, 2] }

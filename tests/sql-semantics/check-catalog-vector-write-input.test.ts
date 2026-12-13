@@ -28,7 +28,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      driver: pgx
       mappings:
         pgType:
           pg_catalog.int2vector: string

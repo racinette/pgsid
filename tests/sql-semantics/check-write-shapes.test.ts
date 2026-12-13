@@ -261,7 +261,6 @@ sql:
             types: generated/ts/types
             runtime: generated/ts/runtime
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
       queries:
         out:

@@ -319,7 +319,6 @@ sql:
             types: ts/types
             runtime: ts/runtime
     go:
-      driver: pgx
       schema:
         outDir: go/schema
       queries:

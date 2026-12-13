@@ -55,7 +55,6 @@ sql:
     typescript:
       schema: { outDir: generated/schema }
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
     rust:
       schema: { outDir: rust/src/db }

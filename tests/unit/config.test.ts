@@ -230,8 +230,6 @@ describe('config schema', () => {
 
         codegen:
           typescript:
-            driver: pg
-            convention: sqlc
             brands: [__brand, brand]
             mappings:
               column:
@@ -294,7 +292,6 @@ describe('config schema', () => {
         'reporting.stale_rollup': 'conservative',
       },
     })
-    expect(cfg.sql.codegen?.typescript?.driver).toBe('pg')
     expect(cfg.sql.codegen?.typescript?.mappings.column['public.events.payload']).toEqual({
       jsonSchema: 'EventPayload',
       runtime: { validate: false },
@@ -345,8 +342,6 @@ describe('config schema', () => {
           typescript:
             queries: {}
     `)
-    expect(cfg.sql.codegen?.typescript?.driver).toBe('pg')
-    expect(cfg.sql.codegen?.typescript?.convention).toBe('sqlc')
     expect(cfg.sql.codegen?.typescript?.brands).toEqual(['__brand'])
     expect(cfg.sql.codegen?.typescript?.mappings).toEqual({ column: {} })
     expect(cfg.sql.codegen?.typescript?.jsonSchemas.runtime).toBeUndefined()
@@ -377,7 +372,6 @@ describe('config schema', () => {
     `)
     expect(cfg.sql.codegen?.go).toEqual({
       domains: true,
-      driver: 'pgx',
       nulls: 'pointers',
       jsonSchemas: {},
       mappings: { pgType: {}, column: {} },
@@ -462,16 +456,21 @@ describe('config schema', () => {
     ).toThrow('Go package name cannot be a keyword')
   })
 
-  it('rejects invalid driver', () => {
+  it.each([
+    ['typescript', 'driver: pg', 'sql.codegen.typescript', 'driver'],
+    ['typescript', 'convention: sqlc', 'sql.codegen.typescript', 'convention'],
+    ['go', 'driver: pgx', 'sql.codegen.go', 'driver'],
+    ['go', 'schema: { outDir: generated, zod: false }', 'sql.codegen.go.schema', 'zod'],
+  ])('rejects the %s key %s, which nothing reads', (target, option, path, key) => {
     expect(() =>
       parseConfigString(`
         schema: schema.sql
         sql:
           codegen:
-            typescript:
-              driver: postgres
+            ${target}:
+              ${option}
       `),
-    ).toThrow()
+    ).toThrow(`at ${path}: Unrecognized key(s) in object: '${key}'`)
   })
 
   it('rejects obsolete and unknown options instead of silently stripping them', () => {

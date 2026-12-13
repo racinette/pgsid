@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
@@ -531,7 +531,6 @@ sql:
       queries: {out: {queries: {types: gen/ts/types, runtime: gen/ts/runtime}}}
       expressions: {out: {expressions: {types: gen/ts/etypes, runtime: gen/ts/eruntime}}}
     go:
-      driver: pgx
       queries: {out: {queries: {outDir: gen/go/queries, importPath: example.com/app/queries}}}
       expressions:
         out: {expressions: {outDir: gen/go/expressions, importPath: example.com/app/expressions}}
@@ -753,6 +752,26 @@ sql:
       expect(errors(target().renderSupport!())).toEqual([])
     })
 
+    it('names query and expression packages after their directories, or after package', () => {
+      // The package clauses of the files in the entry's own directory.
+      const packages = (result: { artifacts: readonly { path: string; content: string }[] }) => [
+        ...new Set(
+          result.artifacts
+            .filter((artifact) => /[/\\](?:notes|values)$/u.test(dirname(artifact.path)))
+            .map((artifact) => /^package (\w+)$/mu.exec(artifact.content)?.[1]),
+        ),
+      ]
+      const named = { ...config, sql: { ...config.sql, codegen: { ...config.sql.codegen } } }
+      named.sql.codegen.go = { ...config.sql.codegen!.go!, package: 'db' }
+      expect(packages(renderQueries())).toEqual(['notes'])
+      expect(packages(renderExpressions())).toEqual(['values'])
+      const generator = target(named)
+      expect(
+        packages(generator.renderQueries(queries, generator.routeQuery('queries/notes.sql')!)),
+      ).toEqual(['db'])
+      expect(packages(renderExpressions(named))).toEqual(['db'])
+    })
+
     it('reports generated names that collide and a type mapping it cannot satisfy', () => {
       const names = new GeneratedGoNameCollisionError('names collide')
       expect(errors(injecting(collision('query', names), renderQueries)())).toEqual([
@@ -781,7 +800,6 @@ sql:
   expressions: [expressions/*.sql]
   codegen:
     go:
-      driver: pgx
       expressions: {out: {expressions: gen/go/expressions}}
 `),
       )

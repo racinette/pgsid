@@ -28,7 +28,6 @@ sql:
   typecheck: {plpgsql: false}
   codegen:
     go:
-      driver: pgx
       schema: {outDir: generated/schema}
       queries:
         out:

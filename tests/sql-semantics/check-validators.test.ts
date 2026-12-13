@@ -128,7 +128,6 @@ sql:
             types: generated/types
             runtime: generated/runtime
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
       queries:
         out:
@@ -1069,7 +1068,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      driver: pgx
       nulls: structs
       schema: { outDir: generated/go/schema }
       queries:
@@ -1230,7 +1228,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      driver: pgx
 ${codegen}      queries:
         out:
           queries: generated/go/queries

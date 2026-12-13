@@ -109,7 +109,6 @@ sql:
             types: generated/types
             runtime: generated/runtime
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
       queries:
         out:
@@ -138,7 +137,6 @@ sql:
     typescript:
       schema: { outDir: generated/schema }
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
     rust:
       schema: { outDir: rust/src/db }

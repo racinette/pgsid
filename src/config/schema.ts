@@ -126,7 +126,7 @@ export const typescriptJsonSchemasSchema = z
   .strict()
   .default({})
 
-export const schemaCodegenSchema = z
+export const typescriptSchemaCodegenSchema = z
   .object({
     outDir: z.string(),
     // zod v4 schemas of each table's select, insert and update shapes, beside its CHECK validators.
@@ -166,12 +166,10 @@ export const typescriptExpressionsCodegenSchema = z
 
 export const typescriptCodegenSchema = z
   .object({
-    driver: z.enum(['pg']).default('pg'),
-    convention: z.enum(['sqlc']).default('sqlc'),
     brands: z.array(z.string()).default(['__brand']),
     mappings: mappingsSchema,
     jsonSchemas: typescriptJsonSchemasSchema,
-    schema: schemaCodegenSchema.optional(),
+    schema: typescriptSchemaCodegenSchema.optional(),
     queries: queriesCodegenSchema,
     expressions: typescriptExpressionsCodegenSchema,
   })
@@ -271,7 +269,6 @@ export const goCodegenSchema = z
   .object({
     package: goPackageSchema.optional(),
     domains: z.boolean().default(true),
-    driver: z.enum(['pgx']).default('pgx'),
     nulls: z.enum(['pointers', 'structs']).default('pointers'),
     jsonSchemas: z
       .object({
@@ -284,8 +281,9 @@ export const goCodegenSchema = z
       .strict()
       .default({}),
     mappings: goMappingsSchema,
-    schema: schemaCodegenSchema
-      .extend({
+    schema: z
+      .object({
+        outDir: z.string(),
         importPath: z.string().min(1).optional(),
         names: z
           .record(
@@ -299,6 +297,7 @@ export const goCodegenSchema = z
           )
           .default({}),
       })
+      .strict()
       .optional(),
     queries: goQueriesCodegenSchema,
     expressions: goExpressionsCodegenSchema,

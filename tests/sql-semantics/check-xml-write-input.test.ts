@@ -31,7 +31,6 @@ sql:
   codegen:
     checks: { defaultCollation: C, serverEncoding: UTF8, xmlOption: content }
     go:
-      driver: pgx
       schema: { outDir: generated/schema }
       queries:
         out:

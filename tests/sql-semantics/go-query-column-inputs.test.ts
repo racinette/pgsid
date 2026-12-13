@@ -467,7 +467,6 @@ sql:
   codegen:
     checks: { defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8 }
     go:
-      driver: pgx
       schema: { outDir: generated/go/schema }
       queries:
         out:

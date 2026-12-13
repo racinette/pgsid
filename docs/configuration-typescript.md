@@ -41,20 +41,6 @@ Type: object. Optional.
 
 Present, even empty, generates TypeScript. Example: `typescript: {}`.
 
-### `sql.codegen.typescript.driver`
-
-Values: `pg`. Default: `pg`.
-
-The only value. The generated code reaches any client through `Queryable`.
-Example: `driver: pg`.
-
-### `sql.codegen.typescript.convention`
-
-Values: `sqlc`. Default: `sqlc`.
-
-The only value: queries are named with sqlc's `-- name:` lines. Example:
-`convention: sqlc`.
-
 ### `sql.codegen.typescript.brands`
 
 Type: list of property names. Default: `[__brand]`.
