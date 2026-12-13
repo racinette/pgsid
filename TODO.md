@@ -545,6 +545,31 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A COALESCE of many arguments generates code quadratic in their count: one of 300 makes tens of
       megabytes of Rust, and the CHECK parser runs out of memory. Generate it in linear size.
 
+## 9a. Found while writing the user docs (not yet triaged)
+
+- [ ] Migrations run in plain path order, so `10_x.sql` runs before `2_x.sql`.
+- [ ] Go checks CHECKs before sending only for `:exec`/`:execrows`; `:one`/`:many` (INSERT … RETURNING)
+      send unchecked, where TypeScript checks every command. Rust query functions never check.
+      Deliberate per a code comment; decide whether it stays for the release.
+- [ ] `check` writes files despite its name and never removes outputs of renamed or deleted query files;
+      in `watch`, a query file with an error has its generated module deleted until it is fixed.
+- [ ] A typo in a name line (`:manyy`) or an unsupported sqlc command makes the line a comment, and the
+      error shown is "must contain exactly one statement".
+- [ ] Config keys read by nothing: `typescript.driver`, `typescript.convention`, `go.driver` (one allowed
+      value each); `go.schema.zod` is accepted and ignored. `go.package` is not applied to expression
+      packages.
+- [ ] Silently ignored config: an `sql.paths` glob matching nothing (a `schema` glob must match), column
+      mapping keys and `go.schema.names` keys naming nothing, `typescript.queries.zod` on a route without
+      `runtime`, `runtime.validate: true` without `jsonSchemas.runtime` unless a route has a runtime.
+- [ ] Outputs outside the configured `outDir`: TypeScript's default `jsonSchemas.types` beside
+      `schema.outDir`; Go's `schema.outDir` writes sibling `pgsid/` and `jsonschemas/`. Output paths
+      accept `""` (the project directory as an output root; `watch` then never fires — read, not run).
+- [ ] Error messages: a Go output with no enclosing go.mod reports `<helpers>: error invalid-type-mapping`;
+      a missing config names only `pgsid.yaml` (`pgsid.yml` works too); `rust:` with an empty value is
+      rejected as null.
+- [ ] Rust `schema.names` values `self`/`super`/`crate`, or a schema named `pgsid`, may collide with
+      generated names (read, not run).
+
 ## 10. Release
 
 - [ ] Decide the license; add LICENSE and the package's license field.
