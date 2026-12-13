@@ -553,7 +553,7 @@ expression handled and another not; the suites mostly take one feature at a time
       Deliberate per a code comment; decide whether it stays for the release.
 - [ ] `check` writes files despite its name and never removes outputs of renamed or deleted query files;
       in `watch`, a query file with an error has its generated module deleted until it is fixed.
-- [ ] A typo in a name line (`:manyy`) or an unsupported sqlc command makes the line a comment, and the
+- [x] A typo in a name line (`:manyy`) or an unsupported sqlc command makes the line a comment, and the
       error shown is "must contain exactly one statement".
 - [ ] Config keys read by nothing: `typescript.driver`, `typescript.convention`, `go.driver` (one allowed
       value each); `go.schema.zod` is accepted and ignored. `go.package` is not applied to expression

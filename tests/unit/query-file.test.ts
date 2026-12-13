@@ -114,6 +114,59 @@ describe('parseQueryFile', () => {
   })
 
   it.each([
+    [
+      '-- name: List :manyy',
+      'unsupported-command',
+      'Query "List" has the command ":manyy", which pgsid does not support; the commands are :one, :many, :exec and :execrows',
+    ],
+    [
+      '-- name: Load :copyfrom',
+      'unsupported-command',
+      'Query "Load" has the command ":copyfrom", which pgsid does not support; the commands are :one, :many, :exec and :execrows',
+    ],
+    [
+      '-- name: List',
+      'invalid-name-line',
+      'Query "List" has no command: a name line is `-- name: <Name> :one|:many|:exec|:execrows`',
+    ],
+    [
+      '-- name: List many',
+      'invalid-name-line',
+      'A name line is `-- name: <Name> :one|:many|:exec|:execrows`',
+    ],
+    [
+      '-- name: 1List :many',
+      'invalid-name-line',
+      'A name line is `-- name: <Name> :one|:many|:exec|:execrows`',
+    ],
+    [
+      '-- name: List :many extra',
+      'invalid-name-line',
+      'A name line is `-- name: <Name> :one|:many|:exec|:execrows`',
+    ],
+  ])('reports the name line %s for what is wrong with it', async (line, code, message) => {
+    const prefix = '-- name: Valid :one\nSELECT 1;\n'
+    await expect(parseQueryFile(`${prefix}${line}\nSELECT 2;`)).rejects.toMatchObject({
+      code,
+      message,
+      start: Buffer.byteLength(prefix),
+      end: Buffer.byteLength(prefix + line),
+    })
+  })
+
+  it('reports a malformed name line of an expression file', async () => {
+    await expect(
+      parseQueryFile('-- name: Total :one2\nSELECT 1;', { expressions: true }),
+    ).rejects.toMatchObject({ code: 'expression-command' })
+    await expect(
+      parseQueryFile('-- name: Total extra\nSELECT 1;', { expressions: true }),
+    ).rejects.toMatchObject({
+      code: 'invalid-name-line',
+      message: 'An expression name line is `-- name: <Name>`',
+    })
+  })
+
+  it.each([
     ['get_users1', 'GetUsers1', 'getusers1'],
     ['GetUsers', 'getusers', 'getusers'],
     ['get__users', '_get_users_', 'getusers'],

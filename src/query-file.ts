@@ -10,6 +10,7 @@ export type QueryFileErrorCode =
   | 'duplicate-name'
   | 'reserved-name'
   | 'invalid-name'
+  | 'invalid-name-line'
   | 'empty-query'
   | 'expression-command'
   | 'expression-shape'
@@ -18,6 +19,7 @@ export type QueryFileErrorCode =
   | 'multiple-statements'
   | 'parse-error'
   | 'unnamed-statement'
+  | 'unsupported-command'
 
 export class QueryFileError extends Error {
   constructor(
@@ -91,10 +93,13 @@ interface Replacement {
   sourceEnd: number
 }
 
+const annotationPrefix = /^--[\t ]*name:/u
 const annotationPattern =
   /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*)[\t ]+:(one|many|exec|execrows)[\t ]*$/u
-const expressionAnnotationPattern =
-  /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*)(?:[\t ]+:([A-Za-z]+))?[\t ]*$/u
+const expressionAnnotationPattern = /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*)[\t ]*$/u
+// The words of a line that starts like a name line, for saying what is wrong with it.
+const annotationWords = /^--[\t ]*name:[\t ]*(\S*)[\t ]*(\S*)[\t ]*(.*)$/u
+const queryNameLine = '`-- name: <Name> :one|:many|:exec|:execrows`'
 
 export async function rewriteNamedParameters(sql: string): Promise<NamedParameterRewrite> {
   const source = Buffer.from(sql)
@@ -335,15 +340,9 @@ const findAnnotations = (
   const annotations: Annotation[] = []
   for (const token of tokens) {
     if (token.tokenName !== 'SQL_COMMENT' || !isLineOwnComment(source, token.start)) continue
+    if (!annotationPrefix.test(token.text)) continue
     const match = (expressions ? expressionAnnotationPattern : annotationPattern).exec(token.text)
-    if (!match) continue
-    if (expressions && match[2] !== undefined)
-      throw new QueryFileError(
-        'expression-command',
-        `Expression ${JSON.stringify(match[1])} takes no command: an expression file holds values, not statements`,
-        token.start,
-        token.end,
-      )
+    if (!match) throw malformedAnnotation(token, expressions)
     annotations.push({
       name: match[1]!,
       command: expressions ? 'value' : (match[2] as QueryCommand),
@@ -352,6 +351,34 @@ const findAnnotations = (
     })
   }
   return annotations
+}
+
+// A line that starts as a name line is one, so a mistake in it is reported rather than leaving an
+// ordinary comment and a statement without a name.
+const malformedAnnotation = (token: ScanToken, expressions: boolean): QueryFileError => {
+  const [, name, command, rest] = annotationWords.exec(token.text) ?? []
+  const fail = (code: QueryFileErrorCode, message: string): QueryFileError =>
+    new QueryFileError(code, message, token.start, token.end)
+  const validName = name !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)
+  if (expressions) {
+    if (validName && command?.startsWith(':'))
+      return fail(
+        'expression-command',
+        `Expression ${JSON.stringify(name)} takes no command: an expression file holds values, not statements`,
+      )
+    return fail('invalid-name-line', 'An expression name line is `-- name: <Name>`')
+  }
+  if (validName && command?.startsWith(':') && !rest)
+    return fail(
+      'unsupported-command',
+      `Query ${JSON.stringify(name)} has the command ${JSON.stringify(command)}, which pgsid does not support; the commands are :one, :many, :exec and :execrows`,
+    )
+  if (validName && !command)
+    return fail(
+      'invalid-name-line',
+      `Query ${JSON.stringify(name)} has no command: a name line is ${queryNameLine}`,
+    )
+  return fail('invalid-name-line', `A name line is ${queryNameLine}`)
 }
 
 const dimensionsPattern = /^--[\t ]*dimensions:/u

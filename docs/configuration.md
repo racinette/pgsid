@@ -105,7 +105,9 @@ SELECT id, email FROM users WHERE id = @id;
 ```
 
 A name line is `-- name: <Name> :one|:many|:exec|:execrows` and is followed by
-exactly one statement. Parameters are named, `@id`, or positional, `$1`, but
+exactly one statement. Every comment line starting `-- name:` is a name line,
+so one of another form, such as one naming another sqlc command, is an
+error. Parameters are named, `@id`, or positional, `$1`, but
 not both in one statement. A glob that matches nothing is not an error. Every
 matched file is analyzed, whether or not a target generates code for it.
 Example: `paths: [queries/**/*.sql]`.
