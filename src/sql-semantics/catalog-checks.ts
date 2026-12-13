@@ -1815,6 +1815,8 @@ interface CatalogBindings {
 }
 
 const catalogBindingScopes = new WeakMap<object, unknown>()
+// Each plan marked as kept, so that asking for its group again gives the same plan.
+const keptPasses = new WeakMap<CatalogCheckPlan, CatalogCheckPlan>()
 const noCompositeGraph = {}
 
 // The bindings against these objects of a catalog, each of which a binding may read.
@@ -2073,7 +2075,10 @@ export function catalogCheckGroups(
         checked.planningExpression === undefined &&
         checked.inputs.length > 0 &&
         isImmutableCheck(checked.expression)
-      return [plan, keptPass ? { ...checked, keptPass: true } : checked] as const
+      if (!keptPass) return [plan, checked] as const
+      let marked = keptPasses.get(checked)
+      if (!marked) keptPasses.set(checked, (marked = { ...checked, keptPass: true }))
+      return [plan, marked] as const
     }),
   )
   // The server prepares every CHECK before it evaluates any: a table's in the order of their
