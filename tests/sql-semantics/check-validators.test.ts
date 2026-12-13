@@ -14,8 +14,9 @@ import { evaluating } from './check-evaluations.js'
 // follows a session setting the project does not declare: that check stays undecided with every
 // input given, and sorting last, it leaves nothing after it to report. The array of a varchar(3)
 // domain is one the evaluator does not read, and the server reads every value before any check,
-// so a check reading it leaves every check of its row undecided: it has a table of its own. A domain of another schema has
-// its type in that schema's module. A NOT NULL column of a nullable domain gives its value to the
+// so a value of it leaves every check of its row undecided, whether a check reads it or not: the
+// ledger's rows give it NULL, and a check reading it has a table of its own. A domain of another
+// schema has its type in that schema's module. A NOT NULL column of a nullable domain gives its value to the
 // domain's checks made nullable, and an empty polygon is a value Go holds but no server input
 // reads. A ratio of zero raises evaluating its domain's check.
 // No table CHECK reads the ledger's tiny column, and the tallies table has no CHECK: the server
@@ -178,7 +179,7 @@ const answer = (validation: Validation): { code: string; constraint?: string } |
       ? { code: '23514', constraint: validation.error.constraint }
       : { code: validation.error.error.code }
 
-const complete = { id: 1, amount: -10, label: 'x', divisor: 1, codes: ['ab'], n: 2, tiny: 1 }
+const complete = { id: 1, amount: -10, label: 'x', divisor: 1, codes: null, n: 2, tiny: 1 }
 
 const cases: { row: Record<string, unknown>; expected: Validation }[] = [
   { row: complete, expected: { ok: true, value: undefined } },
@@ -291,6 +292,10 @@ describe('generated CHECK validators', () => {
         result: { ok: false, error: { kind: 'unsupported' } },
       },
     ])
+    expect(checks.validatePublicLedgerChecks({ ...complete, codes: ['ab'], amount: -3 })).toEqual({
+      ok: true,
+      value: undefined,
+    })
     expect(checks.validatePublicLedgerChecks(row)).toMatchObject({
       ok: false,
       error: { kind: 'evaluation', constraint: 'd_divisor' },
@@ -631,13 +636,12 @@ func TestSuccessIsNil(t *testing.T) {
 	}
 }
 
-// A value its Go type holds but the server cannot read fails with the evaluation's conversion
-// error, whose cause names the input.
+// A value its Go type holds but the server cannot read fails with the error the server's input
+// raises reading it as pgx sends it: poly_recv refuses a polygon without points.
 func TestConversionFailure(t *testing.T) {
 	failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
-	var conversion *pgsid.ConversionError
-	var input *CheckInputError
-	if !errors.As(failure, &conversion) || !errors.As(failure, &input) || input.Input != "area" {
+	var sql *pgsid.SQLError
+	if !errors.As(failure, &sql) || sql.SQLState() != "22P03" || sql.Message() != \`invalid number of points in external "polygon" value\` {
 		t.Fatalf("empty polygon: %#v", failure)
 	}
 	if failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue[*pgsid.Polygon](nil)}); plain(failure)["ok"] != false {
