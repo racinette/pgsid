@@ -17,6 +17,7 @@ import { prepareCheckRustGroupParts } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
+  domainChecked,
   domainMessageName,
   hasRuntimePlanning,
   notNullColumns,
@@ -35,7 +36,7 @@ import {
 } from './ast.js'
 import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
-import { isCatalogVectorType } from '../../sql-semantics/expressions.js'
+import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/expressions.js'
 import { rustDeclaredType } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 
@@ -45,7 +46,7 @@ import { rustEnumVariants } from './names.js'
 
 type Prepared = ReturnType<typeof prepareCheckRustGroupParts>['group']
 type PreparedCheck = Prepared['checks'][number]
-type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
+export type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
 
 type RustPlannedCheck = {
   owner: string
@@ -222,6 +223,8 @@ export interface RustCheckSubject {
     typeMod: number
     baseOid: number
     counts?: readonly number[]
+    // An array read as nested vectors of whichever depth the value has.
+    nested?: boolean
   } | null
   /** A PostgreSQL enum's Rust type. */
   enumType: (schema: string, name: string) => RustType
@@ -259,6 +262,55 @@ export const rustInfallibleReadings: ReadonlySet<string> = new Set([
   'EnumValue',
   'NumericValue',
 ])
+
+/**
+ * How the server's reading of a parameter of a type is decided before a statement is sent: through
+ * the type's domain's checks where it is a domain with CHECKs; by no step where no value the Rust
+ * type holds is refused; by the reader the schema generates for the type, `nested` for an array it
+ * takes at any depth; or by none where the evaluator does not read the type.
+ */
+export function rustParameterReading(
+  type: { typeName: string; typeOid: number },
+  catalog: CatalogSnapshot,
+):
+  | { kind: 'domain' | 'infallible' | 'unread' }
+  | {
+      kind: 'reader'
+      nested: boolean
+      resolved: NonNullable<ReturnType<typeof resolveColumnCheckType>>
+    } {
+  const domain = catalog.domains.find((item) => item.oid === type.typeOid)
+  if (domain && domainChecked(domain, catalog.domains)) return { kind: 'domain' }
+  const resolved = resolveColumnCheckType(
+    type,
+    catalog.domains,
+    catalog.enums,
+    catalog.rangeTypes,
+    catalog.compositeTypeGraph,
+  )
+  if (!resolved) return { kind: 'unread' }
+  // A domain's value is read under the innermost type modifier its chain declares.
+  let typeMod = -1
+  const seen = new Set<number>()
+  for (
+    let layer = domain;
+    layer && !seen.has(layer.oid);
+    layer = catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
+  ) {
+    seen.add(layer.oid)
+    if ((layer.baseTypeMod ?? -1) >= 0) typeMod = layer.baseTypeMod!
+  }
+  if (
+    rustInfallibleReadings.has(resolved.rustType) &&
+    (typeMod < 0 || checkTypeModifierCoercion(resolved.type).kind === 'relabel')
+  )
+    return { kind: 'infallible' }
+  return {
+    kind: 'reader',
+    nested: !domain && !isCatalogVectorType(resolved.type) && !!arrayLikeElementType(resolved.type),
+    resolved,
+  }
+}
 
 /**
  * The text representation of a Rust input value whose text conversion under LATIN1 can fail with
@@ -483,43 +535,17 @@ export function payload(
 }
 
 /**
- * The items evaluating one group's checks: for a table, a struct of the columns they read with
- * methods evaluating and validating them and a conversion from the table's row; for a domain,
- * methods on the domain's type.
+ * How generated code reads an input's public value as the evaluator's value of its type, as the
+ * server reads a parameter: `read` gives the value, through the type modifier, and `fault` how
+ * reading it fails what reads it. `field` refers to the input's value as given.
  */
-export function rustCheckItems(
-  plan: RustCheckPlan['groups'][number] | undefined,
+export function rustInputReadings(
   subject: RustCheckSubject,
   context: CheckExecutionContext,
-  owner:
-    | {
-        kind: 'table'
-        table: TableInfo
-        row: string
-        fields: ReadonlyMap<string, { field: string; nullable: boolean }>
-        // Columns of a domain with CHECKs, which the server checks as it reads them, each with the
-        // domain's name as the server's message prints it.
-        domains: readonly { column: string; type: RustType; domain: string }[]
-      }
-    | { kind: 'domain'; domain: DomainInfo; type: string },
-): RustItem[] {
-  const checks = plan?.checks ?? []
-  const routing = plan?.group.routing
-  const values = (...segments: string[]): RustType => rust.path(...subject.values, ...segments)
+  field: (name: string) => RustExpression,
+) {
   const valueExpression = (...segments: string[]) => path(...subject.values, ...segments)
   const runtime = (name: string) => [...subject.values, 'evaluator', 'checkruntime', name]
-  const inputs = [
-    ...new Map(
-      [...(plan?.routed.values() ?? [])]
-        .flatMap((check) => (check.prepared.kind === 'supported' ? check.prepared.inputs : []))
-        .map((input) => [input.name, input]),
-    ).values(),
-  ]
-  // A table's input is its struct's field; a domain's is its value.
-  const field = (name: string): RustExpression =>
-    owner.kind === 'table'
-      ? rust.ref_(rust.field(rust.ident('self'), owner.fields.get(name)!.field))
-      : rust.ref_(rust.ident('value'))
   // A container goes through its converter, which applies the type modifier itself and gives the
   // value or how a part failed it.
   const container = (input: Input, rustType: string): boolean =>
@@ -531,12 +557,9 @@ export function rustCheckItems(
     const base = found.access(rust.ident('value'))
     let converted: RustExpression | null
     if (container(input, rustType)) {
-      const convert = subject.containers.input(
-        input.type,
-        found.typeMod,
-        found.counts ?? [1],
-        rustType,
-      )
+      const convert = found.nested
+        ? subject.containers.nested(input.type)
+        : subject.containers.input(input.type, found.typeMod, found.counts ?? [1], rustType)
       converted = convert
         ? rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.ref_(base))
         : null
@@ -638,6 +661,48 @@ export function rustCheckItems(
     }
     return baseFault
   }
+  return { container, read, fault }
+}
+
+/**
+ * The items evaluating one group's checks: for a table, a struct of the columns they read with
+ * methods evaluating and validating them and a conversion from the table's row; for a domain,
+ * methods on the domain's type.
+ */
+export function rustCheckItems(
+  plan: RustCheckPlan['groups'][number] | undefined,
+  subject: RustCheckSubject,
+  context: CheckExecutionContext,
+  owner:
+    | {
+        kind: 'table'
+        table: TableInfo
+        row: string
+        fields: ReadonlyMap<string, { field: string; nullable: boolean }>
+        // Columns of a domain with CHECKs, which the server checks as it reads them, each with the
+        // domain's name as the server's message prints it.
+        domains: readonly { column: string; type: RustType; domain: string }[]
+      }
+    | { kind: 'domain'; domain: DomainInfo; type: string },
+): RustItem[] {
+  const checks = plan?.checks ?? []
+  const routing = plan?.group.routing
+  const values = (...segments: string[]): RustType => rust.path(...subject.values, ...segments)
+  const valueExpression = (...segments: string[]) => path(...subject.values, ...segments)
+  const runtime = (name: string) => [...subject.values, 'evaluator', 'checkruntime', name]
+  const inputs = [
+    ...new Map(
+      [...(plan?.routed.values() ?? [])]
+        .flatMap((check) => (check.prepared.kind === 'supported' ? check.prepared.inputs : []))
+        .map((input) => [input.name, input]),
+    ).values(),
+  ]
+  // A table's input is its struct's field; a domain's is its value.
+  const field = (name: string): RustExpression =>
+    owner.kind === 'table'
+      ? rust.ref_(rust.field(rust.ident('self'), owner.fields.get(name)!.field))
+      : rust.ref_(rust.ident('value'))
+  const { container, read, fault } = rustInputReadings(subject, context, field)
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(

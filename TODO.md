@@ -580,7 +580,7 @@ expression handled and another not; the suites mostly take one feature at a time
       run did not generate it. Files without the header (hand-written files beside generated ones, as
       a Go package needs for its own methods) are never touched. A source held by an error keeps its
       last output: its paths follow from the source's name.
-- [ ] Decided 2026-12-13: Rust reads every query parameter by its type before the row checks, as Go
+- [x] Decided 2026-12-13: Rust reads every query parameter by its type before the row checks, as Go
       and TypeScript do, not only through the columns it is written to. Today Rust sends
       `UPDATE t SET price = $1 WHERE name = $2` with a bad price, since the text `$2` is undecided.
 - [x] Decided 2026-12-13: Go and TypeScript name the parameter whose reading fails, as Rust's

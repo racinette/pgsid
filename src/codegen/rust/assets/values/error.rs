@@ -65,30 +65,6 @@ impl ParameterReading {
     }
 }
 
-/// A parameter read through the checks of the column it is written to, given that column alone:
-/// the error the server's input raises reading it, before any check runs; undecided where a check's
-/// reading of it is undecided here, as every check reads the same value, or where no check that
-/// could read it was evaluated.
-pub fn read_parameter(parameter: &'static str, evaluations: Vec<CheckEvaluation>) -> Result<bool, QueryError> {
-    let mut failed = None;
-    let (mut evaluated, mut unsupported) = (false, false);
-    for evaluation in evaluations {
-        match (evaluation.read, evaluation.result) {
-            (None, Ok(_)) => evaluated = true,
-            (None, Err(CheckFailure::Unsupported { .. })) => unsupported = true,
-            (None, Err(_)) | (Some(_), Ok(_)) => {}
-            (Some(_), Err(CheckFailure::Sql(error))) => {
-                failed.get_or_insert(error);
-            }
-            (Some(_), Err(_)) => return Ok(false),
-        }
-    }
-    match failed {
-        Some(error) => Err(QueryError::Parameter { parameter, error }),
-        None => Ok(evaluated || !unsupported),
-    }
-}
-
 /// A parameter read as the domain the server's message names `domain`, through the domain's results
 /// in the order its input meets them: the first that rejects it, as the error the server raises
 /// reading the parameter, its NOT NULL constraint's refusal or a check's violation or failure;
@@ -125,8 +101,8 @@ pub fn refuse_domain_null(null: bool, owner: &'static str, message: &'static str
     Err(QueryError::Check(CheckError::NotNull { owner, column: None, error }))
 }
 
-/// A parameter whose reading is not told here: the server's input may refuse a value it is given,
-/// never NULL.
+/// A parameter whose type's input the evaluator does not read: the server's input may refuse a
+/// value it is given, never NULL.
 pub fn given_parameter(given: bool) -> Result<bool, QueryError> {
     Ok(!given)
 }

@@ -22,20 +22,21 @@ pub fn nullness<T>(value: &super::super::CheckValue<T>) -> BoolValue {
 
 /// A part of a domain type that the domain's NOT NULL constraint or one of its CHECKs rejects, which
 /// the server reports naming the domain the part is read as, qualified and quoted as its message
-/// prints it, and the CHECK.
+/// prints it, and the CHECK. `owner` is the domain the constraint is read for, qualified: the
+/// part's own domain for NOT NULL, and the one declaring the CHECK.
 #[derive(Clone, Copy)]
 pub enum Rejection {
-    Null { domain: &'static str },
-    Check { domain: &'static str, constraint: &'static str },
+    Null { domain: &'static str, owner: &'static str },
+    Check { domain: &'static str, owner: &'static str, constraint: &'static str },
 }
 
 fn rejection_error(rejection: Rejection) -> super::super::SqlError {
     match rejection {
-        Rejection::Null { domain } => super::super::SqlError::new(
+        Rejection::Null { domain, .. } => super::super::SqlError::new(
             state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             format!("domain {domain} does not allow null values"),
         ),
-        Rejection::Check { domain, constraint } => super::super::SqlError::new(
+        Rejection::Check { domain, constraint, .. } => super::super::SqlError::new(
             state_code(&make_sql_error(CHECK_VIOLATION)),
             format!("value for domain {domain} violates check constraint \"{constraint}\""),
         ),
@@ -517,6 +518,34 @@ pub fn routed_read(routed: Routed, reads: Vec<super::super::CheckEvaluation>) ->
         Routed::Checks(relation, evaluations) => Routed::Checks(relation, unread.into_iter().chain(evaluations).collect()),
         rejected if unread.is_empty() => rejected,
         Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+    }
+}
+
+/// A query's parameter read by its type's input, as the server reads every parameter before it runs
+/// the statement, `fault` telling how reading a given value fails: a domain constraint a part of it
+/// is read under refuses it, which is that constraint's failure; the input raises another error,
+/// which is the parameter's; or the reading is undecided here, `false`. A NULL is read.
+pub fn parameter_reading<T>(
+    parameter: &'static str,
+    value: &super::super::CheckValue<T>,
+    fault: impl FnOnce() -> Option<Fault>,
+) -> Result<bool, super::super::QueryError> {
+    let fault = match value {
+        super::super::CheckValue::Value(_) => fault(),
+        _ => None,
+    };
+    match fault {
+        None => Ok(true),
+        Some(Fault::Rejected(rejection @ Rejection::Null { owner, .. })) => Err(super::super::QueryError::Check(
+            super::super::CheckError::NotNull { owner, column: None, error: rejection_error(rejection) },
+        )),
+        Some(Fault::Rejected(Rejection::Check { domain, owner, constraint })) => Err(super::super::QueryError::Check(
+            super::super::CheckError::DomainViolation { domain, owner, constraint },
+        )),
+        Some(fault) => match reading_result(parameter, fault) {
+            Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
+            _ => Ok(false),
+        },
     }
 }
 
@@ -1167,6 +1196,7 @@ const CHECK_VIOLATION: u32 = 3505720;
 pub fn domain_cell(
     base: Result<ArrayElement, Fault>,
     domain: &'static str,
+    owner: &'static str,
     null: bool,
     not_null: bool,
     decided: Vec<Decided>,
@@ -1177,27 +1207,29 @@ pub fn domain_cell(
     } else {
         planned
     };
-    first_rejection(domain, &decided[..plan_count])?;
+    first_rejection(domain, owner, &decided[..plan_count])?;
     let base = base?;
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return Ok(base);
     }
     if null && not_null {
-        return Err(Fault::Rejected(Rejection::Null { domain }));
+        return Err(Fault::Rejected(Rejection::Null { domain, owner }));
     }
-    first_rejection(domain, &decided[plan_count..])?;
+    first_rejection(domain, owner, &decided[plan_count..])?;
     Ok(base)
 }
 
 /// The first of the checks that rejects the value or leaves it undecided, if any.
-fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Fault> {
+fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided]) -> Result<(), Fault> {
     for item in decided {
         match &item.decision {
             Decision::True | Decision::Null => {}
-            Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
+            Decision::False => {
+                return Err(Fault::Rejected(Rejection::Check { domain, owner: item.owner, constraint: item.constraint }))
+            }
             Decision::Error(error) => return Err(Fault::Error(error.clone())),
             Decision::Reading(_, fault) => return Err(fault.clone()),
-            Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain })),
+            Decision::NullRefused(_) => return Err(Fault::Rejected(Rejection::Null { domain, owner })),
             Decision::Database { .. } => return Err(Fault::Database),
             Decision::Unsupported(_) => return Err(Fault::Unsupported),
         }

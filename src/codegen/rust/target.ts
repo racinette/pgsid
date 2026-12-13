@@ -139,6 +139,7 @@ export function createRustCodegenTarget(
                         unions: rustDimensionUnions(config, input.declaredDimensions),
                       }
                     : undefined,
+                  queries ? input.parameterTypes : undefined,
                 ).map((artifact) => ({ ...artifact, kind: 'schema' })),
                 diagnostics: [],
               }

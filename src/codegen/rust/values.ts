@@ -82,10 +82,16 @@ const source = (name: string): string => {
 export const rustValueArtifacts = (
   directory: string,
   items: readonly RustItem[],
-  needs: { evaluator?: boolean; unions?: readonly string[]; checks?: RustSourceModule } = {},
+  needs: {
+    evaluator?: boolean
+    unions?: readonly string[]
+    checks?: RustSourceModule
+    // The readers of the types query parameters have, a module of their own.
+    parameters?: readonly RustItem[]
+  } = {},
 ): { path: string; content: string }[] => {
   // What the items' paths name after a segment, such as the values module's or the evaluator's.
-  const paths = items.flatMap(rustItemPaths)
+  const paths = [...items, ...(needs.parameters ?? [])].flatMap(rustItemPaths)
   const after = (segment: string): string[][] =>
     paths.flatMap((path) =>
       path.flatMap((name, index) =>
@@ -114,15 +120,21 @@ export const rustValueArtifacts = (
         source('mod.rs') +
         (evaluator ? source('evaluator-mod.rs') : '') +
         (values ? source('evaluator-values-mod.rs') : '') +
-        (unions.length
-          ? `\n${printRustFile(
-              unions.flatMap((name): RustItem[] => [
+        (unions.length || needs.parameters?.length
+          ? `\n${printRustFile([
+              ...unions.flatMap((name): RustItem[] => [
                 { kind: 'mod', name: name.toLowerCase() },
                 { kind: 'use', visibility: 'pub', path: `${name.toLowerCase()}::${name}` },
               ]),
-            )}`
+              ...(needs.parameters?.length
+                ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
+                : []),
+            ])}`
           : ''),
     },
+    ...(needs.parameters?.length
+      ? [{ path: join(directory, 'parameters.rs'), content: printRustFile(needs.parameters) }]
+      : []),
     ...unions.map((name) => ({
       path: join(directory, `${name.toLowerCase()}.rs`),
       content: printRustFile(dimensionUnion(name)),

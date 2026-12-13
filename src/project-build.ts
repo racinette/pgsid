@@ -193,9 +193,24 @@ export async function reconcileProjectBuild(
         ...query.definition.dimensions.columns.values(),
       ])
       .map((mapping) => mapping.dimensions)
+    const parameterTypes = [
+      ...new Map(
+        Object.values(analysis.state.analyses)
+          .filter((item) => item.writeLineage?.length)
+          .flatMap((item) =>
+            (item.description?.parameterTypeOids ?? []).map((typeOid, index) => ({
+              typeName: item.description?.parameterTypes?.[index] ?? 'unknown',
+              typeOid,
+            })),
+          )
+          .map((type) => [type.typeOid, type]),
+      ).values(),
+    ].sort((left, right) => left.typeOid - right.typeOid)
     for (const target of options.targets) {
       if (!target.renderSchema) continue
-      const renderKey = hash(JSON.stringify([target.key, options.schema.key, declaredDimensions]))
+      const renderKey = hash(
+        JSON.stringify([target.key, options.schema.key, declaredDimensions, parameterTypes]),
+      )
       let rendered = previous.schemaRenderCache[target.id]
       if (rendered?.key === renderKey) renderCacheHits++
       else {
@@ -206,6 +221,7 @@ export async function reconcileProjectBuild(
             relations: options.schema.relations,
             ...(options.schema.domains ? { domains: options.schema.domains } : {}),
             declaredDimensions,
+            parameterTypes,
           }),
         }
         renderCacheMisses++

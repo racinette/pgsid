@@ -16,13 +16,11 @@ import {
   checkParameterTypes,
   domainChecked,
   domainMessageName,
-  inParameterOrder,
   parameterDomainConstraints,
   planCheckInputs,
-  resolveColumnCheckType,
   serverCheckGroups,
 } from '../shared/check-inputs.js'
-import { rustInfallibleReadings } from './checks.js'
+import { rustParameterReading } from './checks.js'
 import {
   printRustFile,
   printRustType,
@@ -626,10 +624,10 @@ const checkInputs = (
 }
 
 // The checks a write makes before it sends its statement, in the order the server meets them:
-// each parameter read in order, a parameter written to a column through that column's input and a
-// domain's through the domain's, then each row the statement writes against its table's
-// constraints. Each is a step of the statement's reading, which rejects the statement where it
-// is decided to fail and leaves every step after it to the server where it is undecided.
+// each parameter read in order by its type's input, a domain's through the domain's, then each row
+// the statement writes against its table's constraints. Each is a step of the statement's reading,
+// which rejects the statement where it is decided to fail and leaves every step after it to the
+// server where it is undecided.
 function writeChecks(
   analysis: QueryAnalysisItem,
   catalog: CatalogSnapshot,
@@ -677,7 +675,11 @@ function writeChecks(
   // Whether the parameter holds a value: an optional one where it is set.
   const set = (number: number): RustExpression =>
     optional(number) ? rust.method(parameter(number), 'is_some') : rust.bool(true)
-  const name = (number: number) => parameters[number - 1]?.source ?? `$${number}`
+  // A parameter as a failure names it: by the query's name for it, else as the server does.
+  const names = new Map(
+    analysis.query.definition.parameters.map((item) => [item.index, item.name] as const),
+  )
+  const name = (number: number) => names.get(number) ?? `$${number}`
   const tablePlans = plans.flatMap((plan) => {
     const input = inputs(plan.table)
     return input &&
@@ -702,73 +704,138 @@ function writeChecks(
     fields: fields.map(({ name: column, value }) => ({ name: rustFieldName(column), value })),
     base: rust.call(rust.expressionPath('Default', 'default')),
   })
-  // A parameter read through each column of an input it is given to, alone.
-  const tableReads = new Map<number, RustExpression[]>()
-  for (const { plan, input } of tablePlans)
-    for (const { column, parameter: number, value } of columnValues(input, plan.written))
-      tableReads.set(number, [
-        ...(tableReads.get(number) ?? []),
-        rust.call(
-          pgsid('read_parameter'),
-          rust.string(name(number)),
-          rust.method(inputOf(input, [{ name: column, value }]), 'evaluate'),
-        ),
-      ])
-  // A parameter written to a column of a domain with CHECKs, read as that domain.
+  // A parameter of a domain with CHECKs, read through the domain's input, which checks it.
   const domainReads = new Map(
-    inParameterOrder(
-      plans.flatMap((plan) =>
-        plan.domainColumns.flatMap(({ name: column, parameter: number }) => {
-          const typeOid = plan.table.columns.find((item) => item.name === column)?.typeOid
-          const domain = catalog.domains.find((item) => item.oid === typeOid)
-          if (!domain || !domainChecked(domain, catalog.domains)) return []
-          const type = rustDeclaredType(domain.schema, domain.name, context) as {
-            kind: 'path'
-            path: string[]
-          }
-          const value = given(number, type, true)
-          return value ? [{ parameter: number, domain, type, value }] : []
-        }),
-      ),
-    ).map(({ parameter: number, domain, type, value }) => [
-      number,
-      rust.call(
-        pgsid('read_domain_parameter'),
-        rust.string(name(number)),
-        rust.string(domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)),
-        rust.call(rust.expressionPath(...type.path, 'check_constraints'), value),
-      ),
-    ]),
+    parameters.flatMap((_, index) => {
+      const number = index + 1
+      const { domain, checked } = parameterDomainConstraints(
+        oids?.[index],
+        analysis.description?.types,
+        catalog.domains,
+      )
+      if (!domain || !checked) return []
+      const type = rustDeclaredType(domain.schema, domain.name, context) as {
+        kind: 'path'
+        path: string[]
+      }
+      const value = given(number, type, true)
+      return value
+        ? [
+            [
+              number,
+              rust.call(
+                pgsid('read_domain_parameter'),
+                rust.string(name(number)),
+                rust.string(
+                  domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers),
+                ),
+                rust.call(rust.expressionPath(...type.path, 'check_constraints'), value),
+              ),
+            ] as const,
+          ]
+        : []
+    }),
   )
+  // A parameter read by its type's input, through the reader the schema holds for the type, which
+  // takes an array's nested vectors whatever their depth.
+  const typeRead = (number: number, oid: number): RustExpression => {
+    const reader = (value: RustExpression) =>
+      rust.call(pgsid('parameters', `read_${oid}`), rust.string(name(number)), value)
+    const type = parameters[number - 1]!.type
+    const inner = optional(number) && type.kind === 'path' ? type.generics![0]! : type
+    const named = inner.kind === 'path' ? inner.path.at(-1)! : ''
+    const counts = /^Array\d(?:Or\d)+$/u.test(named)
+      ? named.slice('Array'.length).split('Or')
+      : null
+    if (counts) {
+      const variant = (count: string, body: RustExpression) => ({
+        pattern: {
+          kind: 'tuple-struct' as const,
+          path: [...(inner as { path: string[] }).path, `D${count}`],
+          items: [rust.binding('value')],
+        },
+        body,
+      })
+      const read = reader(rust.call(pgsid('CheckValue', 'Value'), rust.ident('value')))
+      return optional(number)
+        ? {
+            kind: 'match',
+            value: rust.method(parameter(number), 'as_ref'),
+            arms: [
+              {
+                pattern: { kind: 'path', path: ['None'] },
+                body: rust.call(rust.ident('Ok'), rust.bool(true)),
+              },
+              ...counts.map((count) => ({
+                ...variant(count, read),
+                pattern: {
+                  kind: 'tuple-struct' as const,
+                  path: ['Some'],
+                  items: [variant(count, read).pattern],
+                },
+              })),
+            ],
+          }
+        : {
+            kind: 'match',
+            value: rust.ref_(parameter(number)),
+            arms: counts.map((count) => variant(count, read)),
+          }
+    }
+    // A fixed depth beyond one is a newtype of the nested vectors.
+    if (/^D\d$/u.test(named))
+      return reader(
+        optional(number)
+          ? rust.call(
+              pgsid('CheckValue', 'from'),
+              rust.method(rust.method(parameter(number), 'as_ref'), 'map', {
+                kind: 'closure',
+                parameters: [{ pattern: rust.binding('value') }],
+                body: rust.ref_(rust.field(rust.ident('value'), '0')),
+              }),
+            )
+          : rust.call(pgsid('CheckValue', 'Value'), rust.ref_(rust.field(parameter(number), '0'))),
+      )
+    return reader(
+      optional(number)
+        ? rust.call(pgsid('CheckValue', 'from'), rust.method(parameter(number), 'as_ref'))
+        : rust.call(pgsid('CheckValue', 'Value'), rust.ref_(parameter(number))),
+    )
+  }
   // The last parameter a check runs after: every one where a row is checked, else the last
   // parameter read as a domain.
   const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())
   const steps: RustExpression[] = []
   let stopped = false
-  for (let number = 1; number <= last && !stopped; number++) {
-    const { domain, checked, notNull, within } = parameterDomainConstraints(
-      oids?.[number - 1],
+  for (let number = 1; number <= last; number++) {
+    const oid = oids?.[number - 1]
+    const { domain, checked, notNull } = parameterDomainConstraints(
+      oid,
       analysis.description?.types,
       catalog.domains,
     )
-    const read = tableReads.has(number)
-    const domainRead = domainReads.has(number)
-    // A parameter no input reads is read by its type's input all the same, which refuses no value
-    // of some types.
-    const resolved = resolveColumnCheckType(
-      { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oids?.[number - 1] ?? 0 },
-      catalog.domains,
-      catalog.enums,
-      catalog.rangeTypes,
-      catalog.compositeTypeGraph,
-    )
-    const untouched = !read && !domainRead && !checked
-    if (untouched && !(resolved && rustInfallibleReadings.has(resolved.rustType)))
-      steps.push(rust.call(pgsid('given_parameter'), set(number)))
+    const domainStep = domainReads.get(number)
+    if (domainStep) {
+      steps.push(domainStep)
+      continue
+    }
     // A domain parameter whose checks are not run here may be refused by them: nothing after it
     // is decided here.
-    if (domain && checked && !domainRead) stopped = true
-    else if (domain && notNull && !domainRead && optional(number))
+    if (domain && checked) {
+      stopped = true
+      break
+    }
+    const reading =
+      oid === undefined
+        ? ({ kind: 'unread' } as const)
+        : rustParameterReading(
+            { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid },
+            catalog,
+          )
+    if (reading.kind === 'reader') steps.push(typeRead(number, oid!))
+    else if (reading.kind !== 'infallible')
+      steps.push(rust.call(pgsid('given_parameter'), set(number)))
+    if (domain && notNull && optional(number))
       steps.push(
         rust.call(
           pgsid('refuse_domain_null'),
@@ -779,14 +846,6 @@ function writeChecks(
           ),
         ),
       )
-    // A value holding a constrained domain's value within it is read through that domain's
-    // input, which may refuse it.
-    else if (!domain && within && !read && !untouched)
-      steps.push(rust.call(pgsid('given_parameter'), set(number)))
-    if (stopped) break
-    steps.push(...(tableReads.get(number) ?? []))
-    const domainStep = domainReads.get(number)
-    if (domainStep) steps.push(domainStep)
   }
   // Then each row against its table's constraints, a column given a value, NULL where the
   // statement writes NULL, or, where a NOT NULL constraint reads only whether it is NULL, NULL or

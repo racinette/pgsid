@@ -7,8 +7,9 @@ or the path the schema configuration gives when the tree lives elsewhere.
 Queries therefore need the schema tree, which also holds the values module
 every query's types come from. Because query modules are rendered apart from
 the tree, the values module holds whatever a query may name once queries are
-configured: the CHECK evaluator's numeric and text-search values, and the
-dimension enums of every set of counts the mappings declare or share.
+configured: the CHECK evaluator's numeric and text-search values, the
+dimension enums of every set of counts the mappings declare or share, and a
+reader of each type a writing query's parameter has whose reading may fail.
 
 ## What a query generates
 
@@ -27,13 +28,21 @@ one of the query's groups describes.
 
 A function writing rows reads its parameters and checks those rows before it
 sends the statement, in the order the server meets them, whatever its command.
-A parameter written to a column of a table with CHECK constraints is read as
-the table's input reads that column, a parameter of a domain with CHECKs
-through the domain's checks, and a parameter of another type whose reading may
-fail is undecided wherever it holds a value. Each row then meets its table's
-constraints, told which columns the statement leaves to the database that are
-never NULL and which an UPDATE keeps. Once a step is undecided the server
-decides the rest, and the statement is sent.
+The server reads every parameter by its type's input before it runs the
+statement, so each is read that way in turn, whether the statement writes it
+to a column or only filters by it: a parameter of a domain with CHECKs through
+the domain's checks, any other through the reader the schema tree holds for its
+type, which reads a value as a CHECK input reads a column of that type, an
+array whatever its depth. A domain constraint that refuses a part of a
+parameter as it is read fails as that constraint, and any other refusal as the
+parameter, named as the query names it or, where it is positional, as the
+server does. A type no value of whose Rust type the input refuses is not read,
+and a parameter of a type the evaluator does not read is undecided wherever it
+holds a value. Each row then meets its table's constraints, each value it is
+given read through its column's type modifier, told which columns the
+statement leaves to the database that are never NULL and which an UPDATE
+keeps. Once a step is undecided the server decides the rest, and the statement
+is sent.
 
 ## Parameter and column types
 

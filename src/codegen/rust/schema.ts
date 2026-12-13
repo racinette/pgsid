@@ -31,11 +31,19 @@ import {
   rustRowTypeRelations,
   rustSchemaModule,
   rustValues,
+  UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
 import { rustValueArtifacts } from './values.js'
 import { domainMessageName } from '../shared/check-inputs.js'
-import { planRustChecks, rustCheckItems, type RustCheckPlan } from './checks.js'
+import {
+  planRustChecks,
+  rustCheckItems,
+  rustInputReadings,
+  rustParameterReading,
+  type Input,
+  type RustCheckPlan,
+} from './checks.js'
 
 type Artifact = { path: string; content: string }
 
@@ -986,6 +994,128 @@ function rustBaseAccess(
 }
 
 /**
+ * A reader of each type a writing query's parameter has whose reading may fail, which a query calls
+ * before it sends its statement: the server reads every parameter by its type's input first. A
+ * reader gives the error that input raises, else whether the reading is decided here.
+ */
+function parameterReaders(
+  types: readonly { typeName: string; typeOid: number }[],
+  catalog: CatalogSnapshot,
+  checkPlan: RustCheckPlan,
+  literalDomain: (domain: DomainInfo) => boolean,
+  context: RustTypeContext,
+): RustItem[] {
+  const values = rustValuesPath(context)
+  const valueExpression = (...segments: string[]): RustExpression => ({
+    kind: 'path',
+    path: [...values, ...segments],
+  })
+  const deref = (value: RustExpression): RustExpression => ({
+    kind: 'unary',
+    operator: '*',
+    operand: value,
+  })
+  return types.flatMap((type): RustItem[] => {
+    const reading = rustParameterReading(type, catalog)
+    if (reading.kind !== 'reader') return []
+    let parameterType: RustType
+    try {
+      parameterType = resolveRustColumnType(
+        { typeName: type.typeName, typeOid: 0 },
+        undefined,
+        catalog,
+        context,
+      )
+    } catch (error) {
+      if (error instanceof UnsupportedRustTypeError) return []
+      throw error
+    }
+    // An array is taken as nested vectors of any depth, each element optional.
+    const element =
+      reading.nested && parameterType.kind === 'path' ? parameterType.generics?.[0] : undefined
+    if (reading.nested && !element) return []
+    const base = rustBaseAccess(type.typeOid, -1, catalog, literalDomain)
+    const input: Input = {
+      name: 'value',
+      rustName: 'reading',
+      type: reading.resolved.type,
+      rustType: reading.resolved.rustType,
+      ...(reading.resolved.enum ? { enum: reading.resolved.enum } : {}),
+    }
+    const { read, fault } = rustInputReadings(
+      {
+        values,
+        catalog,
+        containers: checkPlan.containers,
+        enumType: (schema, name) => rustDeclaredType(schema, name, context),
+        input: () => ({
+          type: parameterType,
+          ...base,
+          ...(element
+            ? { access: (value: RustExpression) => deref(deref(value)), nested: true }
+            : {}),
+        }),
+      },
+      checkPlan.context,
+      () => rust.ref_(rust.ident('value')),
+    )
+    const value = read(input, input.rustType)
+    const taken = element ? rust.path('N') : parameterType
+    return [
+      {
+        kind: 'fn',
+        name: `read_${type.typeOid}`,
+        visibility: 'pub',
+        doc: `Reads a parameter of ${type.typeName} as the server's input reads it.`,
+        ...(element
+          ? {
+              generics: [
+                { name: 'N', bounds: [rust.generic([...values, 'dims', 'Nested'], element)] },
+              ],
+            }
+          : {}),
+        parameters: [
+          {
+            pattern: rust.binding('parameter'),
+            type: rust.ref(rust.path('str'), 'static'),
+          },
+          {
+            pattern: rust.binding('value'),
+            type: rust.generic([...values, 'CheckValue'], rust.ref(taken)),
+          },
+        ],
+        result: rust.generic('Result', rust.path('bool'), rust.path(...values, 'QueryError')),
+        body: [
+          rust.return(
+            rust.call(
+              valueExpression('evaluator', 'checks', 'parameter_reading'),
+              rust.ident('parameter'),
+              rust.ref_(rust.ident('value')),
+              {
+                kind: 'closure',
+                parameters: [],
+                body: value
+                  ? {
+                      kind: 'block',
+                      statements: [
+                        rust.let('reading', value),
+                        rust.return(fault(input, input.rustType, rust.ident('reading'))),
+                      ],
+                    }
+                  : rust.call(
+                      rust.ident('Some'),
+                      valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
+                    ),
+              },
+            ),
+          ),
+        ],
+      },
+    ]
+  })
+}
+
+/**
  * The generated module tree for a catalog: a module per schema holding its enums, composite
  * types, domains and table rows, and the values module they use, under `directory`.
  */
@@ -996,6 +1126,7 @@ export function renderRustSchemaArtifacts(
   relations: SchemaRelationAnalyses = {},
   domainLiterals: SchemaDomainLiterals = {},
   needs?: Parameters<typeof rustValueArtifacts>[2],
+  parameterTypes?: readonly { typeName: string; typeOid: number }[],
 ): Artifact[] {
   const mappings = config?.sql.codegen?.rust?.mappings.column ?? {}
   const checkPlan = planRustChecks(catalog, config, (domain) => literalDomain(domain))
@@ -1157,8 +1288,21 @@ export function renderRustSchemaArtifacts(
       join(directory, 'pgsid'),
       artifacts.flatMap((artifact) => artifact.items),
       (() => {
+        // The readers name the converters they read through, which the checks module then holds;
+        // without one no query checks what it writes.
+        const parameters = checkPlan.groups.length
+          ? parameterReaders(parameterTypes ?? [], catalog, checkPlan, literalDomain, {
+              depth: 2,
+              modules,
+              searchPath: config?.sql.searchPath ?? ['public'],
+            })
+          : []
         const checks = checkPlan.module()
-        return { ...needs, ...(checks ? { checks } : {}) }
+        return {
+          ...needs,
+          ...(checks ? { checks } : {}),
+          ...(parameters.length ? { parameters } : {}),
+        }
       })(),
     ),
   ]

@@ -94,14 +94,8 @@ impl UpdateEventRow {
 /// Runs UpdateEvent and reads its first row, if it returns one.
 pub async fn update_event(client: &impl tokio_postgres::GenericClient, params: &UpdateEventParams) -> Result<Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
     let mut reading = crate::db::pgsid::ParameterReading::default();
-    reading.check(crate::db::pgsid::read_parameter("payload", crate::db::public::EventsCheckInput {
-        payload: crate::db::pgsid::CheckValue::Value(params.payload.clone()),
-        ..Default::default()
-    }.evaluate()))?;
-    reading.check(crate::db::pgsid::read_parameter("note", crate::db::public::EventsCheckInput {
-        note: crate::db::pgsid::CheckValue::from(params.note.clone()),
-        ..Default::default()
-    }.evaluate()))?;
+    reading.check(crate::db::pgsid::parameters::read_3802("payload", crate::db::pgsid::CheckValue::Value(&params.payload)))?;
+    reading.check(crate::db::pgsid::parameters::read_25("note", crate::db::pgsid::CheckValue::from(params.note.as_ref())))?;
     reading.check(crate::db::public::EventsCheckInput {
         payload: crate::db::pgsid::CheckValue::Value(params.payload.clone()),
         note: crate::db::pgsid::CheckValue::from(params.note.clone()),

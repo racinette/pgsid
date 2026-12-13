@@ -291,6 +291,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           'domain_cell',
           base,
           rust.string(domainMessageName(domain, options.context.quoteAllIdentifiers)),
+          rust.string(`${domain.schema}.${domain.name}`),
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
           checks.length
@@ -326,35 +327,37 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
    * A converter of an array with the dimension counts its column declares: nested vectors of one
    * count, or the enum of several.
    */
+  // An array's value from nested vectors `nested` refers to, its elements read through `convert`.
+  const arrayRead = (item: string, convert: string, nested: RustExpression): RustExpression => {
+    const array = call(
+      'array',
+      nested,
+      rust.string(arrayElementIdentity(item)),
+      rust.number(arrayElementFamily(item)!),
+      rust.ident(convert),
+    )
+    if (!compositeProfile(item)) return array
+    const plan = compositePlan(item)
+    return plan
+      ? rust.method(array, 'map', {
+          kind: 'closure',
+          parameters: [{ pattern: rust.binding('array') }],
+          body: call(
+            'array_from_coerced_composite_plan',
+            rust.ident('array'),
+            rust.string(arrayElementIdentity(item)),
+            plan,
+          ),
+        })
+      : array
+  }
   const array = (type: string, counts: readonly number[], typeMod = -1): string | null =>
     define(`array\0${typeMod}\0${counts.join(',')}\0${type}`, (name) => {
       const item = arrayLikeElementType(type)!
       const elementType = publicType(item)
       const convert = element(item, typeMod)
       if (!elementType || !convert) return null
-      const read = (nested: RustExpression): RustExpression => {
-        const array = call(
-          'array',
-          nested,
-          rust.string(arrayElementIdentity(item)),
-          rust.number(arrayElementFamily(item)!),
-          rust.ident(convert),
-        )
-        if (!compositeProfile(item)) return array
-        const plan = compositePlan(item)
-        return plan
-          ? rust.method(array, 'map', {
-              kind: 'closure',
-              parameters: [{ pattern: rust.binding('array') }],
-              body: call(
-                'array_from_coerced_composite_plan',
-                rust.ident('array'),
-                rust.string(arrayElementIdentity(item)),
-                plan,
-              ),
-            })
-          : array
-      }
+      const read = (nested: RustExpression): RustExpression => arrayRead(item, convert, nested)
       if (compositeProfile(item) && !compositePlan(item)) return null
       const sorted = [...counts].sort((left, right) => left - right)
       const parameter = arrayType(type, counts)!
@@ -676,7 +679,33 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           }
         : null
     })
-  return { input, items }
+  /**
+   * A converter of an array of the spelled type, with no type modifier, from nested vectors of
+   * any depth: `fn<N: Nested<Option<T>>>(&N) -> Result<ArrayValue, Fault>`.
+   */
+  const nested = (type: string): string | null =>
+    define(`nested\0${type}`, (name) => {
+      const item = arrayLikeElementType(type)
+      const elementType = item && publicType(item)
+      const convert = item && element(item)
+      if (!item || !elementType || !convert) return null
+      if (compositeProfile(item) && !compositePlan(item)) return null
+      return {
+        kind: 'fn',
+        name,
+        visibility: 'pub',
+        generics: [
+          {
+            name: 'N',
+            bounds: [rust.generic([...values, 'dims', 'Nested'], rust.option(elementType))],
+          },
+        ],
+        parameters: [{ pattern: rust.binding('value'), type: rust.ref(rust.path('N')) }],
+        result: result(rust.path('ArrayValue')),
+        body: [rust.return(arrayRead(item, convert, rust.ident('value')))],
+      }
+    })
+  return { input, nested, items }
 }
 
 export type RustCheckContainers = ReturnType<typeof createRustCheckContainers>

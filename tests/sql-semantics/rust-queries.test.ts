@@ -29,6 +29,9 @@ CREATE TABLE plans (id int PRIMARY KEY, tier text NOT NULL CHECK (tier IN ('free
 CREATE TABLE grids (id int PRIMARY KEY, cells int[], wide int[]);
 CREATE TABLE spans (id int PRIMARY KEY, low int NOT NULL, high int NOT NULL, label text,
   CONSTRAINT spans_ordered CHECK (low <= high), CONSTRAINT spans_label CHECK (length(label) < 4));
+CREATE TABLE products (name text PRIMARY KEY, price numeric NOT NULL CONSTRAINT products_price CHECK (price > 0));
+CREATE DOMAIN dpos AS integer CONSTRAINT dpos_positive CHECK (VALUE > 0);
+CREATE TABLE baskets (id int PRIMARY KEY, counts dpos[], total int NOT NULL CONSTRAINT baskets_total CHECK (total >= 0));
 `
 const seed = `INSERT INTO accounts VALUES (1, 'ann'), (2, 'bob'), (3, 'cat');
 INSERT INTO payments VALUES (10, 1, 'paid', '2026-01-02'), (11, 1, 'pending', NULL), (12, 2, 'refunded', NULL);
@@ -37,6 +40,8 @@ INSERT INTO contacts VALUES (1, 'a@x', NULL), (2, NULL, '555');
 INSERT INTO levels VALUES (1, -1, 'banned'), (2, 3, NULL);
 INSERT INTO flags VALUES (1, true, '2026-01-01'), (2, false, NULL);
 INSERT INTO shipments VALUES (20, 1, 'paid', '2026-02-03', true, 'r-1'), (21, 2, 'pending', NULL, false, NULL);
+INSERT INTO products VALUES ('widget', 3), ('é', 4);
+INSERT INTO baskets VALUES (1, '{1}', 1);
 `
 const queries = `-- name: ListAccountPayments :many
 SELECT a.id, a.name, p.id AS payment_id, p.kind, p.paid_at FROM accounts a LEFT JOIN payments p ON p.account_id = a.id ORDER BY a.id, p.id;
@@ -76,6 +81,12 @@ INSERT INTO spans (id, low, high, label) VALUES (@id, @low, @high, @label) RETUR
 UPDATE spans SET low = @low, high = @high WHERE id = @id;
 -- name: MoveSpansReturning :many
 UPDATE spans SET low = @low, high = @high, label = @label WHERE id = @id RETURNING id, low, high;
+-- name: SetPrice :execrows
+UPDATE products SET price = @price WHERE name = @name;
+-- name: SetPriceAt :execrows
+UPDATE products SET price = $1 WHERE name = $2;
+-- name: FillBasket :execrows
+UPDATE baskets SET counts = @counts, total = @total WHERE id = @id;
 `
 
 // The generated query functions against the server through tokio-postgres: each group of a row
@@ -87,8 +98,8 @@ mod queries {
 }
 
 use chrono::NaiveDate;
-use db::pgsid::{Array1Or2, Date, Numeric, QueryError, D2};
-use db::public::PayKind;
+use db::pgsid::{Array1Or2, CheckError, Date, Numeric, QueryError, D2};
+use db::public::{Dpos, PayKind};
 use queries::groups::*;
 
 fn day(year: i32, month: u32, date: u32) -> Date {
@@ -233,6 +244,64 @@ async fn main() {
     check!(failures, move_spans(&client, &MoveSpansParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
     check!(failures, add_span_returning(&client, &AddSpanReturningParams { id: 3, low: 1, high: 2, label: label("éééé") }).await.map_err(short), Err(true));
     check!(failures, move_spans_returning(&client, &MoveSpansReturningParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
+
+    // The server reads every parameter by its type before it checks a row, a WHERE parameter's
+    // too: a price the CHECK refuses is refused unsent once the name is read, a name the server
+    // cannot read is refused first, and a name whose reading the server encoding decides leaves the
+    // statement to the server. Each unsent statement fails on the server with the same message.
+    async fn server(client: &mut tokio_postgres::Client, price: &Numeric, name: &str) -> String {
+        let db = client.transaction().await.unwrap();
+        let message = match db.execute(SET_PRICE_SQL, &[price, &name]).await {
+            Ok(_) => "accepted".to_owned(),
+            Err(error) => error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned()),
+        };
+        db.rollback().await.unwrap();
+        message
+    }
+    let mut client = client;
+    let refused = set_price(&client, &SetPriceParams { price: price("-1"), name: Some("widget".to_owned()) }).await;
+    check!(failures, rejection(refused), Some(server(&mut client, &price("-1"), "widget").await));
+    let unread = set_price(&client, &SetPriceParams { price: price("-1"), name: Some("a\0b".to_owned()) }).await;
+    check!(
+        failures,
+        match unread {
+            Err(QueryError::Parameter { parameter, error }) => Some((parameter, error.code().to_owned(), error.message().to_owned())),
+            _ => None,
+        },
+        Some(("name", "22021".to_owned(), server(&mut client, &price("-1"), "a\0b").await))
+    );
+    let undecided = |error: QueryError| match error {
+        QueryError::Database(error) => error.as_db_error().map(|db| db.constraint() == Some("products_price")).unwrap_or(false),
+        _ => false,
+    };
+    check!(failures, set_price(&client, &SetPriceParams { price: price("-1"), name: Some("é".to_owned()) }).await.map_err(undecided), Err(true));
+    check!(failures, set_price(&client, &SetPriceParams { price: price("5"), name: Some("widget".to_owned()) }).await.unwrap(), 1);
+    // A positional parameter is named as the server names it.
+    check!(
+        failures,
+        match set_price_at(&client, &SetPriceAtParams { param_1: price("-1"), param_2: Some("a\0b".to_owned()) }).await {
+            Err(QueryError::Parameter { parameter, .. }) => Some(parameter),
+            _ => None,
+        },
+        Some("$2")
+    );
+    // A domain's CHECK refusing an element of an array parameter as the server reads it is that
+    // constraint's failure, not the parameter's.
+    let db = client.transaction().await.unwrap();
+    let counts = Some(vec![Some(Dpos(2)), Some(Dpos(-1))]);
+    let refused = match db.execute(FILL_BASKET_SQL, &[&counts, &5i32, &Some(1i32)]).await {
+        Ok(_) => "accepted".to_owned(),
+        Err(error) => error.as_db_error().map_or_else(|| error.to_string(), |db| db.message().to_owned()),
+    };
+    db.rollback().await.unwrap();
+    check!(
+        failures,
+        match fill_basket(&client, &FillBasketParams { counts, total: -1, id: Some(1) }).await {
+            Err(QueryError::Check(error @ CheckError::DomainViolation { owner: "public.dpos", constraint: "dpos_positive", .. })) => Some(error.to_string()),
+            _ => None,
+        },
+        Some(refused)
+    );
 
     if failures > 0 {
         std::process::exit(1);
