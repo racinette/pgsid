@@ -193,6 +193,14 @@ the table or domain declaring the check, so one failure type catches a
 rejection wherever it comes from, and query prevalidation returns the failure
 as the validation gives it.
 
+Query prevalidation that finds the server would fail reading a parameter, as
+its type's input or its encoding conversion refuses the value, returns an error
+naming the parameter as the query names it, or `$1` where it has no name. It
+carries the SQL error's message and SQLSTATE and unwraps to it, so unwrapping
+finds either; its fields are unexported and set only by its constructor, which
+panics on an empty name or a missing error. A constraint's failure, a domain's
+check or NOT NULL included, names no parameter.
+
 A NOT NULL column of a nullable domain gives its value to the domain's checks
 in the domain's nullable type. A column mapped to a Go type that is neither its
 domain's nor that type's non-null form meets only the table's checks, and its

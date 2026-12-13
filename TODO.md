@@ -583,7 +583,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Decided 2026-12-13: Rust reads every query parameter by its type before the row checks, as Go
       and TypeScript do, not only through the columns it is written to. Today Rust sends
       `UPDATE t SET price = $1 WHERE name = $2` with a bad price, since the text `$2` is undecided.
-- [ ] Decided 2026-12-13: Go and TypeScript name the parameter whose reading fails, as Rust's
+- [x] Decided 2026-12-13: Go and TypeScript name the parameter whose reading fails, as Rust's
       `QueryError::Parameter { parameter, error }` does. Go: an error naming the parameter that
       unwraps to the SqlError; TypeScript: the failed result carries `parameter`.
 

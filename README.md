@@ -244,6 +244,15 @@ Where validation runs:
   server would raise: in TypeScript a failed result, in Go the validator's
   error, in Rust `QueryError::Check` (a constraint) or `QueryError::Parameter`
   (a parameter the server cannot read). One that is undecided is sent.
+- A parameter the server cannot read, such as text holding a NUL byte or a
+  number out of its type's range, is the one the server names in the error's
+  context, and the failure names it by the query's name for it (in TypeScript
+  and Go, `$1` where it has none): a TypeScript failed result carries it as
+  `parameter` beside the `sql` error; in Go the error is a
+  `*ParameterReadingError` of the query's helper package, whose `Parameter()`
+  names it and which unwraps to the SQL error, so `errors.As` finds either;
+  Rust's `QueryError::Parameter` holds it as `parameter`. A constraint's
+  failure, a domain's included, names no parameter.
 - The schema output's validators can be called directly in every target.
 
 Limits:

@@ -605,7 +605,7 @@ export function validateUpdateEventParamsPayloadPublicEventsPayload(value: unkno
 } {
     return _jsonSchemas.validateEventPayload(value);
 }
-export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError>> {
+export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError> | pgsid.ParameterReadingFailure> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
@@ -619,27 +619,27 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
         if (refused1 === undefined)
             break reading;
         if (refused1 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused1 as string) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
         const input1Refused = encodedJsonbRefusal(jsonInput1, false);
         if (input1Refused === undefined)
             break reading;
         if (input1Refused !== null)
-            return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message) };
+            return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message), parameter: "payload" };
         const refused2 = encodedBytesRefusal(input2, false, false);
         if (refused2 === undefined)
             break reading;
         if (refused2 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused2 as string) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused2 as string), parameter: "note" };
         const refused3 = encodedBytesRefusal(input3, false, false);
         if (refused3 === undefined)
             break reading;
         if (refused3 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused3 as string) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
         const input3Refused = encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
         if (input3Refused === undefined)
             break reading;
         if (input3Refused !== null)
-            return { ok: false, error: new pgsid.SqlError("22003", input3Refused) };
+            return { ok: false, error: new pgsid.SqlError("22003", input3Refused), parameter: "id" };
         const checked1 = evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
         if (checkUndecided(checked1))
             break reading;

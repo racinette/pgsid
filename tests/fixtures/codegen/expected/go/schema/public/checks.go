@@ -1744,6 +1744,33 @@ type ParameterError struct{ Parameter string }
 func (e *ParameterError) Error() string {
 	return "Parameter " + e.Parameter + " holds a malformed value"
 }
+
+type ParameterReadingError struct {
+	parameter string
+	err       *pgsid.SQLError
+}
+
+func NewParameterReadingError(parameter string, err *pgsid.SQLError) *ParameterReadingError {
+	if parameter == "" {
+		panic("pgsid: a parameter reading error without its parameter")
+	}
+	if err == nil {
+		panic("pgsid: a parameter reading error without its error")
+	}
+	return &ParameterReadingError{parameter: parameter, err: err}
+}
+func (e *ParameterReadingError) Error() string {
+	return e.err.Error()
+}
+func (e *ParameterReadingError) SQLState() string {
+	return e.err.SQLState()
+}
+func (e *ParameterReadingError) Parameter() string {
+	return e.parameter
+}
+func (e *ParameterReadingError) Unwrap() error {
+	return e.err
+}
 func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
 	if _, ok := failure.(*pgsid.ConversionError); ok {
 		return pgsid.NewConversionError(&ParameterError{Parameter: parameter})
@@ -1796,7 +1823,7 @@ func (r CheckReading) Failure() error {
 			if check.readConstraint != "" {
 				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
 			} else {
-				failed = sql
+				failed = NewParameterReadingError(r.parameter, sql)
 			}
 		}
 	}

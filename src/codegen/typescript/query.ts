@@ -215,6 +215,7 @@ export function renderTypescriptQueryArtifacts(
     'Result',
     'QueryText',
     'QueryError',
+    'ParameterReadingFailure',
     'SqlError',
     'DriverError',
     'ConversionError',
@@ -1309,6 +1310,20 @@ const renderWrapper = (
   // does not set, is the server's to report, and nothing after it is checked: the statement is
   // sent. The failure is bound to a name of its own, which each
   // test narrows.
+  // The server refusing to read a parameter fails the query naming the parameter. The query's
+  // result names one only where a reading of it can fail so.
+  const readingFailures = new Set<ts.Node>()
+  const readingFailure = (parameter: string, error: ts.Expression): ts.Statement => {
+    const statement = factory.createReturnStatement(
+      factory.createObjectLiteralExpression([
+        factory.createPropertyAssignment('ok', factory.createFalse()),
+        factory.createPropertyAssignment('error', error),
+        factory.createPropertyAssignment('parameter', factory.createStringLiteral(parameter)),
+      ]),
+    )
+    readingFailures.add(statement)
+    return statement
+  }
   const rejection = (call: ts.Expression, parameter?: string): ts.Statement => {
     const validation = factory.createIdentifier('validation')
     const failed = factory.createIdentifier('failed')
@@ -1340,6 +1355,22 @@ const renderWrapper = (
         ts.SyntaxKind.InKeyword,
         failed,
       )
+    // The error an evaluation raised, naming what else the server's message names.
+    const evaluationError = (...named: ts.Expression[]) =>
+      factory.createNewExpression(runtime('SqlError'), undefined, [
+        factory.createPropertyAccessExpression(field('error'), 'code'),
+        factory.createPropertyAccessExpression(field('error'), 'message'),
+        ...named,
+      ])
+    // A NOT NULL constraint's refusal names the relation or the domain, and no constraint.
+    const constrained = () =>
+      factory.createConditionalExpression(
+        factory.createStrictEquality(field('column'), factory.createIdentifier('undefined')),
+        factory.createToken(ts.SyntaxKind.QuestionToken),
+        evaluationError(field('owner'), field('constraint')),
+        factory.createToken(ts.SyntaxKind.ColonToken),
+        evaluationError(field('owner')),
+      )
     const block = factory.createBlock(
       [
         constant(validation, call),
@@ -1363,41 +1394,32 @@ const renderWrapper = (
               ),
               factory.createIfStatement(
                 kind('evaluation'),
-                failure(
-                  factory.createConditionalExpression(
-                    factory.createStrictEquality(
-                      field('read'),
-                      factory.createIdentifier('undefined'),
-                    ),
-                    factory.createToken(ts.SyntaxKind.QuestionToken),
-                    // A NOT NULL constraint's refusal names the relation or the domain, and no
-                    // constraint.
-                    factory.createConditionalExpression(
-                      factory.createStrictEquality(
-                        field('column'),
-                        factory.createIdentifier('undefined'),
+                parameter === undefined
+                  ? failure(
+                      factory.createConditionalExpression(
+                        factory.createStrictEquality(
+                          field('read'),
+                          factory.createIdentifier('undefined'),
+                        ),
+                        factory.createToken(ts.SyntaxKind.QuestionToken),
+                        constrained(),
+                        factory.createToken(ts.SyntaxKind.ColonToken),
+                        evaluationError(),
                       ),
-                      factory.createToken(ts.SyntaxKind.QuestionToken),
-                      factory.createNewExpression(runtime('SqlError'), undefined, [
-                        factory.createPropertyAccessExpression(field('error'), 'code'),
-                        factory.createPropertyAccessExpression(field('error'), 'message'),
-                        field('owner'),
-                        field('constraint'),
-                      ]),
-                      factory.createToken(ts.SyntaxKind.ColonToken),
-                      factory.createNewExpression(runtime('SqlError'), undefined, [
-                        factory.createPropertyAccessExpression(field('error'), 'code'),
-                        factory.createPropertyAccessExpression(field('error'), 'message'),
-                        field('owner'),
-                      ]),
+                    )
+                  : factory.createBlock(
+                      [
+                        factory.createIfStatement(
+                          factory.createStrictInequality(
+                            field('read'),
+                            factory.createIdentifier('undefined'),
+                          ),
+                          readingFailure(parameter, evaluationError()),
+                        ),
+                        failure(constrained()),
+                      ],
+                      true,
                     ),
-                    factory.createToken(ts.SyntaxKind.ColonToken),
-                    factory.createNewExpression(runtime('SqlError'), undefined, [
-                      factory.createPropertyAccessExpression(field('error'), 'code'),
-                      factory.createPropertyAccessExpression(field('error'), 'message'),
-                    ]),
-                  ),
-                ),
               ),
               factory.createIfStatement(
                 kind('partition'),
@@ -1635,7 +1657,7 @@ const renderWrapper = (
       undecidedWhen(factory.createStrictEquality(refused, undefinedValue)),
       factory.createIfStatement(
         factory.createStrictInequality(refused, factory.createNull()),
-        failure(sqlError),
+        readingFailure(parameterName(parameter), sqlError),
       ),
     )
   }
@@ -1756,7 +1778,8 @@ const renderWrapper = (
         : [undecidedWhen(factory.createStrictEquality(refused, undefinedValue))]),
       factory.createIfStatement(
         factory.createStrictInequality(refused, factory.createNull()),
-        failure(
+        readingFailure(
+          parameterName(parameter),
           factory.createNewExpression(
             runtime('SqlError'),
             undefined,
@@ -1803,6 +1826,20 @@ const renderWrapper = (
                       `Parameter ${parameterName(parameter)} holds a malformed value`,
                     ),
                     factory.createPropertyAccessExpression(outcome, 'error'),
+                  ]),
+                ),
+              ),
+              // A failure naming no domain is the reading of a part, not a domain's constraint.
+              factory.createIfStatement(
+                factory.createStrictEquality(
+                  factory.createPropertyAccessExpression(outcome, 'owner'),
+                  undefinedValue,
+                ),
+                readingFailure(
+                  parameterName(parameter),
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createPropertyAccessExpression(outcome, 'code'),
+                    factory.createPropertyAccessExpression(outcome, 'message'),
                   ]),
                 ),
               ),
@@ -1896,7 +1933,8 @@ const renderWrapper = (
                 ),
                 undecided,
               ),
-              failure(
+              readingFailure(
+                parameterName(parameter),
                 factory.createNewExpression(runtime('SqlError'), undefined, [
                   factory.createPropertyAccessExpression(failed, 'code'),
                   factory.createPropertyAccessExpression(failed, 'message'),
@@ -2188,7 +2226,14 @@ const renderWrapper = (
     undefined,
     parameters,
     factory.createTypeReferenceNode('Promise', [
-      runtimeType('Result', [returnType, runtimeType('QueryError')]),
+      readStatements.some(function fails(node: ts.Node): boolean {
+        return readingFailures.has(node) || ts.forEachChild(node, fails) === true
+      })
+        ? unionType([
+            runtimeType('Result', [returnType, runtimeType('QueryError')]),
+            runtimeType('ParameterReadingFailure'),
+          ])
+        : runtimeType('Result', [returnType, runtimeType('QueryError')]),
     ]),
     factory.createBlock(
       [

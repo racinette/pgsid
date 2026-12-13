@@ -94,7 +94,7 @@ const cases: {
   {
     query: 'insertAB',
     params: ['x' + nul, 'ok'],
-    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @a',
   },
   {
     query: 'insertAB',
@@ -104,27 +104,27 @@ const cases: {
   {
     query: 'insertBA',
     params: [nul, long],
-    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @b',
   },
   {
     query: 'insertCA',
     params: ['é' + nul, long],
-    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @c',
   },
   {
     query: 'insertBA',
     params: ['x', nul],
-    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @a',
   },
   {
     query: 'insertED',
     params: [40000, 0],
-    server: '22003 value "40000" is out of range for type smallint []',
+    server: '22003 value "40000" is out of range for type smallint [] @e',
   },
   {
     query: 'insertED',
     params: [1, 40000],
-    server: '22003 value "40000" is out of range for type smallint []',
+    server: '22003 value "40000" is out of range for type smallint [] @d',
   },
   {
     query: 'insertED',
@@ -134,7 +134,7 @@ const cases: {
   {
     query: 'insertPositional',
     params: [nul, long],
-    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 [] @$1',
   },
   { query: 'insertAB', params: ['ok', 'ok'], server: 'stored' },
 ]
@@ -156,6 +156,9 @@ import (
 	"errors"
 	"math"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	pgsid "example.com/pgsid-parameter-reading/generated/go/schema/pgsid"
@@ -175,23 +178,37 @@ func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 	return c.DBTX.Exec(ctx, sql, args...)
 }
 
-func describe(err error) string {
+var serverParameter = regexp.MustCompile(\`parameter \\$(\\d+)\`)
+
+// The failure, with the parameter it names: the server names the one it fails reading in the
+// error's context, by number, which names gives the query's name of; a constraint's violation as
+// it reads a domain's value is the constraint's.
+func describe(err error, names []string) string {
 	var server *pgconn.PgError
 	var evaluation *pgsid.CheckEvaluationFailure
 	var violation *pgsid.CheckViolation
 	var refused *pgsid.SQLError
 	var parameter *pgsidpgx.ParameterError
+	var reading *pgsidpgx.ParameterReadingError
+	named := ""
+	if errors.As(err, &reading) {
+		named = " @" + reading.Parameter()
+	}
 	switch {
 	case err == nil:
 		return "stored"
 	case errors.As(err, &server):
-		return server.Code + " " + server.Message + " [" + server.ConstraintName + "]"
+		if match := serverParameter.FindStringSubmatch(server.Where); match != nil && !strings.HasPrefix(server.Code, "23") {
+			number, _ := strconv.Atoi(match[1])
+			named = " @" + names[number-1]
+		}
+		return server.Code + " " + server.Message + " [" + server.ConstraintName + "]" + named
 	case errors.As(err, &evaluation):
-		return evaluation.SQLState() + " " + evaluation.Error() + " [" + evaluation.Constraint() + "]"
+		return evaluation.SQLState() + " " + evaluation.Error() + " [" + evaluation.Constraint() + "]" + named
 	case errors.As(err, &violation):
-		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
+		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]" + named
 	case errors.As(err, &refused):
-		return refused.SQLState() + " " + refused.Message() + " []"
+		return refused.SQLState() + " " + refused.Message() + " []" + named
 	case errors.As(err, &parameter):
 		return "malformed " + parameter.Parameter
 	}
@@ -233,53 +250,54 @@ func TestParameterReading(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		sql       string
+		names     []string
 		args      []any
 		generated func(q *Queries) error
 		want      string
 	}{
-		{"domain NUL", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("x\\x00"), text("ok")},
+		{"domain NUL", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("x\\x00"), text("ok")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("x\\x00"), B: text("ok")}) }, ""},
-		{"domain first", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag(long), text("\\x00")},
+		{"domain first", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag(long), text("\\x00")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag(long), B: text("\\x00")}) }, ""},
-		{"table input first", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("\\xff"), tag(long)},
+		{"table input first", "INSERT INTO notes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{text("\\xff"), tag(long)},
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("\\xff"), A: tag(long)}) }, ""},
-		{"unchecked first", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("a\\xe9"), tag(long)},
+		{"unchecked first", "INSERT INTO notes (c, a) VALUES ($1, $2)", []string{"c", "a"}, []any{text("a\\xe9"), tag(long)},
 			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("a\\xe9"), A: tag(long)}) }, ""},
-		{"domain before the table", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("x"), tag("\\x00")},
+		{"domain before the table", "INSERT INTO notes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{text("x"), tag("\\x00")},
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("x"), A: tag("\\x00")}) }, ""},
-		{"positional", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("\\x00"), tag(long)},
+		{"positional", "INSERT INTO notes (c, a) VALUES ($1, $2)", []string{"$1", "$2"}, []any{text("\\x00"), tag(long)},
 			func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: text("\\x00"), Param2: tag(long)}) }, ""},
-		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []any{&spanned, tag(long)},
+		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []string{"s", "a"}, []any{&spanned, tag(long)},
 			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: &spanned, A: tag(long)}) }, "malformed s"},
-		{"table check", "INSERT INTO notes (e, d) VALUES ($1, $2)", []any{int2(0), small(1)},
+		{"table check", "INSERT INTO notes (e, d) VALUES ($1, $2)", []string{"e", "d"}, []any{int2(0), small(1)},
 			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: int2(0), D: small(1)}) }, ""},
-		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("ok"), text("ok")},
+		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("ok"), text("ok")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("ok"), B: text("ok")}) }, ""},
-		{"array element", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"ok", "x\\x00"}, tag(long)},
+		{"array element", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "x\\x00"}, tag(long)},
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "x\\x00"}, A: tag(long)}) }, ""},
-		{"array element's bytes", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"a\\xe9"}, tag(long)},
+		{"array element's bytes", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"a\\xe9"}, tag(long)},
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"a\\xe9"}, A: tag(long)}) }, ""},
-		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"ok", "é"}, tag(long)},
+		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "é"}, tag(long)},
 			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "é"}, A: tag(long)}) }, ""},
-		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []any{public.Labelled{Label: text("\\xff"), N: &one}, tag(long)},
+		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{public.Labelled{Label: text("\\xff"), N: &one}, tag(long)},
 			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: &l, A: tag(long)}) }, ""},
-		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
+		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, A: tag(long)}) }, ""},
-		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
+		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, A: tag(long)}) }, ""},
-		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
+		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
 			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, "sent"},
-		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []any{[]public.Tag{"x\\x00"}, tag(long)},
+		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
 			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: []public.Tag{"x\\x00"}, A: tag(long)}) }, ""},
-		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []any{&negative},
+		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []string{"i"}, []any{&negative},
 			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: &negative}) }, ""},
-		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []any{&negative},
+		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []string{"sp"}, []any{&negative},
 			func(q *Queries) error { return q.InsertSpan(ctx, InsertSpanParams{Sp: &negative}) }, ""},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.args...)
-		server := describe(err)
+		server := describe(err, c.names)
 		db := &counting{DBTX: conn}
-		got := describe(c.generated(New(db)))
+		got := describe(c.generated(New(db)), c.names)
 		// A query that leaves the parameters to the server sends them and gives its answer.
 		sends := c.want == "sent"
 		want := server
@@ -361,12 +379,26 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
       return queryable.queryText(...args)
     },
   }
-  const describe = (error: { code?: string; message: string; constraint?: string }): string =>
-    `${error.code} ${error.message} [${error.constraint ?? ''}]`
+  const describe = (
+    error: { code?: string; message: string; constraint?: string },
+    parameter?: string,
+  ): string =>
+    `${error.code} ${error.message} [${error.constraint ?? ''}]` +
+    (parameter === undefined ? '' : ` @${parameter}`)
   for (const { query, params, server: expected } of cases) {
     const answer = await db.query(statements[query]!, [...params]).then(
       () => 'stored',
-      (error: { code: string; message: string; constraint?: string }) => describe(error),
+      (error: { code: string; message: string; constraint?: string; where?: string }) => {
+        // The server names the parameter it fails reading in the error's context; a constraint's
+        // violation as it reads a domain's value is the constraint's.
+        const number = /parameter \$(\d+)/u.exec(error.where ?? '')?.[1]
+        return describe(
+          error,
+          number === undefined || error.code.startsWith('23')
+            ? undefined
+            : (named[query]?.[Number(number) - 1] ?? `$${number}`),
+        )
+      },
     )
     expect(answer, `${query} ${JSON.stringify(params)}`).toBe(expected)
     sent = 0
@@ -375,9 +407,14 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
       counting,
       ...(names ? [Object.fromEntries(names.map((name, at) => [name, params[at]]))] : params),
     )) as
-      { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
+      | { ok: true }
+      | {
+          ok: false
+          error: { code?: string; message: string; constraint?: string }
+          parameter?: string
+        }
     expect(
-      [query, params, result.ok ? 'stored' : describe(result.error), sent],
+      [query, params, result.ok ? 'stored' : describe(result.error, result.parameter), sent],
       'the generated query',
     ).toEqual([query, params, expected, expected === 'stored' ? 1 : 0])
   }

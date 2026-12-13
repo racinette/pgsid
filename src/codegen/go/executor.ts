@@ -455,6 +455,10 @@ export function goExecutorDeclaration(
     const item = parameterFields[parameter - 1]
     if (!item?.names?.[0]) continue
     const value = member('params', item.names[0])
+    const parameterName = go.string(
+      analysis.query.definition.parameters.find((named) => named.index === parameter)?.name ??
+        `$${parameter}`,
+    )
     const {
       domain,
       checked: constrained,
@@ -478,6 +482,7 @@ export function goExecutorDeclaration(
       parts
         ? checked(
             go.call(member('pgsidpgx', 'CheckParameterParts'), [
+              parameterName,
               value,
               parts.part,
               id(parts.binary ? 'true' : 'false'),
@@ -489,6 +494,7 @@ export function goExecutorDeclaration(
           ? go.expression(go.call(go.selector(readingState, 'Given'), [value]))
           : checked(
               go.call(member('pgsidpgx', 'CheckParameterText'), [
+                parameterName,
                 value,
                 id(encodings.clientUtf8 ? 'true' : 'false'),
                 go.string(encodings.serverEncoding),

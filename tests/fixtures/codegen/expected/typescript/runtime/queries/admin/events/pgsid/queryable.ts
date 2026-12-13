@@ -68,6 +68,11 @@ export class DriverError extends Error {
     }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError | ConversionError;
+export type ParameterReadingFailure = {
+    readonly ok: false;
+    readonly error: SqlError;
+    readonly parameter: string;
+};
 export class UndecidedDatabaseError extends Error {
     readonly kind = "database";
     constructor(reason: string, readonly waits: readonly string[] = []) {

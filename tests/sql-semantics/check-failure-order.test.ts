@@ -129,6 +129,19 @@ const server = async (sql: string, params: readonly unknown[]): Promise<string> 
   }
 }
 
+// The parameter the server names in the context of an error it raises reading one.
+const serverParameter = async (sql: string, params: readonly unknown[]): Promise<string> => {
+  await db.exec('BEGIN')
+  try {
+    return await db.query(sql, [...params]).then(
+      () => 'accepted',
+      (error: { where?: string }) => /parameter (\$\d+)/u.exec(error.where ?? '')?.[1] ?? 'none',
+    )
+  } finally {
+    await db.exec('ROLLBACK')
+  }
+}
+
 const nulByte = 'invalid byte sequence for encoding "UTF8": 0x00'
 const nullA = 'null value in column "a" of relation "nn" violates not-null constraint'
 const nullV = 'null value in column "v" of relation "pn1" violates not-null constraint'
@@ -137,6 +150,8 @@ const nullDomain = 'domain dnn does not allow null values'
 it('the server reads every value, then refuses NULL, then plans every check, then checks', async () => {
   // A value is read in its column's place, a domain's checked as it is read.
   expect(await server('INSERT INTO r1 VALUES ($1, $2)', ['a\0b', -1])).toBe(nulByte)
+  // The parameter whose reading fails: t, the queries' first.
+  expect(await serverParameter('INSERT INTO r1 VALUES ($1, $2)', ['a\0b', -1])).toBe('$1')
   expect(await server('INSERT INTO r2 VALUES ($1, $2)', [-1, 'a\0b'])).toBe(
     'value for domain dpos violates check constraint "dpos_positive"',
   )
@@ -281,7 +296,11 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
   type Query = (
     db: unknown,
     params: object,
-  ) => Promise<{ ok: boolean; error?: { code?: string; message?: string; owner?: string } }>
+  ) => Promise<{
+    ok: boolean
+    error?: { code?: string; message?: string; owner?: string }
+    parameter?: string
+  }>
   const query = async (file: string, name: string): Promise<Query> =>
     ((await import(join(root, `generated/runtime/rows/${file}.ts`))) as Record<string, Query>)[
       name
@@ -301,12 +320,17 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
         },
         params,
       )
-      return [result.ok ? 'accepted' : result.error!.message, calls]
+      // A parameter whose reading fails is named; no other failure names one.
+      return [
+        result.ok ? 'accepted' : result.error!.message,
+        calls,
+        ...('parameter' in result ? [result.parameter] : []),
+      ]
     } finally {
       await db.exec('ROLLBACK')
     }
   }
-  expect(await run('InsertR1', 'insertR1', { t: 'a\0b', d: -1 })).toEqual([nulByte, 0])
+  expect(await run('InsertR1', 'insertR1', { t: 'a\0b', d: -1 })).toEqual([nulByte, 0, 't'])
   // Sent, as the server's planning of z_boom is undecided here; it fails there.
   expect(await run('InsertPl', 'insertPl', { n: 0 })).toEqual(['division by zero', 1])
   expect(await run('InsertNn', 'insertNn', { a: null, k: 0 })).toEqual([nullA, 0])
@@ -335,6 +359,7 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
   expect(await run('InsertR1Returning', 'insertR1Returning', { t: 'a\0b', d: -1 })).toEqual([
     nulByte,
     0,
+    't',
   ])
   expect(await run('InsertPlReturning', 'insertPlReturning', { n: 0 })).toEqual([
     'division by zero',
@@ -434,16 +459,19 @@ func (db *recordingDB) Query(context.Context, string, ...any) (pgx.Rows, error) 
 func pointer[T any](value T) *T { return &value }
 
 func TestRows(t *testing.T) {
+	// A parameter whose reading fails is named; no other failure names one.
 	expect := func(name string, err error, db *recordingDB, message string, calls int) {
 		t.Helper()
 		got := ""
 		if err != nil { got = err.Error() }
+		var reading *pgsidpgx.ParameterReadingError
+		if errors.As(err, &reading) { got += " @" + reading.Parameter() }
 		if got != message || db.calls != calls {
 			t.Errorf("%s: %q, sent %d", name, got, db.calls)
 		}
 	}
 	db := &recordingDB{}
-	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021)`)}, 0)
+	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	db = &recordingDB{}
 	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pointer(int32(0))}), db, "", 1)
 	db = &recordingDB{}
@@ -474,7 +502,7 @@ func TestRows(t *testing.T) {
 	expect("an UPDATE counting rows", err, db, kPos, 0)
 	db = &recordingDB{}
 	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))})
-	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021)`)}, 0)
+	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	db = &recordingDB{}
 	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pointer(int32(0))})
 	expect("an undecided planning, returning a row", err, db, "", 1)

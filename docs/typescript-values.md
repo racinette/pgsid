@@ -104,7 +104,13 @@ generated code raised it first by evaluating a CHECK locally; `validation`
 names the query and column whose value a JSON Schema rejected; `driver` holds
 what the driver threw without a SQLSTATE, such as a lost connection;
 `conversion` names a parameter no driver sends, and the CHECK input that read
-it where a CHECK did. An expression function's error is `sql`; `database`, when
+it where a CHECK did. A query that leaves its statement unsent because the
+server would fail reading a parameter, as its type's input or its encoding
+conversion refuses the value, returns that `sql` error with the parameter
+beside it as `parameter`, named as the query names it, or `$1` where it has no
+name; only a query that can fail so declares that result. A constraint's
+failure, a domain's check or NOT NULL included, names no parameter. An
+expression function's error is `sql`; `database`, when
 the value depends on the database or the session, saying why and naming the
 declarable settings it waits on; `unsupported`, when it depends on behaviour
 the evaluator does not implement, saying what; or `conversion`, when the

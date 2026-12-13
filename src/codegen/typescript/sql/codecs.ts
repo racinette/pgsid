@@ -1466,6 +1466,9 @@ export class DriverError extends Error {
   }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError | ConversionError
+// A query's failure where the server refuses reading one of its parameters, returned before
+// anything is sent: the parameter, as the query names it, and the error the server raises.
+export type ParameterReadingFailure = { readonly ok: false; readonly error: SqlError; readonly parameter: string }
 // A value only the database can compute, because it depends on the database or the session, such
 // as the collation's order of texts: why, as the message, and the declarable settings it waits on.
 export class UndecidedDatabaseError extends Error {
