@@ -288,15 +288,15 @@ describe('Go codegen target', () => {
               out:
                 queries: internal/queries
     `)
-    const message =
-      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration'
+    const diagnostic = {
+      code: 'go-import-path',
+      severity: 'error',
+      queryId: 'internal/queries',
+      message:
+        'No go.mod encloses this Go output, so its import path is unknown: add a go.mod or set importPath on the output',
+    }
     const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-    expect(target.renderSupport!()).toEqual({
-      artifacts: [],
-      diagnostics: [
-        { code: 'invalid-type-mapping', severity: 'error', queryId: '<helpers>', message },
-      ],
-    })
+    expect(target.renderSupport!()).toEqual({ artifacts: [], diagnostics: [diagnostic] })
     const query = {
       query: {
         id: 'queries/events.sql#ListEvents',
@@ -306,14 +306,7 @@ describe('Go codegen target', () => {
     } as QueryAnalysisItem
     expect(target.renderQueries([query], target.routeQuery('queries/events.sql')!)).toEqual({
       artifacts: [],
-      diagnostics: [
-        {
-          code: 'invalid-type-mapping',
-          severity: 'error',
-          queryId: 'queries/events.sql#ListEvents',
-          message,
-        },
-      ],
+      diagnostics: [diagnostic],
     })
 
     // With a go.mod to read, a defect met reading it fails the target.
@@ -344,27 +337,20 @@ describe('Go codegen target', () => {
                 first: {outDir: internal/queries, importPath: example.com/first}
                 second: {outDir: internal/queries, importPath: example.com/second}
     `)
-    const message = 'Go query output /workspace/internal/queries has conflicting import paths'
+    const diagnostic = {
+      code: 'go-import-path',
+      severity: 'error',
+      queryId: 'internal/queries',
+      message: 'Go query outputs in this directory have conflicting import paths',
+    }
     const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-    expect(target.renderSupport!()).toEqual({
-      artifacts: [],
-      diagnostics: [
-        { code: 'invalid-type-mapping', severity: 'error', queryId: '<helpers>', message },
-      ],
-    })
+    expect(target.renderSupport!()).toEqual({ artifacts: [], diagnostics: [diagnostic] })
     const query = {
       query: { id: 'second/events.sql#ListEvents', path: 'second/events.sql', name: 'ListEvents' },
     } as QueryAnalysisItem
     expect(target.renderQueries([query], target.routeQuery('second/events.sql')!)).toEqual({
       artifacts: [],
-      diagnostics: [
-        {
-          code: 'invalid-type-mapping',
-          severity: 'error',
-          queryId: 'second/events.sql#ListEvents',
-          message,
-        },
-      ],
+      diagnostics: [diagnostic],
     })
   })
 
@@ -383,22 +369,22 @@ describe('Go codegen target', () => {
               out:
                 expressions: {outDir: internal/expressions, importPath: example.com/app/internal/expressions}
     `)
-    const message =
-      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration'
     const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-    const diagnostic = (queryId: string) => ({
-      code: 'invalid-type-mapping',
+    // Every render that names the schema's packages reports the schema output.
+    const diagnostic = {
+      code: 'go-import-path',
       severity: 'error',
-      queryId,
-      message,
-    })
+      queryId: 'internal/db',
+      message:
+        'No go.mod encloses this Go output, so its import path is unknown: add a go.mod or set importPath on the output',
+    }
     expect(target.renderSchema!({ catalog: emptyCatalogSnapshot(), relations: {} })).toEqual({
       artifacts: [],
-      diagnostics: [diagnostic('<schema>')],
+      diagnostics: [diagnostic],
     })
     expect(target.renderSupport!()).toEqual({
       artifacts: [],
-      diagnostics: [diagnostic('<helpers>')],
+      diagnostics: [diagnostic],
     })
     const query = {
       query: {
@@ -409,14 +395,14 @@ describe('Go codegen target', () => {
     } as QueryAnalysisItem
     expect(target.renderQueries([query], target.routeQuery('queries/events.sql')!)).toEqual({
       artifacts: [],
-      diagnostics: [diagnostic('queries/events.sql#ListEvents')],
+      diagnostics: [diagnostic],
     })
     const expression = {
       query: { id: 'expressions/sum.sql#Sum', path: 'expressions/sum.sql', name: 'Sum' },
     } as QueryAnalysisItem
     expect(
       target.renderExpressions!([expression], target.routeExpression!('expressions/sum.sql')!),
-    ).toEqual({ artifacts: [], diagnostics: [diagnostic('expressions/sum.sql#Sum')] })
+    ).toEqual({ artifacts: [], diagnostics: [diagnostic] })
 
     const root = await mkdtemp(join(tmpdir(), 'pgsid-go-module-'))
     roots.push(root)
@@ -428,9 +414,9 @@ describe('Go codegen target', () => {
       }).diagnostics,
     ).toEqual([
       {
-        code: 'invalid-type-mapping',
+        code: 'go-import-path',
         severity: 'error',
-        queryId: '<schema>',
+        queryId: 'internal/db',
         message: `Cannot read a module path from ${join(root, 'go.mod')}`,
       },
     ])

@@ -84,33 +84,37 @@ export function createGoCodegenTarget(
     : undefined
   const schemaImportPath = typeof schemaModule === 'string' ? schemaModule : undefined
   // Why the schema output has no import path; every render that names its packages reports it.
-  const schemaUnresolved = typeof schemaModule === 'object' ? schemaModule.missing : undefined
+  const schemaUnresolved = typeof schemaModule === 'object' ? schemaModule : undefined
   const typeContext = schemaImportPath
     ? createGoTypeContext(schemaImportPath, config, options.catalog)
     : undefined
 
   const helpers = new Map<string, { path: string; importPath: string }>()
   // A query output root whose helpers have no import path to be named by, with the reason.
-  const unresolved = new Map<string, string>()
+  const unresolved = new Map<string, UnresolvedImportPath>()
   for (const route of routes) {
     const root = resolve(baseDirectory, route.output)
     const found = route.importPath ?? findGoImportPath(root)
     if (typeof found !== 'string') {
-      unresolved.set(root, found.missing)
+      unresolved.set(root, found)
       continue
     }
     const importPath = `${found.replace(/\/$/u, '')}/pgsid/pgx`
     const previous = helpers.get(root)
     if (previous && previous.importPath !== importPath)
-      unresolved.set(root, `Go query output ${root} has conflicting import paths`)
+      unresolved.set(root, {
+        directory: root,
+        missing: 'Go query outputs in this directory have conflicting import paths',
+      })
     helpers.set(root, { path: join(root, 'pgsid', 'pgx', 'db.go'), importPath })
   }
   for (const root of unresolved.keys()) helpers.delete(root)
-  const unresolvedDiagnostic = (queryId: string, message: string): CodegenDiagnostic => ({
-    code: 'invalid-type-mapping',
+  // Reported at the output whose import path is unknown, by every render that names its packages.
+  const unresolvedDiagnostic = (problem: UnresolvedImportPath): CodegenDiagnostic => ({
+    code: 'go-import-path',
     severity: 'error',
-    queryId,
-    message,
+    queryId: displayPath(baseDirectory, problem.directory),
+    message: problem.missing,
   })
 
   for (const route of expressionRoutes) roots.push(resolve(baseDirectory, route.output))
@@ -197,9 +201,9 @@ export function createGoCodegenTarget(
         const root = resolve(baseDirectory, configured.output)
         const found = configured.importPath ?? findGoImportPath(root)
         if (typeof found !== 'string')
-          return { artifacts: [], diagnostics: [unresolvedDiagnostic(queryId, found.missing)] }
+          return { artifacts: [], diagnostics: [unresolvedDiagnostic(found)] }
         if (schemaUnresolved !== undefined)
-          return { artifacts: [], diagnostics: [unresolvedDiagnostic(queryId, schemaUnresolved)] }
+          return { artifacts: [], diagnostics: [unresolvedDiagnostic(schemaUnresolved)] }
         const rootImportPath = found.replace(/\/$/u, '')
         const tail = relative(root, directory).split(sep).join('/')
         const importPath = tail ? `${rootImportPath}/${tail}` : rootImportPath
@@ -276,7 +280,7 @@ export function createGoCodegenTarget(
             if (problems.length)
               return {
                 artifacts: [],
-                diagnostics: problems.map((message) => unresolvedDiagnostic('<helpers>', message)),
+                diagnostics: problems.map(unresolvedDiagnostic),
               }
             try {
               const shared: GoEvaluatorUse[] = []
@@ -485,13 +489,10 @@ export function createGoCodegenTarget(
         : undefined
       const problem =
         [helperRoot, routeRoot]
-          .map((root) => root && unresolved.get(root))
-          .find((message) => message !== undefined) ?? schemaUnresolved
+          .map((root) => (root === undefined ? undefined : unresolved.get(root)))
+          .find((found) => found !== undefined) ?? schemaUnresolved
       if (problem !== undefined)
-        return {
-          artifacts: [],
-          diagnostics: [unresolvedDiagnostic(analyses[0]?.query.id ?? '<queries>', problem)],
-        }
+        return { artifacts: [], diagnostics: [unresolvedDiagnostic(problem)] }
       const helper = helperRoot === undefined ? undefined : helpers.get(helperRoot)
       const helperContext = helper
         ? createGoTypeContext(`${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/schema`, config)
@@ -578,7 +579,7 @@ export function createGoCodegenTarget(
             if (schemaImportPath === undefined)
               return {
                 artifacts: [],
-                diagnostics: [unresolvedDiagnostic('<schema>', schemaUnresolved!)],
+                diagnostics: [unresolvedDiagnostic(schemaUnresolved!)],
               }
             const rendered = renderGoSchemaArtifacts(
               input.catalog,
@@ -660,6 +661,13 @@ const outputRoots = (config: Config, baseDirectory: string): string[] => {
   return [...roots]
 }
 
+// An output directory as a diagnostic locates it: relative to the project where it lies inside it.
+const displayPath = (baseDirectory: string, path: string): string => {
+  const local = relative(baseDirectory, path)
+  const shown = local === '' || local.startsWith('..') || isAbsolute(local) ? path : local
+  return sep === '/' ? shown : shown.replaceAll(sep, '/')
+}
+
 const normalizePath = (path: string): string => {
   const normalized = sep === '/' ? path : path.replaceAll(sep, '/')
   return isAbsolute(normalized) ? normalized : posix.normalize(normalized).replace(/^\.\//u, '')
@@ -676,20 +684,27 @@ const goModuleDirectory = (outputDirectory: string): string | undefined => {
   return directory
 }
 
+interface UnresolvedImportPath {
+  readonly directory: string
+  readonly missing: string
+}
+
 // An output's import path, from the module the nearest go.mod declares; where there is none to
 // read, why.
-const findGoImportPath = (outputDirectory: string): string | { readonly missing: string } => {
+const findGoImportPath = (outputDirectory: string): string | UnresolvedImportPath => {
   const directory = goModuleDirectory(outputDirectory)
   if (directory === undefined)
     return {
+      directory: outputDirectory,
       missing:
-        'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
+        'No go.mod encloses this Go output, so its import path is unknown: add a go.mod or set importPath on the output',
     }
   const file = join(directory, 'go.mod')
   const source = readFileSync(file, 'utf8')
   const module = /^\s*module\s+(?:"([^"\n]+)"|([^\s]+))/mu.exec(source)
   const modulePath = module?.[1] ?? module?.[2]
-  if (!modulePath) return { missing: `Cannot read a module path from ${file}` }
+  if (!modulePath)
+    return { directory: outputDirectory, missing: `Cannot read a module path from ${file}` }
   const tail = relative(directory, outputDirectory).split(sep).join('/')
   return tail ? `${modulePath}/${tail}` : modulePath
 }

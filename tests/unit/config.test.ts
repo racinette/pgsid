@@ -1,6 +1,6 @@
 import { goJsonNulls } from '../../src/codegen/go/nulls.js'
 import { describe, it, expect } from 'vitest'
-import { parseConfigString } from '../../src/config/loader.js'
+import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 
 describe('config schema', () => {
   it('requires an explicit supported CHECK execution contract without assuming database defaults', () => {
@@ -535,5 +535,17 @@ describe('config schema', () => {
 
   it('rejects missing schema', () => {
     expect(() => parseConfigString(`sql: { paths: [] }`)).toThrow()
+  })
+
+  it('says how to write an empty object for a key without a value', () => {
+    expect(() => parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    rust:\n')).toThrow(
+      'at sql.codegen.rust: Expected an object, but the key has no value; an empty object is written `rust: {}`',
+    )
+  })
+
+  it('names both config file names it looks for', () => {
+    expect(() => findConfigPath('/nonexistent-pgsid-directory')).toThrow(
+      'No pgsid.yaml or pgsid.yml found in /nonexistent-pgsid-directory',
+    )
   })
 })

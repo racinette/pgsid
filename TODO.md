@@ -564,7 +564,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Outputs outside the configured `outDir`: TypeScript's default `jsonSchemas.types` beside
       `schema.outDir`; Go's `schema.outDir` writes sibling `pgsid/` and `jsonschemas/`. Output paths
       accept `""` (the project directory as an output root; `watch` then never fires — read, not run).
-- [ ] Error messages: a Go output with no enclosing go.mod reports `<helpers>: error invalid-type-mapping`;
+- [x] Error messages: a Go output with no enclosing go.mod reports `<helpers>: error invalid-type-mapping`;
       a missing config names only `pgsid.yaml` (`pgsid.yml` works too); `rust:` with an empty value is
       rejected as null.
 - [ ] Rust `schema.names` values `self`/`super`/`crate`, or a schema named `pgsid`, may collide with

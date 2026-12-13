@@ -284,13 +284,22 @@ export async function reconcileProjectBuild(
   }
 
   diagnostics.sort((left, right) => compareText(diagnosticKey(left), diagnosticKey(right)))
+  // Renders that meet the same problem of their target, such as an output it cannot place, each
+  // report it.
+  const reported = new Set<string>()
   const state = {
     queryBatch: batch.state,
     queryAnalysis: analysis.state,
     artifacts,
     renderCache,
     schemaRenderCache,
-    diagnostics,
+    diagnostics: diagnostics.filter((diagnostic) => {
+      if (diagnostic.source !== 'codegen') return true
+      const key = JSON.stringify(diagnostic)
+      if (reported.has(key)) return false
+      reported.add(key)
+      return true
+    }),
   }
   return {
     state,

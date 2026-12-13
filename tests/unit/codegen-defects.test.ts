@@ -787,8 +787,9 @@ sql:
       )
       expect(result.diagnostics).toEqual([
         expect.objectContaining({
-          code: 'invalid-type-mapping',
-          message: expect.stringContaining('enclosing go.mod'),
+          code: 'go-import-path',
+          queryId: 'gen/go/expressions',
+          message: expect.stringContaining('No go.mod encloses this Go output'),
         }),
       ])
     })
