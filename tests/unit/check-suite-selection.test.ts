@@ -511,7 +511,8 @@ describe('recorded calls replayed', () => {
     const store = fileStore(directory)
     const carrying = (source: string): RecordedCall => {
       const path = 'crates/carried.rs'
-      const args = ['generated', new Set(['Box']), 'example.com/values', false] as const
+      // The runtime file rides past the parameters, where the call ignores it.
+      const args = ['generated', new Set(['Box']), 'example.com/values', false, new Map()] as const
       const carried = [...args, { path, source }]
       const outcome = { value: goValueArtifacts(...args) }
       return {
