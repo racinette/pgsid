@@ -41,7 +41,9 @@ since it may be the part refused. An array has the dimension counts its
 column declares, and sub-arrays of differing lengths are refused as array
 input refuses them. A column's type modifier applies to each element through
 the coercion an assignment uses, which refuses a value too long where an
-explicit cast would cut it.
+explicit cast would cut it. A part of a domain type is read through its base
+type under the modifier the bottom domain of its chain declares, before the
+domain's constraints.
 
 ## Results
 

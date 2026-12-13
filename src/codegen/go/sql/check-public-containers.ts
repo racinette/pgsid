@@ -27,7 +27,7 @@ import {
   checkRustTextInput,
   checkRustValueTypeOrNull,
 } from '../../shared/check-rust-value-types.js'
-import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
+import { checkTypeModifierCoercion, domainChainTypeMod } from '../../shared/check-type-modifiers.js'
 import { domainMessageName } from '../../shared/check-inputs.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
@@ -411,8 +411,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   }
   // A domain's checks as a value of it meets them: the caller of its generated checks, which take
   // its public value, with how many lead their order by failing while the server plans them; none
-  // where it declares no CHECK; null where they are not decided here, as where a modifier the chain
-  // applies changes the value before they read it or a constraint has no generated check.
+  // where it declares no CHECK; null where they are not decided here, as where a constraint has no
+  // generated check.
   const domainChecks = (
     domain: DomainInfo,
   ): { evaluate: string | null; planned: number; notNull: boolean } | null => {
@@ -420,12 +420,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     const layers = (group?.owners ?? []).map((owner) =>
       chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
     )
-    if (
-      chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0) ||
-      layers.includes(-1) ||
-      layers.length !== declared
-    )
-      return null
+    if (layers.includes(-1) || layers.length !== declared) return null
     const notNull = chain.some((layer) => layer.notNull)
     if (!group || !declared) return { evaluate: null, planned: 0, notNull }
     const name = `checkPublicDomainChecks${domainCalls.length}`
@@ -466,14 +461,20 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ),
       ]
     })
+  // The base type's input reads the value under the modifier the chain applies.
+  const domainElement = (domain: DomainInfo, baseType: string): string => {
+    const typeMod = domainChainTypeMod(reachDomain(domain).chain)
+    return domainConverter(
+      domain,
+      typeMod === null ? undecidedFor('ArrayElement') : elementConverter(baseType, typeMod),
+    )
+  }
   const elementConverter = (type: string, typeMod = -1): string => {
     const definition = domainElementDefinition(type)
     if (!definition) return plainElementConverter(type, typeMod)
     if (typeMod >= 0) return undecidedFor('ArrayElement')
     const domain = domainNamed(type)
-    return domain
-      ? domainConverter(domain, elementConverter(definition.base))
-      : undecidedFor('ArrayElement')
+    return domain ? domainElement(domain, definition.base) : undecidedFor('ArrayElement')
   }
   // Containers hand every cell to its converter, NULL included, as array and record input do.
   const plainElementConverter = (type: string, typeMod: number): string =>
@@ -640,7 +641,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const labels = profile.subtypeEnum?.values
       const subtypeDomain = domainNamed(profile.subtype)
       const bound = subtypeDomain
-        ? domainConverter(subtypeDomain, elementConverter(profile.elementType))
+        ? domainElement(subtypeDomain, profile.elementType)
         : elementConverter(profile.elementType)
       if (undecided(bound)) return undecidedFor('RangeValue')
       helpers.add('checkPublicRange')

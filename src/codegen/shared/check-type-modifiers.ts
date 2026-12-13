@@ -1,3 +1,4 @@
+import type { DomainInfo } from '../../catalog/types.js'
 import { builtinCast, builtinMetadata } from '../../postgres/builtins/inventory.js'
 import { rustCallableName } from '../../postgres/builtins/rust-name.js'
 import { checkRustCallableNames } from './check-rust-source.js'
@@ -32,4 +33,19 @@ export function checkTypeModifierCoercion(type: string): CheckTypeModifierCoerci
   return checkRustCallableNames().has(name)
     ? { kind: 'function', callable: name, explicit: callable.args.length === 3 }
     : { kind: 'unsupported' }
+}
+
+/**
+ * The type modifier the base type's input reads a value of a domain under, given the domain's chain
+ * from it down to the domain over the base type: each level overrides the one above, so the bottom
+ * domain's applies, as getBaseTypeAndTypmod resolves it. Null where the catalog did not record a
+ * level's modifier.
+ */
+export function domainChainTypeMod(chain: readonly DomainInfo[]): number | null {
+  let typeMod = -1
+  for (const layer of chain) {
+    if (layer.baseTypeMod === undefined) return null
+    typeMod = layer.baseTypeMod
+  }
+  return typeMod
 }

@@ -162,9 +162,10 @@ The column's type modifier applies as it does on input: a varchar longer than
 its length fails, trailing spaces past it are dropped, and a numeric rounds to
 its scale before any check sees it. Elements of arrays, fields of records and
 bounds of ranges convert the same way, each through its own type and modifier.
-A part of a domain type then meets the domain's constraints as domain input
-applies them, NOT NULL first and base domains before derived ones, failing with
-23502 or 23514. The server reads a container's parts in order, so the first
+A part of a domain type is read through its base type under the modifier the
+bottom domain of its chain declares, then meets the domain's constraints as
+domain input applies them, NOT NULL first and base domains before derived ones,
+failing with 23502 or 23514. The server reads a container's parts in order, so the first
 part it rejects fails the whole value, an integer outside its type's range with
 22003, and a part that cannot be decided, such as an enum label the captured
 catalog does not list, leaves the checks reading the whole value to the server

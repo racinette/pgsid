@@ -26,7 +26,7 @@ import { compositeNodes } from '../shared/check-composite-types.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
-import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
+import { checkTypeModifierCoercion, domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import {
   rust,
   type RustExpression,
@@ -255,7 +255,9 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           layer = catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
         )
           chain.push(layer)
-        if (chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0)) return null
+        // The base type's input reads the value under the modifier the chain applies.
+        const baseTypeMod = domainChainTypeMod(chain)
+        if (baseTypeMod === null) return null
         const checks = options.domainChecks(domain) ?? []
         const layers = checks.map(({ owner }) =>
           chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
@@ -280,7 +282,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         }
         const baseType = definition.base
         const baseFamily = family(baseType)
-        const converted = baseFamily && value(baseType, -1, inner)
+        const converted = baseFamily && value(baseType, baseTypeMod, inner)
         if (!converted) return null
         const base = call('cell', rust.ident('value'), {
           kind: 'closure',

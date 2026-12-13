@@ -68,6 +68,7 @@ import {
 } from '../../shared/check-rust-source.js'
 import {
   checkTypeModifierCoercion,
+  domainChainTypeMod,
   type CheckTypeModifierCoercion,
 } from '../../shared/check-type-modifiers.js'
 import {
@@ -802,15 +803,27 @@ export function renderTypescriptSchemaCheckArtifacts(
           ].includes(type),
         )
   }
+  const domainChain = (domain: DomainInfo): DomainInfo[] => {
+    const chain: DomainInfo[] = []
+    for (
+      let layer: DomainInfo | undefined = domain;
+      layer && !chain.includes(layer);
+      layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+    )
+      chain.push(layer)
+    return chain
+  }
+  // The base type's input reads the value under the modifier the chain applies.
+  const domainElement = (domain: DomainInfo, baseType: string): string => {
+    const typeMod = domainChainTypeMod(domainChain(domain))
+    return domainConverter(
+      domain,
+      typeMod === null ? 'checkRustUnsupportedElement' : elementConverter(baseType, typeMod),
+    )
+  }
   const domainConverter = (domain: DomainInfo, base: string): string =>
     defineConverter(`domain\0${domain.oid}\0${base}`, 'checkRustDomain', 'ArrayElement', () => {
-      const chain: DomainInfo[] = []
-      for (
-        let layer: DomainInfo | undefined = domain;
-        layer && !chain.includes(layer);
-        layer = domains.find((item) => item.oid === layer!.baseTypeOid)
-      )
-        chain.push(layer)
+      const chain = domainChain(domain)
       const group = groups.find(
         (item) =>
           item.kind === 'domain' &&
@@ -823,10 +836,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       const layers = (group?.checks ?? []).map((check) =>
         chain.findIndex((layer) => `${layer.schema}.${layer.name}` === check.owner),
       )
-      // A modifier the chain applies, or a constraint without a generated check, is not decided here.
+      // A constraint without a generated check is not decided here.
       if (
         undecided(base) ||
-        chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0) ||
         layers.includes(-1) ||
         layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
       )
@@ -880,9 +892,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (!definition) return plainElementConverter(type, typeMod)
     if (typeMod >= 0) return 'checkRustUnsupportedElement'
     const domain = domainNamed(type)
-    return domain
-      ? domainConverter(domain, elementConverter(definition.base))
-      : 'checkRustUnsupportedElement'
+    return domain ? domainElement(domain, definition.base) : 'checkRustUnsupportedElement'
   }
   // Containers hand every cell to its converter, NULL included, as array and record input do.
   const plainElementConverter = (type: string, typeMod: number): string =>
@@ -1019,7 +1029,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       const labels = profile.subtypeEnum?.values
       const subtypeDomain = domainNamed(profile.subtype)
       const bound = subtypeDomain
-        ? domainConverter(subtypeDomain, elementConverter(profile.elementType))
+        ? domainElement(subtypeDomain, profile.elementType)
         : elementConverter(profile.elementType)
       if (undecided(bound)) return 'checkRustUnsupportedRange'
       return helperCall('checkRustPublicRange', [
