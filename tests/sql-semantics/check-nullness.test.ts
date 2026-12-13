@@ -323,7 +323,7 @@ describe('CHECK input nullness', () => {
             timetzColumns: ['zoned_clock', 'domain_clock'],
           })),
           {
-            values: 'nullchecks/pgsid',
+            values: 'nullchecks/schema/pgsid',
             dateRuntime: 'nullchecks/schema/public/checkrust/checkruntime',
           },
         ),
