@@ -359,8 +359,8 @@ fn nullness() {
     assert!(evaluate_check(NumericValue::Unknown) == CheckOutcome::Unknown);
     assert!(evaluate_check(NumericValue::Null) == CheckOutcome::False);
     assert!(evaluate_check(make_numeric_value("12.50")) == CheckOutcome::True);
-    let error = SqlError { state: 1, message: "" };
-    assert!(evaluate_check(NumericValue::Error(error)) == CheckOutcome::Error(error));
+    let error = SqlError { state: 1, message: String::new() };
+    assert!(evaluate_check(NumericValue::Error(error.clone())) == CheckOutcome::Error(error));
 }
 `,
     )

@@ -406,22 +406,22 @@ fn enum_checks() {
     assert!(evaluate_check(make_enum_value(1), DateValue::Null) == CheckOutcome::False);
     assert!(evaluate_check(make_enum_value(2), DateValue::Unknown) == CheckOutcome::Null);
     let values = [EnumValue::Null, make_enum_value(0), make_enum_value(1), make_enum_value(3)];
-    for (left_index, left) in values.into_iter().enumerate() {
-        for (right_index, right) in values.into_iter().enumerate() {
+    for (left_index, left) in values.iter().enumerate() {
+        for (right_index, right) in values.iter().enumerate() {
             let equality = if left_index == 0 || right_index == 0 { BoolValue::Null } else { BoolValue::Value(left_index == right_index) };
             let inequality = if left_index == 0 || right_index == 0 { BoolValue::Null } else { BoolValue::Value(left_index != right_index) };
-            assert!(sql__pg_catalog__enum_eq__w63e(left, right) == equality);
-            assert!(sql__pg_catalog__enum_ne__tph2(left, right) == inequality);
+            assert!(sql__pg_catalog__enum_eq__w63e(left.clone(), right.clone()) == equality);
+            assert!(sql__pg_catalog__enum_ne__tph2(left.clone(), right.clone()) == inequality);
         }
     }
-    let error = SqlError { state: ${Number.parseInt('22003', 36)}, message: "" };
-    let other_error = SqlError { state: ${Number.parseInt('22P02', 36)}, message: "" };
+    let error = SqlError { state: ${Number.parseInt('22003', 36)}, message: String::new() };
+    let other_error = SqlError { state: ${Number.parseInt('22P02', 36)}, message: String::new() };
     for operation in [sql__pg_catalog__enum_eq__w63e, sql__pg_catalog__enum_ne__tph2] {
         assert!(operation(EnumValue::Unknown, EnumValue::Null) == BoolValue::Unknown);
         assert!(operation(EnumValue::Null, EnumValue::Unknown) == BoolValue::Unknown);
-        assert!(operation(EnumValue::Unknown, EnumValue::Error(error)) == BoolValue::Error(error));
-        assert!(operation(EnumValue::Error(error), EnumValue::Unknown) == BoolValue::Error(error));
-        assert!(operation(EnumValue::Error(error), EnumValue::Error(other_error)) == BoolValue::Error(error));
+        assert!(operation(EnumValue::Unknown, EnumValue::Error(error.clone())) == BoolValue::Error(error.clone()));
+        assert!(operation(EnumValue::Error(error.clone()), EnumValue::Unknown) == BoolValue::Error(error.clone()));
+        assert!(operation(EnumValue::Error(error.clone()), EnumValue::Error(other_error.clone())) == BoolValue::Error(error.clone()));
     }
 }
 `,
