@@ -20,9 +20,9 @@
 -- the same rule and is still NULL, because what the row CONTAINS is the AND
 -- across branches — a guaranteed row is not a guaranteed value. And the last
 -- two are the rejected operators at identical shape: same constants, one
--- keyword different, zero rows, NULL. All three are always NULL. Only the
--- UNION is claimed so: the expression evaluator computes a UNION of rows the
--- text writes out, and no EXCEPT or INTERSECT.
+-- keyword different, zero rows, NULL. All three are always NULL, and claimed
+-- so: the expression evaluator computes UNION, EXCEPT and INTERSECT of rows
+-- the text writes out.
 SELECT
   p.id                                            AS product_id,       -- @notNull
 
@@ -39,10 +39,10 @@ SELECT
   (SELECT NULL::bigint UNION SELECT NULL::bigint) AS union_null_both,  -- @alwaysNull
 
   -- EXCEPT deletes the row it was given.
-  (SELECT 7::bigint EXCEPT SELECT 7::bigint)      AS except_empties,   -- @nullable
+  (SELECT 7::bigint EXCEPT SELECT 7::bigint)      AS except_empties,   -- @alwaysNull
 
   -- INTERSECT keeps only what both branches hold, which here is nothing.
-  (SELECT 7::bigint INTERSECT SELECT 8::bigint)   AS intersect_empties, -- @nullable
+  (SELECT 7::bigint INTERSECT SELECT 8::bigint)   AS intersect_empties, -- @alwaysNull
 
   -- LIMIT sits on the set-operation node and takes the row back off after
   -- the union produced it. The branch still guarantees its row; the node
