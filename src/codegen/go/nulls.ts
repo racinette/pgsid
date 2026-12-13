@@ -34,7 +34,8 @@ export const runtimeSource = (
     | 'time.go'
     | 'geometry.go'
     | 'tsvector.go'
-    | 'expression.go',
+    | 'expression.go'
+    | 'register.go',
 ): string => {
   const source = new URL(`./assets/${name}`, import.meta.url)
   return readFileSync(existsSync(source) ? source : new URL(`./${name}`, import.meta.url), 'utf8')

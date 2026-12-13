@@ -701,13 +701,9 @@ func TestWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close(ctx) })
-	// Only the types the query sends: registering the whole schema fails on the multirange of
-	// amount_range, which sorts before the range it holds.
-	types, err := conn.LoadTypes(ctx, []string{"code", "_code"})
-	if err != nil {
+	if err := pgsidpgx.RegisterTypes(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	conn.TypeMap().RegisterTypes(types)
 	for _, c := range []struct {
 		name   string
 		params InsertWrittenParams

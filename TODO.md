@@ -589,6 +589,11 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Decided 2026-12-13: Go and TypeScript name the parameter whose reading fails, as Rust's
       `QueryError::Parameter { parameter, error }` does. Go: an error naming the parameter that
       unwraps to the SqlError; TypeScript: the failed result carries `parameter`.
+- [x] Go's `RegisterTypes` hands pgx a schema's types sorted by name in one `LoadTypes` call, and pgx
+      registers a type only from those already registered, ordering them by its own depth, which
+      leaves out a range's subtype and a multirange's range: any schema with a range over a domain,
+      or a multirange sorting before its range, fails at startup. TypeScript's adapters and
+      tokio-postgres resolve types by OID and need no order.
 
 ## 10. Release
 

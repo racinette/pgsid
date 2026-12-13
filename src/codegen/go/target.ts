@@ -24,7 +24,12 @@ import {
 } from './names.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderGoValidation } from './json-schema-validation.js'
-import { renderGoExecutorBundle, renderGoExecutorInterface } from './executor.js'
+import {
+  goRegisteredTypeNames,
+  goRegisterRuntimeFile,
+  renderGoExecutorBundle,
+  renderGoExecutorInterface,
+} from './executor.js'
 import { renderGoQueryArtifacts } from './query.js'
 import { renderGoExpressionPackage } from './expression.js'
 import {
@@ -330,6 +335,15 @@ export function createGoCodegenTarget(
                         target.nulls === 'structs',
                       ),
                     },
+                    ...(goRegisteredTypeNames(options.catalog).length
+                      ? [
+                          {
+                            kind: 'helpers' as const,
+                            path: join(dirname(helper.path), 'register.go'),
+                            content: goRegisterRuntimeFile(),
+                          },
+                        ]
+                      : []),
                     ...(checkSupport.checks
                       ? [
                           {

@@ -9,6 +9,7 @@ import {
   type GoStatement,
 } from './ast.js'
 import { runtimeSource } from './nulls.js'
+import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
 import {
@@ -39,13 +40,10 @@ const field = (name: string, type: ReturnType<typeof id>): GoField => ({ names: 
 const result = (type: ReturnType<typeof id>): GoField => ({ type })
 const member = (value: string, name: string) => go.selector(id(value), name)
 
-export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = false): string {
-  const parameters = [
-    field('ctx', member('context', 'Context')),
-    field('sql', id('string')),
-    field('args', go.ellipsis(go.any())),
-  ]
-  const names = [
+// The schema's own types RegisterTypes loads, as the server's regtype input spells them; their
+// array types and every type they need come with them.
+export function goRegisteredTypeNames(catalog?: CatalogSnapshot): string[] {
+  return [
     ...new Set(
       (catalog
         ? [
@@ -63,48 +61,28 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = f
       ),
     ),
   ].sort()
+}
+
+// The runtime that loads the types in the order pgx registers them, beside RegisterTypes.
+export const goRegisterRuntimeFile = (): string =>
+  withGeneratedHeader('go', runtimeSource('register.go'))
+
+export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = false): string {
+  const parameters = [
+    field('ctx', member('context', 'Context')),
+    field('sql', id('string')),
+    field('args', go.ellipsis(go.any())),
+  ]
+  const names = goRegisteredTypeNames(catalog)
   const registration = names.length
     ? [
-        go.variable('names', go.slice(id('string'))),
-        go.assign(
-          [id('err')],
-          [
-            go.call(
-              go.selector(
-                go.call(member('conn', 'QueryRow'), [
-                  id('ctx'),
-                  go.string(`WITH requested AS (
-  SELECT to_regtype(name)::oid AS oid FROM unnest($1::text[]) AS name
-)
-SELECT ARRAY(
-  SELECT n.nspname || '.' || t.typname
-  FROM pg_catalog.pg_type AS t
-  JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace
-  WHERE t.oid IN (SELECT oid FROM requested)
-     OR t.oid IN (
-       SELECT base.typarray FROM pg_catalog.pg_type AS base
-       JOIN requested ON requested.oid = base.oid
-     )
-  ORDER BY n.nspname, t.typname
-)`),
-                  go.composite(go.slice(id('string')), names.map(go.string)),
-                ]),
-                'Scan',
-              ),
-              [go.address(id('names'))],
-            ),
-          ],
+        go.return(
+          go.call(id('registerTypesInOrder'), [
+            id('ctx'),
+            id('conn'),
+            go.composite(go.slice(id('string')), names.map(go.string)),
+          ]),
         ),
-        go.if(go.notEqual(id('err'), id('nil')), [go.return(id('err'))]),
-        go.assign(
-          [id('types'), id('err')],
-          [go.call(member('conn', 'LoadTypes'), [id('ctx'), id('names')])],
-        ),
-        go.if(go.notEqual(id('err'), id('nil')), [go.return(id('err'))]),
-        go.expression(
-          go.call(go.selector(go.call(member('conn', 'TypeMap')), 'RegisterTypes'), [id('types')]),
-        ),
-        go.return(id('nil')),
       ]
     : [go.return(id('nil'))]
   return printGoFile({
