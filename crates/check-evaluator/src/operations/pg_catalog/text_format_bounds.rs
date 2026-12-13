@@ -1,3 +1,6 @@
+// pg_strtoint32's error for a width text that is not an integer (22P02).
+const TEXT_FORMAT_INPUT_ERROR: u32 = 3484946;
+
 #[derive(Clone)]
 pub struct TextFormatBounds {
     pub status: CheckOutcome,
@@ -75,8 +78,14 @@ fn format_merge_bounds(left: TextFormatBounds, right: TextFormatBounds) -> TextF
     let right_status = right.status;
     if let CheckOutcome::Error(left_error) = left_status {
         if let CheckOutcome::Error(right_error) = right_status {
-            if left_error.state == right_error.state {
-                return format_error_bounds(make_sql_error(left_error.state));
+            if left_error.state == TEXT_FORMAT_INPUT_ERROR && right_error.state == TEXT_FORMAT_INPUT_ERROR {
+                return format_error_bounds(make_sql_error(TEXT_FORMAT_INPUT_ERROR));
+            };
+            if left_error.state == TEXT_FORMAT_SYNTAX_ERROR && right_error.state == TEXT_FORMAT_SYNTAX_ERROR {
+                return format_error_bounds(make_sql_error(TEXT_FORMAT_SYNTAX_ERROR));
+            };
+            if left_error.state == TEXT_FORMAT_RANGE_ERROR && right_error.state == TEXT_FORMAT_RANGE_ERROR {
+                return format_error_bounds(make_sql_error(TEXT_FORMAT_RANGE_ERROR));
             };
         };
     };
