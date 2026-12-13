@@ -271,8 +271,11 @@ the remaining work.
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at
-your option.
+your option (`MIT OR Apache-2.0`).
 
-The CHECK evaluator ports PostgreSQL's own algorithms. Generated code that
-includes it carries PostgreSQL's copyright notice; see
-[LICENSE-POSTGRESQL](LICENSE-POSTGRESQL).
+pgsid's CHECK evaluator ports PostgreSQL's algorithms. The evaluator files pgsid
+writes into generated TypeScript, Go and Rust code each begin with PostgreSQL's
+copyright notice; keep it when you copy or redistribute them.
+[LICENSE-POSTGRESQL](LICENSE-POSTGRESQL) lists the parts derived from PostgreSQL
+and holds the notice. Other notices for code the evaluator ports are in
+[crates/check-evaluator/THIRD-PARTY-NOTICES](crates/check-evaluator/THIRD-PARTY-NOTICES).
