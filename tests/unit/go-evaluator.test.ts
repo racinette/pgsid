@@ -5,6 +5,7 @@ import {
   type GoValuePackage,
 } from '../../src/codegen/go/evaluator.js'
 import { goEvaluatorReferences } from '../../src/codegen/shared/check-rust-transpile.js'
+import { postgresqlNotice } from '../../src/codegen/shared/source-notices.js'
 
 const declaration = (
   owner: string,
@@ -47,13 +48,11 @@ it('keeps what the roots reach, with the imports and notices it needs', () => {
     },
     {
       path: 'checkruntime/runtime.go',
-      content:
-        'package checkruntime\n\nimport langruntime "example.com/evaluator/langruntime"\n\nconst KindA = 1\n\nconst Value = 1\n',
+      content: `${postgresqlNotice}\n\npackage checkruntime\n\nimport langruntime "example.com/evaluator/langruntime"\n\nconst KindA = 1\n\nconst Value = 1\n`,
     },
     {
       path: 'pg_catalog/operations.go',
-      content:
-        '/* Copyright equal */\n\npackage pg_catalog\n\nimport checkruntime "example.com/evaluator/checkruntime"\n\nconst Equal = 1\n\nconst Equal2 = 1\n',
+      content: `${postgresqlNotice}\n\n/* Copyright equal */\n\npackage pg_catalog\n\nimport checkruntime "example.com/evaluator/checkruntime"\n\nconst Equal = 1\n\nconst Equal2 = 1\n`,
     },
   ])
   expect(pruneGoEvaluator(translation, ['Like', 'Equal'], 'e').map((file) => file.path)).toContain(

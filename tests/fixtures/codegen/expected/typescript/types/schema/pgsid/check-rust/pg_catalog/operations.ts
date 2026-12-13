@@ -1,4 +1,30 @@
 /*
+ * PostgreSQL Database Management System
+ * (also known as Postgres, formerly known as Postgres95)
+ *
+ * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+ *
+ * Portions Copyright (c) 1994, The Regents of the University of California
+ *
+ * Permission to use, copy, modify, and distribute this software and its
+ * documentation for any purpose, without fee, and without a written agreement
+ * is hereby granted, provided that the above copyright notice and this
+ * paragraph and the following two paragraphs appear in all copies.
+ *
+ * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+ * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
+ * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+ * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
+ * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+ * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+ * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+ */
+
+/*
  * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
  * Developed at SunSoft, a Sun Microsystems, Inc. business.
  * Permission to use, copy, modify, and distribute this
@@ -79,93 +105,7 @@
 // setting declares as the deployment's libm. fdlibm reduces |x| and restores the sign, so sine is
 // odd and cosine even.
 
-/*
- * PostgreSQL Database Management System
- * (also known as Postgres, formerly known as Postgres95)
- *
- * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
- *
- * Portions Copyright (c) 1994, The Regents of the University of California
- *
- * Permission to use, copy, modify, and distribute this software and its
- * documentation for any purpose, without fee, and without a written agreement
- * is hereby granted, provided that the above copyright notice and this
- * paragraph and the following two paragraphs appear in all copies.
- *
- * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
- * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
- * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
- * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- *
- * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
- * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
- * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
- * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
- */
-
-/*
- * PostgreSQL Database Management System
- * (also known as Postgres, formerly known as Postgres95)
- *
- * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
- *
- * Portions Copyright (c) 1994, The Regents of the University of California
- *
- * Permission to use, copy, modify, and distribute this software and its
- * documentation for any purpose, without fee, and without a written agreement
- * is hereby granted, provided that the above copyright notice and this
- * paragraph and the following two paragraphs appear in all copies.
- *
- * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
- * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
- * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
- * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- *
- * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
- * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
- * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
- * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
- */
-
-// PostgreSQL's numeric algorithms on NumericVar. Where PostgreSQL computes an exact product or
-// quotient, any exact method yields the same digits, so these routines hand it to the digit
-// kernels. Where it approximates, by truncating a product or estimating a quotient, they
-// reproduce PostgreSQL's arithmetic step for step.
-
-// A result, the numeric overflow PostgreSQL raises while computing it, or a result that
-// depends on the deployment's math library.
-
 // Portions Copyright (c) 1999-2025, PostgreSQL Global Development Group.
-
-/*
-PostgreSQL Database Management System
-(also known as Postgres, formerly known as Postgres95)
-
-Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
-
-Portions Copyright (c) 1994, The Regents of the University of California
-
-Permission to use, copy, modify, and distribute this software and its
-documentation for any purpose, without fee, and without a written agreement
-is hereby granted, provided that the above copyright notice and this
-paragraph and the following two paragraphs appear in all copies.
-
-IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
-DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
-LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
-DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
-AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
-ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
-PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
-*/
 
 /*
 PostgreSQL Database Management System
@@ -306,7 +246,7 @@ interface JsonpathScanRead {
     kind: number;
     end: number;
     text: langruntime.Characters;
-    error: number;
+    error: checkruntime.OptionalSqlError;
 }
 const jsonpathScanInt = 259;
 const jsonpathScanNumeric = 260;
@@ -356,12 +296,42 @@ function jsonpathScanDigits(source: JsonpathScanSource, begin: number, radix: nu
     }
     return position;
 }
-function jsonpathScanEmptyRead(kind: number, end: number, error: number): JsonpathScanRead {
+function jsonpathScanSlice(source: JsonpathScanSource, begin: number, end: number): string {
+    begin = langruntime.checkedIndex(begin);
+    end = langruntime.checkedIndex(end);
+    const output = langruntime.textBuffer("");
+    let index: number = begin;
+    while (index < end && index < source.characters.length) {
+        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(index))));
+        index = langruntime.checkedAdd(index, 1);
+    }
+    return langruntime.bufferedText(output);
+}
+function jsonpathScanNear(source: JsonpathScanSource, begin: number, end: number, base: string): string {
+    begin = langruntime.checkedIndex(begin);
+    end = langruntime.checkedIndex(end);
+    base = langruntime.checkedString(base);
+    const message = langruntime.textBuffer(base);
+    if (begin >= end || begin >= source.characters.length) {
+        langruntime.bufferAppend(message, " at end of jsonpath input");
+        return langruntime.bufferedText(message);
+    }
+    const slice: string = jsonpathScanSlice(source, begin, end);
+    langruntime.bufferAppend(message, " at or near \"");
+    langruntime.bufferAppend(message, slice);
+    langruntime.bufferAppend(message, "\" of jsonpath input");
+    return langruntime.bufferedText(message);
+}
+function jsonpathScanErrorRead(end: number, error: checkruntime.SqlError): JsonpathScanRead {
+    end = langruntime.checkedIndex(end);
+    const text: langruntime.Characters = [];
+    return { kind: 0, end: end, text: text, error: { kind: "Error", value: error } };
+}
+function jsonpathScanEmptyRead(kind: number, end: number): JsonpathScanRead {
     kind = langruntime.checkedI32(kind);
     end = langruntime.checkedIndex(end);
-    error = langruntime.checkedIndex(error);
     const text: langruntime.Characters = [];
-    return { kind: kind, end: end, text: text, error: error };
+    return { kind: kind, end: end, text: text, error: { kind: "None" } };
 }
 function jsonpathScanNumber(source: JsonpathScanSource, begin: number): JsonpathScanRead {
     begin = langruntime.checkedIndex(begin);
@@ -437,23 +407,29 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
     if (real > begin && real < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(real))) && langruntime.checkedAdd(real, 1) > junk) {
         junk = langruntime.checkedIndex(langruntime.checkedAdd(real, 1));
     }
-    let error: number = 0;
+    let syntaxFailed: boolean = false;
+    const errorReason = langruntime.textBuffer("");
     if (failedReal > end) {
         end = langruntime.checkedIndex(failedReal);
-        error = langruntime.checkedIndex(jsonpathScanSyntax);
+        syntaxFailed = langruntime.checkedBool(true);
+        langruntime.bufferReplace(errorReason, langruntime.checkedString("invalid numeric literal"));
     }
     if (junk > end) {
         end = langruntime.checkedIndex(junk);
-        error = langruntime.checkedIndex(jsonpathScanSyntax);
+        syntaxFailed = langruntime.checkedBool(true);
+        langruntime.bufferReplace(errorReason, langruntime.checkedString("trailing junk after numeric literal"));
     }
     let other: number = begin;
     while (other < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(other)))) {
         other = langruntime.checkedAdd(other, 1);
     }
-    if (other > end || (other === end && other > begin && !(error === 0) && (langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1)))).codePointAt(0)!) >= 128)) {
-        return jsonpathScanEmptyRead(0, begin, 0);
+    if (other > end || (other === end && other > begin && syntaxFailed && (langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1)))).codePointAt(0)!) >= 128)) {
+        return jsonpathScanEmptyRead(0, begin);
     }
-    return jsonpathScanEmptyRead(kind, end, error);
+    if (syntaxFailed) {
+        return jsonpathScanErrorRead(end, checkruntime.makeSqlErrorOwned(jsonpathScanSyntax, jsonpathScanNear(source, begin, end, langruntime.bufferedText(errorReason))));
+    }
+    return jsonpathScanEmptyRead(kind, end);
 }
 function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkruntime.TextValue {
     radix = langruntime.checkedI32(radix);
@@ -2324,7 +2300,6 @@ function numericVarCompareValues(left: checkruntime.NumericVar, right: checkrunt
     return numericVarCmp(left, right);
 }
 const numericSupportRangeError = 3452547;
-const scalarInputInvalid = 3484946;
 export function scalarNumericFromText(input: checkruntime.TextValue): checkruntime.NumericValue {
     try {
         let unresolvedFlavor: number = 0;
@@ -2373,7 +2348,7 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
                 start = langruntime.checkedAdd(start, 1);
             }
             if (start === end) {
-                return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
             }
             let radix: number = 10;
             let prefixEnd: number = start;
@@ -2398,12 +2373,12 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
                 const character: string = langruntime.indexView(characters, langruntime.checkedIndex(position));
                 if (character === "_") {
                     if (position === start || langruntime.checkedAdd(position, 1) === end) {
-                        return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                        return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
                     }
                     const before: number = jsonpathScanHex(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedSubtract(position, 1))));
                     const after: number = jsonpathScanHex(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))));
                     if ((!(position === prefixEnd) && (before < 0 || before >= radix)) || after < 0 || after >= radix) {
-                        return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                        return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
                     }
                 }
                 else {
@@ -2426,18 +2401,18 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
             }
             const source: JsonpathScanSource = { characters: langruntime.textView(langruntime.bufferedText(normalized)) };
             if (source.characters.length === 0) {
-                return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
             }
             const first: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(0));
             if (first === "." && (source.characters.length < 2 || numericWireDecimalDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(1))) < 0)) {
-                return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
             }
             if (numericWireDecimalDigit(first) < 0 && !(first === ".")) {
-                return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+                return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
             }
             const token: JsonpathScanRead = jsonpathScanNumber(source, 0);
-            if (!(token.error === 0) || !(token.end === source.characters.length) || (!(token.kind === jsonpathScanInt) && !(token.kind === jsonpathScanNumeric))) {
-                return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
+            if (!(checkruntime.equalOptionalSqlError(token.error, { kind: "None" })) || !(token.end === source.characters.length) || (!(token.kind === jsonpathScanInt) && !(token.kind === jsonpathScanNumeric))) {
+                return { kind: "Error", value: checkruntime.sqlErrorInvalidInput("numeric", value) };
             }
             const parsed: checkruntime.TextValue = jsonpathNumericLiteral(langruntime.bufferedText(normalized));
             if (parsed.kind === "Error") {

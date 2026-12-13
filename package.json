@@ -3,6 +3,17 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
+  "description": "Generates typed TypeScript, Go and Rust code from PostgreSQL migrations and SQL queries, with validators that evaluate CHECK constraints as PostgreSQL does.",
+  "keywords": [
+    "postgresql",
+    "sql",
+    "codegen",
+    "typescript",
+    "go",
+    "rust",
+    "check-constraints"
+  ],
+  "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/racinette/pgsid.git"
@@ -12,8 +23,16 @@
     "pgsid-language-server": "dist/language-server-bin.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "LICENSE-POSTGRESQL",
+    "crates/check-evaluator/THIRD-PARTY-NOTICES"
   ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "dev": "tsx src/bin.ts",
     "language-server": "tsx src/language-server-bin.ts",

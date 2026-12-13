@@ -85,14 +85,38 @@ export interface SqlError {
 export function equalSqlError(left: SqlError, right: SqlError): boolean {
     return left.state === right.state && left.message === right.message;
 }
-export function makeSqlError(state: number): SqlError {
-    state = langruntime.checkedIndex(state);
-    return { state: state, message: "" };
+export type OptionalSqlError = {
+    readonly kind: "None";
+} | {
+    readonly kind: "Error";
+    readonly value: SqlError;
+};
+export function equalOptionalSqlError(left: OptionalSqlError, right: OptionalSqlError): boolean {
+    if (left.kind !== right.kind)
+        return false;
+    if (left.kind === "Error" && right.kind === "Error")
+        return equalSqlError(left.value, right.value);
+    return true;
 }
 export function makeSqlErrorMessage(state: number, message: string): SqlError {
     state = langruntime.checkedIndex(state);
     message = langruntime.checkedString(message);
     return { state: state, message: message };
+}
+export function makeSqlErrorOwned(state: number, message: string): SqlError {
+    state = langruntime.checkedIndex(state);
+    message = langruntime.checkedString(message);
+    return { state: state, message: message };
+}
+export function sqlErrorInvalidInput(typeName: string, value: string): SqlError {
+    typeName = langruntime.checkedString(typeName);
+    value = langruntime.checkedString(value);
+    const message = langruntime.textBuffer("invalid input syntax for type ");
+    langruntime.bufferAppend(message, typeName);
+    langruntime.bufferAppend(message, ": \"");
+    langruntime.bufferAppend(message, value);
+    langruntime.bufferAppend(message, langruntime.checkedChar("\""));
+    return { state: sqlErrorInvalidTextRepresentation, message: langruntime.bufferedText(message) };
 }
 export interface SqlErrorDescription {
     message: string;
@@ -2015,16 +2039,24 @@ function jsonbStorageBounds(low: bigint, high: bigint): JsonbStorageSize {
     }
     return { low: a, high: b, reachable: true };
 }
-function jsonbStorageDecision(size: JsonbStorageSize): BoolValue {
+function jsonbStorageDecisionKind(size: JsonbStorageSize, isObject: boolean): BoolValue {
     size = copyJsonbStorageSize(size);
+    isObject = langruntime.checkedBool(isObject);
     const unresolvedFlavor: number = 0;
     if (size.low > jsonbStorageLimit) {
-        return { kind: "Error", value: makeSqlError(jsonbStorageError) };
+        if (isObject) {
+            return { kind: "Error", value: makeSqlErrorMessage(jsonbStorageError, "total size of jsonb object elements exceeds the maximum of 268435455 bytes") };
+        }
+        return { kind: "Error", value: makeSqlErrorMessage(jsonbStorageError, "total size of jsonb array elements exceeds the maximum of 268435455 bytes") };
     }
     if (size.high > jsonbStorageLimit) {
         return boolUnresolved(resolutionContext(unresolvedFlavor));
     }
     return { kind: "Value", value: true };
+}
+function jsonbStorageDecision(size: JsonbStorageSize): BoolValue {
+    size = copyJsonbStorageSize(size);
+    return jsonbStorageDecisionKind(size, false);
 }
 function jsonbStringStorageDecision(low: bigint, high: bigint): BoolValue {
     low = langruntime.checkedI64(low);
@@ -2283,7 +2315,8 @@ function jsonbStorageLayout(source: JsonbPayload): JsonbStorageSize {
 export function jsonbStorageAdmission(source: JsonbPayload): BoolValue {
     try {
         source = copyJsonbPayload(source);
-        return jsonbStorageDecision(jsonbStorageLayout(source));
+        const isObject: boolean = source.root < source.nodes.length && langruntime.indexStruct(source.nodes, langruntime.checkedIndex(source.root), copyJsonbNode).kind === 6;
+        return jsonbStorageDecisionKind(jsonbStorageLayout(source), isObject);
     }
     catch (cause) {
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });

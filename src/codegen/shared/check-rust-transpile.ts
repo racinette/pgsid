@@ -23,20 +23,24 @@ import {
 } from '../../../tools/check-transpiler/typescript/split.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustSource } from './check-rust-source.js'
+import { fileNotices, postgresqlModules, sourceNotice } from './source-notices.js'
 
+// The notices a translation of the sources' files, or of one module's, begins with. A translation of
+// an evaluator module begins with PostgreSQL's, whatever its sources say.
 export function sourceNotices(source: string | CheckRustSource, module?: string): string {
-  const files =
+  const modules =
     typeof source === 'string'
-      ? [{ source }]
-      : source.modules
-          .filter((item) => !module || item.name === module)
-          .flatMap((item) => item.files)
-  const notices = new Set<string>()
-  for (const file of files) {
-    const header = file.source.match(/^(?:\s*\/\*[\s\S]*?\*\/|\s*\/\/[^\n]*(?:\n|$))*/u)?.[0].trim()
-    if (header && /copyright|SPDX-License-Identifier/iu.test(header)) notices.add(header)
-  }
-  return notices.size ? [...notices].join('\n\n') + '\n' : ''
+      ? [{ name: undefined, files: [{ source }] }]
+      : source.modules.filter((item) => !module || item.name === module)
+  const notices = modules.flatMap((item) => item.files.map((file) => sourceNotice(file.source)))
+  const postgresql =
+    modules.some((item) => item.name !== undefined && postgresqlModules.has(item.name)) ||
+    notices.some((notice) => notice.postgresql)
+  const header = fileNotices(
+    postgresql,
+    notices.map((notice) => notice.notice),
+  )
+  return header.length ? header.join('\n\n') + '\n' : ''
 }
 
 type RustType = {
@@ -611,8 +615,8 @@ function translateGoDeclarations({
     notices: Object.fromEntries(
       modules.flatMap((module) =>
         module.files.flatMap((file) => {
-          const notice = sourceNotices(file.source)
-          return notice ? [[file.path, notice.trimEnd()] as const] : []
+          const { notice } = sourceNotice(file.source)
+          return notice ? [[file.path, notice] as const] : []
         }),
       ),
     ),

@@ -1,4 +1,30 @@
 /*
+ * PostgreSQL Database Management System
+ * (also known as Postgres, formerly known as Postgres95)
+ *
+ * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+ *
+ * Portions Copyright (c) 1994, The Regents of the University of California
+ *
+ * Permission to use, copy, modify, and distribute this software and its
+ * documentation for any purpose, without fee, and without a written agreement
+ * is hereby granted, provided that the above copyright notice and this
+ * paragraph and the following two paragraphs appear in all copies.
+ *
+ * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+ * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
+ * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+ * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
+ * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+ * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+ * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+ */
+
+/*
  * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
  * Developed at SunSoft, a Sun Microsystems, Inc. business.
  * Permission to use, copy, modify, and distribute this
@@ -79,93 +105,7 @@
 // setting declares as the deployment's libm. fdlibm reduces |x| and restores the sign, so sine is
 // odd and cosine even.
 
-/*
- * PostgreSQL Database Management System
- * (also known as Postgres, formerly known as Postgres95)
- *
- * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
- *
- * Portions Copyright (c) 1994, The Regents of the University of California
- *
- * Permission to use, copy, modify, and distribute this software and its
- * documentation for any purpose, without fee, and without a written agreement
- * is hereby granted, provided that the above copyright notice and this
- * paragraph and the following two paragraphs appear in all copies.
- *
- * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
- * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
- * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
- * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- *
- * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
- * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
- * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
- * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
- */
-
-/*
- * PostgreSQL Database Management System
- * (also known as Postgres, formerly known as Postgres95)
- *
- * Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
- *
- * Portions Copyright (c) 1994, The Regents of the University of California
- *
- * Permission to use, copy, modify, and distribute this software and its
- * documentation for any purpose, without fee, and without a written agreement
- * is hereby granted, provided that the above copyright notice and this
- * paragraph and the following two paragraphs appear in all copies.
- *
- * IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
- * DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
- * LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
- * DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
- *
- * THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
- * AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
- * ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
- * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
- */
-
-// PostgreSQL's numeric algorithms on NumericVar. Where PostgreSQL computes an exact product or
-// quotient, any exact method yields the same digits, so these routines hand it to the digit
-// kernels. Where it approximates, by truncating a product or estimating a quotient, they
-// reproduce PostgreSQL's arithmetic step for step.
-
-// A result, the numeric overflow PostgreSQL raises while computing it, or a result that
-// depends on the deployment's math library.
-
 // Portions Copyright (c) 1999-2025, PostgreSQL Global Development Group.
-
-/*
-PostgreSQL Database Management System
-(also known as Postgres, formerly known as Postgres95)
-
-Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
-
-Portions Copyright (c) 1994, The Regents of the University of California
-
-Permission to use, copy, modify, and distribute this software and its
-documentation for any purpose, without fee, and without a written agreement
-is hereby granted, provided that the above copyright notice and this
-paragraph and the following two paragraphs appear in all copies.
-
-IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
-DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
-LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
-DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
-AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
-ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
-PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
-*/
 
 /*
 PostgreSQL Database Management System
@@ -314,7 +254,7 @@ type jsonpathScanRead struct {
 	kind  int
 	end   int
 	text  []rune
-	error int
+	error checkruntime.OptionalSqlError
 }
 
 const jsonpathScanInt = 259
@@ -367,12 +307,42 @@ func jsonpathScanDigits(source *jsonpathScanSource, begin int, radix int) int {
 	}
 	return position
 }
-func jsonpathScanEmptyRead(kind int, end int, error int) jsonpathScanRead {
+func jsonpathScanSlice(source *jsonpathScanSource, begin int, end int) string {
+	begin = langruntime.CheckedIndex(begin)
+	end = langruntime.CheckedIndex(end)
+	output := langruntime.NewTextBuffer("")
+	index := begin
+	for index < end && index < len(source.characters) {
+		output = append(output, string(langruntime.CheckedChar(source.characters[index]))...)
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return string(output)
+}
+func jsonpathScanNear(source *jsonpathScanSource, begin int, end int, base string) string {
+	begin = langruntime.CheckedIndex(begin)
+	end = langruntime.CheckedIndex(end)
+	base = langruntime.CheckedString(base)
+	message := langruntime.NewTextBuffer(base)
+	if begin >= end || begin >= len(source.characters) {
+		message = append(message, " at end of jsonpath input"...)
+		return string(message)
+	}
+	slice := jsonpathScanSlice(source, begin, end)
+	message = append(message, " at or near \""...)
+	message = append(message, slice...)
+	message = append(message, "\" of jsonpath input"...)
+	return string(message)
+}
+func jsonpathScanErrorRead(end int, error checkruntime.SqlError) jsonpathScanRead {
+	end = langruntime.CheckedIndex(end)
+	text := []rune{}
+	return jsonpathScanRead{kind: 0, end: end, text: text, error: checkruntime.OptionalSqlError{Kind: checkruntime.OptionalSqlErrorError, Error: error}}
+}
+func jsonpathScanEmptyRead(kind int, end int) jsonpathScanRead {
 	kind = langruntime.CheckedI32(kind)
 	end = langruntime.CheckedIndex(end)
-	error = langruntime.CheckedIndex(error)
 	text := []rune{}
-	return jsonpathScanRead{kind: kind, end: end, text: text, error: error}
+	return jsonpathScanRead{kind: kind, end: end, text: text, error: checkruntime.OptionalSqlError{Kind: checkruntime.OptionalSqlErrorNone}}
 }
 func jsonpathScanNumber(source *jsonpathScanSource, begin int) jsonpathScanRead {
 	begin = langruntime.CheckedIndex(begin)
@@ -447,23 +417,29 @@ func jsonpathScanNumber(source *jsonpathScanSource, begin int) jsonpathScanRead 
 	if real > begin && real < len(source.characters) && jsonpathScanOther(source.characters[real]) && langruntime.CheckedAdd(real, 1) > junk {
 		junk = langruntime.CheckedIndex(langruntime.CheckedAdd(real, 1))
 	}
-	error := 0
+	syntaxFailed := false
+	errorReason := langruntime.NewTextBuffer("")
 	if failedReal > end {
 		end = langruntime.CheckedIndex(failedReal)
-		error = langruntime.CheckedIndex(jsonpathScanSyntax)
+		syntaxFailed = true
+		errorReason = langruntime.NewTextBuffer("invalid numeric literal")
 	}
 	if junk > end {
 		end = langruntime.CheckedIndex(junk)
-		error = langruntime.CheckedIndex(jsonpathScanSyntax)
+		syntaxFailed = true
+		errorReason = langruntime.NewTextBuffer("trailing junk after numeric literal")
 	}
 	other := begin
 	for other < len(source.characters) && jsonpathScanOther(source.characters[other]) {
 		other = langruntime.CheckedAdd(other, 1)
 	}
-	if other > end || (other == end && other > begin && error != 0 && (int(langruntime.CheckedChar(source.characters[langruntime.CheckedSubtract(end, 1)]))) >= 128) {
-		return jsonpathScanEmptyRead(0, begin, 0)
+	if other > end || (other == end && other > begin && syntaxFailed && (int(langruntime.CheckedChar(source.characters[langruntime.CheckedSubtract(end, 1)]))) >= 128) {
+		return jsonpathScanEmptyRead(0, begin)
 	}
-	return jsonpathScanEmptyRead(kind, end, error)
+	if syntaxFailed {
+		return jsonpathScanErrorRead(end, checkruntime.MakeSqlErrorOwned(jsonpathScanSyntax, jsonpathScanNear(source, begin, end, string(errorReason))))
+	}
+	return jsonpathScanEmptyRead(kind, end)
 }
 
 func jsonpathRadixLiteral(source *jsonpathScanSource, radix int) checkruntime.TextValue {
@@ -2219,8 +2195,6 @@ func numericVarCompareValues(left *checkruntime.NumericVar, right *checkruntime.
 
 const numericSupportRangeError = 3452547
 
-const scalarInputInvalid = 3484946
-
 func ScalarNumericFromText(input checkruntime.TextValue) checkruntime.NumericValue {
 	unresolvedFlavor := 0
 	if input.Kind == checkruntime.TextValueUnknown {
@@ -2268,7 +2242,7 @@ func ScalarNumericFromText(input checkruntime.TextValue) checkruntime.NumericVal
 			start = langruntime.CheckedAdd(start, 1)
 		}
 		if start == end {
-			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 		}
 		radix := 10
 		prefixEnd := start
@@ -2293,12 +2267,12 @@ func ScalarNumericFromText(input checkruntime.TextValue) checkruntime.NumericVal
 			character := characters[position]
 			if character == '_' {
 				if position == start || langruntime.CheckedAdd(position, 1) == end {
-					return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+					return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 				}
 				before := jsonpathScanHex(characters[langruntime.CheckedSubtract(position, 1)])
 				after := jsonpathScanHex(characters[langruntime.CheckedAdd(position, 1)])
 				if (position != prefixEnd && (before < 0 || before >= radix)) || after < 0 || after >= radix {
-					return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+					return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 				}
 			} else {
 				clean = append(clean, string(langruntime.CheckedChar(character))...)
@@ -2320,18 +2294,18 @@ func ScalarNumericFromText(input checkruntime.TextValue) checkruntime.NumericVal
 		}
 		source := jsonpathScanSource{characters: []rune(string(normalized))}
 		if len(source.characters) == 0 {
-			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 		}
 		first := source.characters[0]
 		if first == '.' && (len(source.characters) < 2 || numericWireDecimalDigit(source.characters[1]) < 0) {
-			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 		}
 		if numericWireDecimalDigit(first) < 0 && first != '.' {
-			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 		}
 		token := jsonpathScanNumber(&source, 0)
-		if token.error != 0 || token.end != len(source.characters) || (token.kind != jsonpathScanInt && token.kind != jsonpathScanNumeric) {
-			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(scalarInputInvalid)}
+		if token.error != (checkruntime.OptionalSqlError{Kind: checkruntime.OptionalSqlErrorNone}) || token.end != len(source.characters) || (token.kind != jsonpathScanInt && token.kind != jsonpathScanNumeric) {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.SqlErrorInvalidInput("numeric", value)}
 		}
 		parsed := jsonpathNumericLiteral(string(normalized))
 		if parsed.Kind == checkruntime.TextValueError {

@@ -12,6 +12,7 @@ import {
   type GoEvaluatorDeclaration,
   type GoEvaluatorTranslation,
 } from '../shared/check-rust-transpile.js'
+import { fileNotices } from '../shared/source-notices.js'
 import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
 import { printGoFile } from './ast.js'
 
@@ -90,11 +91,13 @@ export interface GoEvaluatorUse {
   sources: readonly string[]
 }
 
-const evaluatorFiles: Readonly<Record<string, string>> = {
-  langruntime: 'langruntime/runtime.go',
-  checkruntime: 'checkruntime/runtime.go',
-  regexengine: 'regexengine/regex.go',
-  pg_catalog: 'pg_catalog/operations.go',
+// Each package's file, and whether it holds code derived from PostgreSQL: the language runtime is
+// the translator's own.
+const evaluatorFiles: Readonly<Record<string, { path: string; postgresql: boolean }>> = {
+  langruntime: { path: 'langruntime/runtime.go', postgresql: false },
+  checkruntime: { path: 'checkruntime/runtime.go', postgresql: true },
+  regexengine: { path: 'regexengine/regex.go', postgresql: true },
+  pg_catalog: { path: 'pg_catalog/operations.go', postgresql: true },
 }
 
 // The evaluator's Go translation as the package ships it, beside what checks of any target are
@@ -188,7 +191,8 @@ export function renderGoEvaluators(
 
 /**
  * The evaluator's files holding only the declarations the roots reach through the names each
- * declaration uses, with the notices of the sources those declarations come from.
+ * declaration uses, with PostgreSQL's notice where a package derives from it and the notices of the
+ * sources those declarations come from.
  */
 export function pruneGoEvaluator(
   translation: Pick<GoEvaluatorTranslation, 'evaluator' | 'notices'>,
@@ -208,7 +212,7 @@ export function pruneGoEvaluator(
     kept.add(declaration)
     queue.push(...declaration.references)
   }
-  return Object.entries(evaluatorFiles).flatMap(([name, path]) => {
+  return Object.entries(evaluatorFiles).flatMap(([name, { path, postgresql }]) => {
     const own = translation.evaluator.filter((item) => item.package === name && kept.has(item))
     if (!own.length) return []
     const used = new Set(
@@ -216,7 +220,8 @@ export function pruneGoEvaluator(
         item.references.map((reference) => declarations.get(reference)!.package),
       ),
     )
-    const notices = new Set(
+    const notices = fileNotices(
+      postgresql,
       own.flatMap((item) => (item.file && translation.notices[item.file]) || []),
     )
     const header = printGoFile({

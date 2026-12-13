@@ -74,15 +74,38 @@ type SqlError struct {
 	State   int
 	Message string
 }
+type OptionalSqlErrorKind uint8
 
-func MakeSqlError(state int) SqlError {
-	state = langruntime.CheckedIndex(state)
-	return SqlError{State: state, Message: ""}
+const (
+	OptionalSqlErrorNone OptionalSqlErrorKind = iota
+	OptionalSqlErrorError
+)
+
+type OptionalSqlError struct {
+	Kind  OptionalSqlErrorKind
+	Error SqlError
 }
+
 func MakeSqlErrorMessage(state int, message string) SqlError {
 	state = langruntime.CheckedIndex(state)
 	message = langruntime.CheckedString(message)
 	return SqlError{State: state, Message: message}
+}
+func MakeSqlErrorOwned(state int, message string) SqlError {
+	state = langruntime.CheckedIndex(state)
+	message = langruntime.CheckedString(message)
+	return SqlError{State: state, Message: message}
+}
+
+func SqlErrorInvalidInput(typeName string, value string) SqlError {
+	typeName = langruntime.CheckedString(typeName)
+	value = langruntime.CheckedString(value)
+	message := langruntime.NewTextBuffer("invalid input syntax for type ")
+	message = append(message, typeName...)
+	message = append(message, ": \""...)
+	message = append(message, value...)
+	message = append(message, string(langruntime.CheckedChar('"'))...)
+	return SqlError{State: sqlErrorInvalidTextRepresentation, Message: string(message)}
 }
 
 type SqlErrorDescription struct {
@@ -1970,16 +1993,23 @@ func jsonbStorageBounds(low int64, high int64) jsonbStorageSize {
 	}
 	return jsonbStorageSize{low: a, high: b, reachable: true}
 }
-func jsonbStorageDecision(size jsonbStorageSize) BoolValue {
+func jsonbStorageDecisionKind(size jsonbStorageSize, isObject bool) BoolValue {
 	size = copyjsonbStorageSize(size)
 	unresolvedFlavor := 0
 	if size.low > jsonbStorageLimit {
-		return BoolValue{Kind: BoolValueError, Error: MakeSqlError(jsonbStorageError)}
+		if isObject {
+			return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonbStorageError, "total size of jsonb object elements exceeds the maximum of 268435455 bytes")}
+		}
+		return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonbStorageError, "total size of jsonb array elements exceeds the maximum of 268435455 bytes")}
 	}
 	if size.high > jsonbStorageLimit {
 		return BoolUnresolved(ResolutionContext(unresolvedFlavor))
 	}
 	return BoolValue{Kind: BoolValueValue, Value: true}
+}
+func jsonbStorageDecision(size jsonbStorageSize) BoolValue {
+	size = copyjsonbStorageSize(size)
+	return jsonbStorageDecisionKind(size, false)
 }
 func jsonbStringStorageDecision(low int64, high int64) BoolValue {
 	decision := jsonbStorageDecision(jsonbStorageBounds(low, high))
@@ -2232,5 +2262,6 @@ func jsonbStorageLayout(source *JsonbPayload) jsonbStorageSize {
 
 func JsonbStorageAdmission(source *JsonbPayload) BoolValue {
 	source = langruntime.CheckedBorrowed(source, CopyJsonbPayload)
-	return jsonbStorageDecision(jsonbStorageLayout(source))
+	isObject := source.Root < len(source.Nodes) && source.Nodes[source.Root].Kind == 6
+	return jsonbStorageDecisionKind(jsonbStorageLayout(source), isObject)
 }

@@ -173,6 +173,10 @@ export function bufferedText(buffer: TextBuffer): string {
         joinBuffer(buffer);
     return buffer.text;
 }
+export function bufferReplace(buffer: TextBuffer, text: string): void {
+    buffer.text = text;
+    buffer.pieces = [];
+}
 export // Whatever joining the pieces throws is the engine refusing the length of their text.
 function joinBuffer(buffer: TextBuffer): void {
     let joined: string;

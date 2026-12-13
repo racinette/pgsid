@@ -572,11 +572,11 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 10. Release
 
-- [ ] Decide the license; add LICENSE and the package's license field.
+- [x] Decide the license; add LICENSE and the package's license field.
 - [x] Decide which targets ship as stable: all three (TypeScript, Go and Rust).
 - [x] User-facing docs: a README and documentation of every config key (today's docs are for
       maintainers).
-- [ ] Package metadata: supported Node versions, description.
+- [x] Package metadata: supported Node versions, description.
 - [x] The built wasm files hold absolute paths of the machine they were built on, which publishes the
       builder's directories and makes the same source build differently in another directory. Build them
       with the paths remapped; do it just before a full run, since it makes the grammar parser's

@@ -1,0 +1,12 @@
+pgsid is licensed under either of
+
+  * the Apache License, Version 2.0 (LICENSE-APACHE), or
+  * the MIT License (LICENSE-MIT),
+
+at your option.
+
+SPDX-License-Identifier: MIT OR Apache-2.0
+
+Parts of pgsid are derived from PostgreSQL and also carry PostgreSQL's copyright
+notice, which must be kept with every copy of them. LICENSE-POSTGRESQL names those
+parts and holds the notice.

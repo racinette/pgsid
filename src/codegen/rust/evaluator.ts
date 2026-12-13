@@ -7,6 +7,7 @@ import {
 } from '../shared/check-evaluator-assets.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 import type { CheckRustSource } from '../shared/check-rust-source.js'
+import { fileNotices, postgresqlModules, sourceNotice } from '../shared/source-notices.js'
 import { printItem, rustItemNames, type RustItem } from './ast.js'
 
 // The CHECK evaluator's Rust source, carried by generated Rust as modules of its own, pruned to
@@ -18,6 +19,8 @@ export interface RustSourceItem {
   name: string | null
   text: string
   names: ReadonlySet<string>
+  // The notice of the source the item comes from, which a file holding the item begins with.
+  notice?: string
 }
 
 export interface RustSourceModule {
@@ -90,8 +93,9 @@ export function rustSourceItems(items: readonly RustItem[]): RustSourceItem[] {
 // The maintained modules as the package ships them, outlined when it is built, with the
 // hand-written files generated code carries beside them: the checks module's input adapters, and
 // the support an expression file appends after its functions.
-type IndexedItem = { name: string | null; names: string[] }
+type IndexedItem = { name: string | null; names: string[]; notice?: number }
 type EvaluatorIndex = {
+  notices: string[]
   modules: { name: string; dependencies: readonly string[]; items: IndexedItem[] }[]
   checkInputs: IndexedItem[]
   // The evaluator items the expression support names, by their path from the evaluator's root.
@@ -128,9 +132,23 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
     checkInputs,
     expressionSupport,
   ])
+  // A source's notices leave its first item for the head of the file the item is written to, so
+  // that each item kept from the source brings them, and PostgreSQL's comes once.
+  const notices: string[] = []
+  const noticed = files.map((file, index) => {
+    const items = outlined[index]!
+    const { notice, end } = sourceNotice(file.source)
+    if (notice && !notices.includes(notice)) notices.push(notice)
+    const position = notice ? notices.indexOf(notice) : undefined
+    return items.map((item, place) => ({
+      ...item,
+      ...(place === 0 && end ? { text: file.source.slice(end, item.end).trim() } : {}),
+      ...(position === undefined ? {} : { notice: position }),
+    }))
+  })
   const modules = source.modules.map((module) => ({
     ...module,
-    items: files.flatMap((file, index) => (file.module === module.name ? outlined[index]! : [])),
+    items: files.flatMap((file, index) => (file.module === module.name ? noticed[index]! : [])),
   }))
   const declared = new Map(modules.map((module) => [module.name, declarations(module.items)]))
   const inputs = outlined[files.length]!
@@ -138,12 +156,17 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
   return checkEvaluatorTextAssets(
     'rust',
     {
+      notices,
       modules: modules.map(({ name, dependencies, items }) => {
         const seen = [name, ...dependencies].map((module) => declared.get(module)!)
         return {
           name,
           dependencies,
-          items: items.map((item) => ({ name: item.name, names: named(item, seen) })),
+          items: items.map((item) => ({
+            name: item.name,
+            names: named(item, seen),
+            ...(item.notice === undefined ? {} : { notice: item.notice }),
+          })),
         }
       }),
       // The checks module holds generated items beside these.
@@ -191,6 +214,7 @@ function shippedEvaluator(): Shipped {
         return {
           name: item.name,
           names: new Set(item.names),
+          ...(item.notice === undefined ? {} : { notice: index.notices[item.notice]! }),
           get text() {
             return text(own)
           },
@@ -226,7 +250,9 @@ export function rustExpressionSupport(): { text: string; roots: readonly string[
 
 /**
  * The evaluator's modules holding what `roots`, given as `module::name`, reach, with `extra`
- * modules, such as the checks, alongside the maintained ones. Modules left empty are left out.
+ * modules, such as the checks, alongside the maintained ones. Modules left empty are left out. A
+ * module begins with PostgreSQL's notice where it derives from PostgreSQL, and with the notices of
+ * the sources its items come from.
  */
 export function pruneRustEvaluator(
   roots: readonly string[],
@@ -273,11 +299,15 @@ export function pruneRustEvaluator(
       )
       .map((dependency) => `${printItem({ kind: 'use', path: `super::${dependency}::*` })}\n`)
       .join('')
-    const unnamed = module.items.filter((item) => !item.name)
+    const written = [...new Set([...module.items.filter((item) => !item.name), ...items])]
+    const notices = fileNotices(
+      postgresqlModules.has(module.name),
+      written.flatMap((item) => item.notice ?? []),
+    )
     return [
       {
         name: module.name,
-        source: `${uses}${[...new Set([...unnamed, ...items])].map((item) => item.text).join('\n\n')}\n`,
+        source: `${notices.map((notice) => `${notice}\n\n`).join('')}${uses}${written.map((item) => item.text).join('\n\n')}\n`,
       },
     ]
   })
