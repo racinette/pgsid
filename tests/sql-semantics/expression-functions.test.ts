@@ -1264,12 +1264,13 @@ const project = async (
     await mkdir(join(directory, path, '..'), { recursive: true })
     await writeFile(join(directory, path), content)
   }
+  // A query glob only where the project has query files, since a glob matching nothing is refused.
+  const queries = Object.keys(files).some((path) => path.startsWith('queries/'))
   await writeFile(
     join(directory, 'pgsid.yaml'),
     `schema: schema.sql
 sql:
-  paths: [queries/**/*.sql]
-  expressions: [${expressionsGlob}]
+${queries ? '  paths: [queries/**/*.sql]\n' : ''}  expressions: [${expressionsGlob}]
   codegen:
     typescript:
       expressions:
