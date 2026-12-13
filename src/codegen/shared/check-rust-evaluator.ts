@@ -151,6 +151,7 @@ import {
   rustScalarOwnCanFail,
   rustExpressionCanFail,
   rustExpressionValidityProbes,
+  rustPartValidityProbes,
 } from './check-rust-validity.js'
 import {
   arrayElementDelimiter,
@@ -882,6 +883,19 @@ const similarEscapeSignature =
 
 // What the enclosing constructs ask of the subexpression being lowered. A lowering passes it on
 // unchanged except where the construct it lowers changes it for an operand.
+// The parts of a CASE that a WHEN it cannot decide leaves to the server, in the order they would
+// run: the first THEN, then each later WHEN and THEN, then the ELSE. A stop at a WHEN leaves the
+// parts from its THEN on, the part twice its position.
+const caseParts = (node: {
+  readonly branches: readonly { readonly when: unknown; readonly then: unknown }[]
+  readonly otherwise: unknown
+}): unknown[] => [
+  ...node.branches.flatMap((branch, position) =>
+    position === 0 ? [branch.then] : [branch.when, branch.then],
+  ),
+  node.otherwise,
+]
+
 type LoweringScope = {
   // Where hoisted preparation goes: the entry's constant preparation, or a block a branch
   // captures so that its preparation runs only when the branch can be taken.
@@ -1389,6 +1403,56 @@ export function emitCheckRustEvaluator(
     const reason = diagnostics.reason(value, destination)
     appendValidityRequirement(scope.validity, state, reason, destination)
   }
+  // Folds into `potential` whether computing one probe of a choice could fail.
+  const probeChoice = (
+    scope: LoweringScope,
+    potential: string,
+    probe: EvalExpression,
+    choice: Block,
+    used: Set<string>,
+  ): void => {
+    if (probe.kind === 'uncertain') {
+      choice.assign(potential, invoke('check_unresolved', int(probe.reason === 'context' ? 1 : 2)))
+      return
+    }
+    if (constantScalarExpression(probe)) return
+    const value = emitScalar({ ...scope, validity: null, preparation: choice }, probe, choice, used)
+    const nullness = fresh('array_choice_nullness'),
+      state = fresh('array_choice_input')
+    choice.let(
+      nullness,
+      invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
+    )
+    choice.let(
+      state,
+      invoke(
+        'array_value_validity',
+        nullness,
+        bool(!rustScalarOwnCanFail(probe, executionContext)),
+      ),
+    )
+    choice.assign(potential, invoke('array_validity_finish', potential, state))
+  }
+  const startChoice = (choice: Block): string => {
+    const initial = fresh('array_choice_start'),
+      potential = fresh('array_choice_potential')
+    choice.let(initial, invoke('make_bool_value', bool(true)))
+    choice.declare(potential, 'CheckOutcome', invoke('check_from_bool', initial))
+    return potential
+  }
+  const finishChoice = (
+    validity: string,
+    potential: string,
+    guard: string,
+    choice: Block,
+  ): void => {
+    const possible = choice.bind(
+      'array_choice_possible',
+      invoke('array_validity_possible_under', potential, guard),
+    )
+    choice.assign(validity, invoke('array_validity_finish', validity, possible))
+    appendValidityRequirement(validity, possible, codeReason(-1), choice)
+  }
   const unresolvedArrayChoice = (
     scope: LoweringScope,
     guard: string,
@@ -1397,50 +1461,133 @@ export function emitCheckRustEvaluator(
     used: Set<string>,
   ): void => {
     if (scope.validity === null || scope.preparing || scope.valueLiteral) return
-    const validity = scope.validity
     const choice = block()
-    const initial = fresh('array_choice_start'),
-      potential = fresh('array_choice_potential')
-    choice.let(initial, invoke('make_bool_value', bool(true)))
-    choice.declare(potential, 'CheckOutcome', invoke('check_from_bool', initial))
-    for (const probe of rustExpressionValidityProbes(nodes, executionContext)) {
-      if (probe.kind === 'uncertain') {
-        choice.assign(
-          potential,
-          invoke('check_unresolved', int(probe.reason === 'context' ? 1 : 2)),
-        )
-        continue
-      }
-      if (constantScalarExpression(probe)) continue
-      const value = emitScalar(
-        { ...scope, validity: null, preparation: choice },
-        probe,
-        choice,
-        used,
-      )
-      const nullness = fresh('array_choice_nullness'),
-        state = fresh('array_choice_input')
-      choice.let(
-        nullness,
-        invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
-      )
-      choice.let(
-        state,
-        invoke(
-          'array_value_validity',
-          nullness,
-          bool(!rustScalarOwnCanFail(probe, executionContext)),
-        ),
-      )
-      choice.assign(potential, invoke('array_validity_finish', potential, state))
-    }
-    const possible = choice.bind(
-      'array_choice_possible',
-      invoke('array_validity_possible_under', potential, guard),
-    )
-    choice.assign(validity, invoke('array_validity_finish', validity, possible))
-    appendValidityRequirement(validity, possible, codeReason(-1), choice)
+    const potential = startChoice(choice)
+    for (const probe of rustExpressionValidityProbes(nodes, executionContext))
+      probeChoice(scope, potential, probe, choice, used)
+    finishChoice(scope.validity, potential, guard, choice)
     destination.when(invoke('array_validity_unknown', guard), choice)
+  }
+  // The choice of a construct that stops undecided at the first guard that is unknown, after
+  // which any part from that stop on may be what the server computes: the choice that guard makes
+  // over those parts. Each stop is recorded where its guard is, and one block after the
+  // construct probes the parts the recorded stop leaves, so that each part is lowered once, not
+  // once for every stop before it. `starts` holds, for each stop, its first part.
+  const undecidedChoice = (
+    scope: LoweringScope,
+    parts: readonly unknown[],
+    starts: readonly number[],
+    declarations: Block,
+    used: Set<string>,
+  ): {
+    stop: (index: number, guard: string, destination: Block) => void
+    probe: (destination: Block) => void
+  } | null => {
+    if (scope.validity === null || scope.preparing || scope.valueLiteral) return null
+    const validity = scope.validity
+    const probes = rustPartValidityProbes(parts, executionContext)
+    // With nothing to probe, the choice is possible whatever the stop.
+    if (probes.every((part) => !part.computations.length && !part.inputs.size)) return null
+    // Flags are outcomes, which the dialect's conditions read: set where they take.
+    const set = declarations.bind('undecided_set', invoke('make_bool_value', bool(true)))
+    const undecidedGuard = fresh('undecided_guard')
+    declarations.declare(undecidedGuard, 'CheckOutcome', invoke('check_from_bool', set))
+    // A stop is recorded only where the probing reads it, since a translated local that is never
+    // read does not compile: every stop starts the computations' probing, and the inputs read the
+    // stops after the earliest last part of one.
+    const computing = probes.some((part) => part.computations.length)
+    // Each input by the last part that reads it, and the last of its nodes there.
+    const inputs = new Map<string, { input: EvalExpression; last: number }>()
+    for (const [index, part] of probes.entries())
+      for (const [name, input] of part.inputs) inputs.set(name, { input, last: index })
+    const earliestLast = Math.min(...[...inputs.values()].map(({ last }) => last))
+    const stopped = starts.map((start) =>
+      computing || start > earliestLast ? fresh('undecided_stop') : null,
+    )
+    for (const flag of stopped)
+      if (flag) declarations.declare(flag, 'CheckOutcome', invoke('check_unknown'))
+    const stop = (index: number, guard: string, destination: Block): void =>
+      destination.when(invoke('array_validity_unknown', guard), (unknown) => {
+        unknown.assign(undecidedGuard, guard)
+        const flag = stopped[index]
+        if (flag) unknown.assign(flag, invoke('check_from_bool', set))
+      })
+    const probe = (destination: Block): void =>
+      destination.when(invoke('array_validity_unknown', undecidedGuard), (choice) => {
+        const potential = startChoice(choice)
+        // Computations are probed in the order of their parts, from the part the stop starts at.
+        // One reached in several parts is probed at the first of them from there, so a later
+        // part probes it only where the probing started after its last part before.
+        const probing = fresh('undecided_probing')
+        if (computing) choice.declare(probing, 'CheckOutcome', invoke('check_unknown'))
+        const reached = new Map<EvalExpression, number>()
+        const probed = new Map<number, string>()
+        for (const [index, part] of probes.entries())
+          for (const computation of part.computations) {
+            const earlier = reached.get(computation)
+            if (earlier !== undefined && !probed.has(earlier))
+              probed.set(earlier, fresh('undecided_probed'))
+            reached.set(computation, index)
+          }
+        reached.clear()
+        let run: EvalExpression[] = []
+        const flush = (): void => {
+          const computations = run
+          run = []
+          if (computations.length)
+            choice.when(invoke('case_guard_takes', probing), (probes) => {
+              for (const computation of computations)
+                probeChoice(scope, potential, computation, probes, used)
+            })
+        }
+        for (const [index, part] of probes.entries()) {
+          for (const [stop, start] of starts.entries())
+            if (computing && start === index) {
+              flush()
+              choice.when(invoke('case_guard_takes', stopped[stop]!), (started) =>
+                started.assign(probing, invoke('check_from_bool', set)),
+              )
+            }
+          for (const computation of part.computations) {
+            const earlier = reached.get(computation)
+            reached.set(computation, index)
+            if (earlier === undefined) {
+              run.push(computation)
+              continue
+            }
+            flush()
+            choice.when(invoke('case_guard_takes', probing), (probes) =>
+              probes.when(isFalse(invoke('case_guard_takes', probed.get(earlier)!)), (unprobed) =>
+                probeChoice(scope, potential, computation, unprobed, used),
+              ),
+            )
+          }
+          const snapshot = probed.get(index)
+          if (snapshot) choice.let(snapshot, probing)
+        }
+        flush()
+        // Inputs follow every computation. One is probed where the stop is at or before the last
+        // part that reads it.
+        if (inputs.size) {
+          const reaching = fresh('undecided_reaching')
+          choice.declare(reaching, 'CheckOutcome', invoke('check_from_bool', set))
+          const descending = [...starts.entries()].sort(([, left], [, right]) => right - left)
+          let passed = 0
+          for (const { input, last } of [...inputs.values()].sort(
+            (left, right) => right.last - left.last,
+          )) {
+            for (; passed < descending.length && descending[passed]![1] > last; passed++)
+              choice.when(invoke('case_guard_takes', stopped[descending[passed]![0]]!), (beyond) =>
+                beyond.assign(reaching, invoke('check_unknown')),
+              )
+            choice.when(invoke('case_guard_takes', reaching), (reached) =>
+              probeChoice(scope, potential, input, reached, used),
+            )
+          }
+        }
+        finishChoice(validity, potential, undecidedGuard, choice)
+      })
+    return { stop, probe }
   }
 
   const usesTypedRangeOutput = (profile: RangeProfile | null | undefined): boolean => {
@@ -11303,14 +11450,18 @@ export function emitCheckRustEvaluator(
         if (scope.validity !== null && index > 0) {
           const nullness = bindValue(invoke('int4_is_null', name))
           const guard = bindValue(invoke('check_from_bool', nullness))
+          // An unknown ordering so far leaves every later guard unknown too, so each of those
+          // probes its own pair.
           unresolvedArrayChoice(
             scope,
             guard,
-            node.pairs.slice(index).map((remaining) => ({
-              kind: 'call',
-              call: remaining.comparison,
-              operands: remaining.operands,
-            })),
+            [
+              {
+                kind: 'call',
+                call: node.pairs[index]!.comparison,
+                operands: node.pairs[index]!.operands,
+              },
+            ],
             bindings,
             used,
           )
@@ -11458,7 +11609,9 @@ export function emitCheckRustEvaluator(
           invoke(`${prefix}_is_null`, ownedRustType(kind) ? cloned(name) : name),
         )
         const guard = bindings.bind('value', invoke('check_from_bool', nullness))
-        unresolvedArrayChoice(scope, guard, node.operands.slice(index + 1), bindings, used)
+        // Whether this operand runs is unknown where the value so far is, which leaves every later
+        // guard unknown too, so each of those probes its own operand.
+        unresolvedArrayChoice(scope, guard, [node.operands[index + 1]], bindings, used)
         const nextRequirement = diagnostics.reason(operand.value, operand.lines)
         bindings.when(invoke('case_guard_takes', guard), (taken) => {
           taken.append(operand.lines)
@@ -12580,6 +12733,23 @@ export function emitCheckRustEvaluator(
       const name = fresh('case_result')
       const requirement = diagnostics.declared(name, bindings)
       bindings.declare(name, kind, invoke(`${prefix}_unknown`))
+      const binding = node.scrutinee?.binding
+      const branchScope =
+        binding && scrutinee
+          ? withLocalInput(scope, {
+              name: binding,
+              type: scrutinee.type,
+              rustName: scrutinee.name,
+              rustType: rustType(scrutinee.type),
+            })
+          : scope
+      const undecided = undecidedChoice(
+        branchScope,
+        caseParts(node),
+        node.branches.map((_, position) => 2 * position),
+        bindings,
+        used,
+      )
       const branchLines = (scope: LoweringScope, position: number): Block => {
         const lines = block()
         if (position === node.branches.length) {
@@ -12633,13 +12803,7 @@ export function emitCheckRustEvaluator(
         const selectedRequirement = diagnostics.reason(selected, selectedLines)
         const branchBlock = block()
         if (!prepared) branchBlock.append(lines)
-        unresolvedArrayChoice(
-          scope,
-          conditionGuard,
-          [branch.then, ...node.branches.slice(position + 1), node.otherwise],
-          branchBlock,
-          used,
-        )
+        undecided?.stop(position, conditionGuard, branchBlock)
         branchBlock.when(
           invoke('case_guard_stops', conditionGuard),
           (stopped) => {
@@ -12666,18 +12830,7 @@ export function emitCheckRustEvaluator(
         )
         return branchBlock
       }
-      const binding = node.scrutinee?.binding
-      const branches = capturePreparation(
-        binding && scrutinee
-          ? withLocalInput(scope, {
-              name: binding,
-              type: scrutinee.type,
-              rustName: scrutinee.name,
-              rustType: rustType(scrutinee.type),
-            })
-          : scope,
-        (scope) => branchLines(scope, 0),
-      )
+      const branches = capturePreparation(branchScope, (scope) => branchLines(scope, 0))
       if (!branches.preparation.isEmpty() && constantScrutinee) {
         // Declared for the whole function, as the preparation's branches are scopes of their own.
         const carried = rustType(scrutinee!.type)
@@ -12691,6 +12844,7 @@ export function emitCheckRustEvaluator(
       }
       scope.preparation.append(branches.preparation)
       bindings.append(branches.value)
+      undecided?.probe(bindings)
       return { name, type: node.type }
     }
     throw new UnsupportedCheckRustExpression(
@@ -12838,6 +12992,13 @@ export function emitCheckRustEvaluator(
       const lines = block()
       const requirement = diagnostics.declared(name, lines)
       const used = new Set<string>()
+      const undecided = undecidedChoice(
+        scope,
+        caseParts(node),
+        node.branches.map((_, position) => 2 * position),
+        lines,
+        used,
+      )
       const branchLines = (scope: LoweringScope, position: number): Block => {
         if (position === node.branches.length) {
           const otherwise = emit(scope, node.otherwise)
@@ -12868,13 +13029,7 @@ export function emitCheckRustEvaluator(
         const guard = prepared ?? condition.name
         const branchBlock = block()
         if (!prepared) branchBlock.append(condition.block)
-        unresolvedArrayChoice(
-          scope,
-          guard,
-          [branch.then, ...node.branches.slice(position + 1), node.otherwise],
-          branchBlock,
-          used,
-        )
+        undecided?.stop(position, guard, branchBlock)
         branchBlock.when(
           invoke('case_guard_stops', guard),
           (stopped) => {
@@ -12904,6 +13059,7 @@ export function emitCheckRustEvaluator(
       }
       lines.declare(name, 'CheckOutcome', invoke('check_unknown'))
       lines.append(branchLines(scope, 0))
+      undecided?.probe(lines)
       return { block: lines, name, inputs: used }
     }
     if (node.kind === 'eval-scalar' || node.kind === 'certain') {

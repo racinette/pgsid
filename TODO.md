@@ -547,8 +547,11 @@ expression handled and another not; the suites mostly take one feature at a time
       which hid the first. Its Go part had a stack of 64 KiB and its Rust parser one of 1 MiB; both now
       have 8 MiB, and a trap is reported as it happened. AND and OR chains bind as balanced trees, and a
       CHECK nested deeper than the generator's recursive walks follow is unsupported, saying why.
-- [ ] A COALESCE of many arguments generates code quadratic in their count: one of 300 makes tens of
-      megabytes of Rust, and the CHECK parser runs out of memory. Generate it in linear size.
+- [x] A COALESCE of many arguments generated code quadratic in their count: one of 300 made tens of
+      megabytes of Rust, and the CHECK parser ran out of memory. Where an argument's guard was unknown,
+      it probed whether every later argument could fail, and so did each later guard. Each guard now
+      probes its own argument, as each pair of a row comparison does; a CASE records the WHEN that
+      stops it undecided and probes the parts it leaves once, after the CASE.
 
 ## 9a. Found while writing the user docs (not yet triaged)
 

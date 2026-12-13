@@ -940,6 +940,28 @@ export function rustExpressionValidityProbes(
 ): EvalExpression[] {
   const inputs = new Map<string, EvalExpression>()
   const computations = new Set<EvalExpression>()
+  collectValidityProbes(nodes, context, inputs, computations)
+  return [...computations, ...inputs.values()]
+}
+// The probes of each part alone, as the probes of the parts together list them: computations in
+// the order they are reached, and each input once, by name.
+export function rustPartValidityProbes(
+  parts: readonly unknown[],
+  context: ValidityContext = {},
+): { computations: EvalExpression[]; inputs: Map<string, EvalExpression> }[] {
+  return parts.map((part) => {
+    const inputs = new Map<string, EvalExpression>()
+    const computations = new Set<EvalExpression>()
+    collectValidityProbes([part], context, inputs, computations)
+    return { computations: [...computations], inputs }
+  })
+}
+function collectValidityProbes(
+  nodes: readonly unknown[],
+  context: ValidityContext,
+  inputs: Map<string, EvalExpression>,
+  computations: Set<EvalExpression>,
+): void {
   const visit = (node: unknown): void => {
     if (!node || typeof node !== 'object') return
     if (Array.isArray(node)) {
@@ -964,5 +986,4 @@ export function rustExpressionValidityProbes(
     reachableChildren(value).forEach(visit)
   }
   nodes.forEach(visit)
-  return [...computations, ...inputs.values()]
 }
