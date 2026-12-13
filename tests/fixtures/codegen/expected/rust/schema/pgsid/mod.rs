@@ -14,7 +14,7 @@ mod range;
 mod temporal;
 
 pub use bits::BitString;
-pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, SqlError};
+pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
 pub use clock::{Time, Timetz};
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};

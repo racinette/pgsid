@@ -91,16 +91,12 @@ pub enum Rejection {
     Check { domain: &'static str, owner: &'static str, constraint: &'static str },
 }
 
-fn rejection_error(rejection: Rejection) -> super::super::SqlError {
+fn domain_rejection(rejection: Rejection) -> super::super::DomainRejection {
     match rejection {
-        Rejection::Null { domain, .. } => super::super::SqlError::new(
-            state_code(&make_sql_error(NOT_NULL_VIOLATION)),
-            format!("domain {domain} does not allow null values"),
-        ),
-        Rejection::Check { domain, constraint, .. } => super::super::SqlError::new(
-            state_code(&make_sql_error(CHECK_VIOLATION)),
-            format!("value for domain {domain} violates check constraint \"{constraint}\""),
-        ),
+        Rejection::Null { domain, owner } => super::super::DomainRejection::NotNull { domain, owner },
+        Rejection::Check { domain, owner, constraint } => {
+            super::super::DomainRejection::Check { domain, owner, constraint }
+        }
     }
 }
 
@@ -131,20 +127,6 @@ pub fn supplied<T>(value: &super::super::CheckValue<T>, input: &'static str, fau
     match value {
         super::super::CheckValue::Omitted => Read { input, omitted: true, fault: None },
         _ => Read { input, omitted: false, fault },
-    }
-}
-
-/// The failure of the domain constraint a fault is, as the server reports it, naming the domain;
-/// none for another fault.
-fn rejection_failure(fault: &Fault) -> Option<super::super::CheckError> {
-    match *fault {
-        Fault::Rejected(rejection @ Rejection::Null { owner, .. }) => {
-            Some(super::super::CheckError::NotNull { owner, column: None, error: rejection_error(rejection) })
-        }
-        Fault::Rejected(Rejection::Check { domain, owner, constraint }) => {
-            Some(super::super::CheckError::DomainViolation { domain, owner, constraint })
-        }
-        _ => None,
     }
 }
 
@@ -233,7 +215,7 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
                 ),
             ))
         }
-        Fault::Rejected(rejection) => super::super::CheckFailure::Sql(rejection_error(rejection)),
+        Fault::Rejected(rejection) => super::super::CheckFailure::Rejected(domain_rejection(rejection)),
         Fault::Database => super::super::CheckFailure::Database {
             waits: Vec::new(),
             reason: format!("How the server reads the value given for {input} depends on the database or the session."),
@@ -320,7 +302,7 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
 }
 
 fn report(decided: Decided) -> super::super::CheckEvaluation {
-    let (mut read, mut rejected) = (None, None);
+    let mut read = None;
     let result = match decided.decision {
         Decision::True => Ok(Some(true)),
         Decision::False => Ok(Some(false)),
@@ -331,7 +313,6 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         ))),
         Decision::Reading(input, fault) => {
             read = Some(input);
-            rejected = rejection_failure(&fault);
             reading_result(input, fault)
         }
         Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
@@ -347,7 +328,6 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
         result,
         read,
         column: decided.column,
-        rejected,
     }
 }
 
@@ -386,12 +366,12 @@ pub fn parameter_reading<T>(
     };
     match fault {
         None => Ok(true),
-        Some(fault) => match rejection_failure(&fault) {
-            Some(rejected) => Err(super::super::QueryError::Check(rejected)),
-            None => match reading_result(parameter, fault) {
-                Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
-                _ => Ok(false),
-            },
+        Some(fault) => match reading_result(parameter, fault) {
+            Err(super::super::CheckFailure::Rejected(rejection)) => {
+                Err(super::super::QueryError::Check(rejection.check_error()))
+            }
+            Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
+            _ => Ok(false),
         },
     }
 }
@@ -408,7 +388,6 @@ pub fn unread_read<T>(
         super::super::CheckValue::Value(_) => fault().map(|fault| super::super::CheckEvaluation {
             owner,
             constraint: "",
-            rejected: rejection_failure(&fault),
             result: reading_result(input, fault),
             read: Some(input),
             column: None,
@@ -453,7 +432,7 @@ fn row_met(
         evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)
     };
     let undecided = |evaluation: &super::super::CheckEvaluation| {
-        !matches!(evaluation.result, Err(super::super::CheckFailure::Sql(_)))
+        !matches!(evaluation.result, Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_)))
     };
     let mut met: Vec<Met> = Vec::new();
     for column in columns {
@@ -537,11 +516,9 @@ fn row_failure(
 ) -> Result<bool, super::super::CheckError> {
     let (relation, met) = row_met(columns, domains, row)?;
     for (evaluation, domain) in met {
-        let super::super::CheckEvaluation { owner, constraint, result, column, rejected, .. } = evaluation;
-        if let (Err(super::super::CheckFailure::Sql(_)), Some(rejected)) = (&result, rejected) {
-            return Err(rejected);
-        }
+        let super::super::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
         match result {
+            Err(super::super::CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
             Ok(Some(false)) => {
                 return Err(match domain {
                     Some(domain) => super::super::CheckError::DomainViolation { domain, owner, constraint },
@@ -721,8 +698,6 @@ pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
 }
 
 const NOT_NULL_VIOLATION: u32 = 3505682;
-
-const CHECK_VIOLATION: u32 = 3505720;
 
 /// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
 /// on its first read of a value of the domain, so the first `planned` checks, which may fail there,

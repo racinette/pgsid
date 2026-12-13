@@ -461,6 +461,7 @@ fn show(evaluations: Vec<CheckEvaluation>) {
         let shown = match evaluation.result {
             Ok(value) => format!("{value:?}"),
             Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
+            Err(CheckFailure::Rejected(rejection)) => format!("error {}", rejection.sql_error().code()),
             Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
             Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
         };
@@ -474,6 +475,7 @@ fn show_owned(evaluations: Vec<CheckEvaluation>) {
         let shown = match evaluation.result {
             Ok(value) => format!("{value:?}"),
             Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
+            Err(CheckFailure::Rejected(rejection)) => format!("error {}", rejection.sql_error().code()),
             Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
             Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
         };

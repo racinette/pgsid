@@ -66,12 +66,47 @@ impl fmt::Display for SqlError {
 }
 impl Error for SqlError {}
 
-/// Why a CHECK has no value here: the error the server raises evaluating it; undecided because
-/// only the database decides it, saying why and naming the declarable settings it waits on, if
-/// any; or undecided because the evaluator does not support what the check reaches, saying what.
+/// A domain's constraint refusing a part of a value, such as an array's element or a record's
+/// field, as the server reads the part as that domain: `domain` as the server's message names it,
+/// `owner` the domain declaring the constraint, qualified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DomainRejection {
+    /// A CHECK false for the part.
+    Check { domain: &'static str, owner: &'static str, constraint: &'static str },
+    /// NULL in a part whose domain, or one beneath it, is NOT NULL.
+    NotNull { domain: &'static str, owner: &'static str },
+}
+
+impl DomainRejection {
+    /// The error the server raises: its SQLSTATE and message.
+    pub fn sql_error(&self) -> SqlError {
+        match self {
+            Self::Check { domain, constraint, .. } => SqlError::new(
+                "23514".to_owned(),
+                format!("value for domain {domain} violates check constraint \"{constraint}\""),
+            ),
+            Self::NotNull { domain, .. } => {
+                SqlError::new("23502".to_owned(), format!("domain {domain} does not allow null values"))
+            }
+        }
+    }
+    /// The rejection as a value's or row's validation reports it.
+    pub fn check_error(&self) -> CheckError {
+        match *self {
+            Self::Check { domain, owner, constraint } => CheckError::DomainViolation { domain, owner, constraint },
+            Self::NotNull { owner, .. } => CheckError::NotNull { owner, column: None, error: self.sql_error() },
+        }
+    }
+}
+
+/// Why a CHECK has no value here: the error the server raises evaluating it, or reading a value it
+/// reads, where a domain's constraint refuses a part of that value; undecided because only the
+/// database decides it, saying why and naming the declarable settings it waits on, if any; or
+/// undecided because the evaluator does not support what the check reaches, saying what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckFailure {
     Sql(SqlError),
+    Rejected(DomainRejection),
     Database { waits: Vec<String>, reason: String },
     Unsupported { reason: String },
 }
@@ -80,6 +115,7 @@ impl fmt::Display for CheckFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sql(error) => error.fmt(formatter),
+            Self::Rejected(rejection) => rejection.sql_error().fmt(formatter),
             Self::Database { waits, reason } if waits.is_empty() => write!(formatter, "pgsid: {reason}"),
             Self::Database { waits, reason } => write!(formatter, "pgsid: {reason} (waits on {})", waits.join(", ")),
             Self::Unsupported { reason } => write!(formatter, "pgsid: {reason}"),
@@ -100,9 +136,7 @@ impl Error for CheckFailure {
 /// NULL. `read` names the input whose reading gave the result instead: the server reads every
 /// value before any check runs, and reading this one fails, or is undecided here. `column` names
 /// the column a NOT NULL constraint holds, whose result is true where the value is not NULL and
-/// the server's refusal where it is; for a domain's NOT NULL constraint, its value. `rejected` is
-/// set where reading the value `read` names fails because a domain constraint refuses a part of it
-/// read as that domain: the constraint's failure, as the server reports it, naming the domain.
+/// the server's refusal where it is; for a domain's NOT NULL constraint, its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckEvaluation {
     pub owner: &'static str,
@@ -110,7 +144,6 @@ pub struct CheckEvaluation {
     pub result: Result<Option<bool>, CheckFailure>,
     pub read: Option<&'static str>,
     pub column: Option<&'static str>,
-    pub rejected: Option<CheckError>,
 }
 
 /// The error the server would raise for a row: a check that is false, for the row or for a value
@@ -192,14 +225,12 @@ fn first_failure(
         match evaluation.result {
             Ok(Some(false)) => return Err(violation(evaluation.owner, evaluation.constraint)),
             Err(CheckFailure::Sql(error)) => {
-                return Err(match evaluation.rejected {
-                    Some(rejected) => rejected,
-                    None => match evaluation.column {
-                        Some(column) => CheckError::NotNull { owner: evaluation.owner, column: null(column), error },
-                        None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
-                    },
+                return Err(match evaluation.column {
+                    Some(column) => CheckError::NotNull { owner: evaluation.owner, column: null(column), error },
+                    None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
                 })
             }
+            Err(CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
             Err(_) => return Ok(false),
             Ok(_) => {}
         }

@@ -46,7 +46,9 @@ explicit cast would cut it.
 ## Results
 
 A check's result is its value, true, false or NULL, or a failure: the error
-the server raises evaluating it, with its SQLSTATE and message; undecided
+the server raises evaluating it, with its SQLSTATE and message; the domain
+constraint that refuses a part of a value it reads, which carries the server's
+error too; undecided
 because only the database decides it, saying why; or undecided because the
 evaluator does not support what the check reaches, saying what. A check the
 database decides names the declarable settings it waits on, where declaring

@@ -517,6 +517,10 @@ fn main() {
             let rendered = match &eval.result {
                 Ok(value) => format!("ok:{value:?}"),
                 Err(CheckFailure::Sql(error)) => format!("sql:{}:{}", error.code(), error.message()),
+                Err(CheckFailure::Rejected(rejection)) => {
+                    let error = rejection.sql_error();
+                    format!("sql:{}:{}", error.code(), error.message())
+                }
                 Err(CheckFailure::Database { .. }) => "database".to_owned(),
                 Err(CheckFailure::Unsupported { .. }) => "unsupported".to_owned(),
             };

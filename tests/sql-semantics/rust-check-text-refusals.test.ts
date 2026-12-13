@@ -37,6 +37,7 @@ async fn main() {
             .iter()
             .map(|evaluation| match &evaluation.result {
                 Err(CheckFailure::Sql(error)) => error.code().to_owned(),
+                Err(CheckFailure::Rejected(rejection)) => rejection.sql_error().code().to_owned(),
                 Err(CheckFailure::Database { .. }) => "database".to_owned(),
                 Err(CheckFailure::Unsupported { .. }) => "unsupported".to_owned(),
                 Ok(value) => format!("{value:?}"),

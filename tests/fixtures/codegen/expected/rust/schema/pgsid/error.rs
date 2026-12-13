@@ -74,13 +74,11 @@ pub fn read_domain_parameter(
     domain: &'static str,
     evaluations: Vec<CheckEvaluation>,
 ) -> Result<bool, QueryError> {
-    for CheckEvaluation { owner, constraint, result, read, column, rejected } in evaluations {
+    for CheckEvaluation { owner, constraint, result, read, column } in evaluations {
         match result {
             Ok(Some(false)) => return Err(QueryError::Check(CheckError::DomainViolation { domain, owner, constraint })),
+            Err(CheckFailure::Rejected(rejection)) => return Err(QueryError::Check(rejection.check_error())),
             Err(CheckFailure::Sql(error)) => {
-                if let Some(rejected) = rejected {
-                    return Err(QueryError::Check(rejected));
-                }
                 return Err(match (read, column) {
                     (Some(_), _) => QueryError::Parameter { parameter, error },
                     (None, Some(_)) => QueryError::Check(CheckError::NotNull { owner, column: None, error }),

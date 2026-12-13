@@ -43,6 +43,7 @@ impl From<CheckFailure> for ExpressionError {
     fn from(failure: CheckFailure) -> Self {
         match failure {
             CheckFailure::Sql(error) => Self::Sql(error),
+            CheckFailure::Rejected(rejection) => Self::Sql(rejection.sql_error()),
             CheckFailure::Database { waits, reason } => Self::Database { waits, reason },
             CheckFailure::Unsupported { reason } => Self::Unsupported { reason },
         }

@@ -340,6 +340,7 @@ fn desc(evals: &[CheckEvaluation]) -> String {
         .map(|e| match &e.result {
             Ok(_) => format!("{}:ok", e.constraint),
             Err(CheckFailure::Sql(err)) => format!("{}:sql:{}", e.constraint, err.code()),
+            Err(CheckFailure::Rejected(rejection)) => format!("{}:sql:{}", e.constraint, rejection.sql_error().code()),
             Err(CheckFailure::Database { .. }) => format!("{}:database", e.constraint),
             Err(CheckFailure::Unsupported { .. }) => format!("{}:unsupported", e.constraint),
         })
