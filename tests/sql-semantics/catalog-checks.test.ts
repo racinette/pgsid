@@ -1068,7 +1068,7 @@ func main() {
     const config = parseConfigString(
       'schema: schema.sql\nsql:\n  codegen:\n    go:\n      nulls: structs\n',
     )
-    const context = createGoTypeContext('example.com/typed/schema', config, catalog, 'public')
+    const context = createGoTypeContext('example.com/typed', config, catalog, 'public')
     const checks = renderGoSchemaCheckArtifacts(
       [table],
       'main',

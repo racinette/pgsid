@@ -274,8 +274,11 @@ sql:
       d: null,
       codes: ['long'],
     }).error
-    // An element's domain fails the table's check that reads the array, with the server's error.
-    typescript['element'] = element?.error?.message ?? JSON.stringify(element)
+    // An element's domain fails the table's check that reads the array: the validator names the
+    // domain as data, as the server names it in its error.
+    expect(element?.kind).toBe('violation')
+    typescript['element'] =
+      `value for domain ${element?.domain} violates check constraint "${element?.constraint}"`
     expect(typescript).toEqual(server)
     const { insertItem } = (await import(
       join(project, 'generated/runtime/items/InsertItem.ts')
@@ -434,13 +437,15 @@ sql:
       tsMessages[name] =
         `value for domain ${error?.domain} violates check constraint "${error?.constraint}"`
     }
+    const element = tsChecks['validatePublicItemsChecks']!({
+      a: null,
+      c: null,
+      d: null,
+      codes: ['long'],
+    }).error
+    expect(element?.kind).toBe('violation')
     tsMessages['element'] =
-      tsChecks['validatePublicItemsChecks']!({
-        a: null,
-        c: null,
-        d: null,
-        codes: ['long'],
-      }).error?.error?.message ?? ''
+      `value for domain ${element?.domain} violates check constraint "${element?.constraint}"`
     tsMessages['reqNull'] =
       tsChecks['validatePublicRequiredCodeDomainChecks']!({ value: null }).error?.error?.message ??
       ''

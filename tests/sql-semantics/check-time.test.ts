@@ -546,7 +546,7 @@ describe('time, timetz and interval CHECK values', () => {
     await writeFile(
       join(folder, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
-        values: 'clockpublic/pgsid',
+        values: 'clockpublic/schema/pgsid',
         dateRuntime: 'clockpublic/schema/public/checkrust/checkruntime',
       }),
     )

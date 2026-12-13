@@ -726,7 +726,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       await writeFile(
         join(root, 'schema/public/checks_test.go'),
         renderGoCheckTests('public', cases, {
-          values: 'timestampchecks/pgsid',
+          values: 'timestampchecks/schema/pgsid',
           dateRuntime: 'timestampchecks/schema/public/checkrust/checkruntime',
         }),
       )

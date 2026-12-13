@@ -2435,7 +2435,7 @@ describe('world CHECK INSERT parity', () => {
             {
               path: join(packageDirectory, 'checks_test.go'),
               content: renderGoCheckTests(schema, schemaCases, {
-                values: 'worldchecks/pgsid',
+                values: 'worldchecks/schema/pgsid',
                 dateRuntime: `${use.location.importPath}/checkruntime`,
               }),
             },
