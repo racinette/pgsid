@@ -1,4 +1,5 @@
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -424,5 +425,121 @@ describe('ProjectRuntime', () => {
     } finally {
       await runtime.close()
     }
+  })
+
+  it('removes the files it generated for a renamed query file, and only those', async () => {
+    const root = await project()
+    const manifest = join(root, '.pgsid/pgsid.yaml.outputs.json')
+    await Promise.all([
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer);'),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        '-- name: ListEvents :many\nSELECT id FROM events;',
+      ),
+      writeFile(join(root, 'queries/edited.sql'), '-- name: Edited :many\nSELECT id FROM events;'),
+    ])
+    expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    const old = join(root, 'generated/types/events/ListEvents.d.ts')
+    const edited = join(root, 'generated/types/edited/Edited.d.ts')
+    const own = join(root, 'generated/types/events/Notes.ts')
+    await expect(readFile(old, 'utf8')).resolves.toContain('"id": number | null')
+    const recorded = JSON.parse(await readFile(manifest, 'utf8')) as {
+      files: { path: string; source: string; target: string; sha256: string }[]
+    }
+    expect(recorded.files).toContainEqual({
+      path: 'generated/types/events/ListEvents.d.ts',
+      source: 'queries/events.sql',
+      target: 'typescript',
+      sha256: createHash('sha256')
+        .update(await readFile(old))
+        .digest('hex'),
+    })
+
+    await writeFile(own, 'export const mine = 1\n')
+    await writeFile(edited, `${await readFile(edited, 'utf8')}// changed by hand\n`)
+    await rename(join(root, 'queries/events.sql'), join(root, 'queries/renamed.sql'))
+    await rm(join(root, 'queries/edited.sql'))
+    const update = await buildProject({ baseDirectory: root })
+
+    expect(update.state.diagnostics).toEqual([])
+    expect(update.outputs).toEqual({
+      removed: [
+        'generated/runtime/edited/Edited.ts',
+        'generated/runtime/edited/pgsid/queryable.ts',
+        'generated/runtime/events/ListEvents.ts',
+        'generated/runtime/events/pgsid/queryable.ts',
+        'generated/types/events/ListEvents.d.ts',
+      ],
+      kept: ['generated/types/edited/Edited.d.ts'],
+    })
+    await expect(access(old)).rejects.toThrow()
+    await expect(access(join(root, 'generated/runtime/events'))).rejects.toThrow()
+    await expect(readFile(own, 'utf8')).resolves.toBe('export const mine = 1\n')
+    await expect(readFile(edited, 'utf8')).resolves.toContain('// changed by hand')
+    await expect(
+      readFile(join(root, 'generated/types/renamed/ListEvents.d.ts'), 'utf8'),
+    ).resolves.toContain('"id": number | null')
+    const now = (JSON.parse(await readFile(manifest, 'utf8')) as { files: { path: string }[] })
+      .files
+    expect(now.map((file) => file.path).filter((path) => path.includes('/events/'))).toEqual([])
+    expect(now.map((file) => file.path)).not.toContain('generated/types/edited/Edited.d.ts')
+  })
+
+  it('keeps the last output of a query file with an error, built anew or watched', async () => {
+    const root = await project()
+    const typesPath = join(root, 'generated/types/events/ListEvents.d.ts')
+    const queryPath = join(root, 'queries/events.sql')
+    await Promise.all([
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer);'),
+      writeFile(queryPath, '-- name: ListEvents :many\nSELECT id FROM events;'),
+    ])
+    expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    const generated = await readFile(typesPath, 'utf8')
+
+    await writeFile(queryPath, '-- name: ListEvents :many\nSELECT missing FROM events;')
+    const broken = await buildProject({ baseDirectory: root })
+    expect(broken.state.diagnostics).not.toEqual([])
+    expect(broken.state.held).toEqual([{ target: 'typescript', sourcePath: 'queries/events.sql' }])
+    expect(broken.outputs).toEqual({ removed: [], kept: [] })
+    await expect(readFile(typesPath, 'utf8')).resolves.toBe(generated)
+
+    await writeFile(queryPath, '-- name: ListEvents :many\nSELECT id FROM events;')
+    const runtime = await watchProject({ baseDirectory: root, debounceMs: 10 })
+    try {
+      await writeFile(queryPath, '-- name: ListEvents :many\nSELECT missing FROM events;')
+      await vi.waitFor(() => expect(runtime.state.held).toHaveLength(1), {
+        timeout: 10_000,
+        interval: 20,
+      })
+      await runtime.drain()
+      await expect(readFile(typesPath, 'utf8')).resolves.toBe(generated)
+      expect(runtime.state.artifacts[typesPath]?.content).toBe(generated)
+
+      await writeFile(queryPath, '-- name: ListEvents :many\nSELECT id::bigint AS id FROM events;')
+      await vi.waitFor(
+        async () => {
+          await expect(readFile(typesPath, 'utf8')).resolves.toContain('"id": bigint | null')
+        },
+        { timeout: 10_000, interval: 20 },
+      )
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('writes and removes nothing when asked only to build', async () => {
+    const root = await project()
+    await Promise.all([
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer);'),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        '-- name: ListEvents :many\nSELECT id FROM events;',
+      ),
+    ])
+    const update = await buildProject({ baseDirectory: root, write: false })
+    expect(Object.keys(update.state.artifacts).length).toBeGreaterThan(0)
+    expect(update.outputs).toBeUndefined()
+    await expect(access(join(root, 'generated'))).rejects.toThrow()
+    await expect(access(join(root, '.pgsid'))).rejects.toThrow()
   })
 })

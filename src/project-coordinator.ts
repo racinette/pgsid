@@ -4,6 +4,7 @@ import {
   reconcileProjectBuild,
   type ProjectBuildEvent,
   type ProjectBuildState,
+  type ProjectOutputChanges,
   type ProjectBuildUpdate,
   type ReconcileProjectBuildOptions,
 } from './project-build.js'
@@ -14,9 +15,14 @@ export interface ProjectBuildRequest {
   options: ReconcileProjectBuildOptions
 }
 
+export type ProjectBuildApply = (
+  events: readonly ProjectBuildEvent[],
+  state: ProjectBuildState,
+) => Promise<ProjectOutputChanges | void>
+
 export interface ProjectBuildCoordinatorOptions {
   initialState?: ProjectBuildState
-  apply?: (events: readonly ProjectBuildEvent[]) => Promise<void>
+  apply?: ProjectBuildApply
 }
 
 interface PendingBuild {
@@ -31,7 +37,7 @@ interface BuildWaiter {
 
 export class ProjectBuildCoordinator {
   #state: ProjectBuildState
-  #apply: (events: readonly ProjectBuildEvent[]) => Promise<void>
+  #apply: ProjectBuildApply
   #pending: PendingBuild | undefined
   #running = false
   #drainWaiters: (() => void)[] = []
@@ -75,9 +81,10 @@ export class ProjectBuildCoordinator {
           pending.request.options,
           this.#state,
         )
-        await this.#apply(update.events)
+        const outputs = await this.#apply(update.events, update.state)
         this.#state = update.state
-        for (const waiter of pending.waiters) waiter.resolve(update)
+        const applied = outputs ? { ...update, outputs } : update
+        for (const waiter of pending.waiters) waiter.resolve(applied)
       } catch (error) {
         for (const waiter of pending.waiters) waiter.reject(error)
       }

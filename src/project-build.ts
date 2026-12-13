@@ -52,10 +52,18 @@ export interface ProjectSchemaRenderCacheEntry extends ProjectRenderCacheEntry {
   key: string
 }
 
+// The outputs of one source for one target, which an error kept from being generated again; the
+// files generated from it before stay as they are.
+export interface HeldOutput {
+  target: string
+  sourcePath: string
+}
+
 export interface ProjectBuildState {
   queryBatch: QueryBatchState
   queryAnalysis: QueryAnalysisState
   artifacts: Readonly<Record<string, ProjectArtifact>>
+  held: readonly HeldOutput[]
   renderCache: Readonly<Record<string, ProjectRenderCacheEntry>>
   schemaRenderCache: Readonly<Record<string, ProjectSchemaRenderCacheEntry>>
   diagnostics: readonly ProjectDiagnostic[]
@@ -80,10 +88,18 @@ export interface ProjectBuildStats {
   renderCacheMisses: number
 }
 
+// Files generated before that the build no longer generates: removed, or left because they changed
+// after they were written. Paths are relative to the project where they lie inside it.
+export interface ProjectOutputChanges {
+  removed: readonly string[]
+  kept: readonly string[]
+}
+
 export interface ProjectBuildUpdate {
   state: ProjectBuildState
   events: readonly ProjectBuildEvent[]
   stats: ProjectBuildStats
+  outputs?: ProjectOutputChanges
 }
 
 export interface ReconcileProjectBuildOptions {
@@ -109,6 +125,7 @@ export const EMPTY_PROJECT_BUILD_STATE: ProjectBuildState = {
   queryBatch: EMPTY_QUERY_BATCH_STATE,
   queryAnalysis: EMPTY_QUERY_ANALYSIS_STATE,
   artifacts: {},
+  held: [],
   renderCache: {},
   schemaRenderCache: {},
   diagnostics: [],
@@ -138,6 +155,8 @@ export async function reconcileProjectBuild(
   const targets = targetIndex(options.targets)
   // What each target's renders left for the files it writes once for all of them.
   const shared = new Map<string, unknown[]>(options.targets.map((target) => [target.id, []]))
+  const held: HeldOutput[] = []
+  const configSource = options.schema?.sourcePath ?? '<codegen>'
 
   for (const target of options.targets) {
     if (!target.renderSupport) continue
@@ -157,9 +176,12 @@ export async function reconcileProjectBuild(
         diagnostic,
       })),
     )
-    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
+    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+      held.push({ target: target.id, sourcePath: configSource })
+      continue
+    }
     for (const artifact of rendered.artifacts)
-      addArtifact(artifacts, artifact, options.schema?.sourcePath ?? '<codegen>', target.id)
+      addArtifact(artifacts, artifact, configSource, target.id)
     shared.get(target.id)!.push(...(rendered.shared ?? []))
   }
 
@@ -197,7 +219,10 @@ export async function reconcileProjectBuild(
           diagnostic,
         })),
       )
-      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
+      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        held.push({ target: target.id, sourcePath: options.schema.sourcePath })
+        continue
+      }
       for (const artifact of rendered.artifacts) {
         addArtifact(artifacts, artifact, options.schema.sourcePath, target.id)
       }
@@ -214,7 +239,10 @@ export async function reconcileProjectBuild(
       fileAnalyses.some((item) =>
         item.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
       )
-    if (hasErrors) continue
+    if (hasErrors) {
+      held.push(...options.targets.map((target) => ({ target: target.id, sourcePath: file.path })))
+      continue
+    }
 
     for (const route of file.routes) {
       const target = targets[route.target]
@@ -250,7 +278,10 @@ export async function reconcileProjectBuild(
           diagnostic,
         })),
       )
-      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
+      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        held.push({ target: target.id, sourcePath: file.path })
+        continue
+      }
       for (const artifact of rendered.artifacts) {
         addArtifact(artifacts, artifact, file.path, target.id)
       }
@@ -278,10 +309,20 @@ export async function reconcileProjectBuild(
         diagnostic,
       })),
     )
-    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
+    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+      held.push({ target: target.id, sourcePath: configSource })
+      continue
+    }
     for (const artifact of rendered.artifacts)
-      addArtifact(artifacts, artifact, options.schema?.sourcePath ?? '<codegen>', target.id)
+      addArtifact(artifacts, artifact, configSource, target.id)
   }
+
+  // A source an error keeps from being generated keeps what it generated last, unless a source
+  // generated now took the path over.
+  const heldKeys = new Set(held.map(heldKey))
+  for (const artifact of Object.values(previous.artifacts))
+    if (!artifacts[artifact.path] && heldKeys.has(heldKey(artifact)))
+      artifacts[artifact.path] = artifact
 
   diagnostics.sort((left, right) => compareText(diagnosticKey(left), diagnosticKey(right)))
   // Renders that meet the same problem of their target, such as an output it cannot place, each
@@ -291,6 +332,10 @@ export async function reconcileProjectBuild(
     queryBatch: batch.state,
     queryAnalysis: analysis.state,
     artifacts,
+    held: [...heldKeys].sort(compareText).map((key) => {
+      const [target, sourcePath] = key.split('\u0000') as [string, string]
+      return { target, sourcePath }
+    }),
     renderCache,
     schemaRenderCache,
     diagnostics: diagnostics.filter((diagnostic) => {
@@ -363,6 +408,8 @@ const addArtifact = (
     hash: hash(artifact.content),
   }
 }
+
+const heldKey = (output: HeldOutput): string => `${output.target}\u0000${output.sourcePath}`
 
 const targetIndex = (targets: readonly CodegenTarget[]): Record<string, CodegenTarget> => {
   const result: Record<string, CodegenTarget> = {}

@@ -96,15 +96,23 @@ sql:
 Run it from the project directory:
 
 ```sh
-pgsid check    # build once and write the generated code; the default command
-pgsid watch    # rebuild whenever an input changes
+pgsid generate # build once and write the generated code; the default command
+pgsid check    # build once and report, writing nothing
+pgsid watch    # generate, and again whenever an input changes
 ```
 
-`check` prints each diagnostic with its file and position, or
-`pgsid: check passed`, and exits 1 when there are errors. `--strict` turns
-query-analysis warnings into errors, and `-c path/to/pgsid.yaml` uses a config
-elsewhere. `check` writes files but does not remove outputs that a renamed or
-deleted query file left behind.
+Each prints every diagnostic with its file and position, or
+`pgsid: check passed`; `generate` and `check` exit 1 when there are errors.
+`--strict` turns query-analysis warnings into errors, and
+`-c path/to/pgsid.yaml` uses a config elsewhere.
+
+`generate` and `watch` record the files they write in `.pgsid/` beside the
+config. A file recorded there that is no longer generated, such as the module
+of a renamed or deleted query file, is removed and reported, unless it changed
+after pgsid wrote it: then it is left in place and reported. pgsid removes no
+file it has not recorded, so keep `.pgsid/` wherever the generated code is
+kept, committed or ignored alike. A query file with an error keeps the code
+last generated from it, until the error is fixed.
 
 ### What gets generated
 
@@ -230,11 +238,12 @@ certainly fails. The database stays the final authority.
 
 Where validation runs:
 
-- **TypeScript** query functions check the rows a statement writes before
-  sending it.
-- **Go** query methods do so for `:exec` and `:execrows` queries; `:one` and
-  `:many` send the statement as is.
-- **Rust** query functions send the statement as is; call the validators.
+- Generated queries check the parameters and rows a statement writes before
+  sending it, whatever the command (`:one`, `:many`, `:exec`, `:execrows`). A
+  statement certain to fail is not sent and the query returns the error the
+  server would raise: in TypeScript a failed result, in Go the validator's
+  error, in Rust `QueryError::Check` (a constraint) or `QueryError::Parameter`
+  (a parameter the server cannot read). One that is undecided is sent.
 - The schema output's validators can be called directly in every target.
 
 Limits:

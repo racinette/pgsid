@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { functionIdentity } from './postgres/composite-types.js'
 import { readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PGlite, type DescribeQueryResult } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
+import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
@@ -40,6 +41,8 @@ import { SchemaBuilder } from './schema-builder.js'
 export interface ProjectRuntimeOptions {
   baseDirectory?: string
   configPath?: string
+  // False builds and reports without writing or removing a file.
+  write?: boolean
 }
 
 export interface ProjectRuntimeWatchOptions {
@@ -87,7 +90,7 @@ interface SchemaGeneration {
 export class ProjectRuntime {
   readonly baseDirectory: string
   readonly configPath: string
-  readonly #coordinator = new ProjectBuildCoordinator()
+  readonly #coordinator: ProjectBuildCoordinator
   readonly #fileOverlays = new Map<string, Buffer>()
   #generation: SchemaGeneration | undefined
   #watcher: ProjectBuildWatcher | undefined
@@ -108,6 +111,20 @@ export class ProjectRuntime {
       this.baseDirectory = resolve(process.cwd())
       this.configPath = resolve(findConfigPath(this.baseDirectory))
     }
+    const outputs = {
+      baseDirectory: this.baseDirectory,
+      manifestPath: join(
+        this.baseDirectory,
+        manifestDirectory,
+        `${basename(this.configPath)}.outputs.json`,
+      ),
+    }
+    this.#coordinator = new ProjectBuildCoordinator({
+      apply:
+        options.write === false
+          ? async () => undefined
+          : (events, state) => syncProjectOutputs(events, state, outputs),
+    })
   }
 
   get state(): ProjectBuildState {
@@ -262,6 +279,7 @@ export class ProjectRuntime {
     const local = normalizePath(relative(this.baseDirectory, absolutePath))
     if (local === '.git' || local.startsWith('.git/')) return true
     if (local === 'node_modules' || local.startsWith('node_modules/')) return true
+    if (local === manifestDirectory || local.startsWith(`${manifestDirectory}/`)) return true
     return this.#ignoredRoots.some((root) => within(root, absolutePath))
   }
 
@@ -270,6 +288,9 @@ export class ProjectRuntime {
     return content ? Promise.resolve(Buffer.from(content)) : readFile(path)
   }
 }
+
+// The directory, in the project's, that records the files the builds of each config wrote.
+const manifestDirectory = '.pgsid'
 
 const validateMaterializedViewOverrides = (config: Config, snapshot: CatalogSnapshot): void => {
   const overrides = config.sql.analysis.nullability.materializedViews.overrides

@@ -18,7 +18,7 @@ export interface CliEnvironment {
 }
 
 interface CliArguments {
-  command: 'check' | 'watch'
+  command: 'generate' | 'check' | 'watch'
   configPath?: string
   strict: boolean
   help: boolean
@@ -26,11 +26,13 @@ interface CliArguments {
 
 class CliUsageError extends Error {}
 
-const usage = `Usage: pgsid [check|watch] [options]
+const usage = `Usage: pgsid [generate|check|watch] [options]
 
 Commands:
-  check             Build the project once (default)
-  watch             Rebuild when project inputs change
+  generate          Build once, write the generated code and remove what it
+                    no longer generates (default)
+  check             Build once and report, writing nothing
+  watch             Generate, and again whenever an input changes
 
 Options:
   -c, --config PATH Use a specific pgsid.yaml file
@@ -61,8 +63,10 @@ export async function runCli(
     : { baseDirectory: environment.cwd ?? process.cwd() }
   let reportedError: unknown
   try {
-    if (args.command === 'check') {
-      const update = await (environment.build ?? buildProject)(runtimeOptions)
+    if (args.command !== 'watch') {
+      const update = await (environment.build ?? buildProject)(
+        args.command === 'check' ? { ...runtimeOptions, write: false } : runtimeOptions,
+      )
       writeOutput(formatUpdate(update, args.strict))
       return hasErrors(update, args.strict) ? 1 : 0
     }
@@ -93,7 +97,7 @@ export async function runCli(
 }
 
 const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
-  let command: CliArguments['command'] = 'check'
+  let command: CliArguments['command'] = 'generate'
   let commandSeen = false
   let configPath: string | undefined
   let strict = false
@@ -101,7 +105,7 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
 
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index]!
-    if (argument === 'check' || argument === 'watch') {
+    if (argument === 'generate' || argument === 'check' || argument === 'watch') {
       if (commandSeen) throw new CliUsageError(`Unexpected command ${JSON.stringify(argument)}`)
       command = argument
       commandSeen = true
@@ -138,8 +142,14 @@ const formatUpdate = (update: ProjectBuildUpdate, strict: boolean): string => {
   const errors = severities.filter((severity) => severity === 'error').length
   const warnings = severities.filter((severity) => severity === 'warning').length
   const information = severities.filter((severity) => severity === 'info').length
-  if (diagnostics.length === 0) return 'pgsid: check passed\n'
-  return `${diagnostics.join('\n')}\npgsid: ${errors} error(s), ${warnings} warning(s), ${information} info\n`
+  const outputs = [
+    ...(update.outputs?.removed ?? []).map((path) => `pgsid: removed ${path}`),
+    ...(update.outputs?.kept ?? []).map(
+      (path) => `pgsid: left ${path}, no longer generated, because it changed after it was written`,
+    ),
+  ].map((line) => `${line}\n`)
+  if (diagnostics.length === 0) return `${outputs.join('')}pgsid: check passed\n`
+  return `${diagnostics.join('\n')}\n${outputs.join('')}pgsid: ${errors} error(s), ${warnings} warning(s), ${information} info\n`
 }
 
 const formatDiagnostic = (item: ProjectDiagnostic, strict: boolean): string => {

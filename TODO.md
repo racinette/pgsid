@@ -551,7 +551,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Go checks CHECKs before sending only for `:exec`/`:execrows`; `:one`/`:many` (INSERT … RETURNING)
       send unchecked, where TypeScript checks every command. Rust query functions never check.
       Deliberate per a code comment; decide whether it stays for the release.
-- [ ] `check` writes files despite its name and never removes outputs of renamed or deleted query files;
+- [x] `check` writes files despite its name and never removes outputs of renamed or deleted query files;
       in `watch`, a query file with an error has its generated module deleted until it is fixed.
 - [x] A typo in a name line (`:manyy`) or an unsupported sqlc command makes the line a comment, and the
       error shown is "must contain exactly one statement".

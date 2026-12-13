@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
@@ -540,6 +540,7 @@ const made = steps.flatMap(transitions)
 
 const project = fileURLToPath(new URL('../..', import.meta.url))
 const inputPaths = (inputs: Inputs): string[] => [...Object.keys(inputs.files), 'pgsid.yaml']
+const manifestPath = '.pgsid/pgsid.yaml.outputs.json'
 const configText = (inputs: Inputs): string => JSON.stringify(inputs.config, null, 2)
 const stateKey = (inputs: Inputs): string =>
   JSON.stringify([configText(inputs), Object.entries(inputs.files).sort()])
@@ -717,10 +718,40 @@ describe('a project built again in one process after a change of each kind', () 
     current = inputs
     const update = await runtime.build()
     return {
-      files: await tree(directory),
+      files: await withoutHeld(await tree(directory), update.state.held, directory),
       diagnostics: json(update.state.diagnostics, directory),
       sections: {},
     }
+  }
+  // A source with an error keeps what the runtime generated from it before, which a new process
+  // never generated; the rest, and the record of it, are what a new process writes.
+  const withoutHeld = async (
+    files: Record<string, string>,
+    held: readonly { target: string; sourcePath: string }[],
+    directory: string,
+  ): Promise<Record<string, string>> => {
+    if (!held.length) return files
+    const keys = new Set(
+      held.map(
+        ({ target, sourcePath }) =>
+          `${target}\u0000${relative(directory, resolve(directory, sourcePath))}`,
+      ),
+    )
+    const manifest = JSON.parse(await readFile(join(directory, manifestPath), 'utf8')) as {
+      files: { path: string; source: string; target: string }[]
+    }
+    const kept = manifest.files.filter((file) => !keys.has(`${file.target}\u0000${file.source}`))
+    const result = Object.fromEntries(
+      Object.entries(files).filter(
+        ([path]) => !manifest.files.some((file) => file.path === path && !kept.includes(file)),
+      ),
+    )
+    if (kept.length)
+      result[manifestPath] = createHash('sha256')
+        .update(`${JSON.stringify({ files: kept }, null, 2)}\n`)
+        .digest('hex')
+    else delete result[manifestPath]
+    return result
   }
   const same = async (inputs: Inputs): Promise<void> => {
     const [rebuilt, again] = await Promise.all([live(inputs), built(inputs)])

@@ -20,7 +20,7 @@ it('generates the codegen project golden from the built command', async () => {
       cwd: repository,
     })
     await cp(join(fixtureRoot, 'project'), join(root, 'project'), { recursive: true })
-    const { stdout } = await run('node', [join(root, 'dist/bin.js'), 'check'], {
+    const { stdout } = await run('node', [join(root, 'dist/bin.js'), 'generate'], {
       cwd: join(root, 'project'),
     }).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })

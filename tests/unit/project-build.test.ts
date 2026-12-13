@@ -65,7 +65,7 @@ describe('reconcileProjectBuild', () => {
     if (!pg.closed) await pg.close()
   })
 
-  it('caches artifacts and removes them through errors or source removal', async () => {
+  it('caches artifacts, keeps them through errors and removes them with their source', async () => {
     const source = (content: string) => ({
       path: 'queries/events.sql',
       content,
@@ -107,17 +107,21 @@ describe('reconcileProjectBuild', () => {
       options,
       unchanged.state,
     )
-    expect(broken.state.artifacts).toEqual({})
-    expect(broken.events.map((event) => event.kind)).toEqual([
+    expect(broken.state.artifacts).toEqual(unchanged.state.artifacts)
+    expect(broken.state.held).toEqual(
+      options.targets.map((target) => ({ target: target.id, sourcePath: 'queries/events.sql' })),
+    )
+    expect(broken.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
+
+    const removed = await reconcileProjectBuild([], options, broken.state)
+    expect(removed.events.map((event) => event.kind)).toEqual([
       'artifact-removed',
       'artifact-removed',
       'artifact-removed',
       'project-diagnostics-changed',
     ])
-
-    const removed = await reconcileProjectBuild([], options, broken.state)
-    expect(removed.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
     expect(removed.state.artifacts).toEqual({})
+    expect(removed.state.held).toEqual([])
   })
 
   it('regenerates a query whose declared dimensions alone change, reusing its analysis', async () => {

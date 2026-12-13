@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -56,7 +56,7 @@ describe('runCli', () => {
     const exitCode = await runCli(['--help'], { ...io.environment, build })
 
     expect(exitCode).toBe(0)
-    expect(io.stdout()).toContain('Usage: pgsid [check|watch]')
+    expect(io.stdout()).toContain('Usage: pgsid [generate|check|watch]')
     expect(build).not.toHaveBeenCalled()
   })
 
@@ -81,7 +81,10 @@ describe('runCli', () => {
     })
 
     expect(exitCode).toBe(1)
-    expect(build).toHaveBeenCalledWith({ configPath: '/workspace/config/pgsid.yaml' })
+    expect(build).toHaveBeenCalledWith({
+      configPath: '/workspace/config/pgsid.yaml',
+      write: false,
+    })
     expect(io.stdout()).toContain('queries/account.sql:18-24: error parse-error: syntax error')
   })
 
@@ -110,6 +113,25 @@ describe('runCli', () => {
     expect(normal.stdout()).toContain('warning nullability-unsupported')
     expect(strict.stdout()).toContain('error nullability-unsupported')
     expect(strict.stdout()).not.toContain('\u0000')
+  })
+
+  it('generates by default and reports the files it removes or leaves', async () => {
+    const io = output()
+    const build = vi.fn(async () => ({
+      ...update(),
+      outputs: { removed: ['gen/old.ts'], kept: ['gen/edited.ts'] },
+    }))
+
+    expect(await runCli([], { ...io.environment, build })).toBe(0)
+    expect(await runCli(['generate'], { ...io.environment, build })).toBe(0)
+
+    expect(build).toHaveBeenNthCalledWith(1, { baseDirectory: '/workspace' })
+    expect(build).toHaveBeenNthCalledWith(2, { baseDirectory: '/workspace' })
+    expect(io.stdout()).toBe(
+      'pgsid: removed gen/old.ts\npgsid: left gen/edited.ts, no longer generated, because it changed after it was written\npgsid: check passed\n'.repeat(
+        2,
+      ),
+    )
   })
 
   it('runs the one-shot project build from the command boundary', async () => {
@@ -141,10 +163,13 @@ sql:
     ])
     const io = output(root)
 
+    expect(await runCli(['check'], io.environment)).toBe(0)
+    await expect(access(join(root, 'generated'))).rejects.toThrow()
+
     const exitCode = await runCli([], io.environment)
 
     expect(exitCode).toBe(0)
-    expect(io.stdout()).toBe('pgsid: check passed\n')
+    expect(io.stdout()).toBe('pgsid: check passed\n'.repeat(2))
     await expect(
       readFile(join(root, 'generated/account/ListAccounts.d.ts'), 'utf8'),
     ).resolves.toContain('"id": bigint | null;')
@@ -192,6 +217,6 @@ sql:
 
     expect(exitCode).toBe(2)
     expect(io.stderr()).toContain('Unknown argument "--wat"')
-    expect(io.stderr()).toContain('Usage: pgsid [check|watch]')
+    expect(io.stderr()).toContain('Usage: pgsid [generate|check|watch]')
   })
 })
