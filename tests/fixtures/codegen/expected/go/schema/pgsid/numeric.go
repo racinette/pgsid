@@ -4,13 +4,13 @@ package pgsid
 
 import (
 	"encoding/json"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/internal/numeric/checkruntime"
+	pg_catalog "example.com/pgsid-fixture/generated/go/schema/pgsid/internal/numeric/pg_catalog"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgtype"
 	"math/big"
 	"strconv"
 	"strings"
-	"github.com/jackc/pgx/v5/pgtype"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/internal/numeric/checkruntime"
-	pg_catalog "example.com/pgsid-fixture/generated/go/schema/pgsid/internal/numeric/pg_catalog"
 )
 
 type Numeric struct{ text string }

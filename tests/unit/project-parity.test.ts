@@ -189,9 +189,7 @@ describe('project build parity', () => {
     const batch = (await reconcileProjectBuild(invalid, buildOptions)).state
 
     expect(incremental.held).toEqual(batch.held)
-    expect(batch.held.map((output) => output.paths)).toEqual([
-      ['/generated/v1/events', '/generated/v1/runtime/events'],
-    ])
+    expect(batch.held).toEqual([{ target: 'typescript', sourcePath: 'events.sql' }])
     expect(observed(incremental)).toEqual(observed(batch))
   })
 

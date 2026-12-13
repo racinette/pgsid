@@ -716,7 +716,7 @@ describe('a project built again in one process after a change of each kind', () 
   let current = initial
   const live = async (
     inputs: Inputs,
-  ): Promise<Built & { comparable: (path: string) => boolean }> => {
+  ): Promise<Built & { comparable: (path: string) => boolean; held: boolean }> => {
     const directory = join(root, 'live')
     await writeInputs(directory, inputs, current)
     current = inputs
@@ -727,9 +727,8 @@ describe('a project built again in one process after a change of each kind', () 
       loadJsonSchemaDocuments(config, { baseDirectory: directory }),
       { baseDirectory: directory },
     ).flatMap((target) => target.outputRoots)
-    const held = update.state.held.flatMap((output) => output.paths)
-    const within = (parents: readonly string[], path: string): boolean =>
-      parents.some((parent) => {
+    const within = (path: string): boolean =>
+      roots.some((parent) => {
         const local = relative(parent, join(directory, path))
         return local === '' || (!local.startsWith('..') && !isAbsolute(local))
       })
@@ -737,18 +736,25 @@ describe('a project built again in one process after a change of each kind', () 
       files: await tree(directory),
       diagnostics: json(update.state.diagnostics, directory),
       sections: {},
-      // What a new process writes too: the inputs and what lies in the output directories, but
-      // for what a source with an error keeps from before. A change of config leaves the files of
-      // a directory that is no output directory any more, which are not pgsid's to remove.
-      comparable: (path) =>
-        inputPaths(inputs).includes(path) || (within(roots, path) && !within(held, path)),
+      // What a new process writes too: the inputs and what lies in the output directories. A
+      // change of config leaves the files of a directory that is no output directory any more,
+      // which are not pgsid's to remove.
+      comparable: (path) => inputPaths(inputs).includes(path) || within(path),
+      held: update.state.held.length > 0,
     }
   }
   const same = async (inputs: Inputs): Promise<void> => {
     const [rebuilt, again] = await Promise.all([live(inputs), built(inputs)])
     const comparable = (files: Record<string, string>) =>
       Object.fromEntries(Object.entries(files).filter(([path]) => rebuilt.comparable(path)))
-    expect(differing(comparable(rebuilt.files), comparable(again.files))).toEqual([])
+    // A build that holds a source back removes nothing, so what it generated before stays beside
+    // what a new process writes.
+    const kept = rebuilt.held
+      ? Object.fromEntries(
+          Object.entries(comparable(rebuilt.files)).filter(([path]) => path in again.files),
+        )
+      : comparable(rebuilt.files)
+    expect(differing(kept, comparable(again.files))).toEqual([])
     expect(rebuilt.diagnostics).toEqual(again.diagnostics)
   }
 

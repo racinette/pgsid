@@ -196,9 +196,9 @@ it('ships of the evaluator only the modules and items the numeric value reaches'
   }
   // Text search input and the regular expression engine are reached by no numeric operation.
   expect(declared('pg_catalog').has('tsvector_from_text_context')).toBe(false)
-  expect(
-    modules
-      .find((item) => item.name === 'pg_catalog')!
-      .source.startsWith('use super::checkruntime::*;\n'),
-  ).toBe(true)
+  // Past its notices, pg_catalog's code begins by using checkruntime, the only module it reaches.
+  const operations = modules.find((item) => item.name === 'pg_catalog')!.source
+  const code = operations.replace(/^(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/u, '')
+  expect(code.startsWith('use super::checkruntime::*;\n')).toBe(true)
+  expect(operations.match(/^use super::\w+::\*;$/gmu)).toEqual(['use super::checkruntime::*;'])
 })

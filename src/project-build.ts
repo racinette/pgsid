@@ -54,13 +54,10 @@ export interface ProjectSchemaRenderCacheEntry extends ProjectRenderCacheEntry {
 }
 
 // The outputs of one source for one target, which an error kept from being generated again; the
-// files generated from it before stay as they are. They lie at or under `paths`, which follow from
-// the source's name: a query file's outputs, or every output root of a target whose own files
-// failed.
+// files generated from it before stay as they are.
 export interface HeldOutput {
   target: string
   sourcePath: string
-  paths: readonly string[]
 }
 
 export interface ProjectBuildState {
@@ -180,7 +177,7 @@ export async function reconcileProjectBuild(
       })),
     )
     if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource, paths: target.outputRoots })
+      held.push({ target: target.id, sourcePath: configSource })
       continue
     }
     for (const artifact of rendered.artifacts)
@@ -245,11 +242,7 @@ export async function reconcileProjectBuild(
         })),
       )
       if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        held.push({
-          target: target.id,
-          sourcePath: options.schema.sourcePath,
-          paths: target.outputRoots,
-        })
+        held.push({ target: target.id, sourcePath: options.schema.sourcePath })
         continue
       }
       for (const artifact of rendered.artifacts) {
@@ -269,13 +262,7 @@ export async function reconcileProjectBuild(
         item.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
       )
     if (hasErrors) {
-      held.push(
-        ...file.routes.map((route) => ({
-          target: route.target,
-          sourcePath: file.path,
-          paths: route.outputs.map((output) => output.path),
-        })),
-      )
+      held.push(...file.routes.map((route) => ({ target: route.target, sourcePath: file.path })))
       continue
     }
 
@@ -314,11 +301,7 @@ export async function reconcileProjectBuild(
         })),
       )
       if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        held.push({
-          target: target.id,
-          sourcePath: file.path,
-          paths: route.outputs.map((output) => output.path),
-        })
+        held.push({ target: target.id, sourcePath: file.path })
         continue
       }
       for (const artifact of rendered.artifacts) {
@@ -349,7 +332,7 @@ export async function reconcileProjectBuild(
       })),
     )
     if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource, paths: target.outputRoots })
+      held.push({ target: target.id, sourcePath: configSource })
       continue
     }
     for (const artifact of rendered.artifacts)
@@ -443,18 +426,11 @@ const addArtifact = (
   }
 }
 
-// One entry for each source and target, with the paths of every route that held it.
-const mergeHeld = (held: readonly HeldOutput[]): HeldOutput[] => {
-  const merged = new Map<string, HeldOutput>()
-  for (const output of held) {
-    const key = `${output.target}\u0000${output.sourcePath}`
-    const paths = [...(merged.get(key)?.paths ?? []), ...output.paths]
-    merged.set(key, { ...output, paths: [...new Set(paths)].sort(compareText) })
-  }
-  return [...merged.entries()]
+// One entry for each source and target.
+const mergeHeld = (held: readonly HeldOutput[]): HeldOutput[] =>
+  [...new Map(held.map((output) => [`${output.target}\u0000${output.sourcePath}`, output]))]
     .sort(([left], [right]) => compareText(left, right))
     .map(([, output]) => output)
-}
 
 const targetIndex = (targets: readonly CodegenTarget[]): Record<string, CodegenTarget> => {
   const result: Record<string, CodegenTarget> = {}

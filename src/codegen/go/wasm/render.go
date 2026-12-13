@@ -193,7 +193,13 @@ func renderFile(input []byte) ([]byte, error) {
 	if err := format.Node(&result, fset, file); err != nil {
 		return nil, fmt.Errorf("format AST: %w", err)
 	}
-	return result.Bytes(), nil
+	// The nodes have no positions, so the printer neither sorts the imports nor spaces the
+	// declarations as gofmt does from source; formatting the printed source once more does both.
+	formatted, err := format.Source(result.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("format source: %w", err)
+	}
+	return formatted, nil
 }
 
 // Places the comments before the package clause, each text apart from the next and from the clause

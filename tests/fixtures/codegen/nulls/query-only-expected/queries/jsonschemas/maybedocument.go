@@ -3,8 +3,8 @@
 package jsonschemas
 
 import (
-	pgsid "example.com/pgsid-nulls/generated/queries/pgsid/null"
 	json "encoding/json"
+	pgsid "example.com/pgsid-nulls/generated/queries/pgsid/null"
 )
 
 type MaybeDocument pgsid.Null[MaybeDocumentValue]

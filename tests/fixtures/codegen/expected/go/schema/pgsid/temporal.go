@@ -4,11 +4,11 @@ package pgsid
 
 import (
 	"fmt"
+	"github.com/jackc/pgx/v5/pgtype"
 	"math"
 	"strconv"
 	"strings"
 	"time"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Timestamptz struct {

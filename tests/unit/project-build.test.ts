@@ -109,15 +109,9 @@ describe('reconcileProjectBuild', () => {
       options,
       unchanged.state,
     )
-    // The source's files are what it holds, by the paths its name gives them, not the state.
+    // The files on disk stay while the source is held; the state holds only what is generated.
     expect(broken.state.artifacts).toEqual({})
-    expect(broken.state.held).toEqual([
-      {
-        target: 'typescript',
-        sourcePath: 'queries/events.sql',
-        paths: ['/app/events', '/generated/events'],
-      },
-    ])
+    expect(broken.state.held).toEqual([{ target: 'typescript', sourcePath: 'queries/events.sql' }])
     expect(broken.events.map((event) => event.kind)).toEqual([
       'artifact-removed',
       'artifact-removed',

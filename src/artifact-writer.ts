@@ -56,18 +56,20 @@ export interface ProjectOutputOptions {
 }
 
 // Writes what the build generated, then removes each regular file under an output directory that
-// opens with pgsid's header for its kind, that the build did not generate and that no source held
-// by an error owns, with the directories that leaves empty. A file without the header, such as one
-// written by hand beside generated ones, and a symbolic link are never touched.
+// opens with pgsid's header for its kind and that the build did not generate, with the directories
+// that leaves empty. A file without the header, such as one written by hand beside generated ones,
+// and a symbolic link are never touched. A build that holds a source back for an error removes
+// nothing: what the source's last output uses, such as a shared value file, is not known, and it
+// has to keep compiling.
 export async function syncProjectOutputs(
   events: readonly ProjectBuildEvent[],
   state: ProjectBuildState,
   options: ProjectOutputOptions,
 ): Promise<ProjectOutputChanges> {
   await applyProjectBuildEvents(events.filter((event) => event.kind !== 'artifact-removed'))
+  if (state.held.length) return { removed: [] }
   const baseDirectory = resolve(options.baseDirectory)
   const generated = new Set(Object.keys(state.artifacts).map((path) => resolve(path)))
-  const held = state.held.flatMap((output) => output.paths.map((path) => resolve(path)))
   const roots = [...new Set(options.outputRoots.map((root) => resolve(root)))].sort(compareText)
   const removed = new Set<string>()
   // Whether anything under the directory was removed.
@@ -75,7 +77,6 @@ export async function syncProjectOutputs(
     let swept = false
     for (const entry of await directoryEntries(directory)) {
       const path = join(directory, entry.name)
-      if (held.some((root) => path === root || isInside(root, path))) continue
       if (entry.isDirectory()) {
         if (!(await sweep(path))) continue
         swept = true
@@ -143,11 +144,6 @@ const removeDirectory = async (path: string): Promise<void> => {
   } catch (error) {
     if (!isMissing(error) && !isCode(error, 'ENOTEMPTY') && !isCode(error, 'EEXIST')) throw error
   }
-}
-
-const isInside = (root: string, path: string): boolean => {
-  const local = relative(root, path)
-  return local !== '' && !local.startsWith('..') && !isAbsolute(local)
 }
 
 const displayPath = (baseDirectory: string, path: string): string => {

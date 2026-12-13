@@ -3,8 +3,8 @@
 package jsonschemas
 
 import (
-	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
 	json "encoding/json"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
 )
 
 type Numbers []int64

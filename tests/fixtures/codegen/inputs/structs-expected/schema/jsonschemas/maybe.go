@@ -3,9 +3,9 @@
 package jsonschemas
 
 import (
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid/null"
-	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
 	json "encoding/json"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+	pgsid "example.com/pgsid-validation/generated/schema/pgsid/null"
 )
 
 type Maybe pgsid.Null[MaybeValue]

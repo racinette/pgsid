@@ -3,8 +3,8 @@
 package jsonschemas
 
 import (
-	pgsid "example.com/pgsid-nulls/generated/schema/pgsid/null"
 	json "encoding/json"
+	pgsid "example.com/pgsid-nulls/generated/schema/pgsid/null"
 )
 
 type Document struct {

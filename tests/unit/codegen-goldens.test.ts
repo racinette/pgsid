@@ -134,6 +134,8 @@ describe('codegen project goldens', () => {
       if (project.config) await cp(join(root, project.config), join(root, 'pgsid.yaml'))
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])
+      // Projects run gofmt -l and linters over generated code too.
+      expect((await runFile('gofmt', ['-l', 'generated'], { cwd: root })).stdout).toBe('')
       if (project.nativeTests) {
         await cp(join(fixtureRoot, 'go-tests/events'), join(root, 'generated/go/queries/events'), {
           recursive: true,

@@ -212,4 +212,4 @@ func (s *arrayDimensionTarget[T]) SetDimensions(dimensions []pgtype.ArrayDimensi
 }
 
 func (s *arrayDimensionTarget[T]) ScanIndex(index int) any { return &s.flat[index] }
-func (s *arrayDimensionTarget[T]) ScanIndexType() any     { return new(T) }
+func (s *arrayDimensionTarget[T]) ScanIndexType() any      { return new(T) }
