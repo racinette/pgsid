@@ -793,6 +793,15 @@ expression handled and another not; the suites mostly take one feature at a time
       keep what they last were until the source builds. Tested by type-checking the TypeScript and
       building the Go and Rust output after one query file and one expression file break, rebuilt
       and built anew.
+- [x] Found while fixing the above: a query or expression file PostgreSQL's scanner cannot finish
+      was reported at its first character with what JSON.parse says of the scanner's message
+      (`Unexpected token 'u', "unterminat"... is not valid JSON`), which the scanner package hands
+      it. The scanner is called as that package calls it, and its message is reported where
+      PostgreSQL reports it: where the construct left open starts (an unterminated quoted string,
+      quoted identifier, dollar-quoted string or block comment), or at the token it cannot read,
+      also after a syntax error PostgreSQL's parser would meet first. Tested in the CLI at line and column for each
+      construct, in a query file and in a migration (which already reported them so), and for an
+      expression file.
 
 ## After the release (not planned)
 

@@ -397,6 +397,56 @@ sql:
     },
   )
 
+  // Text PostgreSQL's scanner cannot finish, reported as it reports it: where the construct left
+  // open starts, after characters of two and four UTF-8 bytes, in a query file and a migration.
+  describe.each([
+    ['a quoted string', "'abc", 'unterminated quoted string at or near "\'abc"'],
+    ['a quoted identifier', '"abc', 'unterminated quoted identifier at or near ""abc"'],
+    ['a dollar-quoted string', '$$abc', 'unterminated dollar-quoted string at or near "$$abc"'],
+    ['a block comment', '/* abc', 'unterminated /* comment at or near "/* abc"'],
+  ])('prints where the scanner stops in %s', (_, open, message) => {
+    const run = async (migration: string, query: string) => {
+      const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+      roots.push(root)
+      await Promise.all([mkdir(join(root, 'migrations')), mkdir(join(root, 'queries'))])
+      await Promise.all([
+        writeFile(
+          join(root, 'pgsid.yaml'),
+          'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+        ),
+        writeFile(join(root, 'migrations/001.sql'), migration),
+        writeFile(join(root, 'queries/account.sql'), query),
+      ])
+      const io = output(root)
+      expect(await runCli(['check'], io.environment)).toBe(1)
+      return io.stdout() + io.stderr()
+    }
+
+    it('of a query file', async () => {
+      expect(
+        await run(
+          'CREATE TABLE account (id bigint);',
+          `-- name: First :one\nSELECT 1 AS one;\n\n-- name: Broken :one\nSELECT 'é\u{1F642}', ${open}`,
+        ),
+      ).toBe(
+        `queries/account.sql:5:14: error parse-error: ${message}\n` +
+          'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+      )
+    })
+
+    it('of a migration', async () => {
+      expect(
+        await run(
+          `CREATE TABLE account (id bigint);\nSELECT 'é\u{1F642}', ${open}`,
+          '-- name: One :one\nSELECT 1 AS one;\n',
+        ),
+      ).toBe(
+        `migrations/001.sql:2:14: error schema: ${message}\n` +
+          'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+      )
+    })
+  })
+
   it('runs watch updates until shutdown and closes the runtime', async () => {
     const io = output()
     const close = vi.fn(async () => undefined)

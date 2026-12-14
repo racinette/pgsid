@@ -253,6 +253,70 @@ describe('parseQueryFile', () => {
     })
   })
 
+  // PostgreSQL's scanner reports a construct left open at its start, naming the text from there to
+  // the end, and a token it cannot read at that token; also where a syntax error PostgreSQL's
+  // parser would meet first precedes it, such as a parameter where the grammar takes no
+  // expression, and where the token's text appears earlier inside a comment.
+  it.each([
+    [
+      'a quoted string',
+      "-- name: Broken :one\nSELECT 'é \u{1F642}', ",
+      "'abc",
+      'unterminated quoted string at or near "\'abc"',
+      {},
+    ],
+    [
+      'a quoted identifier',
+      "-- name: Broken :one\nSELECT 'é \u{1F642}', ",
+      '"abc',
+      'unterminated quoted identifier at or near ""abc"',
+      {},
+    ],
+    [
+      'a dollar-quoted string',
+      "-- name: Broken :one\nSELECT 'é \u{1F642}', ",
+      '$q$abc',
+      'unterminated dollar-quoted string at or near "$q$abc"',
+      {},
+    ],
+    [
+      'a block comment',
+      "-- name: Broken :one\nSELECT 'é \u{1F642}', 1 ",
+      '/* a /* b */',
+      'unterminated /* comment at or near "/* a /* b */"',
+      {},
+    ],
+    [
+      'a string after a syntax error',
+      '-- name: Page :many\nSELECT 1 FETCH FIRST @n ROWS ONLY;\n\n-- name: Broken :one\nSELECT ',
+      "'abc",
+      'unterminated quoted string at or near "\'abc"',
+      {},
+    ],
+    [
+      'a numeric literal after a syntax error and a comment naming it',
+      '-- name: Page :many\nSELECT 1 FETCH FIRST @n ROWS ONLY; -- 123abc\n\n-- name: Broken :one\nSELECT ',
+      '123abc;',
+      'trailing junk after numeric literal at or near "123abc"',
+      {},
+    ],
+    [
+      'a string in an expression file',
+      "-- name: Label\nSELECT 'é \u{1F642}' || ",
+      "'abc",
+      'unterminated quoted string at or near "\'abc"',
+      { expressions: true },
+    ],
+  ])('reports where the scanner stops in %s', async (_, before, rest, message, options) => {
+    const start = Buffer.byteLength(before)
+    await expect(parseQueryFile(`${before}${rest}`, options)).rejects.toMatchObject({
+      code: 'parse-error',
+      message,
+      start,
+      end: start + 1,
+    })
+  })
+
   it('reports parameter errors in file coordinates', async () => {
     const source = '-- name: Mixed :one\nSELECT $1, @named;'
     await expect(parseQueryFile(source)).rejects.toMatchObject({

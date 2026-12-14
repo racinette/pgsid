@@ -2,6 +2,7 @@ import { hasSqlDetails, type Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { parseSql, statementHash } from './ast.js'
 import { arrayDimensionsMappingSchema, type ArrayDimensionsMapping } from './config/schema.js'
+import { scanSql } from './sql-scanner.js'
 
 // An expression file's entries are values the generated code computes rather than statements.
 export type QueryCommand = 'one' | 'many' | 'exec' | 'execrows' | 'value'
@@ -493,22 +494,18 @@ const expressionShapeProblem = (stmt: Node): string | null => {
   return null
 }
 
-const scanTokens = async (sql: string): Promise<ScanToken[]> =>
-  (await (await import('libpg-query-scanner')).scan(sql)).tokens
+// The tokens of `sql`, or the error PostgreSQL's scanner refuses it with, such as an unterminated
+// quoted string, where it stopped.
+const scanTokens = async (sql: string): Promise<ScanToken[]> => {
+  const scanned = await scanSql(sql)
+  if ('tokens' in scanned) return scanned.tokens
+  const { message, start, end } = scanned.error
+  throw new QueryFileError('parse-error', message, start, end)
+}
 
-// The scanner refuses text it cannot finish, such as an unterminated quoted string, with its own
-// message, which it either throws or hands to JSON.parse.
 const tokensIfScanned = async (sql: string): Promise<ScanToken[] | null> => {
-  try {
-    return await scanTokens(sql)
-  } catch (error) {
-    if (
-      error instanceof SyntaxError ||
-      (error instanceof Error && /^(syntax error|ERROR)/u.test(error.message))
-    )
-      return null
-    throw error
-  }
+  const scanned = await scanSql(sql)
+  return 'tokens' in scanned ? scanned.tokens : null
 }
 
 const isLineOwnComment = (source: Buffer, start: number): boolean => {
