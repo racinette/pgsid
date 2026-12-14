@@ -310,7 +310,12 @@ describe('type gate — boundary guards', () => {
     expect(await raises(s, shadowed)).toBe('malformed record literal: "{"a":1}"')
     expect(await claim(s, shadowed)).toBe(true)
     expect(await diagnostics(s, shadowed)).toEqual([
-      { code: 'describe-error', severity: 'error', message: 'malformed record literal: "{"a":1}"' },
+      {
+        code: 'describe-error',
+        severity: 'error',
+        message: 'malformed record literal: "{"a":1}"',
+        position: { start: 14, end: 23 },
+      },
       {
         code: 'planning-fails',
         severity: 'warning',

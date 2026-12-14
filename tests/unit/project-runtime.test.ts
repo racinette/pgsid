@@ -370,6 +370,7 @@ sql:
           code: 'describe-error',
           severity: 'error',
           message: 'column "nope" does not exist',
+          position: { start: 7, end: 11 },
         },
       },
     ])

@@ -9,6 +9,7 @@ import {
 } from './contract-gate.js'
 import type { EntityId } from './catalog/types.js'
 import type { QueryBatchItem, QueryBatchState } from './query-batch.js'
+import { tokenAtCharacter } from './query-file.js'
 import {
   inferQueryContract,
   NestingTooDeepError,
@@ -43,11 +44,20 @@ export type QueryAnalysisDiagnosticCode =
   | 'parameter-types-shape'
   | 'planning-fails'
 
-export interface QueryAnalysisDiagnostic {
-  code: QueryAnalysisDiagnosticCode
-  severity: 'warning' | 'error'
-  message: string
-}
+// PostgreSQL's refusal points at the token it reports, as a byte range of the statement as sent,
+// where it reports one.
+export type QueryAnalysisDiagnostic =
+  | {
+      code: 'describe-error'
+      severity: 'error'
+      message: string
+      position?: { start: number; end: number }
+    }
+  | {
+      code: Exclude<QueryAnalysisDiagnosticCode, 'describe-error'>
+      severity: 'warning' | 'error'
+      message: string
+    }
 
 export interface QueryAnalysisResult {
   description: DescribedShape | null
@@ -71,6 +81,9 @@ export interface QueryAnalysisItem extends QueryAnalysisResult {
 export interface QueryAnalysisCacheEntry {
   result: QueryAnalysisResult
   resultHash: string
+  // The statement as sent, which a diagnostic's position counts in; a statement whose tree is the
+  // same may differ from it in layout or comments.
+  sql: string
 }
 
 export interface QueryAnalysisState {
@@ -126,6 +139,7 @@ export async function reconcileQueryAnalysis(
   for (const query of queries) {
     const cacheKey = analysisCacheKey(query, options)
     let entry = cache[cacheKey] ?? previous.cache[cacheKey]
+    if (entry && !positionsHold(entry, query)) entry = undefined
     if (entry) {
       stats.cacheHits++
     } else {
@@ -138,6 +152,7 @@ export async function reconcileQueryAnalysis(
             typeof value === 'bigint' ? `${value}n` : value,
           ),
         ),
+        sql: query.definition.sql,
       }
       stats.cacheMisses++
     }
@@ -148,6 +163,10 @@ export async function reconcileQueryAnalysis(
   const state = { analyses, cache }
   return { state, events: diffAnalysis(previous, state), stats }
 }
+
+const positionsHold = (entry: QueryAnalysisCacheEntry, query: QueryBatchItem): boolean =>
+  entry.sql === query.definition.sql ||
+  entry.result.diagnostics.every((diagnostic) => !('position' in diagnostic))
 
 const analyzeQuery = async (
   query: QueryBatchItem,
@@ -256,9 +275,18 @@ const describe = async (
   describeStatement: DescribeStatement,
   diagnostics: QueryAnalysisDiagnostic[],
 ): Promise<StatementDescription> => {
-  const described = await describeStatement(query.definition.sql)
-  if (described.kind === 'refused')
-    diagnostics.push({ code: 'describe-error', severity: 'error', message: described.detail })
+  const sql = query.definition.sql
+  const described = await describeStatement(sql)
+  if (described.kind === 'refused') {
+    diagnostics.push({
+      code: 'describe-error',
+      severity: 'error',
+      message: described.detail,
+      ...(described.position === undefined
+        ? {}
+        : { position: await tokenAtCharacter(sql, described.position - 1) }),
+    })
+  }
   return described
 }
 

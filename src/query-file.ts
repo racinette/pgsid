@@ -179,6 +179,21 @@ export function mapRewrittenOffset(
   return offset + adjustment
 }
 
+// The bytes of the token `characters` code points into `sql`, or of the one character there when
+// it starts no token, such as whitespace; past the end, the empty range at the end.
+export async function tokenAtCharacter(
+  sql: string,
+  characters: number,
+): Promise<{ start: number; end: number }> {
+  const codePoints = Array.from(sql)
+  const offset = Buffer.byteLength(codePoints.slice(0, characters).join(''))
+  const token = (await scanTokens(sql)).find(
+    (candidate) => candidate.start <= offset && offset < candidate.end,
+  )
+  if (token) return { start: token.start, end: token.end }
+  return { start: offset, end: offset + Buffer.byteLength(codePoints[characters] ?? '') }
+}
+
 export const normalizeQueryName = (name: string): string =>
   name.replace(/[^A-Za-z0-9]/gu, '').toLowerCase()
 

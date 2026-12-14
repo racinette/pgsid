@@ -325,6 +325,33 @@ sql:
     ).resolves.toContain('"id": bigint | null;')
   })
 
+  it('prints the line and column of the token PostgreSQL reports for a query it refuses', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+    roots.push(root)
+    await Promise.all([mkdir(join(root, 'migrations')), mkdir(join(root, 'queries'))])
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+      ),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE account (id bigint);'),
+      // Not at the start of its file, with a parameter rewritten to a shorter `$1` and characters
+      // of two and four UTF-8 bytes before the token PostgreSQL reports.
+      writeFile(
+        join(root, 'queries/account.sql'),
+        '-- name: First :one\nSELECT 1 AS one;\n\n-- name: Broken :many\n' +
+          "SELECT 'naïve \u{1F642}' AS label, @limit::int AS lim, nope FROM account WHERE id = @id;\n",
+      ),
+    ])
+    const io = output(root)
+
+    expect(await runCli(['check'], io.environment)).toBe(1)
+    expect(io.stdout()).toBe(
+      'queries/account.sql:5:48: error describe-error: query Broken: column "nope" does not exist\n' +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
+  })
+
   it('runs watch updates until shutdown and closes the runtime', async () => {
     const io = output()
     const close = vi.fn(async () => undefined)

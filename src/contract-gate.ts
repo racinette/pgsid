@@ -91,10 +91,13 @@ export type DescribedType = {
 
 /**
  * PostgreSQL's answer to describing a statement: its shape, or its refusal of
- * the statement, such as one naming a column that does not exist.
+ * the statement, such as one naming a column that does not exist. A refusal's
+ * `position` is the one PostgreSQL reports: one more than the number of
+ * characters before the offending token in the statement as sent.
  */
 export type StatementDescription =
-  { kind: 'described'; shape: DescribedShape } | { kind: 'refused'; detail: string }
+  | { kind: 'described'; shape: DescribedShape }
+  | { kind: 'refused'; detail: string; position?: number }
 
 /** Rejects only on a defect: PostgreSQL refusing the statement is an answer. */
 export type DescribeStatement = (sql: string) => Promise<StatementDescription>
@@ -115,7 +118,12 @@ export const describeThrough =
       described = await pg.describeQuery(sql)
     } catch (error) {
       if (!(error instanceof DatabaseError)) throw error
-      return { kind: 'refused', detail: error.message }
+      const position = Number(error.position)
+      return {
+        kind: 'refused',
+        detail: error.message,
+        ...(Number.isInteger(position) && position > 0 ? { position } : {}),
+      }
     }
     return { kind: 'described', shape: await shape(described) }
   }

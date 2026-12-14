@@ -90,6 +90,29 @@ describe('PgsidLanguageServer', () => {
     )
   }, 20_000)
 
+  it('underlines the token PostgreSQL reports when it refuses to describe a query', async () => {
+    const root = await project({
+      'pgsid.yaml': config('queries/*.sql'),
+      'migrations/001.sql': 'CREATE TABLE account (id bigint);',
+      'queries/account.sql': refusedQueries,
+    })
+    const queryUri = pathToFileURL(join(root, 'queries/account.sql')).href
+    const languageServer = await start(root)
+
+    const published = await languageServer.client.waitForDiagnostics(
+      queryUri,
+      ({ diagnostics }) => diagnostics.length > 0,
+    )
+    // The emoji before `nope` is two UTF-16 units, so the token's 48th code point is unit 48.
+    expect(diagnosticParams(published).diagnostics).toMatchObject([
+      {
+        code: 'describe-error',
+        message: 'column "nope" does not exist',
+        range: { start: { line: 4, character: 48 }, end: { line: 4, character: 52 } },
+      },
+    ])
+  }, 20_000)
+
   it('applies incremental UTF-16 edits and versions diagnostics from the analyzed buffer', async () => {
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),
@@ -292,6 +315,15 @@ schema: migrations/*.sql
 sql:
   paths: [${paths}]
   typecheck: { plpgsql: false }
+`
+
+// A query PostgreSQL refuses, not at the start of its file, with a parameter rewritten to a
+// shorter `$1` and characters of two and four UTF-8 bytes before the token it reports.
+const refusedQueries = `-- name: First :one
+SELECT 1 AS one;
+
+-- name: Broken :many
+SELECT 'naïve \u{1F642}' AS label, @limit::int AS lim, nope FROM account WHERE id = @id;
 `
 
 const protocolTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))

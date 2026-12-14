@@ -294,7 +294,25 @@ describe('reconcileQueryAnalysis', () => {
       code: 'describe-error',
       severity: 'error',
       message: 'column "nope" does not exist',
+      position: { start: 7, end: 11 },
     })
+  })
+
+  it('describes a refused statement again after a cosmetic edit moves the token it reports', async () => {
+    const firstBatch = await reconcileQueryBatch([
+      source('-- name: Read :one\nSELECT nope FROM events;'),
+    ])
+    const first = await reconcileQueryAnalysis(firstBatch.state, options)
+    const secondBatch = await reconcileQueryBatch(
+      [source('-- name: Read :one\nSELECT  /* moved */ nope FROM events;')],
+      firstBatch.state,
+    )
+    const second = await reconcileQueryAnalysis(secondBatch.state, options, first.state)
+
+    expect(second.stats).toEqual({ cacheHits: 0, cacheMisses: 1 })
+    expect(second.state.analyses['queries.sql#Read']!.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'describe-error', position: { start: 20, end: 24 } }),
+    )
   })
 
   it('warns of a part of a statement whose planning fails', async () => {

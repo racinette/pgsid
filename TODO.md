@@ -716,10 +716,16 @@ expression handled and another not; the suites mostly take one feature at a time
       transpilers' copies, so helpers may name crate types; the transpiler's subset needs one-variant
       `if let` and initialized locals. Items only generated checks or the suites' probes call are
       named, each, in two lists there; what nothing reached is deleted.
-- [ ] Found while fixing the above: a query's analysis diagnostic (`describe-error` and the like)
-      points at the start of the statement, since the position PostgreSQL reports inside the
-      statement is dropped. Carry it through, so the CLI prints the offending token's line and column
-      and the language server underlines it.
+- [x] Found while fixing the above: a query's `describe-error` pointed at the start of the
+      statement, since the position PostgreSQL reports inside the statement was dropped. It points
+      at the token PostgreSQL reports: its position, counted in characters of the statement as
+      sent, becomes the byte range of the token there, and maps back to the file through the one
+      rewrite the text undergoes, `@name` to `$n` (comments and layout are sent as written). The
+      CLI prints that token's line and column and the language server underlines it; a refusal
+      without a position keeps the statement's. An analysis cached for a statement whose tree is
+      the same but whose text differs is not reused when its diagnostic has a position. Tested with
+      a query that is not first in its file, after a rewritten parameter and characters of two and
+      four UTF-8 bytes. The engine's own diagnostics carry no PostgreSQL position.
 - [ ] Found while fixing the above: `watch` descends into every directory under the project, so a
       large `target/` spends the OS's file-watch slots though its events are ignored; and a new file
       matching a glob outside the project directory (`../shared/*.sql`) is not noticed. Watch the

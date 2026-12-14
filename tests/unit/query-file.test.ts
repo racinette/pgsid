@@ -4,6 +4,7 @@ import {
   parseQueryFile,
   QueryFileError,
   rewriteNamedParameters,
+  tokenAtCharacter,
 } from '../../src/query-file.js'
 
 describe('rewriteNamedParameters', () => {
@@ -56,6 +57,20 @@ describe('rewriteNamedParameters', () => {
     expect(mapRewrittenOffset(rewrite, Buffer.byteLength("SELECT 'é', $1, "))).toBe(
       Buffer.byteLength("SELECT 'é', @long_name, "),
     )
+  })
+})
+
+describe('tokenAtCharacter', () => {
+  it('finds the bytes of the token a count of code points reaches', async () => {
+    const sql = 'SELECT \'\u{1F642}é\' AS "naïve",  x'
+    const quoted = Buffer.byteLength("SELECT '\u{1F642}é' AS ")
+    expect(await tokenAtCharacter(sql, 0)).toEqual({ start: 0, end: 6 })
+    // Inside a token, as well as at its start.
+    expect(await tokenAtCharacter(sql, 8)).toEqual({ start: 7, end: quoted - 4 })
+    expect(await tokenAtCharacter(sql, 15)).toEqual({ start: quoted, end: quoted + 8 })
+    // Whitespace is its one character; past the end is the empty range there.
+    expect(await tokenAtCharacter(sql, 23)).toEqual({ start: quoted + 9, end: quoted + 10 })
+    expect(await tokenAtCharacter(sql, 30)).toEqual({ start: quoted + 12, end: quoted + 12 })
   })
 })
 
