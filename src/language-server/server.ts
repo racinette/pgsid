@@ -73,14 +73,14 @@ export class PgsidLanguageServer {
     })
     this.#documents.onDidChangeContent(({ document }) => {
       const path = filePath(document.uri)
-      if (path && isSqlDocument(path, document.languageId)) {
+      if (path && this.#isInput(path, document.languageId)) {
         this.#recordDocumentVersion(path, document.getText(), document.version)
         this.#runtime?.setFileOverlay(path, document.getText())
       }
     })
     this.#documents.onDidClose(({ document }) => {
       const path = filePath(document.uri)
-      if (path && isSqlDocument(path, document.languageId)) {
+      if (path && this.#isInput(path, document.languageId)) {
         this.#documentVersions.delete(resolve(path))
         this.#runtime?.setFileOverlay(path, undefined)
       }
@@ -131,7 +131,7 @@ export class PgsidLanguageServer {
     this.#runtime = createRuntime({ configPath: options.configPath })
     for (const document of this.#documents.all()) {
       const path = filePath(document.uri)
-      if (path && isSqlDocument(path, document.languageId)) {
+      if (path && this.#isInput(path, document.languageId)) {
         this.#recordDocumentVersion(path, document.getText(), document.version)
         this.#runtime.setFileOverlay(path, document.getText())
       }
@@ -184,6 +184,15 @@ export class PgsidLanguageServer {
       })
     }
     this.#published = new Set(next.keys())
+  }
+
+  // A document the build reads, whose unsaved text it reads in place of the file's.
+  #isInput(path: string, languageId: string): boolean {
+    return (
+      isSqlDocument(path, languageId) ||
+      (this.#conversionOptions !== undefined &&
+        resolve(path) === resolve(this.#conversionOptions.configPath))
+    )
   }
 
   #recordDocumentVersion(path: string, content: string, version: number): void {

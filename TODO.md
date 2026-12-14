@@ -775,6 +775,12 @@ expression handled and another not; the suites mostly take one feature at a time
       a query that does not parse, which counted UTF-16 units and marked one byte. Text that does not
       scan, such as an unterminated string, marks the character there. Tested in the CLI and the
       language server after characters of two and four bytes, and for each conversion alone.
+- [x] Found while fixing the above: the config was read from disk even while the language server
+      held unsaved edits to it, though a query's or migration's unsaved text was built from. The
+      runtime reads the config through its file overlays, as it reads migrations and query files,
+      and the language server overlays the config's open document as it does SQL ones, so an unsaved
+      config edit changes the build until the document closes. Tested through the runtime's overlay
+      and the language server.
 
 ## After the release (not planned)
 

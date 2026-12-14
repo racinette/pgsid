@@ -138,6 +138,37 @@ describe('PgsidLanguageServer', () => {
     ])
   }, 20_000)
 
+  it('builds from the unsaved text of the open config', async () => {
+    const root = await project({
+      'pgsid.yaml': config('queries/*.sql'),
+      'migrations/001.sql': 'CREATE TABLE values_ (value integer);',
+      'queries/broken.sql': '-- name: Broken :one\nSELECT +;',
+      'other/fine.sql': '-- name: Fine :one\nSELECT value FROM values_;',
+    })
+    const configUri = pathToFileURL(join(root, 'pgsid.yaml')).href
+    const queryUri = pathToFileURL(join(root, 'queries/broken.sql')).href
+    const languageServer = await start(root)
+    await languageServer.client.waitForDiagnostics(
+      queryUri,
+      ({ diagnostics }) => diagnostics.length > 0,
+    )
+
+    // The file on disk still names `queries/*.sql`; only the editor's text names `other/*.sql`.
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: { uri: configUri, languageId: 'yaml', version: 1, text: config('other/*.sql') },
+    })
+    await languageServer.client.waitForDiagnostics(
+      queryUri,
+      ({ diagnostics }) => diagnostics.length === 0,
+    )
+
+    languageServer.client.notify('textDocument/didClose', { textDocument: { uri: configUri } })
+    await languageServer.client.waitForDiagnostics(
+      queryUri,
+      ({ diagnostics }) => diagnostics.length > 0,
+    )
+  }, 20_000)
+
   it('applies incremental UTF-16 edits and versions diagnostics from the analyzed buffer', async () => {
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),

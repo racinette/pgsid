@@ -162,6 +162,36 @@ describe('ProjectRuntime', () => {
     }
   })
 
+  it('reads the config from its overlay, as it reads the other inputs', async () => {
+    const root = await project()
+    await Promise.all([
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id bigint PRIMARY KEY);'),
+      writeFile(join(root, 'queries/events.sql'), '-- name: GetEvent :one\nSELECT id FROM events;'),
+    ])
+    const onDisk = await readFile(join(root, 'pgsid.yaml'), 'utf8')
+    const runtime = new ProjectRuntime({ baseDirectory: root })
+    try {
+      runtime.setFileOverlay(
+        'pgsid.yaml',
+        onDisk.replace('types: generated/types', 'types: edited'),
+      )
+      const edited = await runtime.build()
+      expect(edited.state.diagnostics).toEqual([])
+      expect(Object.keys(edited.state.artifacts).map((path) => relative(root, path))).toContain(
+        'edited/events/GetEvent.d.ts',
+      )
+      expect(await readFile(join(root, 'pgsid.yaml'), 'utf8')).toBe(onDisk)
+
+      runtime.setFileOverlay('pgsid.yaml', undefined)
+      const saved = await runtime.build()
+      expect(Object.keys(saved.state.artifacts).map((path) => relative(root, path))).toContain(
+        'generated/types/events/GetEvent.d.ts',
+      )
+    } finally {
+      await runtime.close()
+    }
+  })
+
   it('applies materialized-view nullability defaults and exact overrides', async () => {
     const root = await project()
     const configPath = join(root, 'pgsid.yaml')

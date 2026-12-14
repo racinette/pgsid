@@ -12,7 +12,7 @@ import { describeThrough, type DescribedShape, type DescribedType } from './cont
 import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
-import { ConfigError, findConfigPath, loadConfig } from './config/loader.js'
+import { ConfigError, findConfigPath, parseConfigString } from './config/loader.js'
 import type { Config } from './config/schema.js'
 import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import {
@@ -222,7 +222,10 @@ export class ProjectRuntime {
       inputs.files.add(resolve(path))
       return this.#read(path)
     }
-    const config = loadConfig({ configPath: this.configPath })
+    const config = parseConfigString(
+      (await read(this.configPath)).toString('utf8'),
+      this.configPath,
+    )
     this.#trees = globTrees(config, this.baseDirectory)
     await watcher?.watch({
       trees: this.#trees,
