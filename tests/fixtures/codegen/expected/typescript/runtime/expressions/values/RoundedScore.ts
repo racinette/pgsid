@@ -26,10 +26,10 @@ interface PgsidNumericError extends Error {
 }
 import type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from "../../../types/expressions/values/RoundedScore.js";
 export type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from "../../../types/expressions/values/RoundedScore.js";
-import * as pgsid from "./pgsid/queryable.js";
-import * as _checkRust from "./pgsid/check-rust/checks.js";
-import * as _checkRustOperations from "./pgsid/check-rust/pg_catalog/operations.js";
-import * as _numeric from "./pgsid/numeric.js";
+import * as pgsid from "../pgsid/queryable.js";
+import * as _checkRust from "../pgsid/check-rust/checks.js";
+import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
+import * as _numeric from "../pgsid/numeric.js";
 function expressionInput(text: string | null | {
     readonly refused: string;
 }): pgsid.Result<_checkRust.ByteaValue, pgsid.ExpressionError> {
@@ -100,10 +100,10 @@ export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedSc
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const read = expressionText(_checkRust.evaluateValueBindRoundedscoreHd0te(received1));
+    const read = expressionText(_checkRust.evaluateValueBindExpressionsValuesRoundedscoreHeea5(received1));
     if (!read.ok)
         return { ok: false, error: declaredFailure(read.error) };
-    const text = expressionText(_checkRust.evaluateValueExpressionRoundedscoreHfnxs(received1));
+    const text = expressionText(_checkRust.evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = expressionValue<RoundedScoreValue>(text.value, value => decodeNumeric(value), "nullable");

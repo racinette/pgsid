@@ -4,10 +4,10 @@ interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { read
 import { z } from "zod/v4";
 import type { UpdateEventParams, UpdateEventRow } from "../../../types/queries/events/UpdateEvent.js";
 export type { UpdateEventParams, UpdateEventRow } from "../../../types/queries/events/UpdateEvent.js";
-import * as pgsid from "./pgsid/queryable.js";
-export { QueryValidationError } from "./pgsid/queryable.js";
+import * as pgsid from "../pgsid/queryable.js";
+export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _checkRust from "./pgsid/check-rust/checks.js";
+import * as _checkRust from "../pgsid/check-rust/checks.js";
 type EvalValue<T> = {
     readonly certain: false;
 } | {

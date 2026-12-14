@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
 export type { GetEventLinuxParams, GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
-import * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "../../pgsid/queryable.js";
 function decodeInt(value: string | null): number | null {
     return value === null ? null : Number(value);
 }

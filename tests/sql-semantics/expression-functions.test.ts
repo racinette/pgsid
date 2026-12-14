@@ -214,7 +214,7 @@ sql:
     )
   }
   const generated = (await import(
-    join(root, 'generated/expressions/runtime/values/pgsid/numeric.ts')
+    join(root, 'generated/expressions/runtime/pgsid/numeric.ts')
   )) as { numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown } }
   numeric = (text) => {
     const parsed = generated.numeric(text)
@@ -222,7 +222,7 @@ sql:
     return parsed.value
   }
   const runtime = (await import(
-    join(root, 'generated/expressions/runtime/values/pgsid/queryable.ts')
+    join(root, 'generated/expressions/runtime/pgsid/queryable.ts')
   )) as { jsonText(text: string): unknown }
   json = runtime.jsonText
   db = new PGlite()
@@ -231,7 +231,7 @@ sql:
   // arguments' values: the server's generic plan, where a parameter is never a constant.
   await db.exec('SET plan_cache_mode = force_generic_plan')
   const { fromPglite } = (await import(
-    join(root, 'generated/queries/runtime/values/pgsid/queryable.ts')
+    join(root, 'generated/queries/runtime/pgsid/queryable.ts')
   )) as { fromPglite(db: PGlite): unknown }
   queryable = fromPglite(db)
 }, 300_000)
@@ -454,8 +454,8 @@ import { label } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
-import { numeric, type PgsidNumeric } from './generated/expressions/runtime/values/pgsid/numeric.js'
-import type { ConversionError, ExpressionError, Result, SqlError } from './generated/expressions/runtime/values/pgsid/queryable.js'
+import { numeric, type PgsidNumeric } from './generated/expressions/runtime/pgsid/numeric.js'
+import type { ConversionError, ExpressionError, Result, SqlError } from './generated/expressions/runtime/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })

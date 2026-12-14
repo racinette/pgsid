@@ -150,9 +150,7 @@ sql:
   for (const name of ['InsertMoment', 'GetMoment'])
     Object.assign(exported, await import(join(root, `generated/runtime/moments/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(
-    join(root, 'generated/runtime/moments/pgsid/queryable.ts')
-  )) as typeof helpers
+  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)

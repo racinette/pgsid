@@ -306,9 +306,7 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
 })
 
 it('rejects a TypeScript statement unsent where the server refuses NULL first', async () => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

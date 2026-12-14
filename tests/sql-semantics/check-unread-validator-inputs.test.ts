@@ -362,9 +362,7 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
   )
 
   // Query prevalidation with NOT NULL-only domain and rich defaults.
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

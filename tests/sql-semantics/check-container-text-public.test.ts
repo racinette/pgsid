@@ -159,9 +159,7 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  support = (await import(
-    join(root, 'generated/runtime/notes/pgsid/queryable.ts')
-  )) as typeof support
+  support = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof support
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks

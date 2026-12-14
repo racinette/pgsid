@@ -137,9 +137,7 @@ it('reads every value before routing in TypeScript', async () => {
     value: [{ owner: 'public.rr1', constraint: 't_short', read: 't', relation: null }],
   })
 
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

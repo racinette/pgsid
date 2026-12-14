@@ -157,7 +157,7 @@ error that stopped it as a value:
 
 ```ts
 import pg from 'pg'
-import { fromPg } from './gen/ts/queries/users/pgsid/queryable.js'
+import { fromPg } from './gen/ts/queries/pgsid/queryable.js'
 import { createUser } from './gen/ts/queries/users/CreateUser.js'
 
 const client = new pg.Client(process.env.DATABASE_URL)

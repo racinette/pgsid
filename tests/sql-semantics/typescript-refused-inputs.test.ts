@@ -105,7 +105,7 @@ const counted = () => {
 // The JSON container a query sends, from the runtime the queries of a project share.
 const json = async (directory: string, value: unknown): Promise<unknown> =>
   (
-    (await import(join(directory, 'generated/runtime/items/pgsid/queryable.ts'))) as {
+    (await import(join(directory, 'generated/runtime/pgsid/queryable.ts'))) as {
       json(value: unknown): unknown
     }
   ).json(value)

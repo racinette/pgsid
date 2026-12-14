@@ -95,7 +95,7 @@ sql:
   ;({ insertWindow } = (await import(join(root, 'generated/runtime/windows/InsertWindow.ts'))) as {
     insertWindow: typeof insertWindow
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/windows/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
   checks = evaluating(

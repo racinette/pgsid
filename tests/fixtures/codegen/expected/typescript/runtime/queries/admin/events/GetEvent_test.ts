@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
 export type { GetEventTestParams, GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
-import * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "../../pgsid/queryable.js";
 function decodeInt(value: string | null): number | null {
     return value === null ? null : Number(value);
 }

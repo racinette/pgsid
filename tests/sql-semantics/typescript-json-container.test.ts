@@ -22,7 +22,7 @@ SELECT payload, raw FROM events WHERE id = @id;
 `
 const usage = `import type { GetEventRow } from './generated/types/events/GetEvent.js'
 import type { AddEventParams } from './generated/types/events/AddEvent.js'
-import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/events/pgsid/queryable.js'
+import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
 declare const row: GetEventRow
 expectType<PgsidJson<{ name: string }> | null>(row.payload)
@@ -101,9 +101,7 @@ sql:
   ;({ getEvent } = (await import(join(root, 'generated/runtime/events/GetEvent.ts'))) as {
     getEvent: typeof getEvent
   })
-  support = (await import(
-    join(root, 'generated/runtime/events/pgsid/queryable.ts')
-  )) as typeof support
+  support = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof support
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)

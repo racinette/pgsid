@@ -17,6 +17,8 @@ let db: PGlite
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-shared-check-runtime-'))
   await mkdir(join(root, 'queries'))
+  await mkdir(join(root, 'admin'))
+  await mkdir(join(root, 'expressions'))
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(
     join(root, 'queries/items.sql'),
@@ -39,8 +41,35 @@ SELECT amount FROM prices WHERE id = $1;
 `,
   )
   await writeFile(
+    join(root, 'admin/tags.sql'),
+    `-- name: RelabelTag :exec
+UPDATE tags SET label = @label WHERE id = @id;
+`,
+  )
+  // Two expression files whose expressions share a name, routed to the queries' runtime root.
+  for (const file of ['first', 'second'])
+    await writeFile(
+      join(root, `expressions/${file}.sql`),
+      `-- name: Shout
+SELECT @value::text || '${file}';
+`,
+    )
+  await writeFile(
     join(root, 'pgsid.yaml'),
-    'schema: schema.sql\nsql:\n  paths: [queries/*.sql]\n  codegen:\n    typescript:\n      queries:\n        out:\n          queries:\n            types: generated/types\n            runtime: generated/runtime\n',
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql, admin/*.sql]
+  expressions: [expressions/*.sql]
+  codegen:
+    typescript:
+      queries:
+        out:
+          queries: { types: generated/types, runtime: generated/runtime }
+          admin: { types: generated/admin-types, runtime: generated/admin-runtime }
+      expressions:
+        out:
+          expressions: { types: generated/expression-types, runtime: generated/runtime }
+`,
   )
   db = await PGlite.create()
   await db.exec(schema)
@@ -57,68 +86,83 @@ const files = async (directory: string): Promise<string[]> =>
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
     .sort()
 
-it('translates one CHECK evaluator per runtime directory, shared by its queries', async () => {
+it('writes one support directory per runtime output root, shared by its query and expression files', async () => {
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  const items = await files(join(root, 'generated/runtime/items'))
-  // No query carries an evaluator of its own.
-  expect(items.filter((path) => path.includes('check-rust'))).toEqual(
+  const runtime = await files(join(root, 'generated/runtime'))
+  // No file's directory holds support files of its own.
+  expect(runtime.filter((path) => path.includes('pgsid/') && !path.startsWith('pgsid/'))).toEqual(
+    [],
+  )
+  expect(runtime).toEqual(
     expect.arrayContaining([
+      'pgsid/queryable.ts',
+      'pgsid/numeric.ts',
       'pgsid/check-rust/checks.ts',
       'pgsid/check-rust/checkruntime/runtime.ts',
+      'items/AddItem.ts',
+      'tags/AddTag.ts',
+      'prices/GetPrice.ts',
+      'first/Shout.ts',
+      'second/Shout.ts',
     ]),
   )
-  expect(items.some((path) => /^[A-Za-z]+\.check-rust/u.test(path))).toBe(false)
-  // A table's check both queries write is declared once.
-  const checks = await readFile(
-    join(root, 'generated/runtime/items/pgsid/check-rust/checks.ts'),
-    'utf8',
-  )
-  const declared = [...checks.matchAll(/export function (\w+)/gu)].map((match) => match[1])
+  // A table's check two files write is declared once, and each file's own checks are there.
+  const checks = await readFile(join(root, 'generated/runtime/pgsid/check-rust/checks.ts'), 'utf8')
+  const declared = [...checks.matchAll(/export function (\w+)/gu)].map((match) => match[1]!)
   expect(new Set(declared).size).toBe(declared.length)
-  expect(declared.filter((name) => /ItemsItemsNameCheck/u.test(name!)).length).toBe(1)
-  expect(
-    (await files(join(root, 'generated/runtime/tags'))).filter((path) =>
-      path.includes('check-rust'),
-    ),
-  ).toContain('pgsid/check-rust/checks.ts')
-  // The numeric module computes with the directory's evaluator, pruned for it too; a directory
-  // without checks has the numeric module's evaluator alone, in the same place.
-  expect(items.filter((path) => path.startsWith('pgsid/numeric'))).toEqual(['pgsid/numeric.ts'])
-  expect(await readFile(join(root, 'generated/runtime/items/pgsid/numeric.ts'), 'utf8')).toContain(
+  expect(declared.filter((name) => /ItemsItemsNameCheck/u.test(name)).length).toBe(1)
+  expect(declared.some((name) => /TagsTagsLabelCheck/u.test(name))).toBe(true)
+  // Same-named expressions of two files keep entries of their own.
+  expect(declared.filter((name) => /ExpressionsFirstShout/u.test(name)).length).toBeGreaterThan(0)
+  expect(declared.filter((name) => /ExpressionsSecondShout/u.test(name)).length).toBeGreaterThan(0)
+  for (const file of ['first', 'second']) {
+    const { shout } = (await import(join(root, `generated/runtime/${file}/Shout.ts`))) as {
+      shout(params: { value: string }): { ok: true; value: string | null } | { ok: false }
+    }
+    expect(shout({ value: 'a' }), file).toEqual({ ok: true, value: `a${file}` })
+  }
+  // The numeric module computes with the root's evaluator, pruned for it too.
+  expect(await readFile(join(root, 'generated/runtime/pgsid/numeric.ts'), 'utf8')).toContain(
     '"./check-rust/pg_catalog/operations.js"',
   )
-  const prices = await files(join(root, 'generated/runtime/prices'))
-  expect(prices.filter((path) => path.startsWith('pgsid/numeric'))).toEqual(['pgsid/numeric.ts'])
-  expect(prices).toContain('pgsid/check-rust/pg_catalog/operations.ts')
-  expect(prices).not.toContain('pgsid/check-rust/checks.ts')
-  for (const directory of ['items', 'prices']) {
-    type Numeric = {
-      add(other: Numeric): Outcome
-      div(other: Numeric): Outcome
-      toString(): string
-    }
-    type Outcome =
-      | { ok: true; value: Numeric }
-      | { ok: false; error: { kind: string; code: string; message: string } }
-    const numeric = acceptedNumeric(
+  // Another root has its own support directory, with only what its files use.
+  const admin = await files(join(root, 'generated/admin-runtime'))
+  expect(admin).toEqual(
+    expect.arrayContaining([
+      'pgsid/queryable.ts',
+      'pgsid/check-rust/checks.ts',
+      'tags/RelabelTag.ts',
+    ]),
+  )
+  expect(admin).not.toContain('pgsid/numeric.ts')
+  type Numeric = {
+    add(other: Numeric): Outcome
+    div(other: Numeric): Outcome
+    toString(): string
+  }
+  type Outcome =
+    | { ok: true; value: Numeric }
+    | { ok: false; error: { kind: string; code: string; message: string } }
+  const numericOf = async () =>
+    acceptedNumeric(
       (
-        (await import(join(root, 'generated/runtime', directory, 'pgsid/numeric.ts'))) as {
+        (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
           numeric(text: string): Outcome
         }
       ).numeric,
     )
+  {
+    const numeric = await numericOf()
     const sum = numeric('0.1').add(numeric('0.2'))
-    expect(sum.ok && sum.value.toString(), directory).toBe('0.3')
-    expect(numeric('1').div(numeric('0')), directory).toMatchObject({
+    expect(sum.ok && sum.value.toString()).toBe('0.3')
+    expect(numeric('1').div(numeric('0'))).toMatchObject({
       ok: false,
       error: { kind: 'sql', code: '22012', message: expect.stringMatching(/division by zero/u) },
     })
   }
 
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/items/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): unknown
   }
   const queryable = fromPglite(db)
@@ -141,7 +185,7 @@ it('translates one CHECK evaluator per runtime directory, shared by its queries'
   )
   const numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/items/pgsid/numeric.ts'))) as {
+      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
         numeric(text: string): { ok: true; value: unknown } | { ok: false; error: Error }
       }
     ).numeric,
@@ -152,4 +196,27 @@ it('translates one CHECK evaluator per runtime directory, shared by its queries'
   expect(await refused(add.addItem(queryable, { id: 1, price: numeric('-2'), name: 'abc' }))).toBe(
     '23514 items_price_check',
   )
+}, 300_000)
+
+it('removes what no file of the root uses any more, and the numeric module keeps an evaluator', async () => {
+  await rm(join(root, 'queries/items.sql'))
+  await rm(join(root, 'queries/tags.sql'))
+  await rm(join(root, 'expressions'), { recursive: true })
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    (await readFile(join(root, 'pgsid.yaml'), 'utf8')).replace(
+      '  expressions: [expressions/*.sql]\n',
+      '',
+    ),
+  )
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  const runtime = await files(join(root, 'generated/runtime'))
+  expect(runtime.filter((path) => !path.startsWith('pgsid/check-rust/'))).toEqual([
+    'pgsid/numeric.ts',
+    'pgsid/queryable.ts',
+    'prices/GetPrice.ts',
+  ])
+  expect(runtime).not.toContain('pgsid/check-rust/checks.ts')
+  expect(runtime).toContain('pgsid/check-rust/pg_catalog/operations.ts')
 }, 300_000)

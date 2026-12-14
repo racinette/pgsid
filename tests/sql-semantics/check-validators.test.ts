@@ -93,7 +93,7 @@ const usage = `import {
   validatePublicLedgerRow,
   type CheckValidationFailure,
 } from './generated/schema/public/checks.js'
-import type { Result } from './generated/runtime/ledger/pgsid/queryable.js'
+import type { Result } from './generated/runtime/pgsid/queryable.js'
 const complete = { id: 1, amount: null, label: null, divisor: null, codes: null, n: null, tiny: null }
 validatePublicLedgerRow(complete)
 // @ts-expect-error A complete row gives every column.

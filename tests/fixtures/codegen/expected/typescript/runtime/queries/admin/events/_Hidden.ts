@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 export type { HiddenParams, HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
-import * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "../../pgsid/queryable.js";
 function decodeInt(value: string | null): number | null {
     return value === null ? null : Number(value);
 }

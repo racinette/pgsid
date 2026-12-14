@@ -167,9 +167,7 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  support = (await import(
-    join(root, 'generated/runtime/notes/pgsid/queryable.ts')
-  )) as typeof support
+  support = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof support
   generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated
   checks = evaluating(generated) as unknown as typeof checks
   db = new PGlite()

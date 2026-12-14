@@ -112,12 +112,10 @@ sql:
   for (const name of ['InsertPerson', 'GetPerson', 'GetRow'])
     Object.assign(exported, await import(join(root, `generated/runtime/people/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(
-    join(root, 'generated/runtime/people/pgsid/queryable.ts')
-  )) as typeof helpers
+  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/people/pgsid/numeric.ts'))) as {
+      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

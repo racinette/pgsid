@@ -58,6 +58,9 @@ export interface RenderTypescriptExpressionOptions {
   queryableModuleSpecifier: string
   numericModuleSpecifier: string
   checkRustModuleSpecifier: string
+  // The expression's file, which its evaluator entries are named by where one evaluator holds the
+  // entries of several files.
+  module?: string
 }
 
 export interface TypescriptExpressionArtifacts {
@@ -318,14 +321,22 @@ export function renderTypescriptExpressionArtifacts(
       {
         expression: planned.value,
         type: 'pg_catalog.text',
-        ...checkRustValueEntryNames('expression', analysis.query.name),
+        ...checkRustValueEntryNames(
+          'expression',
+          ...(options.module === undefined ? [] : [options.module]),
+          analysis.query.name,
+        ),
       },
       ...(planned.bind
         ? [
             {
               expression: planned.bind,
               type: 'pg_catalog.text',
-              ...checkRustValueEntryNames('bind', analysis.query.name),
+              ...checkRustValueEntryNames(
+                'bind',
+                ...(options.module === undefined ? [] : [options.module]),
+                analysis.query.name,
+              ),
             },
           ]
         : []),

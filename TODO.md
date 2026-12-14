@@ -664,8 +664,14 @@ expression handled and another not; the suites mostly take one feature at a time
       allowed: the golden's Rust build runs `cargo clippy` under edition 2021 and 2024 and fails on
       any finding in a generated file, and so does a project of writing queries over column kinds the
       golden leaves out.
-- [ ] Found by the assessment: TypeScript query output copies its helpers (`pgsid/queryable.ts`, the
-      CHECK evaluator) into every query module's directory. Share one per output root, as Go does.
+- [x] Found by the assessment: TypeScript query output copied its helpers (`pgsid/queryable.ts`, the
+      CHECK evaluator) into every query module's directory. Each runtime output root now holds one
+      `pgsid/` support directory, shared by every query and expression file routed to it: the support
+      module, the numeric module and one evaluator with every file's checks, pruned to what they
+      call. A root's files each record what they use and the target writes the directory once from
+      all of them; an expression's evaluator entries are named by its file too, so same-named
+      expressions of two files do not collide. Tested with two roots, query and expression files
+      sharing a root, files without checks, and the removal of what the root no longer uses.
 - [ ] Found by the assessment: about 13 check suites that compile generated TypeScript still use plain
       `strict` (`check-validators`, `check-timestamptz`, `check-foreign-writes` and others). They use
       the stricter option set, with their own usage code clean under it.

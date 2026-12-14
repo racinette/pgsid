@@ -98,7 +98,7 @@ sql:
   for (const name of ['InsertGrid', 'GetGrid', 'GetMixed'])
     Object.assign(exported, await import(join(root, `generated/runtime/grids/${name}.ts`)))
   runtime = succeeding(exported)
-  const helpers = (await import(join(root, 'generated/runtime/grids/pgsid/queryable.ts'))) as {
+  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): unknown
     json: typeof json
   }
@@ -121,7 +121,7 @@ describe('TypeScript array dimensions', () => {
       join(root, 'usage.ts'),
       `import type { GetGridRow } from './generated/types/grids/GetGrid.js'
 import type { GetMixedRow } from './generated/types/grids/GetMixed.js'
-import type { PgsidJson, PgsidJsonValue } from './generated/runtime/grids/pgsid/queryable.js'
+import type { PgsidJson, PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
 declare const row: GetGridRow
 expectType<(number | null)[] | null>(row.plain)

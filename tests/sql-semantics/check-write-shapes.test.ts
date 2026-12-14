@@ -322,7 +322,7 @@ describe('CHECK prevalidation across write shapes', () => {
       expect(await rolledBack(() => outcome(() => db.query(sql, values)))).toBe(server)
       let calls = 0
       const { fromPglite } = (await import(
-        join(root, 'generated/ts/runtime/ledger/pgsid/queryable.ts')
+        join(root, 'generated/ts/runtime/pgsid/queryable.ts')
       )) as {
         fromPglite(db: PGlite): {
           queryText(text: string, values: readonly (string | null)[]): Promise<unknown>

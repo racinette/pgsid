@@ -3,8 +3,8 @@ type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [k
 interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { SelectActorChoiceParams, SelectActorChoiceRow } from "../../../types/queries/items/SelectActorChoice.js";
 export type { SelectActorChoiceParams, SelectActorChoiceRow } from "../../../types/queries/items/SelectActorChoice.js";
-import * as pgsid from "./pgsid/queryable.js";
-export { QueryValidationError } from "./pgsid/queryable.js";
+import * as pgsid from "../pgsid/queryable.js";
+export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");

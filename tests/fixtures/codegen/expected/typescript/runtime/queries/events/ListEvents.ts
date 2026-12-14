@@ -4,8 +4,8 @@ interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { read
 import { z } from "zod/v4";
 import type { ListEventsRow } from "../../../types/queries/events/ListEvents.js";
 export type { ListEventsParams, ListEventsRow } from "../../../types/queries/events/ListEvents.js";
-import * as pgsid from "./pgsid/queryable.js";
-export { QueryValidationError } from "./pgsid/queryable.js";
+import * as pgsid from "../pgsid/queryable.js";
+export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");

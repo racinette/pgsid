@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
 export type { GetAliasesParams, GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
-import * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "../../pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }

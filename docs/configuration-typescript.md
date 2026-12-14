@@ -32,6 +32,9 @@ key is a directory or file path relative to the config file; `.` matches every
 file. A file takes the longest key it lies under; a file under none generates
 nothing for this target. A query file `queries/admin/users.sql` under the key
 `queries` writes to `<out>/admin/users/`, one module per query, named after it.
+The support code those modules import, `fromPg`, `fromPglite`, `numeric` and
+the CHECK evaluator among it, is written once per runtime directory, under
+`<runtime>/pgsid/`, and shared by every query and expression file routed there.
 
 ## Keys
 

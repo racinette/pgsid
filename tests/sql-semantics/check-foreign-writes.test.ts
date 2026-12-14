@@ -230,9 +230,7 @@ it('plans no check of a foreign table, and none a row routed to one meets', () =
 })
 
 it("sends a TypeScript query's row a foreign table may store, and gives the server's answer", async () => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

@@ -185,9 +185,7 @@ it('rejects such a row in TypeScript, in its zod refinement and unsent in its qu
   expect(refined.error?.issues.map(({ message, params }) => [message, params?.code])).toEqual([
     [division, '22012'],
   ])
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

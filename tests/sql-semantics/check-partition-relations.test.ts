@@ -487,9 +487,7 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
 })
 
 it("rejects a TypeScript query's row with the server's relation, or sends it", async () => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

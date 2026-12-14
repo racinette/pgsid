@@ -91,7 +91,7 @@ describe('ProjectRuntime', () => {
         readFile(join(root, 'generated/schema/public/enums.d.ts'), 'utf8'),
       ).resolves.toContain('export type EventState = "ready" | "done";')
       expect(second.events).toEqual([])
-      expect(second.stats.renderCacheHits).toBe(2)
+      expect(second.stats.renderCacheHits).toBe(3)
 
       const configPath = join(root, 'pgsid.yaml')
       await writeFile(
@@ -143,7 +143,7 @@ describe('ProjectRuntime', () => {
       expect(second.stats).toMatchObject({
         parseCacheHits: 1,
         analysisCacheHits: 1,
-        renderCacheHits: 1,
+        renderCacheHits: 2,
       })
 
       await writeFile(
@@ -151,7 +151,7 @@ describe('ProjectRuntime', () => {
         JSON.stringify({ type: 'object', properties: { actor: { type: 'string' } } }),
       )
       const schemaChanged = await runtime.build()
-      expect(schemaChanged.stats).toMatchObject({ analysisCacheHits: 1, renderCacheMisses: 1 })
+      expect(schemaChanged.stats).toMatchObject({ analysisCacheHits: 1, renderCacheMisses: 2 })
       expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: string;')
 
       await writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (')
@@ -633,7 +633,6 @@ sql:
     expect(update.outputs).toEqual({
       removed: [
         'generated/runtime/events/ListEvents.ts',
-        'generated/runtime/events/pgsid/queryable.ts',
         'generated/runtime/stray/Old.ts',
         'generated/types/events/ListEvents.d.ts',
       ],

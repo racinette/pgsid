@@ -440,13 +440,13 @@ it('decides unread numeric, temporal, geometric, json, network and container par
   expect(built.state.diagnostics).toEqual([])
 
   // Import generated TypeScript queries directly and run all cases against live PGlite.
-  const runtime = (await import(join(root, 'generated/ts/runtime/items/pgsid/queryable.ts'))) as {
+  const runtime = (await import(join(root, 'generated/ts/runtime/pgsid/queryable.ts'))) as {
     fromPglite: (db: PGlite) => {
       queryText: (sql: string, values: readonly (string | null)[]) => Promise<unknown>
     }
     jsonText: (text: string) => unknown
   }
-  const numMod = (await import(join(root, 'generated/ts/runtime/items/pgsid/numeric.ts'))) as {
+  const numMod = (await import(join(root, 'generated/ts/runtime/pgsid/numeric.ts'))) as {
     numeric: (value: string | bigint) => { ok: boolean; value?: unknown } | unknown
   }
   const numOf = (text: string) => {

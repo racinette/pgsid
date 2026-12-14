@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { GetEventParams, GetEventRow } from "../../../../types/queries/admin/events/GetEvent.js";
 export type { GetEventParams, GetEventRow } from "../../../../types/queries/admin/events/GetEvent.js";
-import * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "../../pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }

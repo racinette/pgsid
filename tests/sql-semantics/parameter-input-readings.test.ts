@@ -329,7 +329,7 @@ ${checks}    typescript:
       runtime,
       await import(join(root, `generated/runtime/rows/Insert${pascal(column)}.ts`)),
     )
-  const helpers = (await import(join(root, 'generated/runtime/rows/pgsid/queryable.ts'))) as {
+  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

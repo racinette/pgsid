@@ -479,7 +479,7 @@ ${checks}    typescript:
         join(root, `generated/runtime/notes/${query[0]!.toUpperCase()}${query.slice(1)}.ts`)
       ),
     )
-  const helpers = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
+  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

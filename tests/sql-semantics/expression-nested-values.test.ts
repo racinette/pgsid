@@ -107,7 +107,7 @@ const lower = (name: string) => name[0]!.toLowerCase() + name.slice(1)
 
 it('reads the NULLs inside a returned value in TypeScript, as the server answers them', async () => {
   const { fromPglite } = (await import(
-    join(root, 'generated/queries/runtime/values/pgsid/queryable.ts')
+    join(root, 'generated/queries/runtime/pgsid/queryable.ts')
   )) as { fromPglite(db: PGlite): unknown }
   const queryable = fromPglite(db)
   for (const name of Object.keys(expressions)) {

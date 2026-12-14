@@ -397,7 +397,7 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
     'InsertTagged',
   ])
     Object.assign(runtime, await import(join(root, `generated/runtime/notes/${name}.ts`)))
-  const helpers = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
+  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

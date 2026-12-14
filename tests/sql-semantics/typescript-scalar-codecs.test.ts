@@ -127,9 +127,7 @@ sql:
   for (const name of ['InsertShape', 'GetShape'])
     Object.assign(exported, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(
-    join(root, 'generated/runtime/shapes/pgsid/queryable.ts')
-  )) as typeof helpers
+  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
   ;({ json, jsonText } = helpers)
   db = new PGlite()
   await db.exec(schema)
@@ -155,7 +153,7 @@ describe('TypeScript scalar codecs', () => {
       join(root, 'usage.ts'),
       `import { getShape } from './generated/runtime/shapes/GetShape.js'
 import type { Shapes } from './generated/schema/public/tables.js'
-import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/shapes/pgsid/queryable.js'
+import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
 declare const db: Parameters<typeof getShape>[0]
 export async function usage() {
   const read = await getShape(db, { id: 1 })

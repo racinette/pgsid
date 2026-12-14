@@ -51,8 +51,7 @@ describe('generated TypeScript JSON write validation', () => {
       await writeFile(path.replace(/\.ts$/u, '.js'), output.outputText)
     }
     ;({ json, jsonText } = (await load(
-      pathToFileURL(join(root, 'generated/typescript/runtime/queries/items/pgsid/queryable.js'))
-        .href,
+      pathToFileURL(join(root, 'generated/typescript/runtime/queries/pgsid/queryable.js')).href,
     )) as unknown as Support)
   }, 20_000)
   afterAll(async () => {
@@ -306,7 +305,7 @@ describe('generated TypeScript JSON write validation', () => {
 import type {InsertPayloadParams} from './generated/typescript/types/queries/items/InsertPayload.js';
 import type {MultipleSchemasParams} from './generated/typescript/types/queries/items/MultipleSchemas.js';
 import type {Event} from './generated/typescript/types/jsonschemas/Event.js';
-import {json} from './generated/typescript/runtime/queries/items/pgsid/queryable.js';
+import {json} from './generated/typescript/runtime/queries/pgsid/queryable.js';
 import {isInsertPayloadParamsPayloadPublicItemsPayload} from './generated/typescript/runtime/queries/items/InsertPayload.js';
 import {isSelectActorActor} from './generated/typescript/runtime/queries/items/SelectActor.js';
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;

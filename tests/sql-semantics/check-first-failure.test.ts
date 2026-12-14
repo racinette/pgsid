@@ -210,9 +210,7 @@ it('decides nothing in TypeScript past a check it cannot decide, and refines zod
 })
 
 it('sends a TypeScript statement whose earlier row a check it cannot decide may fail', async () => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/rows/pgsid/queryable.ts')
-  )) as {
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

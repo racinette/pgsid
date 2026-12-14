@@ -121,12 +121,12 @@ describe('zod v4 query schemas', () => {
     }
     const numeric = acceptedNumeric(
       (
-        (await import(join(root, 'generated/runtime/q/pgsid/numeric.ts'))) as {
+        (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
           numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
         }
       ).numeric,
     )
-    const { fromPglite } = (await import(join(root, 'generated/runtime/q/pgsid/queryable.ts'))) as {
+    const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
       fromPglite(db: PGlite): unknown
     }
     const params = {

@@ -124,9 +124,9 @@ const rolledBack = async <T>(work: () => Promise<T>): Promise<T> => {
 }
 type Queryable = { queryText(text: string, values: readonly (string | null)[]): Promise<unknown> }
 const queryable = async (calls: { count: number }) => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/runtime/booking/pgsid/queryable.ts')
-  )) as { fromPglite(db: PGlite): Queryable }
+  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+    fromPglite(db: PGlite): Queryable
+  }
   const text = fromPglite(db)
   return {
     queryText: (sql: string, values: readonly (string | null)[]) => {
