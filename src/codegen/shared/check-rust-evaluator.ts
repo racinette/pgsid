@@ -184,6 +184,7 @@ import {
   builtinRangeType,
   builtinMultirangeType,
   isBuiltinRangeConstructor,
+  builtinCallable,
   builtinCallables,
 } from '../../postgres/builtins/inventory.js'
 import { checkRustCallableNames } from './check-rust-source.js'
@@ -564,9 +565,7 @@ const arrayElementOutput = (
     throw new UnsupportedCheckRustExpression(
       'Array output requires selected range and subtype output implementations',
     )
-  const metadata = elementOutput
-    ? builtinCallables().find((item) => callableIdentity(item) === elementOutput)
-    : null
+  const metadata = elementOutput ? builtinCallable(elementOutput) : null
   if (
     !metadata ||
     metadata.kind !== 'function' ||
@@ -3465,9 +3464,7 @@ export function emitCheckRustEvaluator(
       const input = baseType.startsWith('enum:')
         ? null
         : (rangeTypeInput(baseType) ?? builtinTypeIO(baseType)?.input)
-      const metadata = input
-        ? builtinCallables().find((item) => callableIdentity(item) === input)
-        : null
+      const metadata = input ? builtinCallable(input) : null
       if (
         family === null ||
         (family !== 41 &&
@@ -3995,9 +3992,7 @@ export function emitCheckRustEvaluator(
             node.kind === 'call' && node.call === call ? node.inputConversion : undefined
         let conversion = rootConversion
         while (conversion?.kind === 'domain-cast') conversion = conversion.operand
-        const input = definition?.input
-          ? builtinCallables().find((n) => callableIdentity(n) === definition.input)
-          : null
+        const input = definition?.input ? builtinCallable(definition.input) : null
         if (
           call.kind !== 'function' ||
           operands.length !== implementation.args.length ||
@@ -4817,9 +4812,7 @@ export function emitCheckRustEvaluator(
             )
           type = arrayElementBaseType(type)
           const signature = selected === undefined ? sendSignature(type) : selected
-          const metadata = signature
-            ? builtinCallables().find((item) => callableIdentity(item) === signature)
-            : null
+          const metadata = signature ? builtinCallable(signature) : null
           if (
             !metadata ||
             metadata.kind !== 'function' ||
@@ -5087,9 +5080,7 @@ export function emitCheckRustEvaluator(
           : extended
             ? memberSupport?.hashExtended
             : memberSupport?.hash
-        const memberMetadata = memberSignature
-          ? builtinCallables().find((item) => callableIdentity(item) === memberSignature)
-          : null
+        const memberMetadata = memberSignature ? builtinCallable(memberSignature) : null
         const outerSupport = builtinTypeComparison('pg_catalog.int4multirange')
         const outerSignature = multirangeBinarySend
           ? multirangeProfile.multirangeSend
@@ -5221,9 +5212,7 @@ export function emitCheckRustEvaluator(
             type: call.type,
           }
         }
-        const scalar = signature
-          ? builtinCallables().find((item) => callableIdentity(item) === signature)
-          : null
+        const scalar = signature ? builtinCallable(signature) : null
         const enumSend =
           rangeBinarySend &&
           range.subtypeEnum !== undefined &&
@@ -5466,9 +5455,7 @@ export function emitCheckRustEvaluator(
         const extended = implementation.args.length === 2,
           width = extended ? '64' : '32'
         const selected = extended ? defaults.hashExtended : defaults.hash
-        const scalar = selected
-          ? builtinCallables().find((item) => callableIdentity(item) === selected)
-          : null
+        const scalar = selected ? builtinCallable(selected) : null
         const effectiveCollation =
           call.kind === 'cast'
             ? undefined
@@ -5495,9 +5482,7 @@ export function emitCheckRustEvaluator(
         let capturedLeaf = arrayHashPlan
         while (capturedLeaf?.child) {
           const hash = extended ? capturedLeaf.element.hashExtended : capturedLeaf.element.hash
-          const metadata = hash
-            ? builtinCallables().find((item) => callableIdentity(item) === hash)
-            : null
+          const metadata = hash ? builtinCallable(hash) : null
           if (!metadata || !isArrayHash(metadata)) break
           capturedLeaf = capturedLeaf.child
         }
@@ -5516,9 +5501,7 @@ export function emitCheckRustEvaluator(
             'Range array hashing requires compatible equality/hash classes without runtime type-cache dependencies',
           )
         const nativeHash = extended ? leafSupport?.hashExtended : leafSupport?.hash
-        const nativeMetadata = nativeHash
-          ? builtinCallables().find((item) => callableIdentity(item) === nativeHash)
-          : null
+        const nativeMetadata = nativeHash ? builtinCallable(nativeHash) : null
         const nativeContext = leafRange
           ? rangeHashSupport(leafRange, extended).context
           : nativeMetadata
@@ -5864,9 +5847,7 @@ export function emitCheckRustEvaluator(
               try {
                 if (!field.type || !field.signature)
                   throw new UnsupportedCheckRustExpression('Unimplemented record field hash')
-                const scalar = builtinCallables().find(
-                    (item) => callableIdentity(item) === field.signature,
-                  ),
+                const scalar = builtinCallable(field.signature),
                   type = arrayElementBaseType(field.type),
                   collation =
                     field.collation === 'default'
@@ -6058,9 +6039,7 @@ export function emitCheckRustEvaluator(
                       : 0
                     : -1,
                 selected = equality ? support?.equalityImplementation : support?.comparator,
-                metadata = selected
-                  ? builtinCallables().find((n) => callableIdentity(n) === selected)
-                  : null,
+                metadata = selected ? builtinCallable(selected) : null,
                 leftCell = fresh('record_left_cell'),
                 rightCell = fresh('record_right_cell'),
                 position = fresh('record_position'),
@@ -6290,9 +6269,7 @@ export function emitCheckRustEvaluator(
               : call.collationDefault && executionContext.defaultCollation === 'C'
                 ? 'C'
                 : (call.collation ?? executionContext.defaultCollation)
-          const scalar = selected
-            ? builtinCallables().find((item) => callableIdentity(item) === selected)
-            : null
+          const scalar = selected ? builtinCallable(selected) : null
           const actual =
             scalar?.kind === 'operator' ? builtinMetadata(scalar.implementation) : scalar
           const text = scalar?.args.some((type) =>
@@ -6386,9 +6363,7 @@ export function emitCheckRustEvaluator(
               invoke(equality ? 'array_equality_step' : 'array_order_step', compared.name),
             )
           } else {
-            const eq = defaults.equality
-              ? builtinCallables().find((item) => callableIdentity(item) === defaults.equality)
-              : null
+            const eq = defaults.equality ? builtinCallable(defaults.equality) : null
             const eqActual = eq?.kind === 'operator' ? builtinMetadata(eq.implementation) : eq
             if (
               !equality &&
@@ -7725,7 +7700,7 @@ export function emitCheckRustEvaluator(
       const operand = emitScalar(scope, node.operand, bindings, used)
       const family = arrayElementFamily(node.elementType)
       const castLink = builtinCast(node.sourceElementType, node.elementType)
-      const input = builtinCallables().find((item) => callableIdentity(item) === node.input)
+      const input = builtinCallable(node.input)
       if (!input)
         throw new UnsupportedCheckRustExpression(
           'Array I/O coercion requires a supported captured input implementation',
@@ -9018,9 +8993,7 @@ export function emitCheckRustEvaluator(
           'Range input requires its captured type and catalog I/O identity',
         )
       if (range.captured) {
-        const subtype = builtinCallables().find(
-          (item) => callableIdentity(item) === range.subtypeInput,
-        )
+        const subtype = range.subtypeInput ? builtinCallable(range.subtypeInput) : null
         const domain = rangeSubtypeIsDomain(range)
         const validSubtype = stored
           ? range.output === builtinTypeIO('pg_catalog.int4range')?.output &&
@@ -10420,7 +10393,7 @@ export function emitCheckRustEvaluator(
       const definition = profile?.graph.definitions.find((n) => n.identity === profile.identity)
       const stored = node.origin === 'stored'
       const selected = stored ? definition?.output : definition?.input
-      const io = selected ? builtinCallables().find((n) => callableIdentity(n) === selected) : null
+      const io = selected ? builtinCallable(selected) : null
       if (
         !profile ||
         !definition ||
@@ -10626,9 +10599,7 @@ export function emitCheckRustEvaluator(
       const outputIdentity = anonymous
         ? builtinTypeIO('pg_catalog.record')?.output
         : definition?.output
-      const io = outputIdentity
-        ? builtinCallables().find((n) => callableIdentity(n) === outputIdentity)
-        : null
+      const io = outputIdentity ? builtinCallable(outputIdentity) : null
       if (
         ((!profile || !definition) && !anonymous) ||
         io?.kind !== 'function' ||

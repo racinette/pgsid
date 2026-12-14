@@ -317,9 +317,7 @@ export function rustCallCanFail(
       const element = current.slice(6),
         support = arrayElementComparison(element),
         signature = hash.args.length === 1 ? support?.hash : support?.hashExtended,
-        metadata = signature
-          ? builtinCallables().find((item) => callableIdentity(item) === signature)
-          : null
+        metadata = signature ? builtinCallable(signature) : null
       if (
         !metadata ||
         !(isArrayHash(metadata) || isRangeHash(metadata) || isMultirangeHash(metadata))

@@ -8,7 +8,7 @@ import {
 import { arrayElementBaseType, domainElementDefinition } from '../../sql-semantics/expressions.js'
 import { rangeCallTypeKey } from '../../sql-semantics/range-callables.js'
 import { rangeTypeProfile, multirangeTypeProfile } from '../../sql-semantics/range-profiles.js'
-import { builtinCallables, builtinMetadata } from '../../postgres/builtins/inventory.js'
+import { builtinCallable, builtinMetadata } from '../../postgres/builtins/inventory.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import {
   arrayElementComparison,
@@ -84,9 +84,7 @@ export function recordComparisonLayouts(type: string): RecordComparisonLayout[] 
               : null,
             fields: layout.fields.map((field) => {
               const selected = field.unknown ? null : arrayElementComparison(field.type)
-              const equality = selected?.equality
-                ? builtinCallables().find((item) => callableIdentity(item) === selected.equality)
-                : null
+              const equality = selected?.equality ? builtinCallable(selected.equality) : null
               const implementation =
                 equality?.kind === 'operator' ? builtinMetadata(equality.implementation) : equality
               return {

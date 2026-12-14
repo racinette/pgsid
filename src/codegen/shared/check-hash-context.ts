@@ -6,7 +6,7 @@ import {
   type CompositeProfile,
 } from '../../sql-semantics/composite-profiles.js'
 import { anonymousRecordProfile } from '../../sql-semantics/anonymous-records.js'
-import { builtinTypeComparison, builtinCallables } from '../../postgres/builtins/inventory.js'
+import { builtinTypeComparison, builtinCallable } from '../../postgres/builtins/inventory.js'
 import type { BuiltinCallable } from '../../postgres/builtins/taxonomy.js'
 import {
   rangeTypeProfile,
@@ -38,9 +38,7 @@ export function rangeHashSupport(
   }
   let safe = matches()
   for (let node = rangeArrayHashPlan(profile); node; node = node.child) {
-    const callback = selected
-      ? builtinCallables().find((item) => callableIdentity(item) === selected)
-      : null
+    const callback = selected ? builtinCallable(selected) : null
     if (!callback || !isArrayHash(callback)) break
     selected = extended ? node.element.hashExtended : node.element.hash
     domain = node.element.kind === 'd'
@@ -49,9 +47,7 @@ export function rangeHashSupport(
     type = arrayElementBaseType(arrayLikeElementType(type)!)
     safe &&= matches()
   }
-  const scalar = selected
-    ? builtinCallables().find((item) => callableIdentity(item) === selected)
-    : null
+  const scalar = selected ? builtinCallable(selected) : null
   if (domain && scalar && (isRangeHash(scalar) || isMultirangeHash(scalar))) available = false
   if (compositeProfile(type)) {
     const record = recordFieldHashSupport(type, extended)
@@ -197,9 +193,7 @@ export function recordFieldHashSupport(
     if (ownSignature === null) return { signature: null, availability: 0 }
     const own = range ? span.rangeHashEqualityCompatible : span.multirangeHashEqualityCompatible
     if (own !== true) return { signature, availability: own === false ? 0 : -1 }
-    const callback = signature
-      ? builtinCallables().find((item) => callableIdentity(item) === signature)
-      : null
+    const callback = signature ? builtinCallable(signature) : null
     if (!signature || (callback && (isRangeHash(callback) || isMultirangeHash(callback)))) {
       const flags = [
         span.subtypeHashEqualityCompatible,
