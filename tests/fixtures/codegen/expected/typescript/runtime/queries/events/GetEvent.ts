@@ -165,7 +165,7 @@ export const getEventRowSchema = z.object({
     "id": z.custom<NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
     "payload": z.custom<NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "actor": z.custom<NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "actor")), { error: "Expected a value for actor" }).nullable(),
-    "state": z.enum(["pending", "paid"]),
+    "state": z.enum(["ready", "in-progress", "done"]),
     "created_at": z.custom<NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
     "joined_account_id": z.bigint().nullable(),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()

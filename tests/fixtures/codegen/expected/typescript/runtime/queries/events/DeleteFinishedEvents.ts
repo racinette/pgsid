@@ -23,7 +23,7 @@ function encodeText(value: unknown, name: string): string | null | {
     return value;
 }
 export const deleteFinishedEventsParamsSchema = z.object({
-    "state": z.enum(["pending", "paid"]).nullable()
+    "state": z.enum(["ready", "in-progress", "done"]).nullable()
 });
 export const deleteFinishedEventsSql = "DELETE FROM public.events\nWHERE state = $1;";
 export async function deleteFinishedEvents(db: pgsid.Queryable, params: DeleteFinishedEventsParams): Promise<pgsid.Result<number, pgsid.QueryError>> {

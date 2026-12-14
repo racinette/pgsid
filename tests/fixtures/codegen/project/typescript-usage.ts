@@ -7,7 +7,14 @@ import type {
   EventPayloadActor,
 } from './generated/typescript/types/jsonschemas/EventPayload.js'
 import type { GetEventRow } from './generated/typescript/types/queries/events/GetEvent.js'
-import type { getEvent } from './generated/typescript/runtime/queries/events/GetEvent.js'
+import type {
+  getEvent,
+  getEventRowSchema,
+} from './generated/typescript/runtime/queries/events/GetEvent.js'
+import type { deleteFinishedEventsParamsSchema } from './generated/typescript/runtime/queries/events/DeleteFinishedEvents.js'
+import type { DeleteFinishedEventsParams } from './generated/typescript/types/queries/events/DeleteFinishedEvents.js'
+import type { getBillingEventRowSchema } from './generated/typescript/runtime/queries/events/GetBillingEvent.js'
+import type { z } from 'zod/v4'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
@@ -52,6 +59,19 @@ void wrongBrand
 // @ts-expect-error Unbranded scalars cannot be assigned to domain values.
 const unbranded: EventId = 1n
 void unbranded
+
+// A zod schema takes the labels of the enum its field's type names, not of one sharing its name.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+const rowEnum: Same<z.output<typeof getEventRowSchema>['state'], EventState> = true
+void rowEnum
+const parameterEnum: Same<
+  z.output<typeof deleteFinishedEventsParamsSchema>['state'],
+  DeleteFinishedEventsParams['state']
+> = true
+void parameterEnum
+const billingEnum: Same<z.output<typeof getBillingEventRowSchema>['state'], BillingEventState> =
+  true
+void billingEnum
 
 declare const billing: GetBillingEventRow
 expectType<BillingEventId>(billing.id)

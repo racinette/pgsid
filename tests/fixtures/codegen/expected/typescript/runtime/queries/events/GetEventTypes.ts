@@ -152,7 +152,7 @@ export const getEventTypesParamsSchema = z.object({
 export const getEventTypesRowSchema = z.object({
     "id": z.custom<NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
     "default_id": z.custom<NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
-    "state": z.enum(["pending", "paid"]),
+    "state": z.enum(["ready", "in-progress", "done"]),
     "states": z.custom<NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
     "numbers": z.custom<NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
 });

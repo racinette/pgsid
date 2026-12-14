@@ -652,9 +652,11 @@ expression handled and another not; the suites mostly take one feature at a time
       allow dead code, and every generated file opens with `#![cfg_attr(rustfmt, rustfmt::skip)]`
       after its header. The codegen golden's Rust build, under edition 2021 and 2024, fails on any
       warning in a generated file, on a file without the attribute, and on `cargo fmt --check`.
-- [ ] Found by the assessment: a query's zod schema picks an enum's labels by the type's name alone.
-      In the codegen golden, `GetEvent`'s `state` (`public.event_state`) gets `billing.event_state`'s
-      labels. It must resolve the column's type by OID, as every other output does.
+- [x] Found by the assessment: a query's zod schema picked an enum's labels by the type's name alone,
+      so in the codegen golden `GetEvent`'s `state` (`public.event_state`) got `billing.event_state`'s
+      labels. A query's zod schema now takes an enum's labels from the column's or parameter's type
+      OID; the golden's TypeScript usage asserts that each enum field's schema output is the field's
+      own enum type.
 - [ ] Found by the assessment: clippy reports 16 findings in the quickstart's generated Rust
       (`redundant_static_lifetimes`, `clone_on_copy`, `needless_borrow`, `nonstandard_macro_braces`,
       `extra_unused_type_parameters`, `type_complexity`, `unnecessary_cast`). Generated Rust must be

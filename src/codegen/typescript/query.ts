@@ -918,15 +918,8 @@ const renderQuery = (
     ]),
   ]
   // An enum's labels, which a zod field takes as its literals.
-  const enumLiterals = (type: string | undefined): OutputLiterals | undefined => {
-    const labels = options.catalog?.enums.find((item) =>
-      [
-        `${item.schema}.${item.name}`,
-        item.name,
-        `"${item.schema}"."${item.name}"`,
-        `${item.schema}."${item.name}"`,
-      ].includes(type ?? ''),
-    )?.values
+  const enumLiterals = (oid: number | undefined): OutputLiterals | undefined => {
+    const labels = options.catalog?.enums.find((item) => item.oid === oid)?.values
     return labels ? { kind: 'string', values: labels } : undefined
   }
   // zod schemas of the parameters and the row, where the project asks for them.
@@ -948,7 +941,8 @@ const renderQuery = (
                       base: parameterBases[index]!,
                       notNull: param.notNull,
                       literals:
-                        parameterCases?.literals[index] ?? enumLiterals(parameterTypes[index]),
+                        parameterCases?.literals[index] ??
+                        enumLiterals(analysis.description?.parameterTypeOids?.[index]),
                     }
                   }),
                   analysis.query.definition.parameters.length === 0,
@@ -969,7 +963,7 @@ const renderQuery = (
                     alwaysNull: analysis.contract.outputs[index]?.alwaysNull ?? false,
                     literals:
                       analysis.contract.outputCases?.literals[index] ??
-                      enumLiterals(outputTypes[index]),
+                      enumLiterals(analysis.description?.columnTypeOids?.[index]),
                   })),
                   false,
                 ),
