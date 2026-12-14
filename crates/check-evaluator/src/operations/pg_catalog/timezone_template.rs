@@ -14,7 +14,6 @@ struct DatetimeTemplateToken {
     fill: bool,
     ordinal: bool,
     translated: bool,
-    character: char,
     separator: bool,
 }
 
@@ -85,7 +84,6 @@ fn datetime_template_compile(input: &str) -> DatetimeTemplateProgram {
                 fill: fill,
                 ordinal: ordinal,
                 translated: translated,
-                character: ' ',
                 separator: false,
             });
         } else if position < source.characters.len() {
@@ -111,7 +109,6 @@ fn datetime_template_compile(input: &str) -> DatetimeTemplateProgram {
                             fill: false,
                             ordinal: false,
                             translated: false,
-                            character: stored,
                             separator: false,
                         });
                     };
@@ -132,7 +129,6 @@ fn datetime_template_compile(input: &str) -> DatetimeTemplateProgram {
                     fill: false,
                     ordinal: false,
                     translated: false,
-                    character: stored,
                     separator: datetime_template_separator(stored) || numeric_space(stored),
                 });
                 position += 1;

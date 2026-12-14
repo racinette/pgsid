@@ -1232,9 +1232,6 @@ fn xml_markup_policy(
     }
 }
 
-fn xml_markup(source: &XmlSource, start: usize, document: bool, arena: &XmlEntityArena, base_depth: usize, entity_depth: usize, input_cache: XmlEntityCache) -> XmlMarkupResult {
-    xml_markup_policy(source,start,document,arena,base_depth,entity_depth,input_cache,false)
-}
 
 fn xml_parse_attribute(source: &XmlSource, start: usize, arena: &XmlEntityArena, entity_depth: usize, prior_cost: i64, input_start: usize, normalize: bool, owned: bool) -> XmlAttributeScan {
     xml_parse_attribute_policy(source,start,arena,entity_depth,prior_cost,input_start,normalize,owned,false)

@@ -709,9 +709,13 @@ expression handled and another not; the suites mostly take one feature at a time
       made without the extension, now starts both kinds with their own options, and its origin records
       only the PGlite and PostgreSQL versions. The prebuilt-database suite checks each kind started
       from it against initdb with that kind's options.
-- [ ] Found by the assessment: the CHECK evaluator crate's own `cargo check` reports about 2300
-      warnings (mostly `non_snake_case` names and dead code). Generated projects allow them, so they
-      reach no user; the crate itself must build clean, with any allowance stated per item and why.
+- [x] Found by the assessment: the CHECK evaluator crate's own `cargo check` reported about 2300
+      warnings (mostly `non_snake_case` names and dead code). It builds clean, as does the regex
+      engine beneath it, and `check-evaluator-crate` fails on any warning. Where the crate mounts its
+      modules, each allowance says why: callables keep their `pg_proc` names; visibility steers the
+      transpilers' copies, so helpers may name crate types; the transpiler's subset needs one-variant
+      `if let` and initialized locals. Items only generated checks or the suites' probes call are
+      named, each, in two lists there; what nothing reached is deleted.
 
 ## After the release (not planned)
 

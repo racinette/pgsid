@@ -5,7 +5,7 @@ pub(crate) fn xpath_eval_run(initial: XPathEvalTask, program: &XPathProgram, tre
     let mut result = xpath_value_empty(0,0);
     while stack.count > 0 {
         let task = stack.values[stack.count-1].clone(); stack = xpath_eval_stack_pop(stack);
-        let mut header = task.header; let mut input = task.input; let mut output = task.output;
+        let mut header = task.header; let input = task.input; let mut output = task.output;
         let mut parameters = task.parameters; let mut predicates = task.predicates;
         let mut value = result; result = xpath_value_empty(0,0);
         if header.kind == XPATH_EVAL_EXPRESSION {

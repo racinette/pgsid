@@ -1,4 +1,3 @@
-const OID_INPUT_INVALID: u32 = 3484946;
 pub fn oid_from_text(input: TextValue) -> OidValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };

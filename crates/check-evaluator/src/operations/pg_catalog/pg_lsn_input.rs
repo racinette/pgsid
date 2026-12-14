@@ -1,4 +1,3 @@
-const PG_LSN_INPUT_ERROR: u32 = 3484946;
 
 pub fn pg_lsn_from_text(input: TextValue) -> PgLsnValue {
     let mut unresolved_flavor: i32 = 0;

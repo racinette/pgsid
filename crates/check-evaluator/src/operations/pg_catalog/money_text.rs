@@ -1,4 +1,3 @@
-const MONEY_TEXT_INVALID: u32 = 3484946;
 const MONEY_TEXT_RANGE: u32 = 3452547;
 
 fn money_text_digit(value: i64, digit: i64, raw: &str) -> Int8Value {

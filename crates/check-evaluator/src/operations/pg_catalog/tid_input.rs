@@ -1,4 +1,3 @@
-const TID_INPUT_INVALID: u32 = 3484946;
 
 #[derive(Clone)]
 struct TidInputText {

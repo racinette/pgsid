@@ -603,12 +603,6 @@ fn jsonpath_temporal_method(kind: i32) -> bool {
     kind == 104 || kind == 109 || kind == 126 || kind == 128 || kind == 130 || kind == 132
 }
 
-fn jsonpath_temporal_compare(
-    left: JsonpathTemporalValue,
-    right: JsonpathTemporalValue,
-) -> Int4Value {
-    jsonpath_temporal_compare_mode(left, right, false)
-}
 
 fn jsonpath_temporal_compare_mode(
     left: JsonpathTemporalValue,

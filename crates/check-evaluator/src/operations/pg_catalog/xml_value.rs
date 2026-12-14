@@ -177,6 +177,3 @@ fn xml_value_reference(input: XmlValueBuffer, width: i64) -> XmlValueBuffer {
     XmlValueBuffer { bytes, pending: 0i64, allocated: true, in_space: false, valid: state.valid && bytes <= 10000000i64 }
 }
 
-fn xml_walk_value(source: &XmlSource, value: XmlSpan, input: XmlValueBuffer, arena: &XmlEntityArena, normalize: bool, depth: usize, entity: bool) -> XmlValueBuffer {
-    xml_walk_value_policy(source,value,input,arena,normalize,depth,entity,false)
-}

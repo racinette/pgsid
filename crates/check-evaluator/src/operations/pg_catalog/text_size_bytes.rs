@@ -1,5 +1,4 @@
 const SIZE_BYTES_PARAMETER_ERROR: u32 = 3452619;
-const SIZE_BYTES_NUMERIC_SYNTAX_ERROR: u32 = 3484946;
 
 pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
     let mut unresolved_flavor: i32 = 0;

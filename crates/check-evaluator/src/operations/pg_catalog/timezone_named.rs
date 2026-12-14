@@ -65,9 +65,6 @@ fn find_zone_name(name: &str, qualified: bool) -> usize {
     ZONE_NAMES.len()
 }
 
-fn find_named_zone(name: &str) -> usize {
-    find_zone_name(name, true)
-}
 
 fn named_zone_abbreviation(zone: usize, microseconds: i64) -> TextValue {
     let unresolved_flavor: i32 = 0;

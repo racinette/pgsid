@@ -1849,19 +1849,19 @@ fn capture_class_member_matches(
     if sensitive == false && (kind == 3 || kind == 10) {
         kind = 2;
     };
-    let mut matched = false;
     if kind == CAPTURE_CLASS_LITERAL {
-        matched = regex_profile_literal(program, member.lower as usize, point, sensitive);
-    } else if kind == CAPTURE_CLASS_RANGE {
-        matched = point >= member.lower as usize && point <= member.upper as usize;
-        if sensitive == false {
-            matched =
-                regex_profile_range(program, member.lower as usize, member.upper as usize, point);
-        };
-    } else {
-        matched = regex_profile_class(program, point, kind);
+        return regex_profile_literal(program, member.lower as usize, point, sensitive)
+            != member.complement;
     };
-    matched != member.complement
+    if kind == CAPTURE_CLASS_RANGE && sensitive == false {
+        return regex_profile_range(program, member.lower as usize, member.upper as usize, point)
+            != member.complement;
+    };
+    if kind == CAPTURE_CLASS_RANGE {
+        return (point >= member.lower as usize && point <= member.upper as usize)
+            != member.complement;
+    };
+    regex_profile_class(program, point, kind) != member.complement
 }
 
 fn capture_class_member_matches_ascii(

@@ -1,5 +1,12 @@
 pub use pgsid_regex_engine::*;
 
+// The operation files are written in the subset the CHECK transpiler reads, which binds an enum's
+// payload only through `if let`, even where the enum has one variant, and declares every local
+// with a value, even where each branch assigns another before it is read.
+#[allow(irrefutable_let_patterns, unused_assignments)]
+// A function's visibility tells the transpilers whether its callers are the crate's own, which
+// decides the copies they emit, so a public helper may take a type only the crate names.
+#[allow(private_interfaces)]
 pub mod checkruntime {
     include!("values.rs");
     include!("numeric.rs");
@@ -85,10 +92,60 @@ pub mod checkruntime {
             assert!(array_comparison_flavor(&rewrite_gap, 0) == 2);
         }
     }
+
+    // The items only generated checks call: the generator emits calls to them, and no code of
+    // the crate makes one. Naming each here keeps it, and what it reaches, in use.
+    #[allow(dead_code)]
+    fn generated_check_entry_points() {
+        let _ = append_array_cast_conversion;
+        let _ = append_jsonb_array_input;
+        let _ = array_bucket_continues;
+        let _ = array_bucket_limit;
+        let _ = array_bucket_lower;
+        let _ = array_bucket_midpoint;
+        let _ = array_bucket_operand;
+        let _ = array_bucket_orders_agree;
+        let _ = array_bucket_upper;
+        let _ = array_cast_validity;
+        let _ = array_constructor_from_validity;
+        let _ = array_hash_continues32;
+        let _ = array_hash_continues64;
+        let _ = array_hash_initial64;
+        let _ = array_quantifier_continues;
+        let _ = array_quantifier_initial;
+        let _ = array_validity_finish;
+        let _ = array_validity_possible_under;
+        let _ = array_validity_result;
+        let _ = array_validity_unknown;
+        let _ = array_value_validity;
+        let _ = jsonb_array_input_arguments;
+        let _ = jsonb_array_input_continues;
+        let _ = jsonb_array_input_element;
+        let _ = jsonb_array_input_is_key;
+        let _ = prepare_array_bucket;
+        let _ = prepare_jsonb_array_input;
+    }
+
+    // The items only the suites' probes call, which test a step of an algorithm on its own.
+    #[allow(dead_code)]
+    fn probed_steps() {
+        let _ = array_text_event_count;
+    }
 }
 
 pub use checkruntime::*;
 
+
+// The operation files are written in the subset the CHECK transpiler reads, which binds an enum's
+// payload only through `if let`, even where the enum has one variant, and declares every local
+// with a value, even where each branch assigns another before it is read.
+#[allow(irrefutable_let_patterns, unused_assignments)]
+// A function's visibility tells the transpilers whether its callers are the crate's own, which
+// decides the copies they emit, so a public helper may take a type only the crate names.
+#[allow(private_interfaces)]
+// A callable is named for its pg_proc identity, `sql__<schema>__<name>__<hash>`, as the
+// generator names the calls it emits.
+#[allow(non_snake_case)]
 pub mod pg_catalog {
     include!("operations/pg_catalog/catalog_vectors.rs");
     use super::*;
@@ -462,7 +519,6 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/xml_xpath_ids.rs");
     include!("operations/pg_catalog/xml_xpath_window.rs");
     include!("operations/pg_catalog/xml_xpath_functions.rs");
-    include!("operations/pg_catalog/xml_xpath_filter.rs");
     include!("operations/pg_catalog/xml_xpath_eval.rs");
     include!("operations/pg_catalog/xml_xpath_eval_machine_state.rs");
     include!("operations/pg_catalog/xml_xpath_eval_machine.rs");
@@ -925,5 +981,153 @@ pub mod pg_catalog {
                 ArrayValue::Unimplemented
             ));
         }
+    }
+
+    // The items only generated checks call: the generator emits calls to them, and no code of
+    // the crate makes one. Naming each here keeps it, and what it reaches, in use.
+    #[allow(dead_code)]
+    fn generated_check_entry_points() {
+        let _ = append_json_record;
+        let _ = array_binary_has_element;
+        let _ = array_binary_header;
+        let _ = array_sort_cell_pair;
+        let _ = array_sort_continues;
+        let _ = array_sort_element_at;
+        let _ = array_sort_needs_pair;
+        let _ = array_sort_pair_continues;
+        let _ = array_sort_step;
+        let _ = bit_from_text_modifier;
+        let _ = concat_array_element_nullness;
+        let _ = concat_should_render;
+        let _ = container_binary_cell;
+        let _ = container_binary_continues;
+        let _ = container_binary_frame;
+        let _ = container_binary_missing;
+        let _ = finish_array_sort;
+        let _ = finish_json_populate_array;
+        let _ = finish_json_record_plan;
+        let _ = finish_multirange_stored_text;
+        let _ = format_accept;
+        let _ = format_accept_timezone;
+        let _ = format_accept_typed;
+        let _ = format_argument_index;
+        let _ = format_array_count;
+        let _ = format_before_argument;
+        let _ = format_begin;
+        let _ = format_continues;
+        let _ = format_needs_argument;
+        let _ = format_next;
+        let _ = format_requests;
+        let _ = format_should_render;
+        let _ = json_array_input_plan;
+        let _ = json_array_value_input;
+        let _ = json_populate_accept;
+        let _ = json_populate_accept_domain;
+        let _ = json_populate_array_current;
+        let _ = json_populate_array_hard;
+        let _ = json_populate_array_has_event;
+        let _ = json_populate_array_jsonb;
+        let _ = json_populate_array_modifier;
+        let _ = json_populate_array_text;
+        let _ = json_populate_base_current;
+        let _ = json_populate_begin_hard;
+        let _ = json_populate_current;
+        let _ = json_populate_domain_ready;
+        let _ = json_populate_domain_value;
+        let _ = json_populate_guard;
+        let _ = json_populate_hard_error;
+        let _ = json_populate_jsonb;
+        let _ = json_populate_kind;
+        let _ = json_populate_nested_hard;
+        let _ = json_populate_record_object;
+        let _ = json_populate_scalar_text;
+        let _ = json_populate_select;
+        let _ = json_populate_should_convert;
+        let _ = json_populate_text;
+        let _ = json_populate_unavailable;
+        let _ = json_record_field;
+        let _ = json_record_has_field;
+        let _ = json_record_input;
+        let _ = json_record_key_input;
+        let _ = json_record_layout_matches;
+        let _ = json_record_opaque_input;
+        let _ = jsonb_array_input_value;
+        let _ = jsonb_array_key_input;
+        let _ = jsonb_array_value_input;
+        let _ = jsonb_record_input;
+        let _ = make_format_input;
+        let _ = make_json_populate_plan;
+        let _ = multirange_binary_append;
+        let _ = multirange_binary_continues32;
+        let _ = multirange_binary_continues64;
+        let _ = multirange_binary_continues_send;
+        let _ = multirange_binary_count;
+        let _ = multirange_binary_initial64;
+        let _ = multirange_binary_initial_send;
+        let _ = multirange_binary_member;
+        let _ = multirange_binary_payload;
+        let _ = prepare_array_sort;
+        let _ = prepare_json_populate;
+        let _ = prepare_json_populate_array;
+        let _ = prepare_json_record_pending;
+        let _ = prepare_record_array_hash;
+        let _ = prepare_record_hash;
+        let _ = record_binary_count;
+        let _ = record_binary_initial;
+        let _ = record_comparison_ready;
+        let _ = record_hash_cell32;
+        let _ = record_hash_cell64;
+        let _ = record_hash_initial64;
+        let _ = record_hash_ready;
+        let _ = row_buffer_empty;
+        let _ = row_buffer_push;
+        let _ = row_buffer_start;
+        let _ = row_sort_ambiguous;
+        let _ = row_sort_begin;
+        let _ = row_sort_cell;
+        let _ = row_sort_continues;
+        let _ = row_sort_equal;
+        let _ = row_sort_kept_ambiguous;
+        let _ = row_sort_needs_pair;
+        let _ = row_sort_null_pair;
+        let _ = row_sort_order_open;
+        let _ = row_sort_reverse;
+        let _ = row_sort_status;
+        let _ = row_sort_step;
+        let _ = row_sorted_cell;
+        let _ = row_sorted_more;
+        let _ = row_sorted_repeats;
+        let _ = row_sorted_tie;
+        let _ = select_json_record_layout;
+        let _ = set_operation_ambiguous;
+        let _ = set_operation_continues;
+        let _ = set_operation_left;
+        let _ = set_operation_more;
+        let _ = set_operation_needs_pair;
+        let _ = set_operation_order_open;
+        let _ = set_operation_right;
+        let _ = set_operation_row;
+        let _ = set_operation_start;
+        let _ = set_operation_status;
+        let _ = set_operation_step;
+        let _ = xpath_diagnostic_array;
+        let _ = xpath_diagnostic_execute;
+        let _ = xpath_diagnostic_exists;
+        let _ = xpath_diagnostic_requirement;
+        let _: Option<RowSortPayload> = None;
+        let _: Option<SetOpPayload> = None;
+    }
+
+    // The items only the suites' probes call, which test a step of an algorithm on its own.
+    #[allow(dead_code)]
+    fn probed_steps() {
+        let _ = jsonpath_temporal_convert;
+        let _ = multirange_binary_initial64;
+        let _ = prepare_json_record;
+        let _ = xpath_compile;
+        let _ = xpath_local_axis_test;
+        let _ = xpath_number_string;
+        let _ = xpath_powers_empty;
+        let _ = xpath_sql_execute;
     }
 }

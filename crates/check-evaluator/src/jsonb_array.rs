@@ -79,16 +79,4 @@ pub(crate) fn jsonb_array_input_arguments(input: JsonbArrayInputPayload) -> Json
     })
 }
 
-pub(crate) fn jsonb_array_float4_input(input: Float4Value, key: bool) -> JsonbInput {
-    if key {
-        return jsonb_key_input_from_float4(input);
-    };
-    jsonb_input_from_float4(input)
-}
 
-pub(crate) fn jsonb_array_float8_input(input: Float8Value, key: bool) -> JsonbInput {
-    if key {
-        return jsonb_key_input_from_float8(input);
-    };
-    jsonb_input_from_float8(input)
-}
