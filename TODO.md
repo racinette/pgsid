@@ -743,9 +743,15 @@ expression handled and another not; the suites mostly take one feature at a time
       A target reports the manifests it looked for, from each output it searches for one up to the
       nearest it found, and the runtime watches those; its own search is gone. Tested for Go and
       Rust, with an output whose import path is set looking for none.
-- [ ] Found while fixing the above: the evaluator crate's two lists of items only generated checks or
-      the suites' probes call are kept by hand, so an item nothing calls any more stays listed. Check
-      each list against what the emitters and probes name, both ways, or derive it.
+- [x] Found while fixing the above: the evaluator crate's two lists of items only generated checks or
+      the suites' probes call were kept by hand, so an item nothing calls any more stayed listed.
+      `check-evaluator-crate` checks them: built with the crate feature that leaves the lists out,
+      the compiler must report every listed item unused; the generator's string literals must name
+      every generated-check item (a template that puts a number into a name, as a width does,
+      counts), the suites' every probed one, and the generator none of the probed ones. The other
+      way, an item the generator names that no list keeps and the crate does not call fails the
+      build without a warning. `multirange_binary_initial64` was in both lists; it is in the
+      generated-check one only.
 - [ ] Found while fixing the above: `catalog-checks`, `check-timestamp` and `check-timestamptz` write
       the generated project's `package.json` twice.
 

@@ -95,6 +95,7 @@ pub mod checkruntime {
 
     // The items only generated checks call: the generator emits calls to them, and no code of
     // the crate makes one. Naming each here keeps it, and what it reaches, in use.
+    #[cfg(not(feature = "without-keep-lists"))]
     #[allow(dead_code)]
     fn generated_check_entry_points() {
         let _ = append_array_cast_conversion;
@@ -127,6 +128,7 @@ pub mod checkruntime {
     }
 
     // The items only the suites' probes call, which test a step of an algorithm on its own.
+    #[cfg(not(feature = "without-keep-lists"))]
     #[allow(dead_code)]
     fn probed_steps() {
         let _ = array_text_event_count;
@@ -985,6 +987,7 @@ pub mod pg_catalog {
 
     // The items only generated checks call: the generator emits calls to them, and no code of
     // the crate makes one. Naming each here keeps it, and what it reaches, in use.
+    #[cfg(not(feature = "without-keep-lists"))]
     #[allow(dead_code)]
     fn generated_check_entry_points() {
         let _ = append_json_record;
@@ -1119,10 +1122,10 @@ pub mod pg_catalog {
     }
 
     // The items only the suites' probes call, which test a step of an algorithm on its own.
+    #[cfg(not(feature = "without-keep-lists"))]
     #[allow(dead_code)]
     fn probed_steps() {
         let _ = jsonpath_temporal_convert;
-        let _ = multirange_binary_initial64;
         let _ = prepare_json_record;
         let _ = xpath_compile;
         let _ = xpath_local_axis_test;

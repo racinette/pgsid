@@ -7,6 +7,11 @@ license = "MIT OR Apache-2.0"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Leaves out the lists of items only generated checks or the suites' probes call, so that the
+# compiler reports each as unused.
+without-keep-lists = []
+
 [dependencies]
 pgsid-regex-engine = { path = "../regex-engine" }
 
