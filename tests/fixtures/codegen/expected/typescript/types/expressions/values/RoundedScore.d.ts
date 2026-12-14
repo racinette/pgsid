@@ -24,6 +24,7 @@ interface PgsidNumericError extends Error {
   readonly kind: 'sql'
   readonly code: string
 }
+export {};
 import type * as pgsid from "../../../runtime/expressions/pgsid/queryable.js";
 export type RoundedScoreParams = {
     "score": PgsidNumeric | null;

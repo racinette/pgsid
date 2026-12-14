@@ -26,6 +26,7 @@ interface PgsidNumericError extends Error {
   readonly kind: 'sql'
   readonly code: string
 }
+export {};
 import type { TableTypes } from "../helpers.js";
 export type Accounts = TableTypes<{
     "id": bigint;

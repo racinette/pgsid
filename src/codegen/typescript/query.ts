@@ -290,6 +290,7 @@ export function renderTypescriptQueryArtifacts(
       ),
       ...rendered.flatMap((query) => query.typeDeclarations),
     ]),
+    true,
   )
   const typeNames = [...new Set(rendered.flatMap((query) => query.typeNames))]
   const hasValidators = rendered.some((query) => query.hasValidators)

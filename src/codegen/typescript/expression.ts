@@ -485,6 +485,7 @@ export function renderTypescriptExpressionArtifacts(
           ]
         : []),
     ]),
+    true,
   )
 
   // Every parameter an entry reads is encoded first, in order, as a query sends them all; the
@@ -652,7 +653,9 @@ export function renderTypescriptExpressionArtifacts(
       factory.createParameterDeclaration(
         undefined,
         positional ? factory.createToken(ts.SyntaxKind.DotDotDotToken) : undefined,
-        'params',
+        // Named so that a compiler checking for unused parameters passes over it where the value
+        // reads none of them.
+        inputNames.length ? 'params' : '_params',
         undefined,
         factory.createTypeReferenceNode(typeNames[0]!),
       ),

@@ -235,9 +235,9 @@ export function renderTypescriptSchemaArtifacts(
           })
         : ''
       const files: [string, string][] = [
-        ['tables.d.ts', withTypescriptJsonValue(tableFile)],
+        ['tables.d.ts', withTypescriptJsonValue(tableFile, true)],
         ['enums.d.ts', enumFile],
-        ['domains.d.ts', withTypescriptJsonValue(domainFile)],
+        ['domains.d.ts', withTypescriptJsonValue(domainFile, true)],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]

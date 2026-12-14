@@ -84,8 +84,10 @@ export const typescriptJsonDeclaration =
   'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }'
 
 // The declarations go after the header a printed module opens with, which stays its first line,
-// or first in fixed source without one.
-export const withTypescriptJsonValue = (source: string): string => {
+// or first in fixed source without one. A declaration file exports every declaration it holds
+// unless it says `export {}`, so one that is given these says it, and a module that re-exports two
+// of them is not given the same name twice.
+export const withTypescriptJsonValue = (source: string, declarationFile = false): string => {
   // A numeric is declared where it is used, as a JSON value is; the numeric module exports it.
   const numeric =
     /\bPgsidNumeric\b/u.test(source) && !/\bexport interface PgsidNumeric\b/u.test(source)
@@ -95,8 +97,9 @@ export const withTypescriptJsonValue = (source: string): string => {
   const exported = /\bexport (?:type PgsidJsonValue|interface PgsidJson)\b/u.test(source)
   const container = !exported && /\bPgsidJson\b/u.test(source)
   const value = !exported && (container || /\bPgsidJsonValue\b/u.test(source))
-  const declarations = `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}`
-  if (!declarations) return source
+  const helpers = `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}`
+  if (!helpers) return source
+  const declarations = declarationFile ? `${helpers}export {};\n` : helpers
   const header = `${generatedHeaderLine('typescript')}\n`
   return source.startsWith(header)
     ? `${header}${declarations}${source.slice(header.length)}`

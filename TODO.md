@@ -836,6 +836,15 @@ expression handled and another not; the suites mostly take one feature at a time
       catalog declares, through columns, arrays and domains, CHECKs, writes, rows, query
       parameters and results and expressions; the same project builds in Rust, whose queries and
       expressions without a schema output are reported in diagnostics.
+- [x] Found while fixing the above: generated TypeScript failed the compiler's checks. A
+      declaration file exports every declaration it holds unless it says `export {}`, so the JSON
+      and numeric helpers declared in each schema, query and expression declaration file were
+      exported, and a schema's index, which re-exports its tables and domains, exported
+      `PgsidJson`, `PgsidNumeric` and the others twice (an error unless `skipLibCheck` is on); an
+      expression whose value reads none of its parameters, such as an array of an enum, left its
+      `params` unused. The declaration files that get the helpers say `export {}`, and such a
+      parameter is `_params`. Tested by type-checking, under every strict option and both module
+      settings, the same project's TypeScript with and without schema output and query runtime.
 
 ## After the release (not planned)
 

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { GoValuePackageError, resolveGoPgType } from '../../src/codegen/go/type-mapping.js'
@@ -11,6 +11,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 // Every type reaches every path that names a generated type: a table's column, an array of it and
 // a domain over it, each read by a CHECK, written by INSERT and UPDATE, returned by RETURNING and
@@ -217,6 +218,42 @@ ${schema ? '      schema: { outDir: go/schema }\n' : ''}      queries:
       GOTOOLCHAIN: 'local',
       GOPROXY: 'off',
     })
+  }, 900_000)
+})
+
+describe.each([
+  { schema: true, runtime: true },
+  { schema: true, runtime: false },
+  { schema: false, runtime: true },
+  { schema: false, runtime: false },
+])('TypeScript with schema output $schema and query runtime $runtime', ({ schema, runtime }) => {
+  it('generates code that type-checks', async () => {
+    const directory = join(root, `typescript-${schema}-${runtime}`)
+    const input = project(types)
+    await writeProject(
+      directory,
+      input,
+      config(
+        input,
+        'typescript',
+        `${schema ? '      schema: { outDir: ts/schema }\n' : ''}      queries:
+        out:
+          queries: ${runtime ? '{ types: ts/types/queries, runtime: ts/runtime/queries }' : 'ts/types/queries'}
+      expressions:
+        out:
+          expressions: { types: ts/types/expressions, runtime: ts/runtime/expressions }
+`,
+      ),
+    )
+    await writeFile(join(directory, 'package.json'), '{ "type": "module" }\n')
+    await symlink(resolve('node_modules'), join(directory, 'node_modules'))
+    const built = await buildProject({ baseDirectory: directory })
+    expect(built.state.diagnostics).toEqual([])
+    const files = (await readdir(join(directory, 'ts'), { recursive: true }))
+      .filter((file) => file.endsWith('.ts'))
+      .map((file) => join(directory, 'ts', file))
+    expect(files.length).toBeGreaterThan(0)
+    expect(strictestDiagnostics(files)).toEqual([])
   }, 900_000)
 })
 
