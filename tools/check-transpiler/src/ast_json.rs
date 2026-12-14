@@ -276,8 +276,8 @@ fn ty(value: &Type) -> Result<Value> {
 
 fn type_node(value: &Type) -> Result<Value> {
     match value {
-        Type::Slice(slice) => Ok(json!({ "kind": "slice", "inner": ty(&slice.elem)? })),
-        Type::Reference(reference) => Ok(json!({
+        Type::Slice(slice) => Ok(node!({ "kind": "slice", "inner": ty(&slice.elem)? })),
+        Type::Reference(reference) => Ok(node!({
             "kind": "reference",
             "inner": ty(&reference.elem)?,
         })),
@@ -285,18 +285,18 @@ fn type_node(value: &Type) -> Result<Value> {
             let segment = &path.path.segments[0];
             if let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments {
                 match &arguments.args[0] {
-                    syn::GenericArgument::Type(argument) => Ok(json!({
+                    syn::GenericArgument::Type(argument) => Ok(node!({
                         "kind": "path",
                         "segments": segments(&path.path),
                         "typeArguments": [ty(argument)?],
                     })),
                     syn::GenericArgument::Lifetime(_) => {
-                        Ok(json!({ "kind": "path", "segments": segments(&path.path) }))
+                        Ok(node!({ "kind": "path", "segments": segments(&path.path) }))
                     }
                     _ => Err("expected a type or lifetime argument".into()),
                 }
             } else {
-                Ok(json!({ "kind": "path", "segments": segments(&path.path) }))
+                Ok(node!({ "kind": "path", "segments": segments(&path.path) }))
             }
         }
         _ => Err("type is outside the AST contract".into()),
@@ -338,7 +338,7 @@ fn float_literal(value: &syn::LitFloat, negative: bool) -> Result<Value> {
     } else {
         digits.to_owned()
     };
-    Ok(json!({"kind":"float", "digits":digits}))
+    Ok(node!({"kind":"float", "digits":digits}))
 }
 
 fn int64_literal(value: &syn::LitInt, negative: bool) -> Result<Value> {
@@ -361,7 +361,7 @@ fn int64_literal(value: &syn::LitInt, negative: bool) -> Result<Value> {
     } else {
         magnitude.to_string()
     };
-    Ok(json!({ "kind": "integer", "digits": digits, "integerType": "i64" }))
+    Ok(node!({ "kind": "integer", "digits": digits, "integerType": "i64" }))
 }
 
 fn operator(value: &BinOp) -> Result<&'static str> {
@@ -389,7 +389,7 @@ fn if_expr(node: &syn::ExprIf) -> Result<Value> {
         if let Pat::Path(pattern) = &*binding.pat {
             let names = segments(&pattern.path);
             return Ok(
-                json!({"kind":"if-let", "enumName":names[0], "variant":names[1], "payloadBinding":null, "source":expr(&binding.expr)?, "body":block(&node.then_branch)?}),
+                node!({"kind":"if-let", "enumName":names[0].as_str(), "variant":names[1].as_str(), "payloadBinding":null, "source":expr(&binding.expr)?, "body":block(&node.then_branch)?}),
             );
         }
         let Pat::TupleStruct(pattern) = &*binding.pat else {
@@ -401,24 +401,24 @@ fn if_expr(node: &syn::ExprIf) -> Result<Value> {
             _ => return Err("if-let payload must be an identifier or wildcard".into()),
         };
         let names = segments(&pattern.path);
-        return Ok(json!({
+        return Ok(node!({
             "kind": "if-let",
-            "enumName": names[0],
-            "variant": names[1],
+            "enumName": names[0].as_str(),
+            "variant": names[1].as_str(),
             "payloadBinding": payload_binding,
             "source": expr(&binding.expr)?,
             "body": block(&node.then_branch)?,
         }));
     }
-    let mut value = json!({
+    let mut value = node!({
         "kind": "if",
         "condition": expr(&node.cond)?,
         "body": block(&node.then_branch)?,
     });
     if let Some((_, alternate)) = &node.else_branch {
         value["elseBody"] = match &**alternate {
-            Expr::Block(alternate) => json!(block(&alternate.block)?),
-            Expr::If(alternate) => json!([{
+            Expr::Block(alternate) => node!(block(&alternate.block)?),
+            Expr::If(alternate) => node!([{
                 "kind": "expression",
                 "semicolon": false,
                 "value": if_expr(alternate)?,
@@ -435,22 +435,22 @@ fn expr(value: &Expr) -> Result<Value> {
 
 fn expr_node(value: &Expr) -> Result<Value> {
     if let Some((input, operation, _, _)) = crate::syntax::float_bits(value) {
-        return Ok(json!({"kind":"float-bits","operation":operation,"value":expr(input)?}));
+        return Ok(node!({"kind":"float-bits","operation":operation,"value":expr(input)?}));
     }
     match value {
-        Expr::Path(node) => Ok(json!({ "kind": "path", "segments": segments(&node.path) })),
+        Expr::Path(node) => Ok(node!({ "kind": "path", "segments": segments(&node.path) })),
         Expr::Lit(node) => match &node.lit {
             syn::Lit::Float(number) => float_literal(number, false),
             syn::Lit::Int(number) if number.suffix() == "i64" => int64_literal(number, false),
-            syn::Lit::Int(number) => Ok(json!({ "kind": "integer", "digits": integer(number)? })),
+            syn::Lit::Int(number) => Ok(node!({ "kind": "integer", "digits": integer(number)? })),
             syn::Lit::Char(character) => {
-                Ok(json!({ "kind": "character", "scalar": character.value().to_string() }))
+                Ok(node!({ "kind": "character", "scalar": character.value().to_string() }))
             }
-            syn::Lit::Bool(boolean) => Ok(json!({ "kind": "boolean", "state": boolean.value })),
-            syn::Lit::Str(text) => Ok(json!({ "kind": "string", "text": text.value() })),
+            syn::Lit::Bool(boolean) => Ok(node!({ "kind": "boolean", "state": boolean.value })),
+            syn::Lit::Str(text) => Ok(node!({ "kind": "string", "text": text.value() })),
             _ => Err("literal is outside the AST contract".into()),
         },
-        Expr::Paren(node) => Ok(json!({ "kind": "parenthesized", "inner": expr(&node.expr)? })),
+        Expr::Paren(node) => Ok(node!({ "kind": "parenthesized", "inner": expr(&node.expr)? })),
         Expr::Group(node) => expr(&node.expr),
         Expr::Unary(node)
             if matches!(node.op, syn::UnOp::Neg(_))
@@ -476,24 +476,24 @@ fn expr_node(value: &Expr) -> Result<Value> {
             };
             int64_literal(number, true)
         }
-        Expr::Unary(node) if matches!(node.op, syn::UnOp::Neg(_)) => Ok(json!({
+        Expr::Unary(node) if matches!(node.op, syn::UnOp::Neg(_)) => Ok(node!({
             "kind": "unary",
             "operator": "negate",
             "value": expr(&node.expr)?,
         })),
-        Expr::Reference(node) => Ok(json!({ "kind": "borrow", "value": expr(&node.expr)? })),
-        Expr::Cast(node) => Ok(json!({
+        Expr::Reference(node) => Ok(node!({ "kind": "borrow", "value": expr(&node.expr)? })),
+        Expr::Cast(node) => Ok(node!({
             "kind": "cast",
             "value": expr(&node.expr)?,
             "targetType": ty(&node.ty)?,
         })),
-        Expr::Binary(node) => Ok(json!({
+        Expr::Binary(node) => Ok(node!({
             "kind": "binary",
             "operator": operator(&node.op)?,
             "left": expr(&node.left)?,
             "right": expr(&node.right)?,
         })),
-        Expr::Assign(node) => Ok(json!({
+        Expr::Assign(node) => Ok(node!({
             "kind": "assign",
             "left": expr(&node.left)?,
             "right": expr(&node.right)?,
@@ -502,28 +502,28 @@ fn expr_node(value: &Expr) -> Result<Value> {
             let syn::Member::Named(member) = &node.member else {
                 return Err("tuple field is outside the AST contract".into());
             };
-            Ok(json!({ "kind": "field", "base": expr(&node.base)?, "member": member.to_string() }))
+            Ok(node!({ "kind": "field", "base": expr(&node.base)?, "member": member.to_string() }))
         }
         Expr::Array(node) => Ok(
-            json!({ "kind": "array", "elements": node.elems.iter().map(expr).collect::<Result<Vec<_>>>()? }),
+            node!({ "kind": "array", "elements": node.elems.iter().map(expr).collect::<Result<Vec<_>>>()? }),
         ),
-        Expr::Index(node) => Ok(json!({
+        Expr::Index(node) => Ok(node!({
             "kind": "index",
             "base": expr(&node.expr)?,
             "index": expr(&node.index)?,
         })),
         Expr::MethodCall(node) if crate::syntax::index_from_signed(node).is_some() => {
             let (value, fallback) = crate::syntax::index_from_signed(node).unwrap();
-            Ok(json!({"kind":"index-from-signed","value":expr(value)?,"fallback":expr(fallback)?}))
+            Ok(node!({"kind":"index-from-signed","value":expr(value)?,"fallback":expr(fallback)?}))
         }
         Expr::MethodCall(node) if crate::syntax::float_from_text(node).is_some() => {
             let (value, fallback) = crate::syntax::float_from_text(node).unwrap();
-            Ok(json!({"kind":"float-from-text","value":expr(value)?,"fallback":expr(fallback)?}))
+            Ok(node!({"kind":"float-from-text","value":expr(value)?,"fallback":expr(fallback)?}))
         }
         Expr::MethodCall(node) if crate::syntax::character_from_codepoint(node).is_some() => {
             let (value, fallback) = crate::syntax::character_from_codepoint(node).unwrap();
             Ok(
-                json!({ "kind": "character-from-codepoint", "value": expr(value)?, "fallback": expr(fallback)? }),
+                node!({ "kind": "character-from-codepoint", "value": expr(value)?, "fallback": expr(fallback)? }),
             )
         }
         Expr::MethodCall(node) => {
@@ -531,7 +531,7 @@ fn expr_node(value: &Expr) -> Result<Value> {
                 let Expr::MethodCall(chars) = &*node.receiver else {
                     return Err("collect receiver is outside the AST contract".into());
                 };
-                Ok(json!({
+                Ok(node!({
                     "kind": "method-call",
                     "receiver": {
                         "kind": "method-call",
@@ -543,7 +543,7 @@ fn expr_node(value: &Expr) -> Result<Value> {
                     "arguments": [],
                 }))
             } else {
-                Ok(json!({
+                Ok(node!({
                     "kind": "method-call",
                     "receiver": expr(&node.receiver)?,
                     "method": node.method.to_string(),
@@ -559,31 +559,31 @@ fn expr_node(value: &Expr) -> Result<Value> {
                     let syn::Member::Named(member) = &field.member else {
                         return Err("tuple field is outside the AST contract".into());
                     };
-                    Ok(json!({ "name": member.to_string(), "value": expr(&field.expr)? }))
+                    Ok(node!({ "name": member.to_string(), "value": expr(&field.expr)? }))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!({
+            Ok(node!({
                 "kind": "struct-literal",
                 "path": segments(&node.path),
                 "fields": fields,
             }))
         }
-        Expr::Call(node) => Ok(json!({
+        Expr::Call(node) => Ok(node!({
             "kind": "call",
             "callee": expr(&node.func)?,
             "arguments": node.args.iter().map(expr).collect::<Result<Vec<_>>>()?,
         })),
         Expr::If(node) => if_expr(node),
-        Expr::While(node) => Ok(json!({
+        Expr::While(node) => Ok(node!({
             "kind": "while",
             "condition": expr(&node.cond)?,
             "body": block(&node.body)?,
         })),
-        Expr::Return(node) => Ok(json!({
+        Expr::Return(node) => Ok(node!({
             "kind": "return",
             "value": expr(node.expr.as_ref().ok_or("bare return is outside the AST contract")?)?,
         })),
-        Expr::Break(_) => Ok(json!({ "kind": "break" })),
+        Expr::Break(_) => Ok(node!({ "kind": "break" })),
         _ => Err("expression is outside the AST contract".into()),
     }
 }
@@ -600,7 +600,7 @@ fn statement_node(statement: &Stmt) -> Result<Value> {
     match statement {
         Stmt::Local(local) => {
             let (name, mutable) = pattern_ident(&local.pat)?;
-            let mut result = json!({
+            let mut result = node!({
                 "kind": "local",
                 "binding": { "name": name, "mutable": mutable },
                 "initializer": expr(&local.init.as_ref().ok_or("uninitialized local is outside the AST contract")?.expr)?,
@@ -610,7 +610,7 @@ fn statement_node(statement: &Stmt) -> Result<Value> {
             }
             Ok(result)
         }
-        Stmt::Expr(expression, semi) => Ok(json!({
+        Stmt::Expr(expression, semi) => Ok(node!({
             "kind": "expression",
             "semicolon": semi.is_some(),
             "value": expr(expression)?,
@@ -625,7 +625,7 @@ pub(crate) fn item(value: &Item) -> Result<Value> {
 
 fn item_node(value: &Item) -> Result<Value> {
     match value {
-        Item::Const(node) => Ok(json!({
+        Item::Const(node) => Ok(node!({
             "kind": "constant",
             "visibility": visibility(&node.vis)?,
             "name": node.ident.to_string(),
@@ -640,14 +640,14 @@ fn item_node(value: &Item) -> Result<Value> {
                 .named
                 .iter()
                 .map(|field| {
-                    Ok(json!({
+                    Ok(node!({
                         "visibility": visibility(&field.vis)?,
                         "name": field.ident.as_ref().ok_or("unnamed field")?.to_string(),
                         "type": ty(&field.ty)?,
                     }))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!({
+            Ok(node!({
                 "kind": "struct",
                 "visibility": record_visibility(&node.vis)?,
                 "name": node.ident.to_string(),
@@ -660,14 +660,14 @@ fn item_node(value: &Item) -> Result<Value> {
                 .variants
                 .iter()
                 .map(|variant| {
-                    let mut value = json!({ "name": variant.ident.to_string() });
+                    let mut value = node!({ "name": variant.ident.to_string() });
                     if let Fields::Unnamed(fields) = &variant.fields {
                         value["payload"] = ty(&fields.unnamed[0].ty)?;
                     }
                     Ok(value)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!({
+            Ok(node!({
                 "kind": "enum",
                 "visibility": visibility(&node.vis)?,
                 "name": node.ident.to_string(),
@@ -685,13 +685,13 @@ fn item_node(value: &Item) -> Result<Value> {
                         return Err("receiver is outside the AST contract".into());
                     };
                     let (name, mutable) = pattern_ident(&arg.pat)?;
-                    Ok(json!({ "name": name, "mutable": mutable, "type": ty(&arg.ty)? }))
+                    Ok(node!({ "name": name, "mutable": mutable, "type": ty(&arg.ty)? }))
                 })
                 .collect::<Result<Vec<_>>>()?;
             let ReturnType::Type(_, output) = &node.sig.output else {
                 return Err("explicit return type is required".into());
             };
-            Ok(json!({
+            Ok(node!({
                 "kind": "function",
                 "visibility": function_visibility(node)?,
                 "name": node.sig.ident.to_string(),
@@ -711,7 +711,7 @@ pub fn parse(source: &str) -> Result<String> {
     let file = syn::parse_file(source).map_err(|error| error.to_string())?;
     validate_file(&file)?;
     let items = file.items.iter().map(item).collect::<Result<Vec<_>>>()?;
-    serde_json::to_string(&json!({ "schemaVersion": 1, "items": items }))
+    serde_json::to_string(&node!({ "schemaVersion": 1, "items": items }))
         .map_err(|error| error.to_string())
 }
 

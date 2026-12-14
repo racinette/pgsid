@@ -25,11 +25,13 @@ pub fn parse(source: &str) -> Result<String> {
     if let Some(sources) = graph.get("outline") {
         return crate::outline::outline(sources);
     }
-    if graph["locations"] == true {
+    let output = if graph["locations"] == true {
         with_locations(|| parse_graph(&graph))
     } else {
         parse_graph(&graph)
-    }
+    };
+    crate::discard(graph);
+    output
 }
 
 // A kernel is a public function from digit vectors to a digit vector: each target implements it
@@ -87,6 +89,7 @@ fn parse_graph(graph: &Value) -> Result<String> {
         }
     }
     let mut parsed = Vec::new();
+    let mut linked_items = Vec::new();
     let mut sources = BTreeMap::new();
     let mut owners = cached
         .as_ref()
@@ -137,16 +140,14 @@ fn parse_graph(graph: &Value) -> Result<String> {
                 sources.insert(symbol, path);
                 serialized.push(value);
             }
-            parsed.push((name, path, dependencies, file, serialized));
+            parsed.push((name, path, dependencies, serialized));
+            linked_items.extend(file.items);
         }
     }
     let linked = syn::File {
         shebang: None,
         attrs: Vec::new(),
-        items: parsed
-            .iter()
-            .flat_map(|(_, _, _, file, _)| file.items.iter().cloned())
-            .collect(),
+        items: linked_items,
     };
     let linked_failure = |error: String| match checked_item::take() {
         Some((name, line, column)) => match sources.get(&name) {
@@ -163,8 +164,11 @@ fn parse_graph(graph: &Value) -> Result<String> {
         });
     validated.map_err(linked_failure)?;
     let mut items = Vec::new();
-    for (name, path, dependencies, file, serialized) in parsed {
-        for (declaration, mut value) in file.items.iter().zip(serialized) {
+    let mut declarations = linked.items.iter();
+    for (name, path, dependencies, serialized) in parsed {
+        // Each file's values pair with its own items: the values end first, so no item of the next
+        // file is taken.
+        for (mut value, declaration) in serialized.into_iter().zip(declarations.by_ref()) {
             if validate {
                 check_dependencies(declaration, name, dependencies, &owners)
                     .map_err(|error| at_item(path, declaration, error))?;
@@ -178,7 +182,7 @@ fn parse_graph(graph: &Value) -> Result<String> {
         .iter()
         .map(|module| json!({ "name": module["name"], "dependencies": module["dependencies"] }))
         .collect::<Vec<_>>();
-    let mut document = json!({ "schemaVersion": 1, "modules": modules, "items": items });
+    let mut document = node!({ "schemaVersion": 1, "modules": modules.clone(), "items": items });
     if graph["inferredTypes"] == true {
         document["inferredTypes"] = inferred
             .into_iter()
@@ -191,7 +195,9 @@ fn parse_graph(graph: &Value) -> Result<String> {
     if emit_facts {
         document["facts"] = Facts::collect(&linked.items, modules, owners)?.to_json();
     }
-    serde_json::to_string(&document).map_err(|error| error.to_string())
+    let output = serde_json::to_string(&document).map_err(|error| error.to_string());
+    crate::discard((document, linked));
+    output
 }
 
 // A rejection names its file, and the line and column of the item when one is known.

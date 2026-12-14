@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use syn::{punctuated::Punctuated, Expr, Fields, FnArg, Item, Pat, Stmt, Token, Type};
@@ -270,6 +271,39 @@ pub(crate) struct Binding {
 
 pub(crate) type Bindings = BTreeMap<String, Binding>;
 
+// The bindings a block sees: its own over those of the scopes around it, so entering a block does
+// not copy every binding in scope, the module's constants among them.
+struct Scope<'a> {
+    outer: Option<&'a Scope<'a>>,
+    own: Cow<'a, Bindings>,
+}
+
+impl<'a> Scope<'a> {
+    fn over(bindings: &'a Bindings) -> Self {
+        Self {
+            outer: None,
+            own: Cow::Borrowed(bindings),
+        }
+    }
+
+    fn inner(&self) -> Scope<'_> {
+        Scope {
+            outer: Some(self),
+            own: Cow::Owned(Bindings::new()),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&Binding> {
+        self.own
+            .get(name)
+            .or_else(|| self.outer.and_then(|outer| outer.get(name)))
+    }
+
+    fn insert(&mut self, name: String, binding: Binding) {
+        self.own.to_mut().insert(name, binding);
+    }
+}
+
 fn assignment_root(value: &Expr) -> Option<String> {
     match value {
         Expr::Path(path) if path.path.segments.len() == 1 => Some(path_name(&path.path)),
@@ -340,7 +374,7 @@ fn shared_owned_payload(
     valid
 }
 
-fn check_if_methods(branch: &syn::ExprIf, locals: &Bindings, semantics: &Semantics) -> Result<()> {
+fn check_if_methods(branch: &syn::ExprIf, locals: &Scope, semantics: &Semantics) -> Result<()> {
     if let Expr::Let(binding) = &*branch.cond {
         if let Pat::Path(pattern) = &*binding.pat {
             let name = pattern.path.segments[0].ident.to_string();
@@ -351,7 +385,7 @@ fn check_if_methods(branch: &syn::ExprIf, locals: &Bindings, semantics: &Semanti
             if infer_expr_type(&binding.expr, locals, semantics)?.as_deref() != Some(&name) {
                 return Err("if-let source type differs from its enum pattern".into());
             }
-            return check_body_methods(&branch.then_branch, &mut locals.clone(), semantics);
+            return check_body_methods(&branch.then_branch, &mut locals.inner(), semantics);
         }
         let Pat::TupleStruct(pattern) = &*binding.pat else {
             return Err("if-let needs a payload enum variant".into());
@@ -370,7 +404,7 @@ fn check_if_methods(branch: &syn::ExprIf, locals: &Bindings, semantics: &Semanti
         if infer_expr_type(&binding.expr, locals, semantics)?.as_deref() != Some(&name) {
             return Err("if-let source type differs from its enum pattern".into());
         }
-        let mut branch_locals = locals.clone();
+        let mut branch_locals = locals.inner();
         match &pattern.elems[0] {
             Pat::Ident(bound) => {
                 branch_locals.insert(
@@ -387,11 +421,11 @@ fn check_if_methods(branch: &syn::ExprIf, locals: &Bindings, semantics: &Semanti
         return check_body_methods(&branch.then_branch, &mut branch_locals, semantics);
     }
     infer_expr_type(&branch.cond, locals, semantics)?;
-    check_body_methods(&branch.then_branch, &mut locals.clone(), semantics)?;
+    check_body_methods(&branch.then_branch, &mut locals.inner(), semantics)?;
     if let Some((_, alternate)) = &branch.else_branch {
         match &**alternate {
             Expr::Block(alternate) => {
-                check_body_methods(&alternate.block, &mut locals.clone(), semantics)?;
+                check_body_methods(&alternate.block, &mut locals.inner(), semantics)?;
             }
             Expr::If(alternate) => check_if_methods(alternate, locals, semantics)?,
             _ => unreachable!(),
@@ -400,11 +434,7 @@ fn check_if_methods(branch: &syn::ExprIf, locals: &Bindings, semantics: &Semanti
     Ok(())
 }
 
-fn infer_expr_type(
-    value: &Expr,
-    locals: &Bindings,
-    semantics: &Semantics,
-) -> Result<Option<String>> {
+fn infer_expr_type(value: &Expr, locals: &Scope, semantics: &Semantics) -> Result<Option<String>> {
     if let Some((input, _, expected, result)) = crate::syntax::float_bits(value) {
         if infer_expr_type(input, locals, semantics)?.as_deref() != Some(expected) {
             return Err(format!("float bit conversion requires {expected}"));
@@ -912,7 +942,7 @@ fn infer_expr_type(
         }
         Expr::While(loop_) => {
             infer_expr_type(&loop_.cond, locals, semantics)?;
-            check_body_methods(&loop_.body, &mut locals.clone(), semantics)?;
+            check_body_methods(&loop_.body, &mut locals.inner(), semantics)?;
             Ok(None)
         }
         Expr::Return(ret) => {
@@ -933,11 +963,7 @@ fn infer_expr_type(
     }
 }
 
-fn check_body_methods(
-    block: &syn::Block,
-    locals: &mut Bindings,
-    semantics: &Semantics,
-) -> Result<()> {
+fn check_body_methods(block: &syn::Block, locals: &mut Scope, semantics: &Semantics) -> Result<()> {
     for statement in &block.stmts {
         match statement {
             Stmt::Local(local) => {
@@ -1183,6 +1209,7 @@ pub(crate) fn check_operation_items(
     constants: &Bindings,
     semantics: &mut Semantics,
 ) -> Result<()> {
+    let constants = Scope::over(constants);
     for item in items {
         crate::checked_item::enter(item);
         if let Item::Const(constant) = item {
@@ -1211,7 +1238,7 @@ pub(crate) fn check_operation_items(
                                 return Err("u16 table literal exceeds its element range".into());
                             }
                         }
-                        let inferred = infer_expr_type(value, constants, semantics)?;
+                        let inferred = infer_expr_type(value, &constants, semantics)?;
                         let numeric_literal = matches!(value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(number), .. }) if number.suffix().is_empty());
                         if inferred.as_deref() != Some(&element)
                             && !(matches!(element.as_str(), "i32" | "u16") && numeric_literal)
@@ -1223,7 +1250,7 @@ pub(crate) fn check_operation_items(
             }
             let expected = type_name(&constant.ty)?;
             if matches!(expected.as_str(), "i64" | "f64")
-                && infer_expr_type(&constant.expr, constants, semantics)?.as_deref()
+                && infer_expr_type(&constant.expr, &constants, semantics)?.as_deref()
                     != Some(expected.as_str())
             {
                 return Err(format!(
@@ -1248,7 +1275,7 @@ pub(crate) fn check_operation_items(
                 unreachable!()
             };
             semantics.return_type = Some(type_name(ty)?);
-            let mut locals = constants.clone();
+            let mut locals = constants.inner();
             for parameter in &function.sig.inputs {
                 let FnArg::Typed(parameter) = parameter else {
                     unreachable!()
