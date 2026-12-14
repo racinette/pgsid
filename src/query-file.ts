@@ -1,4 +1,4 @@
-import { hasSqlDetails, type Node } from 'libpg-query'
+import { SqlError, type Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { parseSql, statementHash } from './ast.js'
 import { arrayDimensionsMappingSchema, type ArrayDimensionsMapping } from './config/schema.js'
@@ -22,18 +22,20 @@ export type QueryFileErrorCode =
   | 'unnamed-statement'
   | 'unsupported-command'
 
-export class QueryFileError extends Error {
-  constructor(
-    readonly code: QueryFileErrorCode,
-    message: string,
-    readonly start: number,
-    readonly end: number,
-    options?: ErrorOptions,
-  ) {
-    super(message, options)
-    this.name = 'QueryFileError'
-  }
+// Why a text is not a query or expression file: its first problem, and the bytes it is at.
+export interface QueryFileFailure {
+  code: QueryFileErrorCode
+  message: string
+  start: number
+  end: number
 }
+
+const failure = (
+  code: QueryFileErrorCode,
+  message: string,
+  start: number,
+  end: number,
+): { failure: QueryFileFailure } => ({ failure: { code, message, start, end } })
 
 export interface QueryParameterOccurrence {
   sourceStart: number
@@ -102,9 +104,13 @@ const expressionAnnotationPattern = /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*
 const annotationWords = /^--[\t ]*name:[\t ]*(\S*)[\t ]*(\S*)[\t ]*(.*)$/u
 const queryNameLine = '`-- name: <Name> :one|:many|:exec|:execrows`'
 
-export async function rewriteNamedParameters(sql: string): Promise<NamedParameterRewrite> {
+export async function rewriteNamedParameters(
+  sql: string,
+): Promise<{ rewrite: NamedParameterRewrite } | { failure: QueryFileFailure }> {
   const source = Buffer.from(sql)
-  const tokens = await scanTokens(sql)
+  const scanned = await scanTokens(sql)
+  if ('failure' in scanned) return scanned
+  const { tokens } = scanned
   const positional = tokens.find((token) => token.tokenName === 'PARAM')
   const replacements: Replacement[] = []
   const indexes = new Map<string, number>()
@@ -124,14 +130,13 @@ export async function rewriteNamedParameters(sql: string): Promise<NamedParamete
     })
   }
 
-  if (positional && replacements.length > 0) {
-    throw new QueryFileError(
+  if (positional && replacements.length > 0)
+    return failure(
       'mixed-parameters',
       'Named and positional parameters cannot be mixed in one query',
       positional.start,
       positional.end,
     )
-  }
 
   const chunks: Buffer[] = []
   const occurrences = new Map<string, QueryParameterOccurrence[]>()
@@ -163,7 +168,9 @@ export async function rewriteNamedParameters(sql: string): Promise<NamedParamete
     index,
     occurrences: occurrences.get(name) ?? [],
   }))
-  return { sql: Buffer.concat(chunks).toString('utf8'), parameters, replacements: rewritten }
+  return {
+    rewrite: { sql: Buffer.concat(chunks).toString('utf8'), parameters, replacements: rewritten },
+  }
 }
 
 export function mapRewrittenOffset(
@@ -207,11 +214,15 @@ export interface ParseQueryFileOptions {
 export async function parseQueryFile(
   sourceText: string | Buffer,
   options: ParseQueryFileOptions = {},
-): Promise<ParsedQueryFile> {
+): Promise<{ file: ParsedQueryFile } | { failure: QueryFileFailure }> {
   const source = typeof sourceText === 'string' ? Buffer.from(sourceText) : sourceText
   const text = source.toString('utf8')
-  const tokens = await scanTokens(text)
-  const annotations = findAnnotations(source, tokens, options.expressions === true)
+  const scanned = await scanTokens(text)
+  if ('failure' in scanned) return scanned
+  const { tokens } = scanned
+  const found = findAnnotations(source, tokens, options.expressions === true)
+  if ('failure' in found) return found
+  const { annotations } = found
   const firstAnnotation = annotations[0]
   const unnamed = tokens.find(
     (token) =>
@@ -220,45 +231,41 @@ export async function parseQueryFile(
       token.tokenName !== 'C_COMMENT' &&
       token.text !== ';',
   )
-  if (unnamed) {
-    throw new QueryFileError(
+  if (unnamed)
+    return failure(
       'unnamed-statement',
       'Every statement in a generated query file must have a name annotation',
       unnamed.start,
       unnamed.end,
     )
-  }
 
   const names = new Map<string, Annotation>()
   const queries: QueryDefinition[] = []
   for (let index = 0; index < annotations.length; index++) {
     const annotation = annotations[index]!
     const normalizedName = normalizeQueryName(annotation.name)
-    if (!normalizedName) {
-      throw new QueryFileError(
+    if (!normalizedName)
+      return failure(
         'invalid-name',
         `Query name ${JSON.stringify(annotation.name)} must contain a letter or digit`,
         annotation.start,
         annotation.end,
       )
-    }
-    if (normalizedName === 'queries' || normalizedName === 'pgsid') {
-      throw new QueryFileError(
+    if (normalizedName === 'queries' || normalizedName === 'pgsid')
+      return failure(
         'reserved-name',
         `Query name ${JSON.stringify(annotation.name)} normalizes to reserved name ${JSON.stringify(normalizedName)}`,
         annotation.start,
         annotation.end,
       )
-    }
     const duplicate = names.get(normalizedName)
-    if (duplicate) {
-      throw new QueryFileError(
+    if (duplicate)
+      return failure(
         'duplicate-name',
         `Query names ${JSON.stringify(duplicate.name)} and ${JSON.stringify(annotation.name)} are not unique after removing symbols and lowercasing (${JSON.stringify(normalizedName)})`,
         annotation.start,
         annotation.end,
       )
-    }
     names.set(normalizedName, annotation)
 
     const next = annotations[index + 1]
@@ -267,76 +274,69 @@ export async function parseQueryFile(
       lineEnd(source, annotation.end),
       next?.start ?? source.length,
     )
-    if (range.start === range.end) {
-      throw new QueryFileError(
+    if (range.start === range.end)
+      return failure(
         'empty-query',
         `Query ${JSON.stringify(annotation.name)} has no statement`,
         annotation.start,
         annotation.end,
       )
+    const rewriting = await rewriteNamedParameters(
+      source.subarray(range.start, range.end).toString('utf8'),
+    )
+    if ('failure' in rewriting) {
+      const { code, message, start, end } = rewriting.failure
+      return failure(code, message, range.start + start, range.start + end)
     }
-    let rewritten: NamedParameterRewrite
-    try {
-      rewritten = await rewriteNamedParameters(
-        source.subarray(range.start, range.end).toString('utf8'),
-      )
-    } catch (error) {
-      if (!(error instanceof QueryFileError)) throw error
-      throw new QueryFileError(
-        error.code,
-        error.message,
-        range.start + error.start,
-        range.start + error.end,
-        { cause: error },
-      )
-    }
+    const rewritten = rewriting.rewrite
     let parsed
     try {
       parsed = await parseSql(rewritten.sql)
     } catch (error) {
+      if (!(error instanceof SqlError)) throw error
       // cursorPosition counts characters, as PostgreSQL's scanner does.
       const token = await tokenAtCharacter(
         rewritten.sql,
-        hasSqlDetails(error) ? Math.max(0, error.sqlDetails!.cursorPosition) : 0,
+        Math.max(0, error.sqlDetails?.cursorPosition ?? 0),
       )
       const start = mapRewrittenOffset(rewritten, token.start)
-      throw new QueryFileError(
+      return failure(
         'parse-error',
         `Query ${JSON.stringify(annotation.name)} does not parse`,
         range.start + start,
         range.start + Math.max(start, mapRewrittenOffset(rewritten, token.end)),
-        { cause: error },
       )
     }
-    if ((parsed.stmts?.length ?? 0) !== 1) {
-      throw new QueryFileError(
+    if ((parsed.stmts?.length ?? 0) !== 1)
+      return failure(
         'multiple-statements',
         `Query ${JSON.stringify(annotation.name)} must contain exactly one statement`,
         range.start,
         range.end,
       )
-    }
     const raw = parsed.stmts![0]!
     if (options.expressions) {
       const problem = expressionShapeProblem(raw.stmt!)
       if (problem)
-        throw new QueryFileError(
+        return failure(
           'expression-shape',
           `Expression ${JSON.stringify(annotation.name)} ${problem}`,
           range.start,
           range.end,
         )
     }
+    const dimensions = declaredDimensions(
+      source,
+      tokens,
+      annotation,
+      next?.start ?? source.length,
+      rewritten.parameters,
+    )
+    if ('failure' in dimensions) return dimensions
     queries.push({
       name: annotation.name,
       command: annotation.command,
-      dimensions: declaredDimensions(
-        source,
-        tokens,
-        annotation,
-        next?.start ?? source.length,
-        rewritten.parameters,
-      ),
+      dimensions,
       hash: statementHash(raw.stmt!),
       sql: rewritten.sql,
       stmt: raw.stmt!,
@@ -348,20 +348,20 @@ export async function parseQueryFile(
       sourceEnd: range.end,
     })
   }
-  return { queries }
+  return { file: { queries } }
 }
 
 const findAnnotations = (
   source: Buffer,
   tokens: readonly ScanToken[],
   expressions: boolean,
-): Annotation[] => {
+): { annotations: Annotation[] } | { failure: QueryFileFailure } => {
   const annotations: Annotation[] = []
   for (const token of tokens) {
     if (token.tokenName !== 'SQL_COMMENT' || !isLineOwnComment(source, token.start)) continue
     if (!annotationPrefix.test(token.text)) continue
     const match = (expressions ? expressionAnnotationPattern : annotationPattern).exec(token.text)
-    if (!match) throw malformedAnnotation(token, expressions)
+    if (!match) return { failure: malformedAnnotation(token, expressions) }
     annotations.push({
       name: match[1]!,
       command: expressions ? 'value' : (match[2] as QueryCommand),
@@ -369,15 +369,19 @@ const findAnnotations = (
       end: token.end,
     })
   }
-  return annotations
+  return { annotations }
 }
 
 // A line that starts as a name line is one, so a mistake in it is reported rather than leaving an
 // ordinary comment and a statement without a name.
-const malformedAnnotation = (token: ScanToken, expressions: boolean): QueryFileError => {
+const malformedAnnotation = (token: ScanToken, expressions: boolean): QueryFileFailure => {
   const [, name, command, rest] = annotationWords.exec(token.text) ?? []
-  const fail = (code: QueryFileErrorCode, message: string): QueryFileError =>
-    new QueryFileError(code, message, token.start, token.end)
+  const fail = (code: QueryFileErrorCode, message: string): QueryFileFailure => ({
+    code,
+    message,
+    start: token.start,
+    end: token.end,
+  })
   const validName = name !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)
   if (expressions) {
     if (validName && command?.startsWith(':'))
@@ -413,7 +417,7 @@ const declaredDimensions = (
   annotation: Annotation,
   end: number,
   named: readonly QueryParameter[],
-): DeclaredDimensions => {
+): DeclaredDimensions | { failure: QueryFileFailure } => {
   const parameters = new Map<number, ArrayDimensionsMapping>()
   const columns = new Map<string, ArrayDimensionsMapping>()
   let header = true
@@ -425,42 +429,44 @@ const declaredDimensions = (
       continue
     }
     if (!dimensionsPattern.test(token.text)) continue
-    const fail = (problem: string): never => {
-      throw new QueryFileError(
+    const fail = (problem: string) =>
+      failure(
         'invalid-dimensions',
         `${JSON.stringify(annotation.name)} ${problem}`,
         token.start,
         token.end,
       )
-    }
-    if (!header) fail('declares dimensions after its statement starts; declare them under its name')
+    if (!header)
+      return fail('declares dimensions after its statement starts; declare them under its name')
     const match = dimensionsDeclaration.exec(token.text)
     if (!match)
-      fail('declares dimensions as `-- dimensions: <@parameter, $n or column> <count or [counts]>`')
-    const counts = match![2]!.startsWith('[')
-      ? match![2]!
+      return fail(
+        'declares dimensions as `-- dimensions: <@parameter, $n or column> <count or [counts]>`',
+      )
+    const counts = match[2]!.startsWith('[')
+      ? match[2]!
           .slice(1, -1)
           .split(',')
           .map((count) => Number(count.trim()))
-      : Number(match![2])
+      : Number(match[2])
     const parsed = arrayDimensionsMappingSchema.safeParse({ dimensions: counts })
-    if (!parsed.success) fail('declares dimensions outside 1 to 6, or one count twice')
-    const target = match![1]!
+    if (!parsed.success) return fail('declares dimensions outside 1 to 6, or one count twice')
+    const target = match[1]!
     if (target.startsWith('$')) {
-      if (named.length) fail(`names ${target}, but its parameters are named`)
+      if (named.length) return fail(`names ${target}, but its parameters are named`)
       const number = Number(target.slice(1))
-      if (parameters.has(number)) fail(`declares ${target}'s dimensions twice`)
-      parameters.set(number, parsed.data!)
+      if (parameters.has(number)) return fail(`declares ${target}'s dimensions twice`)
+      parameters.set(number, parsed.data)
     } else if (target.startsWith('@')) {
       const name = identifierName(target.slice(1))
       const parameter = named.find((item) => item.name === name)
-      if (!parameter) fail(`has no parameter ${target}`)
-      if (parameters.has(parameter!.index)) fail(`declares ${target}'s dimensions twice`)
-      parameters.set(parameter!.index, parsed.data!)
+      if (!parameter) return fail(`has no parameter ${target}`)
+      if (parameters.has(parameter.index)) return fail(`declares ${target}'s dimensions twice`)
+      parameters.set(parameter.index, parsed.data)
     } else {
       const name = identifierName(target)
-      if (columns.has(name)) fail(`declares ${target}'s dimensions twice`)
-      columns.set(name, parsed.data!)
+      if (columns.has(name)) return fail(`declares ${target}'s dimensions twice`)
+      columns.set(name, parsed.data)
     }
   }
   return { parameters, columns }
@@ -496,11 +502,13 @@ const expressionShapeProblem = (stmt: Node): string | null => {
 
 // The tokens of `sql`, or the error PostgreSQL's scanner refuses it with, such as an unterminated
 // quoted string, where it stopped.
-const scanTokens = async (sql: string): Promise<ScanToken[]> => {
+const scanTokens = async (
+  sql: string,
+): Promise<{ tokens: ScanToken[] } | { failure: QueryFileFailure }> => {
   const scanned = await scanSql(sql)
-  if ('tokens' in scanned) return scanned.tokens
+  if ('tokens' in scanned) return { tokens: scanned.tokens }
   const { message, start, end } = scanned.error
-  throw new QueryFileError('parse-error', message, start, end)
+  return failure('parse-error', message, start, end)
 }
 
 const tokensIfScanned = async (sql: string): Promise<ScanToken[] | null> => {

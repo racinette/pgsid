@@ -2,16 +2,31 @@ import { describe, expect, it } from 'vitest'
 import {
   mapRewrittenOffset,
   parseQueryFile,
-  QueryFileError,
   rewriteNamedParameters,
   tokenAtCharacter,
 } from '../../src/query-file.js'
 
+const parsedFile = async (...args: Parameters<typeof parseQueryFile>) => {
+  const result = await parseQueryFile(...args)
+  if (!('file' in result)) throw new Error(`The file does not parse: ${result.failure.message}`)
+  return result.file
+}
+
+const parseFailure = async (...args: Parameters<typeof parseQueryFile>) => {
+  const result = await parseQueryFile(...args)
+  if (!('failure' in result)) throw new Error('The file parses')
+  return result.failure
+}
+
+const rewritten = async (sql: string) => {
+  const result = await rewriteNamedParameters(sql)
+  if (!('rewrite' in result)) throw new Error(`The text is refused: ${result.failure.message}`)
+  return result.rewrite
+}
+
 describe('rewriteNamedParameters', () => {
   it('numbers first appearances and reuses repeated names', async () => {
-    const rewrite = await rewriteNamedParameters(
-      'SELECT @account_id, @label, @account_id, @"Case Sensitive"',
-    )
+    const rewrite = await rewritten('SELECT @account_id, @label, @account_id, @"Case Sensitive"')
     expect(rewrite.sql).toBe('SELECT $1, $2, $1, $3')
     expect(rewrite.parameters.map(({ name, index }) => ({ name, index }))).toEqual([
       { name: 'account_id', index: 1 },
@@ -22,7 +37,7 @@ describe('rewriteNamedParameters', () => {
   })
 
   it('uses PostgreSQL tokens around strings, comments, dollar quoting, and operators', async () => {
-    const rewrite = await rewriteNamedParameters(`
+    const rewrite = await rewritten(`
       SELECT '@string', $$@dollar$$, value @> @filter,
              value @ spaced, value@tight,
              /* outer /* @nested */ still */ @actual
@@ -41,15 +56,13 @@ describe('rewriteNamedParameters', () => {
   })
 
   it('rejects mixing named and positional parameters', async () => {
-    await expect(rewriteNamedParameters('SELECT $1, @account_id')).rejects.toMatchObject({
-      code: 'mixed-parameters',
-      start: 7,
-      end: 9,
+    expect(await rewriteNamedParameters('SELECT $1, @account_id')).toMatchObject({
+      failure: { code: 'mixed-parameters', start: 7, end: 9 },
     })
   })
 
   it('maps rewritten byte offsets back through changing replacement lengths', async () => {
-    const rewrite = await rewriteNamedParameters("SELECT 'é', @long_name, @x")
+    const rewrite = await rewritten("SELECT 'é', @long_name, @x")
     expect(rewrite.sql).toBe("SELECT 'é', $1, $2")
     expect(mapRewrittenOffset(rewrite, Buffer.byteLength("SELECT 'é', "))).toBe(
       Buffer.byteLength("SELECT 'é', "),
@@ -76,7 +89,7 @@ describe('tokenAtCharacter', () => {
 
 describe('parseQueryFile', () => {
   it('extracts every command and parses nested statements after rewriting', async () => {
-    const parsed = await parseQueryFile(`
+    const parsed = await parsedFile(`
       -- name: FindAccount :one
       WITH matching AS (
         SELECT id FROM accounts WHERE tenant_id = @tenant
@@ -105,8 +118,15 @@ describe('parseQueryFile', () => {
     expect(parsed.queries[2]!.stmt).toHaveProperty('UpdateStmt')
   })
 
+  it.each([{}, { expressions: true }])(
+    'reads an empty file as no entries (%j)',
+    async (options) => {
+      expect(await parsedFile('', options)).toEqual({ queries: [] })
+    },
+  )
+
   it('recognizes annotations only when the comment owns its line', async () => {
-    const parsed = await parseQueryFile(`
+    const parsed = await parsedFile(`
       -- name: Literal :one
       SELECT '-- name: Fake :many' AS value; -- name: AlsoFake :exec
     `)
@@ -124,7 +144,7 @@ describe('parseQueryFile', () => {
       { source: 'SELECT 0;\n-- name: One :one\nSELECT 1;', code: 'unnamed-statement' },
     ]
     for (const fixture of cases) {
-      await expect(parseQueryFile(fixture.source)).rejects.toMatchObject({ code: fixture.code })
+      expect(await parseFailure(fixture.source)).toMatchObject({ code: fixture.code })
     }
   })
 
@@ -161,7 +181,7 @@ describe('parseQueryFile', () => {
     ],
   ])('reports the name line %s for what is wrong with it', async (line, code, message) => {
     const prefix = '-- name: Valid :one\nSELECT 1;\n'
-    await expect(parseQueryFile(`${prefix}${line}\nSELECT 2;`)).rejects.toMatchObject({
+    expect(await parseFailure(`${prefix}${line}\nSELECT 2;`)).toMatchObject({
       code,
       message,
       start: Buffer.byteLength(prefix),
@@ -170,12 +190,12 @@ describe('parseQueryFile', () => {
   })
 
   it('reports a malformed name line of an expression file', async () => {
-    await expect(
-      parseQueryFile('-- name: Total :one2\nSELECT 1;', { expressions: true }),
-    ).rejects.toMatchObject({ code: 'expression-command' })
-    await expect(
-      parseQueryFile('-- name: Total extra\nSELECT 1;', { expressions: true }),
-    ).rejects.toMatchObject({
+    expect(
+      await parseFailure('-- name: Total :one2\nSELECT 1;', { expressions: true }),
+    ).toMatchObject({ code: 'expression-command' })
+    expect(
+      await parseFailure('-- name: Total extra\nSELECT 1;', { expressions: true }),
+    ).toMatchObject({
       code: 'invalid-name-line',
       message: 'An expression name line is `-- name: <Name>`',
     })
@@ -189,7 +209,7 @@ describe('parseQueryFile', () => {
   ])('rejects names %s and %s with the same normalized name', async (first, second, normalized) => {
     const prefix = `-- name: ${first} :one\nSELECT 'é';\n`
     const annotation = `-- name: ${second} :many`
-    await expect(parseQueryFile(`${prefix}${annotation}\nSELECT 2;`)).rejects.toMatchObject({
+    expect(await parseFailure(`${prefix}${annotation}\nSELECT 2;`)).toMatchObject({
       code: 'duplicate-name',
       message: `Query names ${JSON.stringify(first)} and ${JSON.stringify(second)} are not unique after removing symbols and lowercasing (${JSON.stringify(normalized)})`,
       start: Buffer.byteLength(prefix),
@@ -202,7 +222,7 @@ describe('parseQueryFile', () => {
     async (name) => {
       const prefix = "-- name: Valid :one\nSELECT 'é';\n"
       const annotation = `-- name: ${name} :one`
-      await expect(parseQueryFile(`${prefix}${annotation}\nSELECT 1;`)).rejects.toMatchObject({
+      expect(await parseFailure(`${prefix}${annotation}\nSELECT 1;`)).toMatchObject({
         code: 'reserved-name',
         start: Buffer.byteLength(prefix),
         end: Buffer.byteLength(prefix + annotation),
@@ -211,42 +231,35 @@ describe('parseQueryFile', () => {
   )
 
   it.each(['_', '__'])('rejects query name %s that normalizes to empty', async (name) => {
-    await expect(parseQueryFile(`-- name: ${name} :one\nSELECT 1;`)).rejects.toMatchObject({
+    expect(await parseFailure(`-- name: ${name} :one\nSELECT 1;`)).toMatchObject({
       code: 'invalid-name',
     })
   })
 
   it('preserves original names and distinguishes digits', async () => {
-    const parsed = await parseQueryFile(
+    const parsed = await parsedFile(
       '-- name: get_users1 :one\nSELECT 1;\n-- name: GetUsers2 :many\nSELECT 2;',
     )
     expect(parsed.queries.map((query) => query.name)).toEqual(['get_users1', 'GetUsers2'])
   })
 
   it('scopes normalized name uniqueness to each source file', async () => {
-    const first = await parseQueryFile('-- name: get_users1 :one\nSELECT 1;')
-    const second = await parseQueryFile('-- name: GetUsers1 :many\nSELECT 2;')
+    const first = await parsedFile('-- name: get_users1 :one\nSELECT 1;')
+    const second = await parsedFile('-- name: GetUsers1 :many\nSELECT 2;')
     expect(first.queries[0]!.name).toBe('get_users1')
     expect(second.queries[0]!.name).toBe('GetUsers1')
   })
 
   it('reports parse errors in original byte coordinates', async () => {
     const source = "-- name: Broken :one\nSELECT 'é \u{1F642}', @long_parameter +;"
-    try {
-      await parseQueryFile(source)
-      expect.unreachable()
-    } catch (error) {
-      expect(error).toBeInstanceOf(QueryFileError)
-      expect(error).toMatchObject({ code: 'parse-error' })
-      const diagnostic = error as QueryFileError
-      const sourceBytes = Buffer.from(source)
-      expect(sourceBytes.subarray(diagnostic.start, diagnostic.end).toString('utf8')).toBe(';')
-    }
+    const failure = await parseFailure(source)
+    expect(failure).toMatchObject({ code: 'parse-error' })
+    expect(Buffer.from(source).subarray(failure.start, failure.end).toString('utf8')).toBe(';')
   })
 
   it('reports the token a parse error is at', async () => {
     const source = "-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM WHERE;"
-    await expect(parseQueryFile(source)).rejects.toMatchObject({
+    expect(await parseFailure(source)).toMatchObject({
       code: 'parse-error',
       start: Buffer.byteLength("-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM "),
       end: Buffer.byteLength("-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM WHERE"),
@@ -309,7 +322,7 @@ describe('parseQueryFile', () => {
     ],
   ])('reports where the scanner stops in %s', async (_, before, rest, message, options) => {
     const start = Buffer.byteLength(before)
-    await expect(parseQueryFile(`${before}${rest}`, options)).rejects.toMatchObject({
+    expect(await parseFailure(`${before}${rest}`, options)).toMatchObject({
       code: 'parse-error',
       message,
       start,
@@ -319,7 +332,7 @@ describe('parseQueryFile', () => {
 
   it('reports parameter errors in file coordinates', async () => {
     const source = '-- name: Mixed :one\nSELECT $1, @named;'
-    await expect(parseQueryFile(source)).rejects.toMatchObject({
+    expect(await parseFailure(source)).toMatchObject({
       code: 'mixed-parameters',
       start: Buffer.byteLength('-- name: Mixed :one\nSELECT '),
       end: Buffer.byteLength('-- name: Mixed :one\nSELECT $1'),

@@ -845,6 +845,13 @@ expression handled and another not; the suites mostly take one feature at a time
       `params` unused. The declaration files that get the helpers say `export {}`, and such a
       parameter is `_params`. Tested by type-checking, under every strict option and both module
       settings, the same project's TypeScript with and without schema output and query runtime.
+- [x] Found by the assessment: reading a query or expression file turned any error it threw into
+      a `parse-error` diagnostic at the file's first character, so a defect looked like a mistake
+      in the file. Reading one returns its first problem as a value, and only those become
+      diagnostics; anything thrown is a defect and stops the build. The catch had hidden one: an
+      empty file was reported as `Query cannot be empty`, the message of the scanner package,
+      which refuses an empty text; PostgreSQL's scanner finds no tokens in it, and the file now
+      has no entries. Tested in the CLI with an empty query file and an empty expression file.
 
 ## After the release (not planned)
 

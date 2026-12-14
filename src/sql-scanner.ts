@@ -34,6 +34,8 @@ const scanText = async (sql: string): Promise<string> => {
 }
 
 export async function scanSql(sql: string): Promise<SqlScan> {
+  // The package's scanner refuses an empty text, in which PostgreSQL's finds no tokens.
+  if (sql === '') return { tokens: [] }
   const text = await scanText(sql)
   if (text.startsWith('{')) return { tokens: (JSON.parse(text) as { tokens: ScanToken[] }).tokens }
   const characters = Array.from(sql)

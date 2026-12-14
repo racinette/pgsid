@@ -156,10 +156,17 @@ describe('array dimensions', () => {
 })
 
 describe('declared dimensions', () => {
-  const entry = (header: string, sql = 'SELECT @items::integer[] AS value, @n::integer AS n;') =>
-    parseQueryFile(`-- name: Entry :one\n${header}${sql}\n`).then(
-      (parsed) => parsed.queries[0]!.dimensions,
-    )
+  const parse = (header: string, sql = 'SELECT @items::integer[] AS value, @n::integer AS n;') =>
+    parseQueryFile(`-- name: Entry :one\n${header}${sql}\n`)
+  const entry = async (...args: Parameters<typeof parse>) => {
+    const parsed = await parse(...args)
+    if (!('file' in parsed)) throw new Error(`The entry does not parse: ${parsed.failure.message}`)
+    return parsed.file.queries[0]!.dimensions
+  }
+  const refusal = async (...args: Parameters<typeof parse>) => {
+    const parsed = await parse(...args)
+    return 'failure' in parsed ? parsed.failure : null
+  }
 
   it('reads parameters as the statement writes them and columns by their folded name', async () => {
     const declared = await entry(
@@ -182,12 +189,15 @@ describe('declared dimensions', () => {
     ['-- dimensions: @missing 2\n', 'has no parameter @missing'],
     ['-- dimensions: $1 2\n', 'names $1, but its parameters are named'],
   ])('refuses %j', async (header, message) => {
-    await expect(entry(header)).rejects.toThrow(message)
+    expect(await refusal(header)).toMatchObject({
+      code: 'invalid-dimensions',
+      message: expect.stringContaining(message),
+    })
   })
 
   it('refuses a declaration after the statement starts', async () => {
-    await expect(entry('', 'SELECT @items::integer[]\n-- dimensions: @items 2\n;')).rejects.toThrow(
-      'after its statement starts',
+    expect(await refusal('', 'SELECT @items::integer[]\n-- dimensions: @items 2\n;')).toMatchObject(
+      { message: expect.stringContaining('after its statement starts') },
     )
   })
 

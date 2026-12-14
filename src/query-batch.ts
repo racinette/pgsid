@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import type { QueryCodegenRoute } from './codegen/target.js'
 import {
   parseQueryFile,
-  QueryFileError,
   type ParsedQueryFile,
   type QueryDefinition,
   type QueryFileErrorCode,
@@ -17,7 +16,7 @@ export interface QuerySourceInput {
 }
 
 export interface QueryBatchDiagnostic {
-  code: QueryFileErrorCode | 'parse-error'
+  code: QueryFileErrorCode
   message: string
   start: number
   end: number
@@ -125,23 +124,10 @@ const parseSource = async (
   content: string,
   expressions: boolean,
 ): Promise<QueryParseCacheEntry> => {
-  try {
-    return { status: 'success', parsed: await parseQueryFile(content, { expressions }) }
-  } catch (error) {
-    return {
-      status: 'failure',
-      diagnostics: [
-        error instanceof QueryFileError
-          ? { code: error.code, message: error.message, start: error.start, end: error.end }
-          : {
-              code: 'parse-error',
-              message: error instanceof Error ? error.message : String(error),
-              start: 0,
-              end: 1,
-            },
-      ],
-    }
-  }
+  const parsed = await parseQueryFile(content, { expressions })
+  return 'file' in parsed
+    ? { status: 'success', parsed: parsed.file }
+    : { status: 'failure', diagnostics: [parsed.failure] }
 }
 
 const fileState = (

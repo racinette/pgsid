@@ -500,6 +500,27 @@ sql:
     )
   })
 
+  it('checks a project whose query and expression files are empty', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+    roots.push(root)
+    await Promise.all(['migrations', 'queries', 'expressions'].map((dir) => mkdir(join(root, dir))))
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  expressions: [expressions/*.sql]\n',
+      ),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE t (id int);\n'),
+      writeFile(join(root, 'queries/empty.sql'), ''),
+      writeFile(join(root, 'expressions/empty.sql'), ''),
+      writeFile(join(root, 'queries/one.sql'), '-- name: One :one\nSELECT 1 AS one;\n'),
+    ])
+    const io = output(root)
+
+    expect(await runCli(['check'], io.environment)).toBe(0)
+    expect(io.stderr()).toBe('')
+    expect(io.stdout()).toBe('pgsid: check passed\n')
+  })
+
   it('runs watch updates until shutdown and closes the runtime', async () => {
     const io = output()
     const close = vi.fn(async () => undefined)
