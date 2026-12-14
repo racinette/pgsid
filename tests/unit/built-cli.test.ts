@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import {
+  freshDatabaseArchive,
   freshDatabaseKey,
-  freshDatabaseKinds,
+  freshDatabaseOriginFile,
   type FreshDatabaseOrigin,
 } from '../../src/postgres/fresh-database.js'
 
@@ -32,15 +33,13 @@ it('generates the codegen project golden from the built command', async () => {
       (await readdir(join(repository, 'src/codegen/go/assets/fresh-database'))).sort(),
     )
     expect(bundled.filter((name) => name.startsWith('builtin-catalog-'))).not.toEqual([])
-    for (const kind of freshDatabaseKinds) {
-      const origin = JSON.parse(
-        await readFile(join(root, 'dist/fresh-database', `${kind}.json`), 'utf8'),
-      ) as FreshDatabaseOrigin
-      expect(origin).toEqual({ ...freshDatabaseKey(kind), postgres: expect.any(String) })
-      expect(
-        (await stat(join(root, 'dist/fresh-database', `${kind}.tar.gz`))).size,
-      ).toBeGreaterThan(0)
-    }
+    const origin = JSON.parse(
+      await readFile(join(root, 'dist/fresh-database', freshDatabaseOriginFile), 'utf8'),
+    ) as FreshDatabaseOrigin
+    expect(origin).toEqual({ ...freshDatabaseKey(), postgres: expect.any(String) })
+    expect(
+      (await stat(join(root, 'dist/fresh-database', freshDatabaseArchive))).size,
+    ).toBeGreaterThan(0)
     await cp(join(fixtureRoot, 'project'), join(root, 'project'), { recursive: true })
     const { stdout } = await run('node', [join(root, 'dist/bin.js'), 'generate'], {
       cwd: join(root, 'project'),

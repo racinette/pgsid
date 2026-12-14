@@ -7,14 +7,14 @@ import { PGlite, type PGliteOptions } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 
 // What a fresh database depends on besides the PostgreSQL build: whether the PL/pgSQL checker is
-// loaded into it.
+// loaded into it. Loading it writes nothing to the data directory, so both kinds start from one;
+// the extension is created in a started database.
 export type FreshDatabaseKind = 'plain' | 'plpgsql-check'
 
-// What a prebuilt data directory was made from. It stands in for initdb only where all of it
-// matches the running PGlite and the options it is created with.
+// What the prebuilt data directory was made from. It stands in for initdb only where all of it
+// matches the running PGlite.
 export interface FreshDatabaseOrigin {
   pglite: string
-  options: { extensions: Readonly<Record<string, string>> }
   postgres: string
 }
 
@@ -26,19 +26,13 @@ export function freshDatabaseOptions(kind: FreshDatabaseKind): PGliteOptions {
 
 // Every part of the origin known before the database starts; the PostgreSQL version string is
 // read from the started database.
-export function freshDatabaseKey(kind: FreshDatabaseKind): Omit<FreshDatabaseOrigin, 'postgres'> {
-  return {
-    pglite: installedVersion('@electric-sql/pglite'),
-    options: {
-      extensions:
-        kind === 'plpgsql-check'
-          ? {
-              plpgsql_check: `@electric-sql/pglite-plpgsql-check@${installedVersion('@electric-sql/pglite-plpgsql-check')}`,
-            }
-          : {},
-    },
-  }
+export function freshDatabaseKey(): Omit<FreshDatabaseOrigin, 'postgres'> {
+  return { pglite: installedVersion('@electric-sql/pglite') }
 }
+
+// The prebuilt data directory and its origin, beside the sources or the bundle.
+export const freshDatabaseArchive = 'datadir.tar.gz'
+export const freshDatabaseOriginFile = 'datadir.json'
 
 export const freshDatabaseVersionQuery = 'SELECT version() AS version'
 
@@ -60,14 +54,14 @@ export async function prepareFreshDatabase(pg: PGlite, kind: FreshDatabaseKind):
   if (kind === 'plpgsql-check') await pg.exec('CREATE EXTENSION plpgsql_check')
 }
 
-// The database the prebuilt data directory starts, or undefined where there is none or it was made
-// from anything else than what is running.
+// The database the prebuilt data directory starts with the options of a kind, or undefined where
+// there is none or it was made from anything else than what is running.
 export async function startPrebuiltDatabase(kind: FreshDatabaseKind): Promise<PGlite | undefined> {
-  const origin = readPrebuiltOrigin(kind)
+  const origin = readPrebuiltOrigin()
   if (!origin) return undefined
   const { postgres, ...key } = origin
-  if (!isDeepStrictEqual(key, freshDatabaseKey(kind))) return undefined
-  const archive = freshDatabaseAssetUrl(`${kind}.tar.gz`)
+  if (!isDeepStrictEqual(key, freshDatabaseKey())) return undefined
+  const archive = freshDatabaseAssetUrl(freshDatabaseArchive)
   if (!archive) return undefined
   const pg = await PGlite.create({
     ...freshDatabaseOptions(kind),
@@ -79,8 +73,8 @@ export async function startPrebuiltDatabase(kind: FreshDatabaseKind): Promise<PG
   return undefined
 }
 
-export function readPrebuiltOrigin(kind: FreshDatabaseKind): FreshDatabaseOrigin | undefined {
-  const url = freshDatabaseAssetUrl(`${kind}.json`)
+export function readPrebuiltOrigin(): FreshDatabaseOrigin | undefined {
+  const url = freshDatabaseAssetUrl(freshDatabaseOriginFile)
   return url ? (JSON.parse(readFileSync(url, 'utf8')) as FreshDatabaseOrigin) : undefined
 }
 

@@ -686,9 +686,13 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Found by the assessment: 13 MB of the package's 54 MB unpacked (2 MB of its 20 MB packed) was
       source maps, which Node reads only under `--enable-source-maps`. The build writes none unless
       run as `tsup --sourcemap`, and the built-command test fails on a map in the bundle.
-- [ ] Found by the assessment: the package ships two fresh data directories, `plain` and
-      `plpgsql-check`, 4.5 MB each and nearly identical. Ship one, with the other's difference applied
-      at startup or kept as a small delta.
+- [x] Found by the assessment: the package shipped two fresh data directories, `plain` and
+      `plpgsql-check`, 4.5 MB each. They differed only in what each initdb run writes anew (the control
+      file, the relation cache init files, WAL bytes, the postmaster pid), since loading plpgsql_check
+      writes nothing to the data directory; the extension is created after start. One data directory,
+      made without the extension, now starts both kinds with their own options, and its origin records
+      only the PGlite and PostgreSQL versions. The prebuilt-database suite checks each kind started
+      from it against initdb with that kind's options.
 - [ ] Found by the assessment: the CHECK evaluator crate's own `cargo check` reports about 2300
       warnings (mostly `non_snake_case` names and dead code). Generated projects allow them, so they
       reach no user; the crate itself must build clean, with any allowance stated per item and why.

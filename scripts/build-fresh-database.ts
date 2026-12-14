@@ -10,9 +10,10 @@ import {
   type PrebuiltBuiltinCatalog,
 } from '../src/postgres/builtins/prebuilt-catalog.js'
 import {
+  freshDatabaseArchive,
   freshDatabaseKey,
   freshDatabaseKinds,
-  freshDatabaseOptions,
+  freshDatabaseOriginFile,
   freshDatabaseVersionQuery,
   installedVersion,
   prepareFreshDatabase,
@@ -20,23 +21,23 @@ import {
   type FreshDatabaseOrigin,
 } from '../src/postgres/fresh-database.js'
 
-// A fresh data directory for each set of options generation creates its database with, and what it
-// was made from.
+// The fresh data directory every kind of database generation creates starts from, and what it was
+// made from.
 const freshDatabaseDirectory = fileURLToPath(
   new URL('../src/codegen/go/assets/fresh-database', import.meta.url),
 )
 
 rmSync(freshDatabaseDirectory, { recursive: true, force: true })
 mkdirSync(freshDatabaseDirectory, { recursive: true })
-for (const kind of freshDatabaseKinds) {
-  const pg = await PGlite.create(freshDatabaseOptions(kind))
+{
+  const pg = await PGlite.create()
   const archive = Buffer.from(await (await pg.dumpDataDir('none')).arrayBuffer())
   const postgres = (await pg.query<{ version: string }>(freshDatabaseVersionQuery)).rows[0]!.version
   await pg.close()
-  const origin: FreshDatabaseOrigin = { ...freshDatabaseKey(kind), postgres }
-  writeFileSync(join(freshDatabaseDirectory, `${kind}.tar.gz`), gzipSync(archive, { level: 9 }))
+  const origin: FreshDatabaseOrigin = { ...freshDatabaseKey(), postgres }
+  writeFileSync(join(freshDatabaseDirectory, freshDatabaseArchive), gzipSync(archive, { level: 9 }))
   writeFileSync(
-    join(freshDatabaseDirectory, `${kind}.json`),
+    join(freshDatabaseDirectory, freshDatabaseOriginFile),
     JSON.stringify(origin, null, 2) + '\n',
   )
 }
