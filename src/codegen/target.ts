@@ -19,9 +19,15 @@ export interface CodegenOutput {
   path: string
 }
 
+// An output of a route, with the output root it lies under: what every output under one root
+// shares, the target writes once there. An output without a root is its own.
+export interface CodegenRouteOutput extends CodegenOutput {
+  root?: string
+}
+
 export interface QueryCodegenRoute {
   target: string
-  outputs: readonly CodegenOutput[]
+  outputs: readonly CodegenRouteOutput[]
   // Set on the route of an expression file, whose entries render as expression functions.
   expressions?: true
 }

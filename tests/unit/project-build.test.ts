@@ -101,7 +101,7 @@ describe('reconcileProjectBuild', () => {
     expect(unchanged.stats).toMatchObject({
       parseCacheHits: 1,
       analysisCacheHits: 1,
-      renderCacheHits: 1,
+      renderCacheHits: 2,
     })
 
     const broken = await reconcileProjectBuild(
@@ -123,6 +123,49 @@ describe('reconcileProjectBuild', () => {
     expect(removed.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
     expect(removed.state.artifacts).toEqual({})
     expect(removed.state.held).toEqual([])
+  })
+
+  it('builds query and expression files without entries under runtime routes', async () => {
+    const config = parseConfigString(`
+      schema: migrations/*.sql
+      sql:
+        expressions: [expressions/*.sql]
+        codegen:
+          typescript:
+            queries:
+              out:
+                queries: {types: /generated, runtime: /app}
+            expressions:
+              out:
+                expressions: {types: /generated/expressions, runtime: /app/expressions}
+    `)
+    const [target] = createCodegenTargets(config, {}, { baseDirectory: '/' })
+    const update = await reconcileProjectBuild(
+      [
+        {
+          path: 'queries/empty.sql',
+          content: '-- nothing yet\n',
+          routes: [target!.routeQuery('queries/empty.sql')!],
+        },
+        {
+          path: 'queries/events.sql',
+          content: '-- name: GetEvent :one\nSELECT id FROM events WHERE id = @id;',
+          routes: [target!.routeQuery('queries/events.sql')!],
+        },
+        {
+          path: 'expressions/empty.sql',
+          content: '-- nothing yet\n',
+          routes: [target!.routeExpression!('expressions/empty.sql')!],
+        },
+      ],
+      { ...options, targets: [target!] },
+    )
+    expect(update.state.diagnostics).toEqual([])
+    expect(Object.keys(update.state.artifacts).sort()).toEqual([
+      '/app/events/GetEvent.ts',
+      '/app/pgsid/queryable.ts',
+      '/generated/events/GetEvent.d.ts',
+    ])
   })
 
   it('regenerates a query whose declared dimensions alone change, reusing its analysis', async () => {
@@ -328,7 +371,7 @@ describe('reconcileProjectBuild', () => {
       kind: 'queries',
       content: `${goHeader}package queries\n// GetEvent\n`,
     })
-    expect(update.stats.renderCacheMisses).toBe(2)
+    expect(update.stats.renderCacheMisses).toBe(3)
 
     // A file without the header is never removed again, so a target emitting one is a defect.
     const headless: CodegenTarget = {

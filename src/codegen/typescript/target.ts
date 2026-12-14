@@ -5,7 +5,12 @@ import { isAbsolute, posix, resolve, sep, join } from 'node:path'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
-import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
+import type {
+  CodegenOutput,
+  CodegenRenderResult,
+  CodegenRouteOutput,
+  CodegenTarget,
+} from '../target.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import type { CheckTypescriptConsumer } from '../../../tools/check-transpiler/typescript/prune.js'
 import type { JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
@@ -81,11 +86,6 @@ export function createTypescriptCodegenTarget(
     ...(jsonTypes ? [jsonTypes] : []),
     ...(jsonRuntime ? [jsonRuntime] : []),
   ])
-  // The runtime output root of a file's route.
-  const runtimeRoot = (path: string, routes: readonly OutputRoute[]): string | undefined => {
-    const route = routeFor(path, routes)
-    return route?.runtime ? resolve(baseDirectory, normalizePath(route.runtime)) : undefined
-  }
   let sharedResult: CodegenRenderResult<TypescriptSupportUse> | undefined
   const renderShared = (): CodegenRenderResult<TypescriptSupportUse> => {
     if (sharedResult) return sharedResult
@@ -140,8 +140,7 @@ export function createTypescriptCodegenTarget(
       const runtimeDirectory = outputPath(route.outputs, 'runtime')
       if (resolve(typesDirectory) === resolve(runtimeDirectory))
         return failure('TypeScript types and runtime must use different module destinations')
-      const root = runtimeRoot(analyses[0]?.query.path ?? '', expressionRoutes)
-      if (!root) throw new Error('A TypeScript expression route has no runtime output root')
+      const root = runtimeRoot(route.outputs) ?? runtimeDirectory
       const helper = join(supportDirectory(root), 'queryable.ts')
       try {
         const results = analyses.map((analysis) => {
@@ -211,6 +210,7 @@ export function createTypescriptCodegenTarget(
         return { artifacts: [], diagnostics: renderShared().diagnostics }
       const typesDirectory = outputPath(route.outputs, 'types')
       const runtimeDirectory = route.outputs.find((output) => output.kind === 'runtime')?.path
+      const root = runtimeRoot(route.outputs)
       const configured = routes.find(
         (item) =>
           analyses[0]?.query.path === item.source ||
@@ -224,9 +224,6 @@ export function createTypescriptCodegenTarget(
           : join(typesDirectory, 'jsonschemas'))
       if (runtimeDirectory && resolve(typesDirectory) === resolve(runtimeDirectory))
         return failure('TypeScript types and runtime must use different module destinations')
-      const root = runtimeDirectory ? runtimeRoot(analyses[0]?.query.path ?? '', routes) : undefined
-      if (runtimeDirectory && !root)
-        throw new Error('A TypeScript query route with runtime output has no runtime output root')
       const helper = root ? join(supportDirectory(root), 'queryable.ts') : undefined
       try {
         const graphs = createTypescriptJsonSchemaGraphs(config, schemas)
@@ -526,7 +523,7 @@ const outputFor = (
   path: string,
   routes: readonly OutputRoute[],
   baseDirectory: string,
-): CodegenOutput[] | undefined => {
+): CodegenRouteOutput[] | undefined => {
   const route = routeFor(path, routes)
   if (!route) return undefined
   const tail =
@@ -543,10 +540,16 @@ const outputFor = (
           {
             kind: 'runtime',
             path: resolve(baseDirectory, normalizePath(route.runtime), outputTail),
+            root: resolve(baseDirectory, normalizePath(route.runtime)),
           },
         ]
       : []),
   ]
+}
+// The runtime output root of a route, whose support directory its runtime modules import.
+const runtimeRoot = (outputs: readonly CodegenRouteOutput[]): string | undefined => {
+  const runtime = outputs.find((output) => output.kind === 'runtime')
+  return runtime && (runtime.root ?? runtime.path)
 }
 const outputPath = (outputs: readonly CodegenOutput[], kind: string): string => {
   const path = outputs.find((output) => output.kind === kind)?.path

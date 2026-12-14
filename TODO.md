@@ -756,6 +756,13 @@ expression handled and another not; the suites mostly take one feature at a time
       the generated project's `package.json` twice. `catalog-checks` writes it once in its directory;
       the two timestamp suites write it once, where they make the directory every test writes
       beneath, rather than in two tests.
+- [x] Found while fixing the above: sharing one TypeScript support directory per runtime output root
+      stopped the build of a project holding a query or expression file without entries (empty, or
+      only comments) under a route with a runtime directory ("A TypeScript query route with runtime
+      output has no runtime output root"): a render looked its root up in the config again, by the
+      path of its file's first entry. A route's runtime output now carries its output root and the
+      render reads it there; an output that names none is its own root. Tested with an empty query
+      file and an empty expression file beside a query of the same root.
 
 ## After the release (not planned)
 

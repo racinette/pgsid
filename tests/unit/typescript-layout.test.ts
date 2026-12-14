@@ -53,7 +53,11 @@ describe('TypeScript declaration and runtime configuration', () => {
     )!
     expect(target.routeQuery('queries/admin/events.sql')?.outputs).toEqual([
       { kind: 'types', path: '/workspace/packages/types/queries/admin/events' },
-      { kind: 'runtime', path: '/workspace/apps/api/db/queries/admin/events' },
+      {
+        kind: 'runtime',
+        path: '/workspace/apps/api/db/queries/admin/events',
+        root: '/workspace/apps/api/db/queries',
+      },
     ])
     expect(target.routeQuery('queries/reports/Monthly.sql')?.outputs).toEqual([
       { kind: 'types', path: '/workspace/packages/types/reports/Monthly' },

@@ -60,7 +60,11 @@ describe('discoverQueryFiles', () => {
     ])
     expect(files[1]!.routes[0]!.outputs).toEqual([
       { kind: 'types', path: join(root, 'generated/account-types/get') },
-      { kind: 'runtime', path: join(root, 'generated/account-runtime/get') },
+      {
+        kind: 'runtime',
+        path: join(root, 'generated/account-runtime/get'),
+        root: join(root, 'generated/account-runtime'),
+      },
     ])
     expect(files[2]!.routes).toEqual([])
     expect(files[3]!.routes[0]!.outputs).toEqual([
