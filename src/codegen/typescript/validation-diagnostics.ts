@@ -257,6 +257,11 @@ export const diagnosticHelperDeclarations = (): ts.Statement[] => {
 
 export const queryValidationErrorDeclarations = (): ts.Statement[] => {
   const issues = identifier('issues')
+  const fields: (readonly [string, () => ts.TypeNode])[] = [
+    ['query', stringType],
+    ['column', stringType],
+    ['issues', () => parseType('readonly ValidationIssue[]')],
+  ]
   return [
     factory.createTypeAliasDeclaration(
       [exportModifier],
@@ -287,31 +292,12 @@ export const queryValidationErrorDeclarations = (): ts.Statement[] => {
           undefined,
           string('validation'),
         ),
+        ...fields.map(([name, type]) =>
+          factory.createPropertyDeclaration([readonlyModifier], name, undefined, type(), undefined),
+        ),
         factory.createConstructorDeclaration(
           undefined,
-          [
-            factory.createParameterDeclaration(
-              [readonlyModifier],
-              undefined,
-              'query',
-              undefined,
-              stringType(),
-            ),
-            factory.createParameterDeclaration(
-              [readonlyModifier],
-              undefined,
-              'column',
-              undefined,
-              stringType(),
-            ),
-            factory.createParameterDeclaration(
-              [readonlyModifier],
-              undefined,
-              'issues',
-              undefined,
-              parseType('readonly ValidationIssue[]'),
-            ),
-          ],
+          fields.map(([name, type]) => parameter(name, type())),
           factory.createBlock(
             [
               factory.createExpressionStatement(
@@ -354,6 +340,9 @@ export const queryValidationErrorDeclarations = (): ts.Statement[] => {
                 ]),
               ),
               assign(property(factory.createThis(), 'name'), string('QueryValidationError')),
+              ...fields.map(([name]) =>
+                assign(property(factory.createThis(), name), identifier(name)),
+              ),
             ],
             true,
           ),

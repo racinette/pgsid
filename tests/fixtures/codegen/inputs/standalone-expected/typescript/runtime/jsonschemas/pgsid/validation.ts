@@ -18,8 +18,14 @@ export type ValidationResult = {
 };
 export class QueryValidationError extends Error {
     readonly kind = "validation";
-    constructor(readonly query: string, readonly column: string, readonly issues: readonly ValidationIssue[]) {
+    readonly query: string;
+    readonly column: string;
+    readonly issues: readonly ValidationIssue[];
+    constructor(query: string, column: string, issues: readonly ValidationIssue[]) {
         super("Invalid " + query + "." + column + ": " + issues.map(issue => (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message).join("; "));
         this.name = "QueryValidationError";
+        this.query = query;
+        this.column = column;
+        this.issues = issues;
     }
 }

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { buildProject, ProjectRuntime } from '../../src/project-runtime.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 const roots: string[] = []
 
@@ -139,18 +140,8 @@ describe('generated TypeScript project', () => {
       `,
     )
 
-    const files = await typescriptFiles(join(root, 'generated'))
-    const program = ts.createProgram(files, {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      noEmit: true,
-      strict: true,
-      skipLibCheck: true,
-      types: [],
-    })
-    const diagnostics = ts.getPreEmitDiagnostics(program)
-    expect(formatDiagnostics(diagnostics)).toBe('')
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics(await typescriptFiles(join(root, 'generated')))).toEqual([])
   })
   it('compiles catalog types and recursive JSON schemas with query-only output', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-query-only-'))
@@ -211,39 +202,31 @@ describe('generated TypeScript project', () => {
       import type {GetEventRow} from './events/GetEvent.js';
       import type {Document} from './jsonschemas/Document.js';
       declare const row: GetEventRow;
-      const id: bigint & {readonly __brand: 'public.event_id'} = row.id;
-      const child: (bigint & {readonly __brand: 'public.child_id'}) | null = row.child;
-      const state: 'ready' | 'done' = row.state;
-      const numbers: GetEventRow['numbers'] = [1, null];
-      const container: {
+      export const id: bigint & {readonly __brand: 'public.event_id'} = row.id;
+      export const child: (bigint & {readonly __brand: 'public.child_id'}) | null = row.child;
+      export const state: 'ready' | 'done' = row.state;
+      export const numbers: GetEventRow['numbers'] = [1, null];
+      export const container: {
         readonly text: string;
         value(): {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error};
       } = row.payload;
-      const read = row.payload.value();
-      const payload: Document | undefined = read.ok ? read.value : undefined;
+      export const read = row.payload.value();
+      export const payload: Document | undefined = read.ok ? read.value : undefined;
       // @ts-expect-error A JSON column holds a container, not a plain value.
-      const plainPayload: GetEventRow['payload'] = {id: 1};
-      const valid: Document = {id: 1, next: {id: 2, next: {id: 3}}};
+      export const plainPayload: GetEventRow['payload'] = {id: 1};
+      export const valid: Document = {id: 1, next: {id: 2, next: {id: 3}}};
       // @ts-expect-error Native domains remain branded in query-only output.
-      const invalidId: GetEventRow['id'] = 1n;
+      export const invalidId: GetEventRow['id'] = 1n;
       // @ts-expect-error Enum values remain constrained in query-only output.
-      const invalidState: GetEventRow['state'] = 'missing';
+      export const invalidState: GetEventRow['state'] = 'missing';
       // @ts-expect-error Nested domain types remain distinct.
-      const parent: GetEventRow['id'] = row.child;
+      export const parent: GetEventRow['id'] = row.child;
       // @ts-expect-error Deep recursive schema values remain constrained.
-      const invalidPayload: Document = {id: 1, next: {id: 2, next: {id: 'bad'}}};
+      export const invalidPayload: Document = {id: 1, next: {id: 2, next: {id: 'bad'}}};
     `,
     )
-    const program = ts.createProgram(await typescriptFiles(join(root, 'generated')), {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      strict: true,
-      noEmit: true,
-      skipLibCheck: false,
-      types: [],
-    })
-    expect(formatDiagnostics(ts.getPreEmitDiagnostics(program))).toBe('')
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics(await typescriptFiles(join(root, 'generated')))).toEqual([])
   })
   it('executes separately generated validators and honors checking defaults, overrides, and output removal', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-runtime-layout-'))
@@ -315,14 +298,7 @@ describe('generated TypeScript project', () => {
         expect(update.state.diagnostics).toEqual([])
         const declarations = await typescriptFiles(join(root, 'packages/types'))
         expect(declarations.every((path) => path.endsWith('.d.ts'))).toBe(true)
-        const program = ts.createProgram(declarations, {
-          strict: true,
-          noEmit: true,
-          types: [],
-          module: ts.ModuleKind.ESNext,
-          moduleResolution: ts.ModuleResolutionKind.Bundler,
-        })
-        expect(formatDiagnostics(ts.getPreEmitDiagnostics(program))).toBe('')
+        expect(strictestDiagnostics(declarations)).toEqual([])
         for (const path of [
           ...(await typescriptFiles(join(root, 'backend'))),
           ...(await typescriptFiles(join(root, 'packages/validation'))),
@@ -348,16 +324,7 @@ describe('generated TypeScript project', () => {
           ...(await typescriptFiles(join(root, 'backend'))),
           ...(await typescriptFiles(join(root, 'packages/validation'))),
         ]
-        const runtimeProgram = ts.createProgram(runtimeFiles, {
-          strict: true,
-          noEmit: true,
-          skipLibCheck: false,
-          types: [],
-          module: ts.ModuleKind.ESNext,
-          moduleResolution: ts.ModuleResolutionKind.Bundler,
-          target: ts.ScriptTarget.ES2022,
-        })
-        expect(formatDiagnostics(ts.getPreEmitDiagnostics(runtimeProgram))).toBe('')
+        expect(strictestDiagnostics(runtimeFiles)).toEqual([])
         const script = `
           import assert from 'node:assert/strict';
           import * as query from './backend/queries/events/GetEvent.js';
@@ -416,6 +383,8 @@ describe('generated TypeScript project', () => {
             }
           };
           await check(valid, valid, false);
+          // A row of other columns than the query's is output its decoders cannot read.
+          await assert.rejects(getEvent({queryText: async () => ({rows: [['1', '{}']], rowCount: 1})}), /The server returned 2 columns where the query returns 3/);
           await check(invalid, valid, ${override ? "'payload'" : 'false'});
           await check(valid, invalid, ${automatic ? "'audit'" : 'false'});
         `
@@ -465,10 +434,3 @@ const typescriptFiles = async (directory: string): Promise<string[]> => {
   )
   return nested.flat().sort()
 }
-
-const formatDiagnostics = (diagnostics: readonly ts.Diagnostic[]): string =>
-  ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-    getCanonicalFileName: (path) => path,
-    getCurrentDirectory: () => process.cwd(),
-    getNewLine: () => '\n',
-  })

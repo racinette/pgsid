@@ -1859,7 +1859,6 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
         unresolvedFlavor = langruntime.checkedI32(2);
     }
     if (input.kind === "NonNull") {
-        const maximum: JsonbKnowledge = copyJsonbKnowledge(input.value);
         if (pretty) {
             return textUnresolved(unresolvedFlavor);
         }

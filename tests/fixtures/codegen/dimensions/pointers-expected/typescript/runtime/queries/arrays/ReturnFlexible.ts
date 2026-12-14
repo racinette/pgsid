@@ -118,10 +118,12 @@ export async function returnFlexible(db: pgsid.Queryable, params: ReturnFlexible
     const input2 = encodeInt(params["id"], "id");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
-    const result = await pgsid.queryResult(db, returnFlexibleSql, [input1, input2]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, returnFlexibleSql, [input1, input2], 1);
     if (!result.ok)
         return result;
-    const values = result.value.rows[0];
+    const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
     const row = { "flexible": decodeArray(values[0], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };

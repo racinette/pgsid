@@ -75,7 +75,7 @@ import {
   transpileCheckRustTypescriptFiles,
   typescriptRuntimeName,
 } from '../../shared/check-rust-transpile.js'
-import { exportModifier, factory, identifier, printFile } from '../ast.js'
+import { exportModifier, factory, identifier, printFile, printUsedFile } from '../ast.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
 
@@ -202,6 +202,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     parameterReads?: boolean
     // Whether statements walk container parameters holding constrained domains.
     parameterDomainReads?: boolean
+    // Whether the checks are part of a query's module, which keeps only what it uses of them.
+    embedded?: boolean
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -2317,7 +2319,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       : null
   const rustParts: CheckRustParts | null = rustGroupParts
   return {
-    checks: printFile([
+    checks: (options.embedded ? printFile : printUsedFile)([
       ...(rustGroup.source
         ? [
             factory.createImportDeclaration(
@@ -2830,7 +2832,14 @@ function checkRustInvalid(name?: string): never { throw new TypeError(name === u
 // the check of a domain within the value that is false, where that refuses it, with the domain as
 // the server's message prints it.
 class CheckReadFault {
-  constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: { readonly owner: string; readonly constraint: string; readonly domain: string }) {}
+  readonly failure: CheckFailure | CheckInputError
+  readonly input: string | undefined
+  readonly check: { readonly owner: string; readonly constraint: string; readonly domain: string } | undefined
+  constructor(failure: CheckFailure | CheckInputError, input?: string, check?: { readonly owner: string; readonly constraint: string; readonly domain: string }) {
+    this.failure = failure
+    this.input = input
+    this.check = check
+  }
 }
 function checkRustMalformed(name: string): CheckReadFault {
   return new CheckReadFault({ kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' })
@@ -3569,7 +3578,7 @@ function checkRustNullnessOf(row: object, name: string, read: () => { kind: stri
   return value instanceof CheckReadFault ? value : _checkRust.makeBoolValue(false)
 }
 // A captured label is one the server encoding holds, so it converts from a UTF8 client.
-function checkRustEnum(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1', labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
+function checkRustEnum(row: object, name: string, clientUtf8: boolean, _serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1', labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.enumUnknown()
   if (input.value === null) return _checkRust.enumNull()
@@ -3602,7 +3611,6 @@ function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: r
       error: { kind: 'sql', code: value.value.state.toString(36).toUpperCase().padStart(5, '0'), message: _checkRust.sqlErrorMessage(value.value).message },
     }
   }
-  throw new Error('invalid Rust CHECK outcome')
 }
 // Why an undecided check is so where its evaluation met a text longer than the JavaScript engine
 // holds, which the runtime counts as it answers unknown for one: that, and not what the

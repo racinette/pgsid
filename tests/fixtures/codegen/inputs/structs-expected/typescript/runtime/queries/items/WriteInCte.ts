@@ -103,10 +103,12 @@ export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams):
         if (!isWriteInCteParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCteParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await pgsid.queryResult(db, writeInCteSql, [jsonInput1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, writeInCteSql, [jsonInput1], 1);
     if (!result.ok)
         return result;
-    const values = result.value.rows[0];
+    const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
     const row = { "payload": decodeJson(values[0]) };

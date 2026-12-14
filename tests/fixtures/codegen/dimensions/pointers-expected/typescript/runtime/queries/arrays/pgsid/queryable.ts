@@ -55,16 +55,26 @@ export type QueryText = {
 };
 export class SqlError<Code extends string = string> extends Error {
     readonly kind = "sql";
-    constructor(readonly code: Code, message: string, readonly owner?: string, readonly constraint?: string, readonly cause?: unknown) {
+    readonly code: Code;
+    readonly owner: string | undefined;
+    readonly constraint: string | undefined;
+    override readonly cause: unknown;
+    constructor(code: Code, message: string, owner?: string, constraint?: string, cause?: unknown) {
         super(message);
         this.name = "SqlError";
+        this.code = code;
+        this.owner = owner;
+        this.constraint = constraint;
+        this.cause = cause;
     }
 }
 export class DriverError extends Error {
     readonly kind = "driver";
-    constructor(readonly cause: unknown) {
+    override readonly cause: unknown;
+    constructor(cause: unknown) {
         super(cause instanceof Error ? cause.message : String(cause));
         this.name = "DriverError";
+        this.cause = cause;
     }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError | ConversionError;
@@ -75,9 +85,11 @@ export type ParameterReadingFailure = {
 };
 export class UndecidedDatabaseError extends Error {
     readonly kind = "database";
-    constructor(reason: string, readonly waits: readonly string[] = []) {
+    readonly waits: readonly string[];
+    constructor(reason: string, waits: readonly string[] = []) {
         super(reason);
         this.name = "UndecidedDatabaseError";
+        this.waits = waits;
     }
 }
 export class UnsupportedError extends Error {
@@ -89,9 +101,11 @@ export class UnsupportedError extends Error {
 }
 export class ConversionError extends Error {
     readonly kind = "conversion";
-    constructor(message: string, readonly cause?: unknown) {
+    override readonly cause: unknown;
+    constructor(message: string, cause?: unknown) {
         super(message);
         this.name = "ConversionError";
+        this.cause = cause;
     }
 }
 export type ExpressionError = SqlError | UndecidedDatabaseError | UnsupportedError | ConversionError;
@@ -102,6 +116,15 @@ export async function queryResult(db: Queryable, sql: string, values: readonly (
     catch (error) {
         return { ok: false, error: queryFailure(error) };
     }
+}
+export async function queryRows<Row extends readonly (string | null)[]>(db: Queryable, sql: string, values: readonly (string | null)[], columns: Row["length"]): Promise<Result<readonly Row[], SqlError | DriverError>> {
+    const result = await queryResult(db, sql, values);
+    if (!result.ok)
+        return result;
+    for (const row of result.value.rows)
+        if (row.length !== columns)
+            throw new Error("The server returned " + row.length + " columns where the query returns " + columns);
+    return { ok: true, value: result.value.rows as readonly Row[] };
 }
 function queryFailure(error: unknown): SqlError | DriverError {
     if (typeof error !== "object" || error === null)
@@ -204,8 +227,14 @@ export type ValidationResult = {
 };
 export class QueryValidationError extends Error {
     readonly kind = "validation";
-    constructor(readonly query: string, readonly column: string, readonly issues: readonly ValidationIssue[]) {
+    readonly query: string;
+    readonly column: string;
+    readonly issues: readonly ValidationIssue[];
+    constructor(query: string, column: string, issues: readonly ValidationIssue[]) {
         super("Invalid " + query + "." + column + ": " + issues.map(issue => (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message).join("; "));
         this.name = "QueryValidationError";
+        this.query = query;
+        this.column = column;
+        this.issues = issues;
     }
 }

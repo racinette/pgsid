@@ -41,9 +41,11 @@ const numericBrand = Symbol.for("pgsid.numeric");
 const numericTexts = new WeakMap<object, string>();
 class NumericSqlError extends Error implements PgsidNumericError {
   readonly kind = "sql";
-  constructor(readonly code: string, message: string) {
+  readonly code: string;
+  constructor(code: string, message: string) {
     super(message);
     this.name = "SqlError";
+    this.code = code;
   }
 }
 function numericResult(value: runtime.NumericValue): PgsidNumericResult {

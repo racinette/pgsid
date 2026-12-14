@@ -29,7 +29,14 @@ import {
   withTypescriptJsonValue,
   type TypescriptCodec,
 } from './sql/codecs.js'
-import { exportModifier, factory, importDeclarations, nullableType, printFile } from './ast.js'
+import {
+  exportModifier,
+  factory,
+  importDeclarations,
+  nullableType,
+  printFile,
+  printUsedFile,
+} from './ast.js'
 import {
   camelCase,
   codecStatements,
@@ -679,7 +686,7 @@ export function renderTypescriptExpressionArtifacts(
       factory.createStringLiteral(specifier),
     )
   const runtime = withTypescriptJsonValue(
-    printFile([
+    printUsedFile([
       namedImport(typeNames, options.typesModuleSpecifier, true),
       factory.createExportDeclaration(
         undefined,

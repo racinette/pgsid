@@ -225,6 +225,19 @@ class LocalBindings extends Map<
   }
 }
 
+// Whether lowered statements read a local. Each local's name is unique along its scope chain, so a
+// mention outside member and property names is a read of that local.
+function readsLocal(nodes: readonly ts.Node[], name: string): boolean {
+  const reads = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node)) return node.text === name
+    if (ts.isPropertyAccessExpression(node)) return reads(node.expression)
+    if (ts.isPropertyAssignment(node))
+      return (ts.isComputedPropertyName(node.name) && reads(node.name)) || reads(node.initializer)
+    return ts.forEachChild(node, (child) => reads(child) || undefined) === true
+  }
+  return nodes.some(reads)
+}
+
 // `text.chars().collect()`: a text's characters, one element each.
 function collectedCharacters(value: Expr): Expr | undefined {
   return value.kind === 'method-call' &&
@@ -1290,11 +1303,12 @@ class Transpiler {
         const source = this.expression(value.source, locals)
         const branchLocals = new LocalBindings(locals)
         const bindings: ts.Statement[] = []
+        let bound: string | undefined
         if (value.payloadBinding !== null) {
           if (!payload) throw new Error('unit variant has no payload')
           if (typeof value.payloadBinding !== 'string' || !value.payloadBinding.length)
             throw new Error('if-let payload binding must be a name or null')
-          const bound = branchLocals.bind(value.payloadBinding, this.path(payload))
+          bound = branchLocals.bind(value.payloadBinding, this.path(payload))
           bindings.push(
             f.createVariableStatement(
               undefined,
@@ -1312,6 +1326,7 @@ class Transpiler {
             ),
           )
         }
+        const body = this.statements(value.body, branchLocals)
         result.push(
           f.createIfStatement(
             comparison(
@@ -1319,7 +1334,11 @@ class Transpiler {
               ts.SyntaxKind.EqualsEqualsEqualsToken,
               f.createStringLiteral(value.variant),
             ),
-            f.createBlock([...bindings, ...this.statements(value.body, branchLocals)], true),
+            // A payload the branch never reads, as Rust's `_name` binds it, is not copied out.
+            f.createBlock(
+              [...(bound !== undefined && readsLocal(body, bound) ? bindings : []), ...body],
+              true,
+            ),
           ),
         )
       } else if (value.kind === 'if') {
@@ -1699,11 +1718,25 @@ class Transpiler {
           body.push(...this.statements(item.body, locals))
           this.lowering = undefined
           this.returningOpaque = false
-          lowered.push({ at: declarations.length, item, parameters, body })
+          // A parameter the function never reads, as Rust's `_name` declares it, is named as unused.
+          const read = parameters.map((declaration) =>
+            ts.isIdentifier(declaration.name) && !readsLocal(body, declaration.name.text)
+              ? f.updateParameterDeclaration(
+                  declaration,
+                  declaration.modifiers,
+                  declaration.dotDotDotToken,
+                  `_${declaration.name.text}`,
+                  declaration.questionToken,
+                  declaration.type,
+                  declaration.initializer,
+                )
+              : declaration,
+          )
+          lowered.push({ at: declarations.length, item, parameters: read, body })
           declarations.push(
             this.function(
               this.names.get(item.name)!,
-              parameters,
+              read,
               this.type(item.returnType),
               body,
               item.visibility,
@@ -1738,9 +1771,67 @@ class Transpiler {
         item.visibility,
       )
     }
-    const output = f.updateSourceFile(source, declarations)
+    const output = f.updateSourceFile(source, readDeclarations(declarations, source.statements))
     return ts.createPrinter({ newLine: ts.NewLineKind.LineFeed }).printFile(output)
   }
+}
+
+// The declarations without the private functions, constants and types nothing exported reaches,
+// such as the copy and comparison helpers of records no lowered code copies or compares. The
+// language prelude's declarations are all public, exported or not.
+function readDeclarations(
+  declarations: readonly ts.Statement[],
+  prelude: readonly ts.Statement[],
+): ts.Statement[] {
+  const exported = (statement: ts.Statement): boolean =>
+    ts.canHaveModifiers(statement) &&
+    (ts.getModifiers(statement) ?? []).some(
+      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+    )
+  const names = (statement: ts.Statement): string[] =>
+    exported(statement)
+      ? []
+      : (ts.isFunctionDeclaration(statement) ||
+            ts.isInterfaceDeclaration(statement) ||
+            ts.isTypeAliasDeclaration(statement)) &&
+          statement.name
+        ? [statement.name.text]
+        : ts.isVariableStatement(statement)
+          ? statement.declarationList.declarations.map((declaration) =>
+              ts.isIdentifier(declaration.name) ? declaration.name.text : '',
+            )
+          : []
+  const declaring = new Map<string, ts.Statement[]>()
+  for (const statement of declarations)
+    for (const name of names(statement)) {
+      if (!name) continue
+      declaring.set(name, [...(declaring.get(name) ?? []), statement])
+    }
+  const removable = (statement: ts.Statement): boolean => {
+    if (prelude.includes(statement)) return false
+    const declared = names(statement)
+    return declared.length > 0 && declared.every(Boolean)
+  }
+  const kept = new Set(declarations.filter((statement) => !removable(statement)))
+  const pending = [...kept]
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node))
+      for (const statement of declaring.get(node.text) ?? [])
+        if (!kept.has(statement)) {
+          kept.add(statement)
+          pending.push(statement)
+        }
+    ts.forEachChild(node, visit)
+  }
+  while (pending.length) {
+    const statement = pending.pop()!
+    if (ts.isFunctionDeclaration(statement)) {
+      statement.parameters.forEach(visit)
+      if (statement.type) visit(statement.type)
+      if (statement.body) visit(statement.body)
+    } else ts.forEachChild(statement, visit)
+  }
+  return declarations.filter((statement) => kept.has(statement))
 }
 
 export function transpile(

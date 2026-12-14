@@ -177,7 +177,9 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(runtime).toContain(
       'export async function getEvent(db: Queryable, params: GetEventParams)',
     )
-    expect(runtime).toContain('queryResult(db, getEventSql, [encodeBigint(params["id"], "id")])')
+    expect(runtime).toContain(
+      'queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [encodeBigint(params["id"], "id")], 2)',
+    )
     expect(runtime).toContain(
       'const row = { "id": decodeBigint(values[0]), "actor": decodeJson(values[1]) };',
     )

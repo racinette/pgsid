@@ -57,6 +57,7 @@ import {
   parseType,
   propertyName,
   unionType,
+  printUsedFile,
 } from './ast.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
@@ -220,6 +221,7 @@ export function renderTypescriptQueryArtifacts(
     'DriverError',
     'ConversionError',
     'queryResult',
+    'queryRows',
     'queryFailure',
     'pgsid',
     '_jsonSchemas',
@@ -323,6 +325,7 @@ export function renderTypescriptQueryArtifacts(
       ),
       parameterDomainReads: containerDomains.length > 0,
       columnMappings: config.sql.codegen?.typescript?.mappings.column,
+      embedded: true,
       ...(options.deferCheckRust ? { deferRust: true } : {}),
     },
   )
@@ -355,7 +358,7 @@ export function renderTypescriptQueryArtifacts(
       )
     : []
   const runtime = withTypescriptJsonValue(
-    printFile([
+    printUsedFile([
       ...zodImport,
       ...(typeNames.length
         ? [namedImport(typeNames, options.typesModuleSpecifier ?? './types.js', true)]
@@ -2180,11 +2183,38 @@ const renderWrapper = (
         ),
       ),
     )
-  const query = factory.createCallExpression(runtime('queryResult'), undefined, [
-    factory.createIdentifier('db'),
-    factory.createIdentifier(sqlName),
-    values,
-  ])
+  const command = analysis.query.definition.command
+  const returnsRows = command !== 'exec' && command !== 'execrows'
+  // A query returning rows reads each as a tuple of its columns' text, so every column it decodes
+  // is one the row holds.
+  const query = returnsRows
+    ? factory.createCallExpression(
+        runtime('queryRows'),
+        [
+          factory.createTypeOperatorNode(
+            ts.SyntaxKind.ReadonlyKeyword,
+            factory.createTupleTypeNode(
+              outputCodecs.map(() =>
+                unionType([
+                  factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+                  factory.createLiteralTypeNode(factory.createNull()),
+                ]),
+              ),
+            ),
+          ),
+        ],
+        [
+          factory.createIdentifier('db'),
+          factory.createIdentifier(sqlName),
+          values,
+          factory.createNumericLiteral(outputCodecs.length),
+        ],
+      )
+    : factory.createCallExpression(runtime('queryResult'), undefined, [
+        factory.createIdentifier('db'),
+        factory.createIdentifier(sqlName),
+        values,
+      ])
   const result = factory.createIdentifier('result')
   const text = factory.createPropertyAccessExpression(result, 'value')
   // A failed statement is returned as it is; its error is already one a query can return.
@@ -2198,7 +2228,6 @@ const renderWrapper = (
       factory.createReturnStatement(result),
     ),
   ]
-  const command = analysis.query.definition.command
   let returnType: ts.TypeNode
   let statements: ts.Statement[]
   if (command === 'exec') {
@@ -2229,10 +2258,7 @@ const renderWrapper = (
               'values',
               undefined,
               undefined,
-              factory.createElementAccessExpression(
-                factory.createPropertyAccessExpression(text, 'rows'),
-                0,
-              ),
+              factory.createElementAccessExpression(text, 0),
             ),
           ],
           ts.NodeFlags.Const,
@@ -2276,7 +2302,7 @@ const renderWrapper = (
           [factory.createVariableDeclaration('values')],
           ts.NodeFlags.Const,
         ),
-        factory.createPropertyAccessExpression(text, 'rows'),
+        text,
         factory.createBlock(
           [
             rowDeclaration(decodedRow(factory.createIdentifier('values'))),

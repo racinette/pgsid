@@ -115,11 +115,13 @@ export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams):
     const input1 = encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const result = await pgsid.queryResult(db, returnManySql, [input1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, returnManySql, [input1], 1);
     if (!result.ok)
         return result;
     const rows: ReturnManyRow[] = [];
-    for (const values of result.value.rows) {
+    for (const values of result.value) {
         const row = { "flexible": decodeArray(values[0], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
         rows.push(row as ReturnManyRow);
     }

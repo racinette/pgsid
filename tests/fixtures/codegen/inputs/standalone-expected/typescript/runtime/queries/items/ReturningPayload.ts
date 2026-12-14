@@ -103,10 +103,12 @@ export async function returningPayload(db: pgsid.Queryable, params: ReturningPay
         if (!isReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await pgsid.queryResult(db, returningPayloadSql, [jsonInput1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, returningPayloadSql, [jsonInput1], 1);
     if (!result.ok)
         return result;
-    const values = result.value.rows[0];
+    const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
     const row = { "payload": decodeJson(values[0]) };

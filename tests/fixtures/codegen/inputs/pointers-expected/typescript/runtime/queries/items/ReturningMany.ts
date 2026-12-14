@@ -103,11 +103,13 @@ export async function returningMany(db: pgsid.Queryable, params: ReturningManyPa
         if (!isReturningManyParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await pgsid.queryResult(db, returningManySql, [jsonInput1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, returningManySql, [jsonInput1], 1);
     if (!result.ok)
         return result;
     const rows: ReturningManyRow[] = [];
-    for (const values of result.value.rows) {
+    for (const values of result.value) {
         const row = { "payload": decodeJson(values[0]) };
         row["payload"] = checkedJson(row["payload"], (value: unknown) => isReturningManyPayload(value) ? null : new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyPayload(value).issues));
         rows.push(row as ReturningManyRow);

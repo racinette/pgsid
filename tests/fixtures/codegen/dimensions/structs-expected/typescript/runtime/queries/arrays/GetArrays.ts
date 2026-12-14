@@ -85,10 +85,17 @@ export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): P
     const input1 = encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const result = await pgsid.queryResult(db, getArraysSql, [input1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string | null
+    ]>(db, getArraysSql, [input1], 6);
     if (!result.ok)
         return result;
-    const values = result.value.rows[0];
+    const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
     const row = { "ordinary": decodeArray(values[0], decodeInt, ",", [1], "the default of one array dimension"), "matrix": decodeArray(values[1], decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": decodeArray(values[2], decodeInt, ",", [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": decodeArray(values[3], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": decodeArray(values[4], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": decodeArray(values[5], decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };

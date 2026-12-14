@@ -3800,7 +3800,6 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
         unresolvedFlavor = langruntime.checkedI32(2);
     }
     if (input.kind === "NonNull") {
-        const maximum: JsonbKnowledge = copyJsonbKnowledge(input.value);
         if (pretty) {
             return textUnresolved(unresolvedFlavor);
         }
@@ -4793,7 +4792,6 @@ export function copyArrayElement(value: ArrayElement): ArrayElement {
 export function arrayElementFamily(input: ArrayElement): number {
     input = copyArrayElement(input);
     if (input.kind === "JsonbNonNull") {
-        const maximum: JsonbKnowledge = copyJsonbKnowledge(input.value);
         return 12;
     }
     if (input.kind === "JsonNonNull") {

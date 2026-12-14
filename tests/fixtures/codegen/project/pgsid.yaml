@@ -34,6 +34,7 @@ types:
 
 sql:
   paths: [queries/**/*.sql]
+  expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
     typescript:
@@ -44,12 +45,18 @@ sql:
       jsonSchemas:
         types: generated/typescript/types/jsonschemas
         runtime: generated/typescript/runtime/jsonschemas
-      schema: { outDir: generated/typescript/types/schema }
+      schema: { outDir: generated/typescript/types/schema, zod: true }
       queries:
+        zod: true
         out:
           queries:
             types: generated/typescript/types/queries
             runtime: generated/typescript/runtime/queries
+      expressions:
+        out:
+          expressions:
+            types: generated/typescript/types/expressions
+            runtime: generated/typescript/runtime/expressions
     go:
       mappings:
         column:

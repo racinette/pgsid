@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import ts from 'typescript'
 import { parseSql } from '../../src/ast.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { planCheckInputs, planCheckWrite } from '../../src/codegen/shared/check-inputs.js'
@@ -15,6 +14,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import type { WriteValueLineage, ValueLineage } from '../../src/query/value-lineage.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 let db: PGlite
 let catalog: CatalogSnapshot
@@ -329,18 +329,9 @@ describe('CHECK write boundary', () => {
         join(root, 'usage.ts'),
         'import type { PublicCheckBoundaryCheckInput } from "./public/checks.js"; const partial: PublicCheckBoundaryCheckInput = { i: null }; void partial; // @ts-expect-error wrong scalar\nconst invalid: PublicCheckBoundaryCheckInput = { i: "bad" }; void invalid',
       )
-      const program = ts.createProgram([join(root, 'public/checks.ts'), join(root, 'usage.ts')], {
-        strict: true,
-        noEmit: true,
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
-        moduleResolution: ts.ModuleResolutionKind.Bundler,
-        types: [],
-      })
+      await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
       expect(
-        ts
-          .getPreEmitDiagnostics(program)
-          .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')),
+        strictestDiagnostics([join(root, 'public/checks.ts'), join(root, 'usage.ts')]),
       ).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })

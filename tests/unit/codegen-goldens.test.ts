@@ -1,11 +1,11 @@
 import { execFile, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
-import ts from 'typescript'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 const fixtureRoot = fileURLToPath(new URL('../fixtures/codegen', import.meta.url))
 const projects: {
@@ -308,25 +309,20 @@ fn main() {}
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])
 
-      if (project.nativeTests || project.typescriptTests) {
-        const sourceFiles = (await walk(join(root, 'generated/typescript'))).filter((path) =>
-          path.endsWith('.ts'),
+      // Every project's generated TypeScript compiles under the strictest settings a project uses.
+      const typescriptFiles = existsSync(join(root, 'generated/typescript'))
+        ? (await walk(join(root, 'generated/typescript'))).filter((path) => path.endsWith('.ts'))
+        : []
+      if (typescriptFiles.length) {
+        if (project.nativeTests || project.typescriptTests)
+          typescriptFiles.push(join(root, 'typescript-usage.ts'))
+        await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+        // Zod schemas import the project's zod.
+        await symlink(
+          fileURLToPath(new URL('../../node_modules', import.meta.url)),
+          join(root, 'node_modules'),
         )
-        sourceFiles.push(join(root, 'typescript-usage.ts'))
-        const program = ts.createProgram(sourceFiles, {
-          target: ts.ScriptTarget.ES2022,
-          module: ts.ModuleKind.ESNext,
-          moduleResolution: ts.ModuleResolutionKind.Bundler,
-          noEmit: true,
-          strict: true,
-          skipLibCheck: false,
-          types: [],
-        })
-        expect(
-          ts
-            .getPreEmitDiagnostics(program)
-            .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')),
-        ).toEqual([])
+        expect(strictestDiagnostics(typescriptFiles)).toEqual([])
       }
       const actual = await fileTree(join(root, 'generated'))
       if (process.env['UPDATE_CODEGEN_GOLDENS'] === '1') {

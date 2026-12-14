@@ -637,6 +637,20 @@ expression handled and another not; the suites mostly take one feature at a time
       That project, the codegen golden project, now takes 3.7 s and 0.81 GB for all three targets, and
       2.5 to 3.0 s and 0.72 to 0.78 GB for each target alone (medians of five; breakdown in 2a).
 - [ ] A fresh release-readiness assessment once the above are done.
+- [x] Found by the assessment (2026-12-14), following the README quickstart with the packed build:
+      generated TypeScript compiled under `strict` only. It now compiles under every stricter option at
+      once (`@tsconfig/strictest`'s, Node's type stripping, `verbatimModuleSyntax`), resolved as
+      `nodenext` and as `bundler`: a query reads its rows as tuples of its columns, checked as they
+      arrive; the error classes declare their fields, `cause` as an override; modules assembled from
+      shared parts keep only the declarations and imports they use; the evaluator's translation names
+      unread bindings and parameters as unused and drops private items nothing reaches; a schema's zod
+      module declares the JSON container type it names. The codegen goldens, now with zod schemas and
+      expressions, the TypeScript project tests and a compile of the whole evaluator use these options.
+- [ ] Found by the assessment: the generated Rust raises rustc warnings in a binary crate (unnecessary
+      parentheses in the evaluator's casts; every query the crate does not call is dead code), and
+      `cargo fmt --check` fails on every generated file, since stable rustfmt formats `@generated`
+      files. Each generated file opts out with `#![cfg_attr(rustfmt, rustfmt::skip)]` (checked: it
+      builds without a warning and rustfmt skips the file).
 
 ## After the release (not planned)
 

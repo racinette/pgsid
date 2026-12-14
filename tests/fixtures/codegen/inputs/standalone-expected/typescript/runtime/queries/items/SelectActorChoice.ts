@@ -91,10 +91,12 @@ export async function selectActorChoice(db: pgsid.Queryable, params: SelectActor
     const input1 = encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const result = await pgsid.queryResult(db, selectActorChoiceSql, [input1]);
+    const result = await pgsid.queryRows<readonly [
+        string | null
+    ]>(db, selectActorChoiceSql, [input1], 1);
     if (!result.ok)
         return result;
-    const values = result.value.rows[0];
+    const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
     const row = { "actor": decodeJson(values[0]) };

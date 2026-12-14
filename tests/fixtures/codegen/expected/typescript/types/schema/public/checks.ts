@@ -66,9 +66,6 @@ export type CheckEvaluation = CheckEvaluated & ({
 } | {
     readonly relation: string | null;
 });
-function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluated {
-    return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
-}
 export type CheckInputError = {
     readonly kind: "conversion";
     readonly input: string;
@@ -196,11 +193,22 @@ function checkColumnDomain(row: object, name: string, evaluate: (value: never) =
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string, readonly check?: {
+    readonly failure: CheckFailure | CheckInputError;
+    readonly input: string | undefined;
+    readonly check: {
         readonly owner: string;
         readonly constraint: string;
         readonly domain: string;
-    }) { }
+    } | undefined;
+    constructor(failure: CheckFailure | CheckInputError, input?: string, check?: {
+        readonly owner: string;
+        readonly constraint: string;
+        readonly domain: string;
+    }) {
+        this.failure = failure;
+        this.input = input;
+        this.check = check;
+    }
 }
 function checkRustMalformed(name: string): CheckReadFault {
     return new CheckReadFault({ kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" });
@@ -446,7 +454,7 @@ function checkRustJsonText(row: object, name: string, clientUtf8: boolean, serve
         return checkRustMalformed(name);
     return checkRustTextRefusal(text, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(text);
 }
-function checkRustEnum(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | "SQL_ASCII" | "LATIN1", labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
+function checkRustEnum(row: object, name: string, clientUtf8: boolean, _serverUtf8: boolean | "SQL_ASCII" | "LATIN1", labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
     const input = checkInputText(row, name);
     if (!input.certain)
         return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.enumUnknown();
@@ -477,7 +485,6 @@ function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: r
             error: { kind: "sql", code: value.value.state.toString(36).toUpperCase().padStart(5, "0"), message: _checkRust.sqlErrorMessage(value.value).message },
         };
     }
-    throw new Error("invalid Rust CHECK outcome");
 }
 function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number): string | undefined {
     if (outcome.kind !== "Unknown" || _checkRust.engineLengthRefused() === refused)

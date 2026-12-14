@@ -5,7 +5,7 @@ import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.j
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
 import { notNullColumns } from '../shared/check-inputs.js'
-import { exportModifier, factory, identifier, printFile } from './ast.js'
+import { exportModifier, factory, identifier, printUsedFile } from './ast.js'
 import { codecStatements, encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
@@ -578,7 +578,7 @@ export function renderTypescriptZodSchemas(input: {
           (statement.name?.text === 'pgsidInherited' && refinesInherited) ||
           (statement.name?.text === 'pgsidDomainsOnly' && refinesForeign))),
   )
-  return printFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
+  return printUsedFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
 }
 
 const lowerFirst = (value: string): string => value.charAt(0).toLowerCase() + value.slice(1)

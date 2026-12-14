@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
-import ts from 'typescript'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { checkRustAsset } from '../../src/codegen/shared/check-rust-assets.js'
 import {
   checkTypescriptArtifacts,
@@ -130,20 +130,7 @@ it('qualifies module references while preserving shadowed locals, property names
       paths.push(path)
     }
     await writeFile(join(directory, 'package.json'), JSON.stringify({ type: 'module' }))
-    const program = ts.createProgram(paths, {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      noEmit: true,
-      strict: true,
-      types: [],
-      skipLibCheck: true,
-    })
-    expect(
-      ts
-        .getPreEmitDiagnostics(program)
-        .map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')),
-    ).toEqual([])
+    expect(strictestDiagnostics(paths)).toEqual([])
     const checks = await import(pathToFileURL(join(directory, 'checks.ts')).href)
     expect(checks.evaluateCheck()).toBe(4 + 'count sqlPgCatalogMeasure'.length + 9)
     expect(checks.engineLengthRefused()).toBe(0)

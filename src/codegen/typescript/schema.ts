@@ -239,7 +239,7 @@ export function renderTypescriptSchemaArtifacts(
         ['enums.d.ts', enumFile],
         ['domains.d.ts', withTypescriptJsonValue(domainFile)],
         ['checks.ts', checks.checks],
-        ['zod.ts', zodFile],
+        ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
       const exported = files.filter(([, content]) => content.length > 0)
       for (const [name, content] of exported) {

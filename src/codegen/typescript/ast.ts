@@ -151,3 +151,110 @@ const uniqueTypes = (members: readonly ts.TypeNode[]): ts.TypeNode[] => {
   for (const member of members) unique.set(printNode(member), member)
   return [...unique.values()]
 }
+
+// The names a node mentions as values or types, leaving out the names of members and properties.
+const mentionedNames = (node: ts.Node, found: (name: string) => void): void => {
+  if (ts.isIdentifier(node)) return found(node.text)
+  // Names exported from another module are that module's.
+  if (ts.isExportDeclaration(node) && node.moduleSpecifier) return
+  if (ts.isPropertyAccessExpression(node)) return mentionedNames(node.expression, found)
+  if (ts.isQualifiedName(node)) return mentionedNames(node.left, found)
+  const name =
+    ts.isPropertyAssignment(node) ||
+    ts.isPropertySignature(node) ||
+    ts.isPropertyDeclaration(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isMethodSignature(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node)
+      ? node.name
+      : undefined
+  ts.forEachChild(node, (child) => {
+    if (child !== name || ts.isComputedPropertyName(child)) mentionedNames(child, found)
+  })
+}
+
+const exported = (statement: ts.Statement): boolean =>
+  ts.canHaveModifiers(statement) &&
+  (ts.getModifiers(statement) ?? []).some(
+    (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+  )
+
+// The names a statement declares that the module alone uses, or none where it declares something
+// else or exports what it declares.
+const privateNames = (statement: ts.Statement): string[] => {
+  if (exported(statement)) return []
+  if (
+    (ts.isFunctionDeclaration(statement) ||
+      ts.isClassDeclaration(statement) ||
+      ts.isInterfaceDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement)) &&
+    statement.name
+  )
+    return [statement.name.text]
+  if (
+    ts.isVariableStatement(statement) &&
+    statement.declarationList.declarations.every((declaration) => ts.isIdentifier(declaration.name))
+  )
+    return statement.declarationList.declarations.map(
+      (declaration) => (declaration.name as ts.Identifier).text,
+    )
+  return []
+}
+
+// A module's statements without the private declarations and imported names nothing it exports or
+// runs reaches, so a module assembled from shared parts declares only what it uses.
+const usedStatements = (statements: readonly ts.Statement[]): ts.Statement[] => {
+  const declaring = new Map<string, ts.Statement[]>()
+  for (const statement of statements)
+    for (const name of privateNames(statement))
+      declaring.set(name, [...(declaring.get(name) ?? []), statement])
+  const mentioned = new Set<string>()
+  const kept = new Set<ts.Statement>()
+  const pending: ts.Statement[] = []
+  const keep = (statement: ts.Statement): void => {
+    if (kept.has(statement)) return
+    kept.add(statement)
+    pending.push(statement)
+  }
+  for (const statement of statements)
+    if (!ts.isImportDeclaration(statement) && privateNames(statement).length === 0) keep(statement)
+  while (pending.length)
+    mentionedNames(pending.pop()!, (name) => {
+      mentioned.add(name)
+      for (const statement of declaring.get(name) ?? []) keep(statement)
+    })
+  return statements.flatMap((statement): ts.Statement[] => {
+    if (!ts.isImportDeclaration(statement)) return kept.has(statement) ? [statement] : []
+    const clause = statement.importClause
+    if (!clause) return [statement]
+    const name = clause.name && mentioned.has(clause.name.text) ? clause.name : undefined
+    const bindings = clause.namedBindings
+    const used = !bindings
+      ? undefined
+      : ts.isNamespaceImport(bindings)
+        ? mentioned.has(bindings.name.text)
+          ? bindings
+          : undefined
+        : bindings.elements.some((element) => mentioned.has(element.name.text))
+          ? factory.updateNamedImports(
+              bindings,
+              bindings.elements.filter((element) => mentioned.has(element.name.text)),
+            )
+          : undefined
+    if (!name && !used) return []
+    return [
+      factory.updateImportDeclaration(
+        statement,
+        statement.modifiers,
+        factory.updateImportClause(clause, clause.isTypeOnly, name, used),
+        statement.moduleSpecifier,
+        statement.attributes,
+      ),
+    ]
+  })
+}
+
+// A generated module, as `printFile` prints it, declaring only what it uses.
+export const printUsedFile = (statements: readonly ts.Statement[]): string =>
+  printFile(usedStatements(statements))
