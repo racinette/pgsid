@@ -93,7 +93,7 @@ describe('ProjectBuildWatcher', () => {
     const updates: string[][] = []
     const errors: unknown[] = []
     const watcher = await ProjectBuildWatcher.start({
-      paths: sqlDirectory,
+      watched: { trees: [{ directory: sqlDirectory }], files: [] },
       debounceMs: 10,
       acquire: async () => ({
         sources: await loadQuerySources(config, { baseDirectory: root, targets }),
@@ -136,12 +136,61 @@ describe('ProjectBuildWatcher', () => {
     await watcher.close()
   })
 
+  it('watches a tree whose directory does not exist yet along the path to it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-project-watch-'))
+    roots.push(root)
+    const tree = join(root, 'later/sql')
+    let acquisitions = 0
+    const watcher = await ProjectBuildWatcher.start({
+      watched: { trees: [{ directory: tree, depth: 0 }], files: [] },
+      debounceMs: 10,
+      coordinatorOptions: { apply: async () => {} },
+      acquire: async () => {
+        acquisitions++
+        return { sources: [], options }
+      },
+    })
+    const settled = async (): Promise<number> => {
+      await new Promise((done) => setTimeout(done, 200))
+      await watcher.drain()
+      return acquisitions
+    }
+    try {
+      await mkdir(join(root, 'elsewhere/sql'), { recursive: true })
+      await writeFile(join(root, 'elsewhere/sql/a.sql'), 'SELECT 1;')
+      expect(await settled()).toBe(1)
+
+      await mkdir(tree, { recursive: true })
+      await writeFile(join(tree, 'a.sql'), 'SELECT 1;')
+      await vi.waitFor(() => expect(acquisitions).toBeGreaterThan(1), {
+        timeout: 5_000,
+        interval: 20,
+      })
+      await mkdir(join(tree, 'deeper'))
+      const before = await settled()
+      await writeFile(join(tree, 'deeper/b.sql'), 'SELECT 1;')
+      expect(await settled()).toBe(before)
+
+      // Nothing outside the path to the tree is watched, nor anything below its depth: chokidar
+      // lists `deeper` without reading it.
+      expect(Object.keys(watcher.watchedPaths()).filter((path) => path.startsWith(root))).toEqual([
+        root,
+        join(root, 'later'),
+        tree,
+        join(tree, 'deeper'),
+      ])
+      expect(watcher.watchedPaths()[join(tree, 'deeper')]).toEqual([])
+    } finally {
+      await watcher.close()
+    }
+  })
+
   it('buffers repeated invalidations into one acquisition', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-project-watch-'))
     roots.push(root)
     let acquisitions = 0
     const watcher = await ProjectBuildWatcher.start({
-      paths: root,
+      watched: { trees: [{ directory: root }], files: [] },
       debounceMs: 50,
       coordinatorOptions: { apply: async () => {} },
       acquire: async () => {
@@ -165,7 +214,7 @@ describe('ProjectBuildWatcher', () => {
     let acquisitions = 0
     let watcher: ProjectBuildWatcher
     watcher = await ProjectBuildWatcher.start({
-      paths: root,
+      watched: { trees: [{ directory: root }], files: [] },
       debounceMs: 50,
       coordinatorOptions: { apply: async () => {} },
       acquire: async () => {
@@ -191,7 +240,7 @@ describe('ProjectBuildWatcher', () => {
     const updates: unknown[] = []
     const errors: unknown[] = []
     const watcher = await ProjectBuildWatcher.start({
-      paths: root,
+      watched: { trees: [{ directory: root }], files: [] },
       coordinatorOptions: { apply: async () => {} },
       acquire: async () => {
         if (fail) throw new Error('source unavailable')
@@ -224,7 +273,7 @@ describe('ProjectBuildWatcher', () => {
     const updates: unknown[] = []
     const errors: unknown[] = []
     const watcher = await ProjectBuildWatcher.start({
-      paths: root,
+      watched: { trees: [{ directory: root }], files: [] },
       allowInitialError: true,
       coordinatorOptions: { apply: async () => {} },
       acquire: async () => {

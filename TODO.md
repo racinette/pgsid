@@ -726,10 +726,17 @@ expression handled and another not; the suites mostly take one feature at a time
       the same but whose text differs is not reused when its diagnostic has a position. Tested with
       a query that is not first in its file, after a rewritten parameter and characters of two and
       four UTF-8 bytes. The engine's own diagnostics carry no PostgreSQL position.
-- [ ] Found while fixing the above: `watch` descends into every directory under the project, so a
-      large `target/` spends the OS's file-watch slots though its events are ignored; and a new file
-      matching a glob outside the project directory (`../shared/*.sql`) is not noticed. Watch the
-      directories the globs can match, plus the files a build read.
+- [x] Found while fixing the above: `watch` descended into every directory under the project, so a
+      large `target/` spent the OS's file-watch slots though its events were ignored; and a new file
+      matching a glob outside the project directory (`../shared/*.sql`) was not noticed. It watches
+      the directory each schema, query and expression glob starts from, as fast-glob splits the
+      pattern, to the depth the rest of the pattern reaches (every depth under `**`), and from the
+      nearest existing directory along the path to one that does not exist yet; plus, through
+      their directories, the other files a build read. A build sets what is watched after loading
+      the config and again once it is done, so a config that changes the globs changes it. The
+      runtime suite pins, from the directories chokidar reports, that a `target/` of many
+      directories is not watched and that the watched set follows the config, and that a new file
+      in `../shared/` rebuilds; the watcher suite, a tree created after the watch starts.
 - [ ] Found while fixing the above: the search for the `go.mod` or `Cargo.toml` enclosing an output
       root exists twice, in the targets and in the runtime that watches it. The targets report the
       manifest paths they looked at, and the runtime watches those.

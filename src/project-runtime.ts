@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import fg from 'fast-glob'
+import picomatch from 'picomatch'
 import { functionIdentity } from './postgres/composite-types.js'
 import { createFreshDatabase } from './postgres/fresh-database.js'
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
@@ -26,7 +27,11 @@ import {
   type ProjectBuildUpdate,
   type ProjectSchemaDiagnostic,
 } from './project-build.js'
-import { ProjectBuildWatcher, type ProjectBuildWatcherOptions } from './project-watcher.js'
+import {
+  ProjectBuildWatcher,
+  type ProjectBuildWatcherOptions,
+  type WatchTree,
+} from './project-watcher.js'
 import { buildNullabilityCatalog } from './query/catalog-adapter.js'
 import { createExpressionEvaluator } from './query/expression-evaluation.js'
 import type { QueryAnalysisCatalog } from './query-analysis.js'
@@ -108,7 +113,8 @@ export class ProjectRuntime {
   // The inputs of the last acquisition that finished, and of the one under way.
   #inputs: BuildInputs = { files: new Set() }
   #reading: BuildInputs | undefined
-  #added = new Set<string>()
+  // The directories the globs of the last config that loaded can match in.
+  #trees: readonly WatchTree[] = []
   #discoveryRunning: Promise<unknown> | undefined
   #discoveryQueued: Promise<boolean> | undefined
   #closed = false
@@ -154,18 +160,17 @@ export class ProjectRuntime {
     if (this.#closed) throw new Error('Project runtime is closed')
     if (this.#watcher) return this.#watcher
     const watcher = await ProjectBuildWatcher.start({
-      paths: this.baseDirectory,
-      acquire: () => this.#acquire(),
+      watched: { trees: [], files: [this.configPath] },
+      ignored: (path) => this.#ignore(path),
+      acquire: (watcher) => this.#acquire(watcher),
       coordinator: this.#coordinator,
       debounceMs: options.debounceMs,
       onUpdate: options.onUpdate,
       onError: options.onError,
       allowInitialError: options.allowInitialError,
-      watchOptions: { ignored: (path) => this.#ignore(path) },
       affects: (event, path) => this.#affects(event, path),
     })
     this.#watcher = watcher
-    await this.#watchInputs()
     return watcher
   }
 
@@ -196,24 +201,34 @@ export class ProjectRuntime {
     if (this.#generation && !this.#generation.pg.closed) await this.#generation.pg.close()
   }
 
-  async #acquire(): Promise<ProjectBuildRequest> {
+  // A watched acquisition watches the directories its config's globs can match in before it runs
+  // them, and the files it read once it is done.
+  async #acquire(watcher?: ProjectBuildWatcher): Promise<ProjectBuildRequest> {
     const inputs: BuildInputs = { files: new Set([this.configPath]) }
     this.#reading = inputs
     try {
-      return await this.#acquireReading(inputs)
+      return await this.#acquireReading(inputs, watcher)
     } finally {
       if (this.#reading === inputs) this.#reading = undefined
       this.#inputs = inputs
-      await this.#watchInputs()
+      await watcher?.watch({ trees: this.#trees, files: [...inputs.files] })
     }
   }
 
-  async #acquireReading(inputs: BuildInputs): Promise<ProjectBuildRequest> {
+  async #acquireReading(
+    inputs: BuildInputs,
+    watcher: ProjectBuildWatcher | undefined,
+  ): Promise<ProjectBuildRequest> {
     const read = (path: string): Promise<Buffer> => {
       inputs.files.add(resolve(path))
       return this.#read(path)
     }
     const config = loadConfig({ configPath: this.configPath })
+    this.#trees = globTrees(config, this.baseDirectory)
+    await watcher?.watch({
+      trees: this.#trees,
+      files: [...new Set([...this.#inputs.files, ...inputs.files])],
+    })
     inputs.discovery = { config, found: await discoveredFiles(config, this.baseDirectory) }
     for (const definition of Object.values(config.types.jsonSchemas))
       if ('file' in definition) inputs.files.add(resolve(this.baseDirectory, definition.file))
@@ -337,20 +352,6 @@ export class ProjectRuntime {
     return this.#discoveryQueued
   }
 
-  // The inputs a watch of the project directory misses: those outside it, and those inside a
-  // directory it skips. One in a directory that does not exist yet is tried again after each build.
-  async #watchInputs(): Promise<void> {
-    if (!this.#watcher) return
-    const missed = [...this.#inputs.files].filter(
-      (path) =>
-        !this.#added.has(path) &&
-        (!within(this.baseDirectory, path) || this.#skipped(path)) &&
-        existsSync(dirname(path)),
-    )
-    for (const path of missed) this.#added.add(path)
-    await this.#watcher.add(missed)
-  }
-
   #ignore(path: string): boolean {
     const absolutePath = resolve(path)
     return !this.#isInput(absolutePath) && this.#skipped(absolutePath)
@@ -470,6 +471,30 @@ const discoveredFiles = async (config: Config, baseDirectory: string): Promise<s
     ),
   )
 }
+
+// The directories the schema, query and expression globs can match in, each watched as deep as its
+// pattern reaches below the static base fast-glob starts its walk from.
+const globTrees = (config: Config, baseDirectory: string): WatchTree[] =>
+  [...config.schema, ...config.sql.paths, ...config.sql.expressions]
+    .filter((entry) => !entry.startsWith('!'))
+    .flatMap((entry) =>
+      fg.generateTasks([entry]).flatMap((task) =>
+        task.patterns.map((pattern) => {
+          const directory = resolve(baseDirectory, task.base)
+          const rest =
+            task.base === '.'
+              ? pattern
+              : pattern.startsWith(`${task.base}/`)
+                ? pattern.slice(task.base.length + 1)
+                : undefined
+          // A part holding a slash is an extended glob that can match across levels.
+          const parts = rest === undefined ? undefined : picomatch.scan(rest, { parts: true }).parts
+          return parts?.every((part) => !part.includes('**') && !part.includes('/'))
+            ? { directory, depth: Math.max(parts.length, 1) - 1 }
+            : { directory }
+        }),
+      ),
+    )
 
 // The manifest a target looks for in each directory from an output root up to the filesystem
 // root, the nearest one deciding the import path of a Go output and the module path of Rust's.

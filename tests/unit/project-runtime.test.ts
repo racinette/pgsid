@@ -565,6 +565,80 @@ sql:
     }
   })
 
+  it('watches the directories the globs can match in, outside the project directory too', async () => {
+    const outer = await mkdtemp(join(tmpdir(), 'pgsid-runtime-globs-'))
+    roots.push(outer)
+    const root = join(outer, 'project')
+    const config = (paths: string) => `schema: migrations/*.sql
+sql:
+  paths: [${paths}]
+  typecheck: { plpgsql: false }
+`
+    await Promise.all(
+      ['migrations', 'queries/nested/deeper', '../shared'].map((directory) =>
+        mkdir(join(root, directory), { recursive: true }),
+      ),
+    )
+    // A compiler's output: many directories no glob can match in.
+    await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        mkdir(join(root, `target/debug/build/crate-${index}/out`), { recursive: true }),
+      ),
+    )
+    await Promise.all([
+      writeFile(join(root, 'pgsid.yaml'), config('queries/*.sql, ../shared/*.sql')),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer);'),
+      writeFile(join(root, 'queries/a.sql'), '-- name: ListA :many\nSELECT id FROM events;'),
+      writeFile(join(outer, 'shared/s.sql'), '-- name: ListS :many\nSELECT id FROM events;'),
+    ])
+    const updates: string[][] = []
+    const runtime = new ProjectRuntime({ baseDirectory: root, write: false })
+    try {
+      const watcher = await runtime.watch({
+        debounceMs: 10,
+        onUpdate: (update) => updates.push(Object.keys(update.state.queryBatch.files).sort()),
+      })
+      // The directories chokidar watches, and those it lists without reading them.
+      const watched = () =>
+        Object.entries(watcher.watchedPaths())
+          .filter(([directory]) => directory.startsWith(outer))
+          .map(([directory, entries]) => [relative(outer, directory), entries] as const)
+      expect(watched()).toEqual([
+        ['', ['project', 'shared']],
+        ['project', ['migrations', 'pgsid.yaml', 'queries']],
+        ['project/migrations', ['001.sql']],
+        ['project/queries', ['a.sql', 'nested']],
+        // `queries/*.sql` matches no deeper, so chokidar lists `nested` and does not read it.
+        ['project/queries/nested', []],
+        ['shared', ['s.sql']],
+      ])
+
+      await writeFile(join(outer, 'shared/t.sql'), '-- name: ListT :many\nSELECT id FROM events;')
+      await vi.waitFor(() => expect(updates.at(-1)).toContain('../shared/t.sql'), {
+        timeout: 10_000,
+        interval: 20,
+      })
+
+      // A config that names other globs watches other directories.
+      await writeFile(join(root, 'pgsid.yaml'), config('queries/**/*.sql'))
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual(['queries/a.sql']), {
+        timeout: 10_000,
+        interval: 20,
+      })
+      await runtime.drain()
+      expect(watched().map(([directory]) => directory)).toEqual([
+        '',
+        'project',
+        'project/migrations',
+        'project/queries',
+        'project/queries/nested',
+        'project/queries/nested/deeper',
+      ])
+    } finally {
+      await runtime.close()
+    }
+  })
+
   it('rebuilds when a go.mod appears above a Go output, outside the project directory', async () => {
     const outer = await mkdtemp(join(tmpdir(), 'pgsid-runtime-module-'))
     roots.push(outer)
