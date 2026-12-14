@@ -1,6 +1,11 @@
 import { resolve } from 'node:path'
 import { lineColumn, locateProjectDiagnostic, type ByteRange } from './diagnostic-location.js'
-import type { ProjectBuildState, ProjectBuildUpdate, ProjectDiagnostic } from './project-build.js'
+import {
+  projectDiagnosticSeverity,
+  type ProjectBuildState,
+  type ProjectBuildUpdate,
+  type ProjectDiagnostic,
+} from './project-build.js'
 import {
   buildProject,
   ProjectSchemaError,
@@ -47,12 +52,6 @@ export async function runCli(
 ): Promise<number> {
   const writeOutput = environment.writeOutput ?? ((content) => process.stdout.write(content))
   const writeError = environment.writeError ?? ((content) => process.stderr.write(content))
-  // Diagnostics go to standard output, also those of a migration that stops the build; a failure
-  // the build reports no diagnostic for goes to standard error.
-  const report = (error: unknown): void =>
-    error instanceof ProjectSchemaError
-      ? writeOutput(formatSchemaFailure(error))
-      : writeError(`pgsid: ${errorMessage(error)}\n`)
   let args: CliArguments
   try {
     args = parseArguments(argv, environment.cwd ?? process.cwd())
@@ -64,17 +63,27 @@ export async function runCli(
     writeOutput(usage)
     return 0
   }
+  const writes = args.command !== 'check'
+  // Diagnostics go to standard output, also those of a migration that stops the build; a failure
+  // the build reports no diagnostic for goes to standard error.
+  const report = (error: unknown): void =>
+    error instanceof ProjectSchemaError
+      ? writeOutput(formatSchemaFailure(error, writes))
+      : writeError(`pgsid: ${errorMessage(error)}\n`)
 
-  const runtimeOptions = args.configPath
-    ? { configPath: args.configPath }
-    : { baseDirectory: environment.cwd ?? process.cwd() }
+  const runtimeOptions = {
+    ...(args.configPath
+      ? { configPath: args.configPath }
+      : { baseDirectory: environment.cwd ?? process.cwd() }),
+    strict: args.strict,
+  }
   let reportedError: unknown
   try {
     if (args.command !== 'watch') {
       const update = await (environment.build ?? buildProject)(
         args.command === 'check' ? { ...runtimeOptions, write: false } : runtimeOptions,
       )
-      writeOutput(formatUpdate(update, args.strict))
+      writeOutput(formatUpdate(update, args.strict, writes))
       return hasErrors(update, args.strict) ? 1 : 0
     }
 
@@ -83,7 +92,7 @@ export async function runCli(
       ...runtimeOptions,
       onUpdate: (update) => {
         failed = hasErrors(update, args.strict)
-        writeOutput(formatUpdate(update, args.strict))
+        writeOutput(formatUpdate(update, args.strict, writes))
       },
       onError: (error) => {
         failed = true
@@ -139,17 +148,19 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
   return { command, configPath, strict, help }
 }
 
-const formatUpdate = (update: ProjectBuildUpdate, strict: boolean): string => {
+const formatUpdate = (update: ProjectBuildUpdate, strict: boolean, writes: boolean): string => {
   const diagnostics = update.state.diagnostics.map((diagnostic) =>
     formatDiagnostic(diagnostic, update.state, strict),
   )
   const severities = update.state.diagnostics.map((diagnostic) =>
-    diagnosticSeverity(diagnostic, strict),
+    projectDiagnosticSeverity(diagnostic, strict),
   )
   const outputs = (update.outputs?.removed ?? []).map((path) => `pgsid: removed ${path}\n`)
   if (diagnostics.length === 0) return `${outputs.join('')}pgsid: check passed\n`
-  return `${diagnostics.join('\n')}\n${outputs.join('')}${summary(severities)}`
+  return `${diagnostics.join('\n')}\n${outputs.join('')}${summary(severities)}${writes && update.state.blocked ? notWritten : ''}`
 }
+
+const notWritten = 'pgsid: no files were written\n'
 
 const summary = (severities: readonly ('error' | 'warning' | 'info')[]): string => {
   const count = (severity: string): number => severities.filter((item) => item === severity).length
@@ -161,7 +172,7 @@ const formatDiagnostic = (
   state: ProjectBuildState,
   strict: boolean,
 ): string => {
-  const severity = diagnosticSeverity(item, strict)
+  const severity = projectDiagnosticSeverity(item, strict)
   const location = locateProjectDiagnostic(item, state)
   const place =
     location.path === null
@@ -185,25 +196,14 @@ const hasErrors = (update: ProjectBuildUpdate, strict: boolean): boolean =>
   update.state.diagnostics.some((diagnostic) => isError(diagnostic, strict))
 
 const isError = (item: ProjectDiagnostic, strict: boolean): boolean =>
-  diagnosticSeverity(item, strict) === 'error'
+  projectDiagnosticSeverity(item, strict) === 'error'
 
-const diagnosticSeverity = (
-  item: ProjectDiagnostic,
-  strict: boolean,
-): 'error' | 'warning' | 'info' => {
-  if (item.source === 'query') return 'error'
-  if (strict && item.source === 'analysis' && item.diagnostic.severity === 'warning') {
-    return 'error'
-  }
-  return item.diagnostic.severity
-}
-
-const formatSchemaFailure = (error: ProjectSchemaError): string => {
+const formatSchemaFailure = (error: ProjectSchemaError, writes: boolean): string => {
   const lines = error.diagnostics.map(
     (diagnostic) =>
       `${error.path}${position(error.content, diagnostic.range)}: error ${diagnostic.code ?? 'schema'}: ${diagnostic.message}\n`,
   )
-  return `${lines.join('')}${summary(error.diagnostics.map(() => 'error'))}`
+  return `${lines.join('')}${summary(error.diagnostics.map(() => 'error'))}${writes ? notWritten : ''}`
 }
 
 const errorMessage = (error: unknown): string =>

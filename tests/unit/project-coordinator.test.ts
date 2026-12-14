@@ -132,8 +132,8 @@ describe('ProjectBuildCoordinator', () => {
     expect(coordinator.state.diagnostics).toEqual(batch.state.diagnostics)
   })
 
-  it('keeps the prior state when artifact application fails', async () => {
-    let fail = true
+  it('forgets what the outputs hold when artifact application fails', async () => {
+    let fail = false
     const coordinator = new ProjectBuildCoordinator({
       apply: async () => {
         if (fail) {
@@ -142,13 +142,19 @@ describe('ProjectBuildCoordinator', () => {
         }
       },
     })
+    const first = await coordinator.submit({ sources: [source(1)], options })
+    expect(Object.keys(first.state.artifacts)).toEqual(['/virtual/query/Value.d.ts'])
 
-    await expect(coordinator.submit({ sources: [source(1)], options })).rejects.toThrow(
+    // A write that fails part way may have written some files, so the next build writes every
+    // file, also one the failed build would have changed back to what it was.
+    fail = true
+    await expect(coordinator.submit({ sources: [source(2)], options })).rejects.toThrow(
       'disk unavailable',
     )
-    expect(coordinator.state).toBe(EMPTY_PROJECT_BUILD_STATE)
+    expect(coordinator.state.artifacts).toEqual({})
 
     const recovered = await coordinator.submit({ sources: [source(1)], options })
     expect(coordinator.state).toBe(recovered.state)
+    expect(recovered.events.map((event) => event.kind)).toEqual(['artifact-added'])
   })
 })

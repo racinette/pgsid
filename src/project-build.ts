@@ -7,13 +7,11 @@ import {
   type CodegenArtifact,
   type CodegenDiagnostic,
   type CodegenTarget,
-  type QueryCodegenRoute,
 } from './codegen/target.js'
 import {
   EMPTY_QUERY_ANALYSIS_STATE,
   reconcileQueryAnalysis,
   type QueryAnalysisDiagnostic,
-  type QueryAnalysisItem,
   type QueryAnalysisState,
   type ReconcileQueryAnalysisOptions,
 } from './query-analysis.js'
@@ -56,33 +54,14 @@ export interface ProjectSchemaRenderCacheEntry extends ProjectRenderCacheEntry {
   key: string
 }
 
-// The outputs of one source for one target, which an error kept from being generated again; the
-// files generated from it before stay as they are.
-export interface HeldOutput {
-  target: string
-  sourcePath: string
-}
-
-// What the output last generated from a source for one route took from the files its target
-// builds from every source's renders: the parts it left for the shared files, and the queries
-// writing rows and the declared dimensions the schema render was given. A source held for an error
-// keeps its files, so these stay in what those renders are given while it is held. `known: false`
-// where a source was held from the first build, whose files come from a build this state never saw.
-export type SourceUse = KnownSourceUse | { known: false }
-interface KnownSourceUse {
-  known: true
-  shared: readonly unknown[]
-  writing: readonly QueryAnalysisItem[]
-  dimensions: readonly (number | readonly number[])[]
-}
-
 export interface ProjectBuildState {
   queryBatch: QueryBatchState
   queryAnalysis: QueryAnalysisState
+  // What the outputs hold: the files of the last build without an error, which is this one where
+  // `blocked` is false.
   artifacts: Readonly<Record<string, ProjectArtifact>>
-  held: readonly HeldOutput[]
-  // By source path and route, which names the target.
-  uses: Readonly<Record<string, SourceUse>>
+  // Whether an error diagnostic kept this build's files from being written.
+  blocked: boolean
   renderCache: Readonly<Record<string, ProjectRenderCacheEntry>>
   schemaRenderCache: Readonly<Record<string, ProjectSchemaRenderCacheEntry>>
   diagnostics: readonly ProjectDiagnostic[]
@@ -122,6 +101,8 @@ export interface ProjectBuildUpdate {
 
 export interface ReconcileProjectBuildOptions {
   targets: readonly CodegenTarget[]
+  // Query analysis's warnings are errors, which keep the build's files from being written.
+  strict?: boolean
   analysis: ReconcileQueryAnalysisOptions
   schemaDiagnostics?: readonly ProjectSchemaDiagnostic[]
   schema?: {
@@ -143,8 +124,7 @@ export const EMPTY_PROJECT_BUILD_STATE: ProjectBuildState = {
   queryBatch: EMPTY_QUERY_BATCH_STATE,
   queryAnalysis: EMPTY_QUERY_ANALYSIS_STATE,
   artifacts: {},
-  held: [],
-  uses: {},
+  blocked: false,
   renderCache: {},
   schemaRenderCache: {},
   diagnostics: [],
@@ -174,11 +154,11 @@ export async function reconcileProjectBuild(
   const targets = targetIndex(options.targets)
   // What each target's renders left for the files it writes once for all of them.
   const shared = new Map<string, unknown[]>(options.targets.map((target) => [target.id, []]))
-  const held: HeldOutput[] = []
   const configSource = options.schema?.sourcePath ?? '<codegen>'
+  // A file with an error is not rendered.
   const files = Object.values(batch.state.files)
     .sort((left, right) => compareText(left.path, right.path))
-    .map((file) => {
+    .flatMap((file) => {
       const analyses = file.queries
         .map((query) => analysis.state.analyses[query.id]!)
         .filter(Boolean)
@@ -187,31 +167,27 @@ export async function reconcileProjectBuild(
         analyses.some((item) =>
           item.diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
         )
-      return { file, analyses, hasErrors }
+      return hasErrors ? [] : [{ file, analyses }]
     })
-  const uses: Record<string, SourceUse> = {}
-  // In a state no build made, a source held now has the output of a build the state never saw. A
-  // source that first appears held later has none.
-  const first = previous === EMPTY_PROJECT_BUILD_STATE
-  const lastUse = (file: QueryBatchFileState, route: QueryCodegenRoute): SourceUse | undefined =>
-    previous.uses[useKey(file.path, route)] ?? (first ? { known: false } : undefined)
-  // What the held sources routed to a target last gave its schema render, or `unknown` where one
-  // of them has output the state never saw.
-  const schemaUses = (target: CodegenTarget) => {
-    const kept = new Map<string, KnownSourceUse>()
-    for (const { file, hasErrors } of files) {
-      const route = hasErrors ? file.routes.find((item) => item.target === target.id) : undefined
-      const use = route && lastUse(file, route)
-      if (!use) continue
-      if (!use.known) return 'unknown' as const
-      kept.set(file.path, use)
-    }
-    return kept
+  // A render's diagnostics are reported; its files and the parts it left for the shared files are
+  // taken only where none of them is an error.
+  const place = (
+    result: ProjectRenderCacheEntry,
+    sourcePath: string,
+    target: CodegenTarget,
+  ): void => {
+    diagnostics.push(
+      ...result.diagnostics.map((diagnostic) => ({
+        source: 'codegen' as const,
+        target: target.id,
+        queryId: diagnostic.queryId,
+        diagnostic,
+      })),
+    )
+    if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
+    for (const artifact of result.artifacts) addArtifact(artifacts, artifact, sourcePath, target.id)
+    shared.get(target.id)!.push(...(result.shared ?? []))
   }
-
-  // The targets whose schema render is held, since a held source's output it would have to serve
-  // is from a build the state never saw; every source of the target calls what it wrote.
-  const unknownSchema = new Set<string>()
 
   for (const target of options.targets) {
     if (!target.renderSupport) continue
@@ -223,43 +199,18 @@ export async function reconcileProjectBuild(
       renderCacheMisses++
     }
     schemaRenderCache[cacheKey] = rendered
-    diagnostics.push(
-      ...rendered.diagnostics.map((diagnostic) => ({
-        source: 'codegen' as const,
-        target: target.id,
-        queryId: diagnostic.queryId,
-        diagnostic,
-      })),
-    )
-    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource })
-      continue
-    }
-    for (const artifact of rendered.artifacts)
-      addArtifact(artifacts, artifact, configSource, target.id)
-    shared.get(target.id)!.push(...(rendered.shared ?? []))
+    place(rendered, configSource, target)
   }
 
   if (options.schema) {
+    const declaredDimensions = files.flatMap(({ file }) => declaredDimensionsOf(file))
     for (const target of options.targets) {
       if (!target.renderSchema) continue
-      // A held source's last output calls what its queries wrote and declared then.
-      const kept = target.schemaReadsQueries
-        ? schemaUses(target)
-        : new Map<string, KnownSourceUse>()
-      if (kept === 'unknown') {
-        unknownSchema.add(target.id)
-        held.push({ target: target.id, sourcePath: options.schema.sourcePath })
-        continue
-      }
-      const declaredDimensions = files.flatMap(
-        ({ file }) => kept.get(file.path)?.dimensions ?? declaredDimensionsOf(file),
+      const queries = files.flatMap(({ file, analyses }) =>
+        file.routes.some((route) => route.target === target.id && !route.expressions)
+          ? analyses.filter((item) => item.writeLineage?.length)
+          : [],
       )
-      const queries = files.flatMap(({ file, analyses }) => {
-        if (!file.routes.some((route) => route.target === target.id && !route.expressions))
-          return []
-        return kept.get(file.path)?.writing ?? writingOf(analyses)
-      })
       const renderKey = hash(
         JSON.stringify([
           target.key,
@@ -284,53 +235,11 @@ export async function reconcileProjectBuild(
         renderCacheMisses++
       }
       schemaRenderCache[target.id] = rendered
-      diagnostics.push(
-        ...rendered.diagnostics.map((diagnostic) => ({
-          source: 'codegen' as const,
-          target: target.id,
-          queryId: diagnostic.queryId,
-          diagnostic,
-        })),
-      )
-      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        held.push({ target: target.id, sourcePath: options.schema.sourcePath })
-        continue
-      }
-      for (const artifact of rendered.artifacts) {
-        addArtifact(artifacts, artifact, options.schema.sourcePath, target.id)
-      }
-      shared.get(target.id)!.push(...(rendered.shared ?? []))
+      place(rendered, options.schema.sourcePath, target)
     }
   }
 
-  // What the held sources' last outputs left for the shared files, by target; and the targets one
-  // of whose held sources left what no state knows, whose shared files and the sources leaving
-  // parts for them keep what they last wrote.
-  const heldShared = new Map<string, unknown[]>(options.targets.map((target) => [target.id, []]))
-  const unknownShared = new Set<string>()
-  const hold = (file: QueryBatchFileState, route: QueryCodegenRoute): void => {
-    held.push({ target: route.target, sourcePath: file.path })
-    const use = lastUse(file, route)
-    if (!use) return
-    uses[useKey(file.path, route)] = use
-    if (!targets[route.target]?.renderShared) return
-    if (use.known) heldShared.get(route.target)!.push(...use.shared)
-    else unknownShared.add(route.target)
-  }
-  const rendered: {
-    file: QueryBatchFileState
-    route: QueryCodegenRoute
-    target: CodegenTarget
-    result: ProjectRenderCacheEntry
-    use: SourceUse
-  }[] = []
-
-  for (const { file, analyses: fileAnalyses, hasErrors } of files) {
-    if (hasErrors) {
-      for (const route of file.routes) hold(file, route)
-      continue
-    }
-
+  for (const { file, analyses: fileAnalyses } of files) {
     for (const route of file.routes) {
       const target = targets[route.target]
       if (!target) throw new Error(`Unknown codegen target ${JSON.stringify(route.target)}`)
@@ -357,53 +266,13 @@ export async function reconcileProjectBuild(
         renderCacheMisses++
       }
       renderCache[renderKey] = result
-      diagnostics.push(
-        ...result.diagnostics.map((diagnostic) => ({
-          source: 'codegen' as const,
-          target: target.id,
-          queryId: diagnostic.queryId,
-          diagnostic,
-        })),
-      )
-      if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        hold(file, route)
-        continue
-      }
-      rendered.push({
-        file,
-        route,
-        target,
-        result,
-        use: {
-          known: true,
-          shared: result.shared ?? [],
-          writing: writingOf(fileAnalyses),
-          dimensions: declaredDimensionsOf(file),
-        },
-      })
+      place(result, file.path, target)
     }
-  }
-
-  for (const { file, route, target, result, use } of rendered) {
-    const key = useKey(file.path, route)
-    if (unknownSchema.has(target.id) || (result.shared?.length && unknownShared.has(target.id))) {
-      held.push({ target: target.id, sourcePath: file.path })
-      uses[key] = { known: false }
-      continue
-    }
-    uses[key] = use
-    for (const artifact of result.artifacts) addArtifact(artifacts, artifact, file.path, target.id)
-    shared.get(target.id)!.push(...(result.shared ?? []))
   }
 
   for (const target of options.targets) {
-    // The held sources' parts come last, so that an entry a source generates now wins.
-    const parts = [...shared.get(target.id)!, ...heldShared.get(target.id)!]
+    const parts = shared.get(target.id)!
     if (!target.renderShared || !parts.length) continue
-    if (unknownShared.has(target.id)) {
-      held.push({ target: target.id, sourcePath: configSource })
-      continue
-    }
     const cacheKey = `${target.id}:shared`
     const renderKey = hash(JSON.stringify([target.key, parts]))
     let rendered = previous.schemaRenderCache[cacheKey]
@@ -413,41 +282,33 @@ export async function reconcileProjectBuild(
       renderCacheMisses++
     }
     schemaRenderCache[cacheKey] = rendered
-    diagnostics.push(
-      ...rendered.diagnostics.map((diagnostic) => ({
-        source: 'codegen' as const,
-        target: target.id,
-        queryId: diagnostic.queryId,
-        diagnostic,
-      })),
-    )
-    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      held.push({ target: target.id, sourcePath: configSource })
-      continue
-    }
-    for (const artifact of rendered.artifacts)
-      addArtifact(artifacts, artifact, configSource, target.id)
+    place(rendered, configSource, target)
   }
 
   diagnostics.sort((left, right) => compareText(diagnosticKey(left), diagnosticKey(right)))
   // Renders that meet the same problem of their target, such as an output it cannot place, each
   // report it.
   const reported = new Set<string>()
-  const state = {
+  const reportedDiagnostics = diagnostics.filter((diagnostic) => {
+    if (diagnostic.source !== 'codegen') return true
+    const key = JSON.stringify(diagnostic)
+    if (reported.has(key)) return false
+    reported.add(key)
+    return true
+  })
+  // The output is written whole or not at all, so a build with an error leaves the outputs holding
+  // the last build's files.
+  const blocked = reportedDiagnostics.some(
+    (diagnostic) => projectDiagnosticSeverity(diagnostic, options.strict ?? false) === 'error',
+  )
+  const state: ProjectBuildState = {
     queryBatch: batch.state,
     queryAnalysis: analysis.state,
-    artifacts,
-    held: mergeHeld(held),
-    uses,
+    artifacts: blocked ? previous.artifacts : artifacts,
+    blocked,
     renderCache,
     schemaRenderCache,
-    diagnostics: diagnostics.filter((diagnostic) => {
-      if (diagnostic.source !== 'codegen') return true
-      const key = JSON.stringify(diagnostic)
-      if (reported.has(key)) return false
-      reported.add(key)
-      return true
-    }),
+    diagnostics: reportedDiagnostics,
   }
   return {
     state,
@@ -461,6 +322,16 @@ export async function reconcileProjectBuild(
       renderCacheMisses,
     },
   }
+}
+
+// Query files' own diagnostics are errors; `strict` makes query analysis's warnings errors too.
+export const projectDiagnosticSeverity = (
+  item: ProjectDiagnostic,
+  strict: boolean,
+): 'error' | 'warning' | 'info' => {
+  if (item.source === 'query') return 'error'
+  if (strict && item.source === 'analysis' && item.diagnostic.severity === 'warning') return 'error'
+  return item.diagnostic.severity
 }
 
 const collectDiagnostics = (
@@ -517,12 +388,6 @@ const addArtifact = (
   }
 }
 
-const useKey = (sourcePath: string, route: QueryCodegenRoute): string =>
-  JSON.stringify([sourcePath, route])
-
-const writingOf = (analyses: readonly QueryAnalysisItem[]): QueryAnalysisItem[] =>
-  analyses.filter((item) => item.writeLineage?.length)
-
 const declaredDimensionsOf = (file: QueryBatchFileState): (number | readonly number[])[] =>
   file.queries
     .flatMap((query) => [
@@ -530,12 +395,6 @@ const declaredDimensionsOf = (file: QueryBatchFileState): (number | readonly num
       ...query.definition.dimensions.columns.values(),
     ])
     .map((mapping) => mapping.dimensions)
-
-// One entry for each source and target.
-const mergeHeld = (held: readonly HeldOutput[]): HeldOutput[] =>
-  [...new Map(held.map((output) => [`${output.target}\u0000${output.sourcePath}`, output]))]
-    .sort(([left], [right]) => compareText(left, right))
-    .map(([, output]) => output)
 
 const targetIndex = (targets: readonly CodegenTarget[]): Record<string, CodegenTarget> => {
   const result: Record<string, CodegenTarget> = {}

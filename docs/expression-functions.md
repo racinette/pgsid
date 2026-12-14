@@ -50,7 +50,7 @@ cast catalog records, since that text can differ from what the server sends;
 a boolean, whose cast writes true where its output writes t, is rendered as its
 output writes it. A target exchanging bytes refuses a type whose binary input
 or output function the evaluator does not implement, or which has none.
-Nothing is generated for a file with a refused entry.
+A refused entry is reported as an error.
 
 ## Evaluation
 

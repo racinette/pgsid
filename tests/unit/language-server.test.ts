@@ -1,4 +1,5 @@
-import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -89,6 +90,72 @@ describe('PgsidLanguageServer', () => {
       ({ diagnostics }) => diagnostics.length === 0,
     )
   }, 20_000)
+
+  it('writes no generated file while the build has an error, and all of them once it has none', async () => {
+    const root = await project({
+      'pgsid.yaml': `${config('queries/*.sql')}  codegen:
+    typescript:
+      queries:
+        out:
+          queries: generated
+`,
+      'migrations/001.sql': 'CREATE TABLE values_ (value integer);',
+      'queries/a.sql': '-- name: GetA :many\nSELECT value FROM values_;',
+      'queries/b.sql': '-- name: GetB :many\nSELECT value FROM values_;',
+    })
+    const aUri = pathToFileURL(join(root, 'queries/a.sql')).href
+    const bUri = pathToFileURL(join(root, 'queries/b.sql')).href
+    const generated = join(root, 'generated')
+    const languageServer = await start(root)
+    await languageServer.server.drain()
+    const written = await snapshot(generated)
+    expect(Object.keys(written)).toEqual(['a', 'a/GetA.d.ts', 'b', 'b/GetB.d.ts'])
+
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: aUri,
+        languageId: 'sql',
+        version: 1,
+        text: '-- name: GetA :many\nSELECT +;',
+      },
+    })
+    await languageServer.client.waitForDiagnostics(
+      aUri,
+      ({ diagnostics, version }) => diagnostics.length > 0 && version === 1,
+    )
+    await languageServer.server.drain()
+    expect(await snapshot(generated)).toEqual(written)
+
+    // An edit to another file while the error stays is not written either. Its new query has a
+    // warning, which does not keep a build from writing and shows when the edit is built.
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: {
+        uri: bUri,
+        languageId: 'sql',
+        version: 1,
+        text: "-- name: GetB :many\nSELECT value FROM values_;\n\n-- name: CountB :many\nSELECT CASE WHEN value > 0 THEN 'a' ELSE (SELECT 'b' || 1 / 0 WHERE false) END AS v FROM values_;",
+      },
+    })
+    await languageServer.client.waitForDiagnostics(
+      bUri,
+      ({ diagnostics, version }) => diagnostics.length > 0 && version === 1,
+    )
+    await languageServer.server.drain()
+    expect(await snapshot(generated)).toEqual(written)
+
+    languageServer.client.notify('textDocument/didChange', {
+      textDocument: { uri: aUri, version: 2 },
+      contentChanges: [{ text: '-- name: GetA :many\nSELECT value FROM values_;' }],
+    })
+    await languageServer.client.waitForDiagnostics(
+      aUri,
+      ({ diagnostics, version }) => diagnostics.length === 0 && version === 2,
+    )
+    await languageServer.server.drain()
+    const fixed = await snapshot(generated)
+    expect(Object.keys(fixed)).toEqual(['a', 'a/GetA.d.ts', 'b', 'b/CountB.d.ts', 'b/GetB.d.ts'])
+    expect(fixed['a/GetA.d.ts']).toBe(written['a/GetA.d.ts'])
+  }, 30_000)
 
   it('underlines the token PostgreSQL reports when it refuses to describe a query', async () => {
     const root = await project({
@@ -390,6 +457,20 @@ describe('PgsidLanguageServer', () => {
     )
   }, 20_000)
 })
+
+// Each file and directory below the directory, a file by its bytes and when it was last modified.
+const snapshot = async (directory: string): Promise<Record<string, string>> => {
+  const entries: Record<string, string> = {}
+  for (const path of (await readdir(directory, { recursive: true })).sort()) {
+    const info = await stat(join(directory, path), { bigint: true })
+    entries[path] = info.isDirectory()
+      ? 'directory'
+      : `${createHash('sha256')
+          .update(await readFile(join(directory, path)))
+          .digest('hex')} ${info.mtimeNs}`
+  }
+  return entries
+}
 
 const project = async (files: Readonly<Record<string, string>>): Promise<string> => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-language-server-'))

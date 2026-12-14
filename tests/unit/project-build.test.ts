@@ -67,7 +67,7 @@ describe('reconcileProjectBuild', () => {
     if (!pg.closed) await pg.close()
   })
 
-  it('caches artifacts, holds a source with errors, and drops it with its source', async () => {
+  it('caches artifacts, writes nothing for a build with an error, and drops a removed source', async () => {
     const source = (content: string) => ({
       path: 'queries/events.sql',
       content,
@@ -109,23 +109,28 @@ describe('reconcileProjectBuild', () => {
       options,
       unchanged.state,
     )
-    // The files on disk stay while the source is held; the state holds only what is generated,
-    // with the support its last output uses.
-    expect(Object.keys(broken.state.artifacts)).toEqual(['/app/pgsid/queryable.ts'])
-    expect(broken.state.held).toEqual([{ target: 'typescript', sourcePath: 'queries/events.sql' }])
-    expect(broken.events.map((event) => event.kind)).toEqual([
-      'artifact-removed',
-      'artifact-removed',
-      'project-diagnostics-changed',
-    ])
+    // A build with an error generates nothing: the outputs keep the last build's files.
+    expect(broken.state.blocked).toBe(true)
+    expect(broken.state.artifacts).toBe(unchanged.state.artifacts)
+    expect(broken.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
 
-    const removed = await reconcileProjectBuild([], options, broken.state)
+    const fixed = await reconcileProjectBuild(
+      [source('-- name: GetEvent :one\nSELECT id, note FROM events WHERE id = @id;')],
+      options,
+      broken.state,
+    )
+    expect(fixed.state.blocked).toBe(false)
+    expect(fixed.state.artifacts).toEqual(unchanged.state.artifacts)
+    expect(fixed.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
+
+    const removed = await reconcileProjectBuild([], options, fixed.state)
     expect(removed.events.map((event) => event.kind)).toEqual([
       'artifact-removed',
-      'project-diagnostics-changed',
+      'artifact-removed',
+      'artifact-removed',
     ])
     expect(removed.state.artifacts).toEqual({})
-    expect(removed.state.held).toEqual([])
+    expect(removed.state.blocked).toBe(false)
   })
 
   it('builds query and expression files without entries under runtime routes', async () => {

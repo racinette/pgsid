@@ -82,7 +82,15 @@ export class ProjectBuildCoordinator {
           pending.request.options,
           this.#state,
         )
-        const outputs = await this.#apply(update.events, update.state, pending.request.options)
+        let outputs
+        try {
+          outputs = await this.#apply(update.events, update.state, pending.request.options)
+        } catch (error) {
+          // A write that failed part way may have changed some files, so the next build compares
+          // every file it generates with what is on disk.
+          this.#state = { ...update.state, artifacts: {} }
+          throw error
+        }
         this.#state = update.state
         const applied = outputs ? { ...update, outputs } : update
         for (const waiter of pending.waiters) waiter.resolve(applied)

@@ -28,18 +28,13 @@ export interface ArtifactWriteUpdate {
   missing: number
 }
 
+// Writes the files the events add or change, then removes the ones they remove.
 export async function applyProjectBuildEvents(
   events: readonly ProjectBuildEvent[],
 ): Promise<ArtifactWriteUpdate> {
-  const results: ArtifactWriteResult[] = []
-  for (const event of events) {
-    if (event.kind === 'project-diagnostics-changed') continue
-    if (event.kind === 'artifact-removed') {
-      results.push(await removeArtifact(event.artifact))
-      continue
-    }
-    results.push(await writeArtifact(event.artifact))
-  }
+  const results: ArtifactWriteResult[] = [...(await writeArtifacts(writtenBy(events)))]
+  for (const event of events)
+    if (event.kind === 'artifact-removed') results.push(await removeArtifact(event.artifact))
   return {
     results,
     written: count(results, 'written'),
@@ -58,16 +53,14 @@ export interface ProjectOutputOptions {
 // Writes what the build generated, then removes each regular file under an output directory that
 // opens with pgsid's header for its kind and that the build did not generate, with the directories
 // that leaves empty. A file without the header, such as one written by hand beside generated ones,
-// and a symbolic link are never touched. A build that holds a source back for an error removes
-// nothing: what the source's last output uses, such as a shared value file, is not known, and it
-// has to keep compiling.
+// and a symbolic link are never touched. A build an error blocked writes and removes nothing.
 export async function syncProjectOutputs(
   events: readonly ProjectBuildEvent[],
   state: ProjectBuildState,
   options: ProjectOutputOptions,
 ): Promise<ProjectOutputChanges> {
-  await applyProjectBuildEvents(events.filter((event) => event.kind !== 'artifact-removed'))
-  if (state.held.length) return { removed: [] }
+  if (state.blocked) return { removed: [] }
+  await writeArtifacts(writtenBy(events))
   const baseDirectory = resolve(options.baseDirectory)
   const generated = new Set(Object.keys(state.artifacts).map((path) => resolve(path)))
   const roots = [...new Set(options.outputRoots.map((root) => resolve(root)))].sort(compareText)
@@ -152,18 +145,61 @@ const displayPath = (baseDirectory: string, path: string): string => {
   return sep === '/' ? shown : shown.replaceAll(sep, '/')
 }
 
-const writeArtifact = async (artifact: ProjectArtifact): Promise<ArtifactWriteResult> => {
-  if ((await existingContent(artifact.path)) === artifact.content) {
-    return { kind: 'unchanged', artifact }
+const writtenBy = (events: readonly ProjectBuildEvent[]): ProjectArtifact[] =>
+  events.flatMap((event) =>
+    event.kind === 'artifact-added' || event.kind === 'artifact-changed' ? [event.artifact] : [],
+  )
+
+// Each file whose content differs from what it holds is written to a temporary file beside it, and
+// all are renamed into place only once every one is written; a write that fails removes what the
+// others wrote and the directories made for them, so the outputs stay as they were.
+const writeArtifacts = async (
+  artifacts: readonly ProjectArtifact[],
+): Promise<ArtifactWriteResult[]> => {
+  const results: ArtifactWriteResult[] = []
+  const staged: { path: string; temporaryPath: string }[] = []
+  const made: string[] = []
+  try {
+    for (const artifact of artifacts) {
+      if ((await existingContent(artifact.path)) === artifact.content) {
+        results.push({ kind: 'unchanged', artifact })
+        continue
+      }
+      made.push(...(await makeDirectory(dirname(artifact.path))))
+      staged.push({
+        path: artifact.path,
+        temporaryPath: await writeTemporary(artifact.path, artifact.content),
+      })
+      results.push({ kind: 'written', artifact })
+    }
+  } catch (error) {
+    for (const { temporaryPath } of staged) await unlinkIfPresent(temporaryPath)
+    for (const directory of made.sort((left, right) => right.length - left.length))
+      await removeDirectory(directory)
+    throw error
   }
-  await writeAtomically(artifact.path, artifact.content)
-  return { kind: 'written', artifact }
+  for (const [index, { path, temporaryPath }] of staged.entries()) {
+    try {
+      await rename(temporaryPath, path)
+    } catch (error) {
+      for (const rest of staged.slice(index)) await unlinkIfPresent(rest.temporaryPath)
+      throw error
+    }
+  }
+  return results
 }
 
-const writeAtomically = async (path: string, content: string): Promise<void> => {
-  const directory = dirname(path)
-  await mkdir(directory, { recursive: true })
-  const temporaryPath = join(directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
+// The directories made, the deepest last.
+const makeDirectory = async (directory: string): Promise<string[]> => {
+  const first = await mkdir(directory, { recursive: true })
+  if (first === undefined) return []
+  const made = [directory]
+  for (let path = directory; path !== first; path = dirname(path)) made.push(dirname(path))
+  return made.reverse()
+}
+
+const writeTemporary = async (path: string, content: string): Promise<string> => {
+  const temporaryPath = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
   try {
     const file = await open(temporaryPath, 'wx')
     try {
@@ -172,7 +208,7 @@ const writeAtomically = async (path: string, content: string): Promise<void> => 
     } finally {
       await file.close()
     }
-    await rename(temporaryPath, path)
+    return temporaryPath
   } catch (error) {
     await unlinkIfPresent(temporaryPath)
     throw error

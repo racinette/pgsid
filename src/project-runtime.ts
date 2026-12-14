@@ -50,6 +50,8 @@ export interface ProjectRuntimeOptions {
   configPath?: string
   // False builds and reports without writing or removing a file.
   write?: boolean
+  // Query analysis's warnings are errors, which keep the build's files from being written.
+  strict?: boolean
 }
 
 export interface ProjectRuntimeWatchOptions {
@@ -105,6 +107,7 @@ export class ProjectRuntime {
   readonly baseDirectory: string
   readonly configPath: string
   readonly #coordinator: ProjectBuildCoordinator
+  readonly #strict: boolean
   readonly #fileOverlays = new Map<string, Buffer>()
   #generation: SchemaGeneration | undefined
   #watcher: ProjectBuildWatcher | undefined
@@ -132,6 +135,7 @@ export class ProjectRuntime {
       this.baseDirectory = resolve(process.cwd())
       this.configPath = resolve(findConfigPath(this.baseDirectory))
     }
+    this.#strict = options.strict ?? false
     const baseDirectory = this.baseDirectory
     this.#coordinator = new ProjectBuildCoordinator({
       apply:
@@ -311,6 +315,7 @@ export class ProjectRuntime {
       sources,
       options: {
         targets,
+        strict: this.#strict,
         schemaDiagnostics: generation.diagnostics,
         schema: targets.some((target) => target.renderSchema)
           ? {

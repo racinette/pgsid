@@ -178,24 +178,23 @@ describe('project build parity', () => {
     ])
   })
 
-  it('converges when the final edit is invalid, holding the source', async () => {
+  it('converges when the final edit is invalid, and neither build is written', async () => {
     const buildOptions = options(true)
     const valid = [generated('events.sql', '-- name: GetEvent :one\nSELECT id FROM events;')]
     const invalid = [generated('events.sql', '-- name: GetEvent :one\nSELECT +;')]
+    const written = await replay([{ sources: valid, options: buildOptions }])
     const incremental = await replay([
       { sources: valid, options: buildOptions },
       { sources: invalid, options: buildOptions },
     ])
     const batch = (await reconcileProjectBuild(invalid, buildOptions)).state
 
-    expect(incremental.held).toEqual(batch.held)
-    expect(batch.held).toEqual([{ target: 'typescript', sourcePath: 'events.sql' }])
-    // Only the incremental build knows what the held source's last output uses of its runtime
-    // root's support.
-    const support = '/generated/v1/runtime/events/pgsid/queryable.ts'
-    const { [support]: kept, ...rest } = observed(incremental).artifacts
-    expect(kept?.sourcePath).toBe('<codegen>')
-    expect({ ...observed(incremental), artifacts: rest }).toEqual(observed(batch))
+    expect(incremental.diagnostics).toEqual(batch.diagnostics)
+    expect(incremental.blocked).toBe(true)
+    expect(batch.blocked).toBe(true)
+    // Each keeps what its outputs hold: the valid build's files, and none in a fresh build.
+    expect(observed(incremental).artifacts).toEqual(observed(written).artifacts)
+    expect(batch.artifacts).toEqual({})
   })
 
   it('is deterministic for repeated one-shot builds', async () => {

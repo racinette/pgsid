@@ -138,28 +138,47 @@ describe('syncProjectOutputs', () => {
     expect(await tree(join(root, 'outside'))).toEqual(['stale.ts'])
   })
 
-  it('writes and removes nothing else while a source is held for an error', async () => {
-    const root = await project({ 'gen/old/a.ts': typescript, 'gen/held/broken.ts': typescript })
+  it('writes and removes nothing for a build an error blocked', async () => {
+    const root = await project({ 'gen/old/a.ts': typescript, 'gen/kept.ts': typescript })
     const current = artifact(join(root, 'gen/new.ts'), typescript)
 
     const changes = await syncProjectOutputs(
       [{ kind: 'artifact-added', artifact: current }],
-      {
-        ...EMPTY_PROJECT_BUILD_STATE,
-        artifacts: { [current.path]: current },
-        held: [{ target: 'typescript', sourcePath: 'queries/broken.sql' }],
-      },
+      { ...EMPTY_PROJECT_BUILD_STATE, artifacts: { [current.path]: current }, blocked: true },
       { baseDirectory: root, outputRoots: [join(root, 'gen')] },
     )
 
     expect(changes).toEqual({ removed: [] })
-    expect(await tree(join(root, 'gen'))).toEqual([
-      'held',
-      'held/broken.ts',
-      'new.ts',
-      'old',
-      'old/a.ts',
-    ])
+    expect(await tree(join(root, 'gen'))).toEqual(['kept.ts', 'old', 'old/a.ts'])
+  })
+
+  it('changes nothing when one of the files cannot be written', async () => {
+    const root = await project({
+      'gen/changed.ts': typescript,
+      'gen/stale.ts': typescript,
+      'gen/blocker': 'not a directory\n',
+    })
+    const before = await stat(join(root, 'gen/changed.ts'))
+    const artifacts = [
+      artifact(join(root, 'gen/changed.ts'), `${typescript}// changed\n`),
+      artifact(join(root, 'gen/made/deep/new.ts'), typescript),
+      artifact(join(root, 'gen/blocker/inside.ts'), typescript),
+    ]
+
+    await expect(
+      syncProjectOutputs(
+        artifacts.map((item) => ({ kind: 'artifact-added' as const, artifact: item })),
+        {
+          ...EMPTY_PROJECT_BUILD_STATE,
+          artifacts: Object.fromEntries(artifacts.map((item) => [item.path, item])),
+        },
+        { baseDirectory: root, outputRoots: [join(root, 'gen')] },
+      ),
+    ).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTDIR|EEXIST)$/u) })
+
+    expect(await tree(join(root, 'gen'))).toEqual(['blocker', 'changed.ts', 'stale.ts'])
+    await expect(readFile(join(root, 'gen/changed.ts'), 'utf8')).resolves.toBe(typescript)
+    expect((await stat(join(root, 'gen/changed.ts'))).mtimeMs).toBe(before.mtimeMs)
   })
 
   it('never follows or removes a symbolic link, and keeps the output directory itself', async () => {

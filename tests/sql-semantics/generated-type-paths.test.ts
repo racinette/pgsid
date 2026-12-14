@@ -290,19 +290,21 @@ describe('Rust', () => {
       const input = project(types)
       await writeRustCrate(directory, 'pgsid-generated-type-paths')
       await writeProject(directory, input, config(input, 'rust', codegen(true)))
+      // An expression the evaluator cannot read or write a type for is refused in its own file,
+      // which a build with any error does not write; without those files, everything is generated.
+      const checked = await buildProject({ baseDirectory: directory, write: false })
+      const refused = (item: (typeof checked.state.diagnostics)[number]): boolean =>
+        item.source === 'codegen' &&
+        item.diagnostic.code === 'expression-unsupported' &&
+        item.queryId.startsWith('expressions/')
+      expect(checked.state.diagnostics.filter((item) => !refused(item))).toEqual([])
+      for (const item of checked.state.diagnostics)
+        if (item.source === 'codegen' && refused(item))
+          await rm(join(directory, item.queryId.slice(0, item.queryId.indexOf('#'))), {
+            force: true,
+          })
       const built = await buildProject({ baseDirectory: directory })
-      // An expression the evaluator cannot read or write a type for is refused in its own file;
-      // everything else is generated.
-      expect(
-        built.state.diagnostics.filter(
-          (item) =>
-            !(
-              item.source === 'codegen' &&
-              item.diagnostic.code === 'expression-unsupported' &&
-              item.queryId.startsWith('expressions/')
-            ),
-        ),
-      ).toEqual([])
+      expect(built.state.diagnostics).toEqual([])
       const modules = (await readdir(join(directory, 'src/expressions')))
         .filter((file) => file.endsWith('.rs'))
         .map((file) => `pub mod ${file.slice(0, -3)};`)

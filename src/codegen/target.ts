@@ -69,8 +69,6 @@ export interface CodegenTarget<Shared = unknown> {
   ): CodegenRenderResult<Shared>
   renderSupport?(): CodegenRenderResult<Shared>
   renderSchema?(input: CodegenSchemaInput): CodegenRenderResult<Shared>
-  // Set where the schema render writes what the modules of the queries routed to the target call.
-  readonly schemaReadsQueries?: true
   // The files built from what the other renders left, in any order.
   renderShared?(shared: readonly Shared[]): CodegenRenderResult
 }

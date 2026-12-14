@@ -716,8 +716,19 @@ describe('a project built again in one process after a change of each kind', () 
   let current = initial
   const live = async (
     inputs: Inputs,
-  ): Promise<Built & { comparable: (path: string) => boolean; held: boolean }> => {
+  ): Promise<
+    Built & {
+      comparable: (path: string) => boolean
+      blocked: boolean
+      // The files before the build, without its inputs and those it replaced.
+      before: Record<string, string>
+    }
+  > => {
     const directory = join(root, 'live')
+    const replaced = [...inputPaths(current), ...inputPaths(inputs)]
+    const before = Object.fromEntries(
+      Object.entries(await tree(directory)).filter(([path]) => !replaced.includes(path)),
+    )
     await writeInputs(directory, inputs, current)
     current = inputs
     const update = await runtime.build()
@@ -740,21 +751,21 @@ describe('a project built again in one process after a change of each kind', () 
       // change of config leaves the files of a directory that is no output directory any more,
       // which are not pgsid's to remove.
       comparable: (path) => inputPaths(inputs).includes(path) || within(path),
-      held: update.state.held.length > 0,
+      blocked: update.state.blocked,
+      before,
     }
   }
   const same = async (inputs: Inputs): Promise<void> => {
     const [rebuilt, again] = await Promise.all([live(inputs), built(inputs)])
     const comparable = (files: Record<string, string>) =>
       Object.fromEntries(Object.entries(files).filter(([path]) => rebuilt.comparable(path)))
-    // A build that holds a source back removes nothing, so what it generated before stays beside
-    // what a new process writes.
-    const kept = rebuilt.held
-      ? Object.fromEntries(
-          Object.entries(comparable(rebuilt.files)).filter(([path]) => path in again.files),
-        )
-      : comparable(rebuilt.files)
-    expect(differing(kept, comparable(again.files))).toEqual([])
+    const outputs = (files: Record<string, string>, paths: readonly string[]) =>
+      Object.fromEntries(Object.entries(files).filter(([path]) => !paths.includes(path)))
+    if (rebuilt.blocked) {
+      // A build with an error writes and removes nothing, in a new process too.
+      expect(outputs(again.files, inputPaths(inputs))).toEqual({})
+      expect(differing(outputs(rebuilt.files, inputPaths(inputs)), rebuilt.before)).toEqual([])
+    } else expect(differing(comparable(rebuilt.files), comparable(again.files))).toEqual([])
     expect(rebuilt.diagnostics).toEqual(again.diagnostics)
   }
 

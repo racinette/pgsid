@@ -67,7 +67,6 @@ export function createRustCodegenTarget(
       ...[...routes, ...expressionRoutes].map((route) => resolve(baseDirectory, route.output)),
     ],
     manifests: [...manifests],
-    schemaReadsQueries: true,
     routeQuery(path) {
       if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
