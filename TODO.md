@@ -716,6 +716,22 @@ expression handled and another not; the suites mostly take one feature at a time
       transpilers' copies, so helpers may name crate types; the transpiler's subset needs one-variant
       `if let` and initialized locals. Items only generated checks or the suites' probes call are
       named, each, in two lists there; what nothing reached is deleted.
+- [ ] Found while fixing the above: a query's analysis diagnostic (`describe-error` and the like)
+      points at the start of the statement, since the position PostgreSQL reports inside the
+      statement is dropped. Carry it through, so the CLI prints the offending token's line and column
+      and the language server underlines it.
+- [ ] Found while fixing the above: `watch` descends into every directory under the project, so a
+      large `target/` spends the OS's file-watch slots though its events are ignored; and a new file
+      matching a glob outside the project directory (`../shared/*.sql`) is not noticed. Watch the
+      directories the globs can match, plus the files a build read.
+- [ ] Found while fixing the above: the search for the `go.mod` or `Cargo.toml` enclosing an output
+      root exists twice, in the targets and in the runtime that watches it. The targets report the
+      manifest paths they looked at, and the runtime watches those.
+- [ ] Found while fixing the above: the evaluator crate's two lists of items only generated checks or
+      the suites' probes call are kept by hand, so an item nothing calls any more stays listed. Check
+      each list against what the emitters and probes name, both ways, or derive it.
+- [ ] Found while fixing the above: `catalog-checks`, `check-timestamp` and `check-timestamptz` write
+      the generated project's `package.json` twice.
 
 ## After the release (not planned)
 
