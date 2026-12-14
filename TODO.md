@@ -821,6 +821,21 @@ expression handled and another not; the suites mostly take one feature at a time
       stops the build too, go to standard output, in `watch` as well; a failure that comes with no
       diagnostic, such as a config that does not load or an unknown argument, goes to standard
       error. The README says so. Tested in the CLI for each.
+- [x] Found by the assessment: `pgsid generate` stopped with "Go date values require an import
+      path context" for a project with Go query output and no Go schema output whose write meets
+      a CHECK on a date column (jsonb the same): the CHECK inputs the query helpers declare were
+      given no type context there, so a type of the value package could not be named. Those
+      inputs now take the value package beside the helpers and, without a schema package, the
+      types the queries there declare (a domain its base type, an enum or composite no type of
+      its own, which the helpers named though nothing declared them); expressions write a domain
+      as its base type the same way, which named an undeclared type; and an array column's
+      declared dimensions are read from the catalog, which a write without schema output
+      reported as `requires a PostgreSQL array, received unknown`. Tested by building the
+      generated Go, with and without schema output and with either null style, for every type the
+      Go type mapping names through the value package and an enum, a composite and a range the
+      catalog declares, through columns, arrays and domains, CHECKs, writes, rows, query
+      parameters and results and expressions; the same project builds in Rust, whose queries and
+      expressions without a schema output are reported in diagnostics.
 
 ## After the release (not planned)
 

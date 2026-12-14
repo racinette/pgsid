@@ -162,15 +162,14 @@ export function createGoCodegenTarget(
             ]
       })
 
-  // The type context a query helper's CHECK inputs are declared in.
-  const helperCheckContext = (helper: { importPath: string }): GoTypeContext | undefined =>
-    typeContext ??
-    (usesGoNullStructs(config)
-      ? {
-          importPath: helper.importPath,
-          nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
-        }
-      : undefined)
+  // The type context a query helper's CHECK inputs are declared in: the schema's, else the value
+  // package beside the helpers, which the queries' own values come from.
+  const helperCheckContext = (helper: { importPath: string }): GoTypeContext =>
+    typeContext ?? {
+      importPath: helper.importPath,
+      nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
+      ...(options.catalog ? { baseDomains: options.catalog.domains } : {}),
+    }
 
   return {
     id: 'go',
@@ -222,15 +221,27 @@ export function createGoCodegenTarget(
           ? goNullsImportPath(schemaImportPath)
           : `${rootImportPath}/pgsid`
         const localContext = createGoTypeContext(rootImportPath, config)
-        const rendered = renderGoExpressionPackage(analyses, config, options.catalog, {
-          packageName: target.package ?? goPackageName(basename(directory)),
-          importPath,
-          valueImportPath,
-          evaluator: goEvaluatorLocation(valueDirectory, valuePackages),
-          context:
-            typeContext ??
-            (usesGoNullStructs(config) ? localContext : localGoTypeContext(localContext)),
-        })
+        const outsideContext = usesGoNullStructs(config)
+          ? localContext
+          : localGoTypeContext(localContext)
+        // Without a schema output no package declares the catalog's types: a domain is written as
+        // its base type, as a query's is.
+        const rendered = renderGoExpressionPackage(
+          analyses,
+          config,
+          schemaOutDir ? options.catalog : undefined,
+          {
+            packageName: target.package ?? goPackageName(basename(directory)),
+            importPath,
+            valueImportPath,
+            evaluator: goEvaluatorLocation(valueDirectory, valuePackages),
+            context:
+              typeContext ??
+              (outsideContext && options.catalog
+                ? { ...outsideContext, baseDomains: options.catalog.domains }
+                : outsideContext),
+          },
+        )
         return {
           artifacts: [
             ...rendered.files.map((file) => ({

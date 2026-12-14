@@ -217,10 +217,11 @@ const renderQuery = (
   )
   const bindings = goJsonSchemaBindings(config, schemas)
   const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings)
+  // The columns' types are the catalog's whether or not a schema package declares them.
   const arrayInputs = planArrayDimensionInputs(
     analysis.writeLineage ?? [],
     config.sql.codegen?.go?.mappings.column ?? {},
-    catalog,
+    checkCatalog,
   )
   const checkInputs = executor
     ? planCheckInputs(

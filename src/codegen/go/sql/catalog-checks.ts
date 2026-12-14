@@ -135,6 +135,19 @@ const goCheckTypeConfig = (config: Config, context: GoTypeContext | undefined): 
       }
     : config
 
+// The catalog CHECK input types are resolved in: none where the context's package has no schema
+// package beside it, so that the inputs take the types the queries there declare (a domain its base
+// type, an enum or composite no type of its own).
+const goCheckTypeCatalog = (
+  catalog: CatalogSnapshot,
+  context: GoTypeContext | undefined,
+): CatalogSnapshot | undefined => (context?.baseDomains ? undefined : catalog)
+
+const goCheckLocalContext = (context: GoTypeContext | undefined): GoTypeContext | undefined => {
+  const local = localGoTypeContext(context)
+  return local && context?.baseDomains ? { ...local, baseDomains: context.baseDomains } : local
+}
+
 // The type a table's CHECK input takes a column's value in, NULL aside.
 export const goCheckColumnType = (
   table: TableInfo,
@@ -148,10 +161,10 @@ export const goCheckColumnType = (
     : resolveGoPgType(
         column.typeName,
         goCheckTypeConfig(config, context),
-        catalog,
+        goCheckTypeCatalog(catalog, context),
         table.schema,
         column.typeOid,
-        localGoTypeContext(context),
+        goCheckLocalContext(context),
       )
 
 // The type a domain's CHECK input takes its value in, NULL aside.
@@ -164,10 +177,10 @@ export const goCheckDomainType = (
   resolveGoPgType(
     `${domain.schema}.${domain.name}`,
     goCheckTypeConfig(config, context),
-    catalog,
+    goCheckTypeCatalog(catalog, context),
     domain.schema,
     domain.oid,
-    goCheckSchemaTypes(config, context) ? context : localGoTypeContext(context),
+    goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
   )
 
 interface GoCheckInputField {
