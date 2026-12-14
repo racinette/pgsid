@@ -512,6 +512,26 @@ sql:
       'CREATE FUNCTION f(a int) RETURNS int LANGUAGE plpgsql AS $$\nBEGIN\n  CASE a WHEN 1, nope THEN RETURN 1; ELSE RETURN 2; END CASE;\nEND $$;\n',
       '4:18',
     ],
+    [
+      'an OPEN of a cursor with arguments by name',
+      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nDECLARE cur CURSOR (a int, b text) FOR SELECT id FROM t WHERE id = a;\nBEGIN\n  OPEN cur(b := 'é\u{1F642}', a := nope);\nEND $$;\n",
+      '5:28',
+    ],
+    [
+      'an OPEN of a cursor with an argument by name holding a comma',
+      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nDECLARE cur CURSOR (a int, b text) FOR SELECT id FROM t WHERE id = a;\nBEGIN\n  OPEN cur(a => coalesce(1, nope), b => 'x');\nEND $$;\n",
+      '5:29',
+    ],
+    [
+      'an OPEN of a cursor with arguments by position',
+      "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nDECLARE cur CURSOR (a int, b text) FOR SELECT id FROM t WHERE id = a;\nBEGIN\n  OPEN cur('x'::text::int,nope);\nEND $$;\n",
+      '5:27',
+    ],
+    [
+      'an OPEN of a cursor with arguments by name in a DO block',
+      "DO $$\nDECLARE cur CURSOR (a int, b text) FOR SELECT id FROM t WHERE id = a;\nBEGIN\n  OPEN cur(b := 'x', a := nope);\nEND $$;\n",
+      '5:27',
+    ],
   ])('prints where plpgsql_check points in %s', async (_, body, position) => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
     roots.push(root)

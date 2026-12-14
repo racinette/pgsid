@@ -858,6 +858,14 @@ expression handled and another not; the suites mostly take one feature at a time
       first character. With the text through each token a syntax error names blanked, characters
       kept in place, the parser reads on to the scanner's error and reports its position, the
       escape it refuses or the end of the input. Tested in the CLI at line and column for both.
+- [x] Found by the assessment: a plpgsql_check diagnostic in an OPEN of a cursor with arguments by
+      name pointed at its whole line: PL/pgSQL stores the arguments in the cursor's order, each
+      followed by " AS <name>", joined by ", ", and so it stores arguments by position whose
+      body text is not joined by exactly ", ". The query is split into its arguments at the
+      commas outside parentheses and brackets, the " AS <name>" dropped, and the argument the
+      position falls in is found in the body, the first on or after the statement's line. Tested
+      in the CLI at line and column for arguments by name, one holding a comma, by position
+      without the space, and in a DO block.
 
 ## After the release (not planned)
 

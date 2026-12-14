@@ -1,6 +1,8 @@
 import { messages } from '@electric-sql/pglite'
 import { SqlError, hasSqlDetails } from 'libpg-query'
+import type { ScanToken } from 'libpg-query-scanner'
 import { tokenAtCharacter } from './query-file.js'
+import { scanSql } from './sql-scanner.js'
 
 // `DatabaseError` is exported inside the `messages` namespace in PGlite's
 // type declarations. Pull it out for `instanceof` checks.
@@ -298,7 +300,12 @@ export async function extractPlpgsqlCheckDiagnostic(
   // characters of `query` before the token, plus one, as PostgreSQL's parser
   // does.
   if (row.position !== null && row.query) {
-    const source = querySource(row.query, Buffer.from(functionBodyText, 'utf8'), row.lineno)
+    const source = await querySource(
+      row.query,
+      Buffer.from(functionBodyText, 'utf8'),
+      row.lineno,
+      row.position - 1,
+    )
     const characters = source?.character(row.position - 1)
     if (source && characters !== undefined)
       range = await tokenInFile(
@@ -342,15 +349,19 @@ export async function extractPlpgsqlCheckDiagnostic(
 // body, and the character of that text a character of the query came from. PL/pgSQL's grammar
 // (pl_gram.y) stores some queries rewritten: PERFORM's with SELECT over the keyword, one less
 // character; a SELECT's INTO target as a space for each of its bytes; a simple CASE's WHEN
-// expression as `"__Case__Variable_N__" IN (expression)`. Of the places the text appears, the
-// first on or after the statement's line is taken, or else the first.
-const querySource = (
+// expression as `"__Case__Variable_N__" IN (expression)`; an OPEN's cursor arguments in the
+// cursor's order, joined by ", " and, where any is given by name, each followed by
+// " AS <name>". Of the places the text appears, the first on or after the statement's line is
+// taken, or else the first.
+const querySource = async (
   query: string,
   body: Buffer,
   lineno: number | null,
-):
-  | { offset: number; text: string; character: (character: number) => number | undefined }
-  | undefined => {
+  // The character of the query the diagnostic points at.
+  position: number,
+): Promise<
+  { offset: number; text: string; character: (character: number) => number | undefined } | undefined
+> => {
   const found: { offset: number; text: string; character: (c: number) => number | undefined }[] = []
   const occurrences = function* (text: Buffer | string): Generator<number> {
     for (let at = body.indexOf(text); at >= 0; at = body.indexOf(text, at + 1)) yield at
@@ -407,9 +418,65 @@ const querySource = (
       })
     }
 
+  // Each argument is the body's text, so the one holding the position is looked for alone.
+  if (!found.length) {
+    const argument = (await cursorArguments(query)).find(
+      (item) => item.start <= position && position <= item.start + item.length,
+    )
+    if (argument)
+      for (const offset of occurrences(argument.text))
+        found.push({
+          offset,
+          text: argument.text,
+          character: (c) =>
+            c >= argument.start && c - argument.start <= argument.length
+              ? c - argument.start
+              : undefined,
+        })
+  }
+
   found.sort((left, right) => left.offset - right.offset)
   const lineOf = (offset: number) => body.subarray(0, offset).toString('utf8').split('\n').length
   return found.find((item) => lineno === null || lineOf(item.offset) >= lineno) ?? found[0]
+}
+
+// The arguments of a query PL/pgSQL built for an OPEN of a cursor (read_cursor_args): the text of
+// each, its first character in the query and its length in characters. The arguments are split at
+// the commas outside parentheses and brackets; where every one ends `AS <name>`, as every one does
+// when any is given by name, that is not its text. An expression has no AS outside parentheses.
+const cursorArguments = async (
+  query: string,
+): Promise<{ text: string; start: number; length: number }[]> => {
+  const scanned = await scanSql(query)
+  if (!('tokens' in scanned)) return []
+  const groups: ScanToken[][] = [[]]
+  let depth = 0
+  for (const token of scanned.tokens) {
+    if (token.text === '(' || token.text === '[') depth++
+    else if (token.text === ')' || token.text === ']') depth--
+    if (depth === 0 && token.text === ',') groups.push([])
+    else groups.at(-1)!.push(token)
+  }
+  const named = (group: readonly ScanToken[]) =>
+    group.length > 2 &&
+    group.at(-2)!.text.toLowerCase() === 'as' &&
+    (group.at(-1)!.tokenName === 'IDENT' || group.at(-1)!.keywordKind !== 0)
+  const byName = groups.every(named)
+  const bytes = Buffer.from(query, 'utf8')
+  const arguments_: { text: string; start: number; length: number }[] = []
+  for (const group of groups) {
+    const tokens = byName ? group.slice(0, -2) : group
+    const first = tokens[0]
+    const last = tokens.at(-1)
+    if (!first || !last) return []
+    const text = bytes.toString('utf8', first.start, last.end)
+    arguments_.push({
+      text,
+      start: Array.from(bytes.toString('utf8', 0, first.start)).length,
+      length: Array.from(text).length,
+    })
+  }
+  return arguments_
 }
 
 /**
