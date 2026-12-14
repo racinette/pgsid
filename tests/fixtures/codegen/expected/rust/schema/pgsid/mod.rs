@@ -39,14 +39,14 @@ pub fn domain_base(ty: &postgres_types::Type) -> &postgres_types::Type {
     }
 }
 
+/// Each field of a binary composite value, with its raw slice, or `None` for NULL.
+pub type CompositeFields<'t, 'a> = Vec<(&'t postgres_types::Field, Option<&'a [u8]>)>;
+
 /// Reads the header and each raw field slice of a PostgreSQL binary composite value.
 pub fn composite_fields<'t, 'a>(
     ty: &'t postgres_types::Type,
     raw: &'a [u8],
-) -> Result<
-    Vec<(&'t postgres_types::Field, Option<&'a [u8]>)>,
-    Box<dyn std::error::Error + Sync + Send>,
-> {
+) -> Result<CompositeFields<'t, 'a>, Box<dyn std::error::Error + Sync + Send>> {
     let fields = match ty.kind() {
         postgres_types::Kind::Composite(fields) => fields,
         _ => return Err(format!("expected composite type, got {ty}").into()),

@@ -657,10 +657,13 @@ expression handled and another not; the suites mostly take one feature at a time
       labels. A query's zod schema now takes an enum's labels from the column's or parameter's type
       OID; the golden's TypeScript usage asserts that each enum field's schema output is the field's
       own enum type.
-- [ ] Found by the assessment: clippy reports 16 findings in the quickstart's generated Rust
+- [x] Found by the assessment: clippy reported 16 findings in the quickstart's generated Rust
       (`redundant_static_lifetimes`, `clone_on_copy`, `needless_borrow`, `nonstandard_macro_braces`,
-      `extra_unused_type_parameters`, `type_complexity`, `unnecessary_cast`). Generated Rust must be
-      clippy-clean under the default lints, enforced by the golden's Rust build.
+      `extra_unused_type_parameters`, `type_complexity`, `unnecessary_cast`, and `redundant_closure`
+      once those were fixed). Generated Rust is clippy-clean under the default lints with no lint
+      allowed: the golden's Rust build runs `cargo clippy` under edition 2021 and 2024 and fails on
+      any finding in a generated file, and so does a project of writing queries over column kinds the
+      golden leaves out.
 - [ ] Found by the assessment: TypeScript query output copies its helpers (`pgsid/queryable.ts`, the
       CHECK evaluator) into every query module's directory. Share one per output root, as Go does.
 - [ ] Found by the assessment: about 13 check suites that compile generated TypeScript still use plain

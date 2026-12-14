@@ -760,23 +760,23 @@ fn part_1(value: &super::super::super::billing::EventMetadata) -> Result<Composi
     let mut composite = make_composite_fields("billing.event_metadata");
     composite = append_composite_field(composite, part(&mut parts, part_2(value.event.as_ref())));
     parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
-        nodes: vec!(CompositeTypeNode {
+        nodes: vec![CompositeTypeNode {
             type_name: "billing.event_metadata".to_owned(),
             kind: 44,
             element_type: "".to_owned(),
             child: 0,
-            fields: vec!(1),
+            fields: vec![1],
             bound_profile: RangeBoundContext {
-                nodes: vec!(),
+                nodes: vec![],
             },
         }, CompositeTypeNode {
             type_name: "pg_catalog.int8".to_owned(),
             kind: 3,
             element_type: "".to_owned(),
             child: 0,
-            fields: vec!(),
+            fields: vec![],
             bound_profile: RangeBoundContext {
-                nodes: vec!(RangeBoundProfile {
+                nodes: vec![RangeBoundProfile {
                     type_name: "pg_catalog.int8".to_owned(),
                     kind: 3,
                     comparison: 0,
@@ -786,10 +786,10 @@ fn part_1(value: &super::super::super::billing::EventMetadata) -> Result<Composi
                     child: 0,
                     enum_labels: "".to_owned(),
                     enum_count: -1,
-                    fields: vec!(),
-                }),
+                    fields: vec![],
+                }],
             },
-        }),
+        }],
     })))
 }
 
@@ -827,23 +827,23 @@ fn part_7(value: &super::super::super::public::EventMetadata) -> Result<Composit
     composite = append_composite_field(composite, part(&mut parts, part_8(value.source.as_ref())));
     composite = append_composite_field(composite, part(&mut parts, part_9(value.confidence.as_ref())));
     parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
-        nodes: vec!(CompositeTypeNode {
+        nodes: vec![CompositeTypeNode {
             type_name: "public.event_metadata".to_owned(),
             kind: 44,
             element_type: "".to_owned(),
             child: 0,
-            fields: vec!(1, 2),
+            fields: vec![1, 2],
             bound_profile: RangeBoundContext {
-                nodes: vec!(),
+                nodes: vec![],
             },
         }, CompositeTypeNode {
             type_name: "pg_catalog.text".to_owned(),
             kind: 8,
             element_type: "".to_owned(),
             child: 0,
-            fields: vec!(),
+            fields: vec![],
             bound_profile: RangeBoundContext {
-                nodes: vec!(RangeBoundProfile {
+                nodes: vec![RangeBoundProfile {
                     type_name: "pg_catalog.text".to_owned(),
                     kind: 8,
                     comparison: 0,
@@ -853,17 +853,17 @@ fn part_7(value: &super::super::super::public::EventMetadata) -> Result<Composit
                     child: 0,
                     enum_labels: "".to_owned(),
                     enum_count: -1,
-                    fields: vec!(),
-                }),
+                    fields: vec![],
+                }],
             },
         }, CompositeTypeNode {
             type_name: "pg_catalog.\"numeric\"".to_owned(),
             kind: 10,
             element_type: "".to_owned(),
             child: 0,
-            fields: vec!(),
+            fields: vec![],
             bound_profile: RangeBoundContext {
-                nodes: vec!(RangeBoundProfile {
+                nodes: vec![RangeBoundProfile {
                     type_name: "pg_catalog.\"numeric\"".to_owned(),
                     kind: 10,
                     comparison: 0,
@@ -873,10 +873,10 @@ fn part_7(value: &super::super::super::public::EventMetadata) -> Result<Composit
                     child: 0,
                     enum_labels: "".to_owned(),
                     enum_count: -1,
-                    fields: vec!(),
-                }),
+                    fields: vec![],
+                }],
             },
-        }),
+        }],
     })))
 }
 

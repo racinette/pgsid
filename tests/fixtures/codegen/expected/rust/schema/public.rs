@@ -117,7 +117,7 @@ impl postgres_types::ToSql for DefaultEventId {
 
 impl DefaultEventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
-        super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::evaluator::checks::domain_order(0, vec![super::pgsid::evaluator::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
@@ -126,7 +126,7 @@ impl DefaultEventId {
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&reads, "", move || super::pgsid::evaluator::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
-        })))
+        })])
     }
 
     pub(crate) fn check_constraints(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
@@ -177,7 +177,7 @@ impl postgres_types::ToSql for EventId {
 
 impl EventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
-        super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::evaluator::checks::domain_order(0, vec![super::pgsid::evaluator::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
@@ -186,7 +186,7 @@ impl EventId {
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&reads, "", move || super::pgsid::evaluator::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
-        })))
+        })])
     }
 
     pub(crate) fn check_constraints(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
@@ -281,12 +281,12 @@ impl EventsCheckInput {
     }
 
     fn domain_checks(&self, _filled: Option<&[&str]>) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
-        vec!(("id", "event_id", EventId::check_constraints(self.id.as_ref())), ("default_id", "default_event_id", DefaultEventId::check_constraints(self.default_id.as_ref())))
+        vec![("id", "event_id", EventId::check_constraints(self.id.as_ref())), ("default_id", "default_event_id", DefaultEventId::check_constraints(self.default_id.as_ref()))]
     }
 
     fn row(&self, filled: Option<&[&str]>, _kept: &[&str]) -> super::pgsid::evaluator::checks::Routed {
-        super::pgsid::evaluator::checks::unread_merge(vec!(super::pgsid::evaluator::checks::unread_read(&self.states, "public.events", "states", || {
-            let value = super::pgsid::evaluator::checks::read(&self.states, Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Null), |value| super::pgsid::evaluator::checks::part_3(&value));
+        super::pgsid::evaluator::checks::unread_merge(vec![super::pgsid::evaluator::checks::unread_read(&self.states, "public.events", "states", || {
+            let value = super::pgsid::evaluator::checks::read(&self.states, Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::ArrayValue::Null), super::pgsid::evaluator::checks::part_3);
             super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
                 super::pgsid::evaluator::checkruntime::ArrayValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::ArrayValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
@@ -294,7 +294,7 @@ impl EventsCheckInput {
                 _ => None,
             })
         }), super::pgsid::evaluator::checks::unread_read(&self.payload, "public.events", "payload", || {
-            let value = super::pgsid::evaluator::checks::read(&self.payload, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(&value.text(), false), false));
+            let value = super::pgsid::evaluator::checks::read(&self.payload, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(value.text(), false), false));
             match &value {
                 super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
@@ -302,7 +302,7 @@ impl EventsCheckInput {
                 _ => None,
             }
         }), super::pgsid::evaluator::checks::unread_read(&self.audit, "public.events", "audit", || {
-            let value = super::pgsid::evaluator::checks::read(&self.audit, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(&value.text(), false), false));
+            let value = super::pgsid::evaluator::checks::read(&self.audit, super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::evaluator::checks::text(value.text(), false), false));
             match &value {
                 super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::JsonbValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
@@ -310,7 +310,7 @@ impl EventsCheckInput {
                 _ => None,
             }
         }), super::pgsid::evaluator::checks::unread_read(&self.metadata, "public.events", "metadata", || {
-            let value = super::pgsid::evaluator::checks::read(&self.metadata, Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Null), |value| super::pgsid::evaluator::checks::part_6(&value));
+            let value = super::pgsid::evaluator::checks::read(&self.metadata, Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Unknown), Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Null), super::pgsid::evaluator::checks::part_6);
             super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
                 super::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::CompositeValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
@@ -318,17 +318,17 @@ impl EventsCheckInput {
                 _ => None,
             })
         }), super::pgsid::evaluator::checks::unread_read(&self.note, "public.events", "note", || {
-            let value = super::pgsid::evaluator::checks::read(&self.note, super::pgsid::evaluator::checkruntime::TextValue::Unknown, super::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::pgsid::evaluator::checks::text_value(&value, false));
+            let value = super::pgsid::evaluator::checks::read(&self.note, super::pgsid::evaluator::checkruntime::TextValue::Unknown, super::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::pgsid::evaluator::checks::text_value(value, false));
             super::pgsid::evaluator::checks::text_fault(&value)
         }), super::pgsid::evaluator::checks::unread_read(&self.created_at, "public.events", "created_at", || {
-            let value = super::pgsid::evaluator::checks::read(&self.created_at, super::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown, super::pgsid::evaluator::checkruntime::TimestamptzValue::Null, |value| super::pgsid::evaluator::checks::timestamptz(&value));
+            let value = super::pgsid::evaluator::checks::read(&self.created_at, super::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown, super::pgsid::evaluator::checkruntime::TimestamptzValue::Null, super::pgsid::evaluator::checks::timestamptz);
             match &value {
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::TimestamptzValue::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             }
-        })).into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, super::pgsid::evaluator::checks::filled(filled, "id", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, super::pgsid::evaluator::checks::filled(filled, "state", true)), super::pgsid::evaluator::checks::not_null("public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", &self.payload, super::pgsid::evaluator::checks::filled(filled, "payload", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", &self.created_at, super::pgsid::evaluator::checks::filled(filled, "created_at", true))))))
+        })].into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec![super::pgsid::evaluator::checks::not_null("public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, super::pgsid::evaluator::checks::filled(filled, "id", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, super::pgsid::evaluator::checks::filled(filled, "state", true)), super::pgsid::evaluator::checks::not_null("public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", &self.payload, super::pgsid::evaluator::checks::filled(filled, "payload", false)), super::pgsid::evaluator::checks::not_null("public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", &self.created_at, super::pgsid::evaluator::checks::filled(filled, "created_at", true))])))
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
@@ -348,14 +348,14 @@ impl From<&Events> for EventsCheckInput {
         Self {
             id: super::pgsid::CheckValue::Value(row.id.clone()),
             default_id: super::pgsid::CheckValue::from(row.default_id.clone()),
-            account_id: super::pgsid::CheckValue::from(row.account_id.clone()),
-            state: super::pgsid::CheckValue::Value(row.state.clone()),
+            account_id: super::pgsid::CheckValue::from(row.account_id),
+            state: super::pgsid::CheckValue::Value(row.state),
             states: super::pgsid::CheckValue::from(row.states.clone()),
             payload: super::pgsid::CheckValue::Value(row.payload.clone()),
             audit: super::pgsid::CheckValue::from(row.audit.clone()),
             metadata: super::pgsid::CheckValue::from(row.metadata.clone()),
             note: super::pgsid::CheckValue::from(row.note.clone()),
-            created_at: super::pgsid::CheckValue::Value(row.created_at.clone()),
+            created_at: super::pgsid::CheckValue::Value(row.created_at),
         }
     }
 }

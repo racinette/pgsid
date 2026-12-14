@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 /// The SQL of GetEvent.
-pub const GET_EVENT_SQL: &'static str = "WITH selected AS (\n  SELECT id, account_id, payload, state, created_at\n  FROM public.events\n  WHERE id = $1\n)\nSELECT\n  selected.id,\n  selected.payload,\n  selected.payload -> 'actor' AS actor,\n  selected.state,\n  selected.created_at,\n  accounts.id AS joined_account_id,\n  accounts.display_name\nFROM selected\nLEFT JOIN public.accounts AS accounts ON accounts.id = selected.account_id;";
+pub const GET_EVENT_SQL: &str = "WITH selected AS (\n  SELECT id, account_id, payload, state, created_at\n  FROM public.events\n  WHERE id = $1\n)\nSELECT\n  selected.id,\n  selected.payload,\n  selected.payload -> 'actor' AS actor,\n  selected.state,\n  selected.created_at,\n  accounts.id AS joined_account_id,\n  accounts.display_name\nFROM selected\nLEFT JOIN public.accounts AS accounts ON accounts.id = selected.account_id;";
 
 /// The parameters of GetEvent.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,7 +65,7 @@ pub async fn get_event(client: &impl tokio_postgres::GenericClient, params: &Get
 }
 
 /// The SQL of UpdateEvent.
-pub const UPDATE_EVENT_SQL: &'static str = "UPDATE public.events\nSET payload = $1, note = $2\nWHERE id = $3\nRETURNING id, payload, payload ->> 'score' AS score, note;";
+pub const UPDATE_EVENT_SQL: &str = "UPDATE public.events\nSET payload = $1, note = $2\nWHERE id = $3\nRETURNING id, payload, payload ->> 'score' AS score, note;";
 
 /// The parameters of UpdateEvent.
 #[derive(Debug, Clone, PartialEq)]
@@ -110,7 +110,7 @@ pub async fn update_event(client: &impl tokio_postgres::GenericClient, params: &
 }
 
 /// The SQL of DeleteFinishedEvents.
-pub const DELETE_FINISHED_EVENTS_SQL: &'static str = "DELETE FROM public.events\nWHERE state = $1;";
+pub const DELETE_FINISHED_EVENTS_SQL: &str = "DELETE FROM public.events\nWHERE state = $1;";
 
 /// The parameters of DeleteFinishedEvents.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +124,7 @@ pub async fn delete_finished_events(client: &impl tokio_postgres::GenericClient,
 }
 
 /// The SQL of ListEvents.
-pub const LIST_EVENTS_SQL: &'static str = "WITH selected AS (SELECT id, payload, note FROM public.events)\nSELECT id, payload, note FROM selected ORDER BY id;";
+pub const LIST_EVENTS_SQL: &str = "WITH selected AS (SELECT id, payload, note FROM public.events)\nSELECT id, payload, note FROM selected ORDER BY id;";
 
 /// A row of ListEvents.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,7 +151,7 @@ pub async fn list_events(client: &impl tokio_postgres::GenericClient) -> Result<
 }
 
 /// The SQL of RenameEvent.
-pub const RENAME_EVENT_SQL: &'static str = "UPDATE public.events SET note = $1 WHERE id = $2;";
+pub const RENAME_EVENT_SQL: &str = "UPDATE public.events SET note = $1 WHERE id = $2;";
 
 /// The parameters of RenameEvent.
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +167,7 @@ pub async fn rename_event(client: &impl tokio_postgres::GenericClient, params: &
 }
 
 /// The SQL of GetEventStates.
-pub const GET_EVENT_STATES_SQL: &'static str = "SELECT states FROM public.events WHERE id = $1;";
+pub const GET_EVENT_STATES_SQL: &str = "SELECT states FROM public.events WHERE id = $1;";
 
 /// The parameters of GetEventStates.
 #[derive(Debug, Clone, PartialEq)]
@@ -196,7 +196,7 @@ pub async fn get_event_states(client: &impl tokio_postgres::GenericClient, param
 }
 
 /// The SQL of GetEventTypes.
-pub const GET_EVENT_TYPES_SQL: &'static str = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
+pub const GET_EVENT_TYPES_SQL: &str = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
 
 /// The parameters of GetEventTypes.
 #[derive(Debug, Clone, PartialEq)]
@@ -233,7 +233,7 @@ pub async fn get_event_types(client: &impl tokio_postgres::GenericClient, params
 }
 
 /// The SQL of GetBillingEvent.
-pub const GET_BILLING_EVENT_SQL: &'static str = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
+pub const GET_BILLING_EVENT_SQL: &str = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
 
 /// The parameters of GetBillingEvent.
 #[derive(Debug, Clone, PartialEq)]

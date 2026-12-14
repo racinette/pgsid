@@ -180,7 +180,7 @@ pub fn unshape<T: ToSql, N: Nested<T>>(ty: &Type, value: &N, out: &mut BytesMut)
     write(ty, &lengths, values.into_iter(), out)?;
     Ok(IsNull::No)
 }
-pub fn accepts<T>(ty: &Type, element_accepts: fn(&Type) -> bool) -> bool {
+pub fn accepts(ty: &Type, element_accepts: fn(&Type) -> bool) -> bool {
     element(ty).is_some_and(element_accepts)
 }
 
@@ -195,7 +195,7 @@ macro_rules! dimension {
                 Ok(Self(shape::<T, $nested>(lengths, values, &[$depth])?))
             }
             fn accepts(ty: &Type) -> bool {
-                accepts::<T>(ty, <T as FromSql>::accepts)
+                accepts(ty, <T as FromSql>::accepts)
             }
         }
         impl<T: ToSql> ToSql for $name<T> {
@@ -203,7 +203,7 @@ macro_rules! dimension {
                 unshape::<T, $nested>(ty, &self.0, out)
             }
             fn accepts(ty: &Type) -> bool {
-                accepts::<T>(ty, <T as ToSql>::accepts)
+                accepts(ty, <T as ToSql>::accepts)
             }
             to_sql_checked!();
         }

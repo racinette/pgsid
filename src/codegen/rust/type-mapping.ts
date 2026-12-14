@@ -1,6 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
-import { rust, type RustType } from './ast.js'
+import { printRustType, rust, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // Where generated code stands relative to the generated module root, so that a type of another
@@ -92,6 +92,85 @@ const values: Readonly<Record<string, string>> = {
   timestamptz: 'Timestamptz',
   interval: 'Interval',
 }
+// The values module's types that derive `Copy`.
+export const rustCopyValues: ReadonlySet<string> = new Set([
+  'Time',
+  'Timetz',
+  'Inet',
+  'Cidr',
+  'Macaddr',
+  'Macaddr8',
+  'Timestamptz',
+  'Timestamp',
+  'Date',
+  'Interval',
+  'Uuid',
+  'Xid',
+  'Cid',
+  'Xid8',
+  'Money',
+  'Char',
+  'Tid',
+  'PgLsn',
+  'OidAlias',
+  'Point',
+  'Line',
+  'Lseg',
+  'PgBox',
+  'Circle',
+])
+const copyPrimitives: ReadonlySet<string> = new Set([
+  'bool',
+  'i16',
+  'i32',
+  'i64',
+  'f32',
+  'f64',
+  'u32',
+])
+
+/**
+ * Whether a column's or parameter's type is `Copy`, so that a value of it is copied rather than
+ * cloned: a primitive, a values type that derives it, a declared type `declaredCopy` says derives
+ * it, or an option of one. `values` is the values module's path from the code.
+ */
+export function rustTypeIsCopy(
+  type: RustType,
+  values: readonly string[],
+  declaredCopy: (type: RustType) => boolean,
+): boolean {
+  if (type.kind !== 'path') return false
+  const [only] = type.path
+  if (type.path.length === 1 && only === 'Option' && type.generics?.length === 1)
+    return rustTypeIsCopy(type.generics[0]!, values, declaredCopy)
+  if (type.generics?.length) return false
+  if (type.path.length === 1 && copyPrimitives.has(only!)) return true
+  const last = type.path.at(-1)!
+  if (rustCopyValues.has(last) && printRustType(type) === printRustType(rust.path(...values, last)))
+    return true
+  return declaredCopy(type)
+}
+
+/**
+ * Whether a type the schema modules declare derives `Copy`: an enum's, and a domain's that is an
+ * enum of the literals its CHECKs admit, which `literalDomain` says.
+ */
+export const rustDeclaredCopy =
+  (
+    catalog: CatalogSnapshot,
+    context: RustTypeContext,
+    literalDomain: (domain: DomainInfo) => boolean,
+  ) =>
+  (type: RustType): boolean => {
+    const printed = printRustType(type)
+    const named = (item: { schema: string; name: string }) =>
+      printRustType(rustDeclaredType(item.schema, item.name, context)) === printed
+    return (
+      catalog.enums.some(named) ||
+      catalog.domains.some((item) => named(item) && literalDomain(item))
+    )
+  }
+
 // Long SQL spellings of built-in types.
 const aliases: Readonly<Record<string, string>> = {
   bigint: 'int8',

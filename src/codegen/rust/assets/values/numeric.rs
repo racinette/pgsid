@@ -44,7 +44,7 @@ fn result(value: runtime::NumericValue) -> Result<Numeric, NumericError> {
             let mut state = error.state;
             for _ in 0..5 {
                 let digit = state % 36;
-                code.insert(0, std::char::from_digit(digit as u32, 36).unwrap().to_ascii_uppercase());
+                code.insert(0, std::char::from_digit(digit, 36).unwrap().to_ascii_uppercase());
                 state /= 36;
             }
             Err(NumericError { code, message: runtime::sql_error_message(error).message.to_owned() })

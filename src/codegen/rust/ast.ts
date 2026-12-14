@@ -201,6 +201,10 @@ export type RustItem =
       attributes?: RustAttribute[]
     }
 
+// Expressions known to be references already, which a borrow passes on as they are: borrowing one
+// again only makes a reference the compiler dereferences at once.
+const references = new WeakSet<RustExpression>()
+
 export const rust = {
   path: (...path: string[]): RustType => ({ kind: 'path', path }),
   generic: (path: string | string[], ...generics: RustType[]): RustType => ({
@@ -246,10 +250,21 @@ export const rust = {
   try: (value: RustExpression): RustExpression => ({ kind: 'try', value }),
   await: (value: RustExpression): RustExpression => ({ kind: 'await', value }),
   ref_: (operand: RustExpression): RustExpression => ({ kind: 'unary', operator: '&', operand }),
+  // Marks an expression whose value is a reference, such as a closure's binding of a borrowed
+  // item or a method that returns one.
+  reference: (expression: RustExpression): RustExpression => {
+    references.add(expression)
+    return expression
+  },
+  // A reference to an expression's value: the expression itself where it is one already.
+  borrow: (operand: RustExpression): RustExpression =>
+    references.has(operand) ? operand : { kind: 'unary', operator: '&', operand },
+  // `vec!` takes the brackets its own documentation and clippy expect.
   macro: (name: string, ...arguments_: RustExpression[]): RustExpression => ({
     kind: 'macro',
     name,
     arguments: arguments_,
+    ...(name === 'vec' ? { delimiter: '[' as const } : {}),
   }),
   let: (name: string, value: RustExpression, type?: RustType, mutable = false): RustStatement => ({
     kind: 'let',

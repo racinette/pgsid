@@ -207,11 +207,12 @@ function dimensionUnion(name: string): RustItem[] {
     result: rust.path('bool'),
     body: [
       rust.return(
-        rust.call(
-          { kind: 'path', path: ['super', 'dims', 'accepts'], generics: [t] },
-          rust.ident('ty'),
-          { kind: 'qualified', type: t, trait, name: 'accepts' },
-        ),
+        rust.call({ kind: 'path', path: ['super', 'dims', 'accepts'] }, rust.ident('ty'), {
+          kind: 'qualified',
+          type: t,
+          trait,
+          name: 'accepts',
+        }),
       ),
     ],
   })

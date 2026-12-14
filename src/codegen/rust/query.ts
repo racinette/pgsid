@@ -1,7 +1,7 @@
 import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { tableColumnCases } from '../../query/check-cases.js'
+import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
 import {
@@ -45,7 +45,10 @@ import { literalBase, literalItems, literalVariant } from './schema.js'
 import {
   nullableRustType,
   resolveRustColumnType,
+  rustDeclaredCopy,
   rustDeclaredType,
+  rustDomainBase,
+  rustTypeIsCopy,
   rustValues,
   UnsupportedRustTypeError,
   type RustTypeContext,
@@ -196,7 +199,7 @@ function queryItems(
     kind: 'const',
     name: claim(sqlName),
     visibility: 'pub',
-    type: rust.ref(rust.path('str'), 'static'),
+    type: rust.ref(rust.path('str')),
     value: rust.string(analysis.query.definition.sql),
     doc: `The SQL of ${analysis.query.name}.`,
   })
@@ -586,10 +589,11 @@ function queryItems(
 
 // A table's CHECK input, as the schema tree declares it: its path, and the type of each column it
 // takes a value of, none for a column that holds one of a set of literals, an enum no parameter
-// has; or none where the table has no input.
+// has; or none where the table has no input. `copy` says a column's type is `Copy`.
 interface CheckInput {
   path: string[]
   column: (name: string) => RustType | null
+  copy: (name: string) => boolean
 }
 type CheckInputs = (table: TableInfo) => CheckInput | null
 
@@ -601,6 +605,11 @@ const checkInputs = (
 ): CheckInputs => {
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const found = new Map<TableInfo, CheckInput | null>()
+  // A domain whose CHECKs admit only some literals is an enum of them, which derives `Copy`.
+  const copy = rustDeclaredCopy(catalog, context, (domain) => {
+    const literals = domainCheckLiterals(checkCases, domain.schema, domain.name)
+    return !!literals && !!literalBase(rustDomainBase(domain, catalog, context), literals)
+  })
   return (table) => {
     if (found.has(table)) return found.get(table)!
     const cases = tableColumnCases(
@@ -643,11 +652,19 @@ const checkInputs = (
       return domain && domainChecked(domain, catalog.domains) && types[index] !== null
     })
     const declared = rustDeclaredType(table.schema, table.name, context) as { path: string[] }
+    const column = (name: string) =>
+      types[table.columns.findIndex((item) => item.name === name)] ?? null
     const input: CheckInput | null =
       group?.checks.length || group?.routing || domainColumns
         ? {
             path: [...declared.path.slice(0, -1), `${declared.path.at(-1)!}CheckInput`],
-            column: (name) => types[table.columns.findIndex((item) => item.name === name)] ?? null,
+            column,
+            copy: (name) => {
+              const type = column(name)
+              return (
+                !!type && rustTypeIsCopy(type, values(context, 'QueryError').slice(0, -1), copy)
+              )
+            },
           }
         : null
     found.set(table, input)
@@ -686,18 +703,25 @@ function writeChecks(
   const printed = (type: RustType) => printRustType(type)
   // A parameter as an input of `type` takes it: its value, or its value or NULL; none where the
   // parameter has another type.
-  const given = (number: number, type: RustType, borrowed: boolean): RustExpression | null => {
+  // A value the input owns is the parameter's copy where its type is `Copy`, else its clone.
+  const given = (
+    number: number,
+    type: RustType,
+    borrowed: boolean,
+    copy = false,
+  ): RustExpression | null => {
     const item = parameters[number - 1]
     if (!item) return null
+    const owned = copy ? parameter(number) : rust.method(parameter(number), 'clone')
     if (printed(item.type) === printed(type))
       return rust.call(
         pgsid('CheckValue', 'Value'),
-        borrowed ? rust.ref_(parameter(number)) : rust.method(parameter(number), 'clone'),
+        borrowed ? rust.ref_(parameter(number)) : owned,
       )
     if (printed(item.type) === printed(rust.option(type)))
       return rust.call(
         pgsid('CheckValue', 'from'),
-        rust.method(parameter(number), borrowed ? 'as_ref' : 'clone'),
+        borrowed ? rust.method(parameter(number), 'as_ref') : owned,
       )
     return null
   }
@@ -728,7 +752,7 @@ function writeChecks(
   ) =>
     columns.flatMap(({ name: column, parameter: number }) => {
       const type = input.column(column)
-      const value = type && given(number, type, false)
+      const value = type && given(number, type, false, input.copy(column))
       return value ? [{ column, parameter: number, value }] : []
     })
   const inputOf = (input: CheckInput, fields: { name: string; value: RustExpression }[]) => ({

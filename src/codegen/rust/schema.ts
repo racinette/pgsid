@@ -5,6 +5,7 @@ import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.j
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import {
   printRustFile,
+  printRustType,
   rust,
   type RustExpression,
   type RustItem,
@@ -24,12 +25,14 @@ import {
   nullableRustType,
   resolveRustColumnType,
   resolveRustType,
+  rustDeclaredCopy,
   rustDeclaredType,
   rustDomainBase,
   rustRowTypeDeclared,
   rustRowTypeModule,
   rustRowTypeRelations,
   rustSchemaModule,
+  rustTypeIsCopy,
   rustValues,
   UnsupportedRustTypeError,
   type RustTypeContext,
@@ -818,7 +821,8 @@ function tableItems(
 ): RustItem[] {
   const name = rustTypeName(table.name)
   const enums: RustItem[] = []
-  const literal = new Set<string>()
+  // The columns that hold one of a set of literals, each with its literals' base type.
+  const literal = new Map<string, string>()
   const columns = table.columns.map((column, index) => {
     let type = resolveRustColumnType(
       column,
@@ -835,7 +839,7 @@ function tableItems(
         ...literalItems(enumName, base, literals, `${table.schema}.${table.name}.${column.name}`),
       )
       type = rust.path(enumName)
-      literal.add(column.name)
+      literal.set(column.name, base)
     }
     return {
       column,
@@ -861,9 +865,13 @@ function tableItems(
           input: (input) => {
             const item = columns.find(({ column }) => column.name === input)
             if (!item) return null
-            const base = literal.has(item.column.name)
+            const literalType = literal.get(item.column.name)
+            const base = literalType
               ? {
-                  access: (value: RustExpression) => rust.method(value, 'value'),
+                  access: (value: RustExpression) =>
+                    literalType === 'String'
+                      ? rust.reference(rust.method(value, 'value'))
+                      : rust.method(value, 'value'),
                   baseOid: item.column.typeOid,
                   typeMod: item.column.typeMod ?? -1,
                 }
@@ -889,9 +897,19 @@ function tableItems(
           table,
           row: name,
           fields: new Map(
-            columns.map(({ column, field }) => [
+            columns.map(({ column, field, set }) => [
               column.name,
-              { field, nullable: !column.notNullTree },
+              {
+                field,
+                nullable: !column.notNullTree,
+                copy:
+                  literal.has(column.name) ||
+                  rustTypeIsCopy(
+                    set,
+                    rustValuesPath(context),
+                    rustDeclaredCopy(catalog, context, checks.literalDomain),
+                  ),
+              },
             ]),
           ),
           domains: columns.flatMap(({ column, set }) => {
@@ -984,7 +1002,12 @@ function rustBaseAccess(
     const outer = access
     if (!unwrapped) {
       if (literalDomain(domain)) {
-        access = (value) => rust.method(outer(value), 'value')
+        // A text literal's value is a `&'static str`, an integer's the integer.
+        const text = printRustType(rustDomainBase(domain, catalog, { depth: 0 })) === 'String'
+        access = (value) =>
+          text
+            ? rust.reference(rust.method(outer(value), 'value'))
+            : rust.method(outer(value), 'value')
         unwrapped = true
       } else access = (value) => rust.field(outer(value), '0')
     }
@@ -1058,6 +1081,7 @@ function parameterReaders(
       },
       checkPlan.context,
       () => rust.ref_(rust.ident('value')),
+      true,
     )
     const value = read(input, input.rustType)
     const taken = element ? rust.path('N') : parameterType

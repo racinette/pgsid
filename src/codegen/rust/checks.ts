@@ -323,10 +323,10 @@ export function latin1TextExpression(
 ): RustExpression | null {
   switch (rustType) {
     case 'TextValue':
-      return type === 'pg_catalog.refcursor' ? rust.ref_(rust.field(base, '0')) : rust.ref_(base)
+      return type === 'pg_catalog.refcursor' ? rust.ref_(rust.field(base, '0')) : rust.borrow(base)
     case 'JsonValue':
     case 'JsonbValue':
-      return rust.ref_(rust.method(base, 'text'))
+      return rust.method(base, 'text')
     case 'JsonpathValue':
     case 'XmlValue':
     case 'TsvectorValue':
@@ -355,14 +355,14 @@ export function payload(
     path(...subject.values, 'evaluator', module, name)
   const checks = (name: string, ...args: RustExpression[]) =>
     rust.call(evaluator('checks', name), ...args)
-  const reference = rust.ref_(base)
+  const reference = rust.borrow(base)
   const serverEncoding = context.serverEncoding
   const encodedMode = serverEncoding === 'SQL_ASCII' ? 2 : serverEncoding === 'LATIN1' ? 3 : null
   const serverUtf8 = rust.bool(serverEncoding === 'UTF8')
   const text = (value: RustExpression) =>
     encodedMode !== null
-      ? checks('text_encoded', rust.ref_(value), rust.number(encodedMode))
-      : checks('text', rust.ref_(value), serverUtf8)
+      ? checks('text_encoded', rust.borrow(value), rust.number(encodedMode))
+      : checks('text', rust.borrow(value), serverUtf8)
   const shown = rust.method(base, 'to_string')
   const textInput = (
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null,
@@ -473,7 +473,7 @@ export function payload(
           rustType === 'JsonValue' ? 'pg_catalog."json"' : 'pg_catalog.jsonb',
           context,
         ),
-        rust.method(base, 'text'),
+        rust.reference(rust.method(base, 'text')),
       )
     case 'JsonpathValue':
       return textInput(checkRustJsonpathTextInput(context), shown)
@@ -537,12 +537,14 @@ export function payload(
 /**
  * How generated code reads an input's public value as the evaluator's value of its type, as the
  * server reads a parameter: `read` gives the value, through the type modifier, and `fault` how
- * reading it fails what reads it. `field` refers to the input's value as given.
+ * reading it fails what reads it. `field` refers to the input's value as given, and `referenced`
+ * says that value holds a reference to the input's public value rather than the value itself.
  */
 export function rustInputReadings(
   subject: RustCheckSubject,
   context: CheckExecutionContext,
   field: (name: string) => RustExpression,
+  referenced: boolean,
 ) {
   const valueExpression = (...segments: string[]) => path(...subject.values, ...segments)
   const runtime = (name: string) => [...subject.values, 'evaluator', 'checkruntime', name]
@@ -554,25 +556,38 @@ export function rustInputReadings(
   const read = (input: Input, rustType: string): RustExpression | null => {
     const found = subject.input(input.name)
     if (!found) return null
-    const base = found.access(rust.ident('value'))
+    // The closure `read` calls binds `value` to a reference to the input's value.
+    const binding = rust.reference(rust.ident('value'))
+    const base = found.access(binding)
     let converted: RustExpression | null
     if (container(input, rustType)) {
       const convert = found.nested
         ? subject.containers.nested(input.type)
         : subject.containers.input(input.type, found.typeMod, found.counts ?? [1], rustType)
       converted = convert
-        ? rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.ref_(base))
+        ? rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.borrow(base))
         : null
     } else converted = payload(input, rustType, base, subject, context, found.baseOid)
     if (!converted) return null
     const given = (value: RustExpression) =>
       container(input, rustType) ? rust.call(rust.ident('Ok'), value) : value
+    // A reading that only passes the reference on to one function is that function, where the
+    // reference is the one it takes: one to the public value, not to a reference to it, nor bytes
+    // the call coerces to the slice bytea's reader takes.
+    const reader: RustExpression =
+      !referenced &&
+      rustType !== 'ByteaValue' &&
+      converted.kind === 'call' &&
+      converted.arguments.length === 1 &&
+      converted.arguments[0] === binding
+        ? converted.callee
+        : { kind: 'closure', parameters: [{ pattern: rust.binding('value') }], body: converted }
     let value: RustExpression = rust.call(
       valueExpression('evaluator', 'checks', 'read'),
       field(input.name),
       given(path(...runtime(rustType), 'Unknown')),
       given(path(...runtime(rustType), 'Null')),
-      { kind: 'closure', parameters: [{ pattern: rust.binding('value') }], body: converted },
+      reader,
     )
     // A value is read through the type modifier too, which a type without a length coercion leaves
     // as it is; one the evaluator cannot apply leaves a value it does not read.
@@ -645,7 +660,12 @@ export function rustInputReadings(
     if (context.serverEncoding === 'LATIN1') {
       const found = subject.input(input.name)
       const extracted =
-        found && latin1TextExpression(input.type, rustType, found.access(rust.ident('value')))
+        found &&
+        latin1TextExpression(
+          input.type,
+          rustType,
+          found.access(rust.reference(rust.ident('value'))),
+        )
       if (extracted) {
         return rust.call(
           valueExpression('evaluator', 'checks', 'latin1_text_fault'),
@@ -678,7 +698,8 @@ export function rustCheckItems(
         kind: 'table'
         table: TableInfo
         row: string
-        fields: ReadonlyMap<string, { field: string; nullable: boolean }>
+        // Each column's field, whether it may be NULL, and whether its type is `Copy`.
+        fields: ReadonlyMap<string, { field: string; nullable: boolean; copy: boolean }>
         // Columns of a domain with CHECKs, which the server checks as it reads them, each with the
         // domain's name as the server's message prints it.
         domains: readonly { column: string; type: RustType; domain: string }[]
@@ -702,7 +723,12 @@ export function rustCheckItems(
     owner.kind === 'table'
       ? rust.ref_(rust.field(rust.ident('self'), owner.fields.get(name)!.field))
       : rust.ref_(rust.ident('value'))
-  const { container, read, fault } = rustInputReadings(subject, context, field)
+  const { container, read, fault } = rustInputReadings(
+    subject,
+    context,
+    field,
+    owner.kind === 'domain',
+  )
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(
@@ -1661,10 +1687,8 @@ export function rustCheckItems(
               kind: 'struct',
               path: ['Self'],
               fields: columns.map((column) => {
-                const value = rust.method(
-                  rust.field(rust.ident('row'), column.field.field),
-                  'clone',
-                )
+                const read = rust.field(rust.ident('row'), column.field.field)
+                const value = column.field.copy ? read : rust.method(read, 'clone')
                 return {
                   name: column.field.field,
                   value: column.field.nullable

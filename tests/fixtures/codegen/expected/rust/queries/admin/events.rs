@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 /// The SQL of GetEvent.
-pub const GET_EVENT_SQL: &'static str = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
+pub const GET_EVENT_SQL: &str = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
 
 /// The parameters of GetEvent.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +39,7 @@ pub async fn get_event(client: &impl tokio_postgres::GenericClient, params: &Get
 }
 
 /// The SQL of GetEvent_linux.
-pub const GET_EVENT_LINUX_SQL: &'static str = "SELECT 1 AS value;";
+pub const GET_EVENT_LINUX_SQL: &str = "SELECT 1 AS value;";
 
 /// A row of GetEvent_linux.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,7 +62,7 @@ pub async fn get_event_linux(client: &impl tokio_postgres::GenericClient) -> Res
 }
 
 /// The SQL of GetEvent_test.
-pub const GET_EVENT_TEST_SQL: &'static str = "SELECT 2 AS value;";
+pub const GET_EVENT_TEST_SQL: &str = "SELECT 2 AS value;";
 
 /// A row of GetEvent_test.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +85,7 @@ pub async fn get_event_test(client: &impl tokio_postgres::GenericClient) -> Resu
 }
 
 /// The SQL of _Hidden.
-pub const HIDDEN_SQL: &'static str = "SELECT 3 AS value;";
+pub const HIDDEN_SQL: &str = "SELECT 3 AS value;";
 
 /// A row of _Hidden.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +108,7 @@ pub async fn hidden(client: &impl tokio_postgres::GenericClient) -> Result<Optio
 }
 
 /// The SQL of GetAliases.
-pub const GET_ALIASES_SQL: &'static str = "SELECT p.id AS public_id, q.id AS dotted_id, r.id AS underscored_id\nFROM public.events p, \"billing.extra\".events q, billing_extra.events r;";
+pub const GET_ALIASES_SQL: &str = "SELECT p.id AS public_id, q.id AS dotted_id, r.id AS underscored_id\nFROM public.events p, \"billing.extra\".events q, billing_extra.events r;";
 
 /// A row of GetAliases.
 #[derive(Debug, Clone, PartialEq)]

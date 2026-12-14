@@ -263,7 +263,7 @@ func TestQueryDeclarations(t *testing.T) {
 
   // The generated Rust tree mounted in a crate of the fixture's dependencies, which the local
   // registry holds, under each edition a crate may use. A crate compiles generated code with no
-  // warning of its own, and `cargo fmt --check` leaves it alone.
+  // warning of its own, clippy finds nothing in it, and `cargo fmt --check` leaves it alone.
   it.skipIf(!cargoAvailable).each(['2021', '2024'])(
     'compiles the generated Rust schema and query modules without a warning: edition %s',
     async (edition) => {
@@ -301,26 +301,40 @@ fn main() {}
       })
       // Cargo replays a cached build's warnings, so a build it skips reports them too.
       const generated = join(root, 'generated')
-      const warnings = built.stdout
-        .split('\n')
-        .filter(Boolean)
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              reason: string
-              message?: { level: string; rendered: string; spans: { file_name: string }[] }
-            },
-        )
-        .flatMap((record) =>
-          record.reason === 'compiler-message' &&
-          record.message!.level === 'warning' &&
-          record.message!.spans.some((span) =>
-            resolve(root, span.file_name).startsWith(generated + sep),
+      const warnings = (stdout: string) =>
+        stdout
+          .split('\n')
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                reason: string
+                message?: { level: string; rendered: string; spans: { file_name: string }[] }
+              },
           )
-            ? [record.message!.rendered]
-            : [],
-        )
-      expect(warnings).toEqual([])
+          .flatMap((record) =>
+            record.reason === 'compiler-message' &&
+            record.message!.level === 'warning' &&
+            record.message!.spans.some((span) =>
+              resolve(root, span.file_name).startsWith(generated + sep),
+            )
+              ? [record.message!.rendered]
+              : [],
+          )
+      expect(warnings(built.stdout)).toEqual([])
+      // Clippy's default lints find nothing in a generated file either.
+      if (spawnSync(cargo, ['clippy', '--version'], { encoding: 'utf8' }).status === 0) {
+        const linted = await runFile(cargo, ['clippy', '--offline', '--message-format', 'json'], {
+          cwd: root,
+          env: {
+            ...process.env,
+            CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+          },
+          timeout: 900_000,
+          maxBuffer: 256 * 1024 * 1024,
+        })
+        expect(warnings(linted.stdout)).toEqual([])
+      }
       const rustFiles = (await walk(join(generated, 'rust'))).filter((path) => path.endsWith('.rs'))
       const formatted: string[] = []
       for (const path of rustFiles)
