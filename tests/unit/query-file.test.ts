@@ -330,6 +330,32 @@ describe('parseQueryFile', () => {
     })
   })
 
+  // PostgreSQL's scanner names no text for these; the parser reaches them past the syntax errors
+  // before them.
+  it.each([
+    ['an invalid Unicode escape', "E'\\u12x'", 2, 'invalid Unicode escape', 1],
+    [
+      'a surrogate pair cut off by the end',
+      "E'\\uD800",
+      8,
+      'invalid Unicode surrogate pair at end of input',
+      0,
+    ],
+  ])(
+    'reports where the scanner stops in %s after syntax errors',
+    async (_, text, offset, message, length) => {
+      const before =
+        "-- name: Page :many\nSELECT 1 FETCH FIRST @n ROWS ONLY OFFSET @m ROWS;\n\n-- name: Broken :one\nSELECT 'é \u{1F642}', "
+      const start = Buffer.byteLength(before) + offset
+      expect(await parseFailure(`${before}${text}`)).toEqual({
+        code: 'parse-error',
+        message,
+        start,
+        end: start + length,
+      })
+    },
+  )
+
   it('reports parameter errors in file coordinates', async () => {
     const source = '-- name: Mixed :one\nSELECT $1, @named;'
     expect(await parseFailure(source)).toMatchObject({

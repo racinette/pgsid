@@ -852,6 +852,12 @@ expression handled and another not; the suites mostly take one feature at a time
       empty file was reported as `Query cannot be empty`, the message of the scanner package,
       which refuses an empty text; PostgreSQL's scanner finds no tokens in it, and the file now
       has no entries. Tested in the CLI with an empty query file and an empty expression file.
+- [x] Found by the assessment: a scanner error whose message names no text, such as "invalid
+      Unicode escape" or "invalid Unicode surrogate pair at end of input", in a query or
+      expression file after a syntax error the parser meets first was reported at the file's
+      first character. With the text through each token a syntax error names blanked, characters
+      kept in place, the parser reads on to the scanner's error and reports its position, the
+      escape it refuses or the end of the input. Tested in the CLI at line and column for both.
 
 ## After the release (not planned)
 

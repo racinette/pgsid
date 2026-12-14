@@ -48,15 +48,34 @@ export async function scanSql(sql: string): Promise<SqlScan> {
 
 // The character, counted from 0, at which the scanner stopped. PostgreSQL's parser reads tokens as
 // it parses, so its error is the scanner's with the scanner's position unless a syntax error
-// comes first. Otherwise the scanner's message names the text from that position: to the end of
-// the input for a construct left open, else the token it refused. Of the places that text
-// appears, it is the one the text before scans up to and the text through fails on as a whole.
+// comes first. A syntax error names the token it stopped at; with the text through that token
+// blanked, characters kept in place, the parser reads on, until it meets the scanner's error.
+// Failing that, the scanner's message names the text from its position: to the end of the input
+// for a construct left open, else the token it refused. Of the places that text appears, it is
+// the one the text before scans up to and the text through fails on as a whole.
 const errorCharacter = async (sql: string, message: string): Promise<number | undefined> => {
-  try {
-    parseSync(sql)
-  } catch (error) {
-    if (!(error instanceof SqlError)) throw error
-    if (error.message === message && error.sqlDetails) return error.sqlDetails.cursorPosition
+  let characters = Array.from(sql)
+  let blanked = 0
+  for (;;) {
+    let error: SqlError
+    try {
+      parseSync(characters.join(''))
+      break
+    } catch (caught) {
+      if (!(caught instanceof SqlError)) throw caught
+      error = caught
+    }
+    const at = error.sqlDetails?.cursorPosition
+    if (at === undefined) break
+    if (error.message === message) return at
+    const token = /^syntax error at or near "(.*)"$/su.exec(error.message)?.[1]
+    if (token === undefined) break
+    const end = at + Array.from(token).length
+    if (end <= blanked) break
+    blanked = end
+    characters = characters.map((character, index) =>
+      index < end && character !== '\n' && character !== '\r' ? ' ' : character,
+    )
   }
   const marker = ' at or near "'
   const index = message.indexOf(marker)

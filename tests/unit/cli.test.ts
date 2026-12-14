@@ -447,6 +447,40 @@ sql:
     })
   })
 
+  // A scanner error whose message names no text, after a syntax error PostgreSQL's parser meets
+  // first: at the escape it refuses, or at the end of the input.
+  it.each([
+    ['an invalid Unicode escape', "E'\\u12x'", '5:16', 'invalid Unicode escape'],
+    [
+      'a surrogate pair cut off by the end',
+      "E'\\uD800",
+      '5:22',
+      'invalid Unicode surrogate pair at end of input',
+    ],
+  ])('prints where the scanner stops in %s after a syntax error', async (_, text, at, message) => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+    roots.push(root)
+    await Promise.all([mkdir(join(root, 'migrations')), mkdir(join(root, 'queries'))])
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+      ),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE account (id bigint);'),
+      writeFile(
+        join(root, 'queries/account.sql'),
+        `-- name: Page :many\nSELECT 1 FETCH FIRST @n ROWS ONLY;\n\n-- name: Broken :one\nSELECT 'é\u{1F642}', ${text}`,
+      ),
+    ])
+    const io = output(root)
+    expect(await runCli(['check'], io.environment)).toBe(1)
+    expect(io.stderr()).toBe('')
+    expect(io.stdout()).toBe(
+      `queries/account.sql:${at}: error parse-error: ${message}\n` +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
+  })
+
   // plpgsql_check reports a query as PL/pgSQL's grammar stored it, which for these statements is
   // not the text of the body: PERFORM's with SELECT over the keyword, a SELECT's INTO target as
   // spaces, a simple CASE's WHEN expression inside an IN. The diagnostic points at the token in
