@@ -1,17 +1,23 @@
 import { execFile } from 'node:child_process'
-import { cp, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
+import {
+  freshDatabaseKey,
+  freshDatabaseKinds,
+  type FreshDatabaseOrigin,
+} from '../../src/postgres/fresh-database.js'
 
 const run = promisify(execFile)
 const repository = fileURLToPath(new URL('../../', import.meta.url))
 const fixtureRoot = join(repository, 'tests/fixtures/codegen')
 
 // The bundle resolves assets beside itself rather than beside its sources, so a file the
-// bundle lacks fails only here, never in a suite that imports the sources.
+// bundle lacks fails only here, never in a suite that imports the sources. The prebuilt databases
+// are checked by name, since the command starts without one where it is missing.
 it('generates the codegen project golden from the built command', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-built-cli-'))
   try {
@@ -19,6 +25,15 @@ it('generates the codegen project golden from the built command', async () => {
     await run('node', ['node_modules/tsup/dist/cli-default.js', '--out-dir', join(root, 'dist')], {
       cwd: repository,
     })
+    for (const kind of freshDatabaseKinds) {
+      const origin = JSON.parse(
+        await readFile(join(root, 'dist/fresh-database', `${kind}.json`), 'utf8'),
+      ) as FreshDatabaseOrigin
+      expect(origin).toEqual({ ...freshDatabaseKey(kind), postgres: expect.any(String) })
+      expect(
+        (await stat(join(root, 'dist/fresh-database', `${kind}.tar.gz`))).size,
+      ).toBeGreaterThan(0)
+    }
     await cp(join(fixtureRoot, 'project'), join(root, 'project'), { recursive: true })
     const { stdout } = await run('node', [join(root, 'dist/bin.js'), 'generate'], {
       cwd: join(root, 'project'),

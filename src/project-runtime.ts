@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { functionIdentity } from './postgres/composite-types.js'
+import { createFreshDatabase } from './postgres/fresh-database.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { PGlite, type DescribeQueryResult } from '@electric-sql/pglite'
-import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
+import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
 import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
@@ -390,9 +390,7 @@ const buildGeneration = async (
   config: Config,
 ): Promise<SchemaGeneration> => {
   const checkPlpgsql = config.sql.typecheck.plpgsql
-  const pg = checkPlpgsql
-    ? await PGlite.create({ extensions: { plpgsql_check } })
-    : await PGlite.create()
+  const pg = await createFreshDatabase(checkPlpgsql ? 'plpgsql-check' : 'plain')
   try {
     if (checkPlpgsql) await pg.exec('CREATE EXTENSION plpgsql_check')
     const builder = new SchemaBuilder({ checkPlpgsql })

@@ -46,3 +46,4 @@ rm -f "$asset_dir/check-rust-integer.rs" "$asset_dir/check-rust-regex.rs" "$asse
 cp "$repo_dir/tools/check-transpiler/typescript/runtime-prelude.ts" \
   "$asset_dir/check-ts-prelude.ts"
 node --import tsx "$repo_dir/scripts/build-check-evaluation.ts"
+node --import tsx "$repo_dir/scripts/build-fresh-database.ts"
