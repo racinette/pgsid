@@ -1,5 +1,6 @@
 import { messages } from '@electric-sql/pglite'
 import { SqlError, hasSqlDetails } from 'libpg-query'
+import { tokenAtCharacter } from './query-file.js'
 
 // `DatabaseError` is exported inside the `messages` namespace in PGlite's
 // type declarations. Pull it out for `instanceof` checks.
@@ -45,9 +46,9 @@ export interface PlpgsqlCheckRow {
  * case the caller falls back to the whole failing statement's range).
  *
  * Each extractor computes the most precise `range` it can from the source:
- * - libpg-query parse errors: the offending token (expanded from cursorPosition).
- * - PGlite exec errors: the offending token (expanded from `position`).
- * - plpgsql_check: the offending line (from `lineno`) or precise point
+ * - libpg-query parse errors: the offending token (at cursorPosition).
+ * - PGlite exec errors: the offending token (at `position`).
+ * - plpgsql_check: the offending line (from `lineno`) or token
  *   (from `query` + `position` when the query is found verbatim in the body).
  *
  * The consumer doesn't need to know which source the error came from —
@@ -110,44 +111,24 @@ export function normalizeSeverity(raw: string | undefined): 'error' | 'warning' 
   return 'info'
 }
 
-/**
- * Expand a 0-based byte position into a token range by walking outward
- * over word characters (letters, digits, underscore). Used for PGlite
- * and libpg-query errors that report a point, not a range.
- *
- * If the byte at `pos` is not a word character (e.g. it's whitespace or
- * punctuation), the range is just `[pos, pos+1)` — a single-byte
- * highlight. This is acceptable for cases like syntax errors at a
- * punctuation token.
- *
- * @param source The file content (for boundary detection).
- * @param pos 0-based byte offset into `source`.
- */
-function expandTokenRange(source: Buffer, pos: number): { start: number; end: number } {
-  if (pos < 0 || pos >= source.length) {
-    return { start: Math.max(0, pos), end: Math.max(0, pos) + 1 }
+// The file bytes of the token PostgreSQL reports `characters` characters into `sql`, which starts at
+// `offset` of the stripped content; null where the position lies outside `sql`.
+async function tokenInFile(
+  sql: string,
+  characters: number,
+  offset: number,
+  removals: { offset: number; length: number }[],
+  mapStrippedToOriginal: (removals: { offset: number; length: number }[], pos: number) => number,
+): Promise<{ start: number; end: number } | null> {
+  if (characters < 0 || characters > Array.from(sql).length) return null
+  const token = await tokenAtCharacter(sql, characters)
+  const start = mapStrippedToOriginal(removals, offset + token.start)
+  // A token never spans a removal, so its last byte maps beside its first.
+  return {
+    start,
+    end:
+      token.end > token.start ? mapStrippedToOriginal(removals, offset + token.end - 1) + 1 : start,
   }
-  let start = pos
-  let end = pos + 1
-  // Walk backward over word chars.
-  while (start > 0 && isWordByte(source.readUInt8(start - 1))) {
-    start--
-  }
-  // Walk forward over word chars.
-  while (end < source.length && isWordByte(source.readUInt8(end))) {
-    end++
-  }
-  return { start, end }
-}
-
-function isWordByte(byte: number): boolean {
-  // A-Z, a-z, 0-9, underscore
-  return (
-    (byte >= 0x41 && byte <= 0x5a) || // A-Z
-    (byte >= 0x61 && byte <= 0x7a) || // a-z
-    (byte >= 0x30 && byte <= 0x39) || // 0-9
-    byte === 0x5f // _
-  )
 }
 
 // ---------------------------------------------------------------------------
@@ -161,19 +142,21 @@ function isWordByte(byte: number): boolean {
  * @param sqlOffset 0-based byte offset of the parsed SQL string in the file.
  *   If parsing the whole file, pass 0. If parsing one statement, pass the
  *   statement's file offset.
- * @param source The file content (for token-range expansion). If omitted,
- *   `range` is null (caller falls back to statement range).
+ * @param sql The SQL string passed to `parse()`. If omitted, `range` is null
+ *   (caller falls back to statement range).
  */
-export function extractParseDiagnostic(
+export async function extractParseDiagnostic(
   err: unknown,
   sqlOffset: number,
-  source?: Buffer,
-): SqlDiagnostic {
+  sql?: string,
+): Promise<SqlDiagnostic> {
   if (err instanceof SqlError && err.sqlDetails) {
     const d = err.sqlDetails
-    // cursorPosition is 0-based into the SQL string passed to parse().
-    const pos = d.cursorPosition !== undefined ? sqlOffset + d.cursorPosition : null
-    const range = pos !== null && source ? expandTokenRange(source, pos) : null
+    // cursorPosition counts the characters of `sql` before the token, as PostgreSQL's scanner does.
+    const range =
+      d.cursorPosition !== undefined && sql !== undefined
+        ? await tokenInFile(sql, d.cursorPosition, sqlOffset, [], (_, pos) => pos)
+        : null
     return {
       message: d.message,
       code: undefined, // parse errors have no SQLSTATE
@@ -209,57 +192,51 @@ export function extractParseDiagnostic(
  *   position remapping). Pass `[]` if no preprocessing was applied.
  */
 export interface ExtractExecOptions {
-  /** 0-based byte offset of the statement in the STRIPPED content. */
+  /** 0-based byte offset of `sql` in the STRIPPED content. */
   stmtStrippedOffset: number
   /** Removals from `preprocess` (for CONCURRENTLY remapping). `[]` if none. */
   removals: { offset: number; length: number }[]
   /** A function that maps stripped positions to original file positions. */
   mapStrippedToOriginal: (removals: { offset: number; length: number }[], pos: number) => number
-  /** The original file content (for token-range expansion). If omitted, `range` is null. */
-  source?: Buffer
+  /**
+   * The part of the text sent that a position is found in: the statement, or
+   * a function body within it. If omitted, `range` is null.
+   */
+  sql?: string
 }
 
 /**
  * Extract a diagnostic from a PGlite exec/PREPARE error.
  *
  * Handles position translation:
- * - PGlite reports `position` as a 1-based string relative to the FULL
- *   query string we sent (e.g. `"PREPARE p_42 AS SELECT badcol FROM t"`
- *   or `"CREATE INDEX u_idx ON ..."`).
- * - We subtract `prefixLen` (0 for exec, prefix length for PREPARE) to
- *   get a 0-based offset into the statement body.
- * - We add `stmtStrippedOffset` to get a 0-based offset into the stripped
- *   content.
- * - We map through `removals` to get a 0-based offset into the original
- *   file.
- * - We expand to a token range using `source` (if provided).
+ * - PostgreSQL reports `position` as one more than the number of
+ *   characters (not bytes) before the token in the FULL query string we
+ *   sent (e.g. `"PREPARE p_42 AS SELECT badcol FROM t"` or
+ *   `"CREATE INDEX u_idx ON ..."`).
+ * - We subtract `prefixLen`, the characters sent before `sql`, to count
+ *   into `sql`, and find the token there as bytes of `sql`.
+ * - We add `stmtStrippedOffset` to get offsets into the stripped content,
+ *   and map through `removals` to get offsets into the original file.
  *
- * @param prefixLen byte length of the prefix before the statement body
- *   (0 for `exec`, `preparePrefixLength(name)` for PREPARE).
+ * @param prefixLen the characters of the text sent before `ctx.sql`: 0 for
+ *   `exec` of a statement, `preparePrefixLength(name)` for PREPARE.
  */
-export function extractExecDiagnostic(
+export async function extractExecDiagnostic(
   err: unknown,
   prefixLen: number,
   ctx: ExtractExecOptions,
-): SqlDiagnostic {
+): Promise<SqlDiagnostic> {
   if (err instanceof DatabaseError) {
     let range: { start: number; end: number } | null = null
-    if (err.position !== undefined) {
-      const parsed = parseInt(err.position, 10)
-      if (!Number.isNaN(parsed)) {
-        // PG position is 1-based into the full query string.
-        const pos0IntoQuery = parsed - 1
-        // Subtract prefix to get 0-based into the statement body.
-        const pos0IntoStmt = Math.max(0, pos0IntoQuery - prefixLen)
-        // Add the statement's offset in the stripped content.
-        const pos0IntoStripped = ctx.stmtStrippedOffset + pos0IntoStmt
-        // Map through removals to get 0-based into the original file.
-        const pos0IntoFile = ctx.mapStrippedToOriginal(ctx.removals, pos0IntoStripped)
-        // Expand to a token range if we have the source.
-        if (ctx.source) {
-          range = expandTokenRange(ctx.source, pos0IntoFile)
-        }
-      }
+    const parsed = err.position === undefined ? NaN : parseInt(err.position, 10)
+    if (!Number.isNaN(parsed) && ctx.sql !== undefined) {
+      range = await tokenInFile(
+        ctx.sql,
+        parsed - 1 - prefixLen,
+        ctx.stmtStrippedOffset,
+        ctx.removals,
+        ctx.mapStrippedToOriginal,
+      )
     }
     return {
       message: err.message,
@@ -293,8 +270,8 @@ export function extractExecDiagnostic(
  *
  * Range computation (decreasing precision):
  * - When `row.position` is set and `row.query` is set: find `query` in
- *   the function body, add the body's file offset, add `position - 1`,
- *   expand to a token range. (Fragile — `query` may be transformed by
+ *   the function body, add the body's file offset, and take the token
+ *   `position - 1` characters into `query`. (Fragile — `query` may be transformed by
  *   plpgsql_check e.g. PERFORM → SELECT. First match is used; falls back
  *   to `lineno` when not found.)
  * - When `query` isn't found but `lineno` is set: compute the byte range
@@ -307,36 +284,32 @@ export function extractExecDiagnostic(
  * @param functionBodyOffset 0-based byte offset of the function body
  *   (the text between `$$` and the closing `$$`) in the file.
  * @param functionBodyText The function body text (between `$$` and `$$`).
- * @param source The file content (for token-range expansion). If omitted,
- *   the `query`+`position` path returns a single-byte range instead of a
- *   token range.
  */
-export function extractPlpgsqlCheckDiagnostic(
+export async function extractPlpgsqlCheckDiagnostic(
   row: PlpgsqlCheckRow,
   functionBodyOffset: number,
   functionBodyText: string,
-  source?: Buffer,
-): SqlDiagnostic {
+): Promise<SqlDiagnostic> {
   let range: { start: number; end: number } | null = null
 
-  // Strategy 1: find `query` in the body, use `position` as offset into it,
-  // expand to a token range.
+  // Strategy 1: find `query` in the body, and the token `position` points
+  // at in it.
   //
-  // Both `query` search and `position` must be byte-level: plpgsql_check's
-  // `position` is a 1-based byte offset into the UTF-8 body, and we need a
-  // byte offset into the file. Using `String.indexOf` here would return a
-  // UTF-16 code unit index, which differs from the byte offset when the body
-  // contains multi-byte UTF-8 characters before the query.
+  // The query is searched for as bytes, since the file offset is in bytes;
+  // `String.indexOf` would count UTF-16 code units. `position` counts the
+  // characters of `query` before the token, plus one, as PostgreSQL's parser
+  // does.
   if (row.position !== null && row.query) {
     const bodyBytes = Buffer.from(functionBodyText, 'utf8')
     const queryOffsetInBody = bodyBytes.indexOf(row.query, 0, 'utf8')
     if (queryOffsetInBody !== -1) {
-      const pos0IntoQuery = row.position - 1
-      const pos0IntoBody = queryOffsetInBody + pos0IntoQuery
-      const pos0IntoFile = functionBodyOffset + pos0IntoBody
-      range = source
-        ? expandTokenRange(source, pos0IntoFile)
-        : { start: pos0IntoFile, end: pos0IntoFile + 1 }
+      range = await tokenInFile(
+        row.query,
+        row.position - 1,
+        functionBodyOffset + queryOffsetInBody,
+        [],
+        (_, pos) => pos,
+      )
     }
     // If query not found (e.g. PERFORM → SELECT transformation), fall through
     // to the lineno-based fallback below.
@@ -371,11 +344,11 @@ export function extractPlpgsqlCheckDiagnostic(
 }
 
 /**
- * The byte length of a `PREPARE <name> AS ` prefix.
+ * The character length of a `PREPARE <name> AS ` prefix.
  *
- * The apply pipeline sends `PREPARE pgsid_stmt_N AS <stmt>` to PGlite;
- * PGlite's reported error position is 1-based into this whole string.
- * We need the prefix length to translate to a 0-based offset into <stmt>.
+ * A statement sent as `PREPARE pgsid_stmt_N AS <stmt>` reports an error
+ * position that counts the characters of this whole string. We need the
+ * prefix length to count into <stmt>.
  *
  * Computed from the actual prefix string (not hardcoded) so renames
  * (e.g. `pgsid_stmt_N` → `pgsid_stmt_NN`) don't silently break offsets.

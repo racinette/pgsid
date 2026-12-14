@@ -180,14 +180,15 @@ export function mapRewrittenOffset(
 }
 
 // The bytes of the token `characters` code points into `sql`, or of the one character there when
-// it starts no token, such as whitespace; past the end, the empty range at the end.
+// it starts no token, such as whitespace, or `sql` does not scan; past the end, the empty range at
+// the end.
 export async function tokenAtCharacter(
   sql: string,
   characters: number,
 ): Promise<{ start: number; end: number }> {
   const codePoints = Array.from(sql)
   const offset = Buffer.byteLength(codePoints.slice(0, characters).join(''))
-  const token = (await scanTokens(sql)).find(
+  const token = (await tokensIfScanned(sql))?.find(
     (candidate) => candidate.start <= offset && offset < candidate.end,
   )
   if (token) return { start: token.start, end: token.end }
@@ -292,15 +293,17 @@ export async function parseQueryFile(
     try {
       parsed = await parseSql(rewritten.sql)
     } catch (error) {
-      const rewrittenOffset = hasSqlDetails(error)
-        ? Buffer.byteLength(rewritten.sql.slice(0, Math.max(0, error.sqlDetails!.cursorPosition)))
-        : 0
-      const originalOffset = mapRewrittenOffset(rewritten, rewrittenOffset)
+      // cursorPosition counts characters, as PostgreSQL's scanner does.
+      const token = await tokenAtCharacter(
+        rewritten.sql,
+        hasSqlDetails(error) ? Math.max(0, error.sqlDetails!.cursorPosition) : 0,
+      )
+      const start = mapRewrittenOffset(rewritten, token.start)
       throw new QueryFileError(
         'parse-error',
         `Query ${JSON.stringify(annotation.name)} does not parse`,
-        range.start + originalOffset,
-        range.start + originalOffset + 1,
+        range.start + start,
+        range.start + Math.max(start, mapRewrittenOffset(rewritten, token.end)),
         { cause: error },
       )
     }
@@ -492,6 +495,21 @@ const expressionShapeProblem = (stmt: Node): string | null => {
 
 const scanTokens = async (sql: string): Promise<ScanToken[]> =>
   (await (await import('libpg-query-scanner')).scan(sql)).tokens
+
+// The scanner refuses text it cannot finish, such as an unterminated quoted string, with its own
+// message, which it either throws or hands to JSON.parse.
+const tokensIfScanned = async (sql: string): Promise<ScanToken[] | null> => {
+  try {
+    return await scanTokens(sql)
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (error instanceof Error && /^(syntax error|ERROR)/u.test(error.message))
+    )
+      return null
+    throw error
+  }
+}
 
 const isLineOwnComment = (source: Buffer, start: number): boolean => {
   let cursor = start - 1

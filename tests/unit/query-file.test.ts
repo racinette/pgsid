@@ -231,7 +231,7 @@ describe('parseQueryFile', () => {
   })
 
   it('reports parse errors in original byte coordinates', async () => {
-    const source = "-- name: Broken :one\nSELECT 'é', @long_parameter +;"
+    const source = "-- name: Broken :one\nSELECT 'é \u{1F642}', @long_parameter +;"
     try {
       await parseQueryFile(source)
       expect.unreachable()
@@ -242,6 +242,15 @@ describe('parseQueryFile', () => {
       const sourceBytes = Buffer.from(source)
       expect(sourceBytes.subarray(diagnostic.start, diagnostic.end).toString('utf8')).toBe(';')
     }
+  })
+
+  it('reports the token a parse error is at', async () => {
+    const source = "-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM WHERE;"
+    await expect(parseQueryFile(source)).rejects.toMatchObject({
+      code: 'parse-error',
+      start: Buffer.byteLength("-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM "),
+      end: Buffer.byteLength("-- name: Broken :many\nSELECT 'é \u{1F642}', @limit::int FROM WHERE"),
+    })
   })
 
   it('reports parameter errors in file coordinates', async () => {

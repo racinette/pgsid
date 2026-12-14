@@ -763,6 +763,18 @@ expression handled and another not; the suites mostly take one feature at a time
       path of its file's first entry. A route's runtime output now carries its output root and the
       render reads it there; an output that names none is its own root. Tested with an empty query
       file and an empty expression file beside a query of the same root.
+- [x] Found while fixing the above: a migration's diagnostic took PostgreSQL's error position for a
+      byte offset, so after a character of two or more UTF-8 bytes it pointed short of the token
+      (`DEFAULT 'naïve 🙂', kind nope_type` was reported inside the literal). PostgreSQL counts the
+      position in characters: the parser's and scanners' error positions and the one it moves a
+      function body's error to all use `pg_mbstrlen_with_len`; libpg-query's cursor position and
+      plpgsql_check's position in its query count the same. A statement the server refuses, a
+      migration that does not parse, an error in a SQL function's body (counted in the definition
+      the server prints, past its header) and a plpgsql_check error found in its query now take the
+      token that many characters in, through the conversion a query's `describe-error` uses; so does
+      a query that does not parse, which counted UTF-16 units and marked one byte. Text that does not
+      scan, such as an unterminated string, marks the character there. Tested in the CLI and the
+      language server after characters of two and four bytes, and for each conversion alone.
 
 ## After the release (not planned)
 

@@ -38,12 +38,12 @@ describe('byte-level offsets with multi-byte UTF-8', () => {
     expect(byteIdx - stringIdx).toBe(9)
   })
 
-  it('extractPlpgsqlCheckDiagnostic maps position through multi-byte UTF-8 body', () => {
+  it('extractPlpgsqlCheckDiagnostic maps position through multi-byte UTF-8 body', async () => {
     const bodyText = '-- café ☕ 日本語\nSELECT badcol FROM t;'
     const bodyOffset = 100
 
-    // plpgsql_check row: query is the SQL, position is 1-based byte offset
-    // of "badcol" in "SELECT badcol FROM t;" (= 8).
+    // plpgsql_check row: query is the SQL, position is one more than the
+    // characters before "badcol" in "SELECT badcol FROM t;" (= 8).
     const row: PlpgsqlCheckRow = {
       functionid: 'test',
       lineno: 2,
@@ -62,7 +62,7 @@ describe('byte-level offsets with multi-byte UTF-8', () => {
     const source = Buffer.alloc(300, 0x20)
     Buffer.from(bodyText, 'utf8').copy(source, bodyOffset)
 
-    const diag = extractPlpgsqlCheckDiagnostic(row, bodyOffset, bodyText, source)
+    const diag = await extractPlpgsqlCheckDiagnostic(row, bodyOffset, bodyText)
 
     expect(diag.range).not.toBeNull()
 
@@ -73,6 +73,29 @@ describe('byte-level offsets with multi-byte UTF-8', () => {
     // Byte offset: 23 (query start in body) + 7 (position of "badcol" in query)
     // = 30. Plus bodyOffset = 130.
     expect(diag.range!.start).toBe(bodyOffset + 23 + 7)
+  })
+
+  it('extractPlpgsqlCheckDiagnostic counts position in characters of the query', async () => {
+    const query = "SELECT 'naïve \u{1F642}', badcol FROM t;"
+    const bodyText = `-- café\n${query}`
+    const row: PlpgsqlCheckRow = {
+      functionid: 'test',
+      lineno: 2,
+      statement: 'SQL statement',
+      sqlstate: '42703',
+      message: 'column "badcol" does not exist',
+      detail: null,
+      hint: null,
+      level: 'error',
+      position: Array.from(query.slice(0, query.indexOf('badcol'))).length + 1,
+      query,
+      context: null,
+    }
+
+    const diag = await extractPlpgsqlCheckDiagnostic(row, 100, bodyText)
+
+    const body = Buffer.from(bodyText)
+    expect(body.subarray(diag.range!.start - 100, diag.range!.end - 100).toString()).toBe('badcol')
   })
 
   it('extractPlpgsqlCheckDiagnostic would be wrong with String.indexOf (documenting the old bug)', () => {

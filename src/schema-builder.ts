@@ -15,7 +15,6 @@ import {
 import {
   type SqlDiagnostic,
   type PlpgsqlCheckRow,
-  DatabaseError,
   extractParseDiagnostic,
   extractExecDiagnostic,
   extractPlpgsqlCheckDiagnostic,
@@ -246,7 +245,7 @@ export class SchemaBuilder {
       migration = await parseMigrationFile(source, migrationIndex)
     } catch (err) {
       // Parse error — could be in the original source or the stripped content.
-      const diag = extractParseDiagnostic(err, 0, source)
+      const diag = await extractParseDiagnostic(err, 0, source.toString('utf8'))
       return { success: false, diagnostics: [diag] }
     }
 
@@ -444,12 +443,12 @@ export class SchemaBuilder {
    * file space, and fills the statement range as fallback.
    */
   async onStatementApplicationFailed(ctx: StmtContext, err: unknown): Promise<never> {
-    const { removals, source } = ctx.migration
-    const diag = extractExecDiagnostic(err, 0, {
+    const { removals } = ctx.migration
+    const diag = await extractExecDiagnostic(err, 0, {
       stmtStrippedOffset: ctx.stmtStart,
       removals,
       mapStrippedToOriginal,
-      source,
+      sql: ctx.stmtText,
     })
     // Fill statement range if the diagnostic has no precise range.
     if (diag.range === null) {
@@ -920,7 +919,7 @@ export class SchemaBuilder {
    * report the same syntax error with a position.
    */
   private async validateDoBlock(ctx: StmtContext): Promise<void> {
-    const { removals, source } = ctx.migration
+    const { removals } = ctx.migration
     const bodyText = getDoBlockBody(ctx.stmt) ?? ''
     const tempName = `pg_temp.pgsid_do_check_${this.doBlockCounter++}`
 
@@ -968,8 +967,8 @@ export class SchemaBuilder {
         ? mapStrippedToOriginal(removals, ctx.stmtStart + bodyOffsetInStripped)
         : mapStrippedToOriginal(removals, ctx.stmtStart)
 
-    const diagnostics: SqlDiagnostic[] = checkRows.map((row) =>
-      extractPlpgsqlCheckDiagnostic(row, bodyOffsetInFile, bodyText, source),
+    const diagnostics: SqlDiagnostic[] = await Promise.all(
+      checkRows.map((row) => extractPlpgsqlCheckDiagnostic(row, bodyOffsetInFile, bodyText)),
     )
 
     // Fill statement range for diagnostics without a precise range.
@@ -1031,7 +1030,7 @@ export class SchemaBuilder {
       ]
     }
     const { file: migration, stmt } = resolved
-    const { removals, source } = migration
+    const { removals } = migration
 
     // Compute body offset within the statement.
     let bodyOffset: number
@@ -1125,18 +1124,20 @@ export class SchemaBuilder {
         ? mapStrippedToOriginal(removals, stmt.stmtStart + bodyOffset)
         : -1
 
-      const diagnostics: SqlDiagnostic[] = checkRows.map((row) =>
-        canMapPosition
-          ? extractPlpgsqlCheckDiagnostic(row, bodyOffsetInFile, prov.bodyText, source)
-          : {
-              message: row.message,
-              code: row.sqlstate,
-              severity: normalizeSeverity(row.level),
-              hint: row.hint ?? undefined,
-              detail: row.detail ?? undefined,
-              range: null,
-              original: { source: 'plpgsql-check' as const, row },
-            },
+      const diagnostics: SqlDiagnostic[] = await Promise.all(
+        checkRows.map(async (row) =>
+          canMapPosition
+            ? await extractPlpgsqlCheckDiagnostic(row, bodyOffsetInFile, prov.bodyText)
+            : {
+                message: row.message,
+                code: row.sqlstate,
+                severity: normalizeSeverity(row.level),
+                hint: row.hint ?? undefined,
+                detail: row.detail ?? undefined,
+                range: null,
+                original: { source: 'plpgsql-check' as const, row },
+              },
+        ),
       )
 
       const stmtStartOriginal = mapStrippedToOriginal(removals, stmt.stmtStart)
@@ -1178,10 +1179,14 @@ export class SchemaBuilder {
    * suite), so we can map the error position through the body offset.
    *
    * Position mapping:
-   * - `err.position` is a 1-based byte offset into the re-issued `defText`.
-   * - `defBodyOffset` is the byte offset of the body within `defText`.
-   * - If `position > defBodyOffset` (error is in the body), we translate:
-   *     `errorPosInBody = (position - 1) - defBodyOffset`
+   * - `err.position` is one more than the number of characters (not bytes)
+   *   of the re-issued `defText` before the token; PostgreSQL transposes an
+   *   error inside the body to the CREATE statement sent.
+   * - `defBodyOffset` is the byte offset of the body within `defText`, and
+   *   the characters before it are those of `defText`'s header.
+   * - If the position lies past the header (error is in the body), we find
+   *   the token that many characters into the body, as bytes of the body,
+   *   and translate:
    *     `errorPosInStripped = prov.stmtStart + prov.bodyOffset + errorPosInBody`
    *     `errorPosInOriginal = mapStrippedToOriginal(removals, errorPosInStripped)`
    *   This works because the body text is identical in both texts.
@@ -1210,7 +1215,7 @@ export class SchemaBuilder {
       ]
     }
     const { file: migration, stmt } = resolved
-    const { removals, source } = migration
+    const { removals } = migration
 
     // Compute body offset within the statement.
     let bodyOffset: number
@@ -1238,30 +1243,23 @@ export class SchemaBuilder {
       await pg.query('ROLLBACK TO SAVEPOINT pgsid_sql_validate')
       await pg.query('SET LOCAL check_function_bodies TO off')
 
-      const defBodyOffset = this.findBodyOffsetInStatement(
-        Buffer.from(defText, 'utf8'),
-        prov.bodyText,
-      )
+      const defBytes = Buffer.from(defText, 'utf8')
+      const defBodyOffset = this.findBodyOffsetInStatement(defBytes, prov.bodyText)
 
-      const pos1 = err instanceof DatabaseError && err.position ? parseInt(err.position, 10) : NaN
-
-      let diag: SqlDiagnostic
-
-      if (defBodyOffset >= 0 && !Number.isNaN(pos1) && pos1 > defBodyOffset && bodyOffset >= 0) {
-        diag = extractExecDiagnostic(err, 0, {
-          stmtStrippedOffset: stmt.stmtStart + bodyOffset - defBodyOffset,
+      // An error in the header has a position, too, but the header is not the migration's text,
+      // so it has no range there.
+      const diag = await extractExecDiagnostic(
+        err,
+        defBodyOffset >= 0
+          ? Array.from(defBytes.subarray(0, defBodyOffset).toString('utf8')).length
+          : 0,
+        {
+          stmtStrippedOffset: stmt.stmtStart + bodyOffset,
           removals,
           mapStrippedToOriginal,
-          source,
-        })
-      } else {
-        diag = extractExecDiagnostic(err, 0, {
-          stmtStrippedOffset: 0,
-          removals: [],
-          mapStrippedToOriginal,
-          source: undefined,
-        })
-      }
+          ...(defBodyOffset >= 0 && bodyOffset >= 0 ? { sql: prov.bodyText } : {}),
+        },
+      )
 
       if (diag.range === null) {
         diag.range = {

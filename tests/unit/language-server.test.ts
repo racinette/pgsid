@@ -113,6 +113,31 @@ describe('PgsidLanguageServer', () => {
     ])
   }, 20_000)
 
+  it('underlines the token PostgreSQL reports in a migration it refuses', async () => {
+    const root = await project({
+      'pgsid.yaml': config('queries/*.sql'),
+      'migrations/001.sql':
+        'CREATE TABLE account (id bigint);\n' +
+        "CREATE TABLE note (body text DEFAULT 'naïve \u{1F642}', kind nope_type);\n",
+      'queries/account.sql': '-- name: One :one\nSELECT 1 AS one;\n',
+    })
+    const migrationUri = pathToFileURL(join(root, 'migrations/001.sql')).href
+    const languageServer = await start(root)
+
+    const published = await languageServer.client.waitForDiagnostics(
+      migrationUri,
+      ({ diagnostics }) => diagnostics.length > 0,
+    )
+    // `nope_type` is the 54th code point of its line; the emoji before it is two UTF-16 units.
+    expect(diagnosticParams(published).diagnostics).toMatchObject([
+      {
+        code: '42704',
+        message: 'type "nope_type" does not exist',
+        range: { start: { line: 1, character: 54 }, end: { line: 1, character: 63 } },
+      },
+    ])
+  }, 20_000)
+
   it('applies incremental UTF-16 edits and versions diagnostics from the analyzed buffer', async () => {
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),

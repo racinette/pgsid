@@ -24,7 +24,7 @@ describe('errors: extractParseDiagnostic', () => {
       throw new Error('expected parse to fail')
     } catch (err) {
       if (err instanceof Error && err.message === 'expected parse to fail') throw err
-      const d = extractParseDiagnostic(err, 0, Buffer.from(sql, 'utf8'))
+      const d = await extractParseDiagnostic(err, 0, sql)
       expect(d.message).toContain('syntax error at or near "SELEC"')
       expect(d.code).toBeUndefined() // parse errors have no SQLSTATE
       expect(d.severity).toBe('error')
@@ -44,10 +44,39 @@ describe('errors: extractParseDiagnostic', () => {
       throw new Error('expected parse to fail')
     } catch (err) {
       if (err instanceof Error && err.message === 'expected parse to fail') throw err
-      const d = extractParseDiagnostic(err, 100, Buffer.from(sql, 'utf8'))
+      const d = await extractParseDiagnostic(err, 100, sql)
       expect(d.range).not.toBeNull()
       // cursorPosition points at "WHERE" (byte 14 in the SQL). File offset = 100 + 14.
       expect(d.range!.start).toBe(100 + 14)
+    }
+  })
+
+  it('counts cursorPosition in characters of the parsed SQL', async () => {
+    const sql = "SELECT 'naïve \u{1F642}' FROM WHERE"
+    try {
+      await parse(sql)
+      throw new Error('expected parse to fail')
+    } catch (err) {
+      if (err instanceof Error && err.message === 'expected parse to fail') throw err
+      const d = await extractParseDiagnostic(err, 100, sql)
+      const bytes = Buffer.from(sql)
+      expect(bytes.subarray(d.range!.start - 100, d.range!.end - 100).toString()).toBe('WHERE')
+    }
+  })
+
+  it('points at the character reported where the SQL does not scan', async () => {
+    const sql = "SELECT 1;\nSELECT '\u{1F642}', 'naïve"
+    try {
+      await parse(sql)
+      throw new Error('expected parse to fail')
+    } catch (err) {
+      if (err instanceof Error && err.message === 'expected parse to fail') throw err
+      const d = await extractParseDiagnostic(err, 0, sql)
+      expect(d.message).toContain('unterminated quoted string')
+      expect(d.range).toEqual({
+        start: Buffer.byteLength("SELECT 1;\nSELECT '\u{1F642}', "),
+        end: Buffer.byteLength("SELECT 1;\nSELECT '\u{1F642}', '"),
+      })
     }
   })
 
@@ -58,13 +87,13 @@ describe('errors: extractParseDiagnostic', () => {
       throw new Error('expected parse to fail')
     } catch (err) {
       if (err instanceof Error && err.message === 'expected parse to fail') throw err
-      const d = extractParseDiagnostic(err, 0, Buffer.from(sql, 'utf8'))
+      const d = await extractParseDiagnostic(err, 0, sql)
       expect(d.range!.start).toBe(10) // 0-based, points at "S" of "SELEC"
     }
   })
 
-  it('handles a non-SqlError thrown by the parser', () => {
-    const d = extractParseDiagnostic(new Error('some JS failure'), 0)
+  it('handles a non-SqlError thrown by the parser', async () => {
+    const d = await extractParseDiagnostic(new Error('some JS failure'), 0)
     expect(d.message).toBe('some JS failure')
     expect(d.code).toBeUndefined()
     expect(d.range).toBeNull()
@@ -77,7 +106,7 @@ describe('errors: extractParseDiagnostic', () => {
       throw new Error('expected parse to fail')
     } catch (err) {
       if (err instanceof Error && err.message === 'expected parse to fail') throw err
-      const d = extractParseDiagnostic(err, 0, Buffer.from('SELEC 1', 'utf8'))
+      const d = await extractParseDiagnostic(err, 0, 'SELEC 1')
       expect(d.original.source).toBe('libpg-query')
       if (d.original.source === 'libpg-query') {
         expect(d.original.error).toBe(err) // same reference
@@ -116,10 +145,10 @@ describe('errors: extractExecDiagnostic', () => {
       throw new Error('expected PREPARE to fail')
     } catch (err) {
       if (err instanceof Error && err.message === 'expected PREPARE to fail') throw err
-      return extractExecDiagnostic(err, prefix.length, {
+      return await extractExecDiagnostic(err, prefix.length, {
         ...ctx,
         mapStrippedToOriginal,
-        source: Buffer.from(stmt, 'utf8'),
+        sql: stmt,
       })
     } finally {
       try {
@@ -191,11 +220,11 @@ describe('errors: extractExecDiagnostic', () => {
         throw new Error('expected exec to fail')
       } catch (err) {
         if (err instanceof Error && err.message === 'expected exec to fail') throw err
-        const d = extractExecDiagnostic(err, 0, {
+        const d = await extractExecDiagnostic(err, 0, {
           stmtStrippedOffset: 0,
           removals: result.removals,
           mapStrippedToOriginal,
-          source: original,
+          sql: result.content.toString('utf8'),
         })
         expect(d.code).toBe('42703') // undefined_column in WHERE predicate
         expect(d.message).toContain('badcol')
@@ -206,6 +235,13 @@ describe('errors: extractExecDiagnostic', () => {
     } finally {
       await pg.query('ROLLBACK')
     }
+  })
+
+  it('counts position in characters of the statement sent', async () => {
+    const stmt = "SELECT 'naïve \u{1F642}' AS label, emial FROM public.users"
+    const d = await prepareAndExtract('p6', stmt, { stmtStrippedOffset: 0, removals: [] })
+    expect(d.code).toBe('42703')
+    expect(Buffer.from(stmt).subarray(d.range!.start, d.range!.end).toString()).toBe('emial')
   })
 
   it('translates position with stmtStrippedOffset (statement after a stripped keyword)', async () => {
@@ -221,8 +257,8 @@ describe('errors: extractExecDiagnostic', () => {
     expect(body.charAt(bodyPos)).toBe('e')
   })
 
-  it('handles a non-DatabaseError by surfacing the message with no position', () => {
-    const d = extractExecDiagnostic(new Error('JS-side failure'), 0, {
+  it('handles a non-DatabaseError by surfacing the message with no position', async () => {
+    const d = await extractExecDiagnostic(new Error('JS-side failure'), 0, {
       stmtStrippedOffset: 0,
       removals: [],
       mapStrippedToOriginal,
@@ -233,7 +269,7 @@ describe('errors: extractExecDiagnostic', () => {
     expect(d.severity).toBe('error')
   })
 
-  it('preparePrefixLength computes the right byte length', () => {
+  it('preparePrefixLength computes the right character length', () => {
     expect(preparePrefixLength('p1')).toBe('PREPARE p1 AS '.length)
     expect(preparePrefixLength('pgsid_stmt_42')).toBe('PREPARE pgsid_stmt_42 AS '.length)
     expect(preparePrefixLength('p1')).toBe(14)
@@ -290,8 +326,10 @@ describe('errors: extractPlpgsqlCheckDiagnostic', () => {
         query: string | null
         context: string | null
       }>(`SELECT * FROM plpgsql_check_function_tb('${functionName}');`)
-      return res.rows.map((row) =>
-        extractPlpgsqlCheckDiagnostic(row as PlpgsqlCheckRow, bodyOffset, bodyText),
+      return await Promise.all(
+        res.rows.map((row) =>
+          extractPlpgsqlCheckDiagnostic(row as PlpgsqlCheckRow, bodyOffset, bodyText),
+        ),
       )
     } finally {
       await pg.query('ROLLBACK')

@@ -352,6 +352,51 @@ sql:
     )
   })
 
+  // Each migration fails at a token after characters of two and four UTF-8 bytes, on its second
+  // line: when it is sent, when it is parsed, and when a SQL function's body is checked, which
+  // PostgreSQL reports in the definition it prints, whose header holds such characters too.
+  it.each([
+    [
+      'a statement it refuses',
+      "CREATE TABLE account (id bigint);\nCREATE TABLE note (body text DEFAULT 'naïve \u{1F642}', kind nope_type);\n",
+      'migrations/001.sql:2:54: error 42704: type "nope_type" does not exist',
+    ],
+    [
+      'a statement that does not parse',
+      "CREATE TABLE account (id bigint);\nCREATE TABLE note (body text DEFAULT 'naïve \u{1F642}', kind int,,);\n",
+      'migrations/001.sql:2:58: error schema: syntax error at or near ","',
+    ],
+    [
+      "a SQL function's body",
+      'CREATE TABLE account (id bigint);\n' +
+        `CREATE FUNCTION "étiquette\u{1F642}"() RETURNS text LANGUAGE sql AS $$ SELECT 'naïve \u{1F642}' || nope FROM account $$;\n`,
+      'migrations/001.sql:2:84: error 42703: column "nope" does not exist',
+    ],
+  ])(
+    'prints the line and column of the token PostgreSQL reports in %s of a migration',
+    async (_, migration, expected) => {
+      const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+      roots.push(root)
+      await Promise.all([mkdir(join(root, 'migrations')), mkdir(join(root, 'queries'))])
+      await Promise.all([
+        writeFile(
+          join(root, 'pgsid.yaml'),
+          'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+        ),
+        writeFile(join(root, 'migrations/001.sql'), migration),
+        writeFile(join(root, 'queries/account.sql'), '-- name: One :one\nSELECT 1 AS one;\n'),
+      ])
+      const io = output(root)
+
+      // A statement that fails to apply stops the build, which reports it as its failure; a checked
+      // function body is a diagnostic of the build.
+      expect(await runCli(['check'], io.environment)).toBe(1)
+      expect(io.stdout() + io.stderr()).toBe(
+        `${expected}\npgsid: 1 error(s), 0 warning(s), 0 info\n`,
+      )
+    },
+  )
+
   it('runs watch updates until shutdown and closes the runtime', async () => {
     const io = output()
     const close = vi.fn(async () => undefined)
