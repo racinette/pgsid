@@ -190,7 +190,12 @@ describe('project build parity', () => {
 
     expect(incremental.held).toEqual(batch.held)
     expect(batch.held).toEqual([{ target: 'typescript', sourcePath: 'events.sql' }])
-    expect(observed(incremental)).toEqual(observed(batch))
+    // Only the incremental build knows what the held source's last output uses of its runtime
+    // root's support.
+    const support = '/generated/v1/runtime/events/pgsid/queryable.ts'
+    const { [support]: kept, ...rest } = observed(incremental).artifacts
+    expect(kept?.sourcePath).toBe('<codegen>')
+    expect({ ...observed(incremental), artifacts: rest }).toEqual(observed(batch))
   })
 
   it('is deterministic for repeated one-shot builds', async () => {

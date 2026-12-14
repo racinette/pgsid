@@ -1,6 +1,8 @@
+import { execFile, spawnSync } from 'node:child_process'
 import { access, mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import {
@@ -10,8 +12,24 @@ import {
   watchProject,
 } from '../../src/project-runtime.js'
 import { ConfigError } from '../../src/config/loader.js'
+import { locateProjectDiagnostic } from '../../src/diagnostic-location.js'
+import type { ProjectBuildState, ProjectDiagnostic } from '../../src/project-build.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { writeGoModule } from '../support/go-module.js'
+import { writeRustCrate } from '../support/rust-crate.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 const roots: string[] = []
+const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
+const goAvailable = spawnSync(goBinary, ['version'], { encoding: 'utf8' }).status === 0
+const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
+const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
+
+// The sources an error holds back, without the outputs shared by all of them.
+const heldOf = (held: readonly { sourcePath: string }[]): string[] =>
+  [...new Set(held.map((item) => item.sourcePath))].filter((path) => path.endsWith('.sql')).sort()
+const locate = (diagnostic: ProjectDiagnostic, state: ProjectBuildState): string =>
+  locateProjectDiagnostic(diagnostic, state).path ?? ''
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
@@ -883,6 +901,142 @@ sql:
     expect(fixed.outputs).toEqual({ removed: ['gen/pgsid/temporal.go'] })
     await expect(access(temporal)).rejects.toThrow()
   })
+
+  // The checks a held file's modules call stay in the files every module of the target shares:
+  // TypeScript's evaluator of a runtime root, Go's evaluator of an expression package's value
+  // package, and Rust's parameter reads in the schema tree.
+  it.skipIf(!goAvailable || !cargoAvailable)(
+    "keeps what a held file's last output calls in the files it shares, rebuilt or built anew",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-held-'))
+      roots.push(root)
+      await Promise.all(
+        ['migrations', 'queries', 'expressions', 'ts'].map((name) => mkdir(join(root, name))),
+      )
+      await writeGoModule(root, 'example.com/app')
+      await writeRustCrate(root, 'pgsid-runtime-held')
+      await Promise.all([
+        writeFile(join(root, 'ts/package.json'), '{"type":"module"}\n'),
+        writeFile(
+          join(root, 'src/main.rs'),
+          'mod db;\nmod queries {\n    pub mod a;\n    pub mod b;\n}\n\nfn main() {}\n',
+        ),
+        writeFile(
+          join(root, 'pgsid.yaml'),
+          `schema: migrations/*.sql
+sql:
+  paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    typescript:
+      queries:
+        out:
+          queries: {types: ts/types, runtime: ts/runtime}
+      expressions:
+        out:
+          expressions: {types: ts/expression-types, runtime: ts/expressions}
+    go:
+      queries:
+        out:
+          queries: go/queries
+      expressions:
+        out:
+          expressions: go/expressions
+    rust:
+      schema: { outDir: src/db }
+      queries:
+        out:
+          queries: src/queries
+`,
+        ),
+        writeFile(
+          join(root, 'migrations/001.sql'),
+          `CREATE TABLE a (id integer, v integer CHECK (v > 0), c varchar(5) CHECK (c <> ''));
+CREATE TABLE b (id integer, s text CHECK (length(s) < 10));`,
+        ),
+      ])
+      const good = {
+        'queries/a.sql': '-- name: InsA :exec\nINSERT INTO a (id, v, c) VALUES (@id, @v, @c);\n',
+        'queries/b.sql': '-- name: InsB :exec\nINSERT INTO b (id, s) VALUES (@id, @s);\n',
+        'expressions/x.sql': '-- name: AddOne\nSELECT @x::int4 + 1;\n',
+        'expressions/y.sql': '-- name: Upper\nSELECT upper(@s::text);\n',
+      }
+      // An error in one query file and one expression file, and another query in the other.
+      const broken = {
+        ...good,
+        'queries/a.sql': '-- name: InsA :exec\nINSERT INTO a (id, v, c) VALUES (@id, @v, nope);\n',
+        'queries/b.sql': `${good['queries/b.sql']}\n-- name: InsB2 :exec\nINSERT INTO b (id) VALUES (@id);\n`,
+        'expressions/x.sql': '-- name: AddOne\nSELECT @x::int4 + nope;\n',
+      }
+      const write = (files: Record<string, string>) =>
+        Promise.all(
+          Object.entries(files).map(([path, content]) => writeFile(join(root, path), content)),
+        )
+      const heldSources = ['expressions/x.sql', 'queries/a.sql']
+      const compiles = async () => {
+        const typescript = (await readdir(join(root, 'ts'), { recursive: true }))
+          .filter((path) => path.endsWith('.ts'))
+          .map((path) => join(root, 'ts', path))
+        expect(strictestDiagnostics(typescript)).toEqual([])
+        await run(goBinary, ['build', '-mod=readonly', './go/...'], {
+          GOCACHE: join(sharedTempDirectory, 'pgsid-codegen-go-cache'),
+          GOTOOLCHAIN: 'local',
+        })
+        await run(cargo, ['build', '--offline', '--quiet'], {
+          CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+        })
+      }
+      const run = (command: string, args: string[], env: Record<string, string>) =>
+        promisify(execFile)(command, args, {
+          cwd: root,
+          env: { ...process.env, ...env },
+          timeout: 600_000,
+          maxBuffer: 64 * 1024 * 1024,
+        }).catch((error: { stdout?: string; stderr?: string }) => {
+          throw new Error(`${command} failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+        })
+
+      await write(good)
+      const runtime = new ProjectRuntime({ baseDirectory: root })
+      try {
+        expect((await runtime.build()).state.diagnostics).toEqual([])
+        await compiles()
+
+        // Rebuilt from the state that saw the held files' last output, the other files are
+        // generated as they are now.
+        await write(broken)
+        const rebuilt = await runtime.build()
+        expect(
+          [...new Set(rebuilt.state.diagnostics.map((item) => locate(item, rebuilt.state)))].sort(),
+        ).toEqual(heldSources)
+        expect(heldOf(rebuilt.state.held)).toEqual(heldSources)
+        await expect(readFile(join(root, 'ts/types/b/InsB2.d.ts'), 'utf8')).resolves.toContain(
+          'InsB2',
+        )
+        await compiles()
+      } finally {
+        await runtime.close()
+      }
+
+      // Built anew, what the held files' output calls is not known, so the files sharing it and
+      // the files they share keep what they last were.
+      await write(good)
+      expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+      await expect(access(join(root, 'ts/types/b/InsB2.d.ts'))).rejects.toThrow()
+      await write(broken)
+      const anew = await buildProject({ baseDirectory: root })
+      expect(heldOf(anew.state.held)).toEqual([
+        'expressions/x.sql',
+        'expressions/y.sql',
+        'queries/a.sql',
+        'queries/b.sql',
+      ])
+      await expect(access(join(root, 'ts/types/b/InsB2.d.ts'))).rejects.toThrow()
+      await compiles()
+    },
+    900_000,
+  )
 
   it('writes and removes nothing when asked only to build', async () => {
     const root = await project()

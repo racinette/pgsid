@@ -781,6 +781,18 @@ expression handled and another not; the suites mostly take one feature at a time
       and the language server overlays the config's open document as it does SQL ones, so an unsaved
       config edit changes the build until the document closes. Tested through the runtime's overlay
       and the language server.
+- [x] Found while fixing the above: a query or expression file held for an error keeps its last
+      output, but the files its target builds from every file's output were rebuilt without it:
+      TypeScript's evaluator of a runtime root, Go's evaluator beside expression packages and Rust's
+      parameter reads in the schema tree lost what the held modules call, and the project stopped
+      compiling until the file was fixed. The build state keeps what each source's output last
+      took from those files; while the source is held, the shared render is given its last parts and
+      the Rust schema render its last writing queries and declared dimensions. A build that starts
+      with a source held (a CLI run, the first build of `watch` or the language server) has not
+      seen that output, so the shared files, or Rust's schema tree, and the sources that use them
+      keep what they last were until the source builds. Tested by type-checking the TypeScript and
+      building the Go and Rust output after one query file and one expression file break, rebuilt
+      and built anew.
 
 ## After the release (not planned)
 

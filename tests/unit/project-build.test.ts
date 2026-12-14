@@ -109,18 +109,21 @@ describe('reconcileProjectBuild', () => {
       options,
       unchanged.state,
     )
-    // The files on disk stay while the source is held; the state holds only what is generated.
-    expect(broken.state.artifacts).toEqual({})
+    // The files on disk stay while the source is held; the state holds only what is generated,
+    // with the support its last output uses.
+    expect(Object.keys(broken.state.artifacts)).toEqual(['/app/pgsid/queryable.ts'])
     expect(broken.state.held).toEqual([{ target: 'typescript', sourcePath: 'queries/events.sql' }])
     expect(broken.events.map((event) => event.kind)).toEqual([
-      'artifact-removed',
       'artifact-removed',
       'artifact-removed',
       'project-diagnostics-changed',
     ])
 
     const removed = await reconcileProjectBuild([], options, broken.state)
-    expect(removed.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
+    expect(removed.events.map((event) => event.kind)).toEqual([
+      'artifact-removed',
+      'project-diagnostics-changed',
+    ])
     expect(removed.state.artifacts).toEqual({})
     expect(removed.state.held).toEqual([])
   })
