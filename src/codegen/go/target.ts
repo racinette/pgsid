@@ -78,12 +78,13 @@ export function createGoCodegenTarget(
   const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
   const roots = outputRoots(config, baseDirectory)
+  const manifests = new Set<string>()
   const jsonOutDir =
     schemaOutDir && referencedGoJsonSchemas(config).length
       ? goJsonSchemasOutDir(schemaOutDir)
       : undefined
   const schemaModule = schemaOutDir
-    ? (target.schema?.importPath ?? findGoImportPath(schemaOutDir))
+    ? (target.schema?.importPath ?? findGoImportPath(schemaOutDir, manifests))
     : undefined
   const schemaImportPath = typeof schemaModule === 'string' ? schemaModule : undefined
   // Why the schema output has no import path; every render that names its packages reports it.
@@ -97,7 +98,7 @@ export function createGoCodegenTarget(
   const unresolved = new Map<string, UnresolvedImportPath>()
   for (const route of routes) {
     const root = resolve(baseDirectory, route.output)
-    const found = route.importPath ?? findGoImportPath(root)
+    const found = route.importPath ?? findGoImportPath(root, manifests)
     if (typeof found !== 'string') {
       unresolved.set(root, found)
       continue
@@ -130,7 +131,8 @@ export function createGoCodegenTarget(
 
   // Null where the module the output lies in is unknown.
   const importPathOf = (route: OutputRoute): string | null => {
-    const importPath = route.importPath ?? findGoImportPath(resolve(baseDirectory, route.output))
+    const importPath =
+      route.importPath ?? findGoImportPath(resolve(baseDirectory, route.output), manifests)
     return typeof importPath === 'string' ? importPath.replace(/\/$/u, '') : null
   }
 
@@ -143,7 +145,7 @@ export function createGoCodegenTarget(
           {
             directory: goNullsOutDir(schemaOutDir),
             importPath: goNullsImportPath(schemaImportPath),
-            module: goModuleDirectory(schemaOutDir),
+            module: goModuleDirectory(schemaOutDir, manifests),
           },
         ]
     : [...routes, ...expressionRoutes].flatMap((route) => {
@@ -155,7 +157,7 @@ export function createGoCodegenTarget(
               {
                 directory: join(root, 'pgsid'),
                 importPath: `${importPath}/pgsid`,
-                module: goModuleDirectory(root),
+                module: goModuleDirectory(root, manifests),
               },
             ]
       })
@@ -182,6 +184,9 @@ export function createGoCodegenTarget(
       expressionRoutes.map(importPathOf),
     ]),
     outputRoots: roots,
+    get manifests() {
+      return [...manifests]
+    },
     routeQuery(path) {
       if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
@@ -202,7 +207,7 @@ export function createGoCodegenTarget(
             analyses[0]?.query.path.startsWith(`${item.source}/`),
         )!
         const root = resolve(baseDirectory, configured.output)
-        const found = configured.importPath ?? findGoImportPath(root)
+        const found = configured.importPath ?? findGoImportPath(root, manifests)
         if (typeof found !== 'string')
           return { artifacts: [], diagnostics: [unresolvedDiagnostic(found)] }
         if (schemaUnresolved !== undefined)
@@ -685,15 +690,15 @@ const normalizePath = (path: string): string => {
   return isAbsolute(normalized) ? normalized : posix.normalize(normalized).replace(/^\.\//u, '')
 }
 
-// The directory of the module an output belongs to, which the nearest go.mod decides.
-const goModuleDirectory = (outputDirectory: string): string | undefined => {
-  let directory = outputDirectory
-  while (!existsSync(join(directory, 'go.mod'))) {
-    const parent = dirname(directory)
-    if (parent === directory) return undefined
-    directory = parent
+// The directory of the module an output belongs to, which the nearest go.mod decides. Each go.mod
+// looked for goes into `looked`, found or not.
+const goModuleDirectory = (outputDirectory: string, looked: Set<string>): string | undefined => {
+  for (let directory = outputDirectory; ; directory = dirname(directory)) {
+    const manifest = join(directory, 'go.mod')
+    looked.add(manifest)
+    if (existsSync(manifest)) return directory
+    if (dirname(directory) === directory) return undefined
   }
-  return directory
 }
 
 interface UnresolvedImportPath {
@@ -703,8 +708,11 @@ interface UnresolvedImportPath {
 
 // An output's import path, from the module the nearest go.mod declares; where there is none to
 // read, why.
-const findGoImportPath = (outputDirectory: string): string | UnresolvedImportPath => {
-  const directory = goModuleDirectory(outputDirectory)
+const findGoImportPath = (
+  outputDirectory: string,
+  looked: Set<string>,
+): string | UnresolvedImportPath => {
+  const directory = goModuleDirectory(outputDirectory, looked)
   if (directory === undefined)
     return {
       directory: outputDirectory,

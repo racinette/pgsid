@@ -48,6 +48,9 @@ export interface CodegenTarget<Shared = unknown> {
   id: string
   key: string
   outputRoots: readonly string[]
+  // The manifests the target looked for, found or not, such as the go.mod whose module path an
+  // output's import path starts with: one appearing, changing or going away changes the output.
+  readonly manifests?: readonly string[]
   routeQuery(path: string): QueryCodegenRoute | undefined
   renderQueries(
     analyses: readonly QueryAnalysisItem[],

@@ -737,9 +737,12 @@ expression handled and another not; the suites mostly take one feature at a time
       runtime suite pins, from the directories chokidar reports, that a `target/` of many
       directories is not watched and that the watched set follows the config, and that a new file
       in `../shared/` rebuilds; the watcher suite, a tree created after the watch starts.
-- [ ] Found while fixing the above: the search for the `go.mod` or `Cargo.toml` enclosing an output
-      root exists twice, in the targets and in the runtime that watches it. The targets report the
-      manifest paths they looked at, and the runtime watches those.
+- [x] Found while fixing the above: the search for the `go.mod` or `Cargo.toml` enclosing an output
+      root existed twice, in the targets and in the runtime that watches it, and the runtime's
+      watched every directory up to the filesystem root, for outputs whose import path is set too.
+      A target reports the manifests it looked for, from each output it searches for one up to the
+      nearest it found, and the runtime watches those; its own search is gone. Tested for Go and
+      Rust, with an output whose import path is set looking for none.
 - [ ] Found while fixing the above: the evaluator crate's two lists of items only generated checks or
       the suites' probes call are kept by hand, so an item nothing calls any more stays listed. Check
       each list against what the emitters and probes name, both ways, or derive it.

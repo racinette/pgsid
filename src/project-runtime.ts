@@ -4,14 +4,13 @@ import picomatch from 'picomatch'
 import { functionIdentity } from './postgres/composite-types.js'
 import { createFreshDatabase } from './postgres/fresh-database.js'
 import { readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
 import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
-import type { CodegenTarget } from './codegen/target.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, loadConfig } from './config/loader.js'
 import type { Config } from './config/schema.js'
@@ -267,7 +266,7 @@ export class ProjectRuntime {
       checkCases: generation.catalog!,
     })
     this.#ignoredRoots = targets.flatMap((target) => target.outputRoots)
-    for (const path of manifestPaths(targets)) inputs.files.add(path)
+    for (const path of targets.flatMap((target) => target.manifests ?? [])) inputs.files.add(path)
     const walkOptions = {
       evaluate: createExpressionEvaluator(),
       materializedViews: config.sql.analysis.nullability.materializedViews,
@@ -495,23 +494,6 @@ const globTrees = (config: Config, baseDirectory: string): WatchTree[] =>
         }),
       ),
     )
-
-// The manifest a target looks for in each directory from an output root up to the filesystem
-// root, the nearest one deciding the import path of a Go output and the module path of Rust's.
-const targetManifests: Readonly<Record<string, string>> = { go: 'go.mod', rust: 'Cargo.toml' }
-
-const manifestPaths = (targets: readonly CodegenTarget[]): string[] =>
-  targets.flatMap((target) => {
-    const manifest = targetManifests[target.id]
-    if (!manifest) return []
-    return target.outputRoots.flatMap((root) => {
-      const paths: string[] = []
-      for (let directory = root; ; directory = dirname(directory)) {
-        paths.push(join(directory, manifest))
-        if (dirname(directory) === directory) return paths
-      }
-    })
-  })
 
 const loadMigrations = async (
   config: Config,

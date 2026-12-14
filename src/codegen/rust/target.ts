@@ -51,9 +51,10 @@ export function createRustCodegenTarget(
     artifacts: [],
     diagnostics: [{ code: 'rust-codegen', severity: 'error', queryId, message }],
   })
+  const manifests = new Set<string>()
   const root: string[] | Error | undefined = schemaOutDir
     ? (target.schema?.module?.split('::') ??
-      discoverModulePath(schemaOutDir) ??
+      discoverModulePath(schemaOutDir, manifests) ??
       new Error(
         'Rust queries need the schema tree inside a crate source directory, or its path in sql.codegen.rust.schema.module',
       ))
@@ -65,6 +66,7 @@ export function createRustCodegenTarget(
       ...(schemaOutDir ? [schemaOutDir] : []),
       ...[...routes, ...expressionRoutes].map((route) => resolve(baseDirectory, route.output)),
     ],
+    manifests: [...manifests],
     routeQuery(path) {
       if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
@@ -207,10 +209,13 @@ const normalizePath = (path: string): string => {
 }
 
 // The schema tree's path in its crate: the directories under the crate's source directory; null
-// where no crate's source directory holds it.
-const discoverModulePath = (outputDirectory: string): string[] | null => {
+// where no crate's source directory holds it. Each Cargo.toml looked for goes into `looked`, found
+// or not.
+const discoverModulePath = (outputDirectory: string, looked: Set<string>): string[] | null => {
   for (let directory = outputDirectory; ; directory = dirname(directory)) {
-    if (existsSync(join(directory, 'Cargo.toml'))) {
+    const manifest = join(directory, 'Cargo.toml')
+    looked.add(manifest)
+    if (existsSync(manifest)) {
       const tail = relative(join(directory, 'src'), outputDirectory)
       if (tail === '' || tail.startsWith('..') || isAbsolute(tail)) break
       return ['crate', ...tail.split(sep)]

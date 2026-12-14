@@ -353,6 +353,38 @@ describe('Go codegen target', () => {
     expect(second.key).toContain('example.com/second/internal/db')
   })
 
+  it('reports each manifest it looked for, up to the nearest it found', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-go-module-'))
+    roots.push(root)
+    await mkdir(join(root, 'src'), { recursive: true })
+    await Promise.all([
+      writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n'),
+      writeFile(join(root, 'Cargo.toml'), '[package]\nname = "app"\n'),
+    ])
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql:
+        codegen:
+          go:
+            schema: {outDir: internal/db}
+            queries: {out: {queries: {outDir: elsewhere, importPath: example.com/elsewhere}}}
+          rust:
+            schema: {outDir: src/db}
+    `)
+    const targets = createCodegenTargets(config, {}, { baseDirectory: root })
+    const manifests = Object.fromEntries(targets.map((target) => [target.id, target.manifests]))
+
+    // An output with its import path set looks for none.
+    expect(manifests).toEqual({
+      go: [join(root, 'internal/db/go.mod'), join(root, 'internal/go.mod'), join(root, 'go.mod')],
+      rust: [
+        join(root, 'src/db/Cargo.toml'),
+        join(root, 'src/Cargo.toml'),
+        join(root, 'Cargo.toml'),
+      ],
+    })
+  })
+
   it('reports a query output in no module it can find', async () => {
     const config = parseConfigString(`
       schema: schema.sql
