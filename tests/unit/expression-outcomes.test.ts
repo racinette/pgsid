@@ -267,7 +267,10 @@ sql:
       const textPlanned = ordered.map((a) => {
         const b = a.expressionBindings?.text
         if (b?.kind !== 'bound') throw new Error(`${a.query.name} did not bind in text`)
-        return plannedExpressionFunction(b.function.planning, context)
+        const planned = plannedExpressionFunction(b.function.planning, context)
+        if (planned.kind === 'refused')
+          throw new Error(`${a.query.name} was refused: ${planned.reason}`)
+        return planned
       })
       const textReads = textPlanned.flatMap((p, i) => (p.bind ? [{ i, bind: p.bind }] : []))
       const textGroup = prepareCheckRustValueGroup(
@@ -469,7 +472,10 @@ sql:
       const binPlanned = ordered.map((a) => {
         const b = a.expressionBindings?.binary
         if (b?.kind !== 'bound') throw new Error(`${a.query.name} did not bind in binary`)
-        return plannedExpressionFunction(b.function.planning, context)
+        const planned = plannedExpressionFunction(b.function.planning, context)
+        if (planned.kind === 'refused')
+          throw new Error(`${a.query.name} was refused: ${planned.reason}`)
+        return planned
       })
       const binReads = binPlanned.flatMap((p, i) => (p.bind ? [{ i, bind: p.bind }] : []))
       const binGroup = prepareCheckRustValueGroup(
@@ -557,4 +563,17 @@ sql:
       await rm(root, { recursive: true, force: true })
     }
   }, 60_000)
+})
+
+describe('planned expression functions', () => {
+  // A function over a value the evaluator could not bind over its parameters could only say it
+  // does not support it, whatever the arguments, so the generator refuses it.
+  it('refuses an entry whose value is not planned over its parameters', () => {
+    expect(
+      plannedExpressionFunction(
+        { kind: 'unplanned', renderedType: 'pg_catalog.text', reason: 'some reason' },
+        { rowOrder: 'sorted' },
+      ),
+    ).toEqual({ kind: 'refused', reason: 'some reason' })
+  })
 })

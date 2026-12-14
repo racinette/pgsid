@@ -830,15 +830,15 @@ expression handled and another not; the suites mostly take one feature at a time
       catalog declares, through columns, arrays and domains, CHECKs, writes, rows, query
       parameters and results and expressions; the same project builds in Rust, whose queries and
       expressions without a schema output are reported in diagnostics.
-- [x] Found while fixing the above: generated TypeScript failed the compiler's checks. A
-      declaration file exports every declaration it holds unless it says `export {}`, so the JSON
-      and numeric helpers declared in each schema, query and expression declaration file were
-      exported, and a schema's index, which re-exports its tables and domains, exported
-      `PgsidJson`, `PgsidNumeric` and the others twice (an error unless `skipLibCheck` is on); an
-      expression whose value reads none of its parameters, such as an array of an enum, left its
-      `params` unused. The declaration files that get the helpers say `export {}`, and such a
-      parameter is `_params`. Tested by type-checking, under every strict option and both module
-      settings, the same project's TypeScript with and without schema output and query runtime.
+- [x] Found while fixing the above: generated TypeScript failed the compiler's checks. A declaration
+      file exports every declaration it holds unless it says `export {}`, so the JSON and numeric
+      helpers declared in each schema, query and expression declaration file were exported, and a
+      schema's index, which re-exports its tables and domains, exported `PgsidJson`, `PgsidNumeric`
+      and the others twice (an error unless `skipLibCheck` is on); an expression whose value read
+      none of its parameters left its `params` unused. The declaration files that get the helpers
+      say `export {}`, and such a parameter is `_params`. Tested by type-checking, under every
+      strict option and both module settings, the same project's TypeScript with and without schema
+      output and query runtime.
 - [x] Found by the assessment: reading a query or expression file turned any error it threw into
       a `parse-error` diagnostic at the file's first character, so a defect looked like a mistake
       in the file. Reading one returns its first problem as a value, and only those become
@@ -878,6 +878,19 @@ expression handled and another not; the suites mostly take one feature at a time
       modification times unchanged, nothing created or removed), a watched build through an error
       and an edit to another file ending in the tree a new `generate` writes, the language server
       the same, a warning-only build writing, a failed write changing nothing, and the CLI's output.
+- [x] Found while fixing the above: in Go and TypeScript, an expression over an array of an enum or
+      of a domain (`SELECT @v::mood[]`, `@v::positive[]`, and anything computed from one, such as
+      `cardinality(@v::mood[])`) never read its parameter and always returned Unsupported. The
+      expression's value was bound over its parameters as columns named by the array type's own name
+      (`public._mood`), which the binder does not read; it reads such an array by its element's name
+      followed by `[]`, as format_type names it. Parameters are named so, and these expressions are
+      evaluated: every array of a domain over a built-in, enum, composite or range type, and an
+      array of an enum, now plan in both forms; Rust refuses an array of a domain at a later step,
+      with its reason, as it did. A function the evaluator cannot plan for any argument, which could
+      only return Unsupported, is refused at generation with `expression-unsupported` in every
+      target. Tested against PostgreSQL in TypeScript and Go with enum and domain arrays, an empty
+      array, a label the enum lacks, an element its domain's CHECK rejects and, in TypeScript, a
+      NULL element.
 
 ## After the release (not planned)
 

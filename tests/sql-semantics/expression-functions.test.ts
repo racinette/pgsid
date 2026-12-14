@@ -36,6 +36,10 @@ const expressions: Record<string, string> = {
   Label: '@mood::mood',
   Louder: "@mood::mood > 'calm'",
   Checked: '@n::positive',
+  // An array of an enum or of a domain, which the evaluator reads from the parameter's text.
+  Moods: '@moods::mood[]',
+  Calmed: "'calm' = ANY (@moods::mood[])",
+  Positives: '@items::positive[]',
   Listed: 'array[@a::integer, @b::integer]',
   Appended: '@items::integer[] || @item::integer',
   Counted: 'cardinality(@items::integer[])',
@@ -297,6 +301,15 @@ describe('expression functions in TypeScript', () => {
     ['Louder', [{ mood: 'loud' }]],
     ['Checked', [{ n: 5 }]],
     ['Checked', [{ n: -5 }]],
+    ['Moods', [{ moods: ['loud', null, 'calm'] }]],
+    ['Moods', [{ moods: [] }]],
+    ['Moods', [{ moods: null }]],
+    ['Moods', [{ moods: ['quiet'] }]],
+    ['Calmed', [{ moods: ['loud', 'calm'] }]],
+    ['Calmed', [{ moods: ['loud', null] }]],
+    ['Positives', [{ items: [1, 2] }]],
+    ['Positives', [{ items: [1, -2] }]],
+    ['Positives', [{ items: [null] }]],
     ['Listed', [{ a: 1, b: null }]],
     ['Appended', [{ items: [1, 2], item: 3 }]],
     ['Appended', [{ items: [], item: 3 }]],
@@ -440,7 +453,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 82, errors: 34 })
+    expect(outcomes).toEqual({ values: 89, errors: 36 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -677,6 +690,13 @@ const goCases: [string, (string | null)[]][] = [
   ['Louder', ['loud']],
   ['Checked', ['5']],
   ['Checked', ['-5']],
+  ['Moods', ['{loud,calm}']],
+  ['Moods', ['{}']],
+  ['Moods', ['{quiet}']],
+  ['Calmed', ['{loud,calm}']],
+  ['Calmed', ['{loud}']],
+  ['Positives', ['{1,2}']],
+  ['Positives', ['{1,-2}']],
   ['Listed', ['1', '2']],
   ['Appended', ['{1,2}', '3']],
   ['Appended', ['{}', '3']],
@@ -820,7 +840,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 80, errors: 32 })
+    expect(outcomes).toEqual({ values: 85, errors: 34 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

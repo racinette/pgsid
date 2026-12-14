@@ -11,6 +11,7 @@ import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   plannedExpressionFunction,
   type ExpressionFunction,
+  type PlannedExpressionFunction,
 } from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
@@ -298,7 +299,17 @@ export function renderGoExpressionPackage(
       `Expression ${JSON.stringify(ordered[0]!.query.name)} cannot be evaluated outside the database: ${conversion}`,
       ordered[0]!.query.id,
     )
-  const planned = bound.map((item) => plannedExpressionFunction(item.planning, executionContext))
+  const planned: Extract<PlannedExpressionFunction, { kind: 'planned' }>[] = []
+  for (const [index, item] of bound.entries()) {
+    const plan = plannedExpressionFunction(item.planning, executionContext)
+    if (plan.kind === 'refused')
+      return failure(
+        'expression-unsupported',
+        `Expression ${JSON.stringify(ordered[index]!.query.name)} cannot be evaluated outside the database: ${plan.reason}`,
+        ordered[index]!.query.id,
+      )
+    planned.push(plan)
+  }
   // Each entry's value, then the parameter reads of those that have parameters, each recording
   // which entry it reads for.
   const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))

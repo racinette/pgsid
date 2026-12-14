@@ -6,6 +6,7 @@ import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   plannedExpressionFunction,
   type BinaryExpressionFunction,
+  type PlannedExpressionFunction,
 } from '../../query/expression-functions.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
@@ -136,7 +137,17 @@ export function renderRustExpressionModule(
     // evaluator's.
     rowOrder: 'sorted',
   }
-  const planned = bound.map((item) => plannedExpressionFunction(item.planning, executionContext))
+  const planned: Extract<PlannedExpressionFunction, { kind: 'planned' }>[] = []
+  for (const [index, item] of bound.entries()) {
+    const plan = plannedExpressionFunction(item.planning, executionContext)
+    if (plan.kind === 'refused')
+      return failure(
+        'expression-unsupported',
+        `Expression ${JSON.stringify(ordered[index]!.query.name)} cannot be evaluated outside the database: ${plan.reason}`,
+        ordered[index]!.query.id,
+      )
+    planned.push(plan)
+  }
   // Each entry's value, then the parameter reads of those that have parameters, each recording
   // which entry it reads for.
   const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))

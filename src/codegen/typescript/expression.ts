@@ -316,6 +316,10 @@ export function renderTypescriptExpressionArtifacts(
     rowOrder: 'sorted',
   }
   const planned = plannedExpressionFunction(bound.planning, executionContext)
+  if (planned.kind === 'refused')
+    return failed(
+      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${planned.reason}`,
+    )
   const group = prepareCheckRustValueGroup(
     [
       {

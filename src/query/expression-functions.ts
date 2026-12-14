@@ -16,12 +16,7 @@ import {
   valueBinding,
   type NameResolution,
 } from './expression-evaluation.js'
-import {
-  computedFirst,
-  evaluatedExpression,
-  renderedExpression,
-  typedNull,
-} from './planned-expression.js'
+import { computedFirst, renderedExpression, typedNull } from './planned-expression.js'
 
 // An expression function as the generated code evaluates it: the value's text as the server would
 // send it, computed from the parameters' texts as the server would receive them. Each input is a
@@ -171,6 +166,17 @@ export async function bindExpressionFunction(
   }
 }
 
+// The name the binder reads a parameter's type by. An array of an enum or a domain has no type of
+// its own to the binder, which reads it as its element's name followed by [], as format_type
+// names it; under the array type's own name it binds nothing.
+const parameterTypeName = (
+  type: DescribedType,
+  types: ReadonlyMap<number, DescribedType>,
+): string => {
+  const element = type.kind === 'array' ? types.get(type.element) : undefined
+  return element?.kind === 'enum' || element?.kind === 'domain' ? `${element.name}[]` : type.name
+}
+
 // A parameter as a column holding the server's Param: of the type the server resolved for it,
 // with no type modifier and its type's collation, as parse analysis gives a Param.
 function parameterColumn(
@@ -199,7 +205,7 @@ function parameterColumn(
         }
   return {
     name: `$${number}`,
-    typeName: type.name,
+    typeName: parameterTypeName(type, types),
     typeOid: type.oid,
     typeMod: -1,
     isRowType: type.kind === 'composite' || domain?.isRowType === true,
@@ -277,19 +283,22 @@ const planningEngines = new Map<string, EvaluatorEngine>()
 // `value`, a failure while planning or the planned value, rendered as the server sends it. The
 // reads are an entry of their own because an entry computes its parts that read no parameter
 // before the rest, which would put a failure while planning ahead of them. `bind` is null where
-// there is no parameter.
-export type PlannedExpressionFunction = {
-  readonly bind: EvalBoolExpression | null
-  readonly value: EvalBoolExpression
-}
+// there is no parameter. `refused` where the evaluator could not compute the value for any
+// argument, so that a generated function could only say it does not support it.
+export type PlannedExpressionFunction =
+  | {
+      readonly kind: 'planned'
+      readonly bind: EvalBoolExpression | null
+      readonly value: EvalBoolExpression
+    }
+  | { readonly kind: 'refused'; readonly reason: string }
 
 export function plannedExpressionFunction(
   planning: ExpressionPlanning,
   context: CheckExecutionContext,
 ): PlannedExpressionFunction {
-  const undecided = (detail: string): EvalBoolExpression =>
-    evaluatedExpression({ kind: 'undecided', reason: 'unsupported', detail }, planning.renderedType)
-  if (planning.kind === 'unplanned') return { bind: null, value: undecided(planning.reason) }
+  const refused = (reason: string): PlannedExpressionFunction => ({ kind: 'refused', reason })
+  if (planning.kind === 'unplanned') return refused(planning.reason)
   const key = JSON.stringify(context)
   let engine = planningEngines.get(key)
   if (engine === undefined) planningEngines.set(key, (engine = createEvaluatorEngine(context)))
@@ -298,17 +307,19 @@ export function plannedExpressionFunction(
     [{ expression: planning.value, withFacts: planning.withFacts }],
     planning.domains,
   )[0]!.planned
-  const body =
-    renderedExpression(
-      planned,
-      planning.value,
-      planning.rendered,
-      planning.renderedType,
-      engine.requirement,
-    ) ?? undecided('the value is not found inside its rendering')
+  if (planned.kind === 'undecided' && planned.reason === 'unsupported')
+    return refused(planned.detail)
+  const body = renderedExpression(
+    planned,
+    planning.value,
+    planning.rendered,
+    planning.renderedType,
+    engine.requirement,
+  )
+  if (body === null) return refused('the value is not found inside its rendering')
   const reads = new Map(planning.parameters.map((item) => [item.name, item.read]))
   const value = readParameters(body, reads) as EvalBoolExpression
-  if (planning.parameters.length === 0) return { bind: null, value }
+  if (planning.parameters.length === 0) return { kind: 'planned', bind: null, value }
   const none = typedNull(planning.renderedType)
   const bind =
     none === null
@@ -323,7 +334,9 @@ export function plannedExpressionFunction(
           ),
           { kind: 'eval-scalar', expression: none },
         )
-  return bind === null ? { bind: null, value: undecided('a typed NULL') } : { bind, value }
+  return bind === null
+    ? refused(`a ${planning.renderedType} value has no typed NULL`)
+    : { kind: 'planned', bind, value }
 }
 
 // The tree with each parameter's input replaced by the parameter as read from the generated
@@ -393,7 +406,7 @@ export async function bindBinaryExpressionFunction(
   }
   const columns = parameters.map(({ number, type }) => ({
     name: `$${number}`,
-    typeName: type.name,
+    typeName: parameterTypeName(type, types),
     typeOid: type.oid,
     collationIsC: false,
     collationIsDefault: true,
