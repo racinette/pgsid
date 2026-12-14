@@ -1344,7 +1344,6 @@ func TestPartialCheckInputs(t *testing.T) {
         await writeFile(path, artifact.content)
       }
       await writeFile(join(rustDirectory, 'types.d.ts'), rustQuery.types!)
-      await writeFile(join(rustDirectory, 'package.json'), '{"type":"module"}\n')
       expect(
         strictestDiagnostics([
           join(rustDirectory, 'query.ts'),

@@ -81,6 +81,8 @@ describe('portable Rust CHECK timestamptz', () => {
   beforeAll(async () => {
     pg = await PGlite.create()
     directory = await mkdtemp(join(tmpdir(), 'pgsid-check-timestamptz-'))
+    // Its TypeScript files are ES modules under nodenext.
+    await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await pg.exec(
       `CREATE DOMAIN valid_instant AS timestamptz CHECK (VALUE > '-infinity'::timestamptz); CREATE DOMAIN instant AS timestamptz; CREATE DOMAIN nested_instant AS instant; CREATE TABLE timestamptz_checks (a timestamptz, b nested_instant, flag bool, ${Object.entries(
         supported,
@@ -313,7 +315,6 @@ describe('portable Rust CHECK timestamptz', () => {
   it('exposes portable wrappers through both public row APIs', async () => {
     const chronology = catalog.tables.find((table) => table.name === 'chronology_checks')!
     const ts = renderTypescriptSchemaCheckArtifacts([table, chronology], catalog.domains)
-    await writeFile(join(directory, 'package.json'), '{"type":"module"}')
     await writeFile(join(directory, 'checks.ts'), ts.checks)
     for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {
       const path = join(directory, 'checks-rust', artifact.path)
@@ -556,7 +557,6 @@ evaluatePublicTypedTemporalInputsChecks({ event_day: { epochMicroseconds: 0n } }
 evaluatePublicValidInstantDomainChecks({ value: '2000-01-01' })
 `,
     )
-    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])
   }, 120_000)
 })

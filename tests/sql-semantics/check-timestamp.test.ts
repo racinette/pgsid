@@ -97,6 +97,8 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
   beforeAll(async () => {
     pg = await PGlite.create()
     directory = await mkdtemp(join(tmpdir(), 'pgsid-check-timestamp-'))
+    // Its TypeScript files are ES modules under nodenext.
+    await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await pg.exec(`CREATE DOMAIN local_time AS timestamp;
       CREATE DOMAIN nested_local_time AS local_time;
       CREATE DOMAIN valid_local_time AS timestamp CHECK (timezone('UTC', VALUE) >= TIMESTAMPTZ '2000-01-01 00:00:00Z');
@@ -485,7 +487,6 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       catalog.domains,
       { executionContext: lookupContext },
     )
-    await writeFile(join(directory, 'package.json'), '{"type":"module"}')
     await writeFile(join(directory, 'checks.ts'), ts.checks)
     for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {
       const path = join(directory, 'checks-rust', artifact.path)
@@ -765,7 +766,6 @@ evaluatePublicUtcAgreementChecks({ local_at: new Date() })
 evaluatePublicUtcAgreementChecks({ instant_at: { localMicroseconds: 0n } })
 `,
     )
-    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])
   }, 300_000)
 })

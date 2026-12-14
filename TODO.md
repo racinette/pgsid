@@ -752,8 +752,10 @@ expression handled and another not; the suites mostly take one feature at a time
       way, an item the generator names that no list keeps and the crate does not call fails the
       build without a warning. `multirange_binary_initial64` was in both lists; it is in the
       generated-check one only.
-- [ ] Found while fixing the above: `catalog-checks`, `check-timestamp` and `check-timestamptz` write
-      the generated project's `package.json` twice.
+- [x] Found while fixing the above: `catalog-checks`, `check-timestamp` and `check-timestamptz` wrote
+      the generated project's `package.json` twice. `catalog-checks` writes it once in its directory;
+      the two timestamp suites write it once, where they make the directory every test writes
+      beneath, rather than in two tests.
 
 ## After the release (not planned)
 
