@@ -683,8 +683,9 @@ expression handled and another not; the suites mostly take one feature at a time
       the globs name changed. The runtime suite pins that unrelated writes cause no rebuild and that
       a new query file, a removed one, a JSON Schema file, the config, and a `go.mod` appearing above
       the project each cause one.
-- [ ] Found by the assessment: 13 MB of the 20 MB package is source maps, which Node reads only under
-      `--enable-source-maps`. Leave them out of the package build.
+- [x] Found by the assessment: 13 MB of the package's 54 MB unpacked (2 MB of its 20 MB packed) was
+      source maps, which Node reads only under `--enable-source-maps`. The build writes none unless
+      run as `tsup --sourcemap`, and the built-command test fails on a map in the bundle.
 - [ ] Found by the assessment: the package ships two fresh data directories, `plain` and
       `plpgsql-check`, 4.5 MB each and nearly identical. Ship one, with the other's difference applied
       at startup or kept as a small delta.

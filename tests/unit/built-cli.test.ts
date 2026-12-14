@@ -26,6 +26,7 @@ it('generates the codegen project golden from the built command', async () => {
     await run('node', ['node_modules/tsup/dist/cli-default.js', '--out-dir', join(root, 'dist')], {
       cwd: repository,
     })
+    expect((await readdir(join(root, 'dist'))).filter((name) => name.endsWith('.map'))).toEqual([])
     const bundled = await readdir(join(root, 'dist/fresh-database'))
     expect(bundled.sort()).toEqual(
       (await readdir(join(repository, 'src/codegen/go/assets/fresh-database'))).sort(),

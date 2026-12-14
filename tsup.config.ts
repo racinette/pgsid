@@ -7,7 +7,9 @@ export default defineConfig((overrides) => {
   return {
     entry: ['src/bin.ts', 'src/language-server-bin.ts'],
     format: ['esm'],
-    sourcemap: true,
+    // Node reads a source map only under --enable-source-maps, so the package goes without them;
+    // `tsup --sourcemap` writes them for a build that wants them.
+    sourcemap: false,
     clean: true,
     target: 'es2022',
     platform: 'node',
