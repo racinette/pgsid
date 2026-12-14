@@ -70,6 +70,21 @@ again on every run.
       the types once. The old map also missed user array types PGlite registers past 16383.)
 - [ ] Re-measure time and memory on an idle machine. Most of what is left is the embedded PostgreSQL:
       creating its database alone takes about three quarters of a Rust-only project's 0.9 GB.
+      Re-measured on the codegen golden project (one migration, two query files, one CHECK), with the
+      built command in a fresh copy, median of five: TypeScript 4.1 s, Go 4.2 s, Rust 3.6 s, all three
+      4.8 s (was 5.7 s); peak memory 0.95 to 0.97 GB for each, reached before any target renders. Of
+      the 4.8 s: loading the command 0.35 s (TypeScript's compiler 0.17 s); creating the database
+      1.2 s, of which initdb about 0.9 s; migrations 0.15 s; reading the catalog 1.1 s (PostgreSQL's own
+      functions, operators, casts and range types 0.65 s, the same on every run; the project's objects
+      0.17 s; rolled-back probes of the comparisons of its row and composite types 0.33 s); describing
+      and analysing the queries 0.6 s; rendering 1.1 s (TypeScript 0.5 s, Go 0.6 s, Rust 0.1 s);
+      syncing each of the 138 written files 0.3 s. Memory: the loaded command holds 0.16 GB; creating
+      the database peaks at 0.7 GB on its own and keeps 0.3 GB of it, while initdb's instance and its
+      buffers, 0.3 GB more, are garbage that is still uncollected when the catalog read ends, where
+      the 0.95 GB peak falls; a collection right after creation lowers the peak to 0.76 GB. Left: that
+      garbage; initdb itself (a database started from a dump of a fresh data directory, 4.5 MB
+      compressed, takes 0.43 s and 0.44 GB instead of 1.3 s and 0.73 GB); reading PostgreSQL's own
+      catalog on every run.
 
 ## 3. Possible wrong answer
 
@@ -613,6 +628,9 @@ expression handled and another not; the suites mostly take one feature at a time
       with the paths remapped; do it just before a full run, since it makes the grammar parser's
       dependants stale.
 - [ ] Re-measure generation speed and memory (35 s and 2.2 GB for a 3-file project when last measured).
+      That project, the codegen golden project, now takes 4.8 s and 0.95 GB for all three targets, and
+      3.6 to 4.2 s and 0.95 to 0.97 GB for each target alone. What is left is listed in 2a; measure
+      again once that is settled.
 - [ ] A fresh release-readiness assessment once the above are done.
 
 ## After the release (not planned)
