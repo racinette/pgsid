@@ -17,7 +17,8 @@ const fixtureRoot = join(repository, 'tests/fixtures/codegen')
 
 // The bundle resolves assets beside itself rather than beside its sources, so a file the
 // bundle lacks fails only here, never in a suite that imports the sources. The prebuilt databases
-// are checked by name, since the command starts without one where it is missing.
+// and built-in catalogs are checked by name, since the command runs without them where they are
+// missing.
 it('generates the codegen project golden from the built command', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-built-cli-'))
   try {
@@ -25,6 +26,11 @@ it('generates the codegen project golden from the built command', async () => {
     await run('node', ['node_modules/tsup/dist/cli-default.js', '--out-dir', join(root, 'dist')], {
       cwd: repository,
     })
+    const bundled = await readdir(join(root, 'dist/fresh-database'))
+    expect(bundled.sort()).toEqual(
+      (await readdir(join(repository, 'src/codegen/go/assets/fresh-database'))).sort(),
+    )
+    expect(bundled.filter((name) => name.startsWith('builtin-catalog-'))).not.toEqual([])
     for (const kind of freshDatabaseKinds) {
       const origin = JSON.parse(
         await readFile(join(root, 'dist/fresh-database', `${kind}.json`), 'utf8'),

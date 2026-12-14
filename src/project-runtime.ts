@@ -392,7 +392,6 @@ const buildGeneration = async (
   const checkPlpgsql = config.sql.typecheck.plpgsql
   const pg = await createFreshDatabase(checkPlpgsql ? 'plpgsql-check' : 'plain')
   try {
-    if (checkPlpgsql) await pg.exec('CREATE EXTENSION plpgsql_check')
     const builder = new SchemaBuilder({ checkPlpgsql })
     await builder.snapshotBeforeMigrations(pg)
     for (const migration of migrations) {

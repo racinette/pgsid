@@ -43,9 +43,21 @@ export function freshDatabaseKey(kind: FreshDatabaseKind): Omit<FreshDatabaseOri
 export const freshDatabaseVersionQuery = 'SELECT version() AS version'
 
 // A fresh database, started from the prebuilt data directory where one matches and created by
-// initdb otherwise.
+// initdb otherwise, with the extension its kind loads created.
 export async function createFreshDatabase(kind: FreshDatabaseKind): Promise<PGlite> {
-  return (await startPrebuiltDatabase(kind)) ?? PGlite.create(freshDatabaseOptions(kind))
+  const pg =
+    (await startPrebuiltDatabase(kind)) ?? (await PGlite.create(freshDatabaseOptions(kind)))
+  try {
+    await prepareFreshDatabase(pg, kind)
+    return pg
+  } catch (error) {
+    await pg.close()
+    throw error
+  }
+}
+
+export async function prepareFreshDatabase(pg: PGlite, kind: FreshDatabaseKind): Promise<void> {
+  if (kind === 'plpgsql-check') await pg.exec('CREATE EXTENSION plpgsql_check')
 }
 
 // The database the prebuilt data directory starts, or undefined where there is none or it was made
@@ -83,7 +95,7 @@ export function freshDatabaseAssetUrl(name: string): URL | undefined {
   return undefined
 }
 
-function installedVersion(name: string): string {
+export function installedVersion(name: string): string {
   let directory = dirname(createRequire(import.meta.url).resolve(name))
   for (;;) {
     const manifest = join(directory, 'package.json')

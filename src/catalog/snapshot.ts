@@ -33,8 +33,13 @@ import {
   hashComparisonQuery,
   readBuiltinCatalog,
   type BtreeComparisonRow,
+  type BuiltinCatalog,
   type HashComparisonRow,
 } from '../postgres/builtins/catalog.js'
+import {
+  builtinCatalogFingerprint,
+  readPrebuiltBuiltinCatalog,
+} from '../postgres/builtins/prebuilt-catalog.js'
 import type { PGlite } from '@electric-sql/pglite'
 import type {
   BuiltinSignature,
@@ -626,8 +631,21 @@ async function withCatalogRendering<T>(
   }
 }
 
+/**
+ * PostgreSQL's built-in catalog read as a snapshot reads it, with the digest of everything the
+ * read consults.
+ */
+export async function readSnapshotBuiltinCatalog(
+  pg: PGlite,
+): Promise<{ postgres: string; fingerprint: string; catalog: BuiltinCatalog }> {
+  return withCatalogRendering(pg, async () => ({
+    ...(await builtinCatalogFingerprint(pg)),
+    catalog: await readBuiltinCatalog(pg),
+  }))
+}
+
 async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> {
-  const builtinCatalog = await readBuiltinCatalog(pg)
+  const builtinCatalog = (await readPrebuiltBuiltinCatalog(pg)) ?? (await readBuiltinCatalog(pg))
   const functionSignatures = builtinCatalog.functions.map((row) => row.signature)
   const operatorSignatures = builtinCatalog.operators.map((row) => row.signature)
   // Run all independent catalog queries in parallel.
