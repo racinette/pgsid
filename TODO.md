@@ -672,9 +672,16 @@ expression handled and another not; the suites mostly take one feature at a time
       all of them; an expression's evaluator entries are named by its file too, so same-named
       expressions of two files do not collide. Tested with two roots, query and expression files
       sharing a root, files without checks, and the removal of what the root no longer uses.
-- [ ] Found by the assessment: about 13 check suites that compile generated TypeScript still use plain
-      `strict` (`check-validators`, `check-timestamptz`, `check-foreign-writes` and others). They use
-      the stricter option set, with their own usage code clean under it.
+- [x] Found by the assessment: about 13 check suites that compile generated TypeScript still used
+      plain `strict` (`check-validators`, `check-timestamptz`, `check-foreign-writes` and others). The
+      twenty suites that type-check a project's generated TypeScript and their usage of it now use
+      the stricter option set, as ES modules. It found two generator defects, now fixed: a table's
+      CHECK input with no NOT NULL column the row may leave out declared an unread `filled`
+      parameter, and the evaluator stored into requirement codes no diagnostic reads, which the
+      translation kept as unread locals; an entry now drops the locals it only stores into. Three
+      suites that compile the evaluator's whole, unpruned translation (`check-json-syntax`,
+      `check-owned-value`, `check-owned-value-batches`) keep plain `strict`: no project receives it
+      unpruned, and the unused parts fail `noUnusedLocals`.
 - [x] Found by the assessment: CLI diagnostics printed byte offsets (`m/1.sql:18-22`). They print
       `file:line:column`, 1-based, the column counting code points (a tab and a character outside the
       BMP count one, as rustc counts), from the bytes the build read; the language server locates

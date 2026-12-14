@@ -1,6 +1,5 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -192,28 +191,15 @@ const flat: GetSpanRow['small'] = { empty: false, lower: 1, upper: 2, lowerInclu
 void [small, open, inclusive, bare, flat]
 `,
     )
-    await promisify(execFile)(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(
+      strictestDiagnostics([
         ...['InsertSpan', 'GetSpan', 'Canonical'].map((name) =>
           join(root, `generated/runtime/spans/${name}.ts`),
         ),
         join(root, 'usage.ts'),
-      ],
-      { cwd: process.cwd() },
-    ).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+      ]),
+    ).toEqual([])
   }, 120_000)
 
   it.each([

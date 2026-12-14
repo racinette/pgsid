@@ -1,9 +1,8 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { acceptedNumeric } from './query-results.js'
@@ -51,7 +50,8 @@ declare const selected: z.infer<typeof paymentsSelectSchema>
 expectType<InferSelect<Payments>['created']>(selected.created)
 // A checked shape keeps its type, so partial and picked shapes check too.
 const partial = withPaymentsChecks(paymentsInsertSchema.partial())
-expectType<Partial<Insert>>(partial.parse({}))
+// zod's partial shape lets each field be undefined, which a project's own Partial may not.
+expectType<{ [K in keyof Insert]?: Insert[K] | undefined }>(partial.parse({}))
 const picked = withPaymentsChecks(paymentsInsertSchema.pick({ kind: true, paid_at: true }))
 expectType<Pick<Insert, 'kind' | 'paid_at'>>(picked.parse({ kind: 'pending' }))
 void paymentsUpdateSchema
@@ -130,25 +130,8 @@ let paid: Record<string, unknown>
 describe('zod v4 table schemas', () => {
   it('types fields as the table types do', async () => {
     await writeFile(join(root, 'usage.ts'), usage)
-    await promisify(execFile)(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
-        join(root, 'usage.ts'),
-      ],
-      { cwd: process.cwd() },
-    ).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
   }, 120_000)
 
   it('accepts what the queries send and rejects malformed fields', () => {

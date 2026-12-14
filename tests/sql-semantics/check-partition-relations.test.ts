@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -360,27 +361,13 @@ it('the server names the partition a row lands in, the child an UPDATE changes, 
 // a validation's failure before it reads it.
 it('type-checks the generated TypeScript', async () => {
   await writeFile(join(root, 'package.json'), '{"type":"module"}')
-  await promisify(execFile)(
-    'node',
-    [
-      join(process.cwd(), 'node_modules/typescript/bin/tsc'),
-      '--noEmit',
-      '--strict',
-      '--skipLibCheck',
-      '--target',
-      'es2022',
-      '--module',
-      'nodenext',
-      '--moduleResolution',
-      'nodenext',
+  expect(
+    strictestDiagnostics([
       join(root, 'generated/schema/public/checks.ts'),
       join(root, 'generated/schema/public/zod.ts'),
       ...Object.keys(statements).map((name) => join(root, `generated/runtime/rows/${name}.ts`)),
-    ],
-    { cwd: root, maxBuffer: 64 * 1024 * 1024 },
-  ).catch((error: { stdout: string; stderr: string }) => {
-    throw new Error(error.stdout + error.stderr, { cause: error })
-  })
+    ]),
+  ).toEqual([])
 }, 600_000)
 
 // A case's parameters as TypeScript values: a bigint column's as bigints.

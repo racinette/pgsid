@@ -645,7 +645,7 @@ export function entryFunction(
   for (const parameter of parameters) {
     if (!copyTypes.has(parameter.type)) cloneBindings.add(parameter.name)
   }
-  const statements: RustStatement[] = [...body, rust.return(expressionOf(tail))]
+  const statements: RustStatement[] = withoutDeadStores([...body, rust.return(expressionOf(tail))])
   collectCloneBindings(statements, cloneBindings)
   const clonedBody = cloneLiveStatements(statements, new Set(), cloneBindings)
   return {
@@ -660,3 +660,80 @@ export function entryFunction(
     body: clonedBody,
   }
 }
+
+// A store into a local that is never read, such as a requirement code no diagnostic consults,
+// does nothing: an evaluator call computes a value and changes nothing else, unless it is handed
+// a mutable borrow. Such locals go, their declarations and assignments with them, and so do those
+// only they read.
+function withoutDeadStores(statements: RustStatement[]): RustStatement[] {
+  for (;;) {
+    const pruned = withoutDeadStoresOnce(statements)
+    if (pruned === statements) return statements
+    statements = pruned
+  }
+}
+
+function withoutDeadStoresOnce(statements: RustStatement[]): RustStatement[] {
+  const declared = new Set<string>()
+  const visit = (node: unknown, found: (record: Record<string, unknown>) => void): void => {
+    if (Array.isArray(node)) for (const item of node) visit(item, found)
+    else if (node !== null && typeof node === 'object') {
+      const record = node as Record<string, unknown>
+      found(record)
+      for (const value of Object.values(record)) visit(value, found)
+    }
+  }
+  const assigned = (record: Record<string, unknown>): string | undefined => {
+    const left = record['left'] as { kind?: string; path?: string[] } | undefined
+    return record['kind'] === 'binary' &&
+      record['operator'] === '=' &&
+      left?.kind === 'path' &&
+      left.path?.length === 1
+      ? left.path[0]
+      : undefined
+  }
+  let mutableBorrow = false
+  visit(statements, (record) => {
+    const pattern = record['pattern'] as { kind?: string; name?: string; mutable?: boolean }
+    if (record['kind'] === 'let' && pattern?.kind === 'ident') declared.add(pattern.name!)
+    if (record['kind'] === 'unary' && record['operator'] === '&mut ') mutableBorrow = true
+  })
+  if (mutableBorrow || !declared.size) return statements
+  // A local is read wherever its name appears but as the target of an assignment.
+  const read = new Set<string>()
+  const reads = (node: unknown): void => {
+    if (Array.isArray(node)) for (const item of node) reads(item)
+    else if (node !== null && typeof node === 'object') {
+      const record = node as Record<string, unknown>
+      const path = record['path'] as string[] | undefined
+      if (record['kind'] === 'path' && path?.length === 1) read.add(path[0]!)
+      for (const [key, value] of Object.entries(record))
+        if (!(key === 'left' && assigned(record) !== undefined) && key !== 'pattern') reads(value)
+    }
+  }
+  reads(statements)
+  const dead = new Set([...declared].filter((name) => !read.has(name)))
+  if (!dead.size) return statements
+  const kept = (statement: RustStatement): boolean => {
+    if (statement.kind === 'let' && statement.pattern.kind === 'ident')
+      return !dead.has(statement.pattern.name)
+    if (statement.kind === 'expression') {
+      const target = assigned(statement.value as unknown as Record<string, unknown>)
+      return target === undefined || !dead.has(target)
+    }
+    return true
+  }
+  const prune = (node: unknown): unknown => {
+    if (Array.isArray(node))
+      return node.filter((item) => !isStatement(item) || kept(item)).map((item) => prune(item))
+    if (node !== null && typeof node === 'object')
+      return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, prune(value)]))
+    return node
+  }
+  return prune(statements) as RustStatement[]
+}
+
+const isStatement = (item: unknown): item is RustStatement =>
+  item !== null &&
+  typeof item === 'object' &&
+  ['let', 'expression', 'while', 'return'].includes((item as { kind?: string }).kind ?? '')

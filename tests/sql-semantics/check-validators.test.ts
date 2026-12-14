@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -353,25 +354,8 @@ describe('generated CHECK validators', () => {
 
   it('type a complete row and return a result the query runtime accepts', async () => {
     await writeFile(join(root, 'usage.ts'), usage)
-    await promisify(execFile)(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
-        join(root, 'usage.ts'),
-      ],
-      { cwd: process.cwd() },
-    ).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
   }, 120_000)
 
   it("reject a domain parameter's failing check before the query is sent", async () => {

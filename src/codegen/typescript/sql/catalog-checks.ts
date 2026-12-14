@@ -2717,7 +2717,10 @@ export function renderTypescriptSchemaCheckArtifacts(
                     factory.createParameterDeclaration(
                       undefined,
                       undefined,
-                      filled,
+                      // A relation with no NOT NULL column the row may leave out reads none.
+                      referencesIdentifier(ordered, filled.text)
+                        ? filled
+                        : identifier(`_${filled.text}`),
                       undefined,
                       factory.createTypeOperatorNode(
                         ts.SyntaxKind.ReadonlyKeyword,
@@ -4100,3 +4103,8 @@ function checkInputStatements(required: ReadonlySet<string>): ts.Statement[] {
   for (const name of required) include(name)
   return statements
 }
+
+// Whether a tree names an identifier.
+const referencesIdentifier = (node: ts.Node, name: string): boolean =>
+  (ts.isIdentifier(node) && node.text === name) ||
+  (ts.forEachChild(node, (child) => referencesIdentifier(child, name) || undefined) ?? false)

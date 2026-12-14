@@ -1,16 +1,14 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 
-const run = promisify(execFile)
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
 CREATE TABLE wire (
@@ -258,27 +256,14 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
 }
 `,
     )
-    await run(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
-        '--types',
-        'node',
-        join(root, 'usage.ts'),
-      ],
-      { cwd: process.cwd() },
-    ).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    // PGlite's own declarations name Emscripten's, which no package here provides; what this
+    // judges is the generated code and its use.
+    expect(
+      strictestDiagnostics([join(root, 'usage.ts')]).filter(
+        (diagnostic) => !diagnostic.includes('/node_modules/@electric-sql/pglite/'),
+      ),
+    ).toEqual([])
   }, 120_000)
 
   it.each(drivers())('round-trips every codec through %s', async (_name, connect) => {

@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
@@ -383,18 +384,8 @@ partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.A
       await mkdir(dirname(path), { recursive: true })
       await writeFile(path, artifact.content)
     }
-    await run('node_modules/.bin/tsc', [
-      '--strict',
-      '--noEmit',
-      '--skipLibCheck',
-      '--target',
-      'es2022',
-      '--module',
-      'esnext',
-      '--moduleResolution',
-      'bundler',
-      join(directory, 'typescript/checks.ts'),
-    ])
+    await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics([join(directory, 'typescript/checks.ts')])).toEqual([])
     const runtime = await import(
       pathToFileURL(join(directory, 'typescript/checkruntime/runtime.ts')).href
     )

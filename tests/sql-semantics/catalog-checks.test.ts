@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
@@ -1343,20 +1344,14 @@ func TestPartialCheckInputs(t *testing.T) {
         await writeFile(path, artifact.content)
       }
       await writeFile(join(rustDirectory, 'types.d.ts'), rustQuery.types!)
-      await run('node_modules/.bin/tsc', [
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
-        join(rustDirectory, 'query.ts'),
-        join(rustDirectory, 'query.check-rust/checks.ts'),
-        join(rustDirectory, 'types.d.ts'),
-      ])
+      await writeFile(join(rustDirectory, 'package.json'), '{"type":"module"}\n')
+      expect(
+        strictestDiagnostics([
+          join(rustDirectory, 'query.ts'),
+          join(rustDirectory, 'query.check-rust/checks.ts'),
+          join(rustDirectory, 'types.d.ts'),
+        ]),
+      ).toEqual([])
     } finally {
       await rm(rustDirectory, { recursive: true, force: true })
     }

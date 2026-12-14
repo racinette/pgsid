@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -764,19 +765,7 @@ evaluatePublicUtcAgreementChecks({ local_at: new Date() })
 evaluatePublicUtcAgreementChecks({ instant_at: { localMicroseconds: 0n } })
 `,
     )
-    await run('node_modules/.bin/tsc', [
-      '--strict',
-      '--skipLibCheck',
-      '--target',
-      'es2022',
-      '--module',
-      'nodenext',
-      '--moduleResolution',
-      'nodenext',
-      '--noEmit',
-      join(root, 'consumer.ts'),
-    ]).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])
   }, 300_000)
 })

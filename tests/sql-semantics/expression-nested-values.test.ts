@@ -1,3 +1,4 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -134,21 +135,8 @@ const pairs: PairsValue = [null]
 void [held, listed, moods, pairs]
 `,
   )
-  await run(process.execPath, [
-    'node_modules/typescript/bin/tsc',
-    '--strict',
-    '--noEmit',
-    '--skipLibCheck',
-    '--target',
-    'es2022',
-    '--module',
-    'nodenext',
-    '--moduleResolution',
-    'nodenext',
-    join(root, 'usage.ts'),
-  ]).catch((error: { stdout: string; stderr: string }) => {
-    throw new Error(error.stdout + error.stderr, { cause: error })
-  })
+  await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+  expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
 }, 120_000)
 
 it('reads them in Rust, and fails reading a NULL element into a slice of values in Go', async () => {

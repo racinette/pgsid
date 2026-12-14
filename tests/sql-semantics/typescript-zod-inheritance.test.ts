@@ -1,9 +1,8 @@
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
 import { buildProject } from '../../src/project-runtime.js'
@@ -290,25 +289,9 @@ export const unset: P['insert'] = { id: 1, k: null }
 export const outside: P['insert'] = { id: 1, k: 'z' }
 `,
     )
-    await promisify(execFile)(
-      process.execPath,
-      [
-        'node_modules/typescript/bin/tsc',
-        '--strict',
-        '--noEmit',
-        '--skipLibCheck',
-        '--target',
-        'es2022',
-        '--module',
-        'nodenext',
-        '--moduleResolution',
-        'nodenext',
-        join(root, 'usage.ts'),
-        join(root, 'tables-usage.ts'),
-      ],
-      { cwd: process.cwd() },
-    ).catch((error: { stdout: string; stderr: string }) => {
-      throw new Error(error.stdout + error.stderr, { cause: error })
-    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    expect(strictestDiagnostics([join(root, 'usage.ts'), join(root, 'tables-usage.ts')])).toEqual(
+      [],
+    )
   }, 120_000)
 })

@@ -262,4 +262,30 @@ describe('CHECK evaluator block builder', () => {
       'Invalid Rust type',
     )
   })
+  it('drops the locals an entry only stores into, and what only they read', () => {
+    const statements = newBlock()
+    const value = statements.bind('value', invoke('f', 'input_a'))
+    const code = statements.bind('code', invoke('g', 'input_a'))
+    statements.declare('requirement', 'i32', invoke('h', code))
+    statements.when(value, (then) => then.assign('requirement', int(2)))
+    expect(
+      printItem(
+        entryFunction(
+          'evaluate_check',
+          [{ name: 'input_a', type: 'Int4Value' }],
+          'CheckOutcome',
+          statements.statements(),
+          invoke('check_from_bool', value),
+        ),
+      ),
+    ).toBe(
+      [
+        'pub fn evaluate_check(input_a: Int4Value) -> CheckOutcome {',
+        '    let value_0 = f(input_a);',
+        '    if value_0.clone() {};',
+        '    check_from_bool(value_0)',
+        '}',
+      ].join('\n'),
+    )
+  })
 })
