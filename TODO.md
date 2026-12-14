@@ -646,11 +646,12 @@ expression handled and another not; the suites mostly take one feature at a time
       unread bindings and parameters as unused and drops private items nothing reaches; a schema's zod
       module declares the JSON container type it names. The codegen goldens, now with zod schemas and
       expressions, the TypeScript project tests and a compile of the whole evaluator use these options.
-- [ ] Found by the assessment: the generated Rust raises rustc warnings in a binary crate (unnecessary
-      parentheses in the evaluator's casts; every query the crate does not call is dead code), and
-      `cargo fmt --check` fails on every generated file, since stable rustfmt formats `@generated`
-      files. Each generated file opts out with `#![cfg_attr(rustfmt, rustfmt::skip)]` (checked: it
-      builds without a warning and rustfmt skips the file).
+- [x] Found by the assessment: the generated Rust raised rustc warnings in a binary crate and
+      `cargo fmt --check` failed on every generated file, since stable rustfmt formats `@generated`
+      files. The evaluator's casts drop their redundant parentheses, query and expression modules
+      allow dead code, and every generated file opens with `#![cfg_attr(rustfmt, rustfmt::skip)]`
+      after its header. The codegen golden's Rust build, under edition 2021 and 2024, fails on any
+      warning in a generated file, on a file without the attribute, and on `cargo fmt --check`.
 
 ## After the release (not planned)
 

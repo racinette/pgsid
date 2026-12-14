@@ -720,7 +720,8 @@ export function renderRustExpressionModule(
     ]),
   }
   return {
-    content: `${printRustFile(items)}\n${support.text}`,
+    // A crate calls some of its expressions, so the rest are not reported as unused.
+    content: `${printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }])}\n${support.text}`,
     files: rustEvaluatorArtifacts('evaluator', [...roots], [checksModule]).map((file) => ({
       path: file.path,
       content: file.content,

@@ -5,11 +5,10 @@ import {
   checkEvaluatorTextAssets,
   readCheckEvaluatorTexts,
 } from '../shared/check-evaluator-assets.js'
-import { withGeneratedHeader } from '../generated-header.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 import type { CheckRustSource } from '../shared/check-rust-source.js'
 import { fileNotices, postgresqlModules, sourceNotice } from '../shared/source-notices.js'
-import { printItem, rustItemNames, type RustItem } from './ast.js'
+import { printItem, printRustSource, rustItemNames, type RustItem } from './ast.js'
 
 // The CHECK evaluator's Rust source, carried by generated Rust as modules of its own, pruned to
 // the items the generated code reaches. The evaluator's modules hold only top-level functions,
@@ -332,5 +331,5 @@ export function rustEvaluatorArtifacts(
       path: join(directory, `${module.name}.rs`),
       content: module.source,
     })),
-  ].map((file) => ({ ...file, content: withGeneratedHeader('rust', file.content) }))
+  ].map((file) => ({ ...file, content: printRustSource(file.content) }))
 }

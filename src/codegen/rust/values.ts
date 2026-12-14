@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withGeneratedHeader } from '../generated-header.js'
 import {
   printRustFile,
+  printRustSource,
   printRustItems,
   rust,
   rustItemPaths,
@@ -77,7 +77,7 @@ const source = (name: string): string => {
 }
 
 // A file of the values module as the project gets it.
-const copied = (name: string): string => withGeneratedHeader('rust', source(name))
+const copied = (name: string): string => printRustSource(source(name))
 
 /**
  * The values module, with the values that call the CHECK evaluator, and the evaluator itself, only
@@ -121,8 +121,7 @@ export const rustValueArtifacts = (
   return [
     {
       path: join(directory, 'mod.rs'),
-      content: withGeneratedHeader(
-        'rust',
+      content: printRustSource(
         source('mod.rs') +
           (evaluator ? source('evaluator-mod.rs') : '') +
           (values ? source('evaluator-values-mod.rs') : '') +

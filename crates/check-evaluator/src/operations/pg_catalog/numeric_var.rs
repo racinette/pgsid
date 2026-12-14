@@ -83,7 +83,7 @@ fn numeric_var_digit(value: &NumericVar, index: i32) -> i32 {
     if index < 0 || index >= numeric_var_count(value) {
         return 0;
     }
-    (value.digits[usize::try_from(index).unwrap_or(0)] as i32)
+    value.digits[usize::try_from(index).unwrap_or(0)] as i32
 }
 
 fn numeric_var_zeros(count: i32) -> Vec<usize> {
@@ -154,7 +154,7 @@ fn numeric_work_from_var(value: &NumericVar) -> NumericWork {
     let mut weight = value.weight * NUMERIC_VAR_DEC_DIGITS + NUMERIC_VAR_DEC_DIGITS - 1;
     let mut index: usize = 0;
     while index < value.digits.len() {
-        let mut word = (value.digits[index] as i32);
+        let mut word = value.digits[index] as i32;
         let mut place: i32 = 1000;
         while place > 0 {
             let digit = word / place;
@@ -679,8 +679,8 @@ fn numeric_var_mul(left: &NumericVar, right: &NumericVar, rscale: i32) -> Numeri
             let base = usize::try_from(2 * (i1 + pair_offset)).unwrap_or(0);
             let mut index: usize = 0;
             while index < limit {
-                let c = (high[index] as i32);
-                let d = (low[index] as i32);
+                let c = high[index] as i32;
+                let d = low[index] as i32;
                 let at = base + index + index;
                 slots[at] = usize::try_from((slots[at] as i32) + a * c).unwrap_or(0);
                 slots[at + 1] =

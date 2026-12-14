@@ -4478,7 +4478,7 @@ function numericVarDigit(value: checkruntime.NumericVar, index: number): number 
     if (index < 0 || index >= numericVarCount(value)) {
         return 0;
     }
-    return (langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(value.digits, langruntime.checkedIndex(langruntime.indexFromI32(index, 0))))));
+    return langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(value.digits, langruntime.checkedIndex(langruntime.indexFromI32(index, 0)))));
 }
 function numericVarZeros(count: number): number[] {
     count = langruntime.checkedI32(count);
@@ -4926,8 +4926,8 @@ function numericVarMul(left: checkruntime.NumericVar, right: checkruntime.Numeri
             const base: number = langruntime.indexFromI32(langruntime.checkedSignedMultiply(2, (langruntime.checkedSignedAdd(i1, pairOffset))), 0);
             let index: number = 0;
             while (index < limit) {
-                const c: number = (langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(high, langruntime.checkedIndex(index)))));
-                const d: number = (langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(low, langruntime.checkedIndex(index)))));
+                const c: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(high, langruntime.checkedIndex(index))));
+                const d: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(low, langruntime.checkedIndex(index))));
                 const at: number = langruntime.checkedAdd(langruntime.checkedAdd(base, index), index);
                 slots[langruntime.checkedIndexIn(slots, at)] = langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedAdd((langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(slots, langruntime.checkedIndex(at))))), langruntime.checkedSignedMultiply(a, c)), 0));
                 slots[langruntime.checkedIndexIn(slots, langruntime.checkedAdd(at, 1))] = langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedAdd(langruntime.checkedSignedAdd((langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(slots, langruntime.checkedIndex(langruntime.checkedAdd(at, 1)))))), langruntime.checkedSignedMultiply(a, d)), langruntime.checkedSignedMultiply(b, c)), 0));

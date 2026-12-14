@@ -637,22 +637,43 @@ export function printItem(item: RustItem, depth = 0): string {
   }
 }
 
-// A generated source file of items, separated by blank lines, opening with pgsid's header.
-export function printRustFile(
-  items: readonly RustItem[],
-  innerAttributes: readonly RustAttribute[] = [],
-): string {
-  const inner = innerAttributes
+// Stable rustfmt formats a file marked generated, which `cargo fmt --check` then reports; each
+// generated file opts out itself, with an attribute rustc ignores.
+const generatedFileAttributes: readonly RustAttribute[] = [
+  { path: 'cfg_attr', arguments: ['rustfmt', 'rustfmt::skip'] },
+]
+
+const printInnerAttributes = (attributes: readonly RustAttribute[]): string =>
+  attributes
     .map(
       (attribute) =>
         `#![${attribute.path}${attribute.arguments ? `(${attribute.arguments.join(', ')})` : ''}]\n`,
     )
     .join('')
-  const parts = [generatedHeaderLine('rust'), inner, items.length ? printRustItems(items) : '']
-  return `${parts
+
+// A generated file: pgsid's header, its inner attributes, then the rest, before whose first item
+// only comments and inner doc comments may come.
+const printGeneratedRust = (innerAttributes: readonly RustAttribute[], rest: string): string =>
+  `${[
+    generatedHeaderLine('rust'),
+    printInnerAttributes([...generatedFileAttributes, ...innerAttributes]),
+    rest,
+  ]
     .map((part) => part.trimEnd())
     .filter(Boolean)
     .join('\n\n')}\n`
+
+// A generated source file of items, separated by blank lines, opening with pgsid's header.
+export function printRustFile(
+  items: readonly RustItem[],
+  innerAttributes: readonly RustAttribute[] = [],
+): string {
+  return printGeneratedRust(innerAttributes, items.length ? printRustItems(items) : '')
+}
+
+// Fixed Rust source pgsid copies into a project, as a generated file.
+export function printRustSource(source: string): string {
+  return printGeneratedRust([], source)
 }
 
 // Items as a part of a file, the uses first.

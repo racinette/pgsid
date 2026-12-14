@@ -1354,7 +1354,7 @@ func numericVarDigit(value *checkruntime.NumericVar, index int) int {
 	if index < 0 || index >= numericVarCount(value) {
 		return 0
 	}
-	return (int(int32(value.Digits[langruntime.IndexFromI32(index, 0)])))
+	return int(int32(value.Digits[langruntime.IndexFromI32(index, 0)]))
 }
 func numericVarZeros(count int) []int {
 	count = langruntime.CheckedI32(count)
@@ -1809,8 +1809,8 @@ func numericVarMul(left *checkruntime.NumericVar, right *checkruntime.NumericVar
 			base := langruntime.IndexFromI32(langruntime.CheckedSignedMultiply(2, (langruntime.CheckedSignedAdd(i1, pairOffset))), 0)
 			index := 0
 			for index < limit {
-				c := (int(int32(high[index])))
-				d := (int(int32(low[index])))
+				c := int(int32(high[index]))
+				d := int(int32(low[index]))
 				at := langruntime.CheckedAdd(langruntime.CheckedAdd(base, index), index)
 				slots[at] = langruntime.CheckedIndex(langruntime.IndexFromI32(langruntime.CheckedSignedAdd((int(int32(slots[at]))), langruntime.CheckedSignedMultiply(a, c)), 0))
 				slots[langruntime.CheckedAdd(at, 1)] = langruntime.CheckedIndex(langruntime.IndexFromI32(langruntime.CheckedSignedAdd(langruntime.CheckedSignedAdd((int(int32(slots[langruntime.CheckedAdd(at, 1)]))), langruntime.CheckedSignedMultiply(a, d)), langruntime.CheckedSignedMultiply(b, c)), 0))

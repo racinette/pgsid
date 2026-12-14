@@ -137,7 +137,11 @@ export function renderRustQueryModule(
     }
   }
   if (diagnostics.length) return { content: null, diagnostics }
-  return { content: printRustFile(items), diagnostics }
+  // A crate calls some of its queries, so the rest are not reported as unused.
+  return {
+    content: printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }]),
+    diagnostics,
+  }
 }
 
 /** A type a query parameter has, as the server describes it. */
