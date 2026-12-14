@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto'
 import { functionIdentity } from './postgres/composite-types.js'
 import { createFreshDatabase } from './postgres/fresh-database.js'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DescribeQueryResult, PGlite } from '@electric-sql/pglite'
 import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
+import type { CodegenTarget } from './codegen/target.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, loadConfig } from './config/loader.js'
 import type { Config } from './config/schema.js'
@@ -29,6 +31,7 @@ import { buildNullabilityCatalog } from './query/catalog-adapter.js'
 import { createExpressionEvaluator } from './query/expression-evaluation.js'
 import type { QueryAnalysisCatalog } from './query-analysis.js'
 import type { CheckCaseCatalog } from './query/types.js'
+import { discoverQueryFiles } from './query-discovery.js'
 import { loadQuerySources } from './query-source-loader.js'
 import {
   analyzeSchemaDomains,
@@ -67,6 +70,13 @@ export class ProjectSchemaError extends Error {
   }
 }
 
+// What one acquisition read: the files it read or looked for, and what the schema, query and
+// expression globs named, which a file added or removed anywhere can change.
+interface BuildInputs {
+  files: Set<string>
+  discovery?: { config: Config; found: string }
+}
+
 interface LoadedMigration extends DiscoveredMigrationFile {
   content: Buffer
   hash: string
@@ -95,6 +105,12 @@ export class ProjectRuntime {
   #generation: SchemaGeneration | undefined
   #watcher: ProjectBuildWatcher | undefined
   #ignoredRoots: readonly string[] = []
+  // The inputs of the last acquisition that finished, and of the one under way.
+  #inputs: BuildInputs = { files: new Set() }
+  #reading: BuildInputs | undefined
+  #added = new Set<string>()
+  #discoveryRunning: Promise<unknown> | undefined
+  #discoveryQueued: Promise<boolean> | undefined
   #closed = false
 
   constructor(options: ProjectRuntimeOptions = {}) {
@@ -146,8 +162,10 @@ export class ProjectRuntime {
       onError: options.onError,
       allowInitialError: options.allowInitialError,
       watchOptions: { ignored: (path) => this.#ignore(path) },
+      affects: (event, path) => this.#affects(event, path),
     })
     this.#watcher = watcher
+    await this.#watchInputs()
     return watcher
   }
 
@@ -179,8 +197,27 @@ export class ProjectRuntime {
   }
 
   async #acquire(): Promise<ProjectBuildRequest> {
+    const inputs: BuildInputs = { files: new Set([this.configPath]) }
+    this.#reading = inputs
+    try {
+      return await this.#acquireReading(inputs)
+    } finally {
+      if (this.#reading === inputs) this.#reading = undefined
+      this.#inputs = inputs
+      await this.#watchInputs()
+    }
+  }
+
+  async #acquireReading(inputs: BuildInputs): Promise<ProjectBuildRequest> {
+    const read = (path: string): Promise<Buffer> => {
+      inputs.files.add(resolve(path))
+      return this.#read(path)
+    }
     const config = loadConfig({ configPath: this.configPath })
-    const migrations = await loadMigrations(config, this.baseDirectory, (path) => this.#read(path))
+    inputs.discovery = { config, found: await discoveredFiles(config, this.baseDirectory) }
+    for (const definition of Object.values(config.types.jsonSchemas))
+      if ('file' in definition) inputs.files.add(resolve(this.baseDirectory, definition.file))
+    const migrations = await loadMigrations(config, this.baseDirectory, read)
     const schemaKey = hash(
       stableJson([
         config.sql.typecheck.plpgsql,
@@ -215,6 +252,7 @@ export class ProjectRuntime {
       checkCases: generation.catalog!,
     })
     this.#ignoredRoots = targets.flatMap((target) => target.outputRoots)
+    for (const path of manifestPaths(targets)) inputs.files.add(path)
     const walkOptions = {
       evaluate: createExpressionEvaluator(),
       materializedViews: config.sql.analysis.nullability.materializedViews,
@@ -242,7 +280,7 @@ export class ProjectRuntime {
     const sources = await loadQuerySources(config, {
       baseDirectory: this.baseDirectory,
       targets,
-      readFile: (path) => this.#read(path),
+      readFile: read,
     })
     return {
       sources,
@@ -272,8 +310,53 @@ export class ProjectRuntime {
     }
   }
 
+  // A change to a file a build read, or an added or removed file that changes what the globs name.
+  #affects(event: string, path: string): boolean | Promise<boolean> {
+    const absolutePath = resolve(path)
+    if (this.#isInput(absolutePath)) return true
+    return event !== 'change' && this.#discoveryChanged()
+  }
+
+  #isInput(absolutePath: string): boolean {
+    return this.#inputs.files.has(absolutePath) || (this.#reading?.files.has(absolutePath) ?? false)
+  }
+
+  // One check answers every event that arrives before it starts, so a burst of new files, such as
+  // a compiler's output, runs the globs about twice rather than once a file.
+  #discoveryChanged(): Promise<boolean> {
+    this.#discoveryQueued ??= (async () => {
+      await this.#discoveryRunning?.catch(() => undefined)
+      this.#discoveryQueued = undefined
+      const recorded = (this.#reading ?? this.#inputs).discovery
+      if (!recorded) return false
+      const running = discoveredFiles(recorded.config, this.baseDirectory)
+      this.#discoveryRunning = running
+      const found = await running
+      return found !== (this.#reading ?? this.#inputs).discovery?.found
+    })()
+    return this.#discoveryQueued
+  }
+
+  // The inputs a watch of the project directory misses: those outside it, and those inside a
+  // directory it skips. One in a directory that does not exist yet is tried again after each build.
+  async #watchInputs(): Promise<void> {
+    if (!this.#watcher) return
+    const missed = [...this.#inputs.files].filter(
+      (path) =>
+        !this.#added.has(path) &&
+        (!within(this.baseDirectory, path) || this.#skipped(path)) &&
+        existsSync(dirname(path)),
+    )
+    for (const path of missed) this.#added.add(path)
+    await this.#watcher.add(missed)
+  }
+
   #ignore(path: string): boolean {
     const absolutePath = resolve(path)
+    return !this.#isInput(absolutePath) && this.#skipped(absolutePath)
+  }
+
+  #skipped(absolutePath: string): boolean {
     const local = normalizePath(relative(this.baseDirectory, absolutePath))
     if (local === '.git' || local.startsWith('.git/')) return true
     if (local === 'node_modules' || local.startsWith('node_modules/')) return true
@@ -369,6 +452,41 @@ export async function watchProject(options: WatchProjectOptions = {}): Promise<P
     throw error
   }
 }
+
+// The files the schema, query and expression globs name, or why they name none, as the build's own
+// discovery finds them.
+const discoveredFiles = async (config: Config, baseDirectory: string): Promise<string> => {
+  const found = await Promise.allSettled([
+    discoverMigrationFiles(config, { baseDirectory }),
+    discoverQueryFiles(config, { baseDirectory, targets: [] }),
+  ])
+  return JSON.stringify(
+    found.map((result) =>
+      result.status === 'fulfilled'
+        ? result.value.map((file) => file.absolutePath).sort(compareText)
+        : result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason),
+    ),
+  )
+}
+
+// The manifest a target looks for in each directory from an output root up to the filesystem
+// root, the nearest one deciding the import path of a Go output and the module path of Rust's.
+const targetManifests: Readonly<Record<string, string>> = { go: 'go.mod', rust: 'Cargo.toml' }
+
+const manifestPaths = (targets: readonly CodegenTarget[]): string[] =>
+  targets.flatMap((target) => {
+    const manifest = targetManifests[target.id]
+    if (!manifest) return []
+    return target.outputRoots.flatMap((root) => {
+      const paths: string[] = []
+      for (let directory = root; ; directory = dirname(directory)) {
+        paths.push(join(directory, manifest))
+        if (dirname(directory) === directory) return paths
+      }
+    })
+  })
 
 const loadMigrations = async (
   config: Config,

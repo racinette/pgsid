@@ -673,11 +673,16 @@ expression handled and another not; the suites mostly take one feature at a time
       prints the line and column of the query's statement and names the query; a migration that fails
       to apply ends with the summary line every other report ends with; a config error about the whole
       document says `at the top level` rather than `at :`.
-- [ ] Found by the assessment: `watch` rebuilds, and prints the result, on a change to any file under
+- [x] Found by the assessment: `watch` rebuilt, and printed the result, on a change to any file under
       the project directory except `.git`, `node_modules` and output roots, so `cargo build` writing
-      `target/` or an edit to a notes file starts rebuilds. Watch only what the build reads: the config,
-      files matching the schema, query and expression globs (new ones included), and the `go.mod` and
-      `Cargo.toml` files it reads.
+      `target/` or an edit to a notes file started rebuilds. Each build records what it read: the
+      config, the migrations and query and expression files it read, the JSON Schema files the config
+      names, and the `go.mod` or `Cargo.toml` paths the Go and Rust targets look for above each output
+      root. A change to one of those rebuilds wherever it lies, in a directory that exists; a file
+      added or removed elsewhere reruns the build's own discovery and rebuilds only where the files
+      the globs name changed. The runtime suite pins that unrelated writes cause no rebuild and that
+      a new query file, a removed one, a JSON Schema file, the config, and a `go.mod` appearing above
+      the project each cause one.
 - [ ] Found by the assessment: 13 MB of the 20 MB package is source maps, which Node reads only under
       `--enable-source-maps`. Leave them out of the package build.
 - [ ] Found by the assessment: the package ships two fresh data directories, `plain` and

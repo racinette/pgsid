@@ -487,6 +487,122 @@ sql:
     }
   })
 
+  it('rebuilds on a change to what the build reads and on nothing else', async () => {
+    const root = await project({ jsonSchema: true })
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        'CREATE TABLE events (id integer, payload jsonb);',
+      ),
+      writeFile(join(root, 'queries/a.sql'), '-- name: ListA :many\nSELECT id FROM events;'),
+      writeFile(join(root, 'schemas/payload.json'), '{ "type": "object" }'),
+    ])
+    const updates: string[][] = []
+    const errors: unknown[] = []
+    const runtime = await watchProject({
+      baseDirectory: root,
+      debounceMs: 10,
+      onUpdate: (update) => updates.push(Object.keys(update.state.queryBatch.files).sort()),
+      onError: (error) => errors.push(error),
+    })
+    // Each step waits for the rebuild it causes, so that a rebuild the unrelated writes before it
+    // caused would show as one more.
+    const expectRebuild = async (count: number, files?: string[]) => {
+      await vi.waitFor(() => expect(updates.length).toBe(count), { timeout: 10_000, interval: 20 })
+      await runtime.drain()
+      expect(errors).toEqual([])
+      if (files) expect(updates.at(-1)).toEqual(files)
+    }
+    const unrelated = async () => {
+      await mkdir(join(root, 'target/debug'), { recursive: true })
+      await Promise.all([
+        writeFile(join(root, 'target/debug/a.o'), 'a'),
+        writeFile(join(root, 'target/debug/b.o'), 'b'),
+        writeFile(join(root, 'NOTES.md'), `# notes ${updates.length}\n`),
+        writeFile(join(root, 'queries/notes.txt'), 'not a query file'),
+        writeFile(join(root, 'generated/types/stray.ts'), 'export {}\n'),
+      ])
+      await new Promise((done) => setTimeout(done, 300))
+      await runtime.drain()
+    }
+    try {
+      await expectRebuild(1, ['queries/a.sql'])
+
+      await unrelated()
+      expect(updates).toHaveLength(1)
+      await writeFile(join(root, 'queries/b.sql'), '-- name: ListB :many\nSELECT id FROM events;')
+      await expectRebuild(2, ['queries/a.sql', 'queries/b.sql'])
+
+      await unrelated()
+      await writeFile(join(root, 'queries/b.sql'), '-- name: ListB :one\nSELECT id FROM events;')
+      await expectRebuild(3)
+
+      await unrelated()
+      await rm(join(root, 'queries/b.sql'))
+      await expectRebuild(4, ['queries/a.sql'])
+
+      await unrelated()
+      await writeFile(join(root, 'schemas/payload.json'), '{ "type": "array" }')
+      await expectRebuild(5)
+
+      await unrelated()
+      await writeFile(
+        join(root, 'pgsid.yaml'),
+        (await readFile(join(root, 'pgsid.yaml'), 'utf8')).replace(
+          'queries/*.sql',
+          'queries/a.sql',
+        ),
+      )
+      await expectRebuild(6, ['queries/a.sql'])
+
+      // The globs the changed config names no longer take a new file in.
+      await writeFile(join(root, 'queries/c.sql'), '-- name: ListC :many\nSELECT id FROM events;')
+      await unrelated()
+      expect(updates).toHaveLength(6)
+    } finally {
+      await runtime.close()
+    }
+  })
+
+  it('rebuilds when a go.mod appears above a Go output, outside the project directory', async () => {
+    const outer = await mkdtemp(join(tmpdir(), 'pgsid-runtime-module-'))
+    roots.push(outer)
+    const root = join(outer, 'project')
+    await mkdir(join(root, 'migrations'), { recursive: true })
+    await mkdir(join(root, 'queries'), { recursive: true })
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        `schema: migrations/*.sql
+sql:
+  paths: [queries/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    go:
+      queries:
+        out:
+          queries: generated
+`,
+      ),
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer);'),
+      writeFile(join(root, 'queries/a.sql'), '-- name: ListA :many\nSELECT id FROM events;'),
+    ])
+    const runtime = await watchProject({ baseDirectory: root, debounceMs: 10 })
+    try {
+      await runtime.drain()
+      expect(runtime.state.diagnostics.map((item) => item.diagnostic.message).join('\n')).toContain(
+        'No go.mod encloses this Go output',
+      )
+      await writeFile(join(outer, 'go.mod'), 'module example.com/outer\n\ngo 1.22\n')
+      await vi.waitFor(() => expect(runtime.state.diagnostics).toEqual([]), {
+        timeout: 10_000,
+        interval: 20,
+      })
+    } finally {
+      await runtime.close()
+    }
+  })
+
   it('removes the files with its header it no longer generates for a renamed query file', async () => {
     const root = await project()
     await Promise.all([

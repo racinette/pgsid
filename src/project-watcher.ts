@@ -1,4 +1,6 @@
 import { watch, type ChokidarOptions, type FSWatcher } from 'chokidar'
+import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import {
   ProjectBuildCoordinator,
   type ProjectBuildCoordinatorOptions,
@@ -13,6 +15,9 @@ export interface ProjectBuildWatcherOptions {
   coordinator?: ProjectBuildCoordinator
   coordinatorOptions?: ProjectBuildCoordinatorOptions
   watchOptions?: Omit<ChokidarOptions, 'ignoreInitial'>
+  // Whether a file event (`add`, `change`, `unlink`, `addDir` or `unlinkDir`) can change what a
+  // build reads; every event does where this is unset.
+  affects?: (event: string, path: string) => boolean | Promise<boolean>
   onUpdate?: (update: ProjectBuildUpdate) => void
   onError?: (error: unknown) => void
   allowInitialError?: boolean
@@ -20,6 +25,8 @@ export interface ProjectBuildWatcherOptions {
 
 export class ProjectBuildWatcher {
   readonly #watcher: FSWatcher
+  readonly #added: FSWatcher[] = []
+  readonly #affects: ProjectBuildWatcherOptions['affects']
   readonly #coordinator: ProjectBuildCoordinator
   readonly #acquire: () => Promise<ProjectBuildRequest>
   readonly #debounceMs: number
@@ -42,12 +49,24 @@ export class ProjectBuildWatcher {
     this.#debounceMs = options.debounceMs ?? 25
     this.#onUpdate = options.onUpdate
     this.#onError = options.onError
-    this.#watcher = watch([...asPaths(options.paths)], {
-      ...options.watchOptions,
-      ignoreInitial: true,
+    this.#affects = options.affects
+    this.#watcher = this.#listen(
+      watch([...asPaths(options.paths)], { ...options.watchOptions, ignoreInitial: true }),
+    )
+  }
+
+  #listen(watcher: FSWatcher): FSWatcher {
+    watcher.on('all', (event, path) => {
+      const affected = this.#affects ? this.#affects(event, path) : true
+      if (affected === true) this.invalidate()
+      else if (affected !== false)
+        affected.then(
+          (answer) => answer && this.invalidate(),
+          (error: unknown) => this.#report(error),
+        )
     })
-    this.#watcher.on('all', () => this.invalidate())
-    this.#watcher.on('error', (error) => this.#report(error))
+    watcher.on('error', (error) => this.#report(error))
+    return watcher
   }
 
   static async start(options: ProjectBuildWatcherOptions): Promise<ProjectBuildWatcher> {
@@ -77,6 +96,30 @@ export class ProjectBuildWatcher {
     return this.#lastUpdate
   }
 
+  // Watches files beside those under the paths the watcher started with, such as a file outside
+  // them that a build read or looked for, and resolves once a change to them is seen. A file is
+  // watched through its directory, since chokidar reports ready before it watches a file that does
+  // not exist yet; a file whose directory does not exist is not watched.
+  async add(files: readonly string[]): Promise<void> {
+    if (!files.length || this.#closing || this.#closed) return
+    const wanted = new Set(files)
+    // One watcher a directory, since one watcher of nested directories to depth 0 drops the inner
+    // ones.
+    const watchers = [...new Set(files.map((file) => dirname(file)))]
+      .filter((directory) => existsSync(directory))
+      .map((directory) =>
+        this.#listen(
+          watch(directory, {
+            ignoreInitial: true,
+            depth: 0,
+            ignored: (path) => path !== directory && !wanted.has(path),
+          }),
+        ),
+      )
+    this.#added.push(...watchers)
+    await Promise.all(watchers.map((watcher) => watcherReady(watcher).catch(() => undefined)))
+  }
+
   invalidate(): void {
     if (this.#closing || this.#closed) return
     this.#dirty = true
@@ -102,7 +145,7 @@ export class ProjectBuildWatcher {
   }
 
   async #finishClose(): Promise<void> {
-    await this.#watcher.close()
+    await Promise.all([this.#watcher, ...this.#added].map((watcher) => watcher.close()))
     if (this.#timer) {
       clearTimeout(this.#timer)
       this.#timer = undefined
