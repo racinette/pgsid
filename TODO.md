@@ -652,6 +652,35 @@ expression handled and another not; the suites mostly take one feature at a time
       allow dead code, and every generated file opens with `#![cfg_attr(rustfmt, rustfmt::skip)]`
       after its header. The codegen golden's Rust build, under edition 2021 and 2024, fails on any
       warning in a generated file, on a file without the attribute, and on `cargo fmt --check`.
+- [ ] Found by the assessment: a query's zod schema picks an enum's labels by the type's name alone.
+      In the codegen golden, `GetEvent`'s `state` (`public.event_state`) gets `billing.event_state`'s
+      labels. It must resolve the column's type by OID, as every other output does.
+- [ ] Found by the assessment: clippy reports 16 findings in the quickstart's generated Rust
+      (`redundant_static_lifetimes`, `clone_on_copy`, `needless_borrow`, `nonstandard_macro_braces`,
+      `extra_unused_type_parameters`, `type_complexity`, `unnecessary_cast`). Generated Rust must be
+      clippy-clean under the default lints, enforced by the golden's Rust build.
+- [ ] Found by the assessment: TypeScript query output copies its helpers (`pgsid/queryable.ts`, the
+      CHECK evaluator) into every query module's directory. Share one per output root, as Go does.
+- [ ] Found by the assessment: about 13 check suites that compile generated TypeScript still use plain
+      `strict` (`check-validators`, `check-timestamptz`, `check-foreign-writes` and others). They use
+      the stricter option set, with their own usage code clean under it.
+- [ ] Found by the assessment: CLI diagnostics print character offsets (`m/1.sql:18-22`), not
+      `file:line:column`; a query's analysis diagnostic names `file#Query` with no line; a schema that
+      fails to parse prints no summary line; a config error at the root prints `at : Unrecognized
+    key(s)`.
+- [ ] Found by the assessment: `watch` rebuilds, and prints the result, on a change to any file under
+      the project directory except `.git`, `node_modules` and output roots, so `cargo build` writing
+      `target/` or an edit to a notes file starts rebuilds. Watch only what the build reads: the config,
+      files matching the schema, query and expression globs (new ones included), and the `go.mod` and
+      `Cargo.toml` files it reads.
+- [ ] Found by the assessment: 13 MB of the 20 MB package is source maps, which Node reads only under
+      `--enable-source-maps`. Leave them out of the package build.
+- [ ] Found by the assessment: the package ships two fresh data directories, `plain` and
+      `plpgsql-check`, 4.5 MB each and nearly identical. Ship one, with the other's difference applied
+      at startup or kept as a small delta.
+- [ ] Found by the assessment: the CHECK evaluator crate's own `cargo check` reports about 2300
+      warnings (mostly `non_snake_case` names and dead code). Generated projects allow them, so they
+      reach no user; the crate itself must build clean, with any allowance stated per item and why.
 
 ## After the release (not planned)
 
