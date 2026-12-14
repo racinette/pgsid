@@ -157,9 +157,10 @@ describe('SchemaBuilder: body offsets through CONCURRENTLY stripping', () => {
     expect(fnDiags.length).toBeGreaterThanOrEqual(1)
 
     const diag = fnDiags[0]!
-    const sourceText = source.toString('utf8')
-    const textAtRange = sourceText.slice(diag.range!.start, diag.range!.end)
-    expect(textAtRange).toContain('combined_broken')
+    // The range is bytes of the file.
+    expect(source.subarray(diag.range!.start, diag.range!.end).toString('utf8')).toBe(
+      'combined_broken',
+    )
 
     // Range must be in the body (after $$), not in the comment or the index.
     const dollarPos = source.indexOf('$$', 0, 'utf8')

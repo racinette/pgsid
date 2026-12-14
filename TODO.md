@@ -808,6 +808,14 @@ expression handled and another not; the suites mostly take one feature at a time
       document the build reads, including one a build reads for the first time while it is open,
       such as a schema the config's unsaved text names. Tested through the runtime's overlay and the
       language server.
+- [x] Found while fixing the above: a plpgsql_check diagnostic in a statement whose query PL/pgSQL's
+      grammar stores rewritten pointed at its whole line, since the query was not found in the
+      body: PERFORM's, stored with SELECT over the keyword; a SELECT's with an INTO target, stored
+      with a space for each of the target's bytes; a simple CASE's WHEN expression, stored as
+      `"__Case__Variable_N__" IN (expression)`. The body text each was read from is found with the
+      rewrite undone, the first on or after the statement's line, and the diagnostic points at the
+      token there, in a function and in a DO block. Tested in the CLI at line and column for each,
+      after a comment holding the same text and with an INTO target of multibyte characters.
 
 ## After the release (not planned)
 

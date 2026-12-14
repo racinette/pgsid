@@ -269,11 +269,9 @@ export async function extractExecDiagnostic(
  * Extract a diagnostic from a plpgsql_check_function_tb row.
  *
  * Range computation (decreasing precision):
- * - When `row.position` is set and `row.query` is set: find `query` in
- *   the function body, add the body's file offset, and take the token
- *   `position - 1` characters into `query`. (Fragile — `query` may be transformed by
- *   plpgsql_check e.g. PERFORM → SELECT. First match is used; falls back
- *   to `lineno` when not found.)
+ * - When `row.position` is set and `row.query` is set: find the text `query`
+ *   was read from in the function body, add the body's file offset, and take
+ *   the token `position - 1` characters into `query`.
  * - When `query` isn't found but `lineno` is set: compute the byte range
  *   of the whole line (from line start to line end, excluding the newline),
  *   add the body's file offset. Set as `range`.
@@ -300,19 +298,16 @@ export async function extractPlpgsqlCheckDiagnostic(
   // characters of `query` before the token, plus one, as PostgreSQL's parser
   // does.
   if (row.position !== null && row.query) {
-    const bodyBytes = Buffer.from(functionBodyText, 'utf8')
-    const queryOffsetInBody = bodyBytes.indexOf(row.query, 0, 'utf8')
-    if (queryOffsetInBody !== -1) {
+    const source = querySource(row.query, Buffer.from(functionBodyText, 'utf8'), row.lineno)
+    const characters = source?.character(row.position - 1)
+    if (source && characters !== undefined)
       range = await tokenInFile(
-        row.query,
-        row.position - 1,
-        functionBodyOffset + queryOffsetInBody,
+        source.text,
+        characters,
+        functionBodyOffset + source.offset,
         [],
         (_, pos) => pos,
       )
-    }
-    // If query not found (e.g. PERFORM → SELECT transformation), fall through
-    // to the lineno-based fallback below.
   }
 
   // Strategy 2: use `lineno` to compute the byte range of the whole line.
@@ -341,6 +336,80 @@ export async function extractPlpgsqlCheckDiagnostic(
     range,
     original: { source: 'plpgsql-check', row },
   }
+}
+
+// The text of a function body a query plpgsql_check reports was read from: its byte offset in the
+// body, and the character of that text a character of the query came from. PL/pgSQL's grammar
+// (pl_gram.y) stores some queries rewritten: PERFORM's with SELECT over the keyword, one less
+// character; a SELECT's INTO target as a space for each of its bytes; a simple CASE's WHEN
+// expression as `"__Case__Variable_N__" IN (expression)`. Of the places the text appears, the
+// first on or after the statement's line is taken, or else the first.
+const querySource = (
+  query: string,
+  body: Buffer,
+  lineno: number | null,
+):
+  | { offset: number; text: string; character: (character: number) => number | undefined }
+  | undefined => {
+  const found: { offset: number; text: string; character: (c: number) => number | undefined }[] = []
+  const occurrences = function* (text: Buffer | string): Generator<number> {
+    for (let at = body.indexOf(text); at >= 0; at = body.indexOf(text, at + 1)) yield at
+  }
+  const identity = (c: number) => c
+  for (const offset of occurrences(query)) found.push({ offset, text: query, character: identity })
+
+  const selected = /^SELECT/u.exec(query)
+  if (selected)
+    for (const at of occurrences(query.slice(6))) {
+      if (at < 7 || body.toString('utf8', at - 7, at).toLowerCase() !== 'perform') continue
+      const text = body.toString('utf8', at - 7, at + Buffer.byteLength(query) - 6)
+      found.push({ offset: at - 7, text, character: (c) => (c < 6 ? c : c + 1) })
+    }
+
+  const casePrefix = /^"__Case__Variable_\d+__" IN \(/u.exec(query)?.[0]
+  if (casePrefix && query.endsWith(')')) {
+    const expression = query.slice(casePrefix.length, -1)
+    const skipped = Array.from(casePrefix).length
+    const length = Array.from(expression).length
+    for (const offset of occurrences(expression))
+      found.push({
+        offset,
+        text: expression,
+        character: (c) => (c >= skipped && c - skipped <= length ? c - skipped : undefined),
+      })
+  }
+
+  // The INTO target's bytes, spaces in the query, are the only bytes that differ.
+  const bytes = Buffer.from(query, 'utf8')
+  const head = bytes.indexOf(' ')
+  if (head > 0)
+    for (const at of occurrences(bytes.subarray(0, head))) {
+      const text = body.subarray(at, at + bytes.length)
+      if (text.length !== bytes.length || text.equals(bytes)) continue
+      let first = head
+      while (text[first] === bytes[first]) first++
+      let last = first
+      while (bytes[last] === 0x20) last++
+      if (
+        !/^into\b/iu.test(text.toString('latin1', first, first + 5)) ||
+        !text.subarray(last).equals(bytes.subarray(last))
+      )
+        continue
+      found.push({
+        offset: at,
+        text: text.toString('utf8'),
+        character: (c) =>
+          Array.from(
+            text
+              .subarray(0, Buffer.byteLength(Array.from(query).slice(0, c).join('')))
+              .toString('utf8'),
+          ).length,
+      })
+    }
+
+  found.sort((left, right) => left.offset - right.offset)
+  const lineOf = (offset: number) => body.subarray(0, offset).toString('utf8').split('\n').length
+  return found.find((item) => lineno === null || lineOf(item.offset) >= lineno) ?? found[0]
 }
 
 /**

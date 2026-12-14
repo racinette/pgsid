@@ -155,10 +155,11 @@ describe('SchemaBuilder: deferred validation with forward references', () => {
     expect(diags.length).toBeGreaterThanOrEqual(1)
     expect(diags[0]!.original.source).toBe('plpgsql-check')
     expect(diags[0]!.message).toContain('never_created')
-    // Diagnostic should point into the migration file.
-    const migText = mig.toString('utf8')
-    const textAtRange = migText.slice(diags[0]!.range!.start, diags[0]!.range!.end)
-    expect(textAtRange).toContain('never_created')
+    // The diagnostic points at the relation's name in the PERFORM, where PostgreSQL reports it.
+    expect(diags[0]!.range!.start).toBe(mig.indexOf('public.never_created'))
+    expect(mig.subarray(diags[0]!.range!.start, diags[0]!.range!.end).toString('utf8')).toBe(
+      'public',
+    )
   })
 })
 

@@ -447,6 +447,58 @@ sql:
     })
   })
 
+  // plpgsql_check reports a query as PL/pgSQL's grammar stored it, which for these statements is
+  // not the text of the body: PERFORM's with SELECT over the keyword, a SELECT's INTO target as
+  // spaces, a simple CASE's WHEN expression inside an IN. The diagnostic points at the token in
+  // the body, in a function and in a DO block, and past a comment holding the same text.
+  it.each([
+    [
+      'PERFORM in a function',
+      'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  perform  nope FROM t;\nEND $$;\n',
+      '4:12',
+    ],
+    ['PERFORM in a DO block', 'DO $$\nBEGIN\n  PERFORM nope FROM t;\nEND $$;\n', '4:11'],
+    [
+      'PERFORM after a comment holding it',
+      'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n  -- PERFORM nope FROM t;\n  PERFORM nope FROM t;\nEND $$;\n',
+      '5:11',
+    ],
+    [
+      'SELECT INTO a variable of multibyte characters',
+      'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$\nDECLARE "xé\u{1F642}" int;\nBEGIN\n  SELECT v INTO "xé\u{1F642}" FROM t WHERE nope = 1;\nEND $$;\n',
+      '5:36',
+    ],
+    [
+      'SELECT INTO in a DO block on one line',
+      'DO $$ DECLARE x int; BEGIN SELECT v INTO x FROM t WHERE nope = 1; END $$;\n',
+      '2:57',
+    ],
+    [
+      "a simple CASE's WHEN",
+      'CREATE FUNCTION f(a int) RETURNS int LANGUAGE plpgsql AS $$\nBEGIN\n  CASE a WHEN 1, nope THEN RETURN 1; ELSE RETURN 2; END CASE;\nEND $$;\n',
+      '4:18',
+    ],
+  ])('prints where plpgsql_check points in %s', async (_, body, position) => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+    roots.push(root)
+    await Promise.all([mkdir(join(root, 'migrations')), mkdir(join(root, 'queries'))])
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n',
+      ),
+      writeFile(join(root, 'migrations/001.sql'), `CREATE TABLE t (id int, v int);\n${body}`),
+      writeFile(join(root, 'queries/account.sql'), '-- name: One :one\nSELECT 1 AS one;\n'),
+    ])
+    const io = output(root)
+
+    expect(await runCli(['check'], io.environment)).toBe(1)
+    expect(io.stdout() + io.stderr()).toBe(
+      `migrations/001.sql:${position}: error 42703: column "nope" does not exist\n` +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
+  })
+
   it('runs watch updates until shutdown and closes the runtime', async () => {
     const io = output()
     const close = vi.fn(async () => undefined)
