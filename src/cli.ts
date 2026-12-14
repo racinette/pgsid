@@ -47,6 +47,12 @@ export async function runCli(
 ): Promise<number> {
   const writeOutput = environment.writeOutput ?? ((content) => process.stdout.write(content))
   const writeError = environment.writeError ?? ((content) => process.stderr.write(content))
+  // Diagnostics go to standard output, also those of a migration that stops the build; a failure
+  // the build reports no diagnostic for goes to standard error.
+  const report = (error: unknown): void =>
+    error instanceof ProjectSchemaError
+      ? writeOutput(formatSchemaFailure(error))
+      : writeError(`pgsid: ${errorMessage(error)}\n`)
   let args: CliArguments
   try {
     args = parseArguments(argv, environment.cwd ?? process.cwd())
@@ -82,7 +88,7 @@ export async function runCli(
       onError: (error) => {
         failed = true
         reportedError = error
-        writeError(formatFailure(error))
+        report(error)
       },
     })
     try {
@@ -92,7 +98,7 @@ export async function runCli(
     }
     return failed ? 1 : 0
   } catch (error) {
-    if (error !== reportedError) writeError(formatFailure(error))
+    if (error !== reportedError) report(error)
     return 1
   }
 }
@@ -192,15 +198,12 @@ const diagnosticSeverity = (
   return item.diagnostic.severity
 }
 
-const formatFailure = (error: unknown): string => {
-  if (error instanceof ProjectSchemaError) {
-    const lines = error.diagnostics.map(
-      (diagnostic) =>
-        `${error.path}${position(error.content, diagnostic.range)}: error ${diagnostic.code ?? 'schema'}: ${diagnostic.message}\n`,
-    )
-    return `${lines.join('')}${summary(error.diagnostics.map(() => 'error'))}`
-  }
-  return `pgsid: ${errorMessage(error)}\n`
+const formatSchemaFailure = (error: ProjectSchemaError): string => {
+  const lines = error.diagnostics.map(
+    (diagnostic) =>
+      `${error.path}${position(error.content, diagnostic.range)}: error ${diagnostic.code ?? 'schema'}: ${diagnostic.message}\n`,
+  )
+  return `${lines.join('')}${summary(error.diagnostics.map(() => 'error'))}`
 }
 
 const errorMessage = (error: unknown): string =>

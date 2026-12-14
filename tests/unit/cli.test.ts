@@ -226,8 +226,8 @@ describe('runCli', () => {
         },
       }),
     ).toBe(1)
-    expect(io.stdout()).toBe('')
-    expect(io.stderr()).toBe(
+    expect(io.stderr()).toBe('')
+    expect(io.stdout()).toBe(
       'migrations/001.sql:2:20: error 42704: type "nope" does not exist\n' +
         'pgsid: 1 error(s), 0 warning(s), 0 info\n',
     )
@@ -389,11 +389,10 @@ sql:
       const io = output(root)
 
       // A statement that fails to apply stops the build, which reports it as its failure; a checked
-      // function body is a diagnostic of the build.
+      // function body is a diagnostic of the build. Both are diagnostics, on standard output.
       expect(await runCli(['check'], io.environment)).toBe(1)
-      expect(io.stdout() + io.stderr()).toBe(
-        `${expected}\npgsid: 1 error(s), 0 warning(s), 0 info\n`,
-      )
+      expect(io.stderr()).toBe('')
+      expect(io.stdout()).toBe(`${expected}\npgsid: 1 error(s), 0 warning(s), 0 info\n`)
     },
   )
 
@@ -419,7 +418,8 @@ sql:
       ])
       const io = output(root)
       expect(await runCli(['check'], io.environment)).toBe(1)
-      return io.stdout() + io.stderr()
+      expect(io.stderr()).toBe('')
+      return io.stdout()
     }
 
     it('of a query file', async () => {
@@ -493,7 +493,8 @@ sql:
     const io = output(root)
 
     expect(await runCli(['check'], io.environment)).toBe(1)
-    expect(io.stdout() + io.stderr()).toBe(
+    expect(io.stderr()).toBe('')
+    expect(io.stdout()).toBe(
       `migrations/001.sql:${position}: error 42703: column "nope" does not exist\n` +
         'pgsid: 1 error(s), 0 warning(s), 0 info\n',
     )
@@ -532,6 +533,52 @@ sql:
 
     expect(exitCode).toBe(1)
     expect(io.stderr()).toBe('pgsid: migration failed\n')
+  })
+
+  it("prints a watched migration's failure as diagnostics, and another failure as one", async () => {
+    const io = output()
+    const content = Buffer.from('CREATE TABLE b (id nope);\n')
+    const schema = new ProjectSchemaError(
+      'migrations/001.sql',
+      [
+        {
+          message: 'type "nope" does not exist',
+          code: '42704',
+          severity: 'error',
+          hint: undefined,
+          detail: undefined,
+          range: { start: content.indexOf('nope'), end: content.indexOf('nope') + 4 },
+          original: { source: 'internal', error: new Error('nope') },
+        },
+      ],
+      content,
+    )
+    const close = vi.fn(async () => undefined)
+    const watch: NonNullable<CliEnvironment['watch']> = async (options) => {
+      options.onError?.(schema)
+      options.onError?.(new Error('disk full'))
+      return { close } as unknown as ProjectRuntime
+    }
+
+    expect(
+      await runCli(['watch'], { ...io.environment, watch, waitForShutdown: async () => undefined }),
+    ).toBe(1)
+    expect(io.stdout()).toBe(
+      'migrations/001.sql:1:20: error 42704: type "nope" does not exist\n' +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
+    expect(io.stderr()).toBe('pgsid: disk full\n')
+  })
+
+  it('prints a config it cannot load to standard error, with no diagnostic', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+    roots.push(root)
+    await writeFile(join(root, 'pgsid.yaml'), 'schema: migrations/*.sql\nsql: { paths: 3 }\n')
+    const io = output(root)
+
+    expect(await runCli(['check'], io.environment)).toBe(1)
+    expect(io.stdout()).toBe('')
+    expect(io.stderr()).toMatch(/^pgsid: Invalid config in /u)
   })
 
   it('rejects unknown arguments before starting the runtime', async () => {

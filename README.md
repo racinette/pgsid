@@ -103,6 +103,9 @@ pgsid watch    # generate, and again whenever an input changes
 
 Each prints every diagnostic with its file and position, or
 `pgsid: check passed`; `generate` and `check` exit 1 when there are errors.
+Diagnostics go to standard output, also those of a migration that stops the
+build; a failure that comes with no diagnostic, such as an invalid config or
+an unknown argument, is printed to standard error.
 `--strict` turns query-analysis warnings into errors, and
 `-c path/to/pgsid.yaml` uses a config elsewhere.
 

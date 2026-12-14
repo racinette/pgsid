@@ -816,6 +816,11 @@ expression handled and another not; the suites mostly take one feature at a time
       rewrite undone, the first on or after the statement's line, and the diagnostic points at the
       token there, in a function and in a DO block. Tested in the CLI at line and column for each,
       after a comment holding the same text and with an INTO target of multibyte characters.
+- [x] Found while fixing the above: the CLI printed a migration that stops the build to standard
+      error and every other diagnostic to standard output. Diagnostics, those of a migration that
+      stops the build too, go to standard output, in `watch` as well; a failure that comes with no
+      diagnostic, such as a config that does not load or an unknown argument, goes to standard
+      error. The README says so. Tested in the CLI for each.
 
 ## After the release (not planned)
 
