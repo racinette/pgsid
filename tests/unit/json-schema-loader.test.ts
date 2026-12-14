@@ -19,7 +19,7 @@ describe('JSON Schema document loading', () => {
     return path
   }
 
-  it('combines inline and config-relative file definitions', () => {
+  it('combines inline and config-relative file definitions', async () => {
     const baseDirectory = directory()
     writeFileSync(
       join(baseDirectory, 'event.schema.json'),
@@ -38,7 +38,7 @@ describe('JSON Schema document loading', () => {
           EventPayload:
             file: event.schema.json
     `)
-    expect(loadJsonSchemaDocuments(config, { baseDirectory })).toEqual({
+    await expect(loadJsonSchemaDocuments(config, { baseDirectory })).resolves.toEqual({
       Anything: true,
       EventPayload: {
         type: 'object',
@@ -48,7 +48,7 @@ describe('JSON Schema document loading', () => {
     })
   })
 
-  it('reports the schema variable and resolved path for unreadable files', () => {
+  it('reports the schema variable and resolved path for unreadable files', async () => {
     const baseDirectory = directory()
     const config = parseConfigString(`
       schema: schema.sql
@@ -57,12 +57,12 @@ describe('JSON Schema document loading', () => {
           EventPayload:
             file: missing.schema.json
     `)
-    expect(() => loadJsonSchemaDocuments(config, { baseDirectory })).toThrow(
+    await expect(loadJsonSchemaDocuments(config, { baseDirectory })).rejects.toThrow(
       `Could not load JSON Schema "EventPayload" from ${join(baseDirectory, 'missing.schema.json')}`,
     )
   })
 
-  it('rejects JSON values that are not schema documents', () => {
+  it('rejects JSON values that are not schema documents', async () => {
     const baseDirectory = directory()
     writeFileSync(join(baseDirectory, 'invalid.schema.json'), '["not", "a", "schema"]')
     const config = parseConfigString(`
@@ -72,12 +72,12 @@ describe('JSON Schema document loading', () => {
           Invalid:
             file: invalid.schema.json
     `)
-    expect(() => loadJsonSchemaDocuments(config, { baseDirectory })).toThrow(
+    await expect(loadJsonSchemaDocuments(config, { baseDirectory })).rejects.toThrow(
       `Invalid JSON Schema "Invalid" in ${join(baseDirectory, 'invalid.schema.json')}`,
     )
   })
 
-  it('reports malformed JSON as a load failure', () => {
+  it('reports malformed JSON as a load failure', async () => {
     const baseDirectory = directory()
     writeFileSync(join(baseDirectory, 'broken.schema.json'), '{')
     const config = parseConfigString(`
@@ -87,7 +87,7 @@ describe('JSON Schema document loading', () => {
           Broken:
             file: broken.schema.json
     `)
-    expect(() => loadJsonSchemaDocuments(config, { baseDirectory })).toThrow(
+    await expect(loadJsonSchemaDocuments(config, { baseDirectory })).rejects.toThrow(
       `Could not load JSON Schema "Broken" from ${join(baseDirectory, 'broken.schema.json')}`,
     )
   })

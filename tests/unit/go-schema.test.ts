@@ -71,7 +71,7 @@ describe('renderGoSchemaArtifacts', () => {
               outDir: generated
     `)
     const catalog = await snapshotCatalog(pg)
-    const schemas = loadJsonSchemaDocuments(config)
+    const schemas = await loadJsonSchemaDocuments(config)
     const analysisCatalog = await buildNullabilityCatalog(catalog)
     const relations = await analyzeSchemaRelations(catalog, analysisCatalog)
     const result = renderGoSchemaArtifacts(catalog, config, schemas, '/generated', 'db', relations)

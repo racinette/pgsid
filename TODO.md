@@ -802,6 +802,12 @@ expression handled and another not; the suites mostly take one feature at a time
       also after a syntax error PostgreSQL's parser would meet first. Tested in the CLI at line and column for each
       construct, in a query file and in a migration (which already reported them so), and for an
       expression file.
+- [x] Found while fixing the above: the JSON Schema files the config names were read from disk, and
+      the language server did not overlay them, so an unsaved edit to one changed nothing. The
+      runtime reads them through its file overlays, and the language server overlays an open
+      document the build reads, including one a build reads for the first time while it is open,
+      such as a schema the config's unsaved text names. Tested through the runtime's overlay and the
+      language server.
 
 ## After the release (not planned)
 

@@ -724,7 +724,7 @@ describe('a project built again in one process after a change of each kind', () 
     const config = loadConfig({ configPath: join(directory, 'pgsid.yaml') })
     const roots = createCodegenTargets(
       config,
-      loadJsonSchemaDocuments(config, { baseDirectory: directory }),
+      await loadJsonSchemaDocuments(config, { baseDirectory: directory }),
       { baseDirectory: directory },
     ).flatMap((target) => target.outputRoots)
     const within = (path: string): boolean =>

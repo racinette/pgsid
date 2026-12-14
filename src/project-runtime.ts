@@ -173,6 +173,11 @@ export class ProjectRuntime {
     return watcher
   }
 
+  // Whether the build under way or the last one read the file, whose unsaved text an overlay gives.
+  reads(path: string): boolean {
+    return this.#isInput(resolve(this.baseDirectory, path))
+  }
+
   invalidate(): void {
     this.#watcher?.invalidate()
   }
@@ -262,7 +267,10 @@ export class ProjectRuntime {
       // A type is named as the search path reaches it.
       generation.typeNames.clear()
     }
-    const schemas = loadJsonSchemaDocuments(config, { baseDirectory: this.baseDirectory })
+    const schemas = await loadJsonSchemaDocuments(config, {
+      baseDirectory: this.baseDirectory,
+      readFile: read,
+    })
     const targets = createCodegenTargets(config, schemas, {
       baseDirectory: this.baseDirectory,
       catalog: generation.snapshot,

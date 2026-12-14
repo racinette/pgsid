@@ -37,6 +37,8 @@ export class PgsidLanguageServer {
   #hoverState: ProjectBuildState | undefined
   #conversionOptions: ProjectDiagnosticConversionOptions | undefined
   readonly #documentVersions = new Map<string, { content: string; version: number }>()
+  // The paths of the open documents whose unsaved text the runtime reads in place of the file's.
+  readonly #overlaid = new Set<string>()
   #published = new Set<string>()
   #publishing = Promise.resolve()
   #startPromise: Promise<void> | undefined
@@ -73,14 +75,11 @@ export class PgsidLanguageServer {
     })
     this.#documents.onDidChangeContent(({ document }) => {
       const path = filePath(document.uri)
-      if (path && this.#isInput(path, document.languageId)) {
-        this.#recordDocumentVersion(path, document.getText(), document.version)
-        this.#runtime?.setFileOverlay(path, document.getText())
-      }
+      if (path && this.#isInput(path, document.languageId)) this.#overlay(path, document)
     })
     this.#documents.onDidClose(({ document }) => {
       const path = filePath(document.uri)
-      if (path && this.#isInput(path, document.languageId)) {
+      if (path && this.#overlaid.delete(resolve(path))) {
         this.#documentVersions.delete(resolve(path))
         this.#runtime?.setFileOverlay(path, undefined)
       }
@@ -131,10 +130,7 @@ export class PgsidLanguageServer {
     this.#runtime = createRuntime({ configPath: options.configPath })
     for (const document of this.#documents.all()) {
       const path = filePath(document.uri)
-      if (path && this.#isInput(path, document.languageId)) {
-        this.#recordDocumentVersion(path, document.getText(), document.version)
-        this.#runtime.setFileOverlay(path, document.getText())
-      }
+      if (path && this.#isInput(path, document.languageId)) this.#overlay(path, document)
     }
     await this.#runtime.watch({
       allowInitialError: true,
@@ -144,6 +140,7 @@ export class PgsidLanguageServer {
   }
 
   #queueState(state: ProjectBuildState): void {
+    this.#overlayRead()
     const options = this.#conversionOptions
     if (!options) return
     this.#hoverState = state
@@ -154,6 +151,7 @@ export class PgsidLanguageServer {
   }
 
   #queueFailure(error: unknown): void {
+    this.#overlayRead()
     const options = this.#conversionOptions
     if (!options) return
     this.#hoverState = undefined
@@ -186,13 +184,31 @@ export class PgsidLanguageServer {
     this.#published = new Set(next.keys())
   }
 
-  // A document the build reads, whose unsaved text it reads in place of the file's.
+  // A document the build reads, whose unsaved text it reads in place of the file's: a SQL file,
+  // the config, or another file a build read, such as a JSON Schema the config names.
   #isInput(path: string, languageId: string): boolean {
     return (
       isSqlDocument(path, languageId) ||
       (this.#conversionOptions !== undefined &&
-        resolve(path) === resolve(this.#conversionOptions.configPath))
+        resolve(path) === resolve(this.#conversionOptions.configPath)) ||
+      (this.#runtime?.reads(path) ?? false)
     )
+  }
+
+  #overlay(path: string, document: TextDocument): void {
+    this.#overlaid.add(resolve(path))
+    this.#recordDocumentVersion(path, document.getText(), document.version)
+    this.#runtime?.setFileOverlay(path, document.getText())
+  }
+
+  // An open document a build has just read for the first time, such as a JSON Schema the edited
+  // config names now, is overlaid from then on; the build that follows reads its unsaved text.
+  #overlayRead(): void {
+    for (const document of this.#documents.all()) {
+      const path = filePath(document.uri)
+      if (path && !this.#overlaid.has(resolve(path)) && this.#runtime?.reads(path))
+        this.#overlay(path, document)
+    }
   }
 
   #recordDocumentVersion(path: string, content: string, version: number): void {

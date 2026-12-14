@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { ConfigError } from '../../config/loader.js'
 import {
@@ -10,13 +10,15 @@ import {
 export interface LoadJsonSchemaDocumentsOptions {
   /** Directory used to resolve file-backed definitions. Defaults to the process cwd. */
   baseDirectory?: string
+  readFile?: (path: string) => Promise<string | Buffer>
 }
 
-export function loadJsonSchemaDocuments(
+export async function loadJsonSchemaDocuments(
   config: Config,
   options: LoadJsonSchemaDocumentsOptions = {},
-): Record<string, JsonSchemaDocument> {
+): Promise<Record<string, JsonSchemaDocument>> {
   const baseDirectory = options.baseDirectory ?? process.cwd()
+  const read = options.readFile ?? readFile
   const documents: Record<string, JsonSchemaDocument> = {}
   for (const [name, definition] of Object.entries(config.types.jsonSchemas)) {
     if ('schema' in definition) {
@@ -27,7 +29,7 @@ export function loadJsonSchemaDocuments(
     const path = resolve(baseDirectory, definition.file)
     let parsed: unknown
     try {
-      parsed = JSON.parse(readFileSync(path, 'utf8'))
+      parsed = JSON.parse((await read(path)).toString('utf8'))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       throw new ConfigError(

@@ -210,6 +210,42 @@ describe('ProjectRuntime', () => {
     }
   })
 
+  it('reads a JSON Schema file from its overlay, as it reads the other inputs', async () => {
+    const root = await project({ jsonSchema: true })
+    const payload = (type: string) =>
+      JSON.stringify({ type: 'object', properties: { actor: { type } } })
+    await Promise.all([
+      writeFile(
+        join(root, 'migrations/001.sql'),
+        'CREATE TABLE events (id bigint PRIMARY KEY, payload jsonb NOT NULL);',
+      ),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        '-- name: GetEvent :one\nSELECT id, payload FROM events;',
+      ),
+      writeFile(join(root, 'schemas/payload.json'), payload('integer')),
+    ])
+    const schemaPath = join(root, 'generated/types/jsonschemas/Payload.d.ts')
+    const runtime = new ProjectRuntime({ baseDirectory: root })
+    try {
+      expect(runtime.reads('schemas/payload.json')).toBe(false)
+      expect((await runtime.build()).state.diagnostics).toEqual([])
+      expect(runtime.reads('schemas/payload.json')).toBe(true)
+      expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: number;')
+
+      runtime.setFileOverlay('schemas/payload.json', payload('string'))
+      expect((await runtime.build()).state.diagnostics).toEqual([])
+      expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: string;')
+      expect(await readFile(join(root, 'schemas/payload.json'), 'utf8')).toBe(payload('integer'))
+
+      runtime.setFileOverlay('schemas/payload.json', undefined)
+      await runtime.build()
+      expect(await readFile(schemaPath, 'utf8')).toContain('"actor"?: number;')
+    } finally {
+      await runtime.close()
+    }
+  })
+
   it('applies materialized-view nullability defaults and exact overrides', async () => {
     const root = await project()
     const configPath = join(root, 'pgsid.yaml')

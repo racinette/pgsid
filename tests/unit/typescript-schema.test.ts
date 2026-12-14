@@ -59,7 +59,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       ...catalog,
       enums: [...catalog.enums, { schema: 'jsonschemas', name: 'mood', values: ['ok'] }],
     }
-    const schemas = loadJsonSchemaDocuments(config)
+    const schemas = await loadJsonSchemaDocuments(config)
     expect(renderTypescriptSchemaArtifacts(catalog, config, schemas, '/generated')).toMatchObject({
       diagnostics: [],
     })
@@ -109,7 +109,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
               outDir: generated
     `)
     const catalog = await snapshotCatalog(pg)
-    const schemas = loadJsonSchemaDocuments(config)
+    const schemas = await loadJsonSchemaDocuments(config)
     const analysisCatalog = await buildNullabilityCatalog(catalog)
     const relations = await analyzeSchemaRelations(catalog, analysisCatalog, {
       materializedViews: config.sql.analysis.nullability.materializedViews,

@@ -169,6 +169,44 @@ describe('PgsidLanguageServer', () => {
     )
   }, 20_000)
 
+  it('builds from the unsaved text of an open JSON Schema the config names', async () => {
+    const naming = `${config('queries/*.sql')}types:\n  jsonSchemas:\n    Payload: { file: schemas/payload.json }\n`
+    const root = await project({
+      'pgsid.yaml': config('queries/*.sql'),
+      'migrations/001.sql': 'CREATE TABLE values_ (value integer);',
+      'queries/fine.sql': '-- name: Fine :one\nSELECT value FROM values_;',
+      'schemas/payload.json': '{ "type": "object" }',
+    })
+    const configUri = pathToFileURL(join(root, 'pgsid.yaml')).href
+    const schemaUri = pathToFileURL(join(root, 'schemas/payload.json')).href
+    const languageServer = await start(root)
+    await languageServer.server.drain()
+    const loadFailure = ({ diagnostics }: { diagnostics: readonly { message?: string }[] }) =>
+      diagnostics.some(({ message }) => message?.includes('Could not load JSON Schema "Payload"'))
+
+    // Open before the build reads it: once the config's unsaved text names it, the next build
+    // reads the document's text, not the valid file on disk.
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: { uri: schemaUri, languageId: 'json', version: 1, text: '{ "type": ' },
+    })
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: { uri: configUri, languageId: 'yaml', version: 1, text: naming },
+    })
+    await languageServer.client.waitForDiagnostics(configUri, loadFailure)
+
+    languageServer.client.notify('textDocument/didClose', { textDocument: { uri: schemaUri } })
+    await languageServer.client.waitForDiagnostics(
+      configUri,
+      ({ diagnostics }) => diagnostics.length === 0,
+    )
+
+    // Opened while the build reads it, an edit applies at once.
+    languageServer.client.notify('textDocument/didOpen', {
+      textDocument: { uri: schemaUri, languageId: 'json', version: 1, text: '{ "type": ' },
+    })
+    await languageServer.client.waitForDiagnostics(configUri, loadFailure)
+  }, 20_000)
+
   it('applies incremental UTF-16 edits and versions diagnostics from the analyzed buffer', async () => {
     const root = await project({
       'pgsid.yaml': config('queries/*.sql'),
