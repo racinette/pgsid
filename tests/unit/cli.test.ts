@@ -8,7 +8,9 @@ import {
   type ProjectBuildUpdate,
   type ProjectDiagnostic,
 } from '../../src/project-build.js'
-import type { ProjectRuntime } from '../../src/project-runtime.js'
+import { ProjectSchemaError, type ProjectRuntime } from '../../src/project-runtime.js'
+import type { QueryAnalysisItem } from '../../src/query-analysis.js'
+import { reconcileQueryBatch, type QueryBatchFileState } from '../../src/query-batch.js'
 
 const roots: string[] = []
 
@@ -27,6 +29,15 @@ const update = (...diagnostics: ProjectDiagnostic[]): ProjectBuildUpdate => ({
     renderCacheHits: 0,
     renderCacheMisses: 0,
   },
+})
+
+const batchFile = (content: string): QueryBatchFileState => ({
+  path: 'queries/account.sql',
+  content,
+  contentHash: 'snapshot',
+  routes: [],
+  queries: [],
+  diagnostics: [],
 })
 
 const output = (cwd = '/workspace') => {
@@ -62,18 +73,20 @@ describe('runCli', () => {
 
   it('checks a selected config and exits nonzero for errors', async () => {
     const io = output()
-    const build = vi.fn(async () =>
-      update({
-        source: 'query',
-        path: 'queries/account.sql',
-        diagnostic: {
-          code: 'parse-error',
-          message: 'syntax error',
-          start: 18,
-          end: 24,
-        },
-      }),
-    )
+    const content = 'SELECT 1;\n\t\u{1F642} SELECT ,;\n'
+    const start = Buffer.byteLength('SELECT 1;\n\t\u{1F642} SELECT ')
+    const built = update({
+      source: 'query',
+      path: 'queries/account.sql',
+      diagnostic: { code: 'parse-error', message: 'syntax error', start, end: start + 1 },
+    })
+    const build = vi.fn(async () => ({
+      ...built,
+      state: {
+        ...built.state,
+        queryBatch: { parseCache: {}, files: { 'queries/account.sql': batchFile(content) } },
+      },
+    }))
 
     const exitCode = await runCli(['check', '--config', 'config/pgsid.yaml'], {
       ...io.environment,
@@ -85,13 +98,145 @@ describe('runCli', () => {
       configPath: '/workspace/config/pgsid.yaml',
       write: false,
     })
-    expect(io.stdout()).toContain('queries/account.sql:18-24: error parse-error: syntax error')
+    // The tab and the emoji count one column each.
+    expect(io.stdout()).toBe(
+      'queries/account.sql:2:11: error parse-error: syntax error\n' +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
+  })
+
+  it('prints where a schema diagnostic points by line and column', async () => {
+    const io = output()
+    const content = Buffer.from(
+      'CREATE TABLE a (id int);\r\nCREATE VIEW v AS SELECT nope FROM a;\n',
+    )
+    const start = content.indexOf('nope')
+    const diagnostic = (range: { start: number; end: number } | null) => ({
+      message: 'column "nope" does not exist',
+      code: '42703',
+      severity: 'warning' as const,
+      hint: undefined,
+      detail: undefined,
+      range,
+      original: { source: 'internal' as const, error: new Error('nope') },
+    })
+    const build = async () =>
+      update(
+        {
+          source: 'schema',
+          path: 'migrations/001.sql',
+          content,
+          diagnostic: diagnostic({ start, end: start + 4 }),
+        },
+        { source: 'schema', path: 'migrations/001.sql', content, diagnostic: diagnostic(null) },
+        { source: 'schema', path: null, diagnostic: diagnostic({ start: 0, end: 1 }) },
+      )
+
+    expect(await runCli(['check'], { ...io.environment, build })).toBe(0)
+    expect(io.stdout()).toBe(
+      'migrations/001.sql:2:25: warning 42703: column "nope" does not exist\n' +
+        'migrations/001.sql: warning 42703: column "nope" does not exist\n' +
+        '<schema>: warning 42703: column "nope" does not exist\n' +
+        'pgsid: 0 error(s), 3 warning(s), 0 info\n',
+    )
+  })
+
+  it("prints a query's analysis diagnostic at the line and column of its statement", async () => {
+    const io = output()
+    const content = '-- name: First :one\nSELECT 1;\n\n-- name: GetAccount :many\n  SELECT 2;\n'
+    const batch = (await reconcileQueryBatch([{ path: 'queries/account.sql', content }])).state
+    const query = batch.files['queries/account.sql']!.queries[1]!
+    const build = async () => ({
+      ...update(),
+      state: {
+        ...update().state,
+        queryBatch: batch,
+        queryAnalysis: {
+          cache: {},
+          analyses: { [query.id]: { query } as unknown as QueryAnalysisItem },
+        },
+        diagnostics: [
+          {
+            source: 'analysis' as const,
+            queryId: query.id,
+            diagnostic: {
+              code: 'nullability-unsupported' as const,
+              severity: 'warning' as const,
+              message: 'unsupported expression',
+            },
+          },
+          {
+            source: 'codegen' as const,
+            target: 'go',
+            queryId: query.id,
+            diagnostic: {
+              code: 'unsupported-type',
+              severity: 'error' as const,
+              queryId: query.id,
+              message: 'no Go type',
+            },
+          },
+          {
+            source: 'analysis' as const,
+            queryId: 'queries/gone.sql#Gone',
+            diagnostic: {
+              code: 'nullability-unsupported' as const,
+              severity: 'warning' as const,
+              message: 'unsupported expression',
+            },
+          },
+        ],
+      },
+    })
+
+    expect(await runCli(['check'], { ...io.environment, build })).toBe(1)
+    expect(io.stdout()).toBe(
+      'queries/account.sql:5:3: warning nullability-unsupported: query GetAccount: unsupported expression\n' +
+        'queries/account.sql:5:3: error unsupported-type: query GetAccount: no Go type\n' +
+        'queries/gone.sql#Gone: warning nullability-unsupported: unsupported expression\n' +
+        'pgsid: 1 error(s), 2 warning(s), 0 info\n',
+    )
+  })
+
+  it('ends the report of a migration that fails with the summary line', async () => {
+    const io = output()
+    const content = Buffer.from('CREATE TABLE a (id int);\nCREATE TABLE b (id nope);\n')
+    const start = content.indexOf('nope')
+    const failure = new ProjectSchemaError(
+      'migrations/001.sql',
+      [
+        {
+          message: 'type "nope" does not exist',
+          code: '42704',
+          severity: 'error',
+          hint: undefined,
+          detail: undefined,
+          range: { start, end: start + 4 },
+          original: { source: 'internal', error: new Error('nope') },
+        },
+      ],
+      content,
+    )
+
+    expect(
+      await runCli(['check'], {
+        ...io.environment,
+        build: async () => {
+          throw failure
+        },
+      }),
+    ).toBe(1)
+    expect(io.stdout()).toBe('')
+    expect(io.stderr()).toBe(
+      'migrations/001.sql:2:20: error 42704: type "nope" does not exist\n' +
+        'pgsid: 1 error(s), 0 warning(s), 0 info\n',
+    )
   })
 
   it('promotes analysis warnings only in strict mode', async () => {
     const diagnostic: ProjectDiagnostic = {
       source: 'analysis',
-      queryId: 'queries/account.sql\u0000GetAccount',
+      queryId: 'queries/account.sql#GetAccount',
       diagnostic: {
         code: 'nullability-unsupported',
         severity: 'warning',
@@ -112,7 +257,6 @@ describe('runCli', () => {
     ).toBe(1)
     expect(normal.stdout()).toContain('warning nullability-unsupported')
     expect(strict.stdout()).toContain('error nullability-unsupported')
-    expect(strict.stdout()).not.toContain('\u0000')
   })
 
   it('generates by default and reports the files it removes', async () => {

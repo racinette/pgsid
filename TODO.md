@@ -664,10 +664,13 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Found by the assessment: about 13 check suites that compile generated TypeScript still use plain
       `strict` (`check-validators`, `check-timestamptz`, `check-foreign-writes` and others). They use
       the stricter option set, with their own usage code clean under it.
-- [ ] Found by the assessment: CLI diagnostics print character offsets (`m/1.sql:18-22`), not
-      `file:line:column`; a query's analysis diagnostic names `file#Query` with no line; a schema that
-      fails to parse prints no summary line; a config error at the root prints `at : Unrecognized
-    key(s)`.
+- [x] Found by the assessment: CLI diagnostics printed byte offsets (`m/1.sql:18-22`). They print
+      `file:line:column`, 1-based, the column counting code points (a tab and a character outside the
+      BMP count one, as rustc counts), from the bytes the build read; the language server locates
+      diagnostics through the same code and keeps LSP ranges. A query's analysis or codegen diagnostic
+      prints the line and column of the query's statement and names the query; a migration that fails
+      to apply ends with the summary line every other report ends with; a config error about the whole
+      document says `at the top level` rather than `at :`.
 - [ ] Found by the assessment: `watch` rebuilds, and prints the result, on a change to any file under
       the project directory except `.git`, `node_modules` and output roots, so `cargo build` writing
       `target/` or an edit to a notes file starts rebuilds. Watch only what the build reads: the config,

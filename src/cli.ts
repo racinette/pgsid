@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
-import type { ProjectBuildUpdate, ProjectDiagnostic } from './project-build.js'
+import { lineColumn, locateProjectDiagnostic, type ByteRange } from './diagnostic-location.js'
+import type { ProjectBuildState, ProjectBuildUpdate, ProjectDiagnostic } from './project-build.js'
 import {
   buildProject,
   ProjectSchemaError,
@@ -134,32 +135,44 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
 
 const formatUpdate = (update: ProjectBuildUpdate, strict: boolean): string => {
   const diagnostics = update.state.diagnostics.map((diagnostic) =>
-    formatDiagnostic(diagnostic, strict),
+    formatDiagnostic(diagnostic, update.state, strict),
   )
   const severities = update.state.diagnostics.map((diagnostic) =>
     diagnosticSeverity(diagnostic, strict),
   )
-  const errors = severities.filter((severity) => severity === 'error').length
-  const warnings = severities.filter((severity) => severity === 'warning').length
-  const information = severities.filter((severity) => severity === 'info').length
   const outputs = (update.outputs?.removed ?? []).map((path) => `pgsid: removed ${path}\n`)
   if (diagnostics.length === 0) return `${outputs.join('')}pgsid: check passed\n`
-  return `${diagnostics.join('\n')}\n${outputs.join('')}pgsid: ${errors} error(s), ${warnings} warning(s), ${information} info\n`
+  return `${diagnostics.join('\n')}\n${outputs.join('')}${summary(severities)}`
 }
 
-const formatDiagnostic = (item: ProjectDiagnostic, strict: boolean): string => {
+const summary = (severities: readonly ('error' | 'warning' | 'info')[]): string => {
+  const count = (severity: string): number => severities.filter((item) => item === severity).length
+  return `pgsid: ${count('error')} error(s), ${count('warning')} warning(s), ${count('info')} info\n`
+}
+
+const formatDiagnostic = (
+  item: ProjectDiagnostic,
+  state: ProjectBuildState,
+  strict: boolean,
+): string => {
   const severity = diagnosticSeverity(item, strict)
-  if (item.source === 'schema') {
-    const range = item.diagnostic.range
-    const location = item.path
-      ? `${item.path}${range ? `:${range.start}-${range.end}` : ''}`
-      : '<schema>'
-    return `${location}: ${severity} ${item.diagnostic.code ?? 'schema'}: ${item.diagnostic.message}`
-  }
-  if (item.source === 'query') {
-    return `${item.path}:${item.diagnostic.start}-${item.diagnostic.end}: ${severity} ${item.diagnostic.code}: ${item.diagnostic.message}`
-  }
-  return `${displayQueryId(item.queryId)}: ${severity} ${item.diagnostic.code}: ${item.diagnostic.message}`
+  const location = locateProjectDiagnostic(item, state)
+  const place =
+    location.path === null
+      ? 'queryId' in item
+        ? item.queryId
+        : '<schema>'
+      : `${location.path}${position(location.content, location.range)}`
+  const code = item.source === 'schema' ? (item.diagnostic.code ?? 'schema') : item.diagnostic.code
+  const query = location.queryName === undefined ? '' : `query ${location.queryName}: `
+  return `${place}: ${severity} ${code}: ${query}${item.diagnostic.message}`
+}
+
+// `:line:column` where the diagnostic has a range and the build kept the bytes it read.
+const position = (content: Buffer | undefined, range: ByteRange | null): string => {
+  if (!content || !range) return ''
+  const { line, column } = lineColumn(content, range.start)
+  return `:${line}:${column}`
 }
 
 const hasErrors = (update: ProjectBuildUpdate, strict: boolean): boolean =>
@@ -181,21 +194,17 @@ const diagnosticSeverity = (
 
 const formatFailure = (error: unknown): string => {
   if (error instanceof ProjectSchemaError) {
-    return `${error.diagnostics
-      .map((diagnostic) => {
-        const range = diagnostic.range
-        const location = `${error.path}${range ? `:${range.start}-${range.end}` : ''}`
-        return `${location}: error ${diagnostic.code ?? 'schema'}: ${diagnostic.message}`
-      })
-      .join('\n')}\n`
+    const lines = error.diagnostics.map(
+      (diagnostic) =>
+        `${error.path}${position(error.content, diagnostic.range)}: error ${diagnostic.code ?? 'schema'}: ${diagnostic.message}\n`,
+    )
+    return `${lines.join('')}${summary(error.diagnostics.map(() => 'error'))}`
   }
   return `pgsid: ${errorMessage(error)}\n`
 }
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
-
-const displayQueryId = (queryId: string): string => queryId.replaceAll('\u0000', ':')
 
 const waitForShutdown = (): Promise<void> =>
   new Promise((done) => {

@@ -650,6 +650,18 @@ describe('config schema', () => {
     )
   })
 
+  it('words an issue with the whole document without an empty key path', () => {
+    let message = ''
+    try {
+      parseConfigString('schema: schema.sql\nsql: { paths: [q.sql] }\nwat: 1\n', 'pgsid.yaml')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toBe(
+      "Invalid config in pgsid.yaml:\n  at the top level: Unrecognized key(s) in object: 'wat'",
+    )
+  })
+
   it('names both config file names it looks for', () => {
     expect(() => findConfigPath('/nonexistent-pgsid-directory')).toThrow(
       'No pgsid.yaml or pgsid.yml found in /nonexistent-pgsid-directory',

@@ -6,6 +6,7 @@ import {
   type Diagnostic,
   type DiagnosticRelatedInformation,
 } from 'vscode-languageserver'
+import { locateProjectDiagnostic as locateDiagnostic } from '../diagnostic-location.js'
 import type { SqlDiagnostic } from '../errors.js'
 import type { ProjectBuildState, ProjectDiagnostic } from '../project-build.js'
 import { byteRangeToRange } from './positions.js'
@@ -72,35 +73,22 @@ const locateProjectDiagnostic = (
   state: ProjectBuildState,
   options: ProjectDiagnosticConversionOptions,
 ): LocatedDiagnostic => {
+  const location = locateDiagnostic(item, state)
   if (item.source === 'schema') {
     return locateSqlDiagnostic(
-      item.path ?? options.configPath,
+      location.path ?? options.configPath,
       item.diagnostic,
       options.baseDirectory,
-      item.content,
+      location.content,
     )
   }
-  if (item.source === 'query') {
-    const content = state.queryBatch.files[item.path]?.content
-    return {
-      path: absolutePath(options.baseDirectory, item.path),
-      ...(content === undefined ? {} : { content: Buffer.from(content) }),
-      start: item.diagnostic.start,
-      end: item.diagnostic.end,
-      code: item.diagnostic.code,
-      severity: 'error',
-      message: item.diagnostic.message,
-    }
-  }
-  const query = state.queryAnalysis.analyses[item.queryId]?.query
-  const content = query ? state.queryBatch.files[query.path]?.content : undefined
   return {
-    path: query ? absolutePath(options.baseDirectory, query.path) : options.configPath,
-    ...(content === undefined ? {} : { content: Buffer.from(content) }),
-    start: query?.definition.sourceStart ?? 0,
-    end: query?.definition.sourceEnd ?? 1,
+    path: location.path ? absolutePath(options.baseDirectory, location.path) : options.configPath,
+    ...(location.content ? { content: location.content } : {}),
+    start: location.range?.start ?? 0,
+    end: location.range?.end ?? 1,
     code: item.diagnostic.code,
-    severity: item.diagnostic.severity,
+    severity: item.source === 'query' ? 'error' : item.diagnostic.severity,
     message: item.diagnostic.message,
   }
 }

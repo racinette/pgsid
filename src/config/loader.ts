@@ -18,7 +18,7 @@ export function parseConfigString(raw: string, path = '<string>'): Config {
   const result = configSchema.safeParse(yaml)
   if (!result.success) {
     const issues = result.error.issues
-      .map((i) => `  at ${i.path.join('.')}: ${issueMessage(i)}`)
+      .map((i) => `  at ${i.path.length ? i.path.join('.') : 'the top level'}: ${issueMessage(i)}`)
       .join('\n')
     throw new ConfigError(`Invalid config in ${path}:\n${issues}`)
   }
