@@ -1004,7 +1004,10 @@ expression handled and another not; the suites mostly take one feature at a time
       shapes TypeScript and Go accept: receive functions the evaluator lacked, enum_send, and arrays
       and records holding domains, enums, ranges or records. Done so far: enums, which enum_recv
       reads as the label's text among the labels in their order, and which are written as their
-      label's text, also over a domain, and read as an array's element and a record's column.
+      label's text, also over a domain, and read as an array's element and a record's column; the
+      geometric types, whose receive functions read float8 coordinates and check a line's A and B, a
+      circle's radius and a path's or polygon's point count and allocation as geo_ops.c does, and
+      order a box's corners.
 
 ## After the release (not planned)
 

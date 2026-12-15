@@ -21,6 +21,7 @@ CREATE TYPE tagged AS (code varchar(3), n integer);
 CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN calm_mood AS mood CHECK (VALUE = 'calm');
 CREATE TYPE moody AS (m mood, n integer);
+CREATE TYPE located AS (at point, ring circle);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -137,6 +138,19 @@ const expressions: Record<string, string> = {
   Kept: '@m::calm_mood',
   Moody: '(@r::moody).m',
   Whole: '@r::moody',
+  // Geometric values are received as their float8 coordinates, which each receive function checks
+  // as the server does: a line's A and B, a circle's radius, a path's or polygon's point count.
+  Spot: '@p::point',
+  Moved: "@p::point + point '(1,1)'",
+  Liner: '@l::line',
+  Seg: '@s::lseg',
+  Boxed: '@b::box',
+  Traced: '@p::path',
+  Shape: '@p::polygon',
+  Ring: '@c::circle',
+  Area: 'area(@b::box)',
+  Spots: '@ps::point[]',
+  Placed: '(@r::located).ring',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -327,6 +341,37 @@ const cases: [string, Parameter[]][] = [
   ['Moody', ['(loud,1)']],
   ['Moody', ['(,1)']],
   ['Whole', ['(calm,2)']],
+  ['Spot', ['(1.5,-2)']],
+  ['Moved', ['(1,2)']],
+  ['Liner', ['{1,2,3}']],
+  ['Liner', [{ rust: 'Some(db::pgsid::Line { a: 0.0, b: 0.0, c: 1.0 })' }]],
+  ['Seg', ['[(0,0),(1,1)]']],
+  ['Boxed', ['(2,2),(0,0)']],
+  [
+    'Boxed',
+    [
+      {
+        rust: 'Some(db::pgsid::PgBox { high: db::pgsid::Point { x: 0.0, y: 3.0 }, low: db::pgsid::Point { x: 2.0, y: 1.0 } })',
+      },
+    ],
+  ],
+  ['Traced', ['[(0,0),(1,1)]']],
+  ['Traced', ['((0,0),(1,1),(1,0))']],
+  ['Traced', [{ rust: 'Some(db::pgsid::Path { closed: false, points: vec![] })' }]],
+  ['Shape', ['((0,0),(1,1),(1,0))']],
+  ['Shape', [{ rust: 'Some(db::pgsid::Polygon { points: vec![] })' }]],
+  ['Ring', ['<(0,0),2>']],
+  [
+    'Ring',
+    [
+      {
+        rust: 'Some(db::pgsid::Circle { center: db::pgsid::Point { x: 0.0, y: 0.0 }, radius: -1.0 })',
+      },
+    ],
+  ],
+  ['Area', ['(2,2),(0,0)']],
+  ['Spots', ['{"(1,2)",NULL}']],
+  ['Placed', ['("(1,2)","<(0,0),1>")']],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -545,7 +590,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 126 38 1')
+    expect(result.stdout).toContain('outcomes 139 42 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

@@ -18,6 +18,8 @@ const RECEIVE_MIN_TIMESTAMP: i64 = -211813488000000000i64;
 const RECEIVE_END_TIMESTAMP: i64 = 9223371331200000000i64;
 const RECEIVE_TZDISP_LIMIT: i32 = 57600;
 const RECEIVE_NBASE: i32 = 10000;
+// MaxAllocSize: the largest request palloc grants.
+const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 
 // The bytes handed to a receive function and how many it has read. A read past the end marks
 // the message failed rather than advancing.
@@ -858,4 +860,293 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
         return result;
     };
     numeric_unresolved(flavor)
+}
+
+// pq_getmsgfloat8 for each coordinate, in order: the bits as sent, payload and all.
+fn receive_coordinates(message: ReceiveMessage, count: usize) -> ReceiveMessage {
+    let mut taken = message;
+    let mut index: usize = 0;
+    while index < count {
+        taken = receive_take(taken, 8);
+        index += 1;
+    }
+    taken
+}
+
+// The coordinate at an index among those just taken.
+fn receive_coordinate(message: &ReceiveMessage, count: usize, index: usize) -> i64 {
+    let mut result: i64 = 0i64;
+    let mut position: usize = message.cursor;
+    let mut back = index;
+    while back < count {
+        position = position - 8;
+        back += 1;
+    }
+    let end = position + 8;
+    while position < end {
+        let mut byte = message.bytes[position] as i32;
+        if position + 8 == end && byte >= 128 {
+            byte = byte - 256;
+        };
+        let wide_byte = byte as i64;
+        result = result * 256i64 + wide_byte;
+        position += 1;
+    }
+    result
+}
+
+fn receive_float8_less(left: i64, right: i64) -> bool {
+    float8_compare(make_float8_bits(left), make_float8_bits(right)) == Int4Value::Value(-1)
+}
+
+pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue) -> PointValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return PointValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return PointValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_coordinates(receive_buffer(data.as_str()), 2);
+        if message.failed {
+            return PointValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        if receive_unread(&message) {
+            return PointValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        return make_point_bits(receive_coordinate(&message, 2, 0), receive_coordinate(&message, 2, 1));
+    };
+    point_unresolved(flavor)
+}
+
+// FPzero: within EPSILON of zero, which no NaN is.
+pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue) -> LineValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return LineValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return LineValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_coordinates(receive_buffer(data.as_str()), 3);
+        if message.failed {
+            return LineValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let a = receive_coordinate(&message, 3, 0);
+        let b = receive_coordinate(&message, 3, 1);
+        let c = receive_coordinate(&message, 3, 2);
+        if float8_number(a).abs() <= 0.000001f64 && float8_number(b).abs() <= 0.000001f64 {
+            return LineValue::Error(make_sql_error_message(
+                RECEIVE_INVALID_BINARY_REPRESENTATION,
+                "invalid line specification: A and B cannot both be zero",
+            ));
+        };
+        if receive_unread(&message) {
+            return LineValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        return make_stored_line_bits(a, b, c);
+    };
+    line_unresolved(flavor)
+}
+
+pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue) -> LsegValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return LsegValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return LsegValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_coordinates(receive_buffer(data.as_str()), 4);
+        if message.failed {
+            return LsegValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        if receive_unread(&message) {
+            return LsegValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        return make_lseg_bits(
+            receive_coordinate(&message, 4, 0),
+            receive_coordinate(&message, 4, 1),
+            receive_coordinate(&message, 4, 2),
+            receive_coordinate(&message, 4, 3),
+        );
+    };
+    lseg_unresolved(flavor)
+}
+
+// The high corner is sent first; corners out of order are swapped by float8_lt.
+pub fn sql__pg_catalog__box_recv__mvhd(input: ByteaValue) -> BoxValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return BoxValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return BoxValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_coordinates(receive_buffer(data.as_str()), 4);
+        if message.failed {
+            return BoxValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        if receive_unread(&message) {
+            return BoxValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        let mut high_x = receive_coordinate(&message, 4, 0);
+        let mut high_y = receive_coordinate(&message, 4, 1);
+        let mut low_x = receive_coordinate(&message, 4, 2);
+        let mut low_y = receive_coordinate(&message, 4, 3);
+        if receive_float8_less(high_x, low_x) {
+            let x = high_x;
+            high_x = low_x;
+            low_x = x;
+        };
+        if receive_float8_less(high_y, low_y) {
+            let y = high_y;
+            high_y = low_y;
+            low_y = y;
+        };
+        return make_box_bits(high_x, high_y, low_x, low_y);
+    };
+    box_unresolved(flavor)
+}
+
+// The points of a path or polygon after its count: the count is checked, then the allocation of
+// its size (MaxAllocSize), then each point is read.
+fn receive_points(
+    message: ReceiveMessage,
+    count: i64,
+    header: i64,
+    type_name: &str,
+) -> GeometryReceivedPoints {
+    let mut points: Vec<PointPayload> = Vec::new();
+    if count <= 0i64 || count >= (2147483647i64 - header) / 16i64 {
+        let mut text = "invalid number of points in external \"".to_owned();
+        text.push_str(type_name);
+        text.push_str("\" value");
+        return GeometryReceivedPoints {
+            points,
+            error: OptionalSqlError::Error(make_sql_error_owned(RECEIVE_INVALID_BINARY_REPRESENTATION, text)),
+        };
+    };
+    let size = header + 16i64 * count;
+    if size > RECEIVE_MAX_ALLOC_SIZE {
+        return GeometryReceivedPoints {
+            points,
+            error: OptionalSqlError::Error(sql_error_palloc(RECEIVE_INTERNAL_ERROR, size)),
+        };
+    };
+    let mut taken = message;
+    let mut read: i64 = 0i64;
+    while read < count {
+        taken = receive_coordinates(taken, 2);
+        if taken.failed {
+            return GeometryReceivedPoints {
+                points,
+                error: OptionalSqlError::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message")),
+            };
+        };
+        points.push(PointPayload {
+            x: receive_coordinate(&taken, 2, 0),
+            y: receive_coordinate(&taken, 2, 1),
+            wire_known: true,
+        });
+        read = read + 1i64;
+    }
+    if receive_unread(&taken) {
+        return GeometryReceivedPoints {
+            points,
+            error: OptionalSqlError::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format")),
+        };
+    };
+    GeometryReceivedPoints { points, error: OptionalSqlError::None }
+}
+
+struct GeometryReceivedPoints {
+    points: Vec<PointPayload>,
+    error: OptionalSqlError,
+}
+
+// offsetof(PATH, p) is 16: the varlena header, the count, the closed flag and padding.
+pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue) -> PathValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return PathValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return PathValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let closed = receive_take(receive_buffer(data.as_str()), 1);
+        if closed.failed {
+            return PathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
+        };
+        let is_closed = receive_unsigned(&closed, 1) != 0i64;
+        let counted = receive_take(closed, 4);
+        if counted.failed {
+            return PathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let count = receive_signed(&counted, 4);
+        let received = receive_points(counted, count, 16i64, "path");
+        let failure = received.error;
+        if let OptionalSqlError::Error(error) = failure {
+            return PathValue::Error(error);
+        };
+        return make_path_value(PathPayload { closed: is_closed, points: received.points });
+    };
+    path_unresolved(flavor)
+}
+
+// offsetof(POLYGON, p) is 40: the varlena header, the count and the bounding box, which
+// make_bound_box computes from the points.
+pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue) -> PolygonValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return PolygonValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return PolygonValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        if counted.failed {
+            return PolygonValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let count = receive_signed(&counted, 4);
+        let received = receive_points(counted, count, 40i64, "polygon");
+        let failure = received.error;
+        if let OptionalSqlError::Error(error) = failure {
+            return PolygonValue::Error(error);
+        };
+        return make_polygon_points(PolygonPayload { points: received.points, bounds: BoxValue::Unknown });
+    };
+    polygon_unresolved(flavor)
+}
+
+// A negative radius fails; NaN is accepted.
+pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue) -> CircleValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return CircleValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return CircleValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_coordinates(receive_buffer(data.as_str()), 3);
+        if message.failed {
+            return CircleValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let radius = receive_coordinate(&message, 3, 2);
+        if float8_number(radius) < 0.0f64 {
+            return CircleValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid radius in external \"circle\" value"));
+        };
+        if receive_unread(&message) {
+            return CircleValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        return make_circle_bits(receive_coordinate(&message, 3, 0), receive_coordinate(&message, 3, 1), radius);
+    };
+    circle_unresolved(flavor)
 }
