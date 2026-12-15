@@ -3,9 +3,9 @@ import { constants, type Dirent } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, rename, rmdir, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
+  type GeneratedLanguage,
   generatedHeaderLine,
   generatedLanguage,
-  hasGeneratedHeader,
 } from './codegen/generated-header.js'
 import type {
   ProjectArtifact,
@@ -54,6 +54,12 @@ export interface ProjectOutputOptions {
 // opens with pgsid's header for its kind and that the build did not generate, with the directories
 // that leaves empty. A file without the header, such as one written by hand beside generated ones,
 // and a symbolic link are never touched. A build an error blocked writes and removes nothing.
+//
+// A process that dies while writing leaves the outputs as the writes left them: before the renames,
+// unchanged beside its temporary files; among them, some files new and others old. The next build
+// that is written repairs that, since it compares every file it generates with the disk, and its
+// sweep removes the temporary files of a process that no longer runs. Those are not outputs, so
+// `removed` does not list them.
 export async function syncProjectOutputs(
   events: readonly ProjectBuildEvent[],
   state: ProjectBuildState,
@@ -79,6 +85,9 @@ export async function syncProjectOutputs(
         await unlinkIfPresent(path)
         removed.add(path)
         swept = true
+      } else if (entry.isFile() && (await isAbandonedTemporary(path))) {
+        await unlinkIfPresent(path)
+        swept = true
       }
     }
     return swept
@@ -89,9 +98,12 @@ export async function syncProjectOutputs(
   }
 }
 
-// Whether a file opens with pgsid's header for its kind, read without following a link.
-const opensWithHeader = async (path: string): Promise<boolean> => {
-  const language = generatedLanguage(path)
+// Whether a file opens with pgsid's header for its kind, read without following a link. The kind
+// is that of the file the path names, or the one given for a temporary file.
+const opensWithHeader = async (
+  path: string,
+  language: GeneratedLanguage | undefined = generatedLanguage(path),
+): Promise<boolean> => {
   if (!language) return false
   const expected = `${generatedHeaderLine(language)}\n`
   const buffer = Buffer.alloc(Buffer.byteLength(expected))
@@ -104,7 +116,7 @@ const opensWithHeader = async (path: string): Promise<boolean> => {
   }
   try {
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
-    return hasGeneratedHeader(path, buffer.subarray(0, bytesRead).toString('utf8'))
+    return buffer.subarray(0, bytesRead).toString('utf8') === expected
   } finally {
     await file.close()
   }
@@ -152,7 +164,10 @@ const writtenBy = (events: readonly ProjectBuildEvent[]): ProjectArtifact[] =>
 
 // Each file whose content differs from what it holds is written to a temporary file beside it, and
 // all are renamed into place only once every one is written; a write that fails removes what the
-// others wrote and the directories made for them, so the outputs stay as they were.
+// others wrote and the directories made for them, so the outputs stay as they were. The directories
+// the renames went into, and those holding a directory it made, are synced before it returns, so
+// the files it reports written stay so through a crash. A crash before that point leaves
+// temporary files behind, and one among the renames some files new and others old.
 const writeArtifacts = async (
   artifacts: readonly ProjectArtifact[],
 ): Promise<ArtifactWriteResult[]> => {
@@ -186,7 +201,36 @@ const writeArtifacts = async (
       throw error
     }
   }
+  const changed = new Set([
+    ...staged.map(({ path }) => dirname(path)),
+    ...made.map((directory) => dirname(directory)),
+  ])
+  for (const directory of [...changed].sort(compareText)) await syncDirectory(directory)
   return results
+}
+
+// A directory cannot be opened for fsync on Windows, so there the renames are as durable as the
+// filesystem makes them. Elsewhere a directory opened read-only can be synced, and the failures
+// expected leave it as the filesystem keeps it: ENOENT, a directory another process removed since,
+// with what was renamed into it; EACCES, one this user may write into but not read; EINVAL, a
+// filesystem that cannot sync a directory. EISDIR and EPERM come only from opening a directory to
+// write, which this does not, so they propagate like any other error.
+const syncDirectory = async (directory: string): Promise<void> => {
+  if (process.platform === 'win32') return
+  let handle
+  try {
+    handle = await open(directory, constants.O_RDONLY)
+  } catch (error) {
+    if (isMissing(error) || isCode(error, 'EACCES')) return
+    throw error
+  }
+  try {
+    await handle.sync()
+  } catch (error) {
+    if (!isCode(error, 'EINVAL')) throw error
+  } finally {
+    await handle.close()
+  }
 }
 
 // The directories made, the deepest last.
@@ -198,8 +242,58 @@ const makeDirectory = async (directory: string): Promise<string[]> => {
   return made.reverse()
 }
 
+// The name of the file a process stages a target's new content in before renaming it into place.
+const temporaryName = (target: string, pid: number, id: string): string =>
+  `.${target}.${pid}.${id}.tmp`
+
+// process.kill takes a 32-bit signed pid and throws on anything larger.
+const MAX_PID = 2 ** 31 - 1
+
+const temporaryShape =
+  /^\.(?<target>.+)\.(?<pid>[0-9]+)\.(?<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.tmp$/u
+
+// The kind of a temporary file's target and the process that staged it, only for a name
+// temporaryName gives: a pid written with a leading zero, or too large to be one, is no such name.
+const parseTemporaryName = (
+  name: string,
+): { language: GeneratedLanguage; pid: number } | undefined => {
+  const groups = temporaryShape.exec(name)?.groups
+  if (!groups?.target || !groups.pid || !groups.id) return undefined
+  const pid = Number(groups.pid)
+  const language = generatedLanguage(groups.target)
+  if (pid < 1 || pid > MAX_PID || !language) return undefined
+  if (temporaryName(groups.target, pid, groups.id) !== name) return undefined
+  return { language, pid }
+}
+
+// A temporary file a pgsid process staged and never renamed, because it died: its name is one
+// temporaryName gives, it opens with the header for its target's kind, and its process runs no
+// longer. A pid reused by a later process keeps the file until that one exits.
+const isAbandonedTemporary = async (path: string): Promise<boolean> => {
+  const parsed = parseTemporaryName(basename(path))
+  if (!parsed || isRunning(parsed.pid)) return false
+  return opensWithHeader(path, parsed.language)
+}
+
+// Signal 0 checks that the process exists without signalling it: ESRCH says none does, and EPERM
+// that one does under another user.
+const isRunning = (pid: number): boolean => {
+  if (pid === process.pid) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (isCode(error, 'ESRCH')) return false
+    if (isCode(error, 'EPERM')) return true
+    throw error
+  }
+}
+
 const writeTemporary = async (path: string, content: string): Promise<string> => {
-  const temporaryPath = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
+  const temporaryPath = join(
+    dirname(path),
+    temporaryName(basename(path), process.pid, randomUUID()),
+  )
   try {
     const file = await open(temporaryPath, 'wx')
     try {

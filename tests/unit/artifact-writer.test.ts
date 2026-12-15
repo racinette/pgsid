@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -194,6 +196,57 @@ describe('syncProjectOutputs', () => {
 
     expect(changes).toEqual({ removed: ['gen/a/stale.ts'] })
     expect((await readdir(join(root, 'gen'))).sort()).toEqual(['a', 'link.ts', 'linked'])
+    expect(await tree(join(root, 'elsewhere'))).toEqual(['target.ts'])
+  })
+
+  // The pid of a process that has exited and been reaped.
+  const deadPid = async (): Promise<number> => {
+    const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
+    await once(child, 'exit')
+    if (child.pid === undefined) throw new Error('the child process did not start')
+    return child.pid
+  }
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
+
+  it('removes the temporary files a process that no longer runs left, and no other', async () => {
+    const dead = await deadPid()
+    const root = await project({
+      [`gen/.a.ts.${dead}.${id}.tmp`]: typescript,
+      [`gen/only/.b.go.${dead}.${id}.tmp`]: go,
+      [`gen/.c.rs.${dead}.${id}.tmp`]: rust,
+      [`gen/.live.ts.${process.pid}.${id}.tmp`]: typescript,
+      [`gen/.plain.ts.${dead}.${id}.tmp`]: 'export {}\n',
+      [`gen/.kind.go.${dead}.${id}.tmp`]: rust,
+      [`gen/.text.txt.${dead}.${id}.tmp`]: typescript,
+      [`gen/.zero.ts.0${dead}.${id}.tmp`]: typescript,
+      [`gen/.upper.ts.${dead}.${id.toUpperCase()}.tmp`]: typescript,
+      [`gen/.short.ts.${dead}.${id.slice(1)}.tmp`]: typescript,
+      [`gen/nodot.ts.${dead}.${id}.tmp`]: typescript,
+      [`gen/.other.ts.${dead}.${id}.temp`]: typescript,
+      'elsewhere/target.ts': typescript,
+    })
+    await symlink(join(root, 'elsewhere/target.ts'), join(root, `gen/.link.ts.${dead}.${id}.tmp`))
+
+    const changes = await syncProjectOutputs([], EMPTY_PROJECT_BUILD_STATE, {
+      baseDirectory: root,
+      outputRoots: [join(root, 'gen')],
+    })
+
+    expect(changes).toEqual({ removed: [] })
+    expect(await tree(join(root, 'gen'))).toEqual(
+      [
+        `.kind.go.${dead}.${id}.tmp`,
+        `.link.ts.${dead}.${id}.tmp`,
+        `.live.ts.${process.pid}.${id}.tmp`,
+        `.other.ts.${dead}.${id}.temp`,
+        `.plain.ts.${dead}.${id}.tmp`,
+        `.short.ts.${dead}.${id.slice(1)}.tmp`,
+        `.text.txt.${dead}.${id}.tmp`,
+        `.upper.ts.${dead}.${id.toUpperCase()}.tmp`,
+        `.zero.ts.0${dead}.${id}.tmp`,
+        `nodot.ts.${dead}.${id}.tmp`,
+      ].sort(),
+    )
     expect(await tree(join(root, 'elsewhere'))).toEqual(['target.ts'])
   })
 })

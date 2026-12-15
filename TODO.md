@@ -891,6 +891,17 @@ expression handled and another not; the suites mostly take one feature at a time
       target. Tested against PostgreSQL in TypeScript and Go with enum and domain arrays, an empty
       array, a label the enum lacks, an element its domain's CHECK rejects and, in TypeScript, a
       NULL element.
+- [x] Found while making the output one unit: a process that died after staging its files, or
+      among the renames, left its `.<name>.<pid>.<uuid>.tmp` files for good, and a build that
+      reported success could lose its renames in a crash, since no directory was synced. The sweep
+      now removes a temporary file whose name is exactly the one the writer gives, that opens with
+      pgsid's header for its target's kind, and whose process no longer runs (never the current
+      process's, nor a running one's; not reported as removed). After the renames, each directory
+      a file was renamed into and the parent of each directory made are fsynced (skipped on
+      Windows). A crash among the renames still leaves some files new and others old until the
+      next build that is written. Tested with a dead child process's temporary files of each
+      kind, and kept: the current process's, one without the header or with another kind's, names
+      the writer never gives, and a symbolic link.
 
 ## After the release (not planned)
 
