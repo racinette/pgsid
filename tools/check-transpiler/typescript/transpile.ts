@@ -270,7 +270,7 @@ type Reader = 'position' | 'other' | { readonly into: string | null }
 
 class Transpiler {
   private readonly structs = new Map<string, Extract<Item, { kind: 'struct' }> & ItemModule>()
-  private readonly enums = new Map<string, Extract<Item, { kind: 'enum' }>>()
+  private readonly enums = new Map<string, Extract<Item, { kind: 'enum' }> & ItemModule>()
   private readonly functions = new Map<string, Extract<Item, { kind: 'function' }> & ItemModule>()
   private readonly constants = new Map<string, string>()
   private readonly names = new Map<string, string>()
@@ -684,10 +684,36 @@ class Transpiler {
     return fn?.visibility === 'crate' && this.path(fn.returnType) === destination
   }
 
+  // The copy or comparison helper of a record, which its record's translation declares, exported
+  // where the record is: a translation that calls one its record's translation does not keep, or
+  // a check one the runtime keeps private, fails here rather than in the compiler reading it.
+  private helper(kind: 'copy' | 'equal', name: string): string {
+    const item = this.structs.get(name) ?? this.enums.get(name)
+    if (!item) throw new Error(`CHECK evaluators ${kind} ${name}, which is no record`)
+    if (!this.declaresHelper(kind, name))
+      throw new Error(`CHECK evaluators ${kind} ${name}, whose translation declares no ${kind}`)
+    if (
+      this.module !== undefined &&
+      item.module !== this.module &&
+      item.visibility !== 'public' &&
+      item.visibility !== 'crate'
+    )
+      throw new Error(`CHECK evaluators ${kind} ${name}, whose ${kind} the runtime keeps private`)
+    return kind + this.names.get(name)!
+  }
+
+  // Whether a record's translation declares its copy or comparison helper: an immutable value is
+  // shared rather than copied, but where vectors of it are copied.
+  private declaresHelper(kind: 'copy' | 'equal', name: string): boolean {
+    return kind === 'copy'
+      ? !this.immutableValues.has(name) || this.vectorElements.has(name)
+      : this.equality.has(name)
+  }
+
   private clone(value: ts.Expression, type: TypeNode | string): ts.Expression {
     const name = typeof type === 'string' ? type : this.path(type)
     return this.copy.has(name) && !this.immutableValues.has(name)
-      ? call(`copy${this.names.get(name)!}`, value)
+      ? call(this.helper('copy', name), value)
       : value
   }
 
@@ -703,24 +729,26 @@ class Transpiler {
     if (this.immutableValues.has(name)) return value
     if (name.startsWith('&') && this.structs.has(name.slice(1))) {
       const inner = name.slice(1)
+      // An immutable value is shared wherever it is reached, as it is where it is owned.
+      if (this.immutableValues.has(inner)) return value
       return this.opaque.has(inner)
         ? call('checkedOpaque', value)
-        : call(`copy${this.names.get(inner)!}`, value)
+        : call(this.helper('copy', inner), value)
     }
     if (name === 'Vec<char>') return call('checkedChars', value)
     if (name === 'Vec<usize>') return call('checkedIndices', value)
     const element = this.vectorElement(name)
     if (element && (this.structs.has(element) || this.enums.has(element)))
-      return call('checkedStructs', value, identifier('copy' + this.names.get(element)!))
+      return call('checkedStructs', value, identifier(this.helper('copy', element)))
     return this.structs.has(name) || this.enums.has(name)
-      ? call(`copy${this.names.get(name)!}`, value)
+      ? call(this.helper('copy', name), value)
       : value
   }
 
   private equal(left: ts.Expression, right: ts.Expression, type: TypeNode | string): ts.Expression {
     const name = typeof type === 'string' ? type : this.path(type)
     return this.equality.has(name)
-      ? call(`equal${this.names.get(name)!}`, left, right)
+      ? call(this.helper('equal', name), left, right)
       : comparison(left, ts.SyntaxKind.EqualsEqualsEqualsToken, right)
   }
 
@@ -1008,7 +1036,7 @@ class Transpiler {
         const values = this.expression(value.base, locals)
         const index = call('checkedIndex', this.expression(value.index, locals))
         if (element && (this.structs.has(element) || this.enums.has(element)))
-          return call('indexStruct', values, index, identifier('copy' + this.names.get(element)!))
+          return call('indexStruct', values, index, identifier(this.helper('copy', element)))
         return call(element === 'usize' ? 'indexNumber' : 'indexChar', values, index)
       }
       case 'method-call':
@@ -1278,7 +1306,7 @@ class Transpiler {
                   'pushStruct',
                   this.expression(value.receiver, locals),
                   this.expression(value.arguments[0]!, locals),
-                  identifier('copy' + this.names.get(element)!),
+                  identifier(this.helper('copy', element)),
                 )
               : call(
                   element === 'char' ? 'pushChar' : 'pushIndex',
@@ -1448,30 +1476,39 @@ class Transpiler {
       f.createInterfaceDeclaration(exported(item.visibility), name, undefined, undefined, fields),
     ]
     const nameType = f.createTypeReferenceNode(name)
-    if (!this.immutableValues.has(item.name) || this.vectorElements.has(item.name))
+    if (this.declaresHelper('copy', item.name))
       declarations.push(
-        this.function(`copy${name}`, [parameter('value', nameType)], nameType, [
-          f.createReturnStatement(
-            this.opaque.has(item.name)
-              ? call('checkedOpaque', identifier('value'))
-              : object(
-                  item.fields.map((field) => [
-                    camelCase(field.name),
-                    // Characters nothing writes are shared, not copied, but a vector, which its
-                    // owner pushes to; a struct a caller outside the translation may hand over
-                    // checks what it is given.
-                    this.positional.has(fieldPlace(item.name, field.name))
-                      ? call(
-                          item.visibility === 'private' ? 'copyCharacters' : 'checkedCharacters',
-                          member(identifier('value'), camelCase(field.name)),
-                        )
-                      : this.detach(member(identifier('value'), camelCase(field.name)), field.type),
-                  ]),
-                ),
-          ),
-        ]),
+        this.function(
+          `copy${name}`,
+          [parameter('value', nameType)],
+          nameType,
+          [
+            f.createReturnStatement(
+              this.opaque.has(item.name)
+                ? call('checkedOpaque', identifier('value'))
+                : object(
+                    item.fields.map((field) => [
+                      camelCase(field.name),
+                      // Characters nothing writes are shared, not copied, but a vector, which its
+                      // owner pushes to; a struct a caller outside the translation may hand over
+                      // checks what it is given.
+                      this.positional.has(fieldPlace(item.name, field.name))
+                        ? call(
+                            item.visibility === 'private' ? 'copyCharacters' : 'checkedCharacters',
+                            member(identifier('value'), camelCase(field.name)),
+                          )
+                        : this.detach(
+                            member(identifier('value'), camelCase(field.name)),
+                            field.type,
+                          ),
+                    ]),
+                  ),
+            ),
+          ],
+          item.visibility,
+        ),
       )
-    if (this.equality.has(item.name))
+    if (this.declaresHelper('equal', item.name))
       declarations.push(
         this.function(
           `equal${name}`,
@@ -1490,6 +1527,7 @@ class Transpiler {
               ),
             ),
           ],
+          item.visibility,
         ),
       )
     return declarations
@@ -1544,13 +1582,22 @@ class Transpiler {
         ),
       ]),
     )
-    if (!this.immutableValues.has(item.name) || this.vectorElements.has(item.name))
+    if (this.declaresHelper('copy', item.name))
       declarations.push(
-        this.function(`copy${name}`, [parameter('value', nameType)], nameType, [
-          f.createSwitchStatement(member(identifier('value'), 'kind'), f.createCaseBlock(clauses)),
-        ]),
+        this.function(
+          `copy${name}`,
+          [parameter('value', nameType)],
+          nameType,
+          [
+            f.createSwitchStatement(
+              member(identifier('value'), 'kind'),
+              f.createCaseBlock(clauses),
+            ),
+          ],
+          item.visibility,
+        ),
       )
-    if (this.equality.has(item.name)) {
+    if (this.declaresHelper('equal', item.name)) {
       const body: ts.Statement[] = [
         f.createIfStatement(
           comparison(
@@ -1594,6 +1641,7 @@ class Transpiler {
           [parameter('left', nameType), parameter('right', nameType)],
           f.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword),
           body,
+          item.visibility,
         ),
       )
     }

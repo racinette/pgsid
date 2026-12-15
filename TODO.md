@@ -902,6 +902,19 @@ expression handled and another not; the suites mostly take one feature at a time
       next build that is written. Tested with a dead child process's temporary files of each
       kind, and kept: the current process's, one without the header or with another kind's, names
       the writer never gives, and a symbolic link.
+- [x] Found while fixing the full run's stale tests: the TypeScript evaluator pgsid ships held
+      the copy helper of no record its own functions do not copy, nor the comparison helper of one
+      they do not compare, since the translation dropped a private declaration nothing exported
+      reaches and wrote every copy and comparison helper private. Twelve copy helpers
+      (ArraySortPayload, ArrayOutputPlan, ArrayComparisonPlan, SetOpPayload and others) and two
+      comparison helpers were missing, so a project's check that cloned such a record, as a check
+      does with a plan it reads again after handing it over, named a function no file declared and
+      only the project's compiler found it. A record's helpers are now exported where the record
+      is, so the evaluator holds them and pruning keeps the ones a project's checks reach; the
+      translation fails on a call to a helper no translation keeps, and a reference to an immutable
+      record is shared rather than copied, as the value itself is. Tested with a check reading a
+      sort plan twice, pruned and compiled under the strictest settings, and the shipped evaluator
+      holding the copy and comparison helpers of every public and crate record.
 
 ## After the release (not planned)
 
