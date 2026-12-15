@@ -153,7 +153,9 @@ export function renderRustExpressionModule(
   }
   // Each entry's value, then the parameter reads of those that have parameters, each recording
   // which entry it reads for.
-  const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))
+  const reads = planned.flatMap((item, index) =>
+    item.reads.map((bind, at) => ({ index, at, bind })),
+  )
   // Each domain a parameter holds inside a value, checked by an entry of its own.
   const domainReads = new Map<number, { read: EvalExpression; type: string }>()
   for (const item of bound)
@@ -166,10 +168,10 @@ export function renderRustExpressionModule(
         type: 'pg_catalog.bytea',
         ...checkRustValueEntryNames('expression', analysis.query.name),
       })),
-      ...reads.map(({ index, bind }) => ({
+      ...reads.map(({ index, at, bind }) => ({
         expression: bind,
         type: 'pg_catalog.bytea',
-        ...checkRustValueEntryNames('bind', ordered[index]!.query.name),
+        ...checkRustValueEntryNames('bind', ordered[index]!.query.name, String(at)),
       })),
       ...[...domainReads].map(([oid, { read, type }]) => ({
         expression: { kind: 'eval-scalar' as const, expression: read },
@@ -186,9 +188,10 @@ export function renderRustExpressionModule(
       return [oid, item.kind === 'supported' ? item.entryName : null] as const
     }),
   )
-  const bindEntries = new Map(
-    reads.map(({ index }, at) => [index, group.values[ordered.length + at]!] as const),
-  )
+  // Each entry's parameter reads, in parameter order.
+  const bindEntries = new Map<number, (typeof group.values)[number][]>()
+  for (const [at, { index }] of reads.entries())
+    bindEntries.set(index, [...(bindEntries.get(index) ?? []), group.values[ordered.length + at]!])
   for (const [position, entry] of group.values.slice(0, ordered.length + reads.length).entries()) {
     const index = position < ordered.length ? position : reads[position - ordered.length]!.index
     if (entry.kind === 'unsupported')
@@ -316,11 +319,12 @@ export function renderRustExpressionModule(
     }
 
     const statements: RustStatement[] = []
-    const bindEntry = bindEntries.get(index)
-    const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+    const readings = (bindEntries.get(index) ?? []).flatMap((item) =>
+      item.kind === 'supported' ? [item] : [],
+    )
     // Every parameter an entry reads, each received once for both entries.
     const inputs = new Map<string, RustExpression>()
-    const read = [...(reading?.inputs ?? []), ...entry.inputs].filter(
+    const read = [...readings.flatMap((item) => item.inputs), ...entry.inputs].filter(
       (input, at, all) => all.findIndex((other) => other.name === input.name) === at,
     )
     for (const [position, input] of read.entries()) {
@@ -336,8 +340,14 @@ export function renderRustExpressionModule(
       const variable = `input_${position + 1}`
       const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
       const ty = rust.ref_(rust.call(rust.ident(typeFunction(parameter.oid))))
-      if (['composite', 'array', 'range', 'multirange'].includes(received.type.kind)) {
-        const reading = valueReader(received.type, input.type, readerContext)
+      // A domain parameter is received as domain_recv receives it, and a container as its
+      // receive function receives it, part by part.
+      const declared = described.get(parameter.oid)
+      if (
+        declared?.kind === 'domain' ||
+        ['composite', 'array', 'range', 'multirange'].includes(received.type.kind)
+      ) {
+        const reading = valueReader(declared ?? received.type, input.type, readerContext)
         if (typeof reading === 'string')
           return failure(
             'expression-unsupported',
@@ -419,8 +429,8 @@ export function renderRustExpressionModule(
             : called(item.requirementEntryName, item, copied),
       },
     ]
-    // The server reads every parameter before it plans the statement.
-    if (reading)
+    // The server reads every parameter, in turn, before it plans the statement.
+    for (const reading of readings)
       statements.push(
         rust.expression(
           rust.try(rust.call(rust.ident('expression_read'), ...answer(reading, true))),
@@ -473,6 +483,11 @@ export function renderRustExpressionModule(
       'pg_catalog.uuid:uuid::Uuid',
     ])
     const rustParamFact = (position: number): BinaryParameterInputFact => {
+      const fact = receivedParamFact(position)
+      const domainEntryName = domainEntries.get(parameters[position]!.oid)
+      return domainEntryName ? { ...fact, domainEntryName } : fact
+    }
+    const receivedParamFact = (position: number): BinaryParameterInputFact => {
       const param = parameters[position]!
       const nullable = !(analysis.contract.params[position]?.notNull ?? false)
       const received = expression.parameters.find((item) => item.number === position + 1)
@@ -559,7 +574,7 @@ export function renderRustExpressionModule(
     )
     const outcome = outcomeAnalyzer.analyzeBinaryExpression({
       entry,
-      bindEntry: reading,
+      bindEntries: readings,
       parameters: parameters.map((_, position) => rustParamFact(position)),
       outputNullable: !(analysis.contract.outputs[0]?.notNull ?? false),
       canOutputDecodeConversion,
@@ -896,6 +911,8 @@ function valueReader(
     const baseValueType = domainElementDefinition(valueType)?.base ?? valueType
     const inner = valueReader(base, baseValueType, readers, -1, whole)
     if (typeof inner === 'string') return inner
+    // The entry plans the domain's checks before it reads the value it is given, which fails it
+    // first, as domain_recv's setup fails before the base type's receive function reads a byte.
     return {
       roots: [...inner.roots, `checks::${entry}`],
       statements: (variable, bytes) => [

@@ -74,9 +74,9 @@ export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventId
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const read = expressionText(_checkRust.evaluateValueBindExpressionsValuesNexteventidHeglt(received1));
-    if (!read.ok)
-        return { ok: false, error: declaredFailure(read.error) };
+    const read1 = expressionText(_checkRust.evaluateValueBindExpressionsValuesNexteventid0Hjke3(received1));
+    if (!read1.ok)
+        return { ok: false, error: declaredFailure(read1.error) };
     const text = expressionText(_checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };

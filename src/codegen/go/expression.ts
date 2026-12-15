@@ -313,7 +313,9 @@ export function renderGoExpressionPackage(
   }
   // Each entry's value, then the parameter reads of those that have parameters, each recording
   // which entry it reads for.
-  const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))
+  const reads = planned.flatMap((item, index) =>
+    item.reads.map((bind, at) => ({ index, at, bind })),
+  )
   const group = prepareCheckRustValueGroup(
     [
       ...ordered.map((analysis, index) => ({
@@ -321,17 +323,18 @@ export function renderGoExpressionPackage(
         type: 'pg_catalog.text',
         ...checkRustValueEntryNames('expression', analysis.query.name),
       })),
-      ...reads.map(({ index, bind }) => ({
+      ...reads.map(({ index, at, bind }) => ({
         expression: bind,
         type: 'pg_catalog.text',
-        ...checkRustValueEntryNames('bind', ordered[index]!.query.name),
+        ...checkRustValueEntryNames('bind', ordered[index]!.query.name, String(at)),
       })),
     ],
     executionContext,
   )
-  const bindEntries = new Map(
-    reads.map(({ index }, at) => [index, group.values[ordered.length + at]!] as const),
-  )
+  // Each entry's parameter reads, in parameter order.
+  const bindEntries = new Map<number, (typeof group.values)[number][]>()
+  for (const [at, { index }] of reads.entries())
+    bindEntries.set(index, [...(bindEntries.get(index) ?? []), group.values[ordered.length + at]!])
   for (const [position, entry] of group.values.entries()) {
     const index = position < ordered.length ? position : reads[position - ordered.length]!.index
     if (entry.kind === 'unsupported')
@@ -518,11 +521,12 @@ export function renderGoExpressionPackage(
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
     const result = nullableGoType(valueType.type, notNull, config)
     addGoNullImport(imports, config, options.context, result)
-    const bindEntry = bindEntries.get(index)
-    const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+    const readings = (bindEntries.get(index) ?? []).flatMap((item) =>
+      item.kind === 'supported' ? [item] : [],
+    )
     const outcome = outcomeAnalyzer.analyzeTextExpression({
       entry,
-      bindEntry: reading,
+      bindEntries: readings,
       executionContext,
       parameters: fields.map((field, position): TextParameterInputFact => {
         const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
@@ -556,7 +560,9 @@ export function renderGoExpressionPackage(
     }
     // Every parameter an entry reads, each converted once for both entries.
     const inputNames = [
-      ...new Set([...(reading?.inputs ?? []), ...entry.inputs].map((input) => input.name)),
+      ...new Set(
+        [...readings.flatMap((item) => item.inputs), ...entry.inputs].map((input) => input.name),
+      ),
     ]
     const inputs = inputNames.map((input, position) => {
       const field = fields[Number(input.slice(1)) - 1]
@@ -667,7 +673,11 @@ export function renderGoExpressionPackage(
         ]
       }),
       // The server reads every parameter before it plans the statement.
-      ...(reading ? [go.assign([id('_'), rawErr], [textOf(reading)], '='), onRawErr()] : []),
+      // The server reads every parameter, in turn, before it plans the statement.
+      ...readings.flatMap((reading) => [
+        go.assign([id('_'), rawErr], [textOf(reading)], '='),
+        onRawErr(),
+      ]),
       go.assign([text, rawErr], [textOf(entry)]),
       onRawErr(),
       go.assign([id('value'), rawErr], [go.call(id(reader), [text])], '='),

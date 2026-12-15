@@ -110,9 +110,12 @@ export function isLate(params: IsLateParams): pgsid.Result<IsLateValue, IsLateEr
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
     const received2 = _checkRustOperations.textrecvDf5v(input2.value, false, false);
-    const read = expressionText(_checkRust.evaluateValueBindExpressionsValuesIslateH2xnm(received1, received2));
-    if (!read.ok)
-        return { ok: false, error: declaredFailure(read.error) };
+    const read1 = expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate0H3qb0(received1));
+    if (!read1.ok)
+        return { ok: false, error: declaredFailure(read1.error) };
+    const read2 = expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate1H8qoi(received2));
+    if (!read2.ok)
+        return { ok: false, error: declaredFailure(read2.error) };
     const text = expressionText(_checkRust.evaluateValueExpressionExpressionsValuesIslateH5gmy(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };

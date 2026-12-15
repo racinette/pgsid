@@ -6,6 +6,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { plannedExpressionFunction } from '../../src/query/expression-functions.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-names.js'
+import type { EvalExpression } from '../../src/sql-semantics/eval-expressions.js'
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   createExpressionModuleOutcomeAnalyzer,
@@ -16,6 +17,7 @@ import {
   type BinaryParameterInputFact,
   type EncodedTextFact,
   type ExpressionOutcomeSummary,
+  type SupportedExpressionEntry,
   type TextParameterInputFact,
 } from '../../src/codegen/shared/expression-outcomes.js'
 
@@ -272,7 +274,7 @@ sql:
           throw new Error(`${a.query.name} was refused: ${planned.reason}`)
         return planned
       })
-      const textReads = textPlanned.flatMap((p, i) => (p.bind ? [{ i, bind: p.bind }] : []))
+      const textReads = textPlanned.flatMap((p, i) => p.reads.map((bind, at) => ({ i, at, bind })))
       const textGroup = prepareCheckRustValueGroup(
         [
           ...ordered.map((a, i) => ({
@@ -280,17 +282,19 @@ sql:
             type: 'pg_catalog.text',
             ...checkRustValueEntryNames('expression', a.query.name),
           })),
-          ...textReads.map(({ i, bind }) => ({
+          ...textReads.map(({ i, at, bind }) => ({
             expression: bind,
             type: 'pg_catalog.text',
-            ...checkRustValueEntryNames('bind', ordered[i]!.query.name),
+            ...checkRustValueEntryNames('bind', ordered[i]!.query.name, String(at)),
           })),
         ],
         context,
       )
-      const textBindMap = new Map(
-        textReads.map(({ i }, at) => [i, textGroup.values[ordered.length + at]!]),
-      )
+      const textBindMap = new Map<number, SupportedExpressionEntry[]>()
+      for (const [at, { i }] of textReads.entries()) {
+        const read = textGroup.values[ordered.length + at]!
+        if (read.kind === 'supported') textBindMap.set(i, [...(textBindMap.get(i) ?? []), read])
+      }
       const textAnalyzer = createExpressionModuleOutcomeAnalyzer(textGroup.parts!)
 
       const goFactForBase = (name: string): EncodedTextFact =>
@@ -349,7 +353,7 @@ sql:
           a.query.name,
           textAnalyzer.analyzeTextExpression({
             entry,
-            bindEntry: bind?.kind === 'supported' ? bind : null,
+            bindEntries: bind ?? [],
             executionContext: context,
             parameters: goParams,
             outputNullness,
@@ -371,7 +375,7 @@ sql:
           a.query.name,
           textAnalyzer.analyzeTextExpression({
             entry,
-            bindEntry: bind?.kind === 'supported' ? bind : null,
+            bindEntries: bind ?? [],
             executionContext: context,
             parameters: tsParams,
             outputNullness,
@@ -477,7 +481,15 @@ sql:
           throw new Error(`${a.query.name} was refused: ${planned.reason}`)
         return planned
       })
-      const binReads = binPlanned.flatMap((p, i) => (p.bind ? [{ i, bind: p.bind }] : []))
+      const binReads = binPlanned.flatMap((p, i) => p.reads.map((bind, at) => ({ i, at, bind })))
+      // Each domain a parameter is or holds, checked by an entry of its own, as Rust generates it.
+      const domainReads = new Map<number, { read: EvalExpression; type: string }>()
+      for (const a of ordered) {
+        const b = a.expressionBindings?.binary
+        if (b?.kind === 'bound')
+          for (const { oid, read, type } of b.function.domainReads)
+            if (!domainReads.has(oid)) domainReads.set(oid, { read, type })
+      }
       const binGroup = prepareCheckRustValueGroup(
         [
           ...ordered.map((a, i) => ({
@@ -485,17 +497,30 @@ sql:
             type: 'pg_catalog.bytea',
             ...checkRustValueEntryNames('expression', a.query.name),
           })),
-          ...binReads.map(({ i, bind }) => ({
+          ...binReads.map(({ i, at, bind }) => ({
             expression: bind,
             type: 'pg_catalog.bytea',
-            ...checkRustValueEntryNames('bind', ordered[i]!.query.name),
+            ...checkRustValueEntryNames('bind', ordered[i]!.query.name, String(at)),
+          })),
+          ...[...domainReads].map(([oid, { read, type }]) => ({
+            expression: { kind: 'eval-scalar' as const, expression: read },
+            type,
+            ...checkRustValueEntryNames('domain', String(oid)),
           })),
         ],
         context,
       )
-      const binBindMap = new Map(
-        binReads.map(({ i }, at) => [i, binGroup.values[ordered.length + at]!]),
+      const domainEntries = new Map(
+        [...domainReads.keys()].map((oid, at) => {
+          const item = binGroup.values[ordered.length + binReads.length + at]!
+          return [oid, item.kind === 'supported' ? item.entryName : undefined] as const
+        }),
       )
+      const binBindMap = new Map<number, SupportedExpressionEntry[]>()
+      for (const [at, { i }] of binReads.entries()) {
+        const read = binGroup.values[ordered.length + at]!
+        if (read.kind === 'supported') binBindMap.set(i, [...(binBindMap.get(i) ?? []), read])
+      }
       const binAnalyzer = createExpressionModuleOutcomeAnalyzer(binGroup.parts!)
 
       const rustOutcomes = new Map<string, ExpressionOutcomeSummary>()
@@ -525,13 +550,18 @@ sql:
                 ? { rustName: 'sql__pg_catalog__textrecv__df5v', extraArgs: [true, true] }
                 : undefined,
             describedType: base,
+            ...(domainEntries.get(a.description?.parameterTypeOids?.[idx] ?? 0)
+              ? {
+                  domainEntryName: domainEntries.get(a.description?.parameterTypeOids?.[idx] ?? 0)!,
+                }
+              : {}),
           }
         })
         rustOutcomes.set(
           a.query.name,
           binAnalyzer.analyzeBinaryExpression({
             entry,
-            bindEntry: bind?.kind === 'supported' ? bind : null,
+            bindEntries: bind ?? [],
             parameters: params,
             outputNullable: !(a.contract.outputs[0]?.notNull ?? false),
             canOutputDecodeConversion: false,

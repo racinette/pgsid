@@ -30,6 +30,7 @@ CREATE TYPE positiverange AS RANGE (subtype = positive_float);
 CREATE DOMAIN short_text AS text CHECK (length(VALUE) < 4);
 CREATE TYPE nest AS (p pair, items integer[], span int4range, tags short_text[]);
 CREATE DOMAIN xml_doc AS xml;
+CREATE DOMAIN unplannable AS text CHECK (length(VALUE) > 1 / 0);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -202,6 +203,13 @@ const expressions: Record<string, string> = {
   Docs: '@d::xml[]',
   Doc: '@d::xml_doc',
   Paths: '@p::jsonpath[]',
+  // domain_recv plans the domain's checks before the base type's receive function reads a byte,
+  // so a check whose planning fails fails every value, NULL and bytes textrecv refuses included,
+  // and each element of an array, but no array without one.
+  Unplannable: '@t::unplannable',
+  Unplannables: '@t::unplannable[]',
+  // Each parameter is read in turn, the second's domain planned once the first is read.
+  UnplannableSecond: '@a::text || @t::unplannable',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -564,6 +572,19 @@ const cases: [string, Parameter[]][] = [
   ['Doc', ['<a>é</a>']],
   ['Doc', [{ rust: 'Some(db::public::XmlDoc(db::pgsid::Xml("<a/>\\0".to_owned())))' }]],
   ['Paths', ['{$.a}']],
+  ['Unplannable', [{ rust: 'Some(db::public::Unplannable("abc".to_owned()))' }]],
+  ['Unplannable', [{ rust: 'Some(db::public::Unplannable("a\\0".to_owned()))' }]],
+  ['Unplannable', [{ rust: 'None' }]],
+  ['Unplannables', [{ rust: 'Some(vec![Some(db::public::Unplannable("a\\0".to_owned()))])' }]],
+  ['Unplannables', [{ rust: 'Some(vec![None])' }]],
+  ['Unplannables', [{ rust: 'Some(vec![])' }]],
+  [
+    'UnplannableSecond',
+    [
+      { rust: 'Some("a\\0".to_owned())' },
+      { rust: 'Some(db::public::Unplannable("ok".to_owned()))' },
+    ],
+  ],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -785,7 +806,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 182 60 1')
+    expect(result.stdout).toContain('outcomes 183 66 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

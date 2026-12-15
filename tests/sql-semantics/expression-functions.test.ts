@@ -16,6 +16,7 @@ import { writeGoModule } from '../support/go-module.js'
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
 CREATE TYPE pair AS (left_side integer, right_side text);
+CREATE DOMAIN unplannable AS text CHECK (length(VALUE) > 1 / 0);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -124,6 +125,10 @@ const expressions: Record<string, string> = {
   AboveAnd: "@n::positive > '1' AND true",
   // A boolean the parser computes from a literal is a constant the planner reads.
   Truthy: "@a::boolean = 'true'",
+  // The server converts each parameter's text in turn, then reads it with its type's input; a
+  // domain's plans its checks first.
+  Unplannable: '@t::unplannable',
+  UnplannableSecond: '@a::text || @t::unplannable',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -394,6 +399,11 @@ describe('expression functions in TypeScript', () => {
     ['Searched', [{ q: 'a\u0000' }]],
     ['Granted', [{ a: '=r/\u0000postgres' }]],
     ['Label', [{ mood: 'calm\u0000' }]],
+    ['Unplannable', [{ t: 'abc' }]],
+    ['Unplannable', [{ t: 'a\u0000' }]],
+    ['Unplannable', [{ t: null }]],
+    ['UnplannableSecond', [{ a: 'a\u0000', t: 'ok' }]],
+    ['UnplannableSecond', [{ a: 'a', t: 'ok' }]],
     ['Located', [{ x: 1.5, y: -2 }]],
     ['Logged', [{ lsn: '16/B374D848' }]],
     ['Member', [{ n: 2, m: 5 }]],
@@ -493,7 +503,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 114, errors: 37 })
+    expect(outcomes).toEqual({ values: 114, errors: 42 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -764,6 +774,11 @@ const goCases: [string, (string | null)[]][] = [
   ['Built', ['1', 'one']],
   // A NUL in any parameter's text is refused before the type's input reads it.
   ['Greeting', ['a\u0000b']],
+  ['Unplannable', ['abc']],
+  ['Unplannable', ['a\u0000']],
+  ['Unplannable', [null]],
+  ['UnplannableSecond', ['a\u0000', 'ok']],
+  ['UnplannableSecond', ['a', 'ok']],
   ['Length', ['h\u00e9\u0000']],
   ['Parsed', ['4\u00002']],
   ['Built', ['1', 'o\u0000ne']],
@@ -906,7 +921,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 110, errors: 35 })
+    expect(outcomes).toEqual({ values: 110, errors: 40 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

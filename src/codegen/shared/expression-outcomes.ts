@@ -1937,6 +1937,8 @@ export interface BinaryParameterInputFact {
   }
   /** Described PG type (for array/composite/domain receive analysis when needed). */
   readonly describedType?: DescribedType
+  /** The entry checking a domain parameter's value once received, which the input then holds. */
+  readonly domainEntryName?: string
 }
 
 export interface SupportedExpressionEntry {
@@ -1963,7 +1965,7 @@ export class ExpressionModuleOutcomeAnalyzer {
    */
   analyzeTextExpression(options: {
     readonly entry: SupportedExpressionEntry
-    readonly bindEntry: SupportedExpressionEntry | null
+    readonly bindEntries: readonly SupportedExpressionEntry[]
     readonly executionContext: CheckExecutionContext
     readonly parameters: readonly TextParameterInputFact[]
     readonly outputNullness: 'value' | 'nullable' | 'null'
@@ -1978,7 +1980,7 @@ export class ExpressionModuleOutcomeAnalyzer {
     let inputUnsupported = false
 
     const usedInputs = new Set<string>([
-      ...(options.bindEntry?.inputs ?? []).map((i) => i.name),
+      ...options.bindEntries.flatMap((entry) => entry.inputs.map((i) => i.name)),
       ...options.entry.inputs.map((i) => i.name),
     ])
 
@@ -2002,15 +2004,17 @@ export class ExpressionModuleOutcomeAnalyzer {
     }
 
     const valSummary = evalEntry(options.entry)
-    const bindSummary = options.bindEntry ? evalEntry(options.bindEntry) : null
+    const bindSummaries = options.bindEntries.map(evalEntry)
 
-    const database = valSummary.database || (bindSummary?.database ?? false)
+    const database = valSummary.database || bindSummaries.some((item) => item.database)
     const unsupported =
-      inputUnsupported || valSummary.unsupported || (bindSummary?.unsupported ?? false)
-    const openSqlError = valSummary.openSqlError || (bindSummary?.openSqlError ?? false)
+      inputUnsupported || valSummary.unsupported || bindSummaries.some((item) => item.unsupported)
+    const openSqlError = valSummary.openSqlError || bindSummaries.some((item) => item.openSqlError)
     const sqlCodes = openSqlError
       ? []
-      : [...new Set([...valSummary.sqlCodes, ...(bindSummary?.sqlCodes ?? [])])].sort()
+      : [
+          ...new Set([...valSummary.sqlCodes, ...bindSummaries.flatMap((item) => item.sqlCodes)]),
+        ].sort()
 
     // Output conversion error: decode can throw, or NULL returned for non-null type, or value returned for always-null type.
     const outputNullMismatch =
@@ -2035,7 +2039,7 @@ export class ExpressionModuleOutcomeAnalyzer {
    */
   analyzeBinaryExpression(options: {
     readonly entry: SupportedExpressionEntry
-    readonly bindEntry: SupportedExpressionEntry | null
+    readonly bindEntries: readonly SupportedExpressionEntry[]
     readonly parameters: readonly BinaryParameterInputFact[]
     readonly outputNullable: boolean
     readonly canOutputDecodeConversion: boolean
@@ -2045,13 +2049,15 @@ export class ExpressionModuleOutcomeAnalyzer {
     let inputUnsupported = false
 
     const allInputs = new Map<string, string>()
-    for (const inp of [...(options.bindEntry?.inputs ?? []), ...options.entry.inputs]) {
+    for (const inp of [
+      ...options.bindEntries.flatMap((entry) => entry.inputs),
+      ...options.entry.inputs,
+    ]) {
       if (!allInputs.has(inp.name)) allInputs.set(inp.name, inp.type)
     }
 
     const resolveParamEnumName = (inputName: string): string | null => {
-      for (const target of [options.entry, options.bindEntry]) {
-        if (!target) continue
+      for (const target of [options.entry, ...options.bindEntries]) {
         const pIdx = target.inputs.findIndex((i) => i.name === inputName)
         if (pIdx < 0) continue
         const fn = this.analyzer.getFunction(target.entryName)
@@ -2146,6 +2152,13 @@ export class ExpressionModuleOutcomeAnalyzer {
           )
         }
       }
+      if (param.domainEntryName)
+        receivedByInput.set(
+          inputName,
+          this.analyzer.analyzeFunction(param.domainEntryName, [
+            receivedByInput.get(inputName) ?? OPAQUE,
+          ]),
+        )
     }
 
     const evalEntry = (target: SupportedExpressionEntry) => {
@@ -2154,15 +2167,17 @@ export class ExpressionModuleOutcomeAnalyzer {
     }
 
     const valSummary = evalEntry(options.entry)
-    const bindSummary = options.bindEntry ? evalEntry(options.bindEntry) : null
+    const bindSummaries = options.bindEntries.map(evalEntry)
 
-    const database = valSummary.database || (bindSummary?.database ?? false)
+    const database = valSummary.database || bindSummaries.some((item) => item.database)
     const unsupported =
-      inputUnsupported || valSummary.unsupported || (bindSummary?.unsupported ?? false)
-    const openSqlError = valSummary.openSqlError || (bindSummary?.openSqlError ?? false)
+      inputUnsupported || valSummary.unsupported || bindSummaries.some((item) => item.unsupported)
+    const openSqlError = valSummary.openSqlError || bindSummaries.some((item) => item.openSqlError)
     const sqlCodes = openSqlError
       ? []
-      : [...new Set([...valSummary.sqlCodes, ...(bindSummary?.sqlCodes ?? [])])].sort()
+      : [
+          ...new Set([...valSummary.sqlCodes, ...bindSummaries.flatMap((item) => item.sqlCodes)]),
+        ].sort()
 
     // Output conversion error: FromSql error or WasNull when Rust output type is non-Option.
     const outputNullMismatch = !options.outputNullable && valSummary.null

@@ -58,7 +58,7 @@ export function evaluateValueExpressionExpressionsValuesNexteventidHfs9r(input0:
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesNexteventidHeglt(input0: checkruntime.TextValue): checkruntime.TextValue {
+export function evaluateValueBindExpressionsValuesNexteventid0Hjke3(input0: checkruntime.TextValue): checkruntime.TextValue {
     try {
         const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
         let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
@@ -218,102 +218,95 @@ export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: 
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesEventlabelHm8vc(input0: checkruntime.TextValue, input1: checkruntime.TextValue): checkruntime.TextValue {
+export function evaluateValueBindExpressionsValuesEventlabel0Hm9s5(input0: checkruntime.TextValue): checkruntime.TextValue {
     const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
     let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
     let caseResult2: checkruntime.TextValue = checkruntime.textUnknown();
-    const undecidedSet3: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
-    let undecidedGuard4: checkruntime.CheckOutcome = checkruntime.checkFromBool(undecidedSet3);
-    let undecidedStop5: checkruntime.CheckOutcome = checkruntime.checkUnknown();
-    const arrayValueNullness6: checkruntime.BoolValue = checkruntime.textIsNull(input0);
-    const arrayValueValidity7: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness6, true);
-    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity7);
-    const arrayValueNullness8: checkruntime.BoolValue = checkruntime.textIsNull(input0);
-    const arrayValueValidity9: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness8, true);
-    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity9);
-    const arrayValueNullness10: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueNullness3: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity4: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness3, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
+    const arrayValueNullness5: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity6: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness5, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity6);
+    const arrayValueNullness7: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity8: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness7, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity8);
+    const value9: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueNullness10: checkruntime.BoolValue = checkruntime.boolIsNull(value9);
     const arrayValueValidity11: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness10, true);
     expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity11);
-    const value12: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const value12: checkruntime.BoolValue = checkruntime.boolIsNull(value9);
     const arrayValueNullness13: checkruntime.BoolValue = checkruntime.boolIsNull(value12);
     const arrayValueValidity14: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness13, true);
     expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity14);
-    const value15: checkruntime.BoolValue = checkruntime.boolIsNull(value12);
-    const arrayValueNullness16: checkruntime.BoolValue = checkruntime.boolIsNull(value15);
-    const arrayValueValidity17: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness16, true);
-    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity17);
-    const caseGuard18: checkruntime.CheckOutcome = checkruntime.checkFromBool(value15);
-    if (checkruntime.arrayValidityUnknown(caseGuard18)) {
-        undecidedGuard4 = caseGuard18;
+    const caseGuard15: checkruntime.CheckOutcome = checkruntime.checkFromBool(value12);
+    if (checkruntime.caseGuardStops(caseGuard15)) {
+        caseResult2 = checkruntime.textFromCaseGuard(caseGuard15);
     }
-    if (checkruntime.caseGuardStops(caseGuard18)) {
-        caseResult2 = checkruntime.textFromCaseGuard(caseGuard18);
-    }
-    else if (checkruntime.caseGuardTakes(caseGuard18)) {
-        const value19: checkruntime.TextValue = checkruntime.textNull();
-        caseResult2 = value19;
+    else if (checkruntime.caseGuardTakes(caseGuard15)) {
+        const value16: checkruntime.TextValue = checkruntime.textNull();
+        caseResult2 = value16;
     }
     else {
-        const arrayValueNullness20: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-        const arrayValueValidity21: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness20, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity21);
-        const arrayValueNullness22: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-        const arrayValueValidity23: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness22, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity23);
-        const arrayValueNullness24: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-        const arrayValueValidity25: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness24, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity25);
-        const value26: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-        const arrayValueNullness27: checkruntime.BoolValue = checkruntime.boolIsNull(value26);
-        const arrayValueValidity28: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness27, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity28);
-        const value29: checkruntime.BoolValue = checkruntime.boolIsNull(value26);
-        const arrayValueNullness30: checkruntime.BoolValue = checkruntime.boolIsNull(value29);
-        const arrayValueValidity31: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness30, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity31);
-        const caseGuard32: checkruntime.CheckOutcome = checkruntime.checkFromBool(value29);
-        if (checkruntime.arrayValidityUnknown(caseGuard32)) {
-            undecidedGuard4 = caseGuard32;
-            undecidedStop5 = checkruntime.checkFromBool(undecidedSet3);
-        }
-        if (checkruntime.caseGuardStops(caseGuard32)) {
-            caseResult2 = checkruntime.textFromCaseGuard(caseGuard32);
-        }
-        else if (checkruntime.caseGuardTakes(caseGuard32)) {
-            const value33: checkruntime.TextValue = checkruntime.textNull();
-            caseResult2 = value33;
-        }
-        else {
-            const value34: checkruntime.TextValue = checkruntime.textNull();
-            caseResult2 = value34;
-        }
+        const value17: checkruntime.TextValue = checkruntime.textNull();
+        caseResult2 = value17;
     }
-    if (checkruntime.arrayValidityUnknown(undecidedGuard4)) {
-        const arrayChoiceStart35: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
-        let arrayChoicePotential36: checkruntime.CheckOutcome = checkruntime.checkFromBool(arrayChoiceStart35);
-        let undecidedReaching38: checkruntime.CheckOutcome = checkruntime.checkFromBool(undecidedSet3);
-        if (checkruntime.caseGuardTakes(undecidedStop5)) {
-            undecidedReaching38 = checkruntime.checkUnknown();
-        }
-        if (checkruntime.caseGuardTakes(undecidedReaching38)) {
-            const arrayChoiceNullness39: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-            const arrayChoiceInput40: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayChoiceNullness39, true);
-            arrayChoicePotential36 = checkruntime.arrayValidityFinish(arrayChoicePotential36, arrayChoiceInput40);
-        }
-        const arrayChoicePossible41: checkruntime.CheckOutcome = checkruntime.arrayValidityPossibleUnder(arrayChoicePotential36, undecidedGuard4);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayChoicePossible41);
+    const arrayValueNullness18: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+    const arrayValueValidity19: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness18, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity19);
+    const entryValueNull21: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+    const entryValueState22: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull21);
+    const entryValidity23: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState22);
+    let entryResult20: checkruntime.TextValue = caseResult2;
+    if (checkruntime.caseGuardStops(entryValidity23)) {
+        entryResult20 = checkruntime.textFromCaseGuard(entryValidity23);
     }
-    const arrayValueNullness42: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
-    const arrayValueValidity43: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness42, true);
-    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity43);
-    const entryValueNull45: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
-    const entryValueState46: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull45);
-    const entryValidity47: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState46);
-    let entryResult44: checkruntime.TextValue = caseResult2;
-    if (checkruntime.caseGuardStops(entryValidity47)) {
-        entryResult44 = checkruntime.textFromCaseGuard(entryValidity47);
+    return entryResult20;
+}
+export function evaluateValueBindExpressionsValuesEventlabel1H4gmf(input0: checkruntime.TextValue): checkruntime.TextValue {
+    const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
+    let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
+    let caseResult2: checkruntime.TextValue = checkruntime.textUnknown();
+    const arrayValueNullness3: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity4: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness3, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
+    const arrayValueNullness5: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity6: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness5, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity6);
+    const arrayValueNullness7: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueValidity8: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness7, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity8);
+    const value9: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+    const arrayValueNullness10: checkruntime.BoolValue = checkruntime.boolIsNull(value9);
+    const arrayValueValidity11: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness10, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity11);
+    const value12: checkruntime.BoolValue = checkruntime.boolIsNull(value9);
+    const arrayValueNullness13: checkruntime.BoolValue = checkruntime.boolIsNull(value12);
+    const arrayValueValidity14: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness13, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity14);
+    const caseGuard15: checkruntime.CheckOutcome = checkruntime.checkFromBool(value12);
+    if (checkruntime.caseGuardStops(caseGuard15)) {
+        caseResult2 = checkruntime.textFromCaseGuard(caseGuard15);
     }
-    return entryResult44;
+    else if (checkruntime.caseGuardTakes(caseGuard15)) {
+        const value16: checkruntime.TextValue = checkruntime.textNull();
+        caseResult2 = value16;
+    }
+    else {
+        const value17: checkruntime.TextValue = checkruntime.textNull();
+        caseResult2 = value17;
+    }
+    const arrayValueNullness18: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+    const arrayValueValidity19: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness18, true);
+    expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity19);
+    const entryValueNull21: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+    const entryValueState22: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull21);
+    const entryValidity23: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState22);
+    let entryResult20: checkruntime.TextValue = caseResult2;
+    if (checkruntime.caseGuardStops(entryValidity23)) {
+        entryResult20 = checkruntime.textFromCaseGuard(entryValidity23);
+    }
+    return entryResult20;
 }
 export function evaluateValueExpressionExpressionsValuesIslateH5gmy(input0: checkruntime.TextValue, input1: checkruntime.TextValue): checkruntime.TextValue {
     try {
@@ -425,105 +418,97 @@ export function evaluateValueExpressionExpressionsValuesIslateH5gmy(input0: chec
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesIslateH2xnm(input0: checkruntime.TextValue, input1: checkruntime.TextValue): checkruntime.TextValue {
+export function evaluateValueBindExpressionsValuesIslate0H3qb0(input0: checkruntime.TextValue): checkruntime.TextValue {
     try {
         const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
         let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
         let caseResult2: checkruntime.TextValue = checkruntime.textUnknown();
-        const undecidedSet3: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
-        let undecidedGuard4: checkruntime.CheckOutcome = checkruntime.checkFromBool(undecidedSet3);
-        let undecidedStop5: checkruntime.CheckOutcome = checkruntime.checkUnknown();
-        let undecidedStop6: checkruntime.CheckOutcome = checkruntime.checkUnknown();
-        const arrayValueNullness7: checkruntime.BoolValue = checkruntime.textIsNull(input0);
-        const arrayValueValidity8: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness7, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity8);
-        const value9: checkruntime.TimestamptzValue = pg_catalog.timestamptzFromTextZone(input0, 0, false, false);
-        const arrayValueNullness10: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value9);
-        const arrayValueValidity11: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness10, false);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity11);
-        const value12: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value9);
-        const arrayValueNullness13: checkruntime.BoolValue = checkruntime.boolIsNull(value12);
-        const arrayValueValidity14: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness13, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity14);
-        const value15: checkruntime.BoolValue = checkruntime.boolIsNull(value12);
-        const arrayValueNullness16: checkruntime.BoolValue = checkruntime.boolIsNull(value15);
-        const arrayValueValidity17: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness16, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity17);
-        const caseGuard18: checkruntime.CheckOutcome = checkruntime.checkFromBool(value15);
-        if (checkruntime.arrayValidityUnknown(caseGuard18)) {
-            undecidedGuard4 = caseGuard18;
-            undecidedStop5 = checkruntime.checkFromBool(undecidedSet3);
+        const arrayValueNullness3: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+        const arrayValueValidity4: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness3, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
+        const value5: checkruntime.TimestamptzValue = pg_catalog.timestamptzFromTextZone(input0, 0, false, false);
+        const arrayValueNullness6: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value5);
+        const arrayValueValidity7: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness6, false);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity7);
+        const value8: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value5);
+        const arrayValueNullness9: checkruntime.BoolValue = checkruntime.boolIsNull(value8);
+        const arrayValueValidity10: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness9, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity10);
+        const value11: checkruntime.BoolValue = checkruntime.boolIsNull(value8);
+        const arrayValueNullness12: checkruntime.BoolValue = checkruntime.boolIsNull(value11);
+        const arrayValueValidity13: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness12, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity13);
+        const caseGuard14: checkruntime.CheckOutcome = checkruntime.checkFromBool(value11);
+        if (checkruntime.caseGuardStops(caseGuard14)) {
+            caseResult2 = checkruntime.textFromCaseGuard(caseGuard14);
         }
-        if (checkruntime.caseGuardStops(caseGuard18)) {
-            caseResult2 = checkruntime.textFromCaseGuard(caseGuard18);
-        }
-        else if (checkruntime.caseGuardTakes(caseGuard18)) {
-            const value19: checkruntime.TextValue = checkruntime.textNull();
-            caseResult2 = value19;
+        else if (checkruntime.caseGuardTakes(caseGuard14)) {
+            const value15: checkruntime.TextValue = checkruntime.textNull();
+            caseResult2 = value15;
         }
         else {
-            const arrayValueNullness20: checkruntime.BoolValue = checkruntime.textIsNull(input1);
-            const arrayValueValidity21: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness20, true);
-            expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity21);
-            const value22: checkruntime.TimestamptzValue = pg_catalog.timestamptzFromTextZone(input1, 0, false, false);
-            const arrayValueNullness23: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value22);
-            const arrayValueValidity24: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness23, false);
-            expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity24);
-            const value25: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value22);
-            const arrayValueNullness26: checkruntime.BoolValue = checkruntime.boolIsNull(value25);
-            const arrayValueValidity27: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness26, true);
-            expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity27);
-            const value28: checkruntime.BoolValue = checkruntime.boolIsNull(value25);
-            const arrayValueNullness29: checkruntime.BoolValue = checkruntime.boolIsNull(value28);
-            const arrayValueValidity30: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness29, true);
-            expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity30);
-            const caseGuard31: checkruntime.CheckOutcome = checkruntime.checkFromBool(value28);
-            if (checkruntime.arrayValidityUnknown(caseGuard31)) {
-                undecidedGuard4 = caseGuard31;
-                undecidedStop6 = checkruntime.checkFromBool(undecidedSet3);
-            }
-            if (checkruntime.caseGuardStops(caseGuard31)) {
-                caseResult2 = checkruntime.textFromCaseGuard(caseGuard31);
-            }
-            else if (checkruntime.caseGuardTakes(caseGuard31)) {
-                const value32: checkruntime.TextValue = checkruntime.textNull();
-                caseResult2 = value32;
-            }
-            else {
-                const value33: checkruntime.TextValue = checkruntime.textNull();
-                caseResult2 = value33;
-            }
+            const value16: checkruntime.TextValue = checkruntime.textNull();
+            caseResult2 = value16;
         }
-        if (checkruntime.arrayValidityUnknown(undecidedGuard4)) {
-            const arrayChoiceStart34: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
-            let arrayChoicePotential35: checkruntime.CheckOutcome = checkruntime.checkFromBool(arrayChoiceStart34);
-            let undecidedProbing36: checkruntime.CheckOutcome = checkruntime.checkUnknown();
-            if (checkruntime.caseGuardTakes(undecidedStop5)) {
-                undecidedProbing36 = checkruntime.checkFromBool(undecidedSet3);
-            }
-            if (checkruntime.caseGuardTakes(undecidedProbing36)) {
-                const value37: checkruntime.TimestamptzValue = pg_catalog.timestamptzFromTextZone(input1, 0, false, false);
-                const arrayChoiceNullness38: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value37);
-                const arrayChoiceInput39: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayChoiceNullness38, false);
-                arrayChoicePotential35 = checkruntime.arrayValidityFinish(arrayChoicePotential35, arrayChoiceInput39);
-            }
-            if (checkruntime.caseGuardTakes(undecidedStop6)) {
-                undecidedProbing36 = checkruntime.checkFromBool(undecidedSet3);
-            }
-            const arrayChoicePossible40: checkruntime.CheckOutcome = checkruntime.arrayValidityPossibleUnder(arrayChoicePotential35, undecidedGuard4);
-            expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayChoicePossible40);
+        const arrayValueNullness17: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+        const arrayValueValidity18: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness17, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity18);
+        const entryValueNull20: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+        const entryValueState21: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull20);
+        const entryValidity22: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState21);
+        let entryResult19: checkruntime.TextValue = caseResult2;
+        if (checkruntime.caseGuardStops(entryValidity22)) {
+            entryResult19 = checkruntime.textFromCaseGuard(entryValidity22);
         }
-        const arrayValueNullness41: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
-        const arrayValueValidity42: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness41, true);
-        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity42);
-        const entryValueNull44: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
-        const entryValueState45: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull44);
-        const entryValidity46: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState45);
-        let entryResult43: checkruntime.TextValue = caseResult2;
-        if (checkruntime.caseGuardStops(entryValidity46)) {
-            entryResult43 = checkruntime.textFromCaseGuard(entryValidity46);
+        return entryResult19;
+    }
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
+}
+export function evaluateValueBindExpressionsValuesIslate1H8qoi(input0: checkruntime.TextValue): checkruntime.TextValue {
+    try {
+        const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
+        let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
+        let caseResult2: checkruntime.TextValue = checkruntime.textUnknown();
+        const arrayValueNullness3: checkruntime.BoolValue = checkruntime.textIsNull(input0);
+        const arrayValueValidity4: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness3, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
+        const value5: checkruntime.TimestamptzValue = pg_catalog.timestamptzFromTextZone(input0, 0, false, false);
+        const arrayValueNullness6: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value5);
+        const arrayValueValidity7: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness6, false);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity7);
+        const value8: checkruntime.BoolValue = checkruntime.timestamptzIsNull(value5);
+        const arrayValueNullness9: checkruntime.BoolValue = checkruntime.boolIsNull(value8);
+        const arrayValueValidity10: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness9, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity10);
+        const value11: checkruntime.BoolValue = checkruntime.boolIsNull(value8);
+        const arrayValueNullness12: checkruntime.BoolValue = checkruntime.boolIsNull(value11);
+        const arrayValueValidity13: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness12, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity13);
+        const caseGuard14: checkruntime.CheckOutcome = checkruntime.checkFromBool(value11);
+        if (checkruntime.caseGuardStops(caseGuard14)) {
+            caseResult2 = checkruntime.textFromCaseGuard(caseGuard14);
         }
-        return entryResult43;
+        else if (checkruntime.caseGuardTakes(caseGuard14)) {
+            const value15: checkruntime.TextValue = checkruntime.textNull();
+            caseResult2 = value15;
+        }
+        else {
+            const value16: checkruntime.TextValue = checkruntime.textNull();
+            caseResult2 = value16;
+        }
+        const arrayValueNullness17: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+        const arrayValueValidity18: checkruntime.CheckOutcome = checkruntime.arrayValueValidity(arrayValueNullness17, true);
+        expressionValidity1 = checkruntime.arrayValidityFinish(expressionValidity1, arrayValueValidity18);
+        const entryValueNull20: checkruntime.BoolValue = checkruntime.textIsNull(caseResult2);
+        const entryValueState21: checkruntime.CheckOutcome = checkruntime.checkFromBool(entryValueNull20);
+        const entryValidity22: checkruntime.CheckOutcome = checkruntime.arrayValidityResult(expressionValidity1, entryValueState21);
+        let entryResult19: checkruntime.TextValue = caseResult2;
+        if (checkruntime.caseGuardStops(entryValidity22)) {
+            entryResult19 = checkruntime.textFromCaseGuard(entryValidity22);
+        }
+        return entryResult19;
     }
     catch (cause) {
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
@@ -583,7 +568,7 @@ export function evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(input0
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesRoundedscoreHeea5(input0: checkruntime.TextValue): checkruntime.TextValue {
+export function evaluateValueBindExpressionsValuesRoundedscore0H0acg(input0: checkruntime.TextValue): checkruntime.TextValue {
     try {
         const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
         let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);

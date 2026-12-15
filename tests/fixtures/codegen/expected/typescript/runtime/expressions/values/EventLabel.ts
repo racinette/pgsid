@@ -87,9 +87,12 @@ export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelVal
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
     const received2 = _checkRustOperations.textrecvDf5v(input2.value, false, false);
-    const read = expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabelHm8vc(received1, received2));
-    if (!read.ok)
-        return { ok: false, error: declaredFailure(read.error) };
+    const read1 = expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
+    if (!read1.ok)
+        return { ok: false, error: declaredFailure(read1.error) };
+    const read2 = expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
+    if (!read2.ok)
+        return { ok: false, error: declaredFailure(read2.error) };
     const text = expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };

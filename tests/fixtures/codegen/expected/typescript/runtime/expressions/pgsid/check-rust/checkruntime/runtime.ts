@@ -2945,43 +2945,6 @@ export function arrayValidityResult(validity: CheckOutcome, result: CheckOutcome
     }
     return result;
 }
-export function arrayValidityUnknown(input: CheckOutcome): boolean {
-    return equalCheckOutcome(input, { kind: "Unknown" }) || equalCheckOutcome(input, { kind: "Unimplemented" });
-}
-export function arrayValidityPossible(input: CheckOutcome): CheckOutcome {
-    let unresolvedFlavor: number = 0;
-    if (input.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (input.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    let conditionFlavor784: number = unresolvedFlavor;
-    if (input.kind === "Unknown") {
-        if (conditionFlavor784 < 1) {
-            conditionFlavor784 = langruntime.checkedI32(1);
-        }
-    }
-    if (input.kind === "Unimplemented") {
-        conditionFlavor784 = langruntime.checkedI32(2);
-    }
-    if (equalCheckOutcome(input, { kind: "Unknown" }) || equalCheckOutcome(input, { kind: "Unimplemented" })) {
-        return checkUnresolved(conditionFlavor784);
-    }
-    if (input.kind === "Error") {
-        return checkUnresolved(unresolvedFlavor);
-    }
-    return { kind: "True" };
-}
-export function arrayValidityPossibleUnder(input: CheckOutcome, guard: CheckOutcome): CheckOutcome {
-    if (input.kind === "Error") {
-        if (equalCheckOutcome(guard, { kind: "Unknown" })) {
-            return checkUnresolved(1);
-        }
-        return checkUnresolved(2);
-    }
-    return arrayValidityPossible(input);
-}
 export function textNumber(value: number, base: number): string {
     value = langruntime.checkedI32(value);
     base = langruntime.checkedI32(base);

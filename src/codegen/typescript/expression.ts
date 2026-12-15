@@ -331,31 +331,26 @@ export function renderTypescriptExpressionArtifacts(
           analysis.query.name,
         ),
       },
-      ...(planned.bind
-        ? [
-            {
-              expression: planned.bind,
-              type: 'pg_catalog.text',
-              ...checkRustValueEntryNames(
-                'bind',
-                ...(options.module === undefined ? [] : [options.module]),
-                analysis.query.name,
-              ),
-            },
-          ]
-        : []),
+      ...planned.reads.map((read, at) => ({
+        expression: read,
+        type: 'pg_catalog.text',
+        ...checkRustValueEntryNames(
+          'bind',
+          ...(options.module === undefined ? [] : [options.module]),
+          analysis.query.name,
+          String(at),
+        ),
+      })),
     ],
     executionContext,
   )
-  const [entry, bindEntry] = group.values
-  const refused = [entry, ...(planned.bind ? [bindEntry] : [])].find(
-    (item) => item?.kind !== 'supported',
-  )
+  const [entry, ...bindEntries] = group.values
+  const refused = [entry, ...bindEntries].find((item) => item?.kind !== 'supported')
   if (refused !== undefined || entry?.kind !== 'supported' || !group.parts)
     return failed(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${refused?.kind === 'unsupported' ? refused.reason : 'the evaluator does not support it'}`,
     )
-  const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+  const readings = bindEntries.flatMap((item) => (item.kind === 'supported' ? [item] : []))
   const conversion = parameterTextConversion(executionContext)
   if (typeof conversion === 'string')
     return failed(
@@ -430,7 +425,7 @@ export function renderTypescriptExpressionArtifacts(
       : 'nullable'
   const outcome = createExpressionModuleOutcomeAnalyzer(group.parts).analyzeTextExpression({
     entry,
-    bindEntry: reading,
+    bindEntries: readings,
     executionContext,
     parameters: parameters.map((parameter, index) =>
       typescriptParameterInputFact(
@@ -495,7 +490,9 @@ export function renderTypescriptExpressionArtifacts(
   // Every parameter an entry reads is encoded first, in order, as a query sends them all; the
   // entry takes them in the order the evaluator declares them.
   const inputNames = [
-    ...new Set([...(reading?.inputs ?? []), ...entry.inputs].map((input) => input.name)),
+    ...new Set(
+      [...readings.flatMap((item) => item.inputs), ...entry.inputs].map((input) => input.name),
+    ),
   ]
   const inputs = new Map(
     inputNames.map((input, position) => [input, factory.createIdentifier(`input${position + 1}`)]),
@@ -539,9 +536,7 @@ export function renderTypescriptExpressionArtifacts(
   const argument = (input: string): ts.Expression => received.get(input)!
   const encodings = inputNames.map(encoded)
   const args = entry.inputs.map((input) => argument(input.name))
-  const bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
   const text = factory.createIdentifier('text')
-  const read = factory.createIdentifier('read')
   const entryCall = (entryName: string, inputs: ts.Expression[]): ts.Expression =>
     factory.createCallExpression(
       factory.createPropertyAccessExpression(
@@ -672,7 +667,20 @@ export function renderTypescriptExpressionArtifacts(
           failedWith(inputs.get(input)!),
           constant(received.get(input)!, receive(input)),
         ]),
-        ...(reading ? [constant(read, textOf(reading, bindArgs)), failedWith(read)] : []),
+        // The server reads every parameter, in turn, before it plans the statement.
+        ...readings.flatMap((reading, at) => {
+          const read = factory.createIdentifier(`read${at + 1}`)
+          return [
+            constant(
+              read,
+              textOf(
+                reading,
+                reading.inputs.map((input) => argument(input.name)),
+              ),
+            ),
+            failedWith(read),
+          ]
+        }),
         constant(text, textOf(entry, args)),
         failedWith(text),
         ...returned,

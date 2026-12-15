@@ -788,24 +788,28 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.hint),
-          {
-            kind: 'closure',
-            move: true,
-            parameters: [],
-            // A container's fault fails the check before its evaluation, which reads only values.
-            body: rust.call(
-              valueExpression('evaluator', 'checks', entry),
-              ...check.prepared.inputs.map((input) =>
-                !input.nullness && container(input, input.rustType)
-                  ? rust.method(
-                      rust.ident(input.rustName),
-                      'unwrap_or',
-                      path(...runtime(input.rustType), 'Unknown'),
-                    )
-                  : rust.ident(input.rustName),
-              ),
-            ),
-          },
+          // An entry reading no input is passed as itself.
+          check.prepared.inputs.length === 0
+            ? valueExpression('evaluator', 'checks', entry)
+            : {
+                kind: 'closure',
+                move: true,
+                parameters: [],
+                // A container's fault fails the check before its evaluation, which reads only
+                // values.
+                body: rust.call(
+                  valueExpression('evaluator', 'checks', entry),
+                  ...check.prepared.inputs.map((input) =>
+                    !input.nullness && container(input, input.rustType)
+                      ? rust.method(
+                          rust.ident(input.rustName),
+                          'unwrap_or',
+                          path(...runtime(input.rustType), 'Unknown'),
+                        )
+                      : rust.ident(input.rustName),
+                  ),
+                ),
+              },
         ),
       ),
     )
@@ -872,12 +876,8 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.planningHint ?? ''),
-          {
-            kind: 'closure',
-            move: true,
-            parameters: [],
-            body: rust.call(valueExpression('evaluator', 'checks', entry)),
-          },
+          // The planning entry reads no input, so it is passed as itself.
+          valueExpression('evaluator', 'checks', entry),
         ),
       ),
     )

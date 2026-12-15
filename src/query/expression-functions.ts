@@ -65,10 +65,11 @@ export interface BinaryExpressionFunction {
   domainReads: readonly BinaryDomainRead[]
 }
 
-// A domain a parameter holds inside an array, a record, a range or a multirange: the server
-// receives such a value with domain_recv, its base type's receive function and then the domain's
-// checks, so the generated code checks each one it reads as `read` does, the value `$value` of
-// the domain's base type cast to the domain.
+// A domain a parameter is, or holds inside an array, a record, a range or a multirange: the
+// server receives such a value with domain_recv, which plans the domain's checks, then calls the
+// base type's receive function, then checks the value; so the generated code checks each one it
+// reads as `read` does, the value `$value` of the domain's base type cast to the domain, which
+// plans the checks before it reads the value.
 export interface BinaryDomainRead {
   oid: number
   read: EvalExpression
@@ -289,18 +290,20 @@ async function parameterPlanning(
 // of a closed expression holds for every later one.
 const planningEngines = new Map<string, EvaluatorEngine>()
 
-// What a generated function evaluates for an entry under the context it declares: `bind`, what
+// What a generated function evaluates for an entry under the context it declares: `reads`, what
 // the server reads of each parameter when it binds the statement, before it plans or runs
-// anything, so that a parameter it cannot read fails the call first, in parameter order; then
-// `value`, a failure while planning or the planned value, rendered as the server sends it. The
-// reads are an entry of their own because an entry computes its parts that read no parameter
-// before the rest, which would put a failure while planning ahead of them. `bind` is null where
-// there is no parameter. `refused` where the evaluator could not compute the value for any
-// argument, so that a generated function could only say it does not support it.
+// anything, each read an entry of its own, in parameter order, so that a parameter it cannot read
+// fails the call first; then `value`, a failure while planning or the planned value, rendered as
+// the server sends it. An entry computes its parts that read no parameter before the rest, which
+// would put a failure while planning ahead of a parameter read before it: a domain's checks, which
+// the server plans as it reads the domain's value, so a parameter read as a domain is read first
+// as it is, which fails as its text does, then as the domain. `refused` where the evaluator could
+// not compute the value for any argument, so that a generated function could only say it does not
+// support it.
 export type PlannedExpressionFunction =
   | {
       readonly kind: 'planned'
-      readonly bind: EvalBoolExpression | null
+      readonly reads: readonly EvalBoolExpression[]
       readonly value: EvalBoolExpression
     }
   | { readonly kind: 'refused'; readonly reason: string }
@@ -329,27 +332,54 @@ export function plannedExpressionFunction(
     engine.requirement,
   )
   if (body === null) return refused('the value is not found inside its rendering')
-  const reads = new Map(planning.parameters.map((item) => [item.name, item.read]))
-  const value = readParameters(body, reads) as EvalBoolExpression
-  if (planning.parameters.length === 0) return { kind: 'planned', bind: null, value }
+  const readsByName = new Map(planning.parameters.map((item) => [item.name, item.read]))
+  const value = readParameters(body, readsByName) as EvalBoolExpression
   const none = typedNull(planning.renderedType)
-  const bind =
-    none === null
-      ? null
-      : computedFirst(
-          // An input tested for NULL alone is read as whether it was passed, so a parameter read
-          // as it is is read through a COALESCE of itself, which is its value.
-          planning.parameters.map((item) =>
-            item.read.kind === 'input'
-              ? { kind: 'coalesce', type: item.read.type, operands: [item.read] }
-              : item.read,
-          ),
-          { kind: 'eval-scalar', expression: none },
-        )
-  return bind === null
-    ? refused(`a ${planning.renderedType} value has no typed NULL`)
-    : { kind: 'planned', bind, value }
+  const reads: EvalBoolExpression[] = []
+  for (const item of planning.parameters) {
+    // An input tested for NULL alone is read as whether it was passed, so a parameter read as it
+    // is is read through a COALESCE of itself, which is its value.
+    const input = parameterInput(item.read, item.name)
+    const parts: EvalExpression[] =
+      item.read.kind === 'input'
+        ? [{ kind: 'coalesce', type: item.read.type, operands: [item.read] }]
+        : input && holdsDomainCast(item.read)
+          ? [{ kind: 'coalesce', type: input.type, operands: [input] }, item.read]
+          : [item.read]
+    for (const part of parts) {
+      const read =
+        none === null ? null : computedFirst([part], { kind: 'eval-scalar', expression: none })
+      if (read === null) return refused(`a ${planning.renderedType} value has no typed NULL`)
+      reads.push(read)
+    }
+  }
+  return { kind: 'planned', reads, value }
 }
+
+// The input a parameter's read reads.
+const parameterInput = (
+  read: EvalExpression,
+  name: string,
+): Extract<EvalExpression, { kind: 'input' }> | null => {
+  let found: Extract<EvalExpression, { kind: 'input' }> | null = null
+  const visit = (node: unknown): void => {
+    if (found || node === null || typeof node !== 'object') return
+    const fields = node as Record<string, unknown>
+    if (fields['kind'] === 'input' && fields['name'] === name) {
+      found = node as Extract<EvalExpression, { kind: 'input' }>
+      return
+    }
+    for (const child of Object.values(fields)) visit(child)
+  }
+  visit(read)
+  return found
+}
+
+// Whether a read casts to a domain anywhere.
+const holdsDomainCast = (node: unknown): boolean =>
+  node !== null &&
+  typeof node === 'object' &&
+  ((node as { kind?: unknown }).kind === 'domain-cast' || Object.values(node).some(holdsDomainCast))
 
 // The tree with each parameter's input replaced by the parameter as read from the generated
 // code's input.
@@ -398,14 +428,14 @@ export async function bindBinaryExpressionFunction(
   const numbers = new Set<number>()
   collectParameters(root, numbers)
   const parameters: BinaryExpressionParameter[] = []
-  const domains = new Map<number, unknown>()
+  const declaredTypes = new Map<number, DescribedType>()
   for (const number of [...numbers].sort((left, right) => left - right)) {
     const spelled = description.parameterTypes?.[number - 1]
     let type = types.get(description.parameterTypeOids?.[number - 1] ?? -1)
     if (spelled === undefined || type === undefined)
       return { kind: 'refused', reason: `the type of parameter $${number} is unknown` }
+    declaredTypes.set(number, type)
     if (type.kind === 'domain') {
-      domains.set(number, await typeNameNode(spelled))
       const seen = new Set<number>()
       while (type?.kind === 'domain' && !seen.has(type.oid)) {
         seen.add(type.oid)
@@ -416,17 +446,20 @@ export async function bindBinaryExpressionFunction(
     }
     parameters.push({ number, type })
   }
+  // A domain parameter is received as domain_recv receives it, its checks planned, its base type
+  // received and the value checked, by the generated code, which reads each parameter in turn; the
+  // input is then of the domain.
   const columns = parameters.map(({ number, type }) => ({
     name: `$${number}`,
-    typeName: parameterTypeName(type, types),
-    typeOid: type.oid,
+    typeName: parameterTypeName(declaredTypes.get(number)!, types),
+    typeOid: declaredTypes.get(number)!.oid,
     collationIsC: false,
     collationIsDefault: true,
     collationDeterministic: true,
     isRowType: type.kind === 'composite',
   }))
   const { bind, typeOf } = valueBinding(columns)
-  const typed = withParameterColumns(root, domains)
+  const typed = withParameterColumns(root, new Map())
   if (!namesReachBuiltins(typed, names, typeOf))
     return {
       kind: 'refused',
@@ -491,17 +524,9 @@ export async function bindBinaryExpressionFunction(
         }
       : expression
   }
-  // The receive function has read each parameter's bytes, a domain's as its base type, and the
-  // domain is then checked.
   const reads = new Map<number, unknown>()
-  for (const { number } of parameters) {
-    const column = { ColumnRef: { fields: [{ String: { sval: `$${number}` } }] } }
-    const domain = domains.get(number)
-    reads.set(
-      number,
-      domain === undefined ? column : { TypeCast: { arg: column, typeName: domain } },
-    )
-  }
+  for (const { number } of parameters)
+    reads.set(number, { ColumnRef: { fields: [{ String: { sval: `$${number}` } }] } })
   const planning = await parameterPlanning(
     root,
     numbers,
@@ -513,8 +538,8 @@ export async function bindBinaryExpressionFunction(
     naming,
   )
   const domainReads: BinaryDomainRead[] = []
-  for (const oid of nestedDomains(
-    parameters.map(({ type }) => type),
+  for (const oid of receivedDomains(
+    parameters.map(({ number }) => description.parameterTypeOids?.[number - 1] ?? -1),
     types,
   )) {
     const domain = types.get(oid)!
@@ -546,18 +571,19 @@ export async function bindBinaryExpressionFunction(
   }
 }
 
-// The domains the types hold inside their arrays, records, ranges and multiranges, and inside
-// those domains' base types, each once.
-const nestedDomains = (
-  roots: readonly DescribedType[],
+// The domains the parameters of the types are received as, a parameter's own and those it holds
+// inside its arrays, records, ranges and multiranges and inside those domains' base types, each
+// once.
+const receivedDomains = (
+  roots: readonly number[],
   types: ReadonlyMap<number, DescribedType>,
 ): number[] => {
   const found: number[] = []
   const visited = new Set<number>()
-  const visit = (oid: number, nested: boolean): void => {
+  const visit = (oid: number, received: boolean): void => {
     const type = types.get(oid)
     if (!type) return
-    if (nested && type.kind === 'domain' && !found.includes(oid)) found.push(oid)
+    if (received && type.kind === 'domain' && !found.includes(oid)) found.push(oid)
     if (visited.has(oid)) return
     visited.add(oid)
     if (type.kind === 'domain') visit(type.base, false)
@@ -566,7 +592,7 @@ const nestedDomains = (
     else if (type.kind === 'range') visit(type.subtype, true)
     else if (type.kind === 'multirange') visit(type.range, true)
   }
-  for (const root of roots) visit(root.oid, false)
+  for (const root of roots) visit(root, true)
   return found
 }
 
