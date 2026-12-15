@@ -996,31 +996,27 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Found while checking the above: `npm pack` and `npm publish` from the repo packed whatever
       `dist/` held, which was older than the source. `prepack` now runs the build (wasm assets,
       then tsup), so a tarball always carries the current source.
-- [ ] Rust expression functions take and return every parameter and value type the TypeScript and Go
+- [x] Rust expression functions take and return every parameter and value type the TypeScript and Go
       expression targets do. Rust reads a parameter's bytes through its type's receive function and
       writes the value through its send function; a census of every built-in type, an enum, two
       ranges, a multirange and a composite, each as a parameter, a value, a cast result, an array, a
       domain, an array of a domain and a composite's column, found Rust refusing 334 of the 527
-      shapes TypeScript and Go accept: receive functions the evaluator lacked, enum_send, and arrays
-      and records holding domains, enums, ranges or records. Done so far: enums, which enum_recv
-      reads as the label's text among the labels in their order, and which are written as their
-      label's text, also over a domain, and read as an array's element and a record's column; the
-      geometric types, whose receive functions read float8 coordinates and check a line's A and B, a
-      circle's radius and a path's or polygon's point count and allocation as geo_ops.c does, and
-      order a box's corners; money, pg_lsn, bit and varbit (checked against a record column's
-      modifier), and the other scalars the census found refused: tid, xid, cid, xid8, macaddr,
-      macaddr8, inet, cidr, the eleven OID aliases, pg_snapshot and txid_snapshot; and ranges,
-      multiranges, arrays and records of any type the evaluator reads, nested in any order, read as
-      range_recv, multirange_recv, array_recv and record_recv read them, each part through its own
-      type's receive function in turn, a domain's part through its base type's and then the domain's
-      checks; a refcursor value, sent by textsend; and xml and jsonpath inside arrays, records and
-      domains, which tokio-postgres writes as their text in binary, read by xml_recv and
-      jsonpath_recv as the server reads them. Left refused (the census still finds 14 of the 527
-      shapes): tsvector and tsquery inside arrays, records and domains, which tokio-postgres writes
-      as their text where the server reads the binary form, so the server fails or misreads them
-      (the Rust values would need a binary ToSql first, then ports of tsvectorrecv and tsqueryrecv),
-      and aclitem as a value or inside one, which has no binary output or input at all, so the
-      server fails every such call with 42883.
+      shapes TypeScript and Go accept, and now refusing 6. Done: enums, read by enum_recv as the
+      label's text among the labels in their order and written as their label's text; the geometric
+      types, checked and ordered as geo_ops.c does; money, pg_lsn, bit and varbit (checked against a
+      record column's modifier), tid, xid, cid, xid8, macaddr, macaddr8, inet, cidr, the eleven OID
+      aliases, pg_snapshot and txid_snapshot; ranges, multiranges, arrays and records of any type
+      the evaluator reads, nested in any order, read as range_recv, multirange_recv, array_recv and
+      record_recv read them, each part through its own type's receive function, a domain's part
+      through its base type's and then the domain's checks, in domain_recv's order, and each
+      parameter read in turn; a refcursor value, sent by textsend; xml and jsonpath inside arrays,
+      records and domains, read by xml_recv and jsonpath_recv; and tsvector and tsquery, whose
+      generated Rust values now write what tsvectorsend and tsquerysend write, alone and inside
+      arrays, records and domains, read by ports of tsvectorrecv and tsqueryrecv. Left refused, by
+      both Rust expressions and Rust queries, at generation and with nothing written: aclitem as a
+      result or inside an array, a record or a domain, which has no binary output or input, so the
+      server fails every such exchange with 42883; an aclitem parameter is sent as its text, which
+      works.
 
 ## After the release (not planned)
 

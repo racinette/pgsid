@@ -147,6 +147,36 @@ export function renderRustQueryModule(
   }
 }
 
+// aclitem has no binary input or output. tokio-postgres reads every column in binary, and sends a
+// value inside an array, a record or a domain in binary, where the generated aclitem value writes
+// its text; the server fails every such query (42883), so it is refused here.
+const binaryAclitems = (analysis: QueryAnalysisItem): void => {
+  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
+  const holdsAclitem = (oid: number, seen: Set<number> = new Set()): boolean => {
+    const type = types.get(oid)
+    if (!type || seen.has(oid)) return false
+    seen.add(oid)
+    if (type.name === 'pg_catalog.aclitem') return true
+    if (type.kind === 'domain') return holdsAclitem(type.base, seen)
+    if (type.kind === 'array') return holdsAclitem(type.element, seen)
+    if (type.kind === 'composite')
+      return type.fields.some((field) => holdsAclitem(field.type, seen))
+    if (type.kind === 'range') return holdsAclitem(type.subtype, seen)
+    if (type.kind === 'multirange') return holdsAclitem(type.range, seen)
+    return false
+  }
+  for (const [index, oid] of (analysis.description?.columnTypeOids ?? []).entries())
+    if (holdsAclitem(oid))
+      throw new InvalidTypeMappingError(
+        `Column ${JSON.stringify(analysis.description?.columns?.[index] ?? `${index + 1}`)} of ${analysis.query.name} holds an aclitem, which the server has no binary output for, and tokio-postgres reads every column in binary`,
+      )
+  for (const [index, oid] of (analysis.description?.parameterTypeOids ?? []).entries())
+    if (types.get(oid)?.name !== 'pg_catalog.aclitem' && holdsAclitem(oid))
+      throw new InvalidTypeMappingError(
+        `Parameter $${index + 1} of ${analysis.query.name} holds an aclitem inside an array, a record or a domain, which tokio-postgres sends in binary, and the server has no binary input for aclitem`,
+      )
+}
+
 /** A type a query parameter has, as the server describes it. */
 export interface ParameterType {
   typeName: string
@@ -186,6 +216,7 @@ function queryItems(
   const mappings = config.sql.codegen?.rust?.mappings.column ?? {}
   const name = rustTypeName(analysis.query.name)
   const items: RustItem[] = []
+  binaryAclitems(analysis)
   const claim = (type: string) => {
     if (taken.has(type))
       throw new GeneratedRustNameCollisionError(
