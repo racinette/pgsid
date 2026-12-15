@@ -993,6 +993,9 @@ expression handled and another not; the suites mostly take one feature at a time
       argument beside it is still a usage error. The README installs from npm and keeps building
       from a clone. The CLI suite compares the printed version with the manifest's; the packed
       tarball, installed into a fresh project, prints `pgsid 0.1.0` through `npx pgsid --version`.
+- [x] Found while checking the above: `npm pack` and `npm publish` from the repo packed whatever
+      `dist/` held, which was older than the source. `prepack` now runs the build (wasm assets,
+      then tsup), so a tarball always carries the current source.
 
 ## After the release (not planned)
 
