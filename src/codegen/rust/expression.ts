@@ -671,6 +671,11 @@ export function renderRustExpressionModule(
   }
 
   // A function building each type, after the types it is built from.
+  const rangeSubtype = (oid: number): number => {
+    const range = described.get(oid)
+    if (range?.kind !== 'range') throw new Error(`The range type ${oid} is not described`)
+    return range.subtype
+  }
   for (const type of described.values()) {
     const [schema, typname] = qualifiedParts(type.name)
     const kind = (variant: string, ...rest: RustExpression[]): RustExpression =>
@@ -689,7 +694,8 @@ export function renderRustExpressionModule(
             : type.kind === 'range'
               ? kind('Range', built(type.subtype))
               : type.kind === 'multirange'
-                ? kind('Multirange', built(type.range))
+                ? // postgres-types holds a multirange's subtype, not its range type.
+                  kind('Multirange', built(rangeSubtype(type.range)))
                 : type.kind === 'composite'
                   ? kind(
                       'Composite',
@@ -1237,7 +1243,7 @@ const rustValueName = (type: RustType): string | null => {
 }
 
 // A described name's schema and name, unquoted.
-const qualifiedParts = (name: string): [string, string] => {
+export const qualifiedParts = (name: string): [string, string] => {
   const parts: string[] = []
   let current = ''
   let quoted = false

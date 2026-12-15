@@ -195,6 +195,8 @@ const expressions: Record<string, string> = {
   MoodSpan: '@r::moodrange',
   PositiveSpan: '@r::positiverange',
   Multi: '@m::int4multirange',
+  // A multirange a schema declares, which postgres-types describes by its subtype.
+  FloatMulti: '@fm::floatmultirange',
   Spans: '@rs::int4range[]',
   // An element of a domain is received as the domain's base type and then checked, each in turn.
   Positives: '@items::positive[]',
@@ -537,6 +539,8 @@ const cases: [string, Parameter[]][] = [
   ],
   ['Multi', ['{[1,3),[2,5),[7,8]}']],
   ['Multi', ['{}']],
+  ['FloatMulti', ['{[1.5,3),[2,5),(,-1]}']],
+  ['FloatMulti', ['{(,),[2,3]}']],
   [
     'Multi',
     [
@@ -789,6 +793,12 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
+    // The comparisons run their SQL directly, so the multirange the schema declares is looked up
+    // as a generated query looks it up.
+    let declared = client.prepare("SELECT NULL::floatmultirange").await.unwrap();
+    db::pgsid::declare_multiranges(&client, &declared, "SELECT NULL::floatrange, NULL::floatmultirange", &[("public", "floatmultirange")])
+        .await
+        .unwrap();
     // A generated function holds for every argument, so it takes the plan made without the
     // arguments' values: the server's generic plan, where a parameter is never a constant.
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();
@@ -827,7 +837,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 189 64 3')
+    expect(result.stdout).toContain('outcomes 191 64 3')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

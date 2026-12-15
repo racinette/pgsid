@@ -1,5 +1,6 @@
 import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
+import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { domainCheckLiterals, tableColumnCases } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
@@ -54,6 +55,7 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
+import { qualifiedParts } from './expression.js'
 
 export interface RustQueryDiagnostic {
   code:
@@ -147,24 +149,45 @@ export function renderRustQueryModule(
   }
 }
 
+// The described types the given ones are built from, themselves included.
+const reachedTypes = (analysis: QueryAnalysisItem, roots: readonly number[]): DescribedType[] => {
+  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
+  const reached = new Map<number, DescribedType>()
+  const pending = [...roots]
+  while (pending.length) {
+    const type = types.get(pending.shift()!)
+    if (!type || reached.has(type.oid)) continue
+    reached.set(type.oid, type)
+    if (type.kind === 'domain') pending.push(type.base)
+    if (type.kind === 'array') pending.push(type.element)
+    if (type.kind === 'composite') pending.push(...type.fields.map((field) => field.type))
+    if (type.kind === 'range') pending.push(type.subtype)
+    if (type.kind === 'multirange') pending.push(type.range)
+  }
+  return [...reached.values()]
+}
+
+// The multirange types a schema declares that a query's parameters and columns are built from,
+// with their range types, by their quoted names. tokio-postgres knows the six built-in ones.
+const declaredMultiranges = (analysis: QueryAnalysisItem): { name: string; range: string }[] => {
+  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
+  return reachedTypes(analysis, [
+    ...(analysis.description?.parameterTypeOids ?? []),
+    ...(analysis.description?.columnTypeOids ?? []),
+  ]).flatMap((type) =>
+    type.kind === 'multirange' && !type.name.startsWith('pg_catalog.')
+      ? [{ name: type.name, range: types.get(type.range)!.name }]
+      : [],
+  )
+}
+
 // aclitem has no binary input or output. tokio-postgres reads every column in binary, and sends a
 // value inside an array, a record or a domain in binary, where the generated aclitem value writes
 // its text; the server fails every such query (42883), so it is refused here.
 const binaryAclitems = (analysis: QueryAnalysisItem): void => {
+  const holdsAclitem = (oid: number) =>
+    reachedTypes(analysis, [oid]).some((type) => type.name === 'pg_catalog.aclitem')
   const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-  const holdsAclitem = (oid: number, seen: Set<number> = new Set()): boolean => {
-    const type = types.get(oid)
-    if (!type || seen.has(oid)) return false
-    seen.add(oid)
-    if (type.name === 'pg_catalog.aclitem') return true
-    if (type.kind === 'domain') return holdsAclitem(type.base, seen)
-    if (type.kind === 'array') return holdsAclitem(type.element, seen)
-    if (type.kind === 'composite')
-      return type.fields.some((field) => holdsAclitem(field.type, seen))
-    if (type.kind === 'range') return holdsAclitem(type.subtype, seen)
-    if (type.kind === 'multirange') return holdsAclitem(type.range, seen)
-    return false
-  }
   for (const [index, oid] of (analysis.description?.columnTypeOids ?? []).entries())
     if (holdsAclitem(oid))
       throw new InvalidTypeMappingError(
@@ -302,6 +325,38 @@ function queryItems(
     })
 
   const queryError = rust.path(...values(context, 'QueryError'))
+  // A multirange type a schema declares is one tokio-postgres knows only by its name; the query
+  // prepares its statement and looks such a type's subtype up through its range type first.
+  const multiranges = declaredMultiranges(analysis)
+  const prepared: RustStatement[] = multiranges.length
+    ? [
+        rust.let(
+          'statement',
+          rust.try(rust.await(rust.method(rust.ident('client'), 'prepare', rust.ident(sqlName)))),
+        ),
+        rust.expression(
+          rust.try(
+            rust.await(
+              rust.call(
+                rust.expressionPath(...values(context, 'declare_multiranges')),
+                rust.ident('client'),
+                rust.ref_(rust.ident('statement')),
+                rust.string(
+                  `SELECT ${multiranges.map((item) => `NULL::${item.range}, NULL::${item.name}`).join(', ')}`,
+                ),
+                rust.ref_({
+                  kind: 'array',
+                  items: multiranges.map((item) => ({
+                    kind: 'tuple',
+                    items: qualifiedParts(item.name).map((part) => rust.string(part)),
+                  })),
+                }),
+              ),
+            ),
+          ),
+        ),
+      ]
+    : []
   const checks = inputs
     ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes, reads)
     : []
@@ -312,7 +367,7 @@ function queryItems(
         rust.method(
           rust.ident('client'),
           method,
-          rust.ident(sqlName),
+          multiranges.length ? rust.ref_(rust.ident('statement')) : rust.ident(sqlName),
           rust.ref_({
             kind: 'array',
             items: parameters.map((item) =>
@@ -340,6 +395,7 @@ function queryItems(
     result: rust.generic('Result', result, queryError),
     body: [
       ...checks,
+      ...prepared,
       ...body.map((expression, index) =>
         index === body.length - 1 ? rust.return(expression) : rust.expression(expression),
       ),

@@ -15,12 +15,20 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
+import { builtinTypeComparison } from '../../src/postgres/builtins/inventory.js'
+import {
+  type RangeProfile,
+  rangeProfileSupport,
+  rangeTypeProfile,
+} from '../../src/sql-semantics/range-profiles.js'
 import { servePglite } from '../support/pglite-server.js'
 
 // Each value is sent in binary as a parameter of its type, which the server reads with the type's
 // receive function and writes back with its send function; the evaluator reads and writes the
 // same bytes, so both give the same bytes, or the same error.
-const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');`
+const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
+CREATE TYPE floatrange AS RANGE (subtype = float8);`
 
 // The server's send function of each type, and the evaluator's calls of the type's receive and
 // send functions on the bytes it is sent.
@@ -148,34 +156,77 @@ conversions['varbit'] = {
   rust: 'sql__pg_catalog__varbit_send__yt0j(sql__pg_catalog__varbit_recv__ulp5(input, make_oid_value(1562i64), make_int4_value(-1), true))',
 }
 
-// range_recv and multirange_recv, split as the generated code splits them, for int4range, whose
-// bounds int4recv reads and whose constructor makes the range canonical; each is written as its
-// text, which the server's cast gives too.
-const int4rangeSupport = 'make_range_support(2, 2)'
-const rangeProbes = `
-fn int4range_receive_probe(input: ByteaValue) -> RangeValue {
+// range_recv and multirange_recv, split as the generated code splits them: for int4range, whose
+// bounds int4recv reads and whose constructor makes the range canonical, and for a range a schema
+// declares over float8, which has no canonical function and whose multirange tokio-postgres knows
+// only by name; each is written as its text, which the server's cast gives too. The support values
+// are the ones generated code passes for the range's profile.
+const floatSubtype = 'pg_catalog.float8' as const
+const floatrangeProfile: RangeProfile = {
+  ...rangeTypeProfile('pg_catalog.int4range')!,
+  elementType: floatSubtype,
+  subtype: floatSubtype,
+  comparator: builtinTypeComparison(floatSubtype)!.comparator,
+  canonical: null,
+  captured: true,
+}
+const rangeSupportCall = (profile: RangeProfile) => {
+  const support = rangeProfileSupport(profile)
+  return `make_range_support(${support.comparison}, ${support.canonical})`
+}
+const rangeProbe = (
+  probe: string,
+  range: string,
+  multirange: string,
+  profile: RangeProfile,
+  receive: string,
+  element: string,
+) => {
+  const subtype = profile.elementType
+  const family = arrayElementFamily(subtype)!
+  const support = rangeSupportCall(profile)
+  return `
+fn ${probe}_receive_probe(input: ByteaValue) -> RangeValue {
  let plan = range_receive_start(input);
- let lower = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, false), false);
- let upper = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, true), false);
- let lower_element = range_receive_present(&plan, false, array_element_from_int4(lower));
- let upper_element = range_receive_present(&plan, true, array_element_from_int4(upper));
- let empty = range_from_profiled_bounds("pg_catalog.int4range", "pg_catalog.int4", 2, true, false, false, ArrayElement::Null, ArrayElement::Null, ${int4rangeSupport});
- let made = range_construct_with_support("pg_catalog.int4range", "pg_catalog.int4", 2, lower_element.clone(), upper_element.clone(), range_receive_flags(&plan), ${int4rangeSupport});
+ let lower = ${receive}(range_receive_bound(&plan, false), false);
+ let upper = ${receive}(range_receive_bound(&plan, true), false);
+ let lower_element = range_receive_present(&plan, false, ${element}(lower));
+ let upper_element = range_receive_present(&plan, true, ${element}(upper));
+ let empty = range_from_profiled_bounds("${range}", "${subtype}", ${family}, true, false, false, ArrayElement::Null, ArrayElement::Null, ${support});
+ let made = range_construct_with_support("${range}", "${subtype}", ${family}, lower_element.clone(), upper_element.clone(), range_receive_flags(&plan), ${support});
  range_receive_finish(plan, lower_element, upper_element, empty, made)
 }
-fn int4multirange_receive_probe(input: ByteaValue) -> MultirangeValue {
+fn ${probe}_multirange_receive_probe(input: ByteaValue) -> MultirangeValue {
  let plan = multirange_receive_start(input);
  let cells = array_receive_cells(&plan);
  let mut members: Vec<ArrayElement> = Vec::new();
  let mut index: usize = 0;
  while index < cells.len() {
-  members.push(array_element_from_range(int4range_receive_probe(cells[index].clone())));
+  members.push(array_element_from_range(${probe}_receive_probe(cells[index].clone())));
   index += 1;
  }
- let received = multirange_receive_finish(plan, members, "pg_catalog.int4range");
- multirange_construct_array_with_support(received, "pg_catalog.int4multirange", "pg_catalog.int4range", "pg_catalog.int4", 2, ${int4rangeSupport})
+ let received = multirange_receive_finish(plan, members, "${range}");
+ multirange_construct_array_with_support(received, "${multirange}", "${range}", "${subtype}", ${family}, ${support})
 }
 `
+}
+const rangeProbes =
+  rangeProbe(
+    'int4range',
+    'pg_catalog.int4range',
+    'pg_catalog.int4multirange',
+    rangeTypeProfile('pg_catalog.int4range')!,
+    'sql__pg_catalog__int4recv__hhzk',
+    'array_element_from_int4',
+  ) +
+  rangeProbe(
+    'floatrange',
+    'public.floatrange',
+    'public.floatmultirange',
+    floatrangeProfile,
+    'sql__pg_catalog__float8recv__2eo6',
+    'array_element_from_float8',
+  )
 // The session's xmloption, which PGlite leaves at content.
 conversions['tsvector'] = {
   type: 'tsvector',
@@ -205,7 +256,12 @@ conversions['int4range'] = {
 conversions['int4multirange'] = {
   type: 'int4multirange',
   send: 'textsend',
-  rust: 'sql__pg_catalog__textsend__mgfj(multirange_to_text(int4multirange_receive_probe(input)))',
+  rust: 'sql__pg_catalog__textsend__mgfj(multirange_to_text(int4range_multirange_receive_probe(input)))',
+}
+conversions['floatmultirange'] = {
+  type: 'floatmultirange',
+  send: 'textsend',
+  rust: 'sql__pg_catalog__textsend__mgfj(multirange_to_text(floatrange_multirange_receive_probe(input)))',
 }
 
 const bytes = (...parts: (string | number[] | Buffer)[]): Buffer =>
@@ -408,6 +464,49 @@ const cases: [string, Buffer, string, 'Unknown'?][] = [
     'received',
   ],
   ['int4multirange', bytes(int4(0)), 'received'],
+  // A multirange a schema declares, its ranges' bounds read by float8recv and ordered and merged
+  // without a canonical function.
+  [
+    'floatmultirange',
+    bytes(
+      int4(3),
+      int4(25),
+      [2],
+      int4(8),
+      float8(5.5),
+      int4(8),
+      float8(8),
+      int4(13),
+      [2 | 8],
+      int4(8),
+      float8(7),
+      int4(1),
+      [1],
+    ),
+    'received',
+  ],
+  [
+    'floatmultirange',
+    bytes(int4(1), int4(25), [2 | 4], int4(8), float8(1), int4(8), float8(1)),
+    'received',
+  ],
+  [
+    'floatmultirange',
+    bytes(int4(1), int4(25), [2], int4(8), float8(1), int4(8), float8(1)),
+    'received',
+  ],
+  [
+    'floatmultirange',
+    bytes(int4(1), int4(25), [2], int4(8), float8(2), int4(8), float8(1)),
+    '22000',
+  ],
+  ['floatmultirange', bytes(int4(1), int4(21), [2], int4(8), float8(2), int4(4), int4(1)), '08P01'],
+  [
+    'floatmultirange',
+    bytes(int4(1), int4(25), [2], int4(8), float8(NaN), int4(8), float8(1)),
+    '22000',
+  ],
+  ['floatmultirange', bytes(int4(1), int4(13), [8 | 2], int4(8), float8(-Infinity)), 'received'],
   ['int4multirange', bytes(int4(1), int4(1), [1]), 'received'],
   ['int4multirange', bytes(int4(-1)), '54000'],
   // Eight-byte pointers make an allocation past MaxAllocSize, four-byte ones one within it, which

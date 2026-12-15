@@ -27,7 +27,7 @@ pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
-pub use range::{Multirange, Range};
+pub use range::{declare_multiranges, Multirange, Range};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
 
