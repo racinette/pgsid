@@ -66,13 +66,7 @@ export interface RustExpressionDiagnostic {
 
 // The values module's types a parameter sends as its text rather than in binary, as their ToSql
 // implementations choose; any other type is sent in binary.
-export const rustTextParameterValues: ReadonlySet<string> = new Set([
-  'Xml',
-  'Jsonpath',
-  'Tsvector',
-  'Tsquery',
-  'Aclitem',
-])
+export const rustTextParameterValues: ReadonlySet<string> = new Set(['Xml', 'Jsonpath', 'Aclitem'])
 
 // tokio-postgres opens every session with client_encoding UTF8, and nothing it sends changes it.
 const driverClientEncoding = 'UTF8'

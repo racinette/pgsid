@@ -177,6 +177,16 @@ fn int4multirange_receive_probe(input: ByteaValue) -> MultirangeValue {
 }
 `
 // The session's xmloption, which PGlite leaves at content.
+conversions['tsvector'] = {
+  type: 'tsvector',
+  send: 'tsvectorsend',
+  rust: 'sql__pg_catalog__tsvectorsend__37x7(sql__pg_catalog__tsvectorrecv__c6pt(input, true, true, true), true)',
+}
+conversions['tsquery'] = {
+  type: 'tsquery',
+  send: 'tsquerysend',
+  rust: 'sql__pg_catalog__tsquerysend__0660(sql__pg_catalog__tsqueryrecv__ryrp(input, true, true, true), true)',
+}
 conversions['xml'] = {
   type: 'xml',
   send: 'textsend',
@@ -216,6 +226,24 @@ const float8 = (...values: number[]): Buffer =>
       return buffer
     }),
   )
+const int2 = (...values: number[]): Buffer =>
+  Buffer.concat(
+    values.map((value) => {
+      const buffer = Buffer.alloc(2)
+      buffer.writeUInt16BE(value)
+      return buffer
+    }),
+  )
+// A lexeme or operand as pq_getmsgstring reads it, ended by a NUL.
+const cstring = (text: string): Buffer => bytes(text, [0])
+// A tsvector entry: its lexeme, then its positions, each a weight in the top two bits.
+const entry = (text: string, ...positions: number[]): Buffer =>
+  bytes(cstring(text), int2(positions.length), int2(...positions))
+// tsquery items: an operand with its weight bitmap and prefix flag, and an operator.
+const operand = (text: string, weight = 0, prefix = 0): Buffer =>
+  bytes([1, weight, prefix], cstring(text))
+const operator = (code: number, distance?: number): Buffer =>
+  bytes([2, code], distance === undefined ? [] : int2(distance))
 const int8 = (...values: bigint[]): Buffer =>
   Buffer.concat(
     values.map((value) => {
@@ -414,6 +442,72 @@ const cases: [string, Buffer, string, 'Unknown'?][] = [
   ['jsonpath', bytes([1], '$.a['), '42601'],
   ['jsonpath', bytes([1], '$.a', [0]), '22021'],
   ['jsonpath', bytes(), '08P01'],
+  ['tsvector', bytes(int4(2), entry('a'), entry('b', 1, (3 << 14) | 3)), 'received'],
+  ['tsvector', bytes(int4(2), entry('b'), entry('a', 2)), 'received'],
+  ['tsvector', bytes(int4(3), entry('b', 1), entry('a'), entry('b', 2)), 'received'],
+  [
+    'tsvector',
+    bytes(
+      int4(9),
+      entry('h', 1),
+      entry('c'),
+      entry('h', 2),
+      entry('a', 4),
+      entry('h', 3),
+      entry('é'),
+      entry('b', (1 << 14) | 5),
+      entry('c', 6),
+      entry('a'),
+    ),
+    'received',
+  ],
+  ['tsvector', bytes(int4(0)), 'received'],
+  ['tsvector', bytes(int4(-1)), 'XX000'],
+  ['tsvector', bytes(int4(1048576)), 'XX000'],
+  ['tsvector', bytes(int4(1), entry('')), 'XX000'],
+  ['tsvector', bytes(int4(1), entry('x'.repeat(2048))), 'XX000'],
+  ['tsvector', bytes(int4(1), entry('x'.repeat(2047))), 'received'],
+  ['tsvector', bytes(int4(1), cstring('a'), int2(257)), 'XX000'],
+  ['tsvector', bytes(int4(1), entry('a', 3, 2)), 'XX000'],
+  ['tsvector', bytes(int4(1), entry('a', 3, (2 << 14) | 3)), 'XX000'],
+  ['tsvector', bytes(int4(1), cstring('a'), int2(2), int2(1)), '08P01'],
+  ['tsvector', bytes(int4(1), 'a'), '08P01'],
+  ['tsvector', bytes(int4(1), bytes([0xff]), [0], int2(0)), '22021'],
+  ['tsvector', bytes(int4(1), entry('a'), [0]), '22P03'],
+  ['tsvector', bytes('a b'), '08P01'],
+  ['tsquery', bytes(int4(3), operator(2), operand('b'), operand('a')), 'received'],
+  ['tsquery', bytes(int4(2), operator(1), operand('a', 15, 1)), 'received'],
+  ['tsquery', bytes(int4(3), operator(4, 2), operand('b'), operand('a')), 'received'],
+  ['tsquery', bytes(int4(3), operator(4, 65535), operand('b'), operand('a')), 'received'],
+  [
+    'tsquery',
+    bytes(
+      int4(6),
+      operator(2),
+      operator(1),
+      operand('c'),
+      operator(3),
+      operand('b'),
+      operand('é', 2),
+    ),
+    'received',
+  ],
+  ['tsquery', bytes(int4(0)), 'XX000'],
+  ['tsquery', bytes(int4(2), operand('a'), operand('b')), 'XX000'],
+  ['tsquery', bytes(int4(2), operator(2), operand('a')), 'XX000'],
+  ['tsquery', bytes(int4(2), operand('a'), operator(2)), 'XX000'],
+  ['tsquery', bytes(int4(3), operator(7), operand('b'), operand('a')), 'XX000'],
+  ['tsquery', bytes(int4(1), [3]), 'XX000'],
+  ['tsquery', bytes(int4(1), [0xff]), 'XX000'],
+  ['tsquery', bytes(int4(1), operand('a', 16)), 'XX000'],
+  ['tsquery', bytes(int4(1), operand('x'.repeat(2048))), 'XX000'],
+  ['tsquery', bytes(int4(89478486)), 'XX000'],
+  ['tsquery', bytes(int4(89478485)), 'XX000'],
+  ['tsquery', bytes(int4(1), [1, 0, 0], 'a'), '08P01'],
+  ['tsquery', bytes(int4(1), [1, 0]), '08P01'],
+  ['tsquery', bytes(int4(1), [1, 0, 0], [0xff], [0]), '22021'],
+  ['tsquery', bytes(int4(1), operand('a'), [0]), '22P03'],
+  ['tsquery', bytes('a & b'), 'XX000'],
 ]
 
 it('receives each binary value as the server does in every target', async () => {

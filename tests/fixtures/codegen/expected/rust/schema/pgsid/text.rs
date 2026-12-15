@@ -64,9 +64,49 @@ text_value!(Aclitem, "An access privilege item, as its text. The server has no b
 
 text_parameter!(Xml, "xml");
 text_parameter!(Jsonpath, "jsonpath");
-text_parameter!(Tsvector, "tsvector");
-text_parameter!(Tsquery, "tsquery");
 text_parameter!(Aclitem, "aclitem");
+
+// The bytes of a binary form the evaluator wrote, or why it wrote none.
+fn written(value: runtime::ByteaValue, out: &mut BytesMut) -> Result<(), BoxError> {
+    match value {
+        runtime::ByteaValue::Value(hex) => {
+            for index in (0..hex.len()).step_by(2) {
+                out.put_u8(u8::from_str_radix(&hex[index..index + 2], 16)?);
+            }
+            Ok(())
+        }
+        runtime::ByteaValue::Error(error) => Err(runtime::sql_error_message(error).message.into()),
+        _ => Err("no binary form of the value is known".into()),
+    }
+}
+
+// A text search value is sent in binary, as the server's send function writes the value its input
+// function reads from the text: inside an array, a record or a domain the server reads every
+// value in binary, so the value is sent so on its own too.
+macro_rules! binary_parameter {
+    ($type:ident, $sql:expr, |$text:ident| $write:expr) => {
+        impl ToSql for $type {
+            fn to_sql(&self, _: &Type, out: &mut BytesMut) -> Result<IsNull, BoxError> {
+                let $text = runtime::TextValue::Value(self.0.clone());
+                written($write, out)?;
+                Ok(IsNull::No)
+            }
+            fn accepts(ty: &Type) -> bool {
+                named(ty, $sql)
+            }
+            to_sql_checked!();
+        }
+    };
+}
+
+binary_parameter!(Tsvector, "tsvector", |text| operations::sql__pg_catalog__tsvectorsend__37x7(
+    operations::tsvector_from_text_context(text, true),
+    true
+));
+binary_parameter!(Tsquery, "tsquery", |text| operations::sql__pg_catalog__tsquerysend__0660(
+    operations::tsquery_from_text_context(text, true),
+    true
+));
 
 impl<'a> FromSql<'a> for Xml {
     fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, BoxError> {

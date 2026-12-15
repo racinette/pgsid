@@ -1869,3 +1869,425 @@ pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, serve
     };
     xml_unresolved(flavor)
 }
+
+// pq_getmsgstring: the bytes up to the next NUL, which must lie within the message, converted
+// from the client's encoding; the message read past the NUL.
+struct ReceivedString {
+    message: ReceiveMessage,
+    text: TextValue,
+}
+
+fn receive_string(message: ReceiveMessage, client_utf8: bool, server_utf8: bool) -> ReceivedString {
+    let mut end = message.cursor;
+    while end < message.bytes.len() && message.bytes[end] != 0 {
+        end += 1;
+    }
+    if message.failed || end >= message.bytes.len() {
+        return ReceivedString {
+            message: ReceiveMessage { bytes: message.bytes, cursor: message.cursor, failed: true },
+            text: TextValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "invalid string in message")),
+        };
+    };
+    let mut hex = String::new();
+    let mut index = message.cursor;
+    while index < end {
+        hex = bytea_append_byte(hex, message.bytes[index] as i32);
+        index += 1;
+    }
+    let text = text_receive_context(ByteaValue::Value(hex), client_utf8, server_utf8);
+    ReceivedString { message: ReceiveMessage { bytes: message.bytes, cursor: end + 1, failed: false }, text: text }
+}
+
+// MAXSTRLEN and MAXSTRPOS: the longest lexeme or operand, and the most bytes of them a value holds.
+const RECEIVE_TS_MAX_STRING: i32 = 2047;
+const RECEIVE_TS_MAX_POSITION: i32 = 1048575;
+
+// tsvectorrecv: the entry count, then each lexeme as a string with its positions, each position's
+// weight in its top two bits; lexemes out of order are sorted as qsort_arg sorts them, keeping any
+// repeated, and the stored size counts the header, one word per entry and the data.
+pub fn sql__pg_catalog__tsvectorrecv__c6pt(
+    input: ByteaValue,
+    client_utf8: bool,
+    server_utf8: bool,
+    whole: bool,
+) -> TsvectorValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return TsvectorValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return TsvectorValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        if counted.failed {
+            return TsvectorValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let count = receive_signed(&counted, 4);
+        if count < 0i64 || count > (RECEIVE_TS_MAX_POSITION as i64) {
+            return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid size of tsvector"));
+        };
+        let mut message = counted;
+        let mut lexemes: Vec<TsvectorLexeme> = Vec::new();
+        let mut length: i32 = 0;
+        let mut sort = false;
+        let mut read: i64 = 0i64;
+        while read < count {
+            let received = receive_string(message, client_utf8, server_utf8);
+            let text = received.text;
+            if let TextValue::Error(error) = text {
+                return TsvectorValue::Error(error);
+            };
+            let mut lexeme = String::new();
+            let mut known = false;
+            if let TextValue::Value(value) = text {
+                lexeme = value;
+                known = true;
+            };
+            if known == false {
+                return tsvector_unresolved(1);
+            };
+            message = receive_take(received.message, 2);
+            if message.failed {
+                return TsvectorValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+            };
+            let count_positions = receive_unsigned(&message, 2) as i32;
+            let width = receive_utf8_length(lexeme.as_str());
+            if width == 0 {
+                return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsvector: empty lexeme"));
+            };
+            if width > RECEIVE_TS_MAX_STRING {
+                return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsvector: lexeme too long"));
+            };
+            if length > RECEIVE_TS_MAX_POSITION {
+                return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsvector: maximum total lexeme length exceeded"));
+            };
+            if count_positions > 256 {
+                return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "unexpected number of tsvector positions"));
+            };
+            length = length + width;
+            if lexemes.len() > 0 && tsvector_lexeme_order(lexeme.as_str(), lexemes[lexemes.len() - 1].text.as_str()) <= 0 {
+                sort = true;
+            };
+            let mut positions: Vec<TsvectorPosition> = Vec::new();
+            if count_positions > 0 {
+                if length % 2 != 0 {
+                    length = length + 1;
+                };
+                let mut index: i32 = 0;
+                while index < count_positions {
+                    message = receive_take(message, 2);
+                    if message.failed {
+                        return TsvectorValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+                    };
+                    let word = receive_unsigned(&message, 2) as i32;
+                    let position = word % 16384;
+                    if positions.len() > 0 && position <= positions[positions.len() - 1].position {
+                        return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "position information is misordered"));
+                    };
+                    positions.push(TsvectorPosition { position: position, weight: word / 16384 });
+                    index = index + 1;
+                }
+                length = length + 2 + count_positions * 2;
+            };
+            lexemes.push(TsvectorLexeme { text: lexeme, positions: positions });
+            read = read + 1i64;
+        }
+        if length > RECEIVE_TS_MAX_POSITION {
+            return TsvectorValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsvector: maximum total lexeme length exceeded"));
+        };
+        if receive_unread(&message, whole) {
+            return TsvectorValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        let narrow_count = count as i32;
+        let stored = 8 + narrow_count * 4 + length;
+        if sort {
+            let positions: Vec<TsvectorPosition> = Vec::new();
+            let source = TsvectorSortSource { lexemes: lexemes, positions: positions, by_position: false };
+            let order = tsvector_sort(&source);
+            let mut sorted: Vec<TsvectorLexeme> = Vec::new();
+            let mut index: usize = 0;
+            while index < order.indexes.len() {
+                sorted.push(source.lexemes[order.indexes[index].value].clone());
+                index += 1;
+            }
+            return TsvectorValue::Value(TsvectorPayload { lexemes: sorted, native_bytes: stored });
+        };
+        return TsvectorValue::Value(TsvectorPayload { lexemes: lexemes, native_bytes: stored });
+    };
+    tsvector_unresolved(flavor)
+}
+
+// A tsquery item as tsqueryrecv reads it, in the order sent: an operand, or an operator with the
+// offset of its left operand, which findoprnd fills in.
+#[derive(Clone)]
+struct ReceivedQueryItem {
+    operand: bool,
+    text: String,
+    weight: i32,
+    prefix: bool,
+    operator: i32,
+    distance: i32,
+    left: usize,
+}
+
+// tsqueryrecv: the item count, which palloc must be able to hold, then each item, then findoprnd's
+// check that the items, in prefix order with an operator's right operand first, make one tree.
+// The tree is kept with each node after its operands, the left one first.
+pub fn sql__pg_catalog__tsqueryrecv__ryrp(
+    input: ByteaValue,
+    client_utf8: bool,
+    server_utf8: bool,
+    whole: bool,
+) -> TsqueryValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return TsqueryValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return TsqueryValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        if counted.failed {
+            return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        // MaxAllocSize over sizeof(QueryItem), twelve bytes.
+        let count = receive_unsigned(&counted, 4);
+        if count > RECEIVE_MAX_ALLOC_SIZE / 12i64 {
+            return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid size of tsquery"));
+        };
+        let header = 8i64 + 12i64 * count;
+        if header > RECEIVE_MAX_ALLOC_SIZE {
+            return TsqueryValue::Error(sql_error_palloc(RECEIVE_INTERNAL_ERROR, header));
+        };
+        let mut message = counted;
+        let mut items: Vec<ReceivedQueryItem> = Vec::new();
+        let mut length: i64 = 0i64;
+        let mut read: i64 = 0i64;
+        while read < count {
+            message = receive_take(message, 1);
+            if message.failed {
+                return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+            };
+            let kind = receive_signed(&message, 1);
+            if kind == 1i64 {
+                let weighted = receive_take(message, 1);
+                let prefixed = receive_take(weighted.clone(), 1);
+                if prefixed.failed {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+                };
+                let weight = receive_unsigned(&weighted, 1) as i32;
+                let prefix = receive_unsigned(&prefixed, 1) != 0i64;
+                let received = receive_string(prefixed, client_utf8, server_utf8);
+                let text = received.text;
+                if let TextValue::Error(error) = text {
+                    return TsqueryValue::Error(error);
+                };
+                let mut operand = String::new();
+                let mut known = false;
+                if let TextValue::Value(value) = text {
+                    operand = value;
+                    known = true;
+                };
+                if known == false {
+                    return tsquery_unresolved(1);
+                };
+                message = received.message;
+                let width = receive_utf8_length(operand.as_str());
+                if weight > 15 {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsquery: invalid weight bitmap"));
+                };
+                if width > RECEIVE_TS_MAX_STRING {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsquery: operand too long"));
+                };
+                if length > (RECEIVE_TS_MAX_POSITION as i64) {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid tsquery: total operand length exceeded"));
+                };
+                length = length + (width as i64) + 1i64;
+                items.push(ReceivedQueryItem { operand: true, text: operand, weight: weight, prefix: prefix, operator: 0, distance: 0, left: 0 });
+            } else if kind == 2i64 {
+                message = receive_take(message, 1);
+                if message.failed {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+                };
+                let operator = receive_signed(&message, 1);
+                if operator != 1i64 && operator != 2i64 && operator != 3i64 && operator != 4i64 {
+                    return TsqueryValue::Error(sql_error_with_i64(
+                        RECEIVE_INTERNAL_ERROR,
+                        "invalid tsquery: unrecognized operator type ",
+                        operator,
+                        "",
+                    ));
+                };
+                if read == count - 1i64 {
+                    return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "invalid pointer to right operand"));
+                };
+                let mut distance: i32 = 0;
+                if operator == 4i64 {
+                    message = receive_take(message, 2);
+                    if message.failed {
+                        return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+                    };
+                    distance = receive_signed(&message, 2) as i32;
+                };
+                items.push(ReceivedQueryItem { operand: false, text: String::new(), weight: 0, prefix: false, operator: operator as i32, distance: distance, left: 0 });
+            } else {
+                return TsqueryValue::Error(sql_error_with_i64(
+                    RECEIVE_INTERNAL_ERROR,
+                    "unrecognized tsquery node type: ",
+                    kind,
+                    "",
+                ));
+            };
+            read = read + 1i64;
+        }
+        if header + length > RECEIVE_MAX_ALLOC_SIZE {
+            return TsqueryValue::Error(sql_error_palloc(RECEIVE_INTERNAL_ERROR, header + length));
+        };
+        // findoprnd, without recursion: the operators on the path to the next item each wait for
+        // operands; a binary operator's left operand starts where its right one ends.
+        let mut waiting: Vec<usize> = Vec::new();
+        let mut needed: Vec<usize> = Vec::new();
+        let mut depth: usize = 0;
+        let mut position: usize = 0;
+        let mut pending: usize = 1;
+        while pending > 0 {
+            if position >= items.len() {
+                return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "malformed tsquery: operand not found"));
+            };
+            pending = pending - 1;
+            let item = items[position].clone();
+            if item.operand == false {
+                let mut arity: usize = 2;
+                if item.operator == 1 {
+                    arity = 1;
+                };
+                if depth < waiting.len() {
+                    waiting[depth] = position;
+                    needed[depth] = arity;
+                } else {
+                    waiting.push(position);
+                    needed.push(arity);
+                };
+                depth += 1;
+                pending = pending + arity;
+            };
+            position += 1;
+            // An operand completes the operators waiting on it, innermost first, until a binary
+            // operator whose right operand it completes, which learns where its left one starts.
+            let mut completing = item.operand;
+            while completing && depth > 0 {
+                let top = depth - 1;
+                if needed[top] == 2 {
+                    needed[top] = 1;
+                    let at = waiting[top];
+                    let waiting_item = items[at].clone();
+                    items[at] = ReceivedQueryItem {
+                        operand: waiting_item.operand,
+                        text: waiting_item.text,
+                        weight: waiting_item.weight,
+                        prefix: waiting_item.prefix,
+                        operator: waiting_item.operator,
+                        distance: waiting_item.distance,
+                        left: position - at,
+                    };
+                    completing = false;
+                } else {
+                    depth = top;
+                };
+            }
+        }
+        if position != items.len() {
+            return TsqueryValue::Error(make_sql_error_message(RECEIVE_INTERNAL_ERROR, "malformed tsquery: extra nodes"));
+        };
+        if receive_unread(&message, whole) {
+            return TsqueryValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        let stored = (header + length) as i32;
+        let nodes: Vec<TsqueryNode> = Vec::new();
+        if items.len() == 0 {
+            return TsqueryValue::Value(TsqueryPayload { nodes: nodes, root: 0, native_bytes: stored });
+        };
+        let query = ReceivedQuery { items: items };
+        return TsqueryValue::Value(receive_query_tree(&query, stored));
+    };
+    tsquery_unresolved(flavor)
+}
+
+struct ReceivedQuery {
+    items: Vec<ReceivedQueryItem>,
+}
+
+// The items as nodes, each after its operands, the left one first: a walk from the root that
+// visits an operator's left operand, then its right one, then the operator.
+fn receive_query_tree(query: &ReceivedQuery, stored: i32) -> TsqueryPayload {
+    let mut nodes: Vec<TsqueryNode> = Vec::new();
+    let mut placed: Vec<usize> = Vec::new();
+    let mut index: usize = 0;
+    while index < query.items.len() {
+        placed.push(0);
+        index += 1;
+    }
+    // Each frame is an item and how many of its operands are done.
+    let mut frames: Vec<usize> = Vec::new();
+    let mut stages: Vec<usize> = Vec::new();
+    frames.push(0);
+    stages.push(0);
+    let mut depth: usize = 1;
+    while depth > 0 {
+        let top = depth - 1;
+        let at = frames[top];
+        let item = query.items[at].clone();
+        let stage = stages[top];
+        let mut child: usize = 0;
+        let mut descend = false;
+        if item.operand {
+            placed[at] = nodes.len();
+            nodes.push(TsqueryNode { kind: 0, text: item.text, weight: item.weight, prefix: item.prefix, distance: 0, left: 0, right: 0 });
+            depth = top;
+        } else if item.operator == 1 {
+            if stage == 0 {
+                stages[top] = 1;
+                child = at + 1;
+                descend = true;
+            } else {
+                placed[at] = nodes.len();
+                nodes.push(TsqueryNode { kind: 1, text: String::new(), weight: 0, prefix: false, distance: 0, left: placed[at + 1], right: 0 });
+                depth = top;
+            };
+        } else if stage == 0 {
+            stages[top] = 1;
+            child = at + item.left;
+            descend = true;
+        } else if stage == 1 {
+            stages[top] = 2;
+            child = at + 1;
+            descend = true;
+        } else {
+            placed[at] = nodes.len();
+            nodes.push(TsqueryNode {
+                kind: item.operator,
+                text: String::new(),
+                weight: 0,
+                prefix: false,
+                distance: item.distance,
+                left: placed[at + item.left],
+                right: placed[at + 1],
+            });
+            depth = top;
+        };
+        if descend {
+            if depth < frames.len() {
+                frames[depth] = child;
+                stages[depth] = 0;
+            } else {
+                frames.push(child);
+                stages.push(0);
+            };
+            depth += 1;
+        };
+    }
+    let root = nodes.len() - 1;
+    TsqueryPayload { nodes: nodes, root: root, native_bytes: stored }
+}

@@ -303,6 +303,46 @@ pub fn make_sql_error_owned(state: u32, message: String) -> SqlError {
     SqlError { state: state, message: message }
 }
 
+fn sql_error_digit_char(digit: i32) -> char {
+    if digit == 0 { return '0'; };
+    if digit == 1 { return '1'; };
+    if digit == 2 { return '2'; };
+    if digit == 3 { return '3'; };
+    if digit == 4 { return '4'; };
+    if digit == 5 { return '5'; };
+    if digit == 6 { return '6'; };
+    if digit == 7 { return '7'; };
+    if digit == 8 { return '8'; };
+    '9'
+}
+
+pub fn sql_error_i64_text(value: i64) -> String {
+    if value == 0i64 {
+        return "0".to_owned();
+    };
+    let mut digits: Vec<char> = Vec::new();
+    let mut current = value;
+    let negative = current < 0i64;
+    while current != 0i64 {
+        let mut remainder = current % 10i64;
+        if remainder < 0i64 {
+            remainder = 0i64 - remainder;
+        };
+        digits.push(sql_error_digit_char(remainder as i32));
+        current = current / 10i64;
+    }
+    let mut output = String::new();
+    if negative {
+        output.push('-');
+    };
+    let mut index = digits.len();
+    while index > 0 {
+        index = index - 1;
+        output.push(digits[index]);
+    }
+    output
+}
+
 pub fn sql_error_invalid_input(type_name: &str, value: &str) -> SqlError {
     let mut message = "invalid input syntax for type ".to_owned();
     message.push_str(type_name);
@@ -310,6 +350,31 @@ pub fn sql_error_invalid_input(type_name: &str, value: &str) -> SqlError {
     message.push_str(value);
     message.push('"');
     SqlError { state: SQL_ERROR_INVALID_TEXT_REPRESENTATION, message: message }
+}
+
+pub fn sql_error_with_text(state: u32, prefix: &str, middle: &str, suffix: &str) -> SqlError {
+    let mut message = prefix.to_owned();
+    message.push_str(middle);
+    message.push_str(suffix);
+    SqlError { state: state, message: message }
+}
+
+pub fn sql_error_with_two_i64(
+    state: u32,
+    p1: &str,
+    n1: i64,
+    p2: &str,
+    n2: i64,
+    p3: &str,
+) -> SqlError {
+    let first = sql_error_i64_text(n1);
+    let second = sql_error_i64_text(n2);
+    let mut message = p1.to_owned();
+    message.push_str(first.as_str());
+    message.push_str(p2);
+    message.push_str(second.as_str());
+    message.push_str(p3);
+    SqlError { state: state, message: message }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1680,6 +1745,23 @@ pub enum TsqueryValue {
     Null,
     Value(TsqueryPayload),
     Error(SqlError),
+}
+
+pub fn tsquery_canonical_bytes(input: &TsqueryPayload) -> i32 {
+    if input.nodes.len() > 89478484 { return -1; };
+    let count = input.nodes.len() as i32;
+    let mut bytes: i64 = 8i64 + (count as i64) * 12i64;
+    let mut index: usize = 0;
+    while index < input.nodes.len() {
+        if input.nodes[index].kind == 0 {
+            let width = tsvector_lexeme_bytes(input.nodes[index].text.as_str());
+            if width < 0 || width > 2047 { return -1; };
+            bytes = bytes + (width as i64) + 1i64;
+        };
+        index += 1;
+    }
+    if bytes > 1073741823i64 { return -1; };
+    bytes as i32
 }
 
 pub fn make_tsquery_value(input: TsqueryPayload) -> TsqueryValue {
@@ -6567,6 +6649,26 @@ pub fn text_number(value: i32, base: i32) -> String {
         position = position - 1;
         output.push(reversed[position]);
     }
+    output
+}
+
+pub fn bytea_append_byte(value: String, byte: i32) -> String {
+    let digits: Vec<char> = "0123456789abcdef".chars().collect();
+    let mut high = byte / 16;
+    let mut low = byte % 16;
+    let mut high_index: usize = 0;
+    let mut low_index: usize = 0;
+    while high > 0 {
+        high_index += 1;
+        high = high - 1;
+    }
+    while low > 0 {
+        low_index += 1;
+        low = low - 1;
+    }
+    let mut output = value;
+    output.push(digits[high_index]);
+    output.push(digits[low_index]);
     output
 }
 

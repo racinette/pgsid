@@ -31,6 +31,8 @@ CREATE DOMAIN short_text AS text CHECK (length(VALUE) < 4);
 CREATE TYPE nest AS (p pair, items integer[], span int4range, tags short_text[]);
 CREATE DOMAIN xml_doc AS xml;
 CREATE DOMAIN unplannable AS text CHECK (length(VALUE) > 1 / 0);
+CREATE DOMAIN doc AS tsvector;
+CREATE TYPE searchable AS (v tsvector, q tsquery);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -70,8 +72,14 @@ const expressions: Record<string, string> = {
   Path: '@path::jsonpath',
   // Values tokio-postgres sends as their text, which the server converts before the input reads.
   Markup: '@doc::xml',
+  // Text search values are sent in binary, alone and inside arrays, records and domains.
   Vector: '@v::tsvector',
   Searched: '@q::tsquery',
+  Vectors: '@vs::tsvector[]',
+  VectorDoc: '@d::doc',
+  Search: '@s::searchable',
+  QueryList: '@qs::tsquery[]',
+  Hit: '@v::tsvector @@ @q::tsquery',
   Granted: '@a::aclitem = @a::aclitem',
   Matched: '@doc::jsonb @? @path::jsonpath',
   Bytes: 'length(@data::bytea)',
@@ -293,6 +301,12 @@ const cases: [string, Parameter[]][] = [
   ['Vector', [{ rust: 'Some(db::pgsid::Tsvector("a\\0b".to_owned()))' }]],
   ['Searched', ['a & héllo']],
   ['Searched', [{ rust: 'Some(db::pgsid::Tsquery("a\\0".to_owned()))' }]],
+  ['Vectors', ['{"b a:2",NULL}']],
+  ['VectorDoc', ['y x']],
+  ['Search', ['("c:3A","c & !d")']],
+  ['QueryList', ['{"a | b","x <-> y"}']],
+  ['Hit', ['fat cat', 'cat']],
+  ['Hit', ['fat cat', 'dog']],
   ['Granted', [{ rust: 'Some(db::pgsid::Aclitem("=r/\\0postgres".to_owned()))' }]],
   ['Bytes', ['\\x010203']],
   ['Echoed', ['\\x00ff']],
@@ -759,6 +773,13 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
         {
             outcomes[2] += 1;
         }
+        // A value its ToSql refuses is refused as the query's parameter is, before it is sent.
+        (Err(ExpressionError::Conversion(error)), Err(theirs))
+            if theirs.as_db_error().is_none()
+                && std::error::Error::source(&theirs).map(|cause| cause.to_string()) == Some(error.to_string()) =>
+        {
+            outcomes[2] += 1;
+        }
         (ours, theirs) => failures.push(format!("{name}: got {ours:?}, the server gave {theirs:?}")),
     }
 }
@@ -806,7 +827,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 183 66 1')
+    expect(result.stdout).toContain('outcomes 189 64 3')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

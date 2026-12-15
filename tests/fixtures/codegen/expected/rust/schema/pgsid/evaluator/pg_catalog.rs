@@ -28,6 +28,61 @@
  * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
  */
 
+/*
+PostgreSQL Database Management System
+(also known as Postgres, formerly known as Postgres95)
+
+Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+
+Portions Copyright (c) 1994, The Regents of the University of California
+
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose, without fee, and without a written agreement
+is hereby granted, provided that the above copyright notice and this
+paragraph and the following two paragraphs appear in all copies.
+
+IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
+LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
+PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+
+Copyright (c) 2021-2025, PostgreSQL Global Development Group
+Portions Copyright (c) 1992-1994, Regents of the University of California
+
+Copyright (c) 1992, 1993
+The Regents of the University of California. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the University nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*/
+
 use super::checkruntime::*;
 pub fn sql__pg_catalog__int84gt__p7f5(left: Int8Value, right: Int4Value) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
@@ -54,6 +109,27 @@ pub fn sql__pg_catalog__int84gt__p7f5(left: Int8Value, right: Int4Value) -> Bool
         }
     }
     bool_unresolved(unresolved_flavor)
+}
+
+fn bytea_utf8_character(output: String, character: char) -> String {
+    let code = character as i32;
+    let mut result = output;
+    if code < 128 {
+        result = bytea_append_byte(result, code);
+    } else if code < 2048 {
+        result = bytea_append_byte(result, 192 + code / 64);
+        result = bytea_append_byte(result, 128 + code % 64);
+    } else if code < 65536 {
+        result = bytea_append_byte(result, 224 + code / 4096);
+        result = bytea_append_byte(result, 128 + code / 64 % 64);
+        result = bytea_append_byte(result, 128 + code % 64);
+    } else {
+        result = bytea_append_byte(result, 240 + code / 262144);
+        result = bytea_append_byte(result, 128 + code / 4096 % 64);
+        result = bytea_append_byte(result, 128 + code / 64 % 64);
+        result = bytea_append_byte(result, 128 + code % 64);
+    }
+    result
 }
 
 const SQLSTATE_DIVISION_BY_ZERO: u32 = 3452582;
@@ -1978,12 +2054,217 @@ pub fn scalar_numeric_from_text(input: TextValue) -> NumericValue {
     numeric_unresolved(unresolved_flavor)
 }
 
+const TSQUERY_SYNTAX_ERROR: u32 = 6819553;
+
+const TSQUERY_PROGRAM_LIMIT: u32 = 8584704;
+
+const TSQUERY_INVALID_PARAMETER: u32 = 3452619;
+
+const TSQUERY_STACK_ERROR: u32 = 56966976;
+
+#[derive(Clone, Copy)]
+struct TsqueryOperator { kind: i32, distance: i32 }
+
+#[derive(Clone)]
+struct TsqueryBuild {
+    nodes: Vec<TsqueryNode>,
+    roots: Vec<usize>,
+    depth: usize,
+    valid: bool,
+}
+
+#[derive(Clone)]
+struct TsqueryText { chars: Vec<char> }
+
+#[derive(Clone)]
+struct TsqueryToken {
+    text: String,
+    end: usize,
+    weight: i32,
+    prefix: bool,
+    state: i32,
+}
+
 fn tsquery_priority(kind: i32) -> i32 {
     if kind == 1 { return 4; };
     if kind == 2 { return 2; };
     if kind == 3 { return 1; };
     if kind == 4 { return 3; };
     0
+}
+
+fn tsquery_delimiter(value: char) -> bool {
+    value == '!' || value == '&' || value == '|' || value == '(' || value == ')' || value == '<'
+}
+
+fn tsquery_read_token(input: &TsqueryText, start: usize, utf8: bool) -> TsqueryToken {
+    let mut index = start;
+    let mut text = String::new();
+    let mut state: i32 = 0;
+    let quoted = input.chars[index] == '\'';
+    if quoted { index += 1; };
+    let mut closed = false;
+    while index < input.chars.len() {
+        let value = input.chars[index];
+        if value == '\\' {
+            index += 1;
+            if index == input.chars.len() { state = 5; break; };
+            let escaped = input.chars[index];
+            if escaped == '\0' { state = 4; break; };
+            if utf8 == false && (escaped as i32) > 127 { state = 2; break; };
+            text.push(escaped);
+            index += 1;
+        } else if quoted && value == '\'' {
+            if index + 1 < input.chars.len() && input.chars[index + 1] == '\'' { text.push('\''); index += 2; }
+            else { closed = true; index += 1; break; };
+        } else if quoted == false && (numeric_space(value) || tsquery_delimiter(value) || value == ':') {
+            break;
+        } else {
+            if value == '\0' { state = 4; break; };
+            if utf8 == false && (value as i32) > 127 { state = 2; break; };
+            text.push(value);
+            index += 1;
+        };
+    }
+    if state == 0 && ((quoted && closed == false) || text == "") { state = 1; };
+    let mut weight: i32 = 0;
+    let mut prefix = false;
+    if state == 0 && index < input.chars.len() && input.chars[index] == ':' {
+        index += 1;
+        while index < input.chars.len() {
+            let modifier = input.chars[index];
+            if modifier == 'A' || modifier == 'a' { if weight / 8 % 2 == 0 { weight = weight + 8; }; }
+            else if modifier == 'B' || modifier == 'b' { if weight / 4 % 2 == 0 { weight = weight + 4; }; }
+            else if modifier == 'C' || modifier == 'c' { if weight / 2 % 2 == 0 { weight = weight + 2; }; }
+            else if modifier == 'D' || modifier == 'd' { if weight / 1 % 2 == 0 { weight = weight + 1; }; }
+            else if modifier == '*' { prefix = true; }
+            else { break; };
+            index += 1;
+        }
+    };
+    if state == 0 && tsvector_lexeme_bytes(text.as_str()) >= 2047 { state = 3; };
+    TsqueryToken {text:text,end:index,weight:weight,prefix:prefix,state:state}
+}
+
+fn tsquery_reduce(input: TsqueryBuild, operator: TsqueryOperator) -> TsqueryBuild {
+    let mut nodes = input.nodes;
+    let mut roots = input.roots;
+    let mut depth = input.depth;
+    let mut arity: usize = 2;
+    if operator.kind == 1 { arity = 1; };
+    if depth < arity { return TsqueryBuild {nodes:nodes,roots:roots,depth:depth,valid:false}; };
+    let left = roots[depth - arity];
+    let mut right: usize = 0;
+    if arity == 2 { right = roots[depth - 1]; };
+    depth = depth - arity;
+    let root = nodes.len();
+    nodes.push(TsqueryNode {kind:operator.kind,text:String::new(),weight:0,prefix:false,distance:operator.distance,left:left,right:right});
+    roots[depth] = root;
+    depth += 1;
+    TsqueryBuild {nodes:nodes,roots:roots,depth:depth,valid:input.valid}
+}
+
+pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
+    let mut unresolved_flavor: i32 = 0;
+    if let TextValue::Unknown = input { unresolved_flavor = 1; };
+    if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
+    if let TextValue::Error(error) = input { return TsqueryValue::Error(error); };
+    if input == TextValue::Null { return TsqueryValue::Null; };
+    if let TextValue::Value(source) = input {
+        let chars: Vec<char> = source.chars().collect();
+        let text = TsqueryText {chars:chars};
+        let nodes: Vec<TsqueryNode> = Vec::new();
+        let roots: Vec<usize> = Vec::new();
+        let mut build = TsqueryBuild {nodes:nodes,roots:roots,depth:0,valid:true};
+        let mut operators: Vec<TsqueryOperator> = Vec::new();
+        let mut floors: Vec<usize> = Vec::new();
+        let mut operator_depth: usize = 0;
+        let mut paren_depth: usize = 0;
+        let mut floor: usize = 0;
+        let mut index: usize = 0;
+        let mut pool: i32 = 0;
+        let mut operand = true;
+        while index < text.chars.len() {
+            let value = text.chars[index];
+            if numeric_space(value) { index += 1; }
+            else if operand && value == '(' {
+                if paren_depth < floors.len() { floors[paren_depth] = floor; } else { floors.push(floor); };
+                paren_depth += 1;
+                floor = operator_depth;
+                index += 1;
+            } else if operand && value != '!' {
+                if value == ':' || tsquery_delimiter(value) { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                let token = tsquery_read_token(&text,index,utf8);
+                if token.state == 5 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "there is no escaped character: \"", source.as_str(), "\"")); };
+                if token.state == 1 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                // Non-ASCII text waits on the server's encoding, while a NUL is no value it can hold.
+                if token.state == 2 { return tsquery_unresolved(resolution_context(unresolved_flavor)); };
+                if token.state == 4 { return tsquery_unresolved(unresolved_flavor); };
+                if token.state == 3 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_PROGRAM_LIMIT, "word is too long in tsquery: \"", source.as_str(), "\"")); };
+                if pool >= 1048575 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_PROGRAM_LIMIT, "value is too big in tsquery: \"", source.as_str(), "\"")); };
+                pool = pool + tsvector_lexeme_bytes(token.text.as_str()) + 1;
+                index = token.end;
+                let mut saved_nodes = build.nodes;
+                let mut saved_roots = build.roots;
+                let root = saved_nodes.len();
+                saved_nodes.push(TsqueryNode {kind:0,text:token.text,weight:token.weight,prefix:token.prefix,distance:0,left:0,right:0});
+                if build.depth < saved_roots.len() { saved_roots[build.depth] = root; } else { saved_roots.push(root); };
+                build = TsqueryBuild {nodes:saved_nodes,roots:saved_roots,depth:build.depth + 1,valid:build.valid};
+                operand = false;
+            } else if operand == false && value == ')' {
+                if paren_depth == 0 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                while operator_depth > floor { operator_depth = operator_depth - 1; build = tsquery_reduce(build,operators[operator_depth]); };
+                paren_depth = paren_depth - 1;
+                floor = floors[paren_depth];
+                index += 1;
+            } else {
+                let mut kind: i32 = 0;
+                let mut distance: i32 = 0;
+                if operand && value == '!' { kind = 1; index += 1; }
+                else if operand == false && value == '&' { kind = 2; index += 1; }
+                else if operand == false && value == '|' { kind = 3; index += 1; }
+                else if operand == false && value == '<' {
+                    index += 1;
+                    if index < text.chars.len() && text.chars[index] == '-' { distance = 1; index += 1; }
+                    else {
+                        if index == text.chars.len() || (text.chars[index] as i32) < 48 || (text.chars[index] as i32) > 57 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                        while index < text.chars.len() && (text.chars[index] as i32) >= 48 && (text.chars[index] as i32) <= 57 {
+                            distance = distance * 10 + (text.chars[index] as i32) - 48;
+                            if distance > 16384 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
+                            index += 1;
+                        }
+                    };
+                    if index == text.chars.len() || text.chars[index] != '>' { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                    index += 1;
+                    kind = 4;
+                } else { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+                let priority = tsquery_priority(kind);
+                while operator_depth > floor {
+                    let previous = tsquery_priority(operators[operator_depth - 1].kind);
+                    if previous < priority || (kind == 1 && previous == priority) { break; };
+                    operator_depth = operator_depth - 1;
+                    build = tsquery_reduce(build,operators[operator_depth]);
+                }
+                if operator_depth - floor >= 32 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_STACK_ERROR, "tsquery stack too small")); };
+                let operator = TsqueryOperator {kind:kind,distance:distance};
+                if operator_depth < operators.len() { operators[operator_depth] = operator; } else { operators.push(operator); };
+                operator_depth += 1;
+                operand = true;
+            };
+        }
+        if operand && (operator_depth != 0 || build.nodes.len() > 0 || paren_depth != 0) { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "no operand in tsquery: \"", source.as_str(), "\"")); };
+        if paren_depth != 0 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+        while operator_depth > 0 { operator_depth = operator_depth - 1; build = tsquery_reduce(build,operators[operator_depth]); };
+        if build.valid == false || build.depth > 1 { return TsqueryValue::Error(sql_error_with_text(TSQUERY_SYNTAX_ERROR, "syntax error in tsquery: \"", source.as_str(), "\"")); };
+        let mut root: usize = 0;
+        if build.depth == 1 { root = build.roots[0]; };
+        let payload = TsqueryPayload {nodes:build.nodes,root:root,native_bytes:-1};
+        let bytes = tsquery_canonical_bytes(&payload);
+        if bytes < 0 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
+        return make_tsquery_value(TsqueryPayload {nodes:payload.nodes,root:root,native_bytes:bytes});
+    };
+    tsquery_unresolved(unresolved_flavor)
 }
 
 #[derive(Clone, Copy)]
@@ -2069,6 +2350,241 @@ fn tsquery_render(value: &TsqueryPayload, root: usize) -> TextValue {
     TextValue::Value(output)
 }
 
+pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> ByteaValue {
+    let mut unresolved_flavor: i32 = 0;
+    if let TsqueryValue::Unknown = input { unresolved_flavor = 1; };
+    if let TsqueryValue::Unimplemented = input { unresolved_flavor = 2; };
+    if let TsqueryValue::Error(error) = input { return ByteaValue::Error(error); };
+    if let TsqueryValue::Null = input { return ByteaValue::Null; };
+    if let TsqueryValue::Value(value) = input {
+        let mut output = String::new();
+        let count = value.nodes.len() as i32;
+        output = bytea_append_byte(output,count / 16777216 % 256);
+        output = bytea_append_byte(output,count / 65536 % 256);
+        output = bytea_append_byte(output,count / 256 % 256);
+        output = bytea_append_byte(output,count % 256);
+        if count == 0 { return ByteaValue::Value(output); };
+        let mut stack: Vec<usize> = Vec::new();
+        stack.push(value.root);
+        let mut depth: usize = 1;
+        while depth > 0 {
+            depth = depth - 1;
+            let node = value.nodes[stack[depth]].clone();
+            if node.kind == 0 {
+                output = bytea_append_byte(output,1);
+                output = bytea_append_byte(output,node.weight);
+                let mut prefix: i32 = 0;
+                if node.prefix { prefix = 1; };
+                output = bytea_append_byte(output,prefix);
+                let chars: Vec<char> = node.text.chars().collect();
+                let mut index: usize = 0;
+                while index < chars.len() {
+                    if utf8 == false && (chars[index] as i32) > 127 { return bytea_unresolved(resolution_context(unresolved_flavor)); };
+                    output = bytea_utf8_character(output,chars[index]);
+                    index += 1;
+                }
+                output = bytea_append_byte(output,0);
+            } else {
+                output = bytea_append_byte(output,2);
+                output = bytea_append_byte(output,node.kind);
+                if node.kind == 4 {
+                    let mut distance = node.distance;
+                    if distance < 0 { distance = distance + 65536; };
+                    output = bytea_append_byte(output,distance / 256);
+                    output = bytea_append_byte(output,distance % 256);
+                };
+                if depth < stack.len() { stack[depth] = node.left; } else { stack.push(node.left); };
+                depth += 1;
+                if node.kind != 1 {
+                    if depth < stack.len() { stack[depth] = node.right; } else { stack.push(node.right); };
+                    depth += 1;
+                };
+            };
+        }
+        return ByteaValue::Value(output);
+    };
+    bytea_unresolved(unresolved_flavor)
+}
+
+const TSVECTOR_SYNTAX_ERROR: u32 = 6819553;
+
+const TSVECTOR_PROGRAM_LIMIT: u32 = 8584704;
+
+fn tsvector_normalize_lexeme(text: String, positions: Vec<TsvectorPosition>) -> TsvectorLexeme {
+    let lexemes: Vec<TsvectorLexeme> = Vec::new();
+    let source = TsvectorSortSource {lexemes:lexemes,positions:positions,by_position:true};
+    let order = tsvector_sort(&source);
+    let mut values: Vec<TsvectorPosition> = Vec::new();
+    let mut i: usize = 0;
+    while i < order.indexes.len() {
+        let value = source.positions[order.indexes[i].value];
+        if values.len() == 0 { values.push(value); }
+        else {
+            let last = values.len() - 1;
+            if values[last].position == value.position {
+                if values[last].weight < value.weight { values[last] = value; };
+            } else {
+                values.push(value);
+                if values.len() == 256 || value.position == 16383 {
+                    return TsvectorLexeme {text:text,positions:values};
+                };
+            };
+        };
+        i += 1;
+    }
+    TsvectorLexeme {text:text,positions:values}
+}
+
+#[derive(Clone)]
+struct TsvectorPositionBuffer { values: Vec<TsvectorPosition> }
+
+fn tsvector_position_append(input: TsvectorPositionBuffer, value: TsvectorPosition) -> TsvectorPositionBuffer {
+    let mut values = input.values;
+    values.push(value);
+    TsvectorPositionBuffer {values:values}
+}
+
+fn tsvector_normalize(lexemes: Vec<TsvectorLexeme>) -> TsvectorValue {
+    let positions: Vec<TsvectorPosition> = Vec::new();
+    let source = TsvectorSortSource {lexemes:lexemes,positions:positions,by_position:false};
+    let order = tsvector_sort(&source);
+    let mut result: Vec<TsvectorLexeme> = Vec::new();
+    let mut current = String::new();
+    let initial: Vec<TsvectorPosition> = Vec::new();
+    let mut collected = TsvectorPositionBuffer {values:initial};
+    let mut i: usize = 0;
+    while i < order.indexes.len() {
+        let lexeme = source.lexemes[order.indexes[i].value].clone();
+        if current != lexeme.text {
+            if current != "" { result.push(tsvector_normalize_lexeme(current,collected.values)); };
+            current = lexeme.text;
+            let empty: Vec<TsvectorPosition> = Vec::new();
+            collected = TsvectorPositionBuffer {values:empty};
+        };
+        let mut p: usize = 0;
+        while p < lexeme.positions.len() { collected = tsvector_position_append(collected,lexeme.positions[p]); p += 1; }
+        i += 1;
+    }
+    if current != "" { result.push(tsvector_normalize_lexeme(current,collected.values)); };
+    let payload = TsvectorPayload {lexemes:result,native_bytes:-1};
+    let bytes = tsvector_canonical_bytes(&payload);
+    if bytes < 0 { return TsvectorValue::Error(tsvector_too_long_error(tsvector_data_bytes(&payload))); };
+    make_tsvector_value(TsvectorPayload {lexemes:payload.lexemes,native_bytes:bytes})
+}
+
+fn tsvector_parse_text(input: TextValue, utf8: bool, stored: bool) -> TsvectorValue {
+    let mut unresolved_flavor: i32 = 0;
+    if let TextValue::Unknown = input { unresolved_flavor = 1; };
+    if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
+    if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
+    if let TextValue::Error(error) = input { return TsvectorValue::Error(error); };
+    if input == TextValue::Null { return TsvectorValue::Null; };
+    if let TextValue::Value(text) = input {
+        let chars: Vec<char> = text.chars().collect();
+        let mut index: usize = 0;
+        let mut raw_bytes: i64 = 0i64;
+        let mut lexemes: Vec<TsvectorLexeme> = Vec::new();
+        while index < chars.len() {
+            while index < chars.len() && numeric_space(chars[index]) { index += 1; }
+            if index == chars.len() { return tsvector_finish_input(lexemes,stored); };
+            let mut word = String::new();
+            let mut state: i32 = 0;
+            if chars[index] == '\'' { state = 1; index += 1; };
+            let mut reading = true;
+            let mut first = true;
+            while index < chars.len() && reading {
+                let character = chars[index];
+                if character == '\0' { return tsvector_unresolved(unresolved_flavor); };
+                if (character as i32) >= 128 && utf8 == false { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
+                if character == '\\' {
+                    index += 1;
+                    if index == chars.len() { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "there is no escaped character: \"", text.as_str(), "\"")); };
+                    let escaped = chars[index];
+                    if escaped == '\0' || ((escaped as i32) >= 128 && utf8 == false) { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
+                    word.push(escaped);
+                    index += 1;
+                    first = false;
+                } else if state == 1 {
+                    if character == '\'' {
+                        if index + 1 < chars.len() && chars[index + 1] == '\'' {
+                            word.push('\'');
+                            index += 2;
+                        } else { state = 2; reading = false; index += 1; };
+                    } else { word.push(character); index += 1; };
+                    first = false;
+                } else if first == false && (numeric_space(character) || character == ':') {
+                    reading = false;
+                } else {
+                    word.push(character);
+                    index += 1;
+                    first = false;
+                };
+            }
+            if state == 1 || word == "" { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
+            let mut positions: Vec<TsvectorPosition> = Vec::new();
+            if index < chars.len() && chars[index] == ':' {
+                index += 1;
+                let mut more = true;
+                while more {
+                    if index == chars.len() || (chars[index] as i32) < 48 || (chars[index] as i32) > 57 {
+                        return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\""));
+                    };
+                    let mut position: i32 = 0;
+                    while index < chars.len() && (chars[index] as i32) >= 48 && (chars[index] as i32) <= 57 {
+                        let digit = (chars[index] as i32) - 48;
+                        // A position past 32 bits is read by the server C library's atoi.
+                        if position > 214748364 || (position == 214748364 && digit > 7) { return tsvector_unresolved(resolution_context(unresolved_flavor)); };
+                        position = position * 10 + digit;
+                        index += 1;
+                    }
+                    if position == 0 && stored == false { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "wrong position info in tsvector: \"", text.as_str(), "\"")); };
+                    if position > 16383 { if stored { return tsvector_unresolved(unresolved_flavor); }; position = 16383; };
+                    let mut weight: i32 = 0;
+                    let mut modifiers = true;
+                    while index < chars.len() && modifiers {
+                        let character = chars[index];
+                        let mut selected: i32 = -1;
+                        if character == 'a' || character == 'A' || character == '*' { selected = 3; };
+                        if character == 'b' || character == 'B' { selected = 2; };
+                        if character == 'c' || character == 'C' { selected = 1; };
+                        if character == 'd' || character == 'D' { selected = 0; };
+                        if selected >= 0 {
+                            if weight != 0 { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
+                            weight = selected;
+                            index += 1;
+                        } else if (character as i32) >= 48 && (character as i32) <= 57 { index += 1; }
+                        else if character == ',' || numeric_space(character) { modifiers = false; }
+                        else { return TsvectorValue::Error(sql_error_with_text(TSVECTOR_SYNTAX_ERROR, "syntax error in tsvector: \"", text.as_str(), "\"")); };
+                    }
+                    positions.push(TsvectorPosition {position:position,weight:weight});
+                    more = index < chars.len() && chars[index] == ',';
+                    if more { index += 1; };
+                }
+            };
+            let width = tsvector_lexeme_bytes(word.as_str());
+            if width < 0 { return tsvector_unresolved(unresolved_flavor); };
+            if (width >= 2047 && stored == false) || width > 2047 { return TsvectorValue::Error(sql_error_with_two_i64(TSVECTOR_PROGRAM_LIMIT, "word is too long (", width as i64, " bytes, max ", 2046i64, " bytes)")); };
+            if raw_bytes > 1048575i64 { return TsvectorValue::Error(tsvector_too_long_error(raw_bytes)); };
+            raw_bytes = raw_bytes + (width as i64);
+            lexemes.push(TsvectorLexeme {text:word,positions:positions});
+        }
+        return tsvector_finish_input(lexemes,stored);
+    };
+    tsvector_unresolved(unresolved_flavor)
+}
+
+fn tsvector_finish_input(lexemes: Vec<TsvectorLexeme>, stored: bool) -> TsvectorValue {
+    // A stored constant was built from text, so it has the layout every text-built value has.
+    if stored {
+        let payload = TsvectorPayload {lexemes:lexemes,native_bytes:-1};
+        let bytes = tsvector_canonical_bytes(&payload);
+        return make_tsvector_value(TsvectorPayload {lexemes:payload.lexemes,native_bytes:bytes});
+    };
+    tsvector_normalize(lexemes)
+}
+
+pub fn tsvector_from_text_context(input: TextValue, utf8: bool) -> TsvectorValue { tsvector_parse_text(input,utf8,false) }
+
 pub fn tsvector_to_text(input: TsvectorValue) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TsvectorValue::Unknown = input { unresolved_flavor = 1; };
@@ -2104,4 +2620,218 @@ pub fn tsvector_to_text(input: TsvectorValue) -> TextValue {
         return TextValue::Value(text);
     };
     text_unresolved(unresolved_flavor)
+}
+
+fn tsvector_data_bytes(input: &TsvectorPayload) -> i64 {
+    let mut bytes: i64 = 0i64;
+    let mut index: usize = 0;
+    while index < input.lexemes.len() {
+        let width = tsvector_lexeme_bytes(input.lexemes[index].text.as_str());
+        if width > 0 { bytes = bytes + (width as i64); };
+        let count = input.lexemes[index].positions.len();
+        if count > 0 {
+            if bytes % 2i64 != 0i64 { bytes = bytes + 1i64; };
+            bytes = bytes + 2i64 + ((count as i32) as i64) * 2i64;
+        };
+        index += 1;
+    }
+    bytes
+}
+
+fn tsvector_too_long_error(bytes: i64) -> SqlError {
+    sql_error_with_two_i64(
+        TSVECTOR_PROGRAM_LIMIT,
+        "string is too long for tsvector (",
+        bytes,
+        " bytes, max ",
+        1048575i64,
+        " bytes)",
+    )
+}
+
+pub fn sql__pg_catalog__tsvectorsend__37x7(input: TsvectorValue, utf8: bool) -> ByteaValue {
+    let mut unresolved_flavor: i32 = 0;
+    if let TsvectorValue::Unknown = input { unresolved_flavor = 1; };
+    if let TsvectorValue::Unimplemented = input { unresolved_flavor = 2; };
+    if let TsvectorValue::Error(error) = input { return ByteaValue::Error(error); };
+    if let TsvectorValue::Null = input { return ByteaValue::Null; };
+    if let TsvectorValue::Value(payload) = input {
+        let count = payload.lexemes.len() as i32;
+        let mut output = String::new();
+        output = bytea_append_byte(output,count / 16777216 % 256);
+        output = bytea_append_byte(output,count / 65536 % 256);
+        output = bytea_append_byte(output,count / 256 % 256);
+        output = bytea_append_byte(output,count % 256);
+        let mut i: usize = 0;
+        while i < payload.lexemes.len() {
+            let lexeme = payload.lexemes[i].clone();
+            let chars: Vec<char> = lexeme.text.chars().collect();
+            let mut c: usize = 0;
+            while c < chars.len() {
+                if utf8 == false && (chars[c] as i32) > 127 { return bytea_unresolved(resolution_context(unresolved_flavor)); };
+                output = bytea_utf8_character(output,chars[c]);
+                c += 1;
+            }
+            output = bytea_append_byte(output,0);
+            let length = lexeme.positions.len() as i32;
+            output = bytea_append_byte(output,length / 256);
+            output = bytea_append_byte(output,length % 256);
+            let mut p: usize = 0;
+            while p < lexeme.positions.len() {
+                let value = lexeme.positions[p];
+                let word = value.weight * 16384 + value.position;
+                output = bytea_append_byte(output,word / 256);
+                output = bytea_append_byte(output,word % 256);
+                p += 1;
+            }
+            i += 1;
+        }
+        return ByteaValue::Value(output);
+    };
+    bytea_unresolved(unresolved_flavor)
+}
+
+#[derive(Clone)]
+struct TsvectorSortSource {
+    lexemes: Vec<TsvectorLexeme>,
+    positions: Vec<TsvectorPosition>,
+    by_position: bool,
+}
+
+#[derive(Clone, Copy)]
+struct TsvectorSortIndex { value: usize }
+
+#[derive(Clone)]
+struct TsvectorSortPlan { indexes: Vec<TsvectorSortIndex> }
+
+fn tsvector_sort_compare(source: &TsvectorSortSource, plan: &TsvectorSortPlan, a: i32, b: i32) -> i32 {
+    let left = plan.indexes[usize::try_from(a).unwrap_or(0)].value;
+    let right = plan.indexes[usize::try_from(b).unwrap_or(0)].value;
+    if source.by_position {
+        if source.positions[left].position < source.positions[right].position { return -1; };
+        if source.positions[left].position > source.positions[right].position { return 1; };
+        return 0;
+    };
+    tsvector_lexeme_order(source.lexemes[left].text.as_str(),source.lexemes[right].text.as_str())
+}
+
+fn tsvector_sort_median(source: &TsvectorSortSource, plan: &TsvectorSortPlan, a: i32, b: i32, c: i32) -> i32 {
+    if tsvector_sort_compare(source,plan,a,b) < 0 {
+        if tsvector_sort_compare(source,plan,b,c) < 0 { return b; };
+        if tsvector_sort_compare(source,plan,a,c) < 0 { return c; };
+        return a;
+    };
+    if tsvector_sort_compare(source,plan,b,c) > 0 { return b; };
+    if tsvector_sort_compare(source,plan,a,c) < 0 { return a; };
+    c
+}
+
+fn tsvector_sort_swap(input: TsvectorSortPlan, a: i32, b: i32) -> TsvectorSortPlan {
+    let mut indexes = input.indexes;
+    let saved = indexes[usize::try_from(a).unwrap_or(0)];
+    indexes[usize::try_from(a).unwrap_or(0)] = indexes[usize::try_from(b).unwrap_or(0)];
+    indexes[usize::try_from(b).unwrap_or(0)] = saved;
+    TsvectorSortPlan {indexes:indexes}
+}
+
+fn tsvector_sort_block(input: TsvectorSortPlan, a: i32, b: i32, count: i32) -> TsvectorSortPlan {
+    let mut plan = input;
+    let mut i: i32 = 0;
+    while i < count { plan = tsvector_sort_swap(plan,a + i,b + i); i = i + 1; }
+    plan
+}
+
+fn tsvector_sort_partition(source: &TsvectorSortSource, input: TsvectorSortPlan, start: i32, count: i32) -> TsvectorSortPlan {
+    let mut plan = input;
+    let mut low = start;
+    let mut size = count;
+    while size > 1 {
+        if size < 7 {
+            let mut i = low + 1;
+            while i < low + size {
+                let mut j = i;
+                while j > low && tsvector_sort_compare(source,&plan,j - 1,j) > 0 {
+                    plan = tsvector_sort_swap(plan,j,j - 1);
+                    j = j - 1;
+                }
+                i = i + 1;
+            }
+            return plan;
+        };
+        let mut sorted = true;
+        let mut scan = low + 1;
+        while scan < low + size && sorted {
+            if tsvector_sort_compare(source,&plan,scan - 1,scan) > 0 { sorted = false; };
+            scan = scan + 1;
+        }
+        if sorted { return plan; };
+        let mut middle = low + size / 2;
+        if size > 7 {
+            let mut first = low;
+            let mut last = low + size - 1;
+            if size > 40 {
+                let step = size / 8;
+                first = tsvector_sort_median(source,&plan,first,first + step,first + 2 * step);
+                middle = tsvector_sort_median(source,&plan,middle - step,middle,middle + step);
+                last = tsvector_sort_median(source,&plan,last - 2 * step,last - step,last);
+            };
+            middle = tsvector_sort_median(source,&plan,first,middle,last);
+        };
+        plan = tsvector_sort_swap(plan,low,middle);
+        let mut a = low + 1;
+        let mut b = a;
+        let mut c = low + size - 1;
+        let mut d = c;
+        let mut partitioning = true;
+        while partitioning {
+            let mut scanning = true;
+            while b <= c && scanning {
+                let comparison = tsvector_sort_compare(source,&plan,b,low);
+                if comparison > 0 { scanning = false; }
+                else {
+                    if comparison == 0 { plan = tsvector_sort_swap(plan,a,b); a = a + 1; };
+                    b = b + 1;
+                };
+            }
+            scanning = true;
+            while b <= c && scanning {
+                let comparison = tsvector_sort_compare(source,&plan,c,low);
+                if comparison < 0 { scanning = false; }
+                else {
+                    if comparison == 0 { plan = tsvector_sort_swap(plan,c,d); d = d - 1; };
+                    c = c - 1;
+                };
+            }
+            if b > c { partitioning = false; }
+            else { plan = tsvector_sort_swap(plan,b,c); b = b + 1; c = c - 1; };
+        }
+        let end = low + size;
+        let mut extent = a - low;
+        if b - a < extent { extent = b - a; };
+        plan = tsvector_sort_block(plan,low,b - extent,extent);
+        extent = d - c;
+        if end - d - 1 < extent { extent = end - d - 1; };
+        plan = tsvector_sort_block(plan,b,end - extent,extent);
+        let left = b - a;
+        let right = d - c;
+        if left <= right {
+            if left > 1 { plan = tsvector_sort_partition(source,plan,low,left); };
+            low = end - right;
+            size = right;
+        } else {
+            if right > 1 { plan = tsvector_sort_partition(source,plan,end - right,right); };
+            size = left;
+        };
+    }
+    plan
+}
+
+fn tsvector_sort(source: &TsvectorSortSource) -> TsvectorSortPlan {
+    let mut count = source.lexemes.len();
+    if source.by_position { count = source.positions.len(); };
+    let mut indexes: Vec<TsvectorSortIndex> = Vec::new();
+    let mut i: usize = 0;
+    while i < count { indexes.push(TsvectorSortIndex {value:i}); i += 1; }
+    let plan = TsvectorSortPlan {indexes:indexes};
+    tsvector_sort_partition(source,plan,0,count as i32)
 }

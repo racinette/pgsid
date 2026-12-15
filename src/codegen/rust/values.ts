@@ -30,10 +30,14 @@ const files = [
 ] as const
 
 // The evaluator callables the values call: numeric arithmetic, order and input, and text search
-// output.
+// input and output.
 export const rustNumericRoots = [
   'pg_catalog::tsvector_to_text',
   'pg_catalog::tsquery_to_text',
+  'pg_catalog::tsvector_from_text_context',
+  'pg_catalog::tsquery_from_text_context',
+  'pg_catalog::sql__pg_catalog__tsvectorsend__37x7',
+  'pg_catalog::sql__pg_catalog__tsquerysend__0660',
   'pg_catalog::sql__pg_catalog__numeric_add__o3d7',
   'pg_catalog::sql__pg_catalog__numeric_sub__ys09',
   'pg_catalog::sql__pg_catalog__numeric_mul__bj4l',
