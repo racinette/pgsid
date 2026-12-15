@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import {
+  goDeclared,
   goReferences,
   transpileGo,
   transpileGoDocument,
@@ -655,6 +656,17 @@ export function goEvaluatorReferences(
   importPath: string,
 ): { package: string; name: string }[] {
   return goReferences(sources, importPath, checkRustAsset('check-go-transpiler.wasm'))
+}
+
+// The names each Go file declares in its package's scope. A file's names are read once.
+const declaredNames = new Map<string, readonly string[]>()
+export function goDeclaredNames(sources: readonly string[]): (readonly string[])[] {
+  const unread = [...new Set(sources.filter((source) => !declaredNames.has(source)))]
+  if (unread.length)
+    goDeclared(unread, checkRustAsset('check-go-transpiler.wasm')).forEach((names, index) =>
+      declaredNames.set(unread[index]!, names),
+    )
+  return sources.map((source) => declaredNames.get(source)!)
 }
 
 // The TypeScript half alone: a runtime translated once, and checks translated against it.

@@ -7,9 +7,9 @@ import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 
-// Without a Go schema output no package declares the catalog's enums, so the expressions'
-// package declares the ones it names: a string type with a constant for each label, as a schema
-// package does. A value that is no label reaches the enum's input function, which refuses it.
+// Without a Go schema output the output's value package declares the catalog's enums its
+// expressions name: a string type with a constant for each label, as a schema package does. A
+// value that is no label reaches the enum's input function, which refuses it.
 const run = async (command: string, args: string[], cwd: string): Promise<string> =>
   (
     await promisify(execFile)(command, args, {
@@ -93,23 +93,23 @@ const signatures = async (root: string): Promise<string[]> => {
 }
 
 describe('Go expressions over an enum without a schema output', () => {
-  it('take and return the enum as a type the package declares', async () => {
+  it('take and return the enum as a type the value package declares', async () => {
     const root = await build('pointers')
     expect(await signatures(root)).toEqual([
-      '\tM *Mood `db:"m"`',
-      'func Label(params LabelParams) (value *Mood, err LabelFailure) {',
-      '\tMs []Mood `db:"ms"`',
-      'func Moods(params MoodsParams) (value []Mood, err MoodsFailure) {',
-      '\tMs pgsid.Array1Or2[Mood] `db:"ms"`',
-      'func Grid(params GridParams) (value pgsid.Array1Or2[Mood], err GridFailure) {',
-      '\tM *Mood `db:"m"`',
+      '\tM *pgsid.Mood `db:"m"`',
+      'func Label(params LabelParams) (value *pgsid.Mood, err LabelFailure) {',
+      '\tMs []pgsid.Mood `db:"ms"`',
+      'func Moods(params MoodsParams) (value []pgsid.Mood, err MoodsFailure) {',
+      '\tMs pgsid.Array1Or2[pgsid.Mood] `db:"ms"`',
+      'func Grid(params GridParams) (value pgsid.Array1Or2[pgsid.Mood], err GridFailure) {',
+      '\tM *pgsid.Mood `db:"m"`',
       'func Louder(params LouderParams) (value *bool, err LouderFailure) {',
-      '\tM *Mood `db:"m"`',
-      'func Calmed(params CalmedParams) (value *Mood, err CalmedFailure) {',
-      '\tS *Shade `db:"s"`',
-      'func Shaded(params ShadedParams) (value *Shade, err ShadedFailure) {',
+      '\tM *pgsid.Mood `db:"m"`',
+      'func Calmed(params CalmedParams) (value *pgsid.Mood, err CalmedFailure) {',
+      '\tS *pgsid.Shade `db:"s"`',
+      'func Shaded(params ShadedParams) (value *pgsid.Shade, err ShadedFailure) {',
     ])
-    const support = await readFile(join(root, 'generated/values/pgsid.go'), 'utf8')
+    const support = await readFile(join(root, 'generated/pgsid/catalog.go'), 'utf8')
     expect(support.split('\n').filter((line) => /^(type|const) [A-Z]/u.test(line))).toEqual([
       'type Shade string',
       'const ShadeDark Shade = "dark"',
@@ -129,6 +129,7 @@ import (
 	"errors"
 	"fmt"
 
+	"example.com/enums/generated/pgsid"
 	"example.com/enums/generated/values"
 )
 
@@ -141,17 +142,17 @@ func code(err error) string {
 }
 
 func main() {
-	loud, quiet := values.MoodLoud, values.Mood("quiet")
+	loud, quiet := pgsid.MoodLoud, pgsid.Mood("quiet")
 	if label, err := values.Label(values.LabelParams{M: &loud}); err == nil {
 		fmt.Println(*label)
 	}
 	if _, err := values.Label(values.LabelParams{M: &quiet}); err != nil {
 		fmt.Println(code(err))
 	}
-	if moods, err := values.Moods(values.MoodsParams{Ms: []values.Mood{values.MoodCalm, loud}}); err == nil {
+	if moods, err := values.Moods(values.MoodsParams{Ms: []pgsid.Mood{pgsid.MoodCalm, loud}}); err == nil {
 		fmt.Println(moods)
 	}
-	if _, err := values.Moods(values.MoodsParams{Ms: []values.Mood{quiet}}); err != nil {
+	if _, err := values.Moods(values.MoodsParams{Ms: []pgsid.Mood{quiet}}); err != nil {
 		fmt.Println(code(err))
 	}
 	if louder, err := values.Louder(values.LouderParams{M: &loud}); err == nil {
@@ -168,28 +169,63 @@ func main() {
     )
   }, 300_000)
 
-  it('report an enum and an expression of the package that generate one name', async () => {
+  it('report an enum that generates a name the value package declares', async () => {
     const { root, built } = await project('pointers', {
-      schema: "CREATE TYPE label AS ENUM ('a');\n",
-      expressions: '-- name: Label\nSELECT @l::label AS value;\n',
+      schema: "CREATE TYPE expression_failure AS ENUM ('a');\n",
+      expressions: '-- name: Label\nSELECT @l::expression_failure AS value;\n',
     })
     expect(built.state.diagnostics.map((item) => item.diagnostic)).toEqual([
       {
         code: 'generated-name-collision',
         severity: 'error',
-        queryId: 'expressions/values.sql#Label',
+        queryId: 'generated/pgsid',
         message:
-          'declaration in Go expression package names "enum public.label" and "expression Label" both generate Label',
+          'declaration in Go value package names "enum public.expression_failure" and "the pgsid value package" both generate ExpressionFailure',
       },
     ])
     await expect(readFile(join(root, 'generated/values/label.go'))).rejects.toThrow()
   }, 300_000)
 
+  it('report enums of two schemas that generate one name', async () => {
+    const { built } = await project('pointers', {
+      schema:
+        "CREATE TYPE mood AS ENUM ('a');\nCREATE SCHEMA other;\nCREATE TYPE other.mood AS ENUM ('b');\n",
+      expressions:
+        '-- name: Here\nSELECT @m::mood AS value;\n-- name: There\nSELECT @o::other.mood AS value;\n',
+    })
+    expect(built.state.diagnostics.map((item) => item.diagnostic)).toEqual([
+      {
+        code: 'generated-name-collision',
+        severity: 'error',
+        queryId: 'generated/pgsid',
+        message:
+          'declaration in Go value package names "enum other.mood" and "enum public.mood" both generate Mood',
+      },
+    ])
+  }, 300_000)
+
+  it('report an expression that generates a name the array dimension checks declare', async () => {
+    const { built } = await project('pointers', {
+      schema: "CREATE TYPE mood AS ENUM ('a');\n",
+      expressions:
+        '-- name: ArrayTarget\n-- dimensions: @ms [1, 2]\nSELECT @ms::mood[] AS value;\n',
+    })
+    expect(built.state.diagnostics.map((item) => item.diagnostic)).toEqual([
+      {
+        code: 'generated-name-collision',
+        severity: 'error',
+        queryId: 'expressions/values.sql#ArrayTarget',
+        message:
+          'declaration in Go expression package names "expression ArrayTarget" and "the array dimension checks" both generate ArrayTarget',
+      },
+    ])
+  }, 300_000)
+
   it('wrap the declared enum in the null struct where nulls are structs', async () => {
     const root = await build('structs')
     expect((await signatures(root)).slice(0, 2)).toEqual([
-      '\tM pgsid.Null[Mood] `db:"m"`',
-      'func Label(params LabelParams) (value pgsid.Null[Mood], err LabelFailure) {',
+      '\tM pgsid.Null[pgsid.Mood] `db:"m"`',
+      'func Label(params LabelParams) (value pgsid.Null[pgsid.Mood], err LabelFailure) {',
     ])
   }, 300_000)
 })

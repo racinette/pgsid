@@ -174,3 +174,38 @@ func References(input []byte) ([]byte, error) {
 	})
 	return json.Marshal(references)
 }
+
+type declaredInput struct {
+	// Go files, each read on its own.
+	Sources []string `json:"sources"`
+}
+
+// Declared lists, for each Go file, the names it declares in its package's scope: its functions,
+// types, constants and variables, a method being in its type's scope rather than the package's.
+func Declared(input []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.DisallowUnknownFields()
+	var request declaredInput
+	if err := decoder.Decode(&request); err != nil {
+		return nil, err
+	}
+	declared := make([][]string, 0, len(request.Sources))
+	for _, source := range request.Sources {
+		file, err := parser.ParseFile(token.NewFileSet(), "declared.go", source, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		names := make(map[string]bool)
+		for _, declaration := range file.Decls {
+			if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv != nil {
+				continue
+			}
+			collectDeclarationNames([]ast.Decl{declaration}, names)
+		}
+		// The blank name declares nothing, and init functions are not in the package's scope.
+		delete(names, "_")
+		delete(names, "init")
+		declared = append(declared, sortedNames(names))
+	}
+	return json.Marshal(declared)
+}

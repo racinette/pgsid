@@ -47,8 +47,18 @@ import {
   runtimeGoJsonSchemas,
   goJsonSchemasImportPath,
 } from './jsonschemas.js'
-import { createGoTypeContext, localGoTypeContext, type GoTypeContext } from './type-mapping.js'
-import { renderGoSchemaArtifacts } from './schema.js'
+import {
+  createGoTypeContext,
+  localGoTypeContext,
+  type GoTypeContext,
+  type GoValueTypes,
+} from './type-mapping.js'
+import {
+  goValueTypesUse,
+  renderGoSchemaArtifacts,
+  renderGoValueTypes,
+  type GoValueTypesUse,
+} from './schema.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -58,6 +68,9 @@ export interface CreateGoCodegenTargetOptions {
   key: string
   catalog?: CatalogSnapshot
 }
+
+// What a Go render leaves for the files written once for all renders.
+type GoSharedPart = GoEvaluatorUse | GoValueTypesUse
 
 interface OutputRoute {
   source: string
@@ -69,7 +82,7 @@ export function createGoCodegenTarget(
   config: Config,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   options: CreateGoCodegenTargetOptions,
-): CodegenTarget<GoEvaluatorUse> | undefined {
+): CodegenTarget<GoSharedPart> | undefined {
   const target = config.sql.codegen?.go
   if (!target) return undefined
   const baseDirectory = resolve(options.baseDirectory)
@@ -162,13 +175,31 @@ export function createGoCodegenTarget(
             ]
       })
 
+  // Without a schema output the value package of each output declares the catalog's enums and
+  // composites that the output names, so that a query, a CHECK input and an expression there take
+  // one type for each; a render collects the ones it names.
+  const valueTypes = (): GoValueTypes | undefined =>
+    !schemaOutDir &&
+    options.catalog &&
+    (options.catalog.enums.length || options.catalog.compositeTypes.length)
+      ? {
+          enums: options.catalog.enums,
+          composites: options.catalog.compositeTypes,
+          named: new Set(),
+        }
+      : undefined
+
   // The type context a query helper's CHECK inputs are declared in: the schema's, else the value
   // package beside the helpers, which the queries' own values come from.
-  const helperCheckContext = (helper: { importPath: string }): GoTypeContext =>
+  const helperCheckContext = (
+    helper: { importPath: string },
+    types: GoValueTypes | undefined,
+  ): GoTypeContext =>
     typeContext ?? {
       importPath: helper.importPath,
       nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
       ...(options.catalog ? { baseDomains: options.catalog.domains } : {}),
+      ...(types ? { valueTypes: types } : {}),
     }
 
   return {
@@ -224,8 +255,9 @@ export function createGoCodegenTarget(
         const outsideContext = usesGoNullStructs(config)
           ? localContext
           : localGoTypeContext(localContext)
-        // Without a schema output no package declares the catalog's types: a domain is written as
-        // its base type, as a query's is, and the package declares the enums it names itself.
+        // Without a schema output a domain is written as its base type, as a query's is, and the
+        // value package declares the enums and composites the package names.
+        const types = valueTypes()
         const rendered = renderGoExpressionPackage(
           analyses,
           config,
@@ -241,11 +273,22 @@ export function createGoCodegenTarget(
                 ? {
                     ...outsideContext,
                     baseDomains: options.catalog.domains,
-                    localEnums: options.catalog.enums,
+                    ...(types ? { valueTypes: types } : {}),
                   }
                 : outsideContext),
           },
         )
+        // The schema writes the null wrappers where it exists; otherwise the value package
+        // beside the expressions holds them.
+        const values = rendered.files.length
+          ? goValueArtifacts(
+              valueDirectory,
+              rendered.values,
+              valueImportPath,
+              !schemaOutDir && usesGoNullStructs(config),
+              rendered.failures,
+            )
+          : []
         return {
           artifacts: [
             ...rendered.files.map((file) => ({
@@ -253,30 +296,25 @@ export function createGoCodegenTarget(
               path: join(directory, file.path),
               content: file.content,
             })),
-            // The schema writes the null wrappers where it exists; otherwise the value package
-            // beside the expressions holds them.
-            ...(rendered.files.length
-              ? goValueArtifacts(
-                  valueDirectory,
-                  rendered.values,
-                  valueImportPath,
-                  !schemaOutDir && usesGoNullStructs(config),
-                  rendered.failures,
-                ).map((artifact) => ({ kind: 'helpers' as const, ...artifact }))
-              : []),
+            ...values.map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
           ],
           diagnostics: rendered.diagnostics,
-          shared: rendered.evaluatorUse
-            ? [
-                {
-                  ...rendered.evaluatorUse,
-                  checks: {
-                    ...rendered.evaluatorUse.checks,
-                    path: join(directory, rendered.evaluatorUse.checks.path),
+          shared: [
+            ...(rendered.evaluatorUse
+              ? [
+                  {
+                    ...rendered.evaluatorUse,
+                    checks: {
+                      ...rendered.evaluatorUse.checks,
+                      path: join(directory, rendered.evaluatorUse.checks.path),
+                    },
                   },
-                },
-              ]
-            : [],
+                ]
+              : []),
+            ...(types && rendered.files.length
+              ? [goValueTypesUse(valueDirectory, valueImportPath, types, values)]
+              : []),
+          ],
         }
       } catch (error) {
         if (!(error instanceof InvalidTypeMappingError)) throw error
@@ -306,11 +344,12 @@ export function createGoCodegenTarget(
                 diagnostics: problems.map(unresolvedDiagnostic),
               }
             try {
-              const shared: GoEvaluatorUse[] = []
+              const shared: GoSharedPart[] = []
               return {
                 shared,
                 artifacts: [...helpers.values()].flatMap((helper) => {
-                  const checkContext = helperCheckContext(helper)
+                  const types = valueTypes()
+                  const checkContext = helperCheckContext(helper, types)
                   // The checks' results name the value package: the schema's where it exists,
                   // else the one above the helpers.
                   const valueDirectory = schemaOutDir
@@ -337,8 +376,17 @@ export function createGoCodegenTarget(
                         true,
                       )
                     : { checks: '', parts: null, values: new Set<string>() }
+                  const values = goValueArtifacts(
+                    valueDirectory,
+                    checkSupport.values,
+                    valueImportPath,
+                    !schemaOutDir && usesGoNullStructs(config),
+                  )
+                  if (types)
+                    shared.push(goValueTypesUse(valueDirectory, valueImportPath, types, values))
                   if (checkSupport.parts)
                     shared.push({
+                      kind: 'evaluator',
                       location: evaluator,
                       checks: {
                         path: join(dirname(helper.path), 'checkrust', 'checks.go'),
@@ -395,12 +443,7 @@ export function createGoCodegenTarget(
                           },
                         ]
                       : []),
-                    ...goValueArtifacts(
-                      valueDirectory,
-                      checkSupport.values,
-                      valueImportPath,
-                      !schemaOutDir && usesGoNullStructs(config),
-                    ).map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
+                    ...values.map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
                     ...(!schemaOutDir
                       ? renderGoJsonSchemaArtifacts(
                           referencedGoJsonSchemas(config),
@@ -533,10 +576,15 @@ export function createGoCodegenTarget(
         usesGoNullStructs(config) || referencedGoJsonSchemas(config).length > 0
           ? helperContext
           : localGoTypeContext(helperContext)
+      const types = helper ? valueTypes() : undefined
       const queryContext =
         typeContext ??
         (outsideContext && options.catalog
-          ? { ...outsideContext, baseDomains: options.catalog.domains }
+          ? {
+              ...outsideContext,
+              baseDomains: options.catalog.domains,
+              ...(types ? { valueTypes: types } : {}),
+            }
           : outsideContext)
       const results = analyses.map((analysis) => {
         const rendered = renderGoQueryArtifacts(
@@ -550,7 +598,7 @@ export function createGoCodegenTarget(
             executor: true,
             helperImportPath: helper?.importPath,
             checkCatalog: options.catalog,
-            checkContext: helper && helperCheckContext(helper),
+            checkContext: helper && helperCheckContext(helper, types),
           },
         )
         return {
@@ -570,18 +618,24 @@ export function createGoCodegenTarget(
       const valueDirectory = schemaOutDir
         ? goNullsOutDir(schemaOutDir)
         : helper && dirname(dirname(helper.path))
+      const valueImportPath = schemaImportPath
+        ? goNullsImportPath(schemaImportPath)
+        : helper?.importPath.replace(/\/pgx$/u, '')
+      const values = valueDirectory
+        ? goValueArtifacts(
+            valueDirectory,
+            new Set(results.flatMap((result) => [...result.values])),
+            valueImportPath!,
+          )
+        : []
       return {
+        shared:
+          types && valueDirectory
+            ? [goValueTypesUse(valueDirectory, valueImportPath!, types, values)]
+            : [],
         artifacts: [
           ...results.flatMap((result) => result.artifacts),
-          ...(valueDirectory
-            ? goValueArtifacts(
-                valueDirectory,
-                new Set(results.flatMap((result) => [...result.values])),
-                schemaImportPath
-                  ? goNullsImportPath(schemaImportPath)
-                  : helper!.importPath.replace(/\/pgx$/u, ''),
-              ).map((artifact) => ({ kind: 'helpers' as const, ...artifact }))
-            : []),
+          ...values.map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
           ...(analyses.length
             ? [
                 {
@@ -600,14 +654,33 @@ export function createGoCodegenTarget(
       }
     },
     renderShared(uses) {
+      const evaluators = uses.filter((use) => use.kind === 'evaluator')
+      const valueUses = uses.filter((use) => use.kind === 'value-types')
+      const types =
+        options.catalog && valueUses.length
+          ? renderGoValueTypes(valueUses, options.catalog, config)
+          : ({ kind: 'rendered', files: [] } as const)
+      if (types.kind === 'failed')
+        return {
+          artifacts: [],
+          diagnostics: types.failures.map((failure) => ({
+            code: failure.code,
+            severity: 'error' as const,
+            queryId: displayPath(baseDirectory, failure.directory),
+            message: failure.message,
+          })),
+        }
       return {
-        artifacts: renderGoEvaluators(uses).map((file) => ({ kind: 'helpers', ...file })),
+        artifacts: [...renderGoEvaluators(evaluators), ...types.files].map((file) => ({
+          kind: 'helpers',
+          ...file,
+        })),
         diagnostics: [],
       }
     },
     ...(schemaOutDir
       ? {
-          renderSchema(input): CodegenRenderResult<GoEvaluatorUse> {
+          renderSchema(input): CodegenRenderResult<GoSharedPart> {
             if (schemaImportPath === undefined)
               return {
                 artifacts: [],

@@ -86,6 +86,7 @@ const importable = (item: GoValuePackage, user: GoValuePackage): boolean => {
 
 // One package's checks, and the Go files written beside them that call the evaluator too.
 export interface GoEvaluatorUse {
+  kind: 'evaluator'
   location: GoEvaluatorLocation
   // `parses`: where the checks' Rust may already be parsed.
   checks: { path: string; parts: CheckRustParts; parses?: CheckRustParses }

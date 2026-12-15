@@ -93,8 +93,12 @@ column is validated unless it sets its own. Example: `validate: false`.
 
 Type: object. Optional.
 
-Generates the schema packages. Unset, each query output holds the value types
-it needs. Example: `schema: { outDir: internal/db/schema }`.
+Generates the schema packages. Unset, each query or expression output holds the
+value types it needs in its value package, the enums and composites it names
+among them, declared as a schema package declares them, so that the queries,
+the CHECK inputs and the expressions of one output take one type for each; a
+domain is written as its base type. Example:
+`schema: { outDir: internal/db/schema }`.
 
 ### `sql.codegen.go.schema.outDir`
 

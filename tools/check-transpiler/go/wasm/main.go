@@ -50,6 +50,17 @@ func references() uint32 {
 	return 0
 }
 
+//go:wasmexport declared
+func declared() uint32 {
+	var err error
+	output, err = transpiler.Declared(input)
+	if err != nil {
+		output = []byte(err.Error())
+		return 1
+	}
+	return 0
+}
+
 //go:wasmexport output_ptr
 func outputPtr() uint32 {
 	if len(output) == 0 {

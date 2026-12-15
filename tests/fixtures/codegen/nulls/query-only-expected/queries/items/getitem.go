@@ -17,11 +17,11 @@ type GetItemParams struct {
 type GetItemRow struct {
 	Id            int64                                        `db:"id"`
 	UserId        pgsid.Null[int64]                            `db:"user_id"`
-	State         pgsid.Null[any]                              `db:"state"`
+	State         pgsid.Null[pgsid.State]                      `db:"state"`
 	Payload       pgsid.Null[pgsid.JSON[jsonschemas.Document]] `db:"payload"`
 	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
 	Numbers       pgsid.Null[[]pgsid.Null[int64]]              `db:"numbers"`
-	Metadata      pgsid.Null[any]                              `db:"metadata"`
+	Metadata      pgsid.Null[pgsid.Profile]                    `db:"metadata"`
 	NullableValue pgsid.Null[pgsid.JSON[pgsid.Null[string]]]   `db:"nullable_value"`
 }
 

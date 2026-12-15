@@ -78,6 +78,7 @@ it("keeps the copy helper a project's check reaches in the evaluator written bes
   const written = await buildGo((root) =>
     renderGoEvaluators([
       {
+        kind: 'evaluator',
         location: { directory: join(root, 'checkrust'), importPath },
         checks: {
           path: join(root, 'checkrust', 'checks.go'),

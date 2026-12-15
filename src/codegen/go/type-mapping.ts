@@ -43,9 +43,17 @@ export interface GoTypeContext {
   // Where no schema package declares the catalog's types: the domains, each written as its base
   // type.
   baseDomains?: readonly DomainInfo[]
-  // Where no schema package declares the catalog's types: the enums the package being written
-  // declares itself, each named as its own identifier there.
-  localEnums?: readonly EnumInfo[]
+  // Where no schema package declares the catalog's types: its enums and composites, which the
+  // value package declares.
+  valueTypes?: GoValueTypes
+}
+
+// The catalog's enums and composites where the value package declares them, and the ones a render
+// has named, which the value package must declare.
+export interface GoValueTypes {
+  enums: readonly EnumInfo[]
+  composites: readonly CompositeTypeInfo[]
+  named: Set<EnumInfo | CompositeTypeInfo>
 }
 
 // A context that reaches the pgsid package and nothing else.
@@ -54,6 +62,7 @@ export const localGoTypeContext = (context: GoTypeContext | undefined): GoTypeCo
     importPath: context.importPath,
     nullsImportPath: context.nullsImportPath,
     localNames: true,
+    ...(context.valueTypes ? { valueTypes: context.valueTypes } : {}),
   }
 
 export interface ResolvedGoType {
@@ -213,24 +222,29 @@ export function resolveGoPgType(
       ? arrayType(resolved, config, dimensions ?? 1, dimensions !== undefined, context)
       : resolved
   }
-  const visibleSchema =
-    catalog && !unmodified.includes('.')
-      ? config.sql.searchPath.find((schema) =>
-          [...catalog.domains, ...catalog.enums, ...catalog.compositeTypes].some(
-            (item) => item.schema === schema && item.name === unqualified,
-          ),
-        )
-      : undefined
+  const declared = catalog
+    ? [...catalog.domains, ...catalog.enums, ...catalog.compositeTypes]
+    : [
+        ...(context?.baseDomains ?? []),
+        ...(context?.valueTypes?.enums ?? []),
+        ...(context?.valueTypes?.composites ?? []),
+      ]
+  const visibleSchema = !unmodified.includes('.')
+    ? config.sql.searchPath.find((schema) =>
+        declared.some((item) => item.schema === schema && item.name === unqualified),
+      )
+    : undefined
   const sourceSchema = defaultSchema ?? visibleSchema
   const domain = catalog
     ? findDomain(base, catalog, sourceSchema, typeOid)
     : context?.baseDomains
-      ? findDomain(base, { domains: context.baseDomains }, defaultSchema, typeOid)
+      ? findDomain(base, { domains: context.baseDomains }, sourceSchema, typeOid)
       : undefined
-  const localEnum =
-    catalog || !context?.localEnums
+  const valueType =
+    catalog || !context?.valueTypes
       ? undefined
-      : findEnum(base, { enums: context.localEnums }, defaultSchema, typeOid)
+      : (findEnum(base, context.valueTypes, sourceSchema, typeOid) ??
+        findComposite(base, { compositeTypes: context.valueTypes.composites }, sourceSchema))
   const enumeration = catalog ? findEnum(base, catalog, sourceSchema) : undefined
   const composite = catalog ? findComposite(base, catalog, sourceSchema) : undefined
   const range = rangeSubtype(
@@ -252,8 +266,14 @@ export function resolveGoPgType(
     resolved = config.sql.codegen?.go?.domains
       ? namedType(domain.name, domain.schema, context)
       : resolveGoDomainBase(domain, catalog!, config, context)
-  } else if (localEnum) {
-    resolved = { type: go.ident(goName(localEnum.name)), imports: [] }
+  } else if (valueType) {
+    if (!context?.nullsImportPath)
+      throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
+    context.valueTypes!.named.add(valueType)
+    resolved = {
+      type: go.selector(go.ident('pgsid'), goName(valueType.name)),
+      imports: [{ path: context.nullsImportPath, as: 'pgsid' }],
+    }
   } else if (enumeration) {
     resolved = namedType(enumeration.name, enumeration.schema, context)
   } else if (composite) {
@@ -558,7 +578,7 @@ const findEnum = (
 
 const findComposite = (
   name: string,
-  catalog: CatalogSnapshot,
+  catalog: { compositeTypes: readonly CompositeTypeInfo[] },
   defaultSchema?: string,
 ): CompositeTypeInfo | undefined => {
   const qualified = normalizeTypeName(name, defaultSchema)

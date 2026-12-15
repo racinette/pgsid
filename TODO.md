@@ -945,10 +945,32 @@ expression handled and another not; the suites mostly take one feature at a time
       as no record type) and another file's expression, run through `pgsid generate` in TypeScript,
       Go and Rust each, now reports `expression-unsupported` with the reason and writes nothing,
       and writes once that file is removed.
-- [ ] Found while fixing the above: without a Go schema output, a Go query's enum or composite
-      parameter or column, and a table's CHECK input for such a column, is still `any`. Declaring
-      the enum in the query's package would give it a type of its own there, but the CHECK inputs
-      beside the query helpers would need the same one, so where it is declared is to be decided.
+- [x] Found while fixing the above: without a Go schema output, a Go query's enum or composite
+      parameter or column, and a table's CHECK input for such a column, was `any`, and a Go
+      expression's composite too. An output's value package, which its queries, the CHECK inputs
+      beside their helpers and its expressions all import, now declares the catalog's enums and
+      composites the output names, as a schema package declares them (an enum a string type with
+      a constant for each label, a composite a struct of its attributes, built by the same
+      functions), with the types those name; the expressions' package no longer declares its own
+      enums. So the three take one type for each, and a query's row gives its values to the CHECK
+      input and the expressions as they are. Each output root has its own value package, as for
+      the other value types. An unqualified type name without a schema output is found through
+      the search path, as with one, so `mood` beside `other.mood` is the visible one rather than
+      neither. A type's or label's name that another declaration of the package generates is
+      reported as `generated-name-collision`. Tested by building, vetting and running a project
+      of a query, a table's CHECKs and expressions over an enum, an array of one and a composite,
+      and one with nested composites, null structs and two output roots.
+- [x] Found while fixing the above: the collision check of a Go expressions' package took the
+      names the array dimension checks declare from a list kept by hand, which a change to those
+      checks could leave stale. The names are now read from the declarations of the files the
+      package is given, the checks' and its support file's, and the value package's names are
+      read the same way from the files written into it. Tested with an expression named as one
+      of the checks' declarations.
+- [ ] Found while fixing the above: an expression function that compares an enum inside a boolean
+      operator, such as `@m::mood = 'a' AND true`, `NOT (@m::mood = 'a')` or
+      `@m::mood = 'a' OR false`, is refused at generation ("the value is not found inside its
+      rendering") in TypeScript and Go, while `@m::mood = 'a'` alone and `@x::int = 1 AND true`
+      are generated.
 
 ## After the release (not planned)
 

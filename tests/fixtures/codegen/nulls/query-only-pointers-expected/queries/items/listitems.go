@@ -15,11 +15,11 @@ type ListItemsParams struct {
 type ListItemsRow struct {
 	Id            int64                                 `db:"id"`
 	UserId        *int64                                `db:"user_id"`
-	State         *any                                  `db:"state"`
+	State         *pgsid.State                          `db:"state"`
 	Payload       *pgsid.JSON[jsonschemas.Document]     `db:"payload"`
 	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument] `db:"maybe_payload"`
 	Numbers       []int64                               `db:"numbers"`
-	Metadata      *any                                  `db:"metadata"`
+	Metadata      *pgsid.Profile                        `db:"metadata"`
 	NullableValue *pgsid.JSON[*string]                  `db:"nullable_value"`
 }
 

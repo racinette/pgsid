@@ -12,10 +12,10 @@ const SetItemSQL = "UPDATE public.items SET user_id = $1, state = $2, payload = 
 
 type SetItemParams struct {
 	UserId   *int64                            `db:"user_id"`
-	State    *any                              `db:"state"`
+	State    *pgsid.State                      `db:"state"`
 	Payload  *pgsid.JSON[jsonschemas.Document] `db:"payload"`
 	Numbers  []int64                           `db:"numbers"`
-	Metadata *any                              `db:"metadata"`
+	Metadata *pgsid.Profile                    `db:"metadata"`
 	Id       *int64                            `db:"id"`
 }
 

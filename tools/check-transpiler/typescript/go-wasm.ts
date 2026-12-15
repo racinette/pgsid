@@ -7,6 +7,7 @@ interface Bridge {
   transpile(): number
   transpile_configured(): number
   references(): number
+  declared(): number
   output_ptr(): number
   output_len(): number
 }
@@ -20,6 +21,13 @@ export function goReferences(
   return JSON.parse(
     call(wasmBytes, Buffer.from(JSON.stringify({ sources, importPath })), 'references'),
   ) as { package: string; name: string }[]
+}
+
+// The names each Go file declares in its package's scope.
+export function goDeclared(sources: readonly string[], wasmBytes: Buffer): string[][] {
+  return JSON.parse(
+    call(wasmBytes, Buffer.from(JSON.stringify({ sources })), 'declared'),
+  ) as string[][]
 }
 
 export function transpileGo(
@@ -64,7 +72,7 @@ export function transpileGoDocument(
 function call(
   wasmBytes: Buffer,
   input: Uint8Array,
-  operation: 'transpile' | 'transpile_configured' | 'references',
+  operation: 'transpile' | 'transpile_configured' | 'references' | 'declared',
 ): string {
   const bytes = new Uint8Array(wasmBytes.length)
   bytes.set(wasmBytes)

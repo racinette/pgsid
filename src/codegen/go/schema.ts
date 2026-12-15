@@ -1,7 +1,8 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type {
   CatalogSnapshot,
   ColumnInfo,
+  CompositeTypeInfo,
   DomainInfo,
   EnumInfo,
   TableInfo,
@@ -11,10 +12,17 @@ import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/sche
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { withGeneratedHeader } from '../generated-header.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
-import { checkRustParses } from '../shared/check-rust-transpile.js'
+import { checkRustParses, goDeclaredNames } from '../shared/check-rust-transpile.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
-import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from './ast.js'
+import {
+  go,
+  goValueNames,
+  printGoFile,
+  type GoDeclaration,
+  type GoExpression,
+  type GoField,
+} from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import {
@@ -51,6 +59,7 @@ import {
   ownsGoValue,
   resolveGoPgType,
   resolveGoValueType,
+  type GoValueTypes,
   type ResolvedGoType,
 } from './type-mapping.js'
 
@@ -70,6 +79,210 @@ export const goEnumDeclarations = (enumeration: EnumInfo): GoDeclaration[] => {
       go.const(`${typeName}${goName(value)}`, go.string(value), go.ident(typeName)),
     ),
   ]
+}
+
+// A composite's struct, a field for each attribute, which may be NULL.
+export const goCompositeDeclaration = (
+  composite: CompositeTypeInfo,
+  config: Config,
+  catalog: CatalogSnapshot | undefined,
+  context: GoTypeContext,
+  imports: GoTypeImport[],
+): GoDeclaration => {
+  assertUniqueGoNames(
+    composite.attributes.map((attribute) => ({
+      source: attribute.name,
+      generated: goName(attribute.name),
+    })),
+    `attribute in composite ${composite.schema}.${composite.name}`,
+  )
+  const fields = composite.attributes.map((attribute) => {
+    const resolved = resolveGoPgType(
+      attribute.typeName,
+      config,
+      catalog,
+      composite.schema,
+      attribute.typeOid,
+      context,
+    )
+    imports.push(...resolved.imports)
+    addGoNullImport(imports, config, context, nullableGoType(resolved.type, false, config))
+    return {
+      names: [goName(attribute.name)],
+      type: nullableGoType(resolved.type, false, config),
+      tag: `db:${JSON.stringify(attribute.name)}`,
+    }
+  })
+  return go.type(goName(composite.name), go.struct(fields))
+}
+
+// What a render without a schema output leaves for the value package it writes into: the
+// catalog's enums and composites its files name, and the names its files there declare.
+export interface GoValueTypesUse {
+  kind: 'value-types'
+  directory: string
+  importPath: string
+  types: readonly { schema: string; name: string }[]
+  declared: readonly string[]
+}
+
+// The use of a value package by files written into it, `files` being every file the render writes.
+export const goValueTypesUse = (
+  directory: string,
+  importPath: string,
+  types: GoValueTypes,
+  files: readonly { path: string; content: string }[],
+): GoValueTypesUse => ({
+  kind: 'value-types',
+  directory,
+  importPath,
+  types: [...types.named].map(({ schema, name }) => ({ schema, name })),
+  declared: goDeclaredNames(
+    files.filter((file) => dirname(file.path) === directory).map((file) => file.content),
+  ).flat(),
+})
+
+interface GoValueTypesFailure {
+  directory: string
+  code: 'generated-name-collision' | 'invalid-type-mapping'
+  message: string
+}
+
+export type GoValueTypesResult =
+  | { kind: 'rendered'; files: readonly { path: string; content: string }[] }
+  | { kind: 'failed'; failures: readonly [GoValueTypesFailure, ...GoValueTypesFailure[]] }
+
+/**
+ * Without a schema output, each value package's file of the catalog's enums and composites its
+ * output names, each declared as a schema package declares it, with the types those name, and the
+ * value files the declarations name. A type's or label's name that another declaration of the
+ * package generates too is a collision.
+ */
+export function renderGoValueTypes(
+  uses: readonly GoValueTypesUse[],
+  catalog: CatalogSnapshot,
+  config: Config,
+): GoValueTypesResult {
+  const directories = new Map(uses.map((use) => [use.directory, use.importPath]))
+  const files: { path: string; content: string }[] = []
+  const failures: GoValueTypesFailure[] = []
+  for (const [directory, importPath] of directories) {
+    try {
+      files.push(...renderGoValueTypesFile(uses, catalog, config, directory, importPath))
+    } catch (error) {
+      if (error instanceof GeneratedGoNameCollisionError)
+        failures.push({ directory, code: 'generated-name-collision', message: error.message })
+      else if (error instanceof InvalidTypeMappingError)
+        failures.push({ directory, code: 'invalid-type-mapping', message: error.message })
+      else throw error
+    }
+  }
+  const [first, ...rest] = failures
+  return first ? { kind: 'failed', failures: [first, ...rest] } : { kind: 'rendered', files }
+}
+
+const renderGoValueTypesFile = (
+  uses: readonly GoValueTypesUse[],
+  catalog: CatalogSnapshot,
+  config: Config,
+  directory: string,
+  importPath: string,
+): { path: string; content: string }[] => {
+  const group = uses.filter((use) => use.directory === directory)
+  const named = new Set<EnumInfo | CompositeTypeInfo>()
+  for (const { schema, name } of group.flatMap((use) => use.types)) {
+    const found = [...catalog.enums, ...catalog.compositeTypes].find(
+      (item) => item.schema === schema && item.name === name,
+    )
+    if (!found) throw new Error(`Go output names ${schema}.${name}, which the catalog lacks`)
+    named.add(found)
+  }
+  if (!named.size) return []
+  const types: GoValueTypes = {
+    enums: catalog.enums,
+    composites: catalog.compositeTypes,
+    named,
+  }
+  const context: GoTypeContext = {
+    importPath,
+    nullsImportPath: importPath,
+    localNames: true,
+    baseDomains: catalog.domains,
+    valueTypes: types,
+  }
+  const imports: GoTypeImport[] = []
+  // A composite names the types of its attributes, which are declared with it.
+  const declarations = new Map<EnumInfo | CompositeTypeInfo, GoDeclaration[]>()
+  let pending = [...named]
+  while (pending.length) {
+    for (const item of pending)
+      declarations.set(
+        item,
+        'values' in item
+          ? goEnumDeclarations(item)
+          : [goCompositeDeclaration(item, config, undefined, context, imports)],
+      )
+    pending = [...named].filter((item) => !declarations.has(item))
+  }
+  const ordered = [
+    ...catalog.enums.filter((item) => declarations.has(item)).sort(byQualifiedName),
+    ...catalog.compositeTypes.filter((item) => declarations.has(item)).sort(byQualifiedName),
+  ]
+  const declared = ordered.flatMap((item) => declarations.get(item)!)
+  // The file is in the value package, whose own types it names without a qualifier.
+  const values = goValueArtifacts(
+    directory,
+    goValueNames(declared),
+    importPath,
+    usesGoNullStructs(config),
+  )
+  assertUniqueGoNames(
+    [
+      ...ordered.flatMap((item) =>
+        declarations.get(item)!.map((declaration) => ({
+          source: `${'values' in item ? 'enum' : 'composite'} ${item.schema}.${item.name}`,
+          generated: declaration.name,
+        })),
+      ),
+      ...[
+        ...new Set([
+          ...group.flatMap((use) => use.declared),
+          ...goDeclaredNames(
+            values.filter((file) => dirname(file.path) === directory).map((file) => file.content),
+          ).flat(),
+        ]),
+      ].map((name) => ({ source: 'the pgsid value package', generated: name })),
+    ],
+    'declaration in Go value package',
+  )
+  return [
+    {
+      path: join(directory, 'catalog.go'),
+      content: printGoFile({
+        package: 'pgsid',
+        imports: normalizeGoImports(imports.filter((item) => item.path !== importPath)),
+        declarations: declared.map(unqualified),
+      }),
+    },
+    ...values,
+  ]
+}
+
+// A declaration of the value package, which names the package's own types without a qualifier.
+const unqualified = <T extends GoDeclaration | GoExpression>(node: T): T => {
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit)
+    if (!value || typeof value !== 'object') return value
+    const selector = value as Partial<Extract<GoExpression, { kind: 'selector' }>>
+    if (
+      selector.kind === 'selector' &&
+      selector.left?.kind === 'ident' &&
+      selector.left.name === 'pgsid'
+    )
+      return go.ident(selector.name!)
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
+  }
+  return visit(node) as T
 }
 
 export interface GoSchemaArtifacts {
@@ -183,33 +396,8 @@ export function renderGoSchemaArtifacts(
       }
       for (const composite of catalog.compositeTypes
         .filter((item) => item.schema === scope)
-        .sort(byQualifiedName)) {
-        assertUniqueGoNames(
-          composite.attributes.map((attribute) => ({
-            source: attribute.name,
-            generated: goName(attribute.name),
-          })),
-          `attribute in composite ${composite.schema}.${composite.name}`,
-        )
-        const fields = composite.attributes.map((attribute) => {
-          const resolved = resolveGoPgType(
-            attribute.typeName,
-            config,
-            catalog,
-            composite.schema,
-            attribute.typeOid,
-            context,
-          )
-          imports.push(...resolved.imports)
-          addGoNullImport(imports, config, context, nullableGoType(resolved.type, false, config))
-          return {
-            names: [goName(attribute.name)],
-            type: nullableGoType(resolved.type, false, config),
-            tag: `db:${JSON.stringify(attribute.name)}`,
-          }
-        })
-        declarations.push(go.type(goName(composite.name), go.struct(fields)))
-      }
+        .sort(byQualifiedName))
+        declarations.push(goCompositeDeclaration(composite, config, catalog, context, imports))
       for (const table of [...catalog.tables]
         .filter((item) => item.relkind !== 'S' && item.schema === scope)
         .sort(byQualifiedName)) {
@@ -266,6 +454,7 @@ export function renderGoSchemaArtifacts(
         artifacts.push({ path: join(outDir, directory, 'checks.go'), content: checks.checks })
       if (evaluator && checks.parts)
         evaluatorUses.push({
+          kind: 'evaluator',
           location: evaluator,
           checks: {
             path: join(outDir, directory, 'checkrust', 'checks.go'),
