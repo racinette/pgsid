@@ -58,7 +58,7 @@ again on every run.
       (47 s): the Rust parser no longer copies each tree once per node above it, and emitting an
       evaluator reads a builtin by its signature instead of scanning them all. Medians of five runs
       of the built project, both targets / TypeScript alone / Go alone: 96.1 / 72.0 / 68.1 s at the
-      start of this item, 80.6 / 60.9 / 62.0 s now. Done: splitting the checks' TypeScript reads the
+      start of this item, 79.8 / 60.6 / 62.2 s now. Done: splitting the checks' TypeScript reads the
       tree the translation made and resolves each name by scope, instead of parsing the printed text
       for the type checker and printing it again (10.3 s to 5.1 s, nearly all of it the one print);
       Go's translation of the checks decodes the tree by hand and resolves each name by scope, instead
@@ -66,12 +66,19 @@ again on every run.
       3.1 to 1.5 s, formatting 3.3 to 1.7 s, no parse); pruning reads the checks module as the split
       renders it, instead of parsing its text to describe it (2.9 s to 0.2 s, and about 0.6 s more
       in the split); a type's spelling is read for its scalar type once, and an array type compares
-      the catalog's ranges with its spelling's key read once (binding and planning 9.4 s to 7.3 s).
-      Left: binding and planning about 7 s, spread over the binder's per-check work and folding
-      with the evaluator; parsing the checks' Rust about 9 s for both targets, mostly syn's own
-      parse; Go emitting the per-CHECK evaluators TypeScript already emitted about 2.5 s (49 of 51
-      schemas give both targets the same Rust; sharing it needs a key over everything emission
-      reads).
+      the catalog's ranges with its spelling's key read once (binding and planning 9.4 s to 7.3 s);
+      a check is emitted once for every preparation of a run that reads alike, keyed by a digest of
+      its expression with its shared objects, its identity and the execution context (Go's
+      preparation 3.0 s to 0.8 s, the key 0.6 s). Left, from a CPU profile of a build of both:
+      parsing the checks' Rust 10 s for both targets (syn's parse about 3.4 s, building and writing
+      the JSON tree about 2 s, validating the dialect about 1 s, reading the JSON in JavaScript 1.5
+      s; an allocator that never reuses memory parsed the 74 largest inputs in 7.45 s against 7.56
+      s, so allocation is not the cost); not parsing them needs the generator to hand the
+      translations its own tree instead of printed Rust. Binding and planning 7.5 s, spread over
+      the binder's work for each check and folding with the evaluator, no function in it taking
+      above 0.5 s of its own. Translating to Go 6.2 s and splitting the TypeScript 5.8 s, each
+      mostly the one print of the output now; Go's schema render prints its files through the Go
+      AST bridge, 3.9 s.
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)

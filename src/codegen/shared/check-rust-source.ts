@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   assertUniqueCheckEntryNames,
   type CheckConstraintIdentity,
@@ -352,6 +353,80 @@ function preparedCheckRust(
   }
 }
 
+// The text of values as emitting an evaluator reads them: every own property in its order, one
+// holding undefined included, and an object met again as a reference to where it was first met,
+// since emission tells a shared object from an equal copy. Undefined where a value holds anything
+// such a text would not tell apart, as a function, a symbol, or an object other than a plain one
+// or an array.
+function emissionText(values: readonly unknown[]): string | undefined {
+  const met = new Map<object, number>()
+  const parts: string[] = []
+  const write = (value: unknown): boolean => {
+    if (value === undefined) parts.push('u')
+    else if (value === null || typeof value === 'boolean' || typeof value === 'number')
+      parts.push(Object.is(value, -0) ? '-0' : String(value))
+    else if (typeof value === 'string') parts.push(JSON.stringify(value))
+    else if (typeof value === 'bigint') parts.push(`${value}n`)
+    else if (typeof value !== 'object') return false
+    else {
+      const seen = met.get(value)
+      if (seen !== undefined) {
+        parts.push(`#${seen}`)
+        return true
+      }
+      met.set(value, met.size)
+      const prototype = Object.getPrototypeOf(value) as unknown
+      if (Object.getOwnPropertySymbols(value).length) return false
+      if (Array.isArray(value)) {
+        if (prototype !== Array.prototype) return false
+        parts.push('[')
+        for (let index = 0; index < value.length; index++) {
+          if (!(index in value)) return false
+          if (!write(value[index])) return false
+          parts.push(',')
+        }
+        parts.push(']')
+      } else {
+        if (prototype !== Object.prototype && prototype !== null) return false
+        parts.push('{')
+        for (const [key, item] of Object.entries(value)) {
+          parts.push(JSON.stringify(key), ':')
+          if (!write(item)) return false
+          parts.push(',')
+        }
+        parts.push('}')
+      }
+    }
+    return true
+  }
+  return values.every(write) ? parts.join('') : undefined
+}
+
+// A check prepared under an execution context, by a digest of what preparing it reads, so the
+// targets of one run, which group and prepare the same checks, emit each evaluator once. A long
+// run keeps at most this many per context.
+const keptPreparations = 16384
+const preparations = new WeakMap<object, Map<string, ReturnType<typeof preparedCheckRust>>>()
+
+function preparedCheckRustOnce(
+  expression: EvalBoolExpression,
+  identity: CheckConstraintIdentity,
+  executionContext: CheckExecutionContext,
+): ReturnType<typeof preparedCheckRust> {
+  const text = emissionText([expression, identity, executionContext])
+  if (text === undefined) return preparedCheckRust(expression, identity, executionContext)
+  const key = createHash('sha256').update(text).digest('base64')
+  let kept = preparations.get(executionContext)
+  if (!kept) preparations.set(executionContext, (kept = new Map()))
+  let prepared = kept.get(key)
+  if (!prepared) {
+    prepared = preparedCheckRust(expression, identity, executionContext)
+    if (kept.size >= keptPreparations) kept.clear()
+    kept.set(key, prepared)
+  }
+  return prepared
+}
+
 type PreparedPlanningEntry =
   | {
       kind: 'supported'
@@ -417,11 +492,11 @@ export function prepareCheckRustGroupParts(
 ): { group: CheckRustGroup; parts: CheckRustParts | null } {
   assertUniqueCheckEntryNames(constraints.map((constraint) => constraint.identity))
   const prepared = constraints.map(({ expression, identity }) =>
-    preparedCheckRust(expression, identity, executionContext),
+    preparedCheckRustOnce(expression, identity, executionContext),
   )
   const preparedPlanning = constraints.map(({ planningExpression, identity }) =>
     planningExpression
-      ? preparedCheckRust(planningExpression, { ...identity, planning: true }, executionContext)
+      ? preparedCheckRustOnce(planningExpression, { ...identity, planning: true }, executionContext)
       : undefined,
   )
   const supported = [

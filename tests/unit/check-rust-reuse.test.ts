@@ -88,3 +88,42 @@ pub fn evaluate_check_sign(input: Sign) -> bool { if let Sign::Value(value) = in
   expect(translated).toContain('func ')
   expect(transpileGoDocument(JSON.stringify(document), wasm, options)).toBe(translated)
 })
+
+// Targets of one run prepare the same checks under one execution context; a check whose expression
+// reads alike, its shared objects included, is emitted once, and one that differs is emitted anew.
+it('emits a check once for every preparation reading alike', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec(`CREATE TABLE twice (amount int4, CONSTRAINT positive CHECK (amount > 0))`)
+    const catalog = await snapshotCatalog(pg)
+    const table = catalog.tables.find((item) => item.name === 'twice')!
+    const expression = lowerTableCheck(
+      table,
+      table.constraints[0]!,
+      [],
+      catalog.domains,
+    )!.expression
+    const identity = {
+      schema: table.schema,
+      kind: 'table' as const,
+      owner: table.name,
+      constraint: 'positive',
+    }
+    const context = {}
+    const prepare = (check: typeof expression, under: object = context) =>
+      prepareCheckRustGroupParts([{ expression: check, identity }], under).parts!.evaluatorItems
+    const first = prepare(expression)
+    expect(prepare(structuredClone(expression))[0]).toBe(first[0])
+    // Another context, or another identity, is another emission, printed alike here.
+    const other = prepare(expression, {})
+    expect(other[0]).not.toBe(first[0])
+    expect(other).toEqual(first)
+    const renamed = prepareCheckRustGroupParts(
+      [{ expression, identity: { ...identity, constraint: 'other' } }],
+      context,
+    ).parts!.evaluatorItems
+    expect(renamed[0]).not.toBe(first[0])
+  } finally {
+    await pg.close()
+  }
+})
