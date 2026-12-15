@@ -108,10 +108,10 @@ export function catalogArrayType(
   if (builtin?.startsWith('array:')) return builtin as ArrayType
   const composite = catalogCompositeArrayType(name, compositeGraph, rangeTypes)
   if (composite) return composite
+  // The spelling's key is read once, where a range of the catalog's is there to compare it with.
+  const key = rangeTypes.length ? rangeCallTypeKey(name) : ''
   for (const profile of rangeTypes) {
-    const node = profile.subtypeDefinitions?.find(
-      (node) => rangeCallTypeKey(node.identity) === rangeCallTypeKey(name),
-    )
+    const node = profile.subtypeDefinitions?.find((node) => rangeCallTypeKey(node.identity) === key)
     if (node?.element) {
       const captured = rangeArraySubtype({
         subtype: node.identity,
@@ -124,15 +124,11 @@ export function catalogArrayType(
   const relative =
     !name.endsWith('[]') &&
     catalogRangeDefinitions(rangeTypes).find(
-      (p) =>
-        rangeCallTypeKey(p.array) === rangeCallTypeKey(name) ||
-        rangeCallTypeKey(p.multirangeArray) === rangeCallTypeKey(name),
+      (p) => rangeCallTypeKey(p.array) === key || rangeCallTypeKey(p.multirangeArray) === key,
     )
   if (relative) {
     const scalar = catalogBaseScalarType(
-      rangeCallTypeKey(relative.array) === rangeCallTypeKey(name)
-        ? relative.identity
-        : relative.multirange,
+      rangeCallTypeKey(relative.array) === key ? relative.identity : relative.multirange,
       undefined,
       domains,
       rangeTypes,

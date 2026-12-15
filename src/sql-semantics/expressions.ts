@@ -32,7 +32,23 @@ import {
 export type { RangeType, MultirangeType } from './range-profiles.js'
 import { equalityOperation } from './collation.js'
 
+// A type's spelling holds everything its scalar type is read from, the profile of a captured range,
+// composite or record included, so each spelling is read once; a long-running process keeps at
+// most this many.
+const keptScalarTypes = 65536
+const scalarTypes = new Map<string, ScalarType | null>()
+
 export const catalogScalarType = (name: string): ScalarType | null => {
+  let found = scalarTypes.get(name)
+  if (found === undefined) {
+    found = scalarTypeOf(name)
+    if (scalarTypes.size >= keptScalarTypes) scalarTypes.clear()
+    scalarTypes.set(name, found)
+  }
+  return found
+}
+
+const scalarTypeOf = (name: string): ScalarType | null => {
   // A profile's spelling ends in its closing brace, so one ending in brackets is an array's.
   const array = name.endsWith('[]')
   if (name.startsWith('anonymous-record:') && !array)
