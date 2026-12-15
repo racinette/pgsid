@@ -996,6 +996,15 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Found while checking the above: `npm pack` and `npm publish` from the repo packed whatever
       `dist/` held, which was older than the source. `prepack` now runs the build (wasm assets,
       then tsup), so a tarball always carries the current source.
+- [ ] Rust expression functions take and return every parameter and value type the TypeScript and Go
+      expression targets do. Rust reads a parameter's bytes through its type's receive function and
+      writes the value through its send function; a census of every built-in type, an enum, two
+      ranges, a multirange and a composite, each as a parameter, a value, a cast result, an array, a
+      domain, an array of a domain and a composite's column, found Rust refusing 334 of the 527
+      shapes TypeScript and Go accept: receive functions the evaluator lacked, enum_send, and arrays
+      and records holding domains, enums, ranges or records. Done so far: enums, which enum_recv
+      reads as the label's text among the labels in their order, and which are written as their
+      label's text, also over a domain, and read as an array's element and a record's column.
 
 ## After the release (not planned)
 

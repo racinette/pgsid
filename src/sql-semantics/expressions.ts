@@ -308,6 +308,22 @@ export function capturedEnumSupport(item: CallableMetadata): boolean {
   )
 }
 
+// enum_send writes a label's text, which the labels captured in their sort order give: stable
+// only because the server reads the label from its catalog.
+export function capturedEnumSend(item: CallableMetadata): boolean {
+  return (
+    item.kind === 'function' &&
+    item.schema === 'pg_catalog' &&
+    item.name === 'enum_send' &&
+    item.strict &&
+    item.volatility === 's' &&
+    !item.returnsSet &&
+    item.args.length === 1 &&
+    item.args[0] === 'pg_catalog.anyenum' &&
+    item.result === 'pg_catalog.bytea'
+  )
+}
+
 export function arrayType(elementType: ArrayElementType): ArrayType {
   return `array:${elementType}`
 }

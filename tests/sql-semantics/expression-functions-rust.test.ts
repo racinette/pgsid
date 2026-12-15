@@ -18,6 +18,9 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 const schema = `CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
 CREATE TYPE pair AS (left_side integer, right_side text);
 CREATE TYPE tagged AS (code varchar(3), n integer);
+CREATE TYPE mood AS ENUM ('calm', 'loud');
+CREATE DOMAIN calm_mood AS mood CHECK (VALUE = 'calm');
+CREATE TYPE moody AS (m mood, n integer);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -125,6 +128,15 @@ const expressions: Record<string, string> = {
   AboveAnd: "@n::positive > '1' AND true",
   // A boolean the parser computes from a literal is a constant the planner reads.
   Truthy: "@a::boolean = 'true'",
+  // An enum is received and sent as its label's text, which its labels give in their order.
+  Label: '@mood::mood',
+  Louder: "@mood::mood > 'calm'",
+  Spelled: '@mood::mood::text',
+  Moods: '@moods::mood[]',
+  Calmed: "'calm' = ANY (@moods::mood[])",
+  Kept: '@m::calm_mood',
+  Moody: '(@r::moody).m',
+  Whole: '@r::moody',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -300,6 +312,21 @@ const cases: [string, Parameter[]][] = [
   ['Truthy', ['t']],
   ['Truthy', ['f']],
   ['Truthy', [null]],
+  ['Label', ['calm']],
+  ['Label', ['loud']],
+  ['Label', [null]],
+  ['Louder', ['loud']],
+  ['Louder', ['calm']],
+  ['Spelled', ['loud']],
+  ['Moods', ['{loud,NULL,calm}']],
+  ['Moods', ['{}']],
+  ['Calmed', ['{loud,calm}']],
+  ['Calmed', ['{loud,NULL}']],
+  ['Kept', ['calm']],
+  ['Kept', [{ rust: 'Some(db::public::CalmMood(db::public::Mood::Loud))' }]],
+  ['Moody', ['(loud,1)']],
+  ['Moody', ['(,1)']],
+  ['Whole', ['(calm,2)']],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -518,7 +545,45 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 112 37 1')
+    expect(result.stdout).toContain('outcomes 126 38 1')
+
+    // The generated modules compile with no warning, and clippy's default lints find nothing in
+    // them.
+    const generatedWarnings = (stdout: string) =>
+      stdout
+        .split('\n')
+        .filter(Boolean)
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              reason: string
+              message?: { level: string; rendered: string; spans: { file_name: string }[] }
+            },
+        )
+        .flatMap((record) =>
+          record.reason === 'compiler-message' &&
+          record.message!.level === 'warning' &&
+          record.message!.spans.some((span) => !span.file_name.endsWith('main.rs'))
+            ? [record.message!.rendered]
+            : [],
+        )
+    for (const command of ['build', 'clippy']) {
+      if (spawnSync(cargo, [command, '--version'], { encoding: 'utf8' }).status !== 0) continue
+      const checked = await promisify(execFile)(
+        cargo,
+        [command, '--offline', '--message-format', 'json'],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+          },
+          timeout: 900_000,
+          maxBuffer: 256 * 1024 * 1024,
+        },
+      )
+      expect(generatedWarnings(checked.stdout)).toEqual([])
+    }
 
     // Handling an unreachable SQLSTATE or failure arm in Rust fails to compile.
     const badChecks: [string, string][] = [

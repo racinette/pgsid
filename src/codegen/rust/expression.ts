@@ -9,7 +9,7 @@ import {
   type PlannedExpressionFunction,
 } from '../../query/expression-functions.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
-import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import { formatSqlTypeBe, type CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import {
   checkRustJsonpathTextInput,
   checkRustValuePrefix,
@@ -50,7 +50,8 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
-import { compositeProfile } from '../../sql-semantics/composite-profiles.js'
+import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
+import { enumType } from '../../sql-semantics/expressions.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
@@ -818,6 +819,14 @@ function receiveFunction(
       arguments_.push(rust.bool(context.serverEncoding === 'UTF8'))
     else if (parameter === 'identifier_limit')
       arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
+    // An enum's labels in their sort order, separated by NULs, as the evaluator's enum values
+    // number them, and the name the server's messages give the type.
+    else if (parameter === 'labels' && type.kind === 'enum')
+      arguments_.push(rust.string(type.labels.join('\0')))
+    else if (parameter === 'count' && type.kind === 'enum')
+      arguments_.push(rust.number(type.labels.length))
+    else if (parameter === 'type_name' && type.kind === 'enum')
+      arguments_.push(rust.string(formatSqlTypeBe(enumTypeName(type))))
     else return `the evaluator's ${callable.name} takes ${parameter}, which no setting gives`
   }
   return { root: `pg_catalog::${callable.rustName}`, arguments: arguments_, roots }
@@ -942,7 +951,7 @@ function recordReceiving(
   for (const [index, field] of type.fields.entries()) {
     const fieldType = described.get(field.type)
     if (!fieldType) return `the type of ${type.name}'s column ${field.name} is not described`
-    if (fieldType.kind !== 'base')
+    if (fieldType.kind !== 'base' && fieldType.kind !== 'enum')
       return `the evaluator does not read a ${fieldType.name} column of a record`
     const valueName = rustValueName(fieldRustType(fieldType))
     if (valueName && rustTextParameterValues.has(valueName))
@@ -956,7 +965,10 @@ function recordReceiving(
     if (typeof reading === 'string') return reading
     if (reading.carrier !== 'expression_bytes')
       return `the evaluator does not read a ${fieldType.name} column of a record`
-    const prefix = checkRustValuePrefix(definition.fields[index]!.type)
+    const fieldValueType = compositeFieldType(profile, definition.fields[index]!.type, true)
+    if (fieldValueType === null)
+      return `the evaluator does not read a ${fieldType.name} column of a record`
+    const prefix = checkRustValuePrefix(fieldValueType)
     roots.push(reading.root, ...reading.roots, `checkruntime::array_element_from_${prefix}`)
     columns.push({ root: reading.root, arguments: reading.arguments, prefix })
   }
@@ -1006,6 +1018,12 @@ function recordReceiving(
       ]
     },
   }
+}
+
+// The evaluator's name of an enum type a statement describes.
+const enumTypeName = (type: DescribedType): string => {
+  const [schema, name] = qualifiedParts(type.name)
+  return enumType({ schema, name })
 }
 
 const rustValueName = (type: RustType): string | null => {

@@ -309,6 +309,21 @@ pub fn sql__pg_catalog__namerecv__em4s(
     text
 }
 
+// enum_recv reads the label as text in the client's encoding and finds it among the enum's
+// labels, which are given in their sort order; a label longer than any name fails as one no label
+// matches, with the same error.
+pub fn sql__pg_catalog__enum_recv__fen3(
+    input: ByteaValue,
+    labels: &str,
+    count: i32,
+    type_name: &str,
+    client_utf8: bool,
+    server_utf8: bool,
+) -> EnumValue {
+    let text = text_receive_context(input, client_utf8, server_utf8);
+    scalar_enum_from_text(text, labels, count, type_name)
+}
+
 pub fn sql__pg_catalog__json_recv__acs2(input: ByteaValue, client_utf8: bool, server_utf8: bool) -> JsonValue {
     json_from_text(text_receive_context(input, client_utf8, server_utf8))
 }

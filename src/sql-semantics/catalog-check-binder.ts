@@ -147,6 +147,7 @@ import {
 } from './collation.js'
 import {
   enumType,
+  capturedEnumSend,
   capturedEnumSupport,
   catalogScalarType,
   arrayType,
@@ -2011,7 +2012,7 @@ const candidate = (
       (enumCall &&
         (!definition ||
           (!item.strict && !capturedEnumSupport(item)) ||
-          (item.volatility !== 'i' && !capturedEnumSupport(item)) ||
+          (item.volatility !== 'i' && !capturedEnumSupport(item) && !capturedEnumSend(item)) ||
           fullArgs.some(
             (arg, index) =>
               item.args[index] === 'pg_catalog.anyenum' && arg.enumDomain !== undefined,

@@ -222,6 +222,7 @@ import {
   isArrayLikeType,
   arrayLikeElementType,
   arrayPhysicalType,
+  capturedEnumSend,
   capturedEnumSupport,
   catalogScalarType,
   isOidType,
@@ -274,7 +275,7 @@ const BUILTIN_FORMAT_TYPE_BE: Record<string, string> = {
   char: '"char"',
 }
 
-const formatSqlTypeBe = (type: string): string => {
+export const formatSqlTypeBe = (type: string): string => {
   if (type.startsWith('array:')) return `${formatSqlTypeBe(type.slice(6))}[]`
   if (type.startsWith('enum:[')) {
     const [schema, name] = JSON.parse(type.slice(5)) as [string, string]
@@ -4421,6 +4422,7 @@ export function emitCheckRustEvaluator(
       const arrayRewrite = isArrayRewrite(implementation)
       const arrayTransform = isArrayTransform(implementation)
       const enumSupport = capturedEnumSupport(implementation)
+      const enumSend = capturedEnumSend(implementation)
       const transformArray =
         arrayTransform || arrayRewrite
           ? operands[implementation.name === 'array_prepend' ? 1 : 0]?.type
@@ -4502,6 +4504,7 @@ export function emitCheckRustEvaluator(
           !isTypeFormatCallable(implementation) &&
           !vectorTypeNames &&
           !enumSupport &&
+          !enumSend &&
           !arrayBinarySend &&
           !recordBinarySend &&
           !rangeBinarySend &&
@@ -4610,6 +4613,35 @@ export function emitCheckRustEvaluator(
         destination.let(name, invoke(implementation.rustName, ...args))
         callables.add(implementation.rustName)
         return { name, type: call.type }
+      }
+      // The label's text, sent as textsend sends it.
+      if (enumSend) {
+        const definition =
+          (call.kind === 'cast' ? undefined : call.enum) ?? binaryEnums.get(enumIdentity ?? '')
+        if (
+          !definition ||
+          !enumIdentity ||
+          enumType(definition) !== enumIdentity ||
+          definition.values.length > 2147483647 ||
+          definition.values.some((label) => label.includes('\0'))
+        )
+          throw new UnsupportedCheckRustExpression('Enum output requires captured label order')
+        const text = fresh('enum_send_text')
+        destination.let(
+          text,
+          invoke(
+            'enum_to_text',
+            ownedOperand(operands[0]!),
+            str(definition.values.join('\0')),
+            int(definition.values.length),
+          ),
+        )
+        return emitCallInner(
+          scope,
+          { kind: 'function', signature: builtinTypeIO('pg_catalog.text')!.send!, type: call.type },
+          [{ name: text, type: 'pg_catalog.text' }],
+          destination,
+        )
       }
       if (
         !builder &&

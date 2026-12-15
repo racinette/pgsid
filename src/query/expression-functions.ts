@@ -441,10 +441,15 @@ export async function bindBinaryExpressionFunction(
       kind: 'refused',
       reason: `a ${value.type} value is sent by ${send.schema}.${send.name}`,
     }
+  // The server describes a domain's value by its base type, whose send function it calls; an
+  // enum's takes the enum a domain over one is.
+  const baseName = described.kind === 'enum' ? await typeNameNode(described.name) : null
+  const argument = (tree: unknown): unknown =>
+    baseName === null ? tree : { TypeCast: { arg: tree, typeName: baseName } }
   const sent = {
     FuncCall: {
       funcname: [{ String: { sval: send.schema } }, { String: { sval: send.name } }],
-      args: [typed],
+      args: [argument(typed)],
       funcformat: 'COERCE_EXPLICIT_CALL',
     },
   }
@@ -480,7 +485,7 @@ export async function bindBinaryExpressionFunction(
     description,
     names,
     { type: value.type, renderedType: 'pg_catalog.bytea' },
-    (tree) => ({ FuncCall: { ...sent.FuncCall, args: [tree] } }),
+    (tree) => ({ FuncCall: { ...sent.FuncCall, args: [argument(tree)] } }),
     naming,
   )
   return {
