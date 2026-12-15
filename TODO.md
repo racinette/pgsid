@@ -915,6 +915,16 @@ expression handled and another not; the suites mostly take one feature at a time
       record is shared rather than copied, as the value itself is. Tested with a check reading a
       sort plan twice, pruned and compiled under the strictest settings, and the shipped evaluator
       holding the copy and comparison helpers of every public and crate record.
+- [x] Found while checking the above in Go: the Go evaluator held every copy helper a check may
+      reach, and pruning kept the one a check reached (a sort plan read twice builds), but a public
+      check function borrowing an immutable record (`&BoxPayload`) was translated to a call of
+      `CheckedBorrowed` with `CopyBoxPayload`, which no translation declares, since an immutable
+      record is shared rather than copied; it was not among the checks' references, so pruning did
+      not refuse it and only `go build` did. A borrowed immutable record is now shared as an owned
+      one is, after the same nil check as an opaque one, and every copy-helper call goes through one
+      place that fails the translation when the record's declaration carries none. Tested with
+      both checks through the product path, built and vetted, and the shipped evaluator holding the
+      copy helper of every public and crate record that is copied.
 
 ## After the release (not planned)
 

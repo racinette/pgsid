@@ -125,10 +125,12 @@ func (g *generator) goDetach(value ast.Expr, valueType *node) ast.Expr {
 		if structure == nil {
 			reject("unsupported borrowed type")
 		}
-		if opaqueStruct(structure) {
+		// An immutable record is shared wherever it is reached, as it is where it is owned, and
+		// has no copy helper.
+		if opaqueStruct(structure) || g.immutable[name] {
 			return goCall("CheckedOpaqueBorrow", value)
 		}
-		return goCall("CheckedBorrowed", value, goIdent(copyHelperName(g.name(name))))
+		return goCall("CheckedBorrowed", value, g.copyHelper(name))
 	}
 	name := path(valueType)
 	if g.immutable[name] {
@@ -153,16 +155,32 @@ func (g *generator) goDetach(value ast.Expr, valueType *node) ast.Expr {
 			return goCall("CheckedChars", value)
 		}
 		if len(valueType.cold().TypeArguments) == 1 && g.types[path(valueType.cold().TypeArguments[0])] {
-			return goCall("CheckedStructs", value, goIdent(copyHelperName(g.name(path(valueType.cold().TypeArguments[0])))))
+			return goCall("CheckedStructs", value, g.copyHelper(path(valueType.cold().TypeArguments[0])))
 		}
 		reject("unsupported vector element type")
 		return nil
 	default:
 		if g.types[name] {
-			return goCall(copyHelperName(g.name(name)), value)
+			return &ast.CallExpr{Fun: g.copyHelper(name), Args: []ast.Expr{value}}
 		}
 		return value
 	}
+}
+
+// The copy helper of a record, which the record's declaration carries unless the record is shared
+// rather than copied: a call to one no translation declares is refused here, before the Go
+// compiler reads the output.
+func (g *generator) copyHelper(name string) ast.Expr {
+	if !g.declaresCopy(name) {
+		reject("CHECK evaluators copy " + name + ", whose translation declares no copy")
+	}
+	return goIdent(copyHelperName(g.name(name)))
+}
+
+// Whether a record's declaration carries its copy helper: an immutable value is shared rather than
+// copied, but where vectors of it are copied.
+func (g *generator) declaresCopy(name string) bool {
+	return !g.immutable[name] || g.vectorElements[name]
 }
 
 func goTextBuffer(value ast.Expr) ast.Expr {
@@ -631,7 +649,7 @@ func (g *generator) goItem(value *node) []ast.Decl {
 			copyFields = append(copyFields, goKey(name, g.goDetach(goSelect(goIdent("value"), name), field.Type)))
 		}
 		structure := &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: goIdent(generated), Type: &ast.StructType{Fields: &ast.FieldList{List: fields}}}}}
-		if g.immutable[value.cold().Name] && !g.vectorElements[value.cold().Name] {
+		if !g.declaresCopy(value.cold().Name) {
 			return []ast.Decl{structure}
 		}
 		copy := goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
@@ -665,7 +683,7 @@ func (g *generator) goItem(value *node) []ast.Decl {
 		}
 		constants := &ast.GenDecl{Tok: token.CONST, Lparen: token.Pos(1), Specs: variants}
 		structure := &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: goIdent(generated), Type: &ast.StructType{Fields: &ast.FieldList{List: fields}}}}}
-		if g.immutable[value.cold().Name] && !g.vectorElements[value.cold().Name] {
+		if !g.declaresCopy(value.cold().Name) {
 			return []ast.Decl{kindType, constants, structure}
 		}
 		copy := goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
