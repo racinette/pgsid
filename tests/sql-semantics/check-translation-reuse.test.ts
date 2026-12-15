@@ -68,6 +68,8 @@ it('reuses one translated runtime for checks with qualified and shadowed runtime
     'pub fn evaluate_check_open(input:PathValue)->bool { let opened=sql__pg_catalog__path_open(input); path_npoints(opened)==2 }',
     // The local shadows a runtime function of the same generated name.
     'pub fn evaluate_check_count(input:PathValue)->bool { let make_path:usize=path_npoints(input); make_path>1 }',
+    // The local shadows the function only inside its block; after it the name is the function's.
+    'pub fn evaluate_check_block(input:PathValue)->bool { let count:usize=path_npoints(input); if count>1 { let make_path:usize=count; return make_path>2; } let points:Vec<Vertex>=Vec::new(); path_npoints(make_path(PathPayload{closed:true,points:points}))==count }',
   ]) {
     const source = graph(evaluator)
     expect(translateCheckRustChecks(source, runtime, 'reuse/pg_catalog'), evaluator).toEqual(

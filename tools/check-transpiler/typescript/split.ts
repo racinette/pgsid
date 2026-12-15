@@ -189,8 +189,9 @@ function own(items: readonly Item[], ownership: Ownership): void {
 
 type Resolved = {
   source: ts.SourceFile
-  checker: ts.TypeChecker
-  symbols: Map<ts.Symbol, string>
+  // The top-level name each identifier resolves to, and whether it stands in a type reference.
+  nameOf: Resolve
+  inTypeReference: (node: ts.Identifier) => boolean
   owners: Map<string, Group>
   names: Record<Group, Set<string>>
   exports: Record<Group, Set<string>>
@@ -198,10 +199,30 @@ type Resolved = {
   publicValues: readonly string[]
 }
 
+// A statement of a rendered module, with what a description of the module reads of it.
+export type RenderedStatement =
+  | { kind: 'import'; text: string; alias: string; specifier: string }
+  | { kind: 'export'; text: string; typeOnly: boolean; specifier: string; names: string[] }
+  | { kind: 'declaration'; text: string; name: string }
+
+export const renderedText = (statements: readonly RenderedStatement[]): string => {
+  const at = statements.findIndex((statement) => statement.kind === 'declaration')
+  if (at < 0) return ''
+  const text = (part: readonly RenderedStatement[]) => part.map((item) => item.text).join('\n')
+  return text(statements.slice(0, at)) + '\n' + text(statements.slice(at)) + '\n'
+}
+
 function render(resolved: Resolved, group: Group, statements: readonly ts.Statement[]): string {
-  if (!statements.length) return ''
-  const { source, checker, symbols, owners, names, exports } = resolved
-  const nameOf = resolver(checker, symbols)
+  return renderedText(renderStatements(resolved, group, statements))
+}
+
+function renderStatements(
+  resolved: Resolved,
+  group: Group,
+  statements: readonly ts.Statement[],
+): RenderedStatement[] {
+  if (!statements.length) return []
+  const { source, nameOf, inTypeReference, owners, names, exports } = resolved
   const used = [...namesUsed(statements, nameOf)].sort()
   const dependencies: Group[] = []
   for (const owner of allGroups) {
@@ -223,7 +244,7 @@ function render(resolved: Resolved, group: Group, statements: readonly ts.Statem
             if (resolved && owner) {
               const target = owner === 'operations' ? shortName(resolved) : resolved
               if (owner !== group) {
-                if (ts.isTypeReferenceNode(node.parent))
+                if (inTypeReference(node))
                   return ts.factory.createQualifiedName(
                     ts.factory.createIdentifier(namespaces[owner]),
                     target,
@@ -243,42 +264,46 @@ function render(resolved: Resolved, group: Group, statements: readonly ts.Statem
     ],
   )
   const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed })
-  const body =
-    statements
-      .map((statement, index) => {
-        const text = printer.printNode(
-          ts.EmitHint.Unspecified,
-          transformed.transformed[index]!,
-          source,
-        )
-        const name = declaredName(statement)
-        return name && exports[group].has(name) && !/^export\s/u.test(text)
-          ? `export ${text}`
-          : text
-      })
-      .join('\n') + '\n'
+  const body = statements.map((statement, index): RenderedStatement => {
+    const node = transformed.transformed[index]!
+    const text = printer.printNode(ts.EmitHint.Unspecified, node, source)
+    const name = declaredName(statement)
+    return {
+      kind: 'declaration',
+      text: name && exports[group].has(name) && !/^export\s/u.test(text) ? `export ${text}` : text,
+      name: name ?? '',
+    }
+  })
   transformed.dispose()
-  const imports: string[] = []
+  const imports: RenderedStatement[] = []
   for (const owner of dependencies) {
-    imports.push(
-      `import * as ${namespaces[owner]} from ${JSON.stringify(moduleSpecifier(group, owner))};`,
-    )
+    const specifier = moduleSpecifier(group, owner)
+    imports.push({
+      kind: 'import',
+      text: `import * as ${namespaces[owner]} from ${JSON.stringify(specifier)};`,
+      alias: namespaces[owner],
+      specifier,
+    })
   }
   if (group === 'checks') {
+    const reexport = (typeOnly: boolean, names: string[], to: Group): RenderedStatement => {
+      const specifier = moduleSpecifier('checks', to)
+      return {
+        kind: 'export',
+        text: `export ${typeOnly ? 'type ' : ''}{ ${names.join(', ')} } from ${JSON.stringify(specifier)};`,
+        typeOnly,
+        specifier,
+        names,
+      }
+    }
     if (resolved.publicTypes.length)
-      imports.push(
-        `export type { ${resolved.publicTypes.join(', ')} } from ${JSON.stringify(moduleSpecifier('checks', 'runtime'))};`,
-      )
+      imports.push(reexport(true, [...resolved.publicTypes], 'runtime'))
     if (resolved.publicValues.length)
-      imports.push(
-        `export { ${resolved.publicValues.join(', ')} } from ${JSON.stringify(moduleSpecifier('checks', 'runtime'))};`,
-      )
+      imports.push(reexport(false, [...resolved.publicValues], 'runtime'))
     // What a check's caller reads to tell an unknown its evaluation met at the engine's length.
-    imports.push(
-      `export { engineLengthRefused } from ${JSON.stringify(moduleSpecifier('checks', 'language'))};`,
-    )
+    imports.push(reexport(false, ['engineLengthRefused'], 'language'))
   }
-  return imports.join('\n') + '\n' + body
+  return [...imports, ...body]
 }
 
 function program(files: readonly ts.SourceFile[]): ts.TypeChecker {
@@ -360,8 +385,8 @@ export function splitCheckTypescriptRuntime(
   }
   const resolved: Resolved = {
     source,
-    checker,
-    symbols,
+    nameOf: resolver(checker, symbols),
+    inTypeReference: (node) => ts.isTypeReferenceNode(node.parent),
     owners,
     names,
     exports: declared,
@@ -389,39 +414,33 @@ export function splitCheckTypescriptRuntime(
   }
 }
 
-// Splits generated checks alone against the facts of a runtime split. The runtime's top-level
-// names are declared as ambient stubs, so each identifier in the checks resolves by scope to
-// the same declaration as in the whole program, and the checks module renders identically.
-// The runtime's names depend on the facts alone, so their stub file is parsed once per facts.
-const runtimeStubFiles = new WeakMap<CheckTypescriptFacts, ts.SourceFile>()
-function runtimeStubFile(facts: CheckTypescriptFacts): ts.SourceFile {
-  let file = runtimeStubFiles.get(facts)
-  if (!file) {
-    const stubs = runtimeGroups
-      .flatMap((group) => facts.names[group])
-      .map((name) => `declare const ${name}: any;\ntype ${name} = any;`)
-      .join('\n')
-    file = ts.createSourceFile('runtime.d.ts', stubs, ts.ScriptTarget.ES2022, true)
-    runtimeStubFiles.set(facts, file)
-  }
-  return file
-}
-
+// Splits generated checks alone, given as the nodes the translation made, against the facts of a
+// runtime split. Each identifier resolves by scope as the checker resolves it in a program of the
+// checks beside the runtime's top-level names declared as ambient stubs, a value and a type each,
+// so the checks module renders identically to a split of the whole program.
 export function splitCheckTypescriptChecks(
-  generated: string,
+  generated: readonly ts.Statement[],
   items: readonly Item[],
   facts: CheckTypescriptFacts,
 ): string {
-  const stubFile = runtimeStubFile(facts)
-  const source = ts.createSourceFile('check.ts', generated, ts.ScriptTarget.ES2022, true)
-  const checker = program([stubFile, source])
+  return renderedText(renderCheckTypescriptChecks(generated, items, facts))
+}
+
+// The checks module's statements.
+export function renderCheckTypescriptChecks(
+  generated: readonly ts.Statement[],
+  items: readonly Item[],
+  facts: CheckTypescriptFacts,
+): RenderedStatement[] {
   const owners = new Map<string, Group>()
   const names = groupSets()
   const exports = groupSets()
+  const runtimeNames = new Set<string>()
   for (const group of runtimeGroups) {
     for (const name of facts.names[group]) {
       owners.set(name, group)
       names[group].add(name)
+      runtimeNames.add(name)
     }
     for (const name of facts.exports[group]) exports[group].add(name)
   }
@@ -439,29 +458,28 @@ export function splitCheckTypescriptChecks(
     throw new Error('A checks-only TypeScript split takes only checks items')
   own(items, ownership)
   for (const [name, owner] of ownership.owners) owners.set(name, owner)
-  const symbols = new Map<ts.Symbol, string>()
-  for (const statement of stubFile.statements) {
-    const name = declaredName(statement)
-    const symbol = bindingSymbol(statement, checker)
-    if (name && symbol) symbols.set(symbol, name)
-  }
   const statements: ts.Statement[] = []
-  for (const statement of source.statements) {
+  const values = new Set(runtimeNames)
+  for (const statement of generated) {
     const name = declaredName(statement)
     if (!name || ownership.owners.get(name) !== 'checks')
       throw new Error(
         `Generated checks contain a statement no check item owns: ${name ?? 'unnamed'}`,
       )
+    // A check item declares a function or a constant, which is a value; an ambient stub would
+    // conflict with it, so none shares its name.
+    if (!ts.isFunctionDeclaration(statement) && !ts.isVariableStatement(statement))
+      throw new Error(`Generated check ${name} declares no function or constant`)
     statements.push(statement)
     names.checks.add(name)
-    const symbol = bindingSymbol(statement, checker)
-    if (symbol) symbols.set(symbol, name)
+    values.add(name)
   }
-  return render(
+  const { nameOf, inTypeReference } = scopeResolution(statements, values, runtimeNames)
+  return renderStatements(
     {
-      source,
-      checker,
-      symbols,
+      source: ts.createSourceFile('check.ts', '', ts.ScriptTarget.ES2022, true),
+      nameOf,
+      inTypeReference,
       owners,
       names,
       exports,
@@ -471,4 +489,150 @@ export function splitCheckTypescriptChecks(
     'checks',
     statements,
   )
+}
+
+// Nodes that bind a name in a way the resolution below does not model. The translation emits none
+// of them; meeting one is a defect of this resolution, not of the checks.
+const unmodelled = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.FunctionExpression,
+  ts.SyntaxKind.ClassDeclaration,
+  ts.SyntaxKind.ClassExpression,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.Constructor,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.ForStatement,
+  ts.SyntaxKind.ForInStatement,
+  ts.SyntaxKind.ForOfStatement,
+  ts.SyntaxKind.LabeledStatement,
+  ts.SyntaxKind.ObjectBindingPattern,
+  ts.SyntaxKind.ArrayBindingPattern,
+  ts.SyntaxKind.ShorthandPropertyAssignment,
+  ts.SyntaxKind.TypeQuery,
+  ts.SyntaxKind.TypeParameter,
+  ts.SyntaxKind.MappedType,
+  ts.SyntaxKind.InferType,
+  ts.SyntaxKind.ModuleDeclaration,
+  ts.SyntaxKind.EnumDeclaration,
+  ts.SyntaxKind.ImportDeclaration,
+  ts.SyntaxKind.ImportEqualsDeclaration,
+  ts.SyntaxKind.ExportDeclaration,
+  ts.SyntaxKind.ExportAssignment,
+  ts.SyntaxKind.ExpressionWithTypeArguments,
+  ts.SyntaxKind.WithStatement,
+  ts.SyntaxKind.QualifiedName,
+  ts.SyntaxKind.InterfaceDeclaration,
+  ts.SyntaxKind.TypeAliasDeclaration,
+])
+
+// The names `let` and `const` statements among these bind.
+function blockNames(statements: readonly ts.Statement[]): string[] {
+  const found: string[] = []
+  for (const statement of statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    if (!(statement.declarationList.flags & ts.NodeFlags.BlockScoped))
+      throw new Error('Generated checks declare a function-scoped variable')
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name))
+        throw new Error('Generated checks declare a variable through a pattern')
+      found.push(declaration.name.text)
+    }
+  }
+  return found
+}
+
+// Each identifier of top-level statements with the top-level name it resolves to by scope: a
+// value reference to the innermost declaration of its name, a type reference to a top-level type,
+// the name of a top-level declaration to itself; a property or member name and a local
+// declaration resolve to none. A node placed twice in the trees must resolve alike in both places.
+function scopeResolution(
+  statements: readonly ts.Statement[],
+  values: ReadonlySet<string>,
+  types: ReadonlySet<string>,
+): { nameOf: Resolve; inTypeReference: (node: ts.Identifier) => boolean } {
+  const resolved = new Map<ts.Identifier, { name: string | undefined; type: boolean }>()
+  const record = (node: ts.Identifier, name: string | undefined, type: boolean): void => {
+    const previous = resolved.get(node)
+    if (previous && (previous.name !== name || previous.type !== type))
+      throw new Error(`Generated checks place ${node.text} where it resolves differently`)
+    resolved.set(node, { name, type })
+  }
+  const scopes: Set<string>[] = []
+  const local = (name: string): boolean => scopes.some((scope) => scope.has(name))
+  const visit = (node: ts.Node, parent: ts.Node): void => {
+    if (unmodelled.has(node.kind))
+      throw new Error(`Generated checks hold a ${ts.SyntaxKind[node.kind]}, which binds names`)
+    if (ts.isIdentifier(node)) {
+      if (
+        (ts.isPropertyAccessExpression(parent) ||
+          ts.isPropertyAssignment(parent) ||
+          ts.isPropertySignature(parent) ||
+          ts.isParameter(parent)) &&
+        parent.name === node
+      )
+        record(node, undefined, false)
+      else if (
+        (ts.isVariableDeclaration(parent) || ts.isFunctionDeclaration(parent)) &&
+        parent.name === node
+      )
+        record(node, scopes.length ? undefined : node.text, false)
+      else if (ts.isTypeReferenceNode(parent))
+        record(node, types.has(node.text) ? node.text : undefined, true)
+      else record(node, !local(node.text) && values.has(node.text) ? node.text : undefined, false)
+      return
+    }
+    if (ts.isFunctionDeclaration(node)) {
+      if (scopes.length) throw new Error('Generated checks declare a nested function')
+      if (node.name) visit(node.name, node)
+      const parameters = node.parameters.map((parameter) => {
+        if (!ts.isIdentifier(parameter.name))
+          throw new Error('Generated checks declare a parameter through a pattern')
+        return parameter.name.text
+      })
+      scopes.push(new Set(parameters))
+      ts.forEachChild(node, (child) => {
+        if (child !== node.name) visit(child, node)
+      })
+      scopes.pop()
+      return
+    }
+    if (
+      ts.isVariableStatement(node) &&
+      !(
+        ts.isBlock(parent) ||
+        ts.isCaseClause(parent) ||
+        ts.isDefaultClause(parent) ||
+        ts.isSourceFile(parent)
+      )
+    )
+      throw new Error('Generated checks declare a variable outside a block')
+    const scope = ts.isBlock(node)
+      ? blockNames(node.statements)
+      : ts.isCaseBlock(node)
+        ? node.clauses.flatMap((clause) => blockNames(clause.statements))
+        : ts.isCatchClause(node) && node.variableDeclaration
+          ? [(node.variableDeclaration.name as ts.Identifier).text]
+          : undefined
+    if (scope) scopes.push(new Set(scope))
+    ts.forEachChild(node, (child) => visit(child, node))
+    if (scope) scopes.pop()
+  }
+  const file = ts.factory.createSourceFile(
+    [],
+    ts.factory.createToken(ts.SyntaxKind.EndOfFileToken),
+    ts.NodeFlags.None,
+  )
+  for (const statement of statements) {
+    if (ts.isVariableStatement(statement)) blockNames([statement])
+    visit(statement, file)
+  }
+  return {
+    nameOf: (node) => {
+      const found = resolved.get(node)
+      if (!found) throw new Error(`Generated checks hold ${node.text} where no scope was read`)
+      return found.name
+    },
+    inTypeReference: (node) => resolved.get(node)?.type === true,
+  }
 }

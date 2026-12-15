@@ -1649,6 +1649,14 @@ class Transpiler {
   }
 
   transpile(runtimePrelude: string): string {
+    const { source, statements } = this.lower(runtimePrelude)
+    return ts
+      .createPrinter({ newLine: ts.NewLineKind.LineFeed })
+      .printFile(f.updateSourceFile(source, statements))
+  }
+
+  // The translation as nodes, and the prelude's file they are printed in.
+  lower(runtimePrelude: string): { source: ts.SourceFile; statements: ts.Statement[] } {
     const source = ts.createSourceFile(
       'runtime-prelude.ts',
       runtimePrelude,
@@ -1819,8 +1827,7 @@ class Transpiler {
         item.visibility,
       )
     }
-    const output = f.updateSourceFile(source, readDeclarations(declarations, source.statements))
-    return ts.createPrinter({ newLine: ts.NewLineKind.LineFeed }).printFile(output)
+    return { source, statements: readDeclarations(declarations, source.statements) }
   }
 }
 
@@ -1888,6 +1895,15 @@ export function transpile(
   runtimePrelude: string,
 ): string {
   return new Transpiler(document, options).transpile(runtimePrelude)
+}
+
+// One module's translation as nodes, which no printed text stands behind.
+export function transpileModule(
+  document: Document,
+  options: TranspileOptions & { module: string },
+  runtimePrelude: string,
+): readonly ts.Statement[] {
+  return new Transpiler(document, options).lower(runtimePrelude).statements
 }
 
 // The translation, and the functions in it that grow a text, themselves or through what they call.

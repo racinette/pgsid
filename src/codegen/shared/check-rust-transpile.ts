@@ -10,6 +10,7 @@ import {
   structUnknownName,
   transpile,
   transpileGrowth,
+  transpileModule,
 } from '../../../tools/check-transpiler/typescript/transpile.js'
 export {
   checkTypescriptArtifacts,
@@ -17,10 +18,12 @@ export {
 } from '../../../tools/check-transpiler/typescript/split.js'
 import {
   checkTypescriptArtifacts,
+  renderCheckTypescriptChecks,
+  renderedText,
   splitCheckTypescript,
-  splitCheckTypescriptChecks,
   splitCheckTypescriptRuntime,
   type CheckTypescriptFacts,
+  type RenderedStatement,
 } from '../../../tools/check-transpiler/typescript/split.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustSource } from './check-rust-source.js'
@@ -448,13 +451,17 @@ function parseChecks(
   return JSON.parse(ast) as Parameters<typeof transpile>[0]
 }
 
-function typescriptChecks(
+// The checks module's rendered statements.
+function typescriptCheckStatements(
   source: CheckRustSource,
-  runtime: TypescriptRuntimeTranslation,
+  runtime: Pick<
+    TypescriptRuntimeTranslation,
+    'items' | 'parserFacts' | 'typescriptFacts' | 'typescriptGrowing'
+  >,
   schemaImportPath: string,
-  reachedOnly = false,
-  parses?: CheckRustParses,
-): CheckRustFileParts {
+  reachedOnly: boolean,
+  parses: CheckRustParses | undefined,
+): { modules: CheckRustSource['modules']; rendered: RenderedStatement[] } {
   const modules = source.modules.filter((module) => module.name === 'checks')
   const checks = parseChecks(modules, runtime.parserFacts, parses)
   const all = [...runtime.items, ...checks.items]
@@ -469,8 +476,8 @@ function typescriptChecks(
   const items = reachedOnly
     ? [...reachedItems(runtime.items, [...checks.items, options, unknowns]), ...checks.items]
     : all
-  const typescript = splitCheckTypescriptChecks(
-    transpile(
+  const rendered = renderCheckTypescriptChecks(
+    transpileModule(
       { schemaVersion: 1, items },
       {
         ...options,
@@ -482,9 +489,26 @@ function typescriptChecks(
     checks.items,
     runtime.typescriptFacts,
   )
+  return { modules, rendered }
+}
+
+function typescriptChecks(
+  source: CheckRustSource,
+  runtime: TypescriptRuntimeTranslation,
+  schemaImportPath: string,
+  reachedOnly = false,
+  parses?: CheckRustParses,
+): CheckRustFileParts {
+  const { modules, rendered } = typescriptCheckStatements(
+    source,
+    runtime,
+    schemaImportPath,
+    reachedOnly,
+    parses,
+  )
   return {
     ...runtime.typescript,
-    checks: sourceNotices({ schemaVersion: 1, modules }, 'checks') + typescript,
+    checks: sourceNotices({ schemaVersion: 1, modules }, 'checks') + renderedText(rendered),
   }
 }
 
