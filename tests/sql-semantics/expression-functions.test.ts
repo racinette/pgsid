@@ -110,6 +110,20 @@ const expressions: Record<string, string> = {
   // The planner computes a constant the database's collation decides, though a closed guard it
   // does not fold leaves the constant unread.
   Collated: "CASE WHEN ROW(1, 2) < ROW(1, 3) THEN @n::integer ELSE 1 / ('a' < 'B')::int END",
+  // Boolean values the planner changes, rendered as text: over literals the parser computes, and a
+  // searched CASE, which binds otherwise as an operand of the rendering than as a root.
+  CalmAnd: "@mood::mood = 'calm' AND true",
+  NotCalm: "NOT (@mood::mood = 'calm')",
+  CalmOr: "@mood::mood = 'calm' OR false",
+  CalmTested: "(@mood::mood = 'calm') IS NOT FALSE",
+  Nested: "(@mood::mood = 'calm' OR @n::integer > 0) AND NOT (@mood::mood = 'loud')",
+  CalmWhen: "CASE WHEN @n::integer > 0 THEN @mood::mood = 'calm' ELSE false END",
+  FoldedWhen: 'CASE WHEN @n::integer > 0 THEN @m::integer = 1 + 1 END',
+  LeapOr: "@day::date = '2024-02-29' OR false",
+  PairAnd: "@items::integer[] = '{1,2}' AND true",
+  AboveAnd: "@n::positive > '1' AND true",
+  // A boolean the parser computes from a literal is a constant the planner reads.
+  Truthy: "@a::boolean = 'true'",
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -440,6 +454,32 @@ describe('expression functions in TypeScript', () => {
     ['Unread', [{ n: -5 }]],
     ['Unplanned', [{ n: 5 }]],
     ['Unplanned', [{ n: -5 }]],
+    ['CalmAnd', [{ mood: 'calm' }]],
+    ['CalmAnd', [{ mood: 'loud' }]],
+    ['CalmAnd', [{ mood: null }]],
+    ['NotCalm', [{ mood: 'calm' }]],
+    ['NotCalm', [{ mood: null }]],
+    ['CalmOr', [{ mood: 'loud' }]],
+    ['CalmTested', [{ mood: 'loud' }]],
+    ['CalmTested', [{ mood: null }]],
+    ['Nested', [{ mood: 'loud', n: 1 }]],
+    ['Nested', [{ mood: null, n: 1 }]],
+    ['Nested', [{ mood: 'calm', n: null }]],
+    ['CalmWhen', [{ n: 1, mood: 'calm' }]],
+    ['CalmWhen', [{ n: 0, mood: 'calm' }]],
+    ['CalmWhen', [{ n: 1, mood: null }]],
+    ['FoldedWhen', [{ n: 1, m: 2 }]],
+    ['FoldedWhen', [{ n: 1, m: 3 }]],
+    ['FoldedWhen', [{ n: -1, m: 2 }]],
+    ['LeapOr', [{ day: '2024-02-29' }]],
+    ['LeapOr', [{ day: '2024-03-01' }]],
+    ['PairAnd', [{ items: [1, 2] }]],
+    ['PairAnd', [{ items: [1, null] }]],
+    ['AboveAnd', [{ n: 2 }]],
+    ['AboveAnd', [{ n: -1 }]],
+    ['Truthy', [{ a: true }]],
+    ['Truthy', [{ a: false }]],
+    ['Truthy', [{ a: null }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -453,7 +493,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 89, errors: 36 })
+    expect(outcomes).toEqual({ values: 114, errors: 37 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -784,6 +824,32 @@ const goCases: [string, (string | null)[]][] = [
   ['Unread', ['-5']],
   ['Unplanned', ['5']],
   ['Unplanned', ['-5']],
+  ['CalmAnd', ['calm']],
+  ['CalmAnd', ['loud']],
+  ['CalmAnd', [null]],
+  ['NotCalm', ['calm']],
+  ['NotCalm', [null]],
+  ['CalmOr', ['loud']],
+  ['CalmTested', ['loud']],
+  ['CalmTested', [null]],
+  ['Nested', ['loud', '1']],
+  ['Nested', [null, '1']],
+  ['Nested', ['calm', null]],
+  ['CalmWhen', ['1', 'calm']],
+  ['CalmWhen', ['0', 'calm']],
+  ['CalmWhen', ['1', null]],
+  ['FoldedWhen', ['1', '2']],
+  ['FoldedWhen', ['1', '3']],
+  ['FoldedWhen', ['-1', '2']],
+  ['LeapOr', ['2024-02-29']],
+  ['LeapOr', ['2024-03-01']],
+  ['PairAnd', ['{1,2}']],
+  ['PairAnd', ['{2,1}']],
+  ['AboveAnd', ['2']],
+  ['AboveAnd', ['-1']],
+  ['Truthy', ['t']],
+  ['Truthy', ['f']],
+  ['Truthy', [null]],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -840,7 +906,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 85, errors: 34 })
+    expect(outcomes).toEqual({ values: 110, errors: 35 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

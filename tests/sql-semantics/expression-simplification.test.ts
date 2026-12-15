@@ -77,6 +77,9 @@ const handWritten: readonly string[] = [
   'SELECT true = c FROM t',
   'SELECT false <> c FROM t',
   'SELECT NOT (c = true) FROM t',
+  // A boolean the parser computes from a literal is the Const side of the equality.
+  "SELECT c = 'true' FROM t",
+  "SELECT 'f' <> c FROM t",
   'SELECT (a > 1) OR NOT (c AND a < 0) FROM t',
   'SELECT (a > 1) AND NULL AND NULL FROM t',
   'SELECT false OR NULL',
@@ -1025,15 +1028,15 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 567,
+      statements: 569,
       claimed: 437,
       valueDatabase: 0,
       valueUnsupported: 51,
-      cantTell: 44,
+      cantTell: 46,
       notBindable: 39,
       planningFailed: 26,
       laterRewritten: 11,
-      innerHoles: 44,
+      innerHoles: 46,
       innerPending: 69,
       unstatedTypmods: 0,
       unstatedCollations: 0,
@@ -1079,8 +1082,8 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 567,
-      claimed: 523,
+      statements: 569,
+      claimed: 525,
       valueDatabase: 2,
       valueUnsupported: 0,
       cantTell: 7,

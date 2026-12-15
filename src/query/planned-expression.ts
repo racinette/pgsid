@@ -2229,6 +2229,43 @@ export function evaluatedExpression(
   }
 }
 
+const unknownBoolean = { kind: 'boolean', type: bool, value: null } as const
+
+// A searched CASE of booleans as the binder binds it at a root, where it binds as an operand to
+// a value CASE whose conditions and results, and ELSE where one is written, are each a boolean
+// expression as a root binds it: the same arms as a boolean CASE, which takes an ELSE written
+// NULL and none alike. Null for any other node, which binds alike in both places.
+function asRoot(node: IrNode): EvalBoolExpression | null {
+  if (
+    node.kind !== 'case' ||
+    node.type !== bool ||
+    node.scrutinee !== undefined ||
+    node.branches.some(
+      (branch) =>
+        branch.equality !== undefined ||
+        branch.when.kind !== 'check' ||
+        branch.then.kind !== 'check',
+    )
+  )
+    return null
+  const otherwise = node.otherwise
+  const omitted =
+    otherwise.kind === 'certain' &&
+    otherwise.expression.kind === 'boolean' &&
+    otherwise.expression.value === null
+  if (otherwise.kind !== 'check' && !omitted) return null
+  const inner = (arm: EvalExpression): EvalBoolExpression =>
+    arm.kind === 'check' ? arm.expression : { kind: 'certain', expression: unknownBoolean }
+  return {
+    kind: 'eval-case',
+    branches: node.branches.map((branch) => ({
+      when: inner(branch.when),
+      then: inner(branch.then),
+    })),
+    otherwise: inner(otherwise),
+  }
+}
+
 // What a generated function evaluates for a value it renders, the rendering bound over the value
 // as `rendered`: the server plans the value, and renders what it computes as it sends it, which
 // no plan includes. Null where the bound value is not found inside the rendering.
@@ -2254,15 +2291,19 @@ export function renderedExpression(
       return alias
     })
   }
-  // The value as the rendering holds it: as bound, or without its wrapper as a value.
+  // The value as the rendering holds it: as bound, or without its wrapper as a value. The order
+  // the parser reads the literals in stands on the root of a tree bound from its text alone, so
+  // the rendering holds it on its own root and not on the value inside it.
+  const inside = withoutLiteralOrder(value)
   const wanted = new Set([
-    canonicalKeyOf(value),
-    ...(value.kind === 'eval-scalar' ? [canonicalKeyOf(value.expression)] : []),
+    canonicalKeyOf(inside),
+    ...(inside.kind === 'eval-scalar' ? [canonicalKeyOf(inside.expression)] : []),
   ])
   let found = false
   const replace = (node: unknown): unknown => {
     if (found || node === null || typeof node !== 'object') return node
-    if (wanted.has(canonicalKeyOf(node))) {
+    const root = asRoot(node as IrNode)
+    if (wanted.has(canonicalKeyOf(node)) || (root !== null && wanted.has(canonicalKeyOf(root)))) {
       found = true
       return fit(planned.expression, familyOf(node as IrNode) ?? 'scalar')
     }

@@ -4772,7 +4772,9 @@ class Simplifier {
           origins,
         )
       if (constant.kind !== 'constant') continue
-      const known = constantKnown(constant)
+      // A side the parser computed from a literal, such as 'true', is a Const it reads the value
+      // of.
+      const known = this.known(constant)
       if (known === null || known.truth === null)
         return this.unknown(
           bool,

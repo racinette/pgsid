@@ -117,6 +117,14 @@ const expressions: Record<string, string> = {
   // The planner computes a constant the database's collation decides, though a closed guard it
   // does not fold leaves the constant unread.
   Collated: "CASE WHEN ROW(1, 2) < ROW(1, 3) THEN @n::integer ELSE 1 / ('a' < 'B')::int END",
+  // Boolean values the planner changes, sent as bytes: over literals the parser computes, and a
+  // searched CASE, which binds otherwise as an operand of the rendering than as a root.
+  FoldedWhen: 'CASE WHEN @n::integer > 0 THEN @m::integer = 1 + 1 END',
+  LeapOr: "@day::date = '2024-02-29' OR false",
+  PairAnd: "@items::integer[] = '{1,2}' AND true",
+  AboveAnd: "@n::positive > '1' AND true",
+  // A boolean the parser computes from a literal is a constant the planner reads.
+  Truthy: "@a::boolean = 'true'",
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -280,6 +288,18 @@ const cases: [string, Parameter[]][] = [
   ['Pinned', ['{1,0}']],
   ['Equated', ['{1,0}']],
   ['Unplanned', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['FoldedWhen', ['1', '2']],
+  ['FoldedWhen', ['1', '3']],
+  ['FoldedWhen', ['-1', '2']],
+  ['LeapOr', ['2024-02-29']],
+  ['LeapOr', ['2024-03-01']],
+  ['PairAnd', ['{1,2}']],
+  ['PairAnd', ['{1,NULL}']],
+  ['AboveAnd', ['2']],
+  ['AboveAnd', [{ rust: 'Some(db::public::Positive(-1))' }]],
+  ['Truthy', ['t']],
+  ['Truthy', ['f']],
+  ['Truthy', [null]],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -498,7 +518,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 101 36 1')
+    expect(result.stdout).toContain('outcomes 112 37 1')
 
     // Handling an unreachable SQLSTATE or failure arm in Rust fails to compile.
     const badChecks: [string, string][] = [

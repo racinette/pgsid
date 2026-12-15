@@ -966,11 +966,26 @@ expression handled and another not; the suites mostly take one feature at a time
       package is given, the checks' and its support file's, and the value package's names are
       read the same way from the files written into it. Tested with an expression named as one
       of the checks' declarations.
-- [ ] Found while fixing the above: an expression function that compares an enum inside a boolean
+- [x] Found while fixing the above: an expression function that compares an enum inside a boolean
       operator, such as `@m::mood = 'a' AND true`, `NOT (@m::mood = 'a')` or
-      `@m::mood = 'a' OR false`, is refused at generation ("the value is not found inside its
-      rendering") in TypeScript and Go, while `@m::mood = 'a'` alone and `@x::int = 1 AND true`
-      are generated.
+      `@m::mood = 'a' OR false`, was refused at generation ("the value is not found inside its
+      rendering") in TypeScript and Go, and so were the values below without an enum in Rust. Any
+      boolean value the planner changes was refused where it held a literal the parser computes,
+      whatever its type (an enum label, a date, an array, a domain's base value, as in
+      `@d::date = '2024-02-29' OR false`): the order the parser reads the literals in stands on the
+      root of the value bound alone, and the value was looked for inside its rendering with it,
+      where the rendering holds it on its own root. A searched CASE of booleans the planner changes
+      was refused too, with literals or none
+      (`CASE WHEN @n::integer > 0 THEN @m::integer = 1 + 1 END`): at a root it binds as a boolean
+      CASE, and as the rendering's operand as a value CASE of the same arms. The value is now looked
+      for without its literals' order, and a value CASE of booleans is read as its arms, as a root
+      binds them. Found with them: `@b::boolean = 'true'` was refused as undecided, since the
+      planner did not read the boolean the parser computes from 'true' as the constant side of the
+      equality, as simplify_boolean_equality does; it now reads it. Tested by comparing with
+      PostgreSQL in TypeScript and Go AND, OR, NOT, IS NOT FALSE, nested operators and a searched
+      CASE over an enum, the CASE without literals, a date, an array and a domain under OR or AND,
+      and `= 'true'`, and in Rust those without an enum; and `c = 'true'` and `'f' <> c` against
+      PostgreSQL's plan.
 
 ## After the release (not planned)
 
