@@ -1673,3 +1673,209 @@ pub fn sql__pg_catalog__pg_snapshot_recv__6omf(input: ByteaValue) -> SnapshotVal
 pub fn sql__pg_catalog__txid_snapshot_recv__8vzg(input: ByteaValue) -> SnapshotValue {
     snapshot_receive_context(input)
 }
+
+const RECEIVE_INVALID_PARAMETER_VALUE: u32 = 3452619;
+const RECEIVE_INVALID_XML_DOCUMENT: u32 = 3452566;
+const RECEIVE_INVALID_XML_CONTENT: u32 = 3452567;
+
+// jsonpath_recv: a version byte, which must be JSONPATH_VERSION, then the path's text in the
+// client's encoding.
+pub fn sql__pg_catalog__jsonpath_recv__kcwy(
+    input: ByteaValue,
+    c_collation: bool,
+    client_utf8: bool,
+    server_utf8: bool,
+) -> JsonpathValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return JsonpathValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return JsonpathValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_take(receive_buffer(data.as_str()), 1);
+        if message.failed {
+            return JsonpathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let version = receive_unsigned(&message, 1);
+        if version != 1i64 {
+            return JsonpathValue::Error(sql_error_with_i64(
+                RECEIVE_INTERNAL_ERROR,
+                "unsupported jsonpath version number: ",
+                version,
+                "",
+            ));
+        };
+        let mut rest = String::new();
+        let mut index: usize = message.cursor;
+        while index < message.bytes.len() {
+            rest = bytea_append_byte(rest, message.bytes[index] as i32);
+            index += 1;
+        }
+        let text = text_receive_context(ByteaValue::Value(rest), client_utf8, server_utf8);
+        return jsonpath_from_text(text, c_collation, server_utf8);
+    };
+    jsonpath_unresolved(flavor)
+}
+
+fn xml_receive_space(source: &ReceiveMessage, index: usize) -> bool {
+    index < source.bytes.len() && (source.bytes[index] == 32 || source.bytes[index] == 9 || source.bytes[index] == 10 || source.bytes[index] == 13)
+}
+
+fn xml_receive_at(source: &ReceiveMessage, index: usize, word: &str) -> bool {
+    let characters: Vec<char> = word.chars().collect();
+    let mut offset: usize = 0;
+    while offset < characters.len() {
+        if index + offset >= source.bytes.len() || (source.bytes[index + offset] as i32) != (characters[offset] as i32) {
+            return false;
+        };
+        offset += 1;
+    }
+    true
+}
+
+fn xml_receive_skip_space(source: &ReceiveMessage, start: usize) -> usize {
+    let mut index = start;
+    while xml_receive_space(source, index) {
+        index += 1;
+    }
+    index
+}
+
+// The end of a quoted value starting at `start`, or the length for none: xmlStrchr finds the
+// closing quote before the string's NUL.
+fn xml_receive_quoted_end(source: &ReceiveMessage, start: usize) -> usize {
+    if start >= source.bytes.len() || (source.bytes[start] != 34 && source.bytes[start] != 39) {
+        return source.bytes.len();
+    };
+    let mut index = start + 1;
+    while index < source.bytes.len() && source.bytes[index] != source.bytes[start] {
+        index += 1;
+    }
+    index
+}
+
+// The encoding parse_xml_decl finds in an XML declaration, or NULL where it finds none: "<?xml", XML space, version="...", XML space, encoding="...". The bytes
+// end at the first NUL, which ends the server's C string.
+fn xml_receive_declared_encoding(source: &ReceiveMessage) -> ByteaValue {
+    let mut position: usize = 5;
+    if xml_receive_at(source, 0, "<?xml") == false || xml_receive_space(source, position) == false {
+        return ByteaValue::Null;
+    };
+    position = xml_receive_skip_space(source, position);
+    if xml_receive_at(source, position, "version") == false {
+        return ByteaValue::Null;
+    };
+    position = xml_receive_skip_space(source, position + 7);
+    if position >= source.bytes.len() || source.bytes[position] != 61 {
+        return ByteaValue::Null;
+    };
+    position = xml_receive_skip_space(source, position + 1);
+    let version_end = xml_receive_quoted_end(source, position);
+    if version_end >= source.bytes.len() {
+        return ByteaValue::Null;
+    };
+    let saved = version_end + 1;
+    position = xml_receive_skip_space(source, saved);
+    if xml_receive_at(source, position, "encoding") == false || xml_receive_space(source, saved) == false {
+        return ByteaValue::Null;
+    };
+    position = xml_receive_skip_space(source, position + 8);
+    if position >= source.bytes.len() || source.bytes[position] != 61 {
+        return ByteaValue::Null;
+    };
+    position = xml_receive_skip_space(source, position + 1);
+    let end = xml_receive_quoted_end(source, position);
+    if end >= source.bytes.len() {
+        return ByteaValue::Null;
+    };
+    let mut name = String::new();
+    let mut index = position + 1;
+    while index < end {
+        name = bytea_append_byte(name, source.bytes[index] as i32);
+        index += 1;
+    }
+    ByteaValue::Value(name)
+}
+
+// xml_recv: the bytes are read raw; the encoding the XML declaration names, or UTF-8 without one,
+// decides how they are read; the text up to its first NUL is checked as XML under the session's
+// XML option, then the whole is converted to the server's encoding. Converting from an encoding
+// other than UTF-8 goes through the database's conversion functions, which are not known here.
+pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, server_utf8: bool) -> XmlValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return XmlValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return XmlValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_buffer(data.as_str());
+        let mut terminated: Vec<usize> = Vec::new();
+        let mut index: usize = 0;
+        while index < message.bytes.len() && message.bytes[index] != 0 {
+            terminated.push(message.bytes[index]);
+            index += 1;
+        }
+        let source = ReceiveMessage { bytes: terminated, cursor: 0, failed: false, partial: false };
+        let declared = xml_receive_declared_encoding(&source);
+        // UTF-8 where the declaration names no encoding.
+        let mut encoding: i32 = 6;
+        let named = text_receive_context(declared, true, true);
+        if let TextValue::Value(name) = named {
+            encoding = ascii_encoding_name(name.as_str());
+            if encoding == -1 {
+                return XmlValue::Error(sql_error_with_text(
+                    RECEIVE_INVALID_PARAMETER_VALUE,
+                    "invalid encoding name \"",
+                    name.as_str(),
+                    "\"",
+                ));
+            };
+        };
+        if encoding != 6 {
+            return xml_unresolved(resolution_context(0));
+        };
+        if server_utf8 == false {
+            return xml_unresolved(resolution_context(0));
+        };
+        let mut prefix = String::new();
+        index = 0;
+        while index < source.bytes.len() {
+            prefix = bytea_append_byte(prefix, source.bytes[index] as i32);
+            index += 1;
+        }
+        let parsed_text = text_receive_context(ByteaValue::Value(prefix), true, true);
+        if let TextValue::Error(_) = parsed_text {
+            // libxml refuses bytes that are not UTF-8 as it parses.
+            if xml_option == 1 {
+                return XmlValue::Error(make_sql_error_message(RECEIVE_INVALID_XML_DOCUMENT, "invalid XML document"));
+            };
+            if xml_option == 2 {
+                return XmlValue::Error(make_sql_error_message(RECEIVE_INVALID_XML_CONTENT, "invalid XML content"));
+            };
+            return xml_unresolved(resolution_context(0));
+        };
+        let parsed = xml_from_text_context(parsed_text, xml_option, true);
+        if let XmlValue::Value(_) = parsed {
+            let mut whole = String::new();
+            let mut position: usize = 0;
+            while position < message.bytes.len() {
+                whole = bytea_append_byte(whole, message.bytes[position] as i32);
+                position += 1;
+            }
+            let converted = text_receive_context(ByteaValue::Value(whole), true, true);
+            if let TextValue::Value(text) = converted {
+                return make_xml_value(text.as_str());
+            };
+            if let TextValue::Error(error) = converted {
+                return XmlValue::Error(error);
+            };
+            return xml_unresolved(1);
+        };
+        return parsed;
+    };
+    xml_unresolved(flavor)
+}

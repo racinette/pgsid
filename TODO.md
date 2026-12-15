@@ -1013,7 +1013,14 @@ expression handled and another not; the suites mostly take one feature at a time
       multiranges, arrays and records of any type the evaluator reads, nested in any order, read as
       range_recv, multirange_recv, array_recv and record_recv read them, each part through its own
       type's receive function in turn, a domain's part through its base type's and then the domain's
-      checks.
+      checks; a refcursor value, sent by textsend; and xml and jsonpath inside arrays, records and
+      domains, which tokio-postgres writes as their text in binary, read by xml_recv and
+      jsonpath_recv as the server reads them. Left refused (the census still finds 14 of the 527
+      shapes): tsvector and tsquery inside arrays, records and domains, which tokio-postgres writes
+      as their text where the server reads the binary form, so the server fails or misreads them
+      (the Rust values would need a binary ToSql first, then ports of tsvectorrecv and tsqueryrecv),
+      and aclitem as a value or inside one, which has no binary output or input at all, so the
+      server fails every such call with 42883.
 
 ## After the release (not planned)
 

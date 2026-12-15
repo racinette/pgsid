@@ -45,7 +45,6 @@ import {
 import {
   nullableRustType,
   resolveRustColumnType,
-  resolveRustType,
   UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
@@ -212,7 +211,6 @@ export function renderRustExpressionModule(
   const readerContext: ReaderContext = {
     described,
     context: executionContext,
-    rustType: (type) => resolveRustType(type.name, catalog, context, type.oid),
     domainEntry: (oid) => domainEntries.get(oid) ?? null,
   }
   // A parameter reaches the evaluator as the bytes tokio-postgres sends for it, read by the
@@ -815,6 +813,13 @@ function receiveFunction(
       arguments_.push(rust.bool(context.serverEncoding === 'UTF8'))
     else if (parameter === 'identifier_limit')
       arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
+    else if (parameter === 'c_collation')
+      arguments_.push(rust.bool(context.defaultCollation === 'C'))
+    // The session's XML option: document, content, or not declared.
+    else if (parameter === 'xml_option')
+      arguments_.push(
+        rust.number(context.xmlOption === 'document' ? 1 : context.xmlOption === 'content' ? 2 : 0),
+      )
     // An enum's labels in their sort order, separated by NULs, as the evaluator's enum values
     // number them, and the name the server's messages give the type.
     else if (parameter === 'labels' && type.kind === 'enum')
@@ -829,12 +834,10 @@ function receiveFunction(
 }
 
 // What a reader of a value inside a parameter needs: the types the statement reaches, the
-// declared settings, each type's Rust value type, and the evaluator entry checking a domain's
-// value, where there is one.
+// declared settings, and the evaluator entry checking a domain's value, where there is one.
 interface ReaderContext {
   described: ReadonlyMap<number, DescribedType>
   context: CheckExecutionContext
-  rustType: (type: DescribedType) => RustType
   domainEntry: (oid: number) => string | null
 }
 
@@ -1190,21 +1193,11 @@ function valueReader(
       },
     }
   }
-  let rustType: RustType
-  try {
-    rustType = readers.rustType(type)
-  } catch (error) {
-    if (!(error instanceof UnsupportedRustTypeError || error instanceof InvalidTypeMappingError))
-      throw error
-    return `Rust has no type for ${type.name}`
-  }
-  const valueName = rustValueName(rustType)
-  if (valueName && rustTextParameterValues.has(valueName))
-    return `a ${type.name} inside a value is sent by its driver as text`
-  const reading = receiving(type, rustType, readers.context, typeMod)
+  // A value inside another is sent in binary, as the driver writes the outer one, whatever form
+  // the driver gives the type on its own.
+  if (!type.receive) return `a ${type.name} value has no binary input`
+  const reading = receiveFunction(type.receive, type, readers.context, typeMod)
   if (typeof reading === 'string') return reading
-  if (reading.carrier !== 'expression_bytes')
-    return `the evaluator does not read a ${type.name} inside a value`
   return {
     roots: [reading.root, ...reading.roots],
     statements: (variable, bytes) => [

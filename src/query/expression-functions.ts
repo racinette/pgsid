@@ -3,7 +3,7 @@ import { parseSql } from '../ast.js'
 import type { DomainInfo } from '../catalog/types.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import type { DescribedShape, DescribedType } from '../contract-gate.js'
-import { builtinCast } from '../postgres/builtins/inventory.js'
+import { builtinCallable, builtinCast } from '../postgres/builtins/inventory.js'
 import { typeCollation, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
@@ -453,9 +453,21 @@ export async function bindBinaryExpressionFunction(
       kind: 'refused',
       reason: `a ${value.type} value is sent by ${send.schema}.${send.name}`,
     }
-  // The server describes a domain's value by its base type, whose send function it calls; an
-  // enum's takes the enum a domain over one is.
-  const baseName = described.kind === 'enum' ? await typeNameNode(described.name) : null
+  // The server describes a domain's value by its base type and calls that type's send function
+  // on the value as it is, without the coercion a call in SQL would resolve: an enum's takes the
+  // enum a domain over one is, and one declared over another type, as refcursor's is textsend,
+  // takes the value as that type, which it has the bytes of.
+  const sendCallable = builtinCallable(described.send!)
+  const declared = sendCallable?.kind === 'function' ? sendCallable.args[0] : undefined
+  const baseName =
+    described.kind === 'enum'
+      ? await typeNameNode(described.name)
+      : declared !== undefined &&
+          !declared.startsWith('pg_catalog.any') &&
+          declared !== 'pg_catalog.record' &&
+          catalogScalarType(declared) !== catalogScalarType(described.name)
+        ? await typeNameNode(declared)
+        : null
   const argument = (tree: unknown): unknown =>
     baseName === null ? tree : { TypeCast: { arg: tree, typeName: baseName } }
   const sent = {

@@ -176,6 +176,17 @@ fn int4multirange_receive_probe(input: ByteaValue) -> MultirangeValue {
  multirange_construct_array_with_support(received, "pg_catalog.int4multirange", "pg_catalog.int4range", "pg_catalog.int4", 2, ${int4rangeSupport})
 }
 `
+// The session's xmloption, which PGlite leaves at content.
+conversions['xml'] = {
+  type: 'xml',
+  send: 'textsend',
+  rust: 'text_wire_context(xml_to_text(sql__pg_catalog__xml_recv__zw7t(input, 2, true)), true)',
+}
+conversions['jsonpath'] = {
+  type: 'jsonpath',
+  send: 'jsonpath_send',
+  rust: 'jsonpath_send_context(sql__pg_catalog__jsonpath_recv__kcwy(input, false, true, true), true)',
+}
 conversions['int4range'] = {
   type: 'int4range',
   send: 'textsend',
@@ -385,6 +396,24 @@ const cases: [string, Buffer, string, 'Unknown'?][] = [
     '22000',
   ],
   ['int4multirange', bytes(int4(1)), '08P01'],
+  ['xml', bytes('<a>x</a>'), 'received'],
+  ['xml', bytes('text <b/> more'), 'received'],
+  ['xml', bytes('<a>'), '2200N'],
+  ['xml', bytes('<?xml version="1.0" encoding="UTF-8"?><a/>'), 'received'],
+  ['xml', bytes("<?xml version='1.0' encoding='utf8'?><a/>"), 'received'],
+  ['xml', bytes('<?xml version="1.0" encoding="nonsense"?><a/>'), '22023'],
+  ['xml', bytes('<?xml version="1.0"encoding="nonsense"?><a/>'), '2200N'],
+  ['xml', bytes('<?xml-stylesheet href="a"?><a/>'), 'received'],
+  ['xml', bytes('<a>é</a>'), 'received'],
+  ['xml', bytes('<a/>', [0], 'junk'), '22021'],
+  ['xml', bytes('<a>', [0], '</a>'), '2200N'],
+  ['xml', bytes('<a>', [0xff], '</a>'), '2200N'],
+  ['xml', bytes(), 'received'],
+  ['jsonpath', bytes([1], '$.a[*] ? (@ > 1)'), 'received'],
+  ['jsonpath', bytes('$.a'), 'XX000'],
+  ['jsonpath', bytes([1], '$.a['), '42601'],
+  ['jsonpath', bytes([1], '$.a', [0]), '22021'],
+  ['jsonpath', bytes(), '08P01'],
 ]
 
 it('receives each binary value as the server does in every target', async () => {
@@ -423,6 +452,7 @@ it('receives each binary value as the server does in every target', async () => 
       source: evaluatorSource,
       callsTimezone: false,
       callables: [],
+      requiresRegex: true,
     })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
@@ -453,7 +483,7 @@ pub fn binary_receive_probe_${index}(input: ByteaValue, expected: ByteaValue) ->
       })),
       evaluatorSource,
       source,
-      requiresRegex: false,
+      requiresRegex: true,
     }
     const value = (value: string): Input => ({ kind: 'Value', value })
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

@@ -29,6 +29,7 @@ CREATE DOMAIN positive_float AS float8 CHECK (VALUE > 0);
 CREATE TYPE positiverange AS RANGE (subtype = positive_float);
 CREATE DOMAIN short_text AS text CHECK (length(VALUE) < 4);
 CREATE TYPE nest AS (p pair, items integer[], span int4range, tags short_text[]);
+CREATE DOMAIN xml_doc AS xml;
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -192,6 +193,15 @@ const expressions: Record<string, string> = {
   Pairs: '@ps::pair[]',
   Nested: '@n::nest',
   NestedSpan: '(@n::nest).span',
+  // A refcursor is sent by textsend, which takes it as the text it is.
+  Cursor: '@c::refcursor',
+  Named2: '@t::text::refcursor',
+  // A value tokio-postgres writes as its text is written so inside an array or a domain too, all
+  // sent in binary, which the type's receive function reads: xml_recv reads XML's text, and
+  // jsonpath_recv refuses a path's, which lacks its version byte.
+  Docs: '@d::xml[]',
+  Doc: '@d::xml_doc',
+  Paths: '@p::jsonpath[]',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -547,6 +557,13 @@ const cases: [string, Parameter[]][] = [
       },
     ],
   ],
+  ['Cursor', ['portal one']],
+  ['Cursor', [{ rust: 'Some(db::pgsid::Refcursor("a\\0".to_owned()))' }]],
+  ['Named2', ['other']],
+  ['Docs', ['{"<a>x</a>",NULL}']],
+  ['Doc', ['<a>é</a>']],
+  ['Doc', [{ rust: 'Some(db::public::XmlDoc(db::pgsid::Xml("<a/>\\0".to_owned())))' }]],
+  ['Paths', ['{$.a}']],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -555,6 +572,9 @@ const undecided: [string, Parameter[]][] = [
   ['Upper', ['straße']],
   ['Ratio', ['NaN', '1']],
   ['Collated', ['1']],
+  // XML that is content but no document, or neither, which the session's XML option decides.
+  ['Docs', ['{"text <b/>"}']],
+  ['Docs', [{ rust: 'Some(vec![Some(db::pgsid::Xml("<a>".to_owned()))])' }]],
 ]
 const unsupported: [string, Parameter[]][] = []
 const chosen: [string, Parameter[], string][] = []
@@ -765,7 +785,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 178 57 1')
+    expect(result.stdout).toContain('outcomes 182 60 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.
