@@ -394,49 +394,8 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body: [rust.return(body)],
       }
     })
-  const support = (profile: NonNullable<ReturnType<typeof rangeTypeProfile>>) => {
-    const values_ = rangeProfileSupport(profile, options.context)
-    return call(
-      'make_range_support',
-      rust.number(values_.comparison),
-      rust.number(values_.canonical),
-    )
-  }
-  const boundProfile = (node: RangeBoundProfilePlan): RustExpression => ({
-    kind: 'struct',
-    path: ['RangeBoundProfile'],
-    fields: [
-      { name: 'type_name', value: text(node.typeName) },
-      { name: 'kind', value: rust.number(node.kind) },
-      { name: 'comparison', value: rust.number(node.comparison) },
-      { name: 'canonical', value: rust.number(node.canonical) },
-      { name: 'missing_comparison', value: rust.bool(node.missingComparison) },
-      { name: 'element_type', value: text(node.elementType) },
-      { name: 'child', value: rust.number(node.child) },
-      { name: 'enum_labels', value: text(node.enumLabels) },
-      { name: 'enum_count', value: rust.number(node.enumCount) },
-      {
-        name: 'fields',
-        value: rust.macro(
-          'vec',
-          ...(node.fields ?? []).map((field): RustExpression => ({
-            kind: 'struct',
-            path: ['RangeBoundField'],
-            fields: [
-              { name: 'type_name', value: text(field.typeName) },
-              { name: 'child', value: rust.number(field.child) },
-              { name: 'comparison_available', value: rust.bool(field.comparisonAvailable) },
-            ],
-          })),
-        ),
-      },
-    ],
-  })
-  const boundContext = (nodes: readonly RangeBoundProfilePlan[]): RustExpression => ({
-    kind: 'struct',
-    path: ['RangeBoundContext'],
-    fields: [{ name: 'nodes', value: rust.macro('vec', ...nodes.map(boundProfile)) }],
-  })
+  const evaluator = (name: string): RustExpression => rust.ident(name)
+  const struct = (name: string): string[] => [name]
   const compositePlan = (type: string): RustExpression | null => {
     const nodes = compositeNodes(type, options.context)
     if (!nodes) return null
@@ -460,7 +419,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   name: 'fields',
                   value: rust.macro('vec', ...node.fields.map((field) => rust.number(field))),
                 },
-                { name: 'bound_profile', value: boundContext(node.boundProfile) },
+                { name: 'bound_profile', value: rangeBoundContext(node.boundProfile, struct) },
               ],
             })),
           ),
@@ -471,64 +430,17 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   const range = (type: string): string | null =>
     define(`range\0${type}`, (name) => {
       const profile = rangeTypeProfile(type)!
-      // Bounds that are records, arrays or ranges are compared through the subtype's profile.
-      const nodes =
-        rangeContainerKind(profile.elementType) === null
-          ? []
-          : rangeBoundProfiles(profile, options.context)
       const domain = subtypeDomain(profile)
       const bound = element(domain ?? profile.elementType)
       const subtype = publicType(domain ?? profile.elementType)
-      if (!nodes || !bound || !subtype) return null
-      const labels = profile.subtypeEnum?.values
-      const identity = [
-        rust.string(profile.identity),
-        rust.string(profile.subtype),
-        rust.number(arrayElementFamily(profile.elementType)!),
-      ]
-      const labelArguments = [
-        rust.string(labels?.join('\0') ?? ''),
-        rust.number(labels?.length ?? -1),
-      ]
-      const none = rust.expressionPath('ArrayElement', 'Null')
-      const emptyArguments = [
-        ...identity,
-        rust.bool(true),
-        rust.bool(false),
-        rust.bool(false),
-        none,
-        none,
-        support(profile),
-      ]
-      const empty = nodes.length
-        ? call(
-            'range_from_typed_bounds',
-            ...emptyArguments,
-            rust.string(''),
-            rust.number(-1),
-            boundContext(nodes),
-          )
-        : labels
-          ? call('range_from_defined_bounds', ...emptyArguments, ...labelArguments)
-          : call('range_from_profiled_bounds', ...emptyArguments)
-      const bounds = [
+      const calls = rangeConstruction(profile, options.context, evaluator, struct)
+      if (!bound || !subtype || !calls) return null
+      const empty = calls.empty
+      const construct = calls.construct(
         rust.ident('lower'),
         rust.ident('upper'),
         rust.ident('flags'),
-        support(profile),
-      ]
-      const construct = nodes.length
-        ? call(
-            'range_construct_typed',
-            ...identity,
-            ...bounds,
-            rust.string(''),
-            rust.number(-1),
-            boundContext(nodes),
-          )
-        : labels
-          ? call('range_construct_defined', ...identity, ...bounds, ...labelArguments)
-          : call('range_construct_with_support', ...identity, ...bounds)
+      )
       return {
         kind: 'fn',
         name,
@@ -592,7 +504,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   rust.string(profile.identity),
                   rust.string(profile.subtype),
                   rust.number(arrayElementFamily(profile.elementType)!),
-                  support(profile),
+                  rangeSupport(profile, options.context, evaluator),
                 ),
               },
             ),
@@ -711,3 +623,132 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
 }
 
 export type RustCheckContainers = ReturnType<typeof createRustCheckContainers>
+
+type RangeProfile = NonNullable<ReturnType<typeof rangeTypeProfile>>
+
+/** The evaluator's profile of a range's bounds, from the profile's nodes. */
+function rangeBoundContext(
+  nodes: readonly RangeBoundProfilePlan[],
+  struct: (name: string) => string[],
+): RustExpression {
+  const text = (value: string) => rust.method(rust.string(value), 'to_owned')
+  const boundProfile = (node: RangeBoundProfilePlan): RustExpression => ({
+    kind: 'struct',
+    path: struct('RangeBoundProfile'),
+    fields: [
+      { name: 'type_name', value: text(node.typeName) },
+      { name: 'kind', value: rust.number(node.kind) },
+      { name: 'comparison', value: rust.number(node.comparison) },
+      { name: 'canonical', value: rust.number(node.canonical) },
+      { name: 'missing_comparison', value: rust.bool(node.missingComparison) },
+      { name: 'element_type', value: text(node.elementType) },
+      { name: 'child', value: rust.number(node.child) },
+      { name: 'enum_labels', value: text(node.enumLabels) },
+      { name: 'enum_count', value: rust.number(node.enumCount) },
+      {
+        name: 'fields',
+        value: rust.macro(
+          'vec',
+          ...(node.fields ?? []).map((field): RustExpression => ({
+            kind: 'struct',
+            path: struct('RangeBoundField'),
+            fields: [
+              { name: 'type_name', value: text(field.typeName) },
+              { name: 'child', value: rust.number(field.child) },
+              { name: 'comparison_available', value: rust.bool(field.comparisonAvailable) },
+            ],
+          })),
+        ),
+      },
+    ],
+  })
+  return {
+    kind: 'struct',
+    path: struct('RangeBoundContext'),
+    fields: [{ name: 'nodes', value: rust.macro('vec', ...nodes.map(boundProfile)) }],
+  }
+}
+
+/** The evaluator's support value for a range's comparison and canonical functions. */
+export function rangeSupport(
+  profile: RangeProfile,
+  context: CheckExecutionContext,
+  evaluator: (name: string) => RustExpression,
+): RustExpression {
+  const values_ = rangeProfileSupport(profile, context)
+  return rust.call(
+    evaluator('make_range_support'),
+    rust.number(values_.comparison),
+    rust.number(values_.canonical),
+  )
+}
+
+/**
+ * The evaluator's calls making a range of the profile's type: the empty range, and the range of
+ * two bounds and the constructor's flags text, as make_range makes it. `evaluator` names an
+ * evaluator function and `struct` an evaluator type's path; null where the bounds' profile is not
+ * known.
+ */
+export function rangeConstruction(
+  profile: RangeProfile,
+  context: CheckExecutionContext,
+  evaluator: (name: string) => RustExpression,
+  struct: (name: string) => string[],
+): {
+  empty: RustExpression
+  construct: (lower: RustExpression, upper: RustExpression, flags: RustExpression) => RustExpression
+} | null {
+  // Bounds that are records, arrays or ranges are compared through the subtype's profile.
+  const nodes =
+    rangeContainerKind(profile.elementType) === null ? [] : rangeBoundProfiles(profile, context)
+  if (!nodes) return null
+  const boundContext = rangeBoundContext(nodes, struct)
+  const call = (name: string, ...args: RustExpression[]) => rust.call(evaluator(name), ...args)
+  const support = rangeSupport(profile, context, evaluator)
+  const labels = profile.subtypeEnum?.values
+  const identity = [
+    rust.string(profile.identity),
+    rust.string(profile.subtype),
+    rust.number(arrayElementFamily(profile.elementType)!),
+  ]
+  const labelArguments = [rust.string(labels?.join('\0') ?? ''), rust.number(labels?.length ?? -1)]
+  const none = rust.expressionPath(...struct('ArrayElement'), 'Null')
+  const emptyArguments = [
+    ...identity,
+    rust.bool(true),
+    rust.bool(false),
+    rust.bool(false),
+    none,
+    none,
+    support,
+  ]
+  const empty = nodes.length
+    ? call(
+        'range_from_typed_bounds',
+        ...emptyArguments,
+        rust.string(''),
+        rust.number(-1),
+        boundContext,
+      )
+    : labels
+      ? call('range_from_defined_bounds', ...emptyArguments, ...labelArguments)
+      : call('range_from_profiled_bounds', ...emptyArguments)
+  return {
+    empty,
+    construct: (lower, upper, flags) => {
+      const bounds = [lower, upper, flags, support]
+      return nodes.length
+        ? call(
+            'range_construct_typed',
+            ...identity,
+            ...bounds,
+            rust.string(''),
+            rust.number(-1),
+            boundContext,
+          )
+        : labels
+          ? call('range_construct_defined', ...identity, ...bounds, ...labelArguments)
+          : call('range_construct_with_support', ...identity, ...bounds)
+    },
+  }
+}

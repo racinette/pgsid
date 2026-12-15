@@ -148,6 +148,45 @@ conversions['varbit'] = {
   rust: 'sql__pg_catalog__varbit_send__yt0j(sql__pg_catalog__varbit_recv__ulp5(input, make_oid_value(1562i64), make_int4_value(-1)))',
 }
 
+// range_recv and multirange_recv, split as the generated code splits them, for int4range, whose
+// bounds int4recv reads and whose constructor makes the range canonical; each is written as its
+// text, which the server's cast gives too.
+const int4rangeSupport = 'make_range_support(2, 2)'
+const rangeProbes = `
+fn int4range_receive_probe(input: ByteaValue) -> RangeValue {
+ let plan = range_receive_start(input);
+ let lower = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, false));
+ let upper = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, true));
+ let lower_element = range_receive_present(&plan, false, array_element_from_int4(lower));
+ let upper_element = range_receive_present(&plan, true, array_element_from_int4(upper));
+ let empty = range_from_profiled_bounds("pg_catalog.int4range", "pg_catalog.int4", 2, true, false, false, ArrayElement::Null, ArrayElement::Null, ${int4rangeSupport});
+ let made = range_construct_with_support("pg_catalog.int4range", "pg_catalog.int4", 2, lower_element.clone(), upper_element.clone(), range_receive_flags(&plan), ${int4rangeSupport});
+ range_receive_finish(plan, lower_element, upper_element, empty, made)
+}
+fn int4multirange_receive_probe(input: ByteaValue) -> MultirangeValue {
+ let plan = multirange_receive_start(input);
+ let cells = array_receive_cells(&plan);
+ let mut members: Vec<ArrayElement> = Vec::new();
+ let mut index: usize = 0;
+ while index < cells.len() {
+  members.push(array_element_from_range(int4range_receive_probe(cells[index].clone())));
+  index += 1;
+ }
+ let received = multirange_receive_finish(plan, members, "pg_catalog.int4range");
+ multirange_construct_array_with_support(received, "pg_catalog.int4multirange", "pg_catalog.int4range", "pg_catalog.int4", 2, ${int4rangeSupport})
+}
+`
+conversions['int4range'] = {
+  type: 'int4range',
+  send: 'textsend',
+  rust: 'sql__pg_catalog__textsend__mgfj(range_to_text(int4range_receive_probe(input)))',
+}
+conversions['int4multirange'] = {
+  type: 'int4multirange',
+  send: 'textsend',
+  rust: 'sql__pg_catalog__textsend__mgfj(multirange_to_text(int4multirange_receive_probe(input)))',
+}
+
 const bytes = (...parts: (string | number[] | Buffer)[]): Buffer =>
   Buffer.concat(
     parts.map((part) => (typeof part === 'string' ? Buffer.from(part, 'utf8') : Buffer.from(part))),
@@ -177,8 +216,9 @@ const int8 = (...values: bigint[]): Buffer =>
 // A NaN with payload bits of its own, which the bits as received keep.
 const payloadNan = Buffer.from('7ff8000000000123', 'hex')
 
-// Each conversion with the bytes sent to it, well formed or not.
-const cases: [string, Buffer, string][] = [
+// Each conversion with the bytes sent to it, well formed or not, the server's outcome and, where the
+// platform decides it, Unknown, which the evaluator gives instead.
+const cases: [string, Buffer, string, 'Unknown'?][] = [
   ['mood', bytes('calm'), 'received'],
   ['mood', bytes('loud'), 'received'],
   ['mood', bytes('quiet'), '22P02'],
@@ -293,6 +333,58 @@ const cases: [string, Buffer, string][] = [
   ['pg_snapshot', bytes(int4(2), int8(10n, 20n, 12n)), '08P01'],
   ['pg_snapshot', bytes(int4(0), int8(10n, 20n), [0]), '22P03'],
   ['txid_snapshot', bytes(int4(1), int8(10n, 20n, 15n)), 'received'],
+  ['int4range', bytes([2 | 4], int4(4), int4(1), int4(4), int4(5)), 'received'],
+  ['int4range', bytes([0], int4(4), int4(1), int4(4), int4(5)), 'received'],
+  ['int4range', bytes([1]), 'received'],
+  ['int4range', bytes([1 | 2], int4(4), int4(1)), '08P01'],
+  ['int4range', bytes([8 | 4], int4(4), int4(5)), 'received'],
+  ['int4range', bytes([0x20 | 0x40 | 2]), '08P01'],
+  ['int4range', bytes([0xff]), 'received'],
+  ['int4range', bytes([2], int4(4), int4(1), int4(4), int4(1)), 'received'],
+  ['int4range', bytes([2 | 4], int4(4), int4(5), int4(4), int4(1)), '22000'],
+  ['int4range', bytes([2 | 4], int4(5), int4(1), [9], int4(4), int4(5)), 'received'],
+  ['int4range', bytes([2 | 4], int4(3), [0, 0, 1], int4(4), int4(5)), '08P01'],
+  ['int4range', bytes([2 | 4], int4(4), int4(1), int4(-1)), '08P01'],
+  ['int4range', bytes([2 | 4], int4(4), int4(1), int4(9), int4(5)), '08P01'],
+  ['int4range', bytes([2 | 4], int4(4), int4(1), int4(4), int4(5), [0]), '08P01'],
+  ['int4range', bytes([2 | 4], int4(4), int4(1), int4(4), int4(2147483647)), '22003'],
+  ['int4range', bytes(), '08P01'],
+  [
+    'int4multirange',
+    bytes(
+      int4(2),
+      int4(17),
+      [2],
+      int4(4),
+      int4(5),
+      int4(4),
+      int4(8),
+      int4(17),
+      [2],
+      int4(4),
+      int4(1),
+      int4(4),
+      int4(6),
+    ),
+    'received',
+  ],
+  ['int4multirange', bytes(int4(0)), 'received'],
+  ['int4multirange', bytes(int4(1), int4(1), [1]), 'received'],
+  ['int4multirange', bytes(int4(-1)), '54000'],
+  // Eight-byte pointers make an allocation past MaxAllocSize, four-byte ones one within it, which
+  // PGlite's are.
+  ['int4multirange', bytes(int4(134217728)), '08P01', 'Unknown'],
+  ['int4multirange', bytes(int4(268435456)), 'XX000'],
+  ['int4multirange', bytes(int4(2), int4(1), [1]), '08P01'],
+  ['int4multirange', bytes(int4(1), int4(2), [1, 0]), '08P01'],
+  ['int4multirange', bytes(int4(1), int4(1), [1], [0]), '08P01'],
+  ['int4multirange', bytes(int4(1), int4(17), [6], int4(4), int4(5), int4(4), int4(1)), '22000'],
+  [
+    'int4multirange',
+    bytes(int4(2), int4(17), [6], int4(4), int4(5), int4(4), int4(1), int4(9)),
+    '22000',
+  ],
+  ['int4multirange', bytes(int4(1)), '08P01'],
 ]
 
 it('receives each binary value as the server does in every target', async () => {
@@ -334,16 +426,17 @@ it('receives each binary value as the server does in every target', async () => 
     })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
-      .files.find((f) => f.path.endsWith('/binary_receive.rs'))!.source += names
-      .map(
-        (name, index) => `
+      .files.find((f) => f.path.endsWith('/binary_receive.rs'))!.source +=
+      names
+        .map(
+          (name, index) => `
 pub fn binary_receive_probe_${index}(input: ByteaValue, expected: ByteaValue) -> BoolValue {
  let sent = ${conversions[name]!.rust};
  sql__pg_catalog__byteaeq__z0yh(sent,expected)
 }
 `,
-      )
-      .join('')
+        )
+        .join('') + rangeProbes
     const group: ReturnType<typeof prepareCheckRustGroup> = {
       checks: entries.map((entryName) => ({
         kind: 'supported',
@@ -365,11 +458,11 @@ pub fn binary_receive_probe_${index}(input: ByteaValue, expected: ByteaValue) ->
     const value = (value: string): Input => ({ kind: 'Value', value })
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     const observed: string[] = []
-    for (const [name, sent] of cases) {
+    for (const [name, sent, , platform] of cases) {
       const { type, send } = conversions[name]!
       const received = await client
         .query<{ value: Buffer }>(
-          `SELECT pg_catalog.${send}(${type === 'bit' ? '$1' : `$1::${type}`}) AS value`,
+          `SELECT pg_catalog.${send}(${type === 'bit' ? '$1' : `$1::${type}`}${send === 'textsend' ? '::text' : ''}) AS value`,
           [sent],
         )
         .then(
@@ -383,8 +476,9 @@ pub fn binary_receive_probe_${index}(input: ByteaValue, expected: ByteaValue) ->
           input: value(sent.toString('hex')),
           expected: value('code' in received ? '' : received.value.toString('hex')),
         },
-        expected:
-          'code' in received
+        expected: platform
+          ? { kind: platform }
+          : 'code' in received
             ? { kind: 'Error', value: { state: parseInt(received.code, 36) } }
             : { kind: 'True' },
       })

@@ -1009,7 +1009,11 @@ expression handled and another not; the suites mostly take one feature at a time
       circle's radius and a path's or polygon's point count and allocation as geo_ops.c does, and
       order a box's corners; money, pg_lsn, bit and varbit (checked against a record column's
       modifier), and the other scalars the census found refused: tid, xid, cid, xid8, macaddr,
-      macaddr8, inet, cidr, the eleven OID aliases, pg_snapshot and txid_snapshot.
+      macaddr8, inet, cidr, the eleven OID aliases, pg_snapshot and txid_snapshot; and ranges,
+      multiranges, arrays and records of any type the evaluator reads, nested in any order, read as
+      range_recv, multirange_recv, array_recv and record_recv read them, each part through its own
+      type's receive function in turn, a domain's part through its base type's and then the domain's
+      checks.
 
 ## After the release (not planned)
 

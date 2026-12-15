@@ -26,32 +26,46 @@ const RECEIVE_VARBIT_MAX_LENGTH: i64 = 2147483640i64;
 const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 
 // The bytes handed to a receive function and how many it has read. A read past the end marks
-// the message failed rather than advancing.
+// the message failed rather than advancing. A partial message is one whose caller does not check
+// that the function read it all, as range_recv does not for a bound.
 #[derive(Clone)]
 struct ReceiveMessage {
     bytes: Vec<usize>,
     cursor: usize,
     failed: bool,
+    partial: bool,
 }
 
+// The bytes as hex digits, after a tilde for a partial message.
 fn receive_buffer(data: &str) -> ReceiveMessage {
     let chars: Vec<char> = data.chars().collect();
     let mut bytes: Vec<usize> = Vec::new();
     let mut index: usize = 0;
+    let partial = chars.len() > 0 && chars[0] == '~';
+    if partial {
+        index = 1;
+    };
     while index + 1 < chars.len() {
         let byte = hex_digit(chars[index]) * 16 + hex_digit(chars[index + 1]);
         bytes.push(usize::try_from(byte).unwrap_or(0));
         index = index + 2;
     }
-    ReceiveMessage { bytes: bytes, cursor: 0, failed: false }
+    ReceiveMessage { bytes: bytes, cursor: 0, failed: false, partial: partial }
+}
+
+// Bytes a receive function reads as a partial message.
+fn receive_partial(hex: String) -> ByteaValue {
+    let mut marked = "~".to_owned();
+    marked.push_str(hex.as_str());
+    ByteaValue::Value(marked)
 }
 
 // pq_copymsgbytes: the next count bytes, or a failed message when fewer remain.
 fn receive_take(message: ReceiveMessage, count: usize) -> ReceiveMessage {
     if message.failed || count > message.bytes.len() - message.cursor {
-        return ReceiveMessage { bytes: message.bytes, cursor: message.cursor, failed: true };
+        return ReceiveMessage { bytes: message.bytes, cursor: message.cursor, failed: true, partial: message.partial };
     }
-    ReceiveMessage { bytes: message.bytes, cursor: message.cursor + count, failed: false }
+    ReceiveMessage { bytes: message.bytes, cursor: message.cursor + count, failed: false, partial: message.partial }
 }
 
 // The count bytes just taken, big-endian, as an unsigned integer.
@@ -84,7 +98,7 @@ fn receive_signed(message: &ReceiveMessage, count: usize) -> i64 {
 }
 
 fn receive_unread(message: &ReceiveMessage) -> bool {
-    message.cursor != message.bytes.len()
+    message.partial == false && message.cursor != message.bytes.len()
 }
 
 // What an unread or unknown parameter leaves the receive function's result.

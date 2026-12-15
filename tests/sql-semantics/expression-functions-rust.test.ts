@@ -23,6 +23,12 @@ CREATE DOMAIN calm_mood AS mood CHECK (VALUE = 'calm');
 CREATE TYPE moody AS (m mood, n integer);
 CREATE TYPE located AS (at point, ring circle);
 CREATE TYPE flagged AS (f bit(3), v varbit(2));
+CREATE TYPE floatrange AS RANGE (subtype = float8);
+CREATE TYPE moodrange AS RANGE (subtype = mood);
+CREATE DOMAIN positive_float AS float8 CHECK (VALUE > 0);
+CREATE TYPE positiverange AS RANGE (subtype = positive_float);
+CREATE DOMAIN short_text AS text CHECK (length(VALUE) < 4);
+CREATE TYPE nest AS (p pair, items integer[], span int4range, tags short_text[]);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -169,6 +175,23 @@ const expressions: Record<string, string> = {
   Relation: '@r::regclass',
   Typed: '@r::regtype',
   Snap: '@s::pg_snapshot',
+  // A range's bounds are received with the subtype's receive function and made into a range as
+  // make_range makes one, canonical and in order; a multirange's members are received as ranges.
+  Span: '@r::int4range',
+  Holds: '@r::int4range @> @n::integer',
+  Days: '@r::daterange',
+  Amounts: '@r::numrange',
+  Floats: '@r::floatrange',
+  MoodSpan: '@r::moodrange',
+  PositiveSpan: '@r::positiverange',
+  Multi: '@m::int4multirange',
+  Spans: '@rs::int4range[]',
+  // An element of a domain is received as the domain's base type and then checked, each in turn.
+  Positives: '@items::positive[]',
+  Shorts: '@items::short_text[]',
+  Pairs: '@ps::pair[]',
+  Nested: '@n::nest',
+  NestedSpan: '(@n::nest).span',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -433,6 +456,97 @@ const cases: [string, Parameter[]][] = [
   ['Snap', ['10:20:12,15']],
   ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 20, xmax: 10, running: vec![] })' }]],
   ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 10, xmax: 20, running: vec![15, 12] })' }]],
+  ['Span', ['[1,5)']],
+  ['Span', ['(1,5]']],
+  ['Span', ['empty']],
+  ['Span', ['(,5]']],
+  ['Span', ['[3,)']],
+  ['Span', ['[3,3)']],
+  ['Span', [null]],
+  [
+    'Span',
+    [
+      {
+        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(5), upper: db::pgsid::Bound::Included(1) })',
+      },
+    ],
+  ],
+  [
+    'Span',
+    [
+      {
+        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Excluded(2147483647), upper: db::pgsid::Bound::Unbounded })',
+      },
+    ],
+  ],
+  ['Holds', ['[1,5)', '4']],
+  ['Holds', ['[1,5)', '5']],
+  ['Days', ['[2024-01-01,2024-01-05]']],
+  ['Amounts', ['[1.5,2.5)']],
+  ['Floats', ['[1.5,2.5)']],
+  ['Floats', ['(-infinity,2.5]']],
+  ['MoodSpan', ['[calm,loud]']],
+  [
+    'MoodSpan',
+    [
+      {
+        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(db::public::Mood::Loud), upper: db::pgsid::Bound::Included(db::public::Mood::Calm) })',
+      },
+    ],
+  ],
+  ['PositiveSpan', ['[1,2)']],
+  [
+    'PositiveSpan',
+    [
+      {
+        rust: 'Some(db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(db::public::PositiveFloat(-1.0)), upper: db::pgsid::Bound::Unbounded })',
+      },
+    ],
+  ],
+  ['Multi', ['{[1,3),[2,5),[7,8]}']],
+  ['Multi', ['{}']],
+  [
+    'Multi',
+    [
+      {
+        rust: 'Some(db::pgsid::Multirange(vec![db::pgsid::Range::Empty, db::pgsid::Range::Bounds { lower: db::pgsid::Bound::Included(3), upper: db::pgsid::Bound::Included(1) }]))',
+      },
+    ],
+  ],
+  ['Spans', ['{"[1,2)",NULL,empty}']],
+  ['Positives', ['{1,NULL,3}']],
+  [
+    'Positives',
+    [{ rust: 'Some(vec![Some(db::public::Positive(1)), None, Some(db::public::Positive(-2))])' }],
+  ],
+  ['Shorts', ['{ab,NULL,abc}']],
+  [
+    'Shorts',
+    [
+      {
+        rust: 'Some(vec![Some(db::public::ShortText("toolong".to_owned())), Some(db::public::ShortText("a\\0".to_owned()))])',
+      },
+    ],
+  ],
+  [
+    'Shorts',
+    [
+      {
+        rust: 'Some(vec![Some(db::public::ShortText("ok".to_owned())), Some(db::public::ShortText("a\\0".to_owned())), Some(db::public::ShortText("toolong".to_owned()))])',
+      },
+    ],
+  ],
+  ['Pairs', ['{"(1,a)",NULL,"(,)"}']],
+  ['Nested', ['("(1,a)","{1,2}","[1,3)","{ab}")']],
+  ['NestedSpan', ['("(1,a)","{1,2}","(1,3]","{ab}")']],
+  [
+    'Nested',
+    [
+      {
+        rust: 'Some(db::public::Nest { p: None, items: None, span: None, tags: Some(vec![Some(db::public::ShortText("long".to_owned()))]) })',
+      },
+    ],
+  ],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -651,7 +765,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 155 48 1')
+    expect(result.stdout).toContain('outcomes 178 57 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

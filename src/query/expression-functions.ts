@@ -62,6 +62,18 @@ export interface BinaryExpressionFunction {
   // The type the expression binds to, before its send function writes it.
   type: string
   parameters: readonly BinaryExpressionParameter[]
+  domainReads: readonly BinaryDomainRead[]
+}
+
+// A domain a parameter holds inside an array, a record, a range or a multirange: the server
+// receives such a value with domain_recv, its base type's receive function and then the domain's
+// checks, so the generated code checks each one it reads as `read` does, the value `$value` of
+// the domain's base type cast to the domain.
+export interface BinaryDomainRead {
+  oid: number
+  read: EvalExpression
+  // The evaluator's type of the domain's value.
+  type: string
 }
 
 export interface BinaryExpressionParameter {
@@ -488,10 +500,62 @@ export async function bindBinaryExpressionFunction(
     (tree) => ({ FuncCall: { ...sent.FuncCall, args: [argument(tree)] } }),
     naming,
   )
+  const domainReads: BinaryDomainRead[] = []
+  for (const oid of nestedDomains(
+    parameters.map(({ type }) => type),
+    types,
+  )) {
+    const domain = types.get(oid)!
+    let base: DescribedType | undefined = domain
+    const seen = new Set<number>()
+    while (base?.kind === 'domain' && !seen.has(base.oid)) {
+      seen.add(base.oid)
+      base = types.get(base.base)
+    }
+    if (base === undefined) continue
+    const column = { ColumnRef: { fields: [{ String: { sval: '$value' } }] } }
+    const read = valueBinding([
+      {
+        name: '$value',
+        typeName: parameterTypeName(base, types),
+        typeOid: base.oid,
+        collationIsC: false,
+        collationIsDefault: true,
+        collationDeterministic: true,
+        isRowType: base.kind === 'composite',
+      },
+    ]).bind({ TypeCast: { arg: column, typeName: await typeNameNode(domain.name) } }, names)
+    if (read.expression.kind === 'eval-scalar' && read.type !== null)
+      domainReads.push({ oid, read: read.expression.expression, type: read.type })
+  }
   return {
     kind: 'bound',
-    function: { planning, inputs: bytes.inputs, type: value.type, parameters },
+    function: { planning, inputs: bytes.inputs, type: value.type, parameters, domainReads },
   }
+}
+
+// The domains the types hold inside their arrays, records, ranges and multiranges, and inside
+// those domains' base types, each once.
+const nestedDomains = (
+  roots: readonly DescribedType[],
+  types: ReadonlyMap<number, DescribedType>,
+): number[] => {
+  const found: number[] = []
+  const visited = new Set<number>()
+  const visit = (oid: number, nested: boolean): void => {
+    const type = types.get(oid)
+    if (!type) return
+    if (nested && type.kind === 'domain' && !found.includes(oid)) found.push(oid)
+    if (visited.has(oid)) return
+    visited.add(oid)
+    if (type.kind === 'domain') visit(type.base, false)
+    else if (type.kind === 'array') visit(type.element, true)
+    else if (type.kind === 'composite') for (const field of type.fields) visit(field.type, true)
+    else if (type.kind === 'range') visit(type.subtype, true)
+    else if (type.kind === 'multirange') visit(type.range, true)
+  }
+  for (const root of roots) visit(root.oid, false)
+  return found
 }
 
 // The types a value's bytes name: an array's element type and a record's field types, by the
