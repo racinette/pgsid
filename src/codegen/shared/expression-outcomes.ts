@@ -2114,12 +2114,24 @@ export class ExpressionModuleOutcomeAnalyzer {
         const callable = receiveFn ? builtinCallable(receiveFn) : undefined
         const fnDef =
           callable?.kind === 'function' ? this.analyzer.getFunction(callable.rustName) : undefined
-        if (fnDef && fnDef.parameters.length === 1) {
+        // A parameter's receive function is called as the server calls it for a parameter, which
+        // checks every byte was read.
+        if (
+          fnDef &&
+          fnDef.parameters.length >= 1 &&
+          fnDef.parameters.slice(1).every((parameter) => parameter.name === 'whole')
+        ) {
           const bytea = this.analyzer.makeValueEnum('ByteaValue', {
             value: { kind: 'text', fact: 'any' },
             null: param.nullable,
           })
-          receivedByInput.set(inputName, this.analyzer.analyzeFunction(fnDef.name, [bytea]))
+          receivedByInput.set(
+            inputName,
+            this.analyzer.analyzeFunction(fnDef.name, [
+              bytea,
+              ...fnDef.parameters.slice(1).map(() => BOOL_TRUE),
+            ]),
+          )
         } else {
           // Sound fallback for composite/array/range binary receive: valid value payload + open receive error.
           receivedByInput.set(

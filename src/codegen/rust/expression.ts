@@ -789,6 +789,7 @@ function receiveFunction(
   type: DescribedType,
   context: CheckExecutionContext,
   modifier: number,
+  whole = true,
 ): { root: string; arguments: RustExpression[]; roots: string[] } | string {
   const callable = builtinCallable(signature)
   if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog')
@@ -815,6 +816,8 @@ function receiveFunction(
       arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
     else if (parameter === 'c_collation')
       arguments_.push(rust.bool(context.defaultCollation === 'C'))
+    // Whether the caller checks the function read every byte, which range_recv does not.
+    else if (parameter === 'whole') arguments_.push(rust.bool(whole))
     // The session's XML option: document, content, or not declared.
     else if (parameter === 'xml_option')
       arguments_.push(
@@ -878,6 +881,7 @@ function valueReader(
   valueType: string,
   readers: ReaderContext,
   typeMod = -1,
+  whole = true,
 ): ValueReader | string {
   const { described } = readers
   if (type.kind === 'domain') {
@@ -890,7 +894,7 @@ function valueReader(
     const entry = readers.domainEntry(type.oid)
     if (!base || !entry) return `the evaluator does not check a ${type.name} value inside a value`
     const baseValueType = domainElementDefinition(valueType)?.base ?? valueType
-    const inner = valueReader(base, baseValueType, readers)
+    const inner = valueReader(base, baseValueType, readers, -1, whole)
     if (typeof inner === 'string') return inner
     return {
       roots: [...inner.roots, `checks::${entry}`],
@@ -930,6 +934,7 @@ function valueReader(
               'pg_catalog::array_receive_start',
               bytes,
               rust.number(`${type.element}i64`),
+              rust.bool(whole),
             ),
           ),
           rust.let(elements, rust.call(rust.expressionPath('Vec', 'new')), undefined, true),
@@ -1005,6 +1010,7 @@ function valueReader(
               'pg_catalog::record_receive_start',
               bytes,
               rust.string(type.fields.map((field) => field.type).join(',')),
+              rust.bool(whole),
             ),
           ),
           ...columns.flatMap((column, index) =>
@@ -1050,7 +1056,7 @@ function valueReader(
       subtype.kind === 'domain'
         ? `domain:${JSON.stringify([...qualifiedParts(subtype.name), profile.elementType])}`
         : profile.elementType
-    const bound = valueReader(subtype, boundType, readers)
+    const bound = valueReader(subtype, boundType, readers, -1, false)
     if (typeof bound === 'string') return bound
     const evaluator = (name: string): RustExpression =>
       rust.expressionPath('evaluator', rangeEvaluatorModules[name]!, name)
@@ -1196,7 +1202,7 @@ function valueReader(
   // A value inside another is sent in binary, as the driver writes the outer one, whatever form
   // the driver gives the type on its own.
   if (!type.receive) return `a ${type.name} value has no binary input`
-  const reading = receiveFunction(type.receive, type, readers.context, typeMod)
+  const reading = receiveFunction(type.receive, type, readers.context, typeMod, whole)
   if (typeof reading === 'string') return reading
   return {
     roots: [reading.root, ...reading.roots],

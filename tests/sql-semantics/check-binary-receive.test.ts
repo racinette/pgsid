@@ -32,7 +32,7 @@ const conversions: Record<string, { type: string; send: string; rust: string }> 
   },
 }
 const roundTrip = (type: string, send: string, receive: string, sent: string) => {
-  conversions[type] = { type, send, rust: `${sent}(${receive}(input))` }
+  conversions[type] = { type, send, rust: `${sent}(${receive}(input, true))` }
 }
 roundTrip(
   'point',
@@ -140,12 +140,12 @@ roundTrip(
 conversions['bit'] = {
   type: 'bit',
   send: 'bit_send',
-  rust: 'sql__pg_catalog__bit_send__1fyo(sql__pg_catalog__bit_recv__hulp(input, make_oid_value(1560i64), make_int4_value(-1)))',
+  rust: 'sql__pg_catalog__bit_send__1fyo(sql__pg_catalog__bit_recv__hulp(input, make_oid_value(1560i64), make_int4_value(-1), true))',
 }
 conversions['varbit'] = {
   type: 'varbit',
   send: 'varbit_send',
-  rust: 'sql__pg_catalog__varbit_send__yt0j(sql__pg_catalog__varbit_recv__ulp5(input, make_oid_value(1562i64), make_int4_value(-1)))',
+  rust: 'sql__pg_catalog__varbit_send__yt0j(sql__pg_catalog__varbit_recv__ulp5(input, make_oid_value(1562i64), make_int4_value(-1), true))',
 }
 
 // range_recv and multirange_recv, split as the generated code splits them, for int4range, whose
@@ -155,8 +155,8 @@ const int4rangeSupport = 'make_range_support(2, 2)'
 const rangeProbes = `
 fn int4range_receive_probe(input: ByteaValue) -> RangeValue {
  let plan = range_receive_start(input);
- let lower = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, false));
- let upper = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, true));
+ let lower = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, false), false);
+ let upper = sql__pg_catalog__int4recv__hhzk(range_receive_bound(&plan, true), false);
  let lower_element = range_receive_present(&plan, false, array_element_from_int4(lower));
  let upper_element = range_receive_present(&plan, true, array_element_from_int4(upper));
  let empty = range_from_profiled_bounds("pg_catalog.int4range", "pg_catalog.int4", 2, true, false, false, ArrayElement::Null, ArrayElement::Null, ${int4rangeSupport});

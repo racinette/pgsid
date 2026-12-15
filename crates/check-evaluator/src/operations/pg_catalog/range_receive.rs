@@ -50,7 +50,7 @@ fn range_receive_has_bound(flags: i32, upper: bool) -> bool {
 
 // A bound's length, pq_getmsgint's unsigned four bytes taken as pq_getmsgbytes's int, then its
 // bytes; a length past the bytes left, or one an int holds as negative, fails.
-fn range_receive_bound_bytes(message: ReceiveMessage, partial: bool) -> RangeBoundBytes {
+fn range_receive_bound_bytes(message: ReceiveMessage) -> RangeBoundBytes {
     let counted = receive_take(message, 4);
     if counted.failed {
         return RangeBoundBytes {
@@ -77,11 +77,7 @@ fn range_receive_bound_bytes(message: ReceiveMessage, partial: bool) -> RangeBou
         bytes = bytea_append_byte(bytes, taken.bytes[position] as i32);
         position += 1;
     }
-    let mut received = ByteaValue::Value(bytes.clone());
-    if partial {
-        received = receive_partial(bytes);
-    };
-    RangeBoundBytes { message: taken, bytes: received, error: OptionalSqlError::None }
+    RangeBoundBytes { message: taken, bytes: ByteaValue::Value(bytes), error: OptionalSqlError::None }
 }
 
 struct RangeBoundBytes {
@@ -111,7 +107,7 @@ pub fn range_receive_start(input: ByteaValue) -> RangeReceivePlan {
         let mut lower = ByteaValue::Null;
         let mut current = message;
         if range_receive_has_bound(flags, false) {
-            let read = range_receive_bound_bytes(current, true);
+            let read = range_receive_bound_bytes(current);
             let failure = read.error;
             if let OptionalSqlError::Error(error) = failure {
                 return range_receive_stopped(-2, 0, OptionalSqlError::Error(error));
@@ -122,12 +118,12 @@ pub fn range_receive_start(input: ByteaValue) -> RangeReceivePlan {
         let mut upper = ByteaValue::Null;
         let mut cut = OptionalSqlError::None;
         if range_receive_has_bound(flags, true) {
-            let read = range_receive_bound_bytes(current, true);
+            let read = range_receive_bound_bytes(current);
             cut = read.error;
             upper = read.bytes;
             current = read.message;
         };
-        // pq_getmsgend, which range_recv calls on its own bytes, partial or not.
+        // pq_getmsgend, which range_recv calls on its own bytes.
         let leftover = current.failed == false && current.cursor != current.bytes.len();
         return RangeReceivePlan {
             state: 1,
@@ -143,8 +139,8 @@ pub fn range_receive_start(input: ByteaValue) -> RangeReceivePlan {
     range_receive_stopped(-1, flavor, OptionalSqlError::None)
 }
 
-// A bound's bytes, for the subtype's receive function, which leaves none of them checked as
-// unread; NULL for a bound the range does not have.
+// A bound's bytes, for the subtype's receive function, which range_recv calls without checking
+// it read them all; NULL for a bound the range does not have.
 pub fn range_receive_bound(plan: &RangeReceivePlan, upper: bool) -> ByteaValue {
     if upper {
         return plan.upper.clone();
@@ -271,7 +267,7 @@ pub fn multirange_receive_start(input: ByteaValue) -> ArrayReceivePlan {
         let mut current = counted;
         let mut read: i64 = 0i64;
         while read < count {
-            let member = range_receive_bound_bytes(current, false);
+            let member = range_receive_bound_bytes(current);
             let failure = member.error;
             if let OptionalSqlError::Error(error) = failure {
                 return array_receive_cut(cells, dimensions, error);
@@ -280,7 +276,7 @@ pub fn multirange_receive_start(input: ByteaValue) -> ArrayReceivePlan {
             current = member.message;
             read = read + 1i64;
         }
-        // pq_getmsgend, which multirange_recv calls on its own bytes, partial or not.
+        // pq_getmsgend, which multirange_recv calls on its own bytes.
         let leftover = current.cursor != current.bytes.len();
         return ArrayReceivePlan {
             cells: cells,

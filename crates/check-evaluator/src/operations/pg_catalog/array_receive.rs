@@ -66,7 +66,7 @@ fn array_receive_cut(
     }
 }
 
-pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceivePlan {
+pub fn array_receive_start(input: ByteaValue, element_oid: i64, whole: bool) -> ArrayReceivePlan {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return array_receive_failed(-2, error);
@@ -260,7 +260,7 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
             };
             read = read + 1i64;
         }
-        let leftover = receive_unread(&message);
+        let leftover = receive_unread(&message, whole);
         return ArrayReceivePlan {
             cells: cells,
             dimensions: kept,
@@ -388,7 +388,7 @@ fn record_receive_type(columns: &str, column: usize) -> i64 {
 
 // record_recv, split as array_recv is: the column count, then each column's type and bytes, in
 // order, checked against the column types the caller expects.
-pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePlan {
+pub fn record_receive_start(input: ByteaValue, columns: &str, whole: bool) -> ArrayReceivePlan {
     let expected = record_receive_count(columns);
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
@@ -484,7 +484,7 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
             };
             column += 1;
         }
-        let leftover = receive_unread(&message);
+        let leftover = receive_unread(&message, whole);
         return ArrayReceivePlan {
             cells: cells,
             dimensions: dimensions,

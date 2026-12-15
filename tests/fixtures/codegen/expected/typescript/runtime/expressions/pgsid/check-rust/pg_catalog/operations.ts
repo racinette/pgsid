@@ -342,23 +342,18 @@ interface ReceiveMessage {
     bytes: number[];
     cursor: number;
     failed: boolean;
-    partial: boolean;
 }
 function receiveBuffer(data: string): ReceiveMessage {
     data = langruntime.checkedString(data);
     const chars = langruntime.textView(data);
     let bytes: number[] = [];
     let index: number = 0;
-    const partial: boolean = chars.length > 0 && langruntime.indexView(chars, langruntime.checkedIndex(0)) === "~";
-    if (partial) {
-        index = langruntime.checkedIndex(1);
-    }
     while (langruntime.checkedAdd(index, 1) < chars.length) {
         const byte: number = langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(checkruntime.hexDigit(langruntime.indexView(chars, langruntime.checkedIndex(index))), 16), checkruntime.hexDigit(langruntime.indexView(chars, langruntime.checkedIndex(langruntime.checkedAdd(index, 1)))));
         langruntime.pushIndex(bytes, langruntime.indexFromI32(byte, 0));
         index = langruntime.checkedIndex(langruntime.checkedAdd(index, 2));
     }
-    return { bytes: bytes, cursor: 0, failed: false, partial: partial };
+    return { bytes: bytes, cursor: 0, failed: false };
 }
 function receiveFlavor(input: checkruntime.ByteaValue): number {
     if (input.kind === "Unimplemented") {

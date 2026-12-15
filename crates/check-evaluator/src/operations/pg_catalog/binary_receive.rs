@@ -1,7 +1,8 @@
 // The receive functions the server calls on a parameter sent in binary. Each reads its bytes
 // through PostgreSQL's message primitives, which fail with a protocol violation when the bytes
 // run out; and the server fails a parameter whose bytes the function left unread, as array and
-// record receive fail an element, with the same SQLSTATE, so each function ends with that check.
+// record receive fail an element, with the same SQLSTATE, so each function ends with that check
+// where its caller is one of these (`whole`); range_recv makes no such check of a bound.
 
 const RECEIVE_PROTOCOL_VIOLATION: u32 = 405649;
 const RECEIVE_INVALID_BINARY_REPRESENTATION: u32 = 3484947;
@@ -26,46 +27,32 @@ const RECEIVE_VARBIT_MAX_LENGTH: i64 = 2147483640i64;
 const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 
 // The bytes handed to a receive function and how many it has read. A read past the end marks
-// the message failed rather than advancing. A partial message is one whose caller does not check
-// that the function read it all, as range_recv does not for a bound.
+// the message failed rather than advancing.
 #[derive(Clone)]
 struct ReceiveMessage {
     bytes: Vec<usize>,
     cursor: usize,
     failed: bool,
-    partial: bool,
 }
 
-// The bytes as hex digits, after a tilde for a partial message.
 fn receive_buffer(data: &str) -> ReceiveMessage {
     let chars: Vec<char> = data.chars().collect();
     let mut bytes: Vec<usize> = Vec::new();
     let mut index: usize = 0;
-    let partial = chars.len() > 0 && chars[0] == '~';
-    if partial {
-        index = 1;
-    };
     while index + 1 < chars.len() {
         let byte = hex_digit(chars[index]) * 16 + hex_digit(chars[index + 1]);
         bytes.push(usize::try_from(byte).unwrap_or(0));
         index = index + 2;
     }
-    ReceiveMessage { bytes: bytes, cursor: 0, failed: false, partial: partial }
-}
-
-// Bytes a receive function reads as a partial message.
-fn receive_partial(hex: String) -> ByteaValue {
-    let mut marked = "~".to_owned();
-    marked.push_str(hex.as_str());
-    ByteaValue::Value(marked)
+    ReceiveMessage { bytes: bytes, cursor: 0, failed: false }
 }
 
 // pq_copymsgbytes: the next count bytes, or a failed message when fewer remain.
 fn receive_take(message: ReceiveMessage, count: usize) -> ReceiveMessage {
     if message.failed || count > message.bytes.len() - message.cursor {
-        return ReceiveMessage { bytes: message.bytes, cursor: message.cursor, failed: true, partial: message.partial };
+        return ReceiveMessage { bytes: message.bytes, cursor: message.cursor, failed: true };
     }
-    ReceiveMessage { bytes: message.bytes, cursor: message.cursor + count, failed: false, partial: message.partial }
+    ReceiveMessage { bytes: message.bytes, cursor: message.cursor + count, failed: false }
 }
 
 // The count bytes just taken, big-endian, as an unsigned integer.
@@ -97,8 +84,10 @@ fn receive_signed(message: &ReceiveMessage, count: usize) -> i64 {
     result
 }
 
-fn receive_unread(message: &ReceiveMessage) -> bool {
-    message.partial == false && message.cursor != message.bytes.len()
+// Bytes the function left unread, which fail where its caller checks it read them all: a
+// parameter, an array element and a record column; range_recv does not check a bound's.
+fn receive_unread(message: &ReceiveMessage, whole: bool) -> bool {
+    whole && message.cursor != message.bytes.len()
 }
 
 // What an unread or unknown parameter leaves the receive function's result.
@@ -382,7 +371,7 @@ pub fn sql__pg_catalog__jsonb_recv__bkep(input: ByteaValue, client_utf8: bool, s
     jsonb_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue) -> BoolValue {
+pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue, whole: bool) -> BoolValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return BoolValue::Error(error);
@@ -395,7 +384,7 @@ pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue) -> BoolValue {
         if message.failed {
             return BoolValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return BoolValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return BoolValue::Value(receive_unsigned(&message, 1) != 0i64);
@@ -403,7 +392,7 @@ pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue) -> BoolValue {
     bool_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue) -> InternalCharValue {
+pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue, whole: bool) -> InternalCharValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return InternalCharValue::Error(error);
@@ -416,7 +405,7 @@ pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue) -> InternalCharValue {
         if message.failed {
             return InternalCharValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return InternalCharValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return InternalCharValue::Value(receive_unsigned(&message, 1) as i32);
@@ -424,7 +413,7 @@ pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue) -> InternalCharValue {
     internal_char_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue) -> Int2Value {
+pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue, whole: bool) -> Int2Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Int2Value::Error(error);
@@ -437,7 +426,7 @@ pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue) -> Int2Value {
         if message.failed {
             return Int2Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Int2Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int2Value::Value(receive_signed(&message, 2) as i32);
@@ -445,7 +434,7 @@ pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue) -> Int2Value {
     int2_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue) -> Int4Value {
+pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue, whole: bool) -> Int4Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Int4Value::Error(error);
@@ -458,7 +447,7 @@ pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue) -> Int4Value {
         if message.failed {
             return Int4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Int4Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int4Value::Value(receive_signed(&message, 4) as i32);
@@ -466,7 +455,7 @@ pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue) -> Int4Value {
     int4_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue) -> Int8Value {
+pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue, whole: bool) -> Int8Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Int8Value::Error(error);
@@ -479,7 +468,7 @@ pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue) -> Int8Value {
         if message.failed {
             return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Int8Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int8Value::Value(receive_signed(&message, 8));
@@ -487,7 +476,7 @@ pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue) -> Int8Value {
     int8_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue) -> OidValue {
+pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue, whole: bool) -> OidValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return OidValue::Error(error);
@@ -500,7 +489,7 @@ pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue) -> OidValue {
         if message.failed {
             return OidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return OidValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return OidValue::Value(receive_unsigned(&message, 4));
@@ -509,7 +498,7 @@ pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue) -> OidValue {
 }
 
 // The IEEE bits as sent, payload and all.
-pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue) -> Float4Value {
+pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue, whole: bool) -> Float4Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Float4Value::Error(error);
@@ -522,7 +511,7 @@ pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue) -> Float4Value {
         if message.failed {
             return Float4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Float4Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Float4Value::Value(receive_signed(&message, 4) as i32);
@@ -530,7 +519,7 @@ pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue) -> Float4Value {
     float4_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue) -> Float8Value {
+pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue, whole: bool) -> Float8Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Float8Value::Error(error);
@@ -543,7 +532,7 @@ pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue) -> Float8Value {
         if message.failed {
             return Float8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Float8Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Float8Value::Value(receive_signed(&message, 8));
@@ -572,7 +561,7 @@ pub fn sql__pg_catalog__bytearecv__qx1c(input: ByteaValue) -> ByteaValue {
     bytea_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue) -> UuidValue {
+pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue, whole: bool) -> UuidValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return UuidValue::Error(error);
@@ -585,7 +574,7 @@ pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue) -> UuidValue {
         if message.failed {
             return UuidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return UuidValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         let bytes = message.bytes;
@@ -604,7 +593,7 @@ pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue) -> UuidValue {
 }
 
 // Limited to the range date input accepts; the infinities pass.
-pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue) -> DateValue {
+pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue, whole: bool) -> DateValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return DateValue::Error(error);
@@ -623,7 +612,7 @@ pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue) -> DateValue {
         if finite && (result < 0 - epoch || result >= RECEIVE_DATE_END_JULIAN - epoch) {
             return DateValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "date out of range"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return DateValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return DateValue::Value(result);
@@ -632,7 +621,7 @@ pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue) -> DateValue {
 }
 
 // A modifier other than none changes the value, and a parameter is received without one.
-pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> TimeValue {
+pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> TimeValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return TimeValue::Error(error);
@@ -652,7 +641,7 @@ pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, m
         if result < 0i64 || result > RECEIVE_USECS_PER_DAY {
             return TimeValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "time out of range"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return TimeValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimeValue::Value(result);
@@ -660,7 +649,7 @@ pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, m
     time_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> TimetzValue {
+pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> TimetzValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return TimetzValue::Error(error);
@@ -688,7 +677,7 @@ pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue,
         if zone <= 0 - RECEIVE_TZDISP_LIMIT || zone >= RECEIVE_TZDISP_LIMIT {
             return TimetzValue::Error(make_sql_error_message(RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT, "time zone displacement out of range"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return TimetzValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimetzValue::Value(TimetzPayload { time: time, zone: zone });
@@ -717,7 +706,7 @@ fn receive_timestamp_valid(timestamp: i64) -> bool {
     RECEIVE_MIN_TIMESTAMP <= timestamp && timestamp < RECEIVE_END_TIMESTAMP
 }
 
-pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> TimestampValue {
+pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> TimestampValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return TimestampValue::Error(error);
@@ -737,7 +726,7 @@ pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidVal
         if receive_timestamp_valid(result) == false {
             return TimestampValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return TimestampValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimestampValue::Value(result);
@@ -745,7 +734,7 @@ pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidVal
     timestamp_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> TimestamptzValue {
+pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> TimestamptzValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return TimestamptzValue::Error(error);
@@ -765,7 +754,7 @@ pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidV
         if receive_timestamp_valid(result) == false {
             return TimestamptzValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return TimestamptzValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return TimestamptzValue::Value(result);
@@ -773,7 +762,7 @@ pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidV
     timestamptz_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> IntervalValue {
+pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> IntervalValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return IntervalValue::Error(error);
@@ -791,7 +780,7 @@ pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValu
         if message.failed {
             return IntervalValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return IntervalValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return IntervalValue::Value(IntervalPayload {
@@ -803,7 +792,7 @@ pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValu
     interval_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> NumericValue {
+pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> NumericValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return NumericValue::Error(error);
@@ -872,7 +861,7 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
         if let NumericValue::Error(_) = result {
             return result;
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return result;
@@ -917,7 +906,7 @@ fn receive_float8_less(left: i64, right: i64) -> bool {
     float8_compare(make_float8_bits(left), make_float8_bits(right)) == Int4Value::Value(-1)
 }
 
-pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue) -> PointValue {
+pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue, whole: bool) -> PointValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return PointValue::Error(error);
@@ -930,7 +919,7 @@ pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue) -> PointValue {
         if message.failed {
             return PointValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return PointValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return make_point_bits(receive_coordinate(&message, 2, 0), receive_coordinate(&message, 2, 1));
@@ -939,7 +928,7 @@ pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue) -> PointValue {
 }
 
 // FPzero: within EPSILON of zero, which no NaN is.
-pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue) -> LineValue {
+pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue, whole: bool) -> LineValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return LineValue::Error(error);
@@ -961,7 +950,7 @@ pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue) -> LineValue {
                 "invalid line specification: A and B cannot both be zero",
             ));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return LineValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return make_stored_line_bits(a, b, c);
@@ -969,7 +958,7 @@ pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue) -> LineValue {
     line_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue) -> LsegValue {
+pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue, whole: bool) -> LsegValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return LsegValue::Error(error);
@@ -982,7 +971,7 @@ pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue) -> LsegValue {
         if message.failed {
             return LsegValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return LsegValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return make_lseg_bits(
@@ -996,7 +985,7 @@ pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue) -> LsegValue {
 }
 
 // The high corner is sent first; corners out of order are swapped by float8_lt.
-pub fn sql__pg_catalog__box_recv__mvhd(input: ByteaValue) -> BoxValue {
+pub fn sql__pg_catalog__box_recv__mvhd(input: ByteaValue, whole: bool) -> BoxValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return BoxValue::Error(error);
@@ -1009,7 +998,7 @@ pub fn sql__pg_catalog__box_recv__mvhd(input: ByteaValue) -> BoxValue {
         if message.failed {
             return BoxValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return BoxValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         let mut high_x = receive_coordinate(&message, 4, 0);
@@ -1038,6 +1027,7 @@ fn receive_points(
     count: i64,
     header: i64,
     type_name: &str,
+    whole: bool,
 ) -> GeometryReceivedPoints {
     let mut points: Vec<PointPayload> = Vec::new();
     if count <= 0i64 || count >= (2147483647i64 - header) / 16i64 {
@@ -1073,7 +1063,7 @@ fn receive_points(
         });
         read = read + 1i64;
     }
-    if receive_unread(&taken) {
+    if receive_unread(&taken, whole) {
         return GeometryReceivedPoints {
             points,
             error: OptionalSqlError::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format")),
@@ -1088,7 +1078,7 @@ struct GeometryReceivedPoints {
 }
 
 // offsetof(PATH, p) is 16: the varlena header, the count, the closed flag and padding.
-pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue) -> PathValue {
+pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue, whole: bool) -> PathValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return PathValue::Error(error);
@@ -1107,7 +1097,7 @@ pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue) -> PathValue {
             return PathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let count = receive_signed(&counted, 4);
-        let received = receive_points(counted, count, 16i64, "path");
+        let received = receive_points(counted, count, 16i64, "path", whole);
         let failure = received.error;
         if let OptionalSqlError::Error(error) = failure {
             return PathValue::Error(error);
@@ -1119,7 +1109,7 @@ pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue) -> PathValue {
 
 // offsetof(POLYGON, p) is 40: the varlena header, the count and the bounding box, which
 // make_bound_box computes from the points.
-pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue) -> PolygonValue {
+pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue, whole: bool) -> PolygonValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return PolygonValue::Error(error);
@@ -1133,7 +1123,7 @@ pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue) -> PolygonValue {
             return PolygonValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let count = receive_signed(&counted, 4);
-        let received = receive_points(counted, count, 40i64, "polygon");
+        let received = receive_points(counted, count, 40i64, "polygon", whole);
         let failure = received.error;
         if let OptionalSqlError::Error(error) = failure {
             return PolygonValue::Error(error);
@@ -1144,7 +1134,7 @@ pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue) -> PolygonValue {
 }
 
 // A negative radius fails; NaN is accepted.
-pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue) -> CircleValue {
+pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue, whole: bool) -> CircleValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return CircleValue::Error(error);
@@ -1161,7 +1151,7 @@ pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue) -> CircleValue {
         if float8_number(radius) < 0.0f64 {
             return CircleValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid radius in external \"circle\" value"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return CircleValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return make_circle_bits(receive_coordinate(&message, 3, 0), receive_coordinate(&message, 3, 1), radius);
@@ -1169,7 +1159,7 @@ pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue) -> CircleValue {
     circle_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__cash_recv__fxiz(input: ByteaValue) -> MoneyValue {
+pub fn sql__pg_catalog__cash_recv__fxiz(input: ByteaValue, whole: bool) -> MoneyValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return MoneyValue::Error(error);
@@ -1182,7 +1172,7 @@ pub fn sql__pg_catalog__cash_recv__fxiz(input: ByteaValue) -> MoneyValue {
         if message.failed {
             return MoneyValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return MoneyValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return MoneyValue::Value(receive_signed(&message, 8));
@@ -1191,7 +1181,7 @@ pub fn sql__pg_catalog__cash_recv__fxiz(input: ByteaValue) -> MoneyValue {
 }
 
 // The 64 bits as sent, an unsigned position kept in a signed carrier.
-pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue) -> PgLsnValue {
+pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue, whole: bool) -> PgLsnValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return PgLsnValue::Error(error);
@@ -1204,7 +1194,7 @@ pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue) -> PgLsnValue {
         if message.failed {
             return PgLsnValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return PgLsnValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return PgLsnValue::Value(receive_signed(&message, 8));
@@ -1215,7 +1205,7 @@ pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue) -> PgLsnValue {
 // bit_recv and varbit_recv: the bit count, checked against VARBITMAXLEN and the type modifier,
 // then the bytes holding that many bits, the first bit the high one; the bits past the count are
 // zeroed (VARBIT_PAD), so only the counted bits remain.
-fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool) -> BitValue {
+fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool, whole: bool) -> BitValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return BitValue::Error(error);
@@ -1260,7 +1250,7 @@ fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool) ->
         if message.failed {
             return BitValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return BitValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         let mut bits = String::new();
@@ -1286,17 +1276,17 @@ fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool) ->
     bit_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__bit_recv__hulp(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> BitValue {
-    bit_receive_context(input, modifier, false)
+pub fn sql__pg_catalog__bit_recv__hulp(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> BitValue {
+    bit_receive_context(input, modifier, false, whole)
 }
 
-pub fn sql__pg_catalog__varbit_recv__ulp5(input: ByteaValue, _element: OidValue, modifier: Int4Value) -> BitValue {
-    bit_receive_context(input, modifier, true)
+pub fn sql__pg_catalog__varbit_recv__ulp5(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> BitValue {
+    bit_receive_context(input, modifier, true, whole)
 }
 
 // A fixed number of bytes as an unsigned integer, which xidrecv, cidrecv and tidrecv read with
 // pq_getmsgint (a block number of four bytes, then an offset of two, for a tid).
-fn receive_fixed_unsigned(input: ByteaValue, count: usize) -> Int8Value {
+fn receive_fixed_unsigned(input: ByteaValue, count: usize, whole: bool) -> Int8Value {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return Int8Value::Error(error);
@@ -1309,7 +1299,7 @@ fn receive_fixed_unsigned(input: ByteaValue, count: usize) -> Int8Value {
         if message.failed {
             return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return Int8Value::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return Int8Value::Value(receive_unsigned(&message, count));
@@ -1317,8 +1307,8 @@ fn receive_fixed_unsigned(input: ByteaValue, count: usize) -> Int8Value {
     int8_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__xidrecv__xgod(input: ByteaValue) -> XidValue {
-    let received = receive_fixed_unsigned(input, 4);
+pub fn sql__pg_catalog__xidrecv__xgod(input: ByteaValue, whole: bool) -> XidValue {
+    let received = receive_fixed_unsigned(input, 4, whole);
     let mut flavor: i32 = 0;
     if let Int8Value::Unknown = received { flavor = 1; };
     if let Int8Value::Unimplemented = received { flavor = 2; };
@@ -1334,8 +1324,8 @@ pub fn sql__pg_catalog__xidrecv__xgod(input: ByteaValue) -> XidValue {
     xid_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__cidrecv__zhgq(input: ByteaValue) -> CidValue {
-    let received = receive_fixed_unsigned(input, 4);
+pub fn sql__pg_catalog__cidrecv__zhgq(input: ByteaValue, whole: bool) -> CidValue {
+    let received = receive_fixed_unsigned(input, 4, whole);
     let mut flavor: i32 = 0;
     if let Int8Value::Unknown = received { flavor = 1; };
     if let Int8Value::Unimplemented = received { flavor = 2; };
@@ -1351,8 +1341,8 @@ pub fn sql__pg_catalog__cidrecv__zhgq(input: ByteaValue) -> CidValue {
     cid_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__tidrecv__m0mn(input: ByteaValue) -> TidValue {
-    let received = receive_fixed_unsigned(input, 6);
+pub fn sql__pg_catalog__tidrecv__m0mn(input: ByteaValue, whole: bool) -> TidValue {
+    let received = receive_fixed_unsigned(input, 6, whole);
     let mut flavor: i32 = 0;
     if let Int8Value::Unknown = received { flavor = 1; };
     if let Int8Value::Unimplemented = received { flavor = 2; };
@@ -1369,8 +1359,8 @@ pub fn sql__pg_catalog__tidrecv__m0mn(input: ByteaValue) -> TidValue {
 }
 
 // The 64 bits as sent, an unsigned identifier kept in a signed carrier.
-pub fn sql__pg_catalog__xid8recv__n63x(input: ByteaValue) -> Xid8Value {
-    let received = sql__pg_catalog__int8recv__mgdy(input);
+pub fn sql__pg_catalog__xid8recv__n63x(input: ByteaValue, whole: bool) -> Xid8Value {
+    let received = sql__pg_catalog__int8recv__mgdy(input, whole);
     let mut flavor: i32 = 0;
     if let Int8Value::Unknown = received { flavor = 1; };
     if let Int8Value::Unimplemented = received { flavor = 2; };
@@ -1387,43 +1377,43 @@ pub fn sql__pg_catalog__xid8recv__n63x(input: ByteaValue) -> Xid8Value {
 }
 
 // Each OID alias's receive function is oidrecv.
-pub fn sql__pg_catalog__regprocrecv__0o42(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regprocrecv__0o42(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regprocedurerecv__ldt2(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regprocedurerecv__ldt2(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regoperrecv__jpw4(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regoperrecv__jpw4(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regoperatorrecv__b9ei(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regoperatorrecv__b9ei(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regclassrecv__4miv(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regclassrecv__4miv(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regtyperecv__renr(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regtyperecv__renr(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regconfigrecv__x8vi(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regconfigrecv__x8vi(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regdictionaryrecv__3ww5(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regdictionaryrecv__3ww5(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regnamespacerecv__s4bk(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regnamespacerecv__s4bk(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regrolerecv__tzdp(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regrolerecv__tzdp(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
-pub fn sql__pg_catalog__regcollationrecv__hzdx(input: ByteaValue) -> OidValue {
-    sql__pg_catalog__oidrecv__aga1(input)
+pub fn sql__pg_catalog__regcollationrecv__hzdx(input: ByteaValue, whole: bool) -> OidValue {
+    sql__pg_catalog__oidrecv__aga1(input, whole)
 }
 
 // macaddr_recv reads six bytes; macaddr8_recv reads eight, or six from a six-byte message, with
 // FF:FE between the third and fourth, each with pq_getmsgbyte.
-fn mac_receive_context(input: ByteaValue, wide: bool) -> MacaddrValue {
+fn mac_receive_context(input: ByteaValue, wide: bool, whole: bool) -> MacaddrValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return MacaddrValue::Error(error);
@@ -1446,7 +1436,7 @@ fn mac_receive_context(input: ByteaValue, wide: bool) -> MacaddrValue {
         if taken.failed {
             return MacaddrValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
-        if receive_unread(&taken) {
+        if receive_unread(&taken, whole) {
             return MacaddrValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         let bytes = taken.bytes;
@@ -1473,12 +1463,12 @@ fn mac_receive_context(input: ByteaValue, wide: bool) -> MacaddrValue {
     macaddr_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__macaddr_recv__28ms(input: ByteaValue) -> MacaddrValue {
-    mac_receive_context(input, false)
+pub fn sql__pg_catalog__macaddr_recv__28ms(input: ByteaValue, whole: bool) -> MacaddrValue {
+    mac_receive_context(input, false, whole)
 }
 
-pub fn sql__pg_catalog__macaddr8_recv__kzl1(input: ByteaValue) -> Macaddr8Value {
-    let received = mac_receive_context(input, true);
+pub fn sql__pg_catalog__macaddr8_recv__kzl1(input: ByteaValue, whole: bool) -> Macaddr8Value {
+    let received = mac_receive_context(input, true, whole);
     let mut flavor: i32 = 0;
     if let MacaddrValue::Unknown = received { flavor = 1; };
     if let MacaddrValue::Unimplemented = received { flavor = 2; };
@@ -1496,7 +1486,7 @@ pub fn sql__pg_catalog__macaddr8_recv__kzl1(input: ByteaValue) -> Macaddr8Value 
 
 // network_recv: the family, the mask bits, the ignored cidr flag and the address length, each one
 // byte, then the address; a cidr's bits past the mask must be zero (addressOK).
-fn network_receive_context(input: ByteaValue, cidr: bool) -> NetworkValue {
+fn network_receive_context(input: ByteaValue, cidr: bool, whole: bool) -> NetworkValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return NetworkValue::Error(error);
@@ -1590,7 +1580,7 @@ fn network_receive_context(input: ByteaValue, cidr: bool) -> NetworkValue {
         if cidr && network_cidr_host_bits_zero(address) == false {
             return NetworkValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid external \"cidr\" value"));
         };
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return NetworkValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return NetworkValue::Value(address);
@@ -1598,18 +1588,18 @@ fn network_receive_context(input: ByteaValue, cidr: bool) -> NetworkValue {
     network_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__inet_recv__3iwd(input: ByteaValue) -> NetworkValue {
-    network_receive_context(input, false)
+pub fn sql__pg_catalog__inet_recv__3iwd(input: ByteaValue, whole: bool) -> NetworkValue {
+    network_receive_context(input, false, whole)
 }
 
-pub fn sql__pg_catalog__cidr_recv__j4pq(input: ByteaValue) -> NetworkValue {
-    network_receive_context(input, true)
+pub fn sql__pg_catalog__cidr_recv__j4pq(input: ByteaValue, whole: bool) -> NetworkValue {
+    network_receive_context(input, true, whole)
 }
 
 // pg_snapshot_recv: the in-progress count, xmin and xmax, then the in-progress identifiers in
 // order between them, a repeat dropped; any of these out of place is "invalid external pg_snapshot
 // data". PG_SNAPSHOT_MAX_NXIP is what MaxAllocSize leaves past the header, in eight-byte entries.
-fn snapshot_receive_context(input: ByteaValue) -> SnapshotValue {
+fn snapshot_receive_context(input: ByteaValue, whole: bool) -> SnapshotValue {
     let flavor = receive_flavor(input.clone());
     if let ByteaValue::Error(error) = input {
         return SnapshotValue::Error(error);
@@ -1658,7 +1648,7 @@ fn snapshot_receive_context(input: ByteaValue) -> SnapshotValue {
             };
             read = read + 1i64;
         }
-        if receive_unread(&message) {
+        if receive_unread(&message, whole) {
             return SnapshotValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
         return SnapshotValue::Value(SnapshotPayload { xmin, xmax, xip });
@@ -1666,12 +1656,12 @@ fn snapshot_receive_context(input: ByteaValue) -> SnapshotValue {
     snapshot_unresolved(flavor)
 }
 
-pub fn sql__pg_catalog__pg_snapshot_recv__6omf(input: ByteaValue) -> SnapshotValue {
-    snapshot_receive_context(input)
+pub fn sql__pg_catalog__pg_snapshot_recv__6omf(input: ByteaValue, whole: bool) -> SnapshotValue {
+    snapshot_receive_context(input, whole)
 }
 
-pub fn sql__pg_catalog__txid_snapshot_recv__8vzg(input: ByteaValue) -> SnapshotValue {
-    snapshot_receive_context(input)
+pub fn sql__pg_catalog__txid_snapshot_recv__8vzg(input: ByteaValue, whole: bool) -> SnapshotValue {
+    snapshot_receive_context(input, whole)
 }
 
 const RECEIVE_INVALID_PARAMETER_VALUE: u32 = 3452619;
@@ -1819,7 +1809,7 @@ pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, serve
             terminated.push(message.bytes[index]);
             index += 1;
         }
-        let source = ReceiveMessage { bytes: terminated, cursor: 0, failed: false, partial: false };
+        let source = ReceiveMessage { bytes: terminated, cursor: 0, failed: false };
         let declared = xml_receive_declared_encoding(&source);
         // UTF-8 where the declaration names no encoding.
         let mut encoding: i32 = 6;
