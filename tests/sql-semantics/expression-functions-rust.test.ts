@@ -22,6 +22,7 @@ CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN calm_mood AS mood CHECK (VALUE = 'calm');
 CREATE TYPE moody AS (m mood, n integer);
 CREATE TYPE located AS (at point, ring circle);
+CREATE TYPE flagged AS (f bit(3), v varbit(2));
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -151,6 +152,23 @@ const expressions: Record<string, string> = {
   Area: 'area(@b::box)',
   Spots: '@ps::point[]',
   Placed: '(@r::located).ring',
+  // Scalars received as their fixed binary forms; a bit string's length is checked against a
+  // record column's modifier, as bit_recv and varbit_recv check it.
+  Priced: '@amount::money * 2',
+  Bitted: "@b::varbit || B'1'",
+  Flags: '@r::flagged',
+  Logged: '@lsn::pg_lsn + 16',
+  Located: '@t::tid',
+  Transaction: '@x::xid',
+  Command: '@c::cid',
+  Full: '@x::xid8',
+  Hardware: '@m::macaddr',
+  Wide8: '@m::macaddr8',
+  Host: '@a::inet',
+  Network: '@a::cidr',
+  Relation: '@r::regclass',
+  Typed: '@r::regtype',
+  Snap: '@s::pg_snapshot',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -372,6 +390,49 @@ const cases: [string, Parameter[]][] = [
   ['Area', ['(2,2),(0,0)']],
   ['Spots', ['{"(1,2)",NULL}']],
   ['Placed', ['("(1,2)","<(0,0),1>")']],
+  ['Priced', ['12.34']],
+  ['Priced', ['-92233720368547758.08']],
+  ['Bitted', ['101']],
+  ['Flags', ['(101,11)']],
+  [
+    'Flags',
+    [
+      {
+        rust: 'Some(db::public::Flagged { f: Some(db::pgsid::BitString(vec![true, false])), v: None })',
+      },
+    ],
+  ],
+  [
+    'Flags',
+    [
+      {
+        rust: 'Some(db::public::Flagged { f: None, v: Some(db::pgsid::BitString(vec![true, false, true])) })',
+      },
+    ],
+  ],
+  ['Logged', ['16/B374D848']],
+  ['Located', ['(1,7)']],
+  ['Transaction', ['4294967295']],
+  ['Command', ['42']],
+  ['Full', ['18446744073709551615']],
+  ['Hardware', ['08:00:2b:01:02:03']],
+  ['Wide8', ['08:00:2b:01:02:03:04:05']],
+  ['Host', ['192.168.1.5/24']],
+  ['Host', ['2001:db8::1/64']],
+  ['Network', ['10.0.0.0/8']],
+  [
+    'Network',
+    [
+      {
+        rust: 'Some(db::pgsid::Cidr { address: std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)), prefix: 8 })',
+      },
+    ],
+  ],
+  ['Relation', ['pg_class']],
+  ['Typed', ['integer']],
+  ['Snap', ['10:20:12,15']],
+  ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 20, xmax: 10, running: vec![] })' }]],
+  ['Snap', [{ rust: 'Some(db::pgsid::Snapshot { xmin: 10, xmax: 20, running: vec![15, 12] })' }]],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -590,7 +651,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 139 42 1')
+    expect(result.stdout).toContain('outcomes 155 48 1')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

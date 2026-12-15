@@ -71,6 +71,82 @@ roundTrip(
   'sql__pg_catalog__circle_recv__scps',
   'sql__pg_catalog__circle_send__ff2a',
 )
+roundTrip(
+  'money',
+  'cash_send',
+  'sql__pg_catalog__cash_recv__fxiz',
+  'sql__pg_catalog__cash_send__p2u1',
+)
+roundTrip(
+  'pg_lsn',
+  'pg_lsn_send',
+  'sql__pg_catalog__pg_lsn_recv__680y',
+  'sql__pg_catalog__pg_lsn_send__r284',
+)
+roundTrip('tid', 'tidsend', 'sql__pg_catalog__tidrecv__m0mn', 'sql__pg_catalog__tidsend__o4ql')
+roundTrip('xid', 'xidsend', 'sql__pg_catalog__xidrecv__xgod', 'sql__pg_catalog__xidsend__ca8a')
+roundTrip('cid', 'cidsend', 'sql__pg_catalog__cidrecv__zhgq', 'sql__pg_catalog__cidsend__7b3z')
+roundTrip('xid8', 'xid8send', 'sql__pg_catalog__xid8recv__n63x', 'sql__pg_catalog__xid8send__iu1c')
+roundTrip(
+  'macaddr',
+  'macaddr_send',
+  'sql__pg_catalog__macaddr_recv__28ms',
+  'sql__pg_catalog__macaddr_send__fk4p',
+)
+roundTrip(
+  'macaddr8',
+  'macaddr8_send',
+  'sql__pg_catalog__macaddr8_recv__kzl1',
+  'sql__pg_catalog__macaddr8_send__qten',
+)
+roundTrip(
+  'inet',
+  'inet_send',
+  'sql__pg_catalog__inet_recv__3iwd',
+  'sql__pg_catalog__inet_send__z9ng',
+)
+roundTrip(
+  'cidr',
+  'cidr_send',
+  'sql__pg_catalog__cidr_recv__j4pq',
+  'sql__pg_catalog__cidr_send__s007',
+)
+roundTrip(
+  'regclass',
+  'regclasssend',
+  'sql__pg_catalog__regclassrecv__4miv',
+  'sql__pg_catalog__regclasssend__c6c0',
+)
+roundTrip(
+  'regtype',
+  'regtypesend',
+  'sql__pg_catalog__regtyperecv__renr',
+  'sql__pg_catalog__regtypesend__42nl',
+)
+roundTrip(
+  'pg_snapshot',
+  'pg_snapshot_send',
+  'sql__pg_catalog__pg_snapshot_recv__6omf',
+  'sql__pg_catalog__pg_snapshot_send__ux8s',
+)
+roundTrip(
+  'txid_snapshot',
+  'txid_snapshot_send',
+  'sql__pg_catalog__txid_snapshot_recv__8vzg',
+  'sql__pg_catalog__txid_snapshot_send__bjde',
+)
+// A parameter is received with no type modifier, which a cast to bit would give it; its type is
+// read from bit_send's argument instead.
+conversions['bit'] = {
+  type: 'bit',
+  send: 'bit_send',
+  rust: 'sql__pg_catalog__bit_send__1fyo(sql__pg_catalog__bit_recv__hulp(input, make_oid_value(1560i64), make_int4_value(-1)))',
+}
+conversions['varbit'] = {
+  type: 'varbit',
+  send: 'varbit_send',
+  rust: 'sql__pg_catalog__varbit_send__yt0j(sql__pg_catalog__varbit_recv__ulp5(input, make_oid_value(1562i64), make_int4_value(-1)))',
+}
 
 const bytes = (...parts: (string | number[] | Buffer)[]): Buffer =>
   Buffer.concat(
@@ -87,6 +163,14 @@ const float8 = (...values: number[]): Buffer =>
     values.map((value) => {
       const buffer = Buffer.alloc(8)
       buffer.writeDoubleBE(value)
+      return buffer
+    }),
+  )
+const int8 = (...values: bigint[]): Buffer =>
+  Buffer.concat(
+    values.map((value) => {
+      const buffer = Buffer.alloc(8)
+      buffer.writeBigInt64BE(value)
       return buffer
     }),
   )
@@ -143,6 +227,72 @@ const cases: [string, Buffer, string][] = [
   ['circle', float8(1, 2, -1), '22P03'],
   ['circle', float8(1, -1), '08P01'],
   ['circle', bytes(float8(1, 2, 3), [0]), '22P03'],
+  ['money', int8(123456n), 'received'],
+  ['money', int8(-9223372036854775808n), 'received'],
+  ['money', bytes([0, 0, 0, 0, 0, 0, 1]), '08P01'],
+  ['money', bytes(int8(1n), [0]), '22P03'],
+  ['pg_lsn', int8(-1n), 'received'],
+  ['pg_lsn', int4(1), '08P01'],
+  ['pg_lsn', bytes(int8(1n), [0]), '22P03'],
+  ['bit', bytes(int4(3), [0b10100000]), 'received'],
+  ['bit', bytes(int4(3), [0b10111111]), 'received'],
+  ['bit', bytes(int4(0)), 'received'],
+  ['bit', bytes(int4(9), [0xff, 0x80]), 'received'],
+  ['bit', bytes(int4(-1)), '22P03'],
+  ['bit', bytes(int4(2147483641)), '22P03'],
+  ['bit', bytes(int4(1000), [0xff]), '08P01'],
+  ['bit', bytes(int4(3), [0, 0]), '22P03'],
+  ['bit', bytes([0, 0, 0]), '08P01'],
+  ['varbit', bytes(int4(12), [0xab, 0xcd]), 'received'],
+  ['varbit', bytes(int4(-5)), '22P03'],
+  ['varbit', bytes(int4(17), [0xab, 0xcd]), '08P01'],
+  ['tid', bytes([0, 0, 1, 0, 0, 7]), 'received'],
+  ['tid', bytes([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), 'received'],
+  ['tid', int4(1), '08P01'],
+  ['tid', bytes([0, 0, 1, 0, 0, 7, 0]), '22P03'],
+  ['xid', bytes([0xff, 0xff, 0xff, 0xff]), 'received'],
+  ['xid', bytes([0, 1, 2]), '08P01'],
+  ['cid', int4(42), 'received'],
+  ['cid', bytes(int4(42), [0]), '22P03'],
+  ['xid8', int8(-2n), 'received'],
+  ['xid8', int4(1), '08P01'],
+  ['macaddr', bytes([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03]), 'received'],
+  ['macaddr', bytes([1, 2, 3, 4, 5]), '08P01'],
+  ['macaddr', bytes([1, 2, 3, 4, 5, 6, 7]), '22P03'],
+  ['macaddr8', bytes([1, 2, 3, 4, 5, 6, 7, 8]), 'received'],
+  ['macaddr8', bytes([1, 2, 3, 4, 5, 6]), 'received'],
+  ['macaddr8', bytes([1, 2, 3, 4, 5, 6, 7]), '08P01'],
+  ['macaddr8', bytes([1, 2, 3, 4, 5, 6, 7, 8, 9]), '22P03'],
+  ['inet', bytes([2, 24, 0, 4, 192, 168, 1, 5]), 'received'],
+  ['inet', bytes([3, 64, 1, 16], [0x20, 0x01, 0x0d, 0xb8], Buffer.alloc(11), [1]), 'received'],
+  ['inet', bytes([1, 24, 0, 4, 192, 168, 1, 5]), '22P03'],
+  ['inet', bytes([2, 33, 0, 4, 192, 168, 1, 5]), '22P03'],
+  ['inet', bytes([3, 129, 0, 16], Buffer.alloc(16)), '22P03'],
+  ['inet', bytes([2, 24, 0, 16, 192, 168, 1, 5]), '22P03'],
+  ['inet', bytes([2, 24, 0, 4, 192, 168]), '08P01'],
+  ['inet', bytes([2, 24, 0]), '08P01'],
+  ['inet', bytes([2, 24, 0, 4, 192, 168, 1, 5, 0]), '22P03'],
+  ['cidr', bytes([2, 24, 1, 4, 192, 168, 1, 0]), 'received'],
+  ['cidr', bytes([2, 24, 0, 4, 192, 168, 1, 5]), '22P03'],
+  ['cidr', bytes([3, 0, 1, 16], Buffer.alloc(16)), 'received'],
+  ['regclass', int4(1259), 'received'],
+  ['regtype', bytes([0xff, 0xff, 0xff, 0xff]), 'received'],
+  ['regtype', bytes([0, 0]), '08P01'],
+  ['pg_snapshot', bytes(int4(2), int8(10n, 20n, 12n, 15n)), 'received'],
+  ['pg_snapshot', bytes(int4(4), int8(10n, 20n, 12n, 12n, 15n, 20n)), 'received'],
+  ['pg_snapshot', bytes(int4(0), int8(-5n, -2n)), 'received'],
+  ['pg_snapshot', bytes(int4(1), int8(10n, 20n, 25n)), '22P03'],
+  ['pg_snapshot', bytes(int4(1), int8(10n, 20n, 5n)), '22P03'],
+  ['pg_snapshot', bytes(int4(2), int8(10n, 20n, 15n, 12n)), '22P03'],
+  ['pg_snapshot', bytes(int4(0), int8(0n, 20n)), '22P03'],
+  ['pg_snapshot', bytes(int4(0), int8(20n, 10n)), '22P03'],
+  ['pg_snapshot', bytes(int4(0), int8(-1n, 10n)), '22P03'],
+  ['pg_snapshot', bytes(int4(-1)), '22P03'],
+  ['pg_snapshot', bytes(int4(134217725)), '22P03'],
+  ['pg_snapshot', bytes(int4(0), int8(10n)), '08P01'],
+  ['pg_snapshot', bytes(int4(2), int8(10n, 20n, 12n)), '08P01'],
+  ['pg_snapshot', bytes(int4(0), int8(10n, 20n), [0]), '22P03'],
+  ['txid_snapshot', bytes(int4(1), int8(10n, 20n, 15n)), 'received'],
 ]
 
 it('receives each binary value as the server does in every target', async () => {
@@ -218,7 +368,10 @@ pub fn binary_receive_probe_${index}(input: ByteaValue, expected: ByteaValue) ->
     for (const [name, sent] of cases) {
       const { type, send } = conversions[name]!
       const received = await client
-        .query<{ value: Buffer }>(`SELECT pg_catalog.${send}($1::${type}) AS value`, [sent])
+        .query<{ value: Buffer }>(
+          `SELECT pg_catalog.${send}(${type === 'bit' ? '$1' : `$1::${type}`}) AS value`,
+          [sent],
+        )
         .then(
           ({ rows }) => ({ value: rows[0]!.value }),
           (error: { code: string }) => ({ code: error.code }),

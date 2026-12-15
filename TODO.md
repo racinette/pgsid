@@ -1007,7 +1007,9 @@ expression handled and another not; the suites mostly take one feature at a time
       label's text, also over a domain, and read as an array's element and a record's column; the
       geometric types, whose receive functions read float8 coordinates and check a line's A and B, a
       circle's radius and a path's or polygon's point count and allocation as geo_ops.c does, and
-      order a box's corners.
+      order a box's corners; money, pg_lsn, bit and varbit (checked against a record column's
+      modifier), and the other scalars the census found refused: tid, xid, cid, xid8, macaddr,
+      macaddr8, inet, cidr, the eleven OID aliases, pg_snapshot and txid_snapshot.
 
 ## After the release (not planned)
 
