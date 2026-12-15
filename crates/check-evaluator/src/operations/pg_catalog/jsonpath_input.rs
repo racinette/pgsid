@@ -129,3 +129,44 @@ fn jsonpath_regex_options(flags: i32) -> RegexOptions {
         newline: newline,
     }
 }
+
+// jsonpath_recv: a version byte, which must be JSONPATH_VERSION, then the path's text in the
+// client's encoding. It parses the path as jsonpath_in does, so it is kept where that is.
+pub fn sql__pg_catalog__jsonpath_recv__kcwy(
+    input: ByteaValue,
+    c_collation: bool,
+    client_utf8: bool,
+    server_utf8: bool,
+) -> JsonpathValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return JsonpathValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return JsonpathValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_take(receive_buffer(data.as_str()), 1);
+        if message.failed {
+            return JsonpathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        let version = receive_unsigned(&message, 1);
+        if version != 1i64 {
+            return JsonpathValue::Error(sql_error_with_i64(
+                RECEIVE_INTERNAL_ERROR,
+                "unsupported jsonpath version number: ",
+                version,
+                "",
+            ));
+        };
+        let mut rest = String::new();
+        let mut index: usize = message.cursor;
+        while index < message.bytes.len() {
+            rest = bytea_append_byte(rest, message.bytes[index] as i32);
+            index += 1;
+        }
+        let text = text_receive_context(ByteaValue::Value(rest), client_utf8, server_utf8);
+        return jsonpath_from_text(text, c_collation, server_utf8);
+    };
+    jsonpath_unresolved(flavor)
+}
