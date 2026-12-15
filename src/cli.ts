@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { lineColumn, locateProjectDiagnostic, type ByteRange } from './diagnostic-location.js'
 import {
@@ -28,6 +29,7 @@ interface CliArguments {
   configPath?: string
   strict: boolean
   help: boolean
+  version: boolean
 }
 
 class CliUsageError extends Error {}
@@ -44,6 +46,7 @@ Options:
   -c, --config PATH Use a specific pgsid.yaml file
   --strict          Treat analysis warnings as errors
   -h, --help        Show this help
+  -v, --version     Show the version
 `
 
 export async function runCli(
@@ -61,6 +64,10 @@ export async function runCli(
   }
   if (args.help) {
     writeOutput(usage)
+    return 0
+  }
+  if (args.version) {
+    writeOutput(`pgsid ${await packageVersion()}\n`)
     return 0
   }
   const writes = args.command !== 'check'
@@ -118,6 +125,7 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
   let configPath: string | undefined
   let strict = false
   let help = false
+  let version = false
 
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index]!
@@ -127,6 +135,8 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
       commandSeen = true
     } else if (argument === '-h' || argument === '--help') {
       help = true
+    } else if (argument === '-v' || argument === '--version') {
+      version = true
     } else if (argument === '--strict') {
       strict = true
     } else if (argument === '-c' || argument === '--config') {
@@ -145,7 +155,16 @@ const parseArguments = (argv: readonly string[], cwd: string): CliArguments => {
       throw new CliUsageError(`Unknown argument ${JSON.stringify(argument)}`)
     }
   }
-  return { command, configPath, strict, help }
+  return { command, configPath, strict, help, version }
+}
+
+// The source module and the bundle each sit one directory below the package root. A manifest
+// that cannot be read or has no version is a broken install, so that throws.
+const packageVersion = async (): Promise<string> => {
+  const manifest = await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  const { version } = JSON.parse(manifest) as { version?: unknown }
+  if (typeof version !== 'string') throw new Error('pgsid: package.json has no version')
+  return version
 }
 
 const formatUpdate = (update: ProjectBuildUpdate, strict: boolean, writes: boolean): string => {

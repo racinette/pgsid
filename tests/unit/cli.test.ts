@@ -71,6 +71,55 @@ describe('runCli', () => {
     expect(build).not.toHaveBeenCalled()
   })
 
+  const packageVersion = async (): Promise<string> =>
+    (
+      JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as {
+        version: string
+      }
+    ).version
+
+  it.each([['--version'], ['-v']])('prints the version for %s', async (flag) => {
+    const io = output()
+
+    expect(await runCli([flag], io.environment)).toBe(0)
+    expect(io.stdout()).toBe(`pgsid ${await packageVersion()}\n`)
+    expect(io.stderr()).toBe('')
+  })
+
+  it('prints the version instead of running a command, as it prints help', async () => {
+    const io = output()
+    const build = vi.fn()
+    const watch = vi.fn()
+
+    expect(
+      await runCli(['check', '--strict', '-v', '--config', 'pgsid.yaml'], {
+        ...io.environment,
+        build,
+      }),
+    ).toBe(0)
+    expect(await runCli(['watch', '--version'], { ...io.environment, watch })).toBe(0)
+    expect(io.stdout()).toBe(`pgsid ${await packageVersion()}\n`.repeat(2))
+    expect(build).not.toHaveBeenCalled()
+    expect(watch).not.toHaveBeenCalled()
+  })
+
+  it('prints help, not the version, when asked for both', async () => {
+    const io = output()
+
+    expect(await runCli(['--version', '--help'], io.environment)).toBe(0)
+    expect(io.stdout()).toContain('Usage: pgsid [generate|check|watch]')
+    expect(io.stdout()).toContain('-v, --version')
+    expect(io.stdout()).not.toContain(`pgsid ${await packageVersion()}`)
+  })
+
+  it('rejects an unknown argument beside --version', async () => {
+    const io = output()
+
+    expect(await runCli(['--version', '--wat'], io.environment)).toBe(2)
+    expect(io.stdout()).toBe('')
+    expect(io.stderr()).toContain('Unknown argument "--wat"')
+  })
+
   it('checks a selected config and exits nonzero for errors', async () => {
     const io = output()
     const content = 'SELECT 1;\n\t\u{1F642} SELECT ,;\n'

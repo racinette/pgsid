@@ -986,6 +986,13 @@ expression handled and another not; the suites mostly take one feature at a time
       CASE over an enum, the CASE without literals, a date, an array and a domain under OR or AND,
       and `= 'true'`, and in Rust those without an enum; and `c = 'true'` and `'f' <> c` against
       PostgreSQL's plan.
+- [x] Prepare the package for a public 0.1.0: the manifest is no longer private and says 0.1.0, and
+      `pgsid -v` / `--version` prints `pgsid <version>`, read at run time from the package's own
+      manifest one directory above the module, as source and as the bundle. Like `--help`, it
+      prints instead of running any command given beside it, `--help` wins over it, and an unknown
+      argument beside it is still a usage error. The README installs from npm and keeps building
+      from a clone. The CLI suite compares the printed version with the manifest's; the packed
+      tarball, installed into a fresh project, prints `pgsid 0.1.0` through `npx pgsid --version`.
 
 ## After the release (not planned)
 

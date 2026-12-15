@@ -1,8 +1,7 @@
 {
   "name": "pgsid",
-  "private": true,
   "type": "module",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Generates typed TypeScript, Go and Rust code from PostgreSQL migrations and SQL queries, with validators that evaluate CHECK constraints as PostgreSQL does.",
   "keywords": [
     "postgresql",
