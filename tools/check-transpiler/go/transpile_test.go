@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"go/parser"
 	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -225,6 +226,53 @@ func TestDeclarationsRefuseWhatNamesDoNotReach(t *testing.T) {
 		_, err = moduleDeclarations(files, file, "p", make([]string, len(file.Decls)), nil)
 		if err == nil || !strings.Contains(err.Error(), expected) {
 			t.Errorf("%s: %v", source, err)
+		}
+	}
+}
+
+func TestDecodesTheTreeAsEncodingJSONDoes(t *testing.T) {
+	type tagged struct {
+		AST     *document `json:"ast"`
+		Options Options   `json:"options"`
+	}
+	for _, input := range []string{
+		`{"ast":{"schemaVersion":1,"modules":[{"name":"checks","dependencies":[]},{"name":"x","dependencies":null}],"items":[null,` +
+			`{"kind":"function","name":"fé😀\ud800x\"\\\/\b\f\n\r\t","visibility":"public","derives":[],"parameters":[{"name":"a","mutable":true,"type":{"kind":"path","segments":["Vec"],"typeArguments":[{"kind":"path","segments":["char",null]}]}}],` +
+			`"returnType":null,"body":[{"kind":"local","binding":{"name":"b","mutable":false},"initializer":{"kind":"integer","digits":"-1","integerType":"i64"},"semicolon":true},` +
+			`{"kind":"expression","value":{"kind":"if-let","payloadBinding":null,"source":{"kind":"path","segments":["s"]},"body":[],"elseBody":[]}},` +
+			`{"kind":"expression","value":{"kind":"if","condition":{"kind":"boolean","state":true},"body":[],"elseBody":null,"payloadBinding":"p"}}]},` +
+			`{"kind":"enum","name":"E","variants":[{"name":"A","payload":null},{"name":"B","payload":{"kind":"path","segments":["u8"]}}],"fields":[]},` +
+			`{"kind":"struct","name":"S","fields":[{"name":"n","visibility":"private","type":{"kind":"path","segments":["i64"]},"value":null}],"inner":null}]},` +
+			`"options":{"immutableValueTypes":["S"],"split":true,"schemaImportPath":"p/pg_catalog","runtimeFacts":{"declarers":{"A":"checkruntime::a"},"vectorElements":["S"]}}}`,
+		`{"ast":null,"options":{"immutableValueTypes":null}}`,
+		"{\"ast\":{\"schemaVersion\":1,\"items\":[{\"kind\":\"string\",\"text\":\"\xff\xfeok\"}]},\"options\":{}}",
+	} {
+		var expected tagged
+		decoder := json.NewDecoder(strings.NewReader(input))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&expected); err != nil {
+			t.Fatal(err)
+		}
+		actual, err := decodeConfigured([]byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(expected.AST, actual.AST) || !reflect.DeepEqual(expected.Options, actual.Options) {
+			got, _ := json.Marshal(actual.AST)
+			want, _ := json.Marshal(expected.AST)
+			t.Fatalf("decoded %s\nwant %s", got, want)
+		}
+	}
+	for _, input := range []string{
+		`{"ast":{"schemaVersion":1,"items":[{"kind":"path","unknown":1}]}}`,
+		`{"ast":{"schemaVersion":1,"items":[{"kind":1}]}}`,
+		`{"ast":{"schemaVersion":1,"items":[{"kind":"path","binding":{"name":"a","other":true}}]}}`,
+		`{"ast":{"schemaVersion":1},"options":{"unknown":true}}`,
+		`{"ast":{"schemaVersion":1,"items":[{"kind":"string","text":"a` + "\x01" + `"}]}}`,
+		`{"other":{}}`,
+	} {
+		if _, err := decodeConfigured([]byte(input)); err == nil {
+			t.Fatalf("decoded %s", input)
 		}
 	}
 }

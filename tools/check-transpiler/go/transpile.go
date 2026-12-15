@@ -141,15 +141,13 @@ type RuntimeFacts struct {
 
 // The AST decodes in the same pass as the options because the full corpus is too large to buffer twice.
 type configuredInput struct {
-	AST     *document `json:"ast"`
-	Options Options   `json:"options"`
+	AST     *document
+	Options Options
 }
 
 func TranspileConfigured(input []byte) ([]byte, error) {
-	decoder := json.NewDecoder(bytes.NewReader(input))
-	decoder.DisallowUnknownFields()
-	var configured configuredInput
-	if err := decoder.Decode(&configured); err != nil {
+	configured, err := decodeConfigured(input)
+	if err != nil {
 		return nil, err
 	}
 	if configured.AST == nil {
@@ -221,7 +219,7 @@ func schemaFunctionName(name string) string {
 
 // qualifyModuleReferences replaces expression identifiers with selectors while
 // leaving declaration names, field names, and local bindings untouched.
-func qualifyModuleReferences(value reflect.Value, owned map[*ast.Object]bool, module string) {
+func qualifyModuleReferences(value reflect.Value, owned func(*ast.Ident) bool, module string) {
 	if !value.IsValid() {
 		return
 	}
@@ -231,7 +229,7 @@ func qualifyModuleReferences(value reflect.Value, owned map[*ast.Object]bool, mo
 			return
 		}
 		if value.CanSet() {
-			if identifier, ok := value.Interface().(*ast.Ident); ok && owned[identifier.Obj] {
+			if identifier, ok := value.Interface().(*ast.Ident); ok && owned(identifier) {
 				value.Set(reflect.ValueOf(&ast.SelectorExpr{
 					X:   &ast.Ident{Name: module, NamePos: identifier.NamePos},
 					Sel: identifier,
@@ -743,35 +741,51 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			return nil, err
 		}
 	}
-	var flat bytes.Buffer
-	declarations := append([]ast.Decl(nil), stubs...)
-	for _, module := range moduleOrder {
-		declarations = append(declarations, files[module].Decls...)
+	ownerOf := make(map[string]string)
+	for module, names := range owned {
+		for name := range names {
+			ownerOf[name] = module
+		}
 	}
-	if err := format.Node(&flat, fset, &ast.File{Name: goIdent("generated"), Decls: declarations}); err != nil {
-		return nil, err
-	}
-	bound, err := parser.ParseFile(fset, "bindings.go", flat.Bytes(), 0)
-	if err != nil {
-		return nil, err
-	}
-	objects := make(map[string]map[*ast.Object]bool)
-	owners := make(map[*ast.Object]string)
-	offset := len(stubs)
-	for _, module := range moduleOrder {
-		length := len(files[module].Decls)
-		files[module].Decls = bound.Decls[offset : offset+length]
-		offset += length
-		objects[module] = make(map[*ast.Object]bool)
-		for name := range owned[module] {
-			if object := bound.Scope.Objects[name]; object != nil {
-				objects[module][object] = true
-				owners[object] = module
+	// The top-level name each identifier of the declarations resolves to, read from a parse of the
+	// whole program; for checks alone, by scope from the checks themselves, which resolves alike.
+	var resolved func(*ast.Ident) (string, bool)
+	var places []*ast.Expr
+	if options.RuntimeFacts != nil {
+		var resolution map[*ast.Ident]string
+		resolution, places = resolveChecks(files["checks"].Decls, ownerOf)
+		resolved = func(identifier *ast.Ident) (string, bool) {
+			name, ok := resolution[identifier]
+			return name, ok
+		}
+	} else {
+		var flat bytes.Buffer
+		declarations := append([]ast.Decl(nil), stubs...)
+		for _, module := range moduleOrder {
+			declarations = append(declarations, files[module].Decls...)
+		}
+		if err := format.Node(&flat, fset, &ast.File{Name: goIdent("generated"), Decls: declarations}); err != nil {
+			return nil, err
+		}
+		bound, err := parser.ParseFile(fset, "bindings.go", flat.Bytes(), 0)
+		if err != nil {
+			return nil, err
+		}
+		offset := len(stubs)
+		for _, module := range moduleOrder {
+			length := len(files[module].Decls)
+			files[module].Decls = bound.Decls[offset : offset+length]
+			offset += length
+		}
+		resolved = func(identifier *ast.Ident) (string, bool) {
+			if identifier.Obj == nil || bound.Scope.Objects[identifier.Name] != identifier.Obj || ownerOf[identifier.Name] == "" {
+				return "", false
 			}
+			return identifier.Name, true
 		}
 	}
 	dependencies := make(map[string]map[string]bool)
-	exports := make(map[*ast.Object]bool)
+	exports := make(map[string]bool)
 	// What each declaration names, read before qualification rewrites the trees.
 	named := make(map[ast.Decl]map[string]bool)
 	external := make(map[string]bool)
@@ -780,24 +794,25 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 		for _, declaration := range files[module].Decls {
 			named[declaration] = make(map[string]bool)
 			inspectModuleIdentifiers(declaration, func(identifier *ast.Ident) {
-				owner, ok := owners[identifier.Obj]
+				name, ok := resolved(identifier)
 				if !ok {
 					return
 				}
-				named[declaration][identifier.Name] = true
+				owner := ownerOf[name]
+				named[declaration][name] = true
 				if owner != module {
 					dependencies[module][owner] = true
-					exports[identifier.Obj] = true
-					external[identifier.Name] = true
+					exports[name] = true
+					external[name] = true
 				}
 			})
 		}
 	}
 	// A cross-package reference needs an exported declaration; renaming it on use would make the
 	// package surface depend on its users and could land on another declaration's name.
-	for object := range exports {
-		if !token.IsExported(object.Name) {
-			return nil, fmt.Errorf("%s is referenced from another package but declared unexported in %s", object.Name, owners[object])
+	for name := range exports {
+		if !token.IsExported(name) {
+			return nil, fmt.Errorf("%s is referenced from another package but declared unexported in %s", name, ownerOf[name])
 		}
 	}
 	result := make(map[string]any)
@@ -816,8 +831,22 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			if !dependencies[module][owner] {
 				continue
 			}
-			for _, declaration := range file.Decls {
-				qualifyModuleReferences(reflect.ValueOf(declaration), objects[owner], packages[owner])
+			owner := owner
+			qualified := func(identifier *ast.Ident) bool {
+				name, ok := resolved(identifier)
+				return ok && ownerOf[name] == owner
+			}
+			if options.RuntimeFacts != nil {
+				// The checks alone: the places their resolution found.
+				for _, place := range places {
+					if identifier, ok := (*place).(*ast.Ident); ok && qualified(identifier) {
+						*place = &ast.SelectorExpr{X: ast.NewIdent(packages[owner]), Sel: identifier}
+					}
+				}
+			} else {
+				for _, declaration := range file.Decls {
+					qualifyModuleReferences(reflect.ValueOf(declaration), qualified, packages[owner])
+				}
 			}
 			path := rootPath + "/" + packages[owner]
 			if owner == "checks" {
