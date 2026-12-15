@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import ts from 'typescript'
-import { pruneCheckTypescript, type CheckTypescriptConsumer } from './prune.js'
+import { namesMember, pruneCheckTypescript, type CheckTypescriptConsumer } from './prune.js'
 
 type Item = { kind: string; name: string; visibility: string; module?: string; sourceFile?: string }
 type Group = 'regex' | 'operations' | 'runtime' | 'language' | 'checks'
@@ -199,17 +199,42 @@ type Resolved = {
   publicValues: readonly string[]
 }
 
-// A statement of a rendered module, with what a description of the module reads of it.
+// A statement of a rendered module: its text, and for a declaration the identifiers it mentions
+// outside member names, each with the member it selects where it is the object of one.
 export type RenderedStatement =
   | { kind: 'import'; text: string; alias: string; specifier: string }
   | { kind: 'export'; text: string; typeOnly: boolean; specifier: string; names: string[] }
-  | { kind: 'declaration'; text: string; name: string }
+  | {
+      kind: 'declaration'
+      text: string
+      name: string
+      mentions: readonly { name: string; member?: string }[]
+    }
 
 export const renderedText = (statements: readonly RenderedStatement[]): string => {
   const at = statements.findIndex((statement) => statement.kind === 'declaration')
   if (at < 0) return ''
   const text = (part: readonly RenderedStatement[]) => part.map((item) => item.text).join('\n')
   return text(statements.slice(0, at)) + '\n' + text(statements.slice(at)) + '\n'
+}
+
+// Every identifier a statement mentions outside member names, as a description of its printed
+// text reads it.
+function mentions(statement: ts.Statement): { name: string; member?: string }[] {
+  const found: { name: string; member?: string }[] = []
+  const visit = (node: ts.Node, parent: ts.Node): void => {
+    if (ts.isIdentifier(node) && !namesMember(node, parent))
+      found.push(
+        ts.isPropertyAccessExpression(parent) && parent.expression === node
+          ? { name: node.text, member: parent.name.text }
+          : ts.isQualifiedName(parent) && parent.left === node
+            ? { name: node.text, member: parent.right.text }
+            : { name: node.text },
+      )
+    ts.forEachChild(node, (child) => visit(child, node))
+  }
+  ts.forEachChild(statement, (child) => visit(child, statement))
+  return found
 }
 
 function render(resolved: Resolved, group: Group, statements: readonly ts.Statement[]): string {
@@ -220,6 +245,7 @@ function renderStatements(
   resolved: Resolved,
   group: Group,
   statements: readonly ts.Statement[],
+  described = false,
 ): RenderedStatement[] {
   if (!statements.length) return []
   const { source, nameOf, inTypeReference, owners, names, exports } = resolved
@@ -272,6 +298,7 @@ function renderStatements(
       kind: 'declaration',
       text: name && exports[group].has(name) && !/^export\s/u.test(text) ? `export ${text}` : text,
       name: name ?? '',
+      mentions: described ? mentions(node) : [],
     }
   })
   transformed.dispose()
@@ -423,14 +450,15 @@ export function splitCheckTypescriptChecks(
   items: readonly Item[],
   facts: CheckTypescriptFacts,
 ): string {
-  return renderedText(renderCheckTypescriptChecks(generated, items, facts))
+  return renderedText(renderCheckTypescriptChecks(generated, items, facts, false))
 }
 
-// The checks module's statements.
+// The checks module's statements, each declaration with what it mentions where `described`.
 export function renderCheckTypescriptChecks(
   generated: readonly ts.Statement[],
   items: readonly Item[],
   facts: CheckTypescriptFacts,
+  described: boolean,
 ): RenderedStatement[] {
   const owners = new Map<string, Group>()
   const names = groupSets()
@@ -488,6 +516,7 @@ export function renderCheckTypescriptChecks(
     },
     'checks',
     statements,
+    described,
   )
 }
 

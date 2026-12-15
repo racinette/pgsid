@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import ts from 'typescript'
+import type { RenderedStatement } from './split.js'
 
 // The generated CHECK runtime is a translation of the whole evaluator, while a project's checks
 // call a small part of it. Pruning keeps the top-level declarations reachable from what the
@@ -23,9 +24,9 @@ type File = { path: string; content: string }
 type Key = string
 const key = (path: string, name: string): Key => `${path}\0${name}`
 
-// Identifiers in these positions name a member or property, not a top-level declaration.
-function namesMember(node: ts.Identifier): boolean {
-  const parent = node.parent
+// Identifiers in these positions name a member or property, not a top-level declaration. A tree
+// made by the factory has no parents, so its walker passes each.
+export function namesMember(node: ts.Identifier, parent: ts.Node = node.parent): boolean {
   return (
     ((ts.isPropertyAccessExpression(parent) ||
       ts.isPropertyAssignment(parent) ||
@@ -223,6 +224,72 @@ function describeFile(file: File, paths: ReadonlySet<string>): DescribedCheckTyp
           }
         : item,
     ),
+  }
+}
+
+// A module as describing its printed text finds it, from the statements it was printed from: the
+// text `header` and then those statements, each import a namespace import and each export one of
+// names.
+export function describeRenderedCheckTypescript(
+  path: string,
+  header: string,
+  rendered: readonly RenderedStatement[],
+  paths: ReadonlySet<string>,
+): DescribedCheckTypescript {
+  const namespaces = new Map<string, string>()
+  const declared = new Set<string>()
+  const described: (DescribedStatement | Extract<RenderedStatement, { kind: 'declaration' }>)[] = []
+  for (const statement of rendered) {
+    if (statement.kind === 'import') {
+      const target = resolve(path, statement.specifier, paths)
+      if (target) namespaces.set(statement.alias, target)
+      described.push({
+        kind: 'import',
+        text: statement.text,
+        ...(target ? { namespace: { alias: statement.alias, path: target } } : {}),
+      })
+    } else if (statement.kind === 'export') {
+      const target = resolve(path, statement.specifier, paths)
+      if (!target) throw new Error(`${path} has an export the CHECK runtime pruner cannot follow`)
+      for (const name of statement.names) declared.add(name)
+      described.push({
+        kind: 'export',
+        text: statement.text,
+        typeOnly: statement.typeOnly,
+        specifier: statement.specifier,
+        elements: statement.names.map((name) => ({
+          name,
+          typeOnly: false,
+          target: [target, name] as const,
+        })),
+      })
+    } else {
+      declared.add(statement.name)
+      described.push(statement)
+    }
+  }
+  return {
+    path,
+    header: rendered.length ? header.trim() : '',
+    statements: described.map((item) => {
+      if (item.kind !== 'declaration' || !('mentions' in item)) return item
+      const found = new Map<Key, readonly [string, string]>()
+      for (const { name, member } of item.mentions) {
+        const target = namespaces.get(name)
+        const reference = target
+          ? ([target, member ?? '*'] as const)
+          : declared.has(name)
+            ? ([path, name] as const)
+            : undefined
+        if (reference) found.set(key(...reference), reference)
+      }
+      return {
+        kind: 'declaration',
+        name: item.name,
+        text: item.text,
+        references: [...found.values()],
+      }
+    }),
   }
 }
 

@@ -58,16 +58,17 @@ again on every run.
       (47 s): the Rust parser no longer copies each tree once per node above it, and emitting an
       evaluator reads a builtin by its signature instead of scanning them all. Medians of five runs
       of the built project, both targets / TypeScript alone / Go alone: 96.1 / 72.0 / 68.1 s at the
-      start of this item, 86.1 / 64.2 / 64.0 s now. Done: splitting the checks' TypeScript reads the
+      start of this item, 84.5 / 63.2 / 64.1 s now. Done: splitting the checks' TypeScript reads the
       tree the translation made and resolves each name by scope, instead of parsing the printed text
       for the type checker and printing it again (10.3 s to 5.1 s, nearly all of it the one print);
       Go's translation of the checks decodes the tree by hand and resolves each name by scope, instead
       of decoding by reflection and formatting the package once to parse it (10.7 s to 6.2 s: decoding
-      3.1 to 1.5 s, formatting 3.3 to 1.7 s, no parse). Left: binding and planning about 9 s; parsing
-      the checks' Rust about 9 s for both targets, mostly syn's own parse; describing the checks module
-      for pruning about 3 s (saving it needs the split to describe the module it prints); Go emitting
-      the per-CHECK evaluators TypeScript already emitted about 2.5 s (49 of 51 schemas give both
-      targets the same Rust; sharing it needs a key over everything emission reads).
+      3.1 to 1.5 s, formatting 3.3 to 1.7 s, no parse); pruning reads the checks module as the split
+      renders it, instead of parsing its text to describe it (2.9 s to 0.2 s, and about 0.6 s more
+      in the split). Left: binding and planning about 9 s; parsing the checks' Rust about 9 s for
+      both targets, mostly syn's own parse; Go emitting the per-CHECK evaluators TypeScript already
+      emitted about 2.5 s (49 of 51 schemas give both targets the same Rust; sharing it needs a key
+      over everything emission reads).
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)

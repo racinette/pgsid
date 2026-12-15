@@ -14,7 +14,7 @@ import type { CheckRustParts, CheckRustSource } from '../shared/check-rust-sourc
 import {
   checkTypescriptArtifacts,
   checkTypescriptNotices,
-  translateCheckRustTypescriptChecks,
+  describeCheckRustTypescriptChecks,
   type CheckRustFileParts,
   type CheckRustParses,
 } from '../shared/check-rust-transpile.js'
@@ -80,26 +80,22 @@ export function renderTypescriptEvaluator(
   parses?: CheckRustParses,
 ): { path: string; content: string }[] {
   const source = combineCheckRustParts(parts)
-  const checks = translateCheckRustTypescriptChecks(
+  const files = typescriptEvaluator()
+  const checks = describeCheckRustTypescriptChecks(
     source,
     checkEvaluatorRuntime(),
-    undefined,
-    undefined,
+    checksPath,
+    new Set([checksPath, ...files.map((file) => file.path)]),
     parses,
   )
-  const files = typescriptEvaluator()
   const notices = checkTypescriptNotices(source)
   return pruneDescribedCheckTypescript(
-    [
-      ...describeCheckTypescript(
-        [{ path: checksPath, content: checks }],
-        new Set([checksPath, ...files.map((file) => file.path)]),
-      ),
-      ...files.map((file) => ({ ...file, header: notices.get(file.path) ?? '' })),
-    ].map((file) => ({
-      ...file,
-      header: withGeneratedHeader('typescript', file.header).trimEnd(),
-    })),
+    [checks, ...files.map((file) => ({ ...file, header: notices.get(file.path) ?? '' }))].map(
+      (file) => ({
+        ...file,
+        header: withGeneratedHeader('typescript', file.header).trimEnd(),
+      }),
+    ),
     consumers,
   )
 }

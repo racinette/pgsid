@@ -25,6 +25,10 @@ import {
   type CheckTypescriptFacts,
   type RenderedStatement,
 } from '../../../tools/check-transpiler/typescript/split.js'
+import {
+  describeRenderedCheckTypescript,
+  type DescribedCheckTypescript,
+} from '../../../tools/check-transpiler/typescript/prune.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustSource } from './check-rust-source.js'
 import { fileNotices, postgresqlModules, sourceNotice } from './source-notices.js'
@@ -451,7 +455,8 @@ function parseChecks(
   return JSON.parse(ast) as Parameters<typeof transpile>[0]
 }
 
-// The checks module's rendered statements.
+// The checks module's rendered statements, each declaration with what it mentions where
+// `described`.
 function typescriptCheckStatements(
   source: CheckRustSource,
   runtime: Pick<
@@ -461,6 +466,7 @@ function typescriptCheckStatements(
   schemaImportPath: string,
   reachedOnly: boolean,
   parses: CheckRustParses | undefined,
+  described: boolean,
 ): { modules: CheckRustSource['modules']; rendered: RenderedStatement[] } {
   const modules = source.modules.filter((module) => module.name === 'checks')
   const checks = parseChecks(modules, runtime.parserFacts, parses)
@@ -488,6 +494,7 @@ function typescriptCheckStatements(
     ),
     checks.items,
     runtime.typescriptFacts,
+    described,
   )
   return { modules, rendered }
 }
@@ -505,6 +512,7 @@ function typescriptChecks(
     schemaImportPath,
     reachedOnly,
     parses,
+    false,
   )
   return {
     ...runtime.typescript,
@@ -699,6 +707,34 @@ export function translateCheckRustTypescriptRuntime(
   schemaImportPath = 'checkrust/pg_catalog',
 ): TypescriptRuntimeTranslation {
   return translateTypescriptRuntime(parseCheckRustRuntime(source, schemaImportPath))
+}
+
+// The checks module at `path` as pruning reads it, among the evaluator files at `paths`, described
+// as it is rendered rather than from its text.
+export function describeCheckRustTypescriptChecks(
+  source: CheckRustSource,
+  runtime: Pick<
+    CheckRustRuntimeTranslation,
+    'items' | 'parserFacts' | 'typescriptFacts' | 'typescriptGrowing'
+  >,
+  path: string,
+  paths: ReadonlySet<string>,
+  parses?: CheckRustParses,
+): DescribedCheckTypescript {
+  const { modules, rendered } = typescriptCheckStatements(
+    source,
+    runtime,
+    'checkrust/pg_catalog',
+    true,
+    parses,
+    true,
+  )
+  return describeRenderedCheckTypescript(
+    path,
+    sourceNotices({ schemaVersion: 1, modules }, 'checks'),
+    rendered,
+    paths,
+  )
 }
 
 export function translateCheckRustTypescriptChecks(

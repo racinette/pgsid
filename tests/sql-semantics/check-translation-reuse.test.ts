@@ -6,7 +6,12 @@ import {
   prepareCheckRustGroup,
   type CheckRustSource,
 } from '../../src/codegen/shared/check-rust-source.js'
+import { describeCheckTypescript } from '../../tools/check-transpiler/typescript/prune.js'
+import { checkEvaluatorRuntime } from '../../src/codegen/shared/check-evaluator-assets.js'
+import { typescriptEvaluator } from '../../src/codegen/typescript/evaluator.js'
 import {
+  describeCheckRustTypescriptChecks,
+  translateCheckRustTypescriptChecks,
   transpileCheckRustFiles,
   transpileCheckRustGoFiles,
   transpileCheckRustTypescriptFiles,
@@ -149,6 +154,45 @@ it('translates catalog CHECKs against one runtime as the combined sources transl
       expect(translateCheckRustChecks(source, runtime, 'reuse/pg_catalog')).toEqual(
         transpileCheckRustFiles(source, 'reuse/pg_catalog'),
       )
+  } finally {
+    await pg.close()
+  }
+}, 600_000)
+
+// Pruning reads the checks module as it is rendered; that reading is the one of its printed text.
+it('describes a rendered checks module as its printed text describes', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec(`CREATE TABLE described (n int4, s text, a int4[],
+      CONSTRAINT positive CHECK (n > 0),
+      CONSTRAINT matched CHECK (s ~ '^[a-z]+$' AND length(s) < 10),
+      CONSTRAINT listed CHECK (n = ANY (a) OR a IS NULL))`)
+    const catalog = await snapshotCatalog(pg)
+    const table = catalog.tables.find((table) => table.name === 'described')!
+    const group = prepareCheckRustGroup(
+      table.constraints.map((constraint) => ({
+        expression: lowerTableCheck(table, constraint, [], catalog.domains)!.expression,
+        identity: {
+          schema: 'public',
+          kind: 'table' as const,
+          owner: table.name,
+          constraint: constraint.name,
+        },
+      })),
+    )
+    const paths = new Set(['checks.ts', ...typescriptEvaluator().map((file) => file.path)])
+    const runtime = checkEvaluatorRuntime()
+    expect(describeCheckRustTypescriptChecks(group.source!, runtime, 'checks.ts', paths)).toEqual(
+      describeCheckTypescript(
+        [
+          {
+            path: 'checks.ts',
+            content: translateCheckRustTypescriptChecks(group.source!, runtime),
+          },
+        ],
+        paths,
+      )[0],
+    )
   } finally {
     await pg.close()
   }
