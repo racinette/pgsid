@@ -476,8 +476,10 @@ it('demonstrates session-dependent tied representations and independently owns m
         callsTimezone: false,
         callables: [],
       })
+    // The probe lies in the runtime, whose translation keeps what the runtime's public functions
+    // reach, such as the copies the probe makes of plans no generated check copies.
     source.modules
-      .find((module) => module.name === 'checks')!
+      .find((module) => module.name === 'pg_catalog')!
       .files.push({
         path: 'test/array_sort_owned.rs',
         source: String.raw`

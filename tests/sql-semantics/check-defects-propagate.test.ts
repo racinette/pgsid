@@ -35,7 +35,10 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
     const typescript = renderTypescriptSchemaCheckArtifacts(tables, [], [], {})
 
     // The generated TypeScript catches nothing, and throws only a TypeError for a value its type
-    // allows that no server input reads, or for an outcome the evaluator cannot give.
+    // allows that no server input reads. Its switch over the evaluator's outcome has no throw after
+    // it: the switch covers every outcome the evaluator's type holds, which compiling the checks
+    // below under strict proves, as a function that can end without returning its result does not
+    // compile.
     const file = ts.createSourceFile('checks.ts', typescript.checks, ts.ScriptTarget.ES2022, true)
     const throws: string[] = []
     let catches = 0
@@ -57,7 +60,7 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
     }
     visit(file)
     expect(catches).toBe(0)
-    expect(new Set(throws)).toEqual(new Set(['TypeError', 'Error: invalid Rust CHECK outcome']))
+    expect(new Set(throws)).toEqual(new Set(['TypeError']))
 
     await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(directory, 'checks.ts'), typescript.checks)
