@@ -46,6 +46,12 @@ export const goArrayRuntimeFile = (packageName: string): string =>
     'go',
     runtimeSource('array.go').replace(/^package pgsidpgx\b/u, `package ${packageName}`),
   )
+// The names the array dimension checks declare in the package they are written into.
+export const goArrayRuntimeNames: readonly string[] = [
+  'ArrayDimensionError',
+  'ValidateArrayInput',
+  'ArrayTarget',
+]
 // The null wrappers' own package, beneath the pgsid package, which names the same types.
 export const goNullWrappersImportPath = (nullsImportPath: string): string =>
   `${nullsImportPath}/null`

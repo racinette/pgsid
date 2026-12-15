@@ -225,7 +225,7 @@ export function createGoCodegenTarget(
           ? localContext
           : localGoTypeContext(localContext)
         // Without a schema output no package declares the catalog's types: a domain is written as
-        // its base type, as a query's is.
+        // its base type, as a query's is, and the package declares the enums it names itself.
         const rendered = renderGoExpressionPackage(
           analyses,
           config,
@@ -238,7 +238,11 @@ export function createGoCodegenTarget(
             context:
               typeContext ??
               (outsideContext && options.catalog
-                ? { ...outsideContext, baseDomains: options.catalog.domains }
+                ? {
+                    ...outsideContext,
+                    baseDomains: options.catalog.domains,
+                    localEnums: options.catalog.enums,
+                  }
                 : outsideContext),
           },
         )

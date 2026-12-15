@@ -43,6 +43,9 @@ export interface GoTypeContext {
   // Where no schema package declares the catalog's types: the domains, each written as its base
   // type.
   baseDomains?: readonly DomainInfo[]
+  // Where no schema package declares the catalog's types: the enums the package being written
+  // declares itself, each named as its own identifier there.
+  localEnums?: readonly EnumInfo[]
 }
 
 // A context that reaches the pgsid package and nothing else.
@@ -224,6 +227,10 @@ export function resolveGoPgType(
     : context?.baseDomains
       ? findDomain(base, { domains: context.baseDomains }, defaultSchema, typeOid)
       : undefined
+  const localEnum =
+    catalog || !context?.localEnums
+      ? undefined
+      : findEnum(base, { enums: context.localEnums }, defaultSchema, typeOid)
   const enumeration = catalog ? findEnum(base, catalog, sourceSchema) : undefined
   const composite = catalog ? findComposite(base, catalog, sourceSchema) : undefined
   const range = rangeSubtype(
@@ -245,6 +252,8 @@ export function resolveGoPgType(
     resolved = config.sql.codegen?.go?.domains
       ? namedType(domain.name, domain.schema, context)
       : resolveGoDomainBase(domain, catalog!, config, context)
+  } else if (localEnum) {
+    resolved = { type: go.ident(goName(localEnum.name)), imports: [] }
   } else if (enumeration) {
     resolved = namedType(enumeration.name, enumeration.schema, context)
   } else if (composite) {
@@ -531,9 +540,14 @@ const findDomain = (
 
 const findEnum = (
   name: string,
-  catalog: CatalogSnapshot,
+  catalog: { enums: readonly EnumInfo[] },
   defaultSchema?: string,
+  oid?: number,
 ): EnumInfo | undefined => {
+  if (oid !== undefined) {
+    const exact = catalog.enums.find((item) => item.oid === oid)
+    if (exact) return exact
+  }
   const qualified = normalizeTypeName(name, defaultSchema)
   if (qualified.includes('.')) {
     return catalog.enums.find((item) => qualifiedTypeName(item) === qualified)

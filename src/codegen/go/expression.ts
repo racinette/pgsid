@@ -3,7 +3,12 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
-import { goArrayRuntimeFile, goFailureInterfaceName, goFailureMembers } from './nulls.js'
+import {
+  goArrayRuntimeFile,
+  goArrayRuntimeNames,
+  goFailureInterfaceName,
+  goFailureMembers,
+} from './nulls.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -39,6 +44,7 @@ import { normalizeGoImports } from './imports.js'
 import { goCallable } from './sql/check-public-inputs.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
+import { goEnumDeclarations } from './schema.js'
 import {
   addGoNullImport,
   nullableGoType,
@@ -436,6 +442,44 @@ export function renderGoExpressionPackage(
     return { textFact: 'any', canInputConversion: true, canOutputDecodeConversion: true }
   }
 
+  // The enums the values and parameters are, as themselves, as an array's elements or as a
+  // domain's base. Where no schema package declares them, the package declares these itself.
+  const reached = new Set<number>()
+  const reach = (oid: number | undefined): void => {
+    const type = oid === undefined ? undefined : types.get(oid)
+    if (type === undefined || reached.has(type.oid)) return
+    reached.add(type.oid)
+    if (type.kind === 'array') reach(type.element)
+    if (type.kind === 'domain') reach(type.base)
+  }
+  for (const analysis of ordered) {
+    for (const oid of analysis.description?.parameterTypeOids ?? []) reach(oid)
+    reach(analysis.description?.columnTypeOids?.[0])
+  }
+  const enumerations = (options.context?.localEnums ?? [])
+    .filter((item) => item.oid !== undefined && reached.has(item.oid))
+    .sort((left, right) => {
+      const [first, second] = [left, right].map((item) => `${item.schema}.${item.name}`)
+      return first! < second! ? -1 : first! > second! ? 1 : 0
+    })
+  const context: GoTypeContext | undefined = options.context?.localEnums
+    ? { ...options.context, localEnums: enumerations }
+    : options.context
+  let enums: { source: string; declarations: GoDeclaration[] }[]
+  try {
+    enums = enumerations.map((item) => ({
+      source: `enum ${item.schema}.${item.name}`,
+      declarations: goEnumDeclarations(item),
+    }))
+  } catch (error) {
+    if (!(error instanceof GeneratedGoNameCollisionError)) throw error
+    return failure('generated-name-collision', error.message, ordered[0]!.query.id)
+  }
+  // The names the package's files declare, which share its scope.
+  const packageNames = enums.flatMap(({ source, declarations }) =>
+    declarations.map((declaration) => ({ source, generated: declaration.name })),
+  )
+
   const structs = config.sql.codegen?.go?.nulls === 'structs'
   const values = new Set<string>(supportValues)
   const failures = new Map<string, readonly string[]>()
@@ -469,14 +513,14 @@ export function renderGoExpressionPackage(
         catalog,
         undefined,
         undefined,
-        options.context,
+        context,
         declaredDimensions(definition, { parameter: position + 1 }, parameterTypes[position])
           ?.dimensions,
       )
       imports.push(...resolved.imports)
       const source = named.get(position + 1) ?? `param_${position + 1}`
       const type = nullableGoType(resolved.type, parameter.notNull, config)
-      addGoNullImport(imports, config, options.context, type)
+      addGoNullImport(imports, config, context, type)
       return {
         source,
         field: goName(source),
@@ -505,7 +549,7 @@ export function renderGoExpressionPackage(
       catalog,
       undefined,
       undefined,
-      options.context,
+      context,
       declaredDimensions(definition, { column: valueName }, analysis.description?.columnTypes?.[0])
         ?.dimensions,
     )
@@ -513,7 +557,7 @@ export function renderGoExpressionPackage(
     if (valueType.arrayDimensions || fields.some((field) => field.array)) arrays = true
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
     const result = nullableGoType(valueType.type, notNull, config)
-    addGoNullImport(imports, config, options.context, result)
+    addGoNullImport(imports, config, context, result)
     const bindEntry = bindEntries.get(index)
     const reading = bindEntry?.kind === 'supported' ? bindEntry : null
     const outcome = outcomeAnalyzer.analyzeTextExpression({
@@ -763,6 +807,11 @@ export function renderGoExpressionPackage(
       ),
     ]
     for (const value of goValueNames(declarations)) values.add(value)
+    for (const declaration of declarations)
+      packageNames.push({
+        source: `expression ${analysis.query.name}`,
+        generated: declaration.name,
+      })
     files.push({
       path: `${normalizeQueryName(analysis.query.name)}.go`,
       content: printGoFile({
@@ -778,6 +827,24 @@ export function renderGoExpressionPackage(
         declarations,
       }),
     })
+  }
+
+  try {
+    assertUniqueGoNames(
+      [
+        ...packageNames,
+        ...(arrays
+          ? goArrayRuntimeNames.map((name) => ({
+              source: 'the array dimension checks',
+              generated: name,
+            }))
+          : []),
+      ],
+      'declaration in Go expression package',
+    )
+  } catch (error) {
+    if (!(error instanceof GeneratedGoNameCollisionError)) throw error
+    return failure('generated-name-collision', error.message, ordered[0]!.query.id)
   }
 
   // Each registered type follows the types it is built from, as the description orders them.
@@ -821,6 +888,7 @@ export function renderGoExpressionPackage(
     package: options.packageName,
     imports: normalizeGoImports([{ path: 'github.com/jackc/pgx/v5/pgtype' }]),
     declarations: [
+      ...enums.flatMap((item) => item.declarations),
       go.function(
         'expressionTypeMap',
         [],

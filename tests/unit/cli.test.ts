@@ -422,6 +422,79 @@ sql:
     await expect(access(join(root, 'generated/events/Fails.d.ts'))).resolves.toBeUndefined()
   })
 
+  // A record parameter's text or bytes are read as no record type the value binds over, so the
+  // evaluator plans no function that could return anything but Unsupported; each target refuses
+  // it at generation, and the build writes nothing, the other file's function included.
+  it.each([
+    [
+      'TypeScript',
+      `typescript:
+      expressions:
+        out:
+          expressions: { types: generated/types, runtime: generated/runtime }`,
+    ],
+    [
+      'Go',
+      `go:
+      expressions:
+        out:
+          expressions: { outDir: generated/go, importPath: example.com/app/generated/go }`,
+    ],
+    [
+      'Rust',
+      `rust:
+      schema: { outDir: generated/rust/db, module: crate::db }
+      expressions:
+        out:
+          expressions: generated/rust/expressions`,
+    ],
+  ])(
+    'refuses in %s an expression that could only be Unsupported, and writes nothing',
+    async (_, target) => {
+      const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
+      roots.push(root)
+      await Promise.all(['migrations', 'expressions'].map((dir) => mkdir(join(root, dir))))
+      await Promise.all([
+        writeFile(
+          join(root, 'pgsid.yaml'),
+          `schema: migrations/*.sql
+sql:
+  expressions: [expressions/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    ${target}
+`,
+        ),
+        writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE t (id int);\n'),
+        writeFile(
+          join(root, 'expressions/sum.sql'),
+          '-- name: Sum\nSELECT @a::integer + @b::integer AS value;\n',
+        ),
+        writeFile(
+          join(root, 'expressions/anonymous.sql'),
+          '-- name: Anonymous\nSELECT @r::record IS NULL AND @n::integer > 0 AS value;\n',
+        ),
+      ])
+      const io = output(root)
+
+      expect(await runCli(['generate'], io.environment)).toBe(1)
+      expect(io.stderr()).toBe('')
+      expect(io.stdout()).toBe(
+        'expressions/anonymous.sql:2:1: error expression-unsupported: query Anonymous: ' +
+          'Expression "Anonymous" cannot be evaluated outside the database: parameter $1 is ' +
+          'not read as the type it binds to\n' +
+          'pgsid: 1 error(s), 0 warning(s), 0 info\n' +
+          'pgsid: no files were written\n',
+      )
+      await expect(access(join(root, 'generated'))).rejects.toThrow()
+
+      await rm(join(root, 'expressions/anonymous.sql'))
+      expect(await runCli(['generate'], output(root).environment)).toBe(0)
+      await expect(access(join(root, 'generated'))).resolves.toBeUndefined()
+    },
+    60_000,
+  )
+
   it('prints the line and column of the token PostgreSQL reports for a query it refuses', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
     roots.push(root)

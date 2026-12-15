@@ -3,6 +3,7 @@ import type {
   CatalogSnapshot,
   ColumnInfo,
   DomainInfo,
+  EnumInfo,
   TableInfo,
   ViewInfo,
 } from '../../catalog/types.js'
@@ -52,6 +53,24 @@ import {
   resolveGoValueType,
   type ResolvedGoType,
 } from './type-mapping.js'
+
+// An enum's type, a string, and a constant of it for each label.
+export const goEnumDeclarations = (enumeration: EnumInfo): GoDeclaration[] => {
+  const typeName = goName(enumeration.name)
+  assertUniqueGoNames(
+    enumeration.values.map((value) => ({
+      source: value,
+      generated: `${typeName}${goName(value)}`,
+    })),
+    `enum ${enumeration.schema}.${enumeration.name} value`,
+  )
+  return [
+    go.type(typeName, go.ident('string')),
+    ...enumeration.values.map((value) =>
+      go.const(`${typeName}${goName(value)}`, go.string(value), go.ident(typeName)),
+    ),
+  ]
+}
 
 export interface GoSchemaArtifacts {
   artifacts: readonly { path: string; content: string }[]
@@ -144,22 +163,8 @@ export function renderGoSchemaArtifacts(
 
       for (const enumeration of catalog.enums
         .filter((item) => item.schema === scope)
-        .sort(byQualifiedName)) {
-        const typeName = goName(enumeration.name)
-        declarations.push(go.type(typeName, go.ident('string')))
-        assertUniqueGoNames(
-          enumeration.values.map((value) => ({
-            source: value,
-            generated: `${typeName}${goName(value)}`,
-          })),
-          `enum ${enumeration.schema}.${enumeration.name} value`,
-        )
-        for (const value of enumeration.values) {
-          declarations.push(
-            go.const(`${typeName}${goName(value)}`, go.string(value), go.ident(typeName)),
-          )
-        }
-      }
+        .sort(byQualifiedName))
+        declarations.push(...goEnumDeclarations(enumeration))
       if (target.domains) {
         for (const domain of orderedDomains(catalog.domains).filter(
           (item) => item.schema === scope,

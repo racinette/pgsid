@@ -925,6 +925,30 @@ expression handled and another not; the suites mostly take one feature at a time
       place that fails the translation when the record's declaration carries none. Tested with
       both checks through the product path, built and vetted, and the shipped evaluator holding the
       copy helper of every public and crate record that is copied.
+- [x] Found while evaluating expressions over an array of an enum: without a Go schema output, a
+      Go expression function whose parameter or value is an enum, an array of one or a domain over
+      one took or returned `*any` (`[]any` for an array), since no package declared the enum's
+      type, so any Go value, a number included, was a parameter. The expressions' package now
+      declares the enums its parameters and values reach, as a schema package does: a string type
+      with a constant for each label, named as the enum is. A string that is no label reaches the
+      enum's input function and fails with 22P02, as the server's does. An enum's or a label's name
+      that another declaration of the package generates too is reported as
+      `generated-name-collision`. TypeScript writes such an enum as the union of its labels, and
+      Rust expressions need a schema output and refuse an enum's parameter or value at
+      generation. Tested by building and vetting the package, pointers and
+      null structs, with an enum, an array of one with and without declared dimensions, a domain
+      over one and one outside the search path, and calling it: a label, a string that is no label
+      (22P02), and a label the domain's CHECK rejects (23514).
+- [x] Found while checking the above: the refusal at generation of an expression function that
+      could only return Unsupported was tested on its planning step alone. A project of a record
+      parameter's expression (`@r::record IS NULL AND @n::integer > 0`, which the value binds over
+      as no record type) and another file's expression, run through `pgsid generate` in TypeScript,
+      Go and Rust each, now reports `expression-unsupported` with the reason and writes nothing,
+      and writes once that file is removed.
+- [ ] Found while fixing the above: without a Go schema output, a Go query's enum or composite
+      parameter or column, and a table's CHECK input for such a column, is still `any`. Declaring
+      the enum in the query's package would give it a type of its own there, but the CHECK inputs
+      beside the query helpers would need the same one, so where it is declared is to be decided.
 
 ## After the release (not planned)
 
