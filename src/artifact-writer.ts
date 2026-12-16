@@ -52,7 +52,8 @@ export interface ProjectOutputOptions {
 
 // Writes what the build generated, then removes each regular file under an output directory that
 // opens with pgsid's header for its kind and that the build did not generate, with the directories
-// that leaves empty. A file without the header, such as one written by hand beside generated ones,
+// that leaves empty; it lists those files, then those directories, each after the ones in it, ending
+// with a slash. A file without the header, such as one written by hand beside generated ones,
 // and a symbolic link are never touched. A build an error blocked writes and removes nothing.
 //
 // A process that dies while writing leaves the outputs as the writes left them: before the renames,
@@ -71,16 +72,25 @@ export async function syncProjectOutputs(
   const generated = new Set(Object.keys(state.artifacts).map((path) => resolve(path)))
   const roots = [...new Set(options.outputRoots.map((root) => resolve(root)))].sort(compareText)
   const removed = new Set<string>()
+  // In the order they were removed, so each comes after the directories in it.
+  const emptied: string[] = []
   // Whether anything under the directory was removed.
   const sweep = async (directory: string): Promise<boolean> => {
     let swept = false
     for (const entry of await directoryEntries(directory)) {
       const path = join(directory, entry.name)
       if (entry.isDirectory()) {
+        const before = removed.size
         if (!(await sweep(path))) continue
         swept = true
-        if (!roots.includes(path) && (await directoryEntries(path)).length === 0)
-          await removeDirectory(path)
+        if (
+          !roots.includes(path) &&
+          (await directoryEntries(path)).length === 0 &&
+          (await removeDirectory(path)) &&
+          // A directory that held only abandoned temporary files held no output either.
+          removed.size > before
+        )
+          emptied.push(path)
       } else if (entry.isFile() && !generated.has(path) && (await opensWithHeader(path))) {
         await unlinkIfPresent(path)
         removed.add(path)
@@ -94,7 +104,10 @@ export async function syncProjectOutputs(
   }
   for (const root of roots) if ((await entryKind(root)) === 'directory') await sweep(root)
   return {
-    removed: [...removed].sort(compareText).map((path) => displayPath(baseDirectory, path)),
+    removed: [
+      ...[...removed].sort(compareText).map((path) => displayPath(baseDirectory, path)),
+      ...emptied.map((path) => `${displayPath(baseDirectory, path)}/`),
+    ],
   }
 }
 
@@ -142,12 +155,14 @@ const entryKind = async (path: string): Promise<'directory' | 'other' | undefine
   }
 }
 
-// A directory another process filled again meanwhile stays.
-const removeDirectory = async (path: string): Promise<void> => {
+// A directory another process filled again meanwhile stays. Whether this call removed it.
+const removeDirectory = async (path: string): Promise<boolean> => {
   try {
     await rmdir(path)
+    return true
   } catch (error) {
     if (!isMissing(error) && !isCode(error, 'ENOTEMPTY') && !isCode(error, 'EEXIST')) throw error
+    return false
   }
 }
 

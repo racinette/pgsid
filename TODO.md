@@ -1056,6 +1056,12 @@ expression handled and another not; the suites mostly take one feature at a time
       string or a list is a union and zod words a missing one as no form matching. A missing
       required key, also one of several forms, says `Required, but missing`. Tested in the config
       suite with the misspelling and with a missing nested key.
+- [x] Found by the release walk-through: the README said a build removes, and reports, a stale
+      generated file with the directories that leaves empty, but only the files were reported. The
+      CLI now prints each emptied directory after the files, ending with a slash, each after the
+      directories in it (`pgsid: removed gen/old/`); a directory that held only a dead process's
+      temporary files is removed unreported, as those files are. Tested in the output writer, the
+      runtime and the CLI.
 
 ## After the release (not planned)
 

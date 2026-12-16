@@ -126,7 +126,14 @@ describe('syncProjectOutputs', () => {
     )
 
     expect(changes).toEqual({
-      removed: ['gen/old/a.ts', 'gen/old/b.d.ts', 'gen/old/d.rs', 'gen/old/deep/c.go'],
+      removed: [
+        'gen/old/a.ts',
+        'gen/old/b.d.ts',
+        'gen/old/d.rs',
+        'gen/old/deep/c.go',
+        'gen/old/deep/',
+        'gen/old/',
+      ],
     })
     expect(await tree(join(root, 'gen'))).toEqual([
       'empty',

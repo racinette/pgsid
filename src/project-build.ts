@@ -86,8 +86,9 @@ export interface ProjectBuildStats {
   renderCacheMisses: number
 }
 
-// Files generated before that the build no longer generates, removed. Paths are relative to the
-// project where they lie inside it.
+// Files generated before that the build no longer generates, removed, then the directories that
+// left empty, each after the ones in it and ending with a slash. Paths are relative to the project
+// where they lie inside it.
 export interface ProjectOutputChanges {
   removed: readonly string[]
 }

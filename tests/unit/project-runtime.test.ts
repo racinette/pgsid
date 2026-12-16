@@ -794,6 +794,8 @@ sql:
         'generated/runtime/events/ListEvents.ts',
         'generated/runtime/stray/Old.ts',
         'generated/types/events/ListEvents.d.ts',
+        'generated/runtime/events/',
+        'generated/runtime/stray/',
       ],
     })
     await expect(access(old)).rejects.toThrow()

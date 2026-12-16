@@ -367,7 +367,7 @@ sql:
 
     expect(exitCode).toBe(0)
     expect(io.stdout()).toBe(
-      'pgsid: check passed\npgsid: removed generated/old/Gone.d.ts\npgsid: check passed\n',
+      'pgsid: check passed\npgsid: removed generated/old/Gone.d.ts\npgsid: removed generated/old/\npgsid: check passed\n',
     )
     expect(await readdir(join(root, 'generated'))).toEqual(['account'])
     await expect(
