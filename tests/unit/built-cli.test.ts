@@ -28,6 +28,13 @@ it('generates the codegen project golden from the built command', async () => {
       cwd: repository,
     })
     expect((await readdir(join(root, 'dist'))).filter((name) => name.endsWith('.map'))).toEqual([])
+    // The go tool builds every package under a module's directory, node_modules included, but
+    // skips a directory whose name begins with "_", so the Go runtime files sit only in `_go`.
+    const goFiles = (await walk(join(root, 'dist')))
+      .map((path) => relative(join(root, 'dist'), path).split(sep).join('/'))
+      .filter((path) => path.endsWith('.go'))
+    expect(goFiles).not.toEqual([])
+    expect(goFiles.filter((path) => !path.startsWith('_go/'))).toEqual([])
     const bundled = await readdir(join(root, 'dist/fresh-database'))
     expect(bundled.sort()).toEqual(
       (await readdir(join(repository, 'src/codegen/go/assets/fresh-database'))).sort(),

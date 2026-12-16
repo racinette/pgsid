@@ -47,7 +47,7 @@ export function goNumericArtifacts(
   const evaluator = `${importPath}/internal/numeric`
   const asset = new URL('./assets/numeric.go', import.meta.url)
   const source = readFileSync(
-    existsSync(asset) ? asset : new URL('./numeric.go', import.meta.url),
+    existsSync(asset) ? asset : new URL('./_go/numeric.go', import.meta.url),
     'utf8',
   ).replaceAll(goNumericPlaceholder, evaluator)
   return [

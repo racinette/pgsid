@@ -1062,6 +1062,16 @@ expression handled and another not; the suites mostly take one feature at a time
       directories in it (`pgsid: removed gen/old/`); a directory that held only a dead process's
       temporary files is removed unreported, as those files are. Tested in the output writer, the
       runtime and the CLI.
+- [x] Found by the release walk-through: the package shipped the Go runtime files the generator
+      copies into outputs (`array.go`, `numeric.go`, `validation.go` and the rest) as `dist/*.go`.
+      The go tool does not skip `node_modules`, so in the README's layout, `go.mod` beside
+      `package.json`, `go vet ./...` failed on them (two packages in one directory, an import of a
+      placeholder module). They ship in `dist/_go/`, a directory the go tool skips, and the Go
+      generator reads them there from the bundle (from `src/codegen/go/assets` in a checkout). The
+      built-command test fails on a `.go` file of the bundle outside `_go/`; with the packed
+      tarball installed in a module, `go vet ./...` passes and generation writes the same Go. The
+      Rust value files stay in `dist/values/`: cargo builds only what a crate's manifest names, so
+      it never reads `node_modules`.
 
 ## After the release (not planned)
 

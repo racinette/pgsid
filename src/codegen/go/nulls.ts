@@ -37,8 +37,12 @@ export const runtimeSource = (
     | 'expression.go'
     | 'register.go',
 ): string => {
+  // Beside the sources in a checkout; in `_go` beside the bundle, which the go tool skips.
   const source = new URL(`./assets/${name}`, import.meta.url)
-  return readFileSync(existsSync(source) ? source : new URL(`./${name}`, import.meta.url), 'utf8')
+  return readFileSync(
+    existsSync(source) ? source : new URL(`./_go/${name}`, import.meta.url),
+    'utf8',
+  )
 }
 // The array dimension checks, copied whole into a package with their comments.
 export const goArrayRuntimeFile = (packageName: string): string =>

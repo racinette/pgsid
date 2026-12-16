@@ -1,6 +1,8 @@
-import { cp } from 'node:fs/promises'
+import { cp, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineConfig } from 'tsup'
+
+const goAssets = 'src/codegen/go/assets'
 
 export default defineConfig((overrides) => {
   const outDir = overrides.outDir ?? 'dist'
@@ -14,9 +16,15 @@ export default defineConfig((overrides) => {
     target: 'es2022',
     platform: 'node',
     outDir,
-    publicDir: 'src/codegen/go/assets',
-    // The Rust assets sit beside the bundle where the Rust generator looks for them.
     async onSuccess() {
+      // The assets sit beside the bundle, where the generators look for them.
+      await cp(goAssets, outDir, { recursive: true, filter: (source) => !source.endsWith('.go') })
+      // The Go runtime files go to `_go`, a directory the go tool skips, since a module whose
+      // directory holds node_modules builds every package beneath it with `go build ./...`.
+      await mkdir(join(outDir, '_go'), { recursive: true })
+      for (const name of await readdir(goAssets)) {
+        if (name.endsWith('.go')) await cp(join(goAssets, name), join(outDir, '_go', name))
+      }
       await cp('src/codegen/rust/assets/values', join(outDir, 'values'), { recursive: true })
     },
   }
