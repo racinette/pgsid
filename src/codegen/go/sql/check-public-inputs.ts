@@ -59,9 +59,16 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // emitted with it.
 type GoPublicPackage =
   'time' | 'math' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings' | 'json'
+// `values` names the value package's types a converter's source names, which the package must
+// then declare.
 const converters: Record<
   string,
-  { dependencies: readonly string[]; source: string; packages?: readonly GoPublicPackage[] }
+  {
+    dependencies: readonly string[]
+    source: string
+    packages?: readonly GoPublicPackage[]
+    values?: readonly string[]
+  }
 > = {
   checkPublic: {
     dependencies: [],
@@ -82,6 +89,7 @@ func checkPublicPointer[P any](field CheckOptional[*P]) CheckOptional[P] {
 }`,
   },
   checkPublicNull: {
+    values: ['Null'],
     dependencies: [],
     source: `// A null wrapper's value, NULL where it is not valid.
 func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P] {
@@ -200,6 +208,7 @@ func checkPublicCivilDays(year, month, day int) int {
 }`,
   },
   checkPublicDate: {
+    values: ['Date'],
     dependencies: [],
     packages: ['time'],
     source: `// pgx sends a date as int32 days from 2000-01-01, wrapping out-of-int32 dates; date_recv takes
@@ -236,6 +245,7 @@ func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
 }`,
   },
   checkPublicTimestamp: {
+    values: ['Timestamp'],
     dependencies: ['checkPublicInstant'],
     source: `func checkPublicTimestamp(value pgsid.Timestamp) checkruntime.TimestampValue {
   instant, finite := value.Time()
@@ -249,6 +259,7 @@ func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
 }`,
   },
   checkPublicTimestamptz: {
+    values: ['Timestamptz'],
     dependencies: ['checkPublicInstant'],
     source: `func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
   instant, finite := value.Time()
@@ -262,6 +273,7 @@ func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
 }`,
   },
   checkPublicInterval: {
+    values: ['Interval'],
     dependencies: [],
     source: `// The server keeps an infinite interval as every field at its extreme; a finite interval of that
 // encoding is refused before it is sent.
@@ -278,12 +290,14 @@ func checkPublicInterval(value pgsid.Interval) (checkruntime.IntervalValue, bool
 }`,
   },
   checkPublicTime: {
+    values: ['Time'],
     dependencies: [],
     source: `func checkPublicTime(value pgsid.Time) checkruntime.TimeValue {
   return checkruntime.MakeTimeValue(value.Microseconds())
 }`,
   },
   checkPublicTimetz: {
+    values: ['Timetz'],
     dependencies: [],
     source: `// The server keeps a time zone as seconds west of UTC, the negated offset.
 func checkPublicTimetz(value pgsid.Timetz) checkruntime.TimetzValue {
@@ -299,12 +313,14 @@ func checkPublicFloatBits(value float64) int64 { return int64(math.Float64bits(v
 func checkPublicFloat8Lt(left, right float64) bool { return !math.IsNaN(left) && (math.IsNaN(right) || left < right) }`,
   },
   checkPublicPoint: {
+    values: ['Point'],
     dependencies: ['checkPublicFloatBits'],
     source: `func checkPublicPoint(value pgsid.Point) checkruntime.PointValue {
   return checkruntime.MakePointBits(checkPublicFloatBits(value.X), checkPublicFloatBits(value.Y))
 }`,
   },
   checkPublicLine: {
+    values: ['Line'],
     dependencies: ['checkPublicFloatBits'],
     source: `// line_recv rejects coefficients A and B that are both within 1e-6 of zero with 22P03.
 func checkPublicLine(value pgsid.Line) checkruntime.LineValue {
@@ -315,12 +331,14 @@ func checkPublicLine(value pgsid.Line) checkruntime.LineValue {
 }`,
   },
   checkPublicLseg: {
+    values: ['Lseg'],
     dependencies: ['checkPublicFloatBits'],
     source: `func checkPublicLseg(value pgsid.Lseg) checkruntime.LsegValue {
   return checkruntime.MakeLsegBits(checkPublicFloatBits(value.Start.X), checkPublicFloatBits(value.Start.Y), checkPublicFloatBits(value.End.X), checkPublicFloatBits(value.End.Y))
 }`,
   },
   checkPublicBox: {
+    values: ['Box'],
     dependencies: ['checkPublicFloatBits'],
     source: `// box_in orders the corners with float8_lt, so either corner order is the same box.
 func checkPublicBox(value pgsid.Box) checkruntime.BoxValue {
@@ -331,6 +349,7 @@ func checkPublicBox(value pgsid.Box) checkruntime.BoxValue {
 }`,
   },
   checkPublicPoints: {
+    values: ['Point'],
     dependencies: ['checkPublicFloatBits'],
     source: `func checkPublicPoints(points []pgsid.Point) []checkruntime.PointPayload {
   result := make([]checkruntime.PointPayload, len(points))
@@ -341,6 +360,7 @@ func checkPublicBox(value pgsid.Box) checkruntime.BoxValue {
 }`,
   },
   checkPublicPath: {
+    values: ['Path'],
     dependencies: ['checkPublicPoints'],
     source: `// pgx sends an empty path in binary; path_recv rejects npts <= 0 with 22P03.
 func checkPublicPath(value pgsid.Path) checkruntime.PathValue {
@@ -352,6 +372,7 @@ func checkPublicPath(value pgsid.Path) checkruntime.PathValue {
 }`,
   },
   checkPublicPolygon: {
+    values: ['Polygon'],
     dependencies: ['checkPublicPoints'],
     source: `// poly_recv rejects npts <= 0 with 22P03 and caches the bounding box make_bound_box computes.
 func checkPublicPolygon(value pgsid.Polygon) checkruntime.PolygonValue {
@@ -372,6 +393,7 @@ func checkPublicPolygon(value pgsid.Polygon) checkruntime.PolygonValue {
 }`,
   },
   checkPublicCircle: {
+    values: ['Circle'],
     dependencies: ['checkPublicFloatBits'],
     source: `// circle_recv rejects a negative radius with 22P03.
 func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
@@ -399,6 +421,7 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
 func checkPublicXid8[V ~uint64](value V) checkruntime.Xid8Value { return checkruntime.MakeXid8Bits(int64(value)) }`,
   },
   checkPublicNumeric: {
+    values: ['Numeric'],
     dependencies: [],
     source: `// A numeric value holds numeric output, which numeric input reads back unchanged.
 func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
@@ -619,6 +642,7 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
 }`,
   },
   checkPublicDomainCell: {
+    values: ['Unsupported', 'UndecidedDatabase', 'SQLError'],
     dependencies: ['checkPublicCell'],
     source: `// The server reads a part of a domain type through the domain's input: it plans the domain's
 // CHECKs on its first read of a value of the domain, so the leading planned checks, which fail
@@ -735,6 +759,7 @@ func checkPublicInternalChar[S ~string](value S, utf8Server bool) (checkruntime.
 export function goCheckPublicSource(used: ReadonlySet<string>): {
   source: string
   packages: ReadonlySet<GoPublicPackage>
+  values: ReadonlySet<string>
 } {
   const included = new Set<string>()
   const visit = (name: string) => {
@@ -749,6 +774,7 @@ export function goCheckPublicSource(used: ReadonlySet<string>): {
   return {
     source: names.map((name) => converters[name]!.source).join('\n'),
     packages: new Set(names.flatMap((name) => converters[name]!.packages ?? [])),
+    values: new Set(names.flatMap((name) => converters[name]!.values ?? [])),
   }
 }
 
@@ -823,14 +849,90 @@ export interface GoCheckPublicConversion {
   packages: readonly GoPublicPackage[]
 }
 
+// The families whose converter is written for the Go type pgsid gives them, by runtime value type:
+// a type of the value package, or a builtin one. With them, the input function reading the text of
+// a value pgx sends as a Go string; none where that input reads session settings or a type
+// modifier the converter does not have.
+const ownTypeFamilies: Readonly<
+  Record<
+    string,
+    {
+      type: { package: 'pgsid' | null; name: string }
+      input: { callable: string; args: [] } | null
+    }
+  >
+> = {
+  DateValue: { type: { package: 'pgsid', name: 'Date' }, input: null },
+  TimestampValue: { type: { package: 'pgsid', name: 'Timestamp' }, input: null },
+  TimestamptzValue: { type: { package: 'pgsid', name: 'Timestamptz' }, input: null },
+  IntervalValue: { type: { package: 'pgsid', name: 'Interval' }, input: null },
+  TimeValue: { type: { package: 'pgsid', name: 'Time' }, input: null },
+  TimetzValue: { type: { package: 'pgsid', name: 'Timetz' }, input: null },
+  PointValue: {
+    type: { package: 'pgsid', name: 'Point' },
+    input: { callable: 'point_from_text', args: [] },
+  },
+  LineValue: {
+    type: { package: 'pgsid', name: 'Line' },
+    input: { callable: 'line_from_text', args: [] },
+  },
+  LsegValue: {
+    type: { package: 'pgsid', name: 'Lseg' },
+    input: { callable: 'lseg_from_text', args: [] },
+  },
+  BoxValue: {
+    type: { package: 'pgsid', name: 'Box' },
+    input: { callable: 'box_from_text', args: [] },
+  },
+  PathValue: {
+    type: { package: 'pgsid', name: 'Path' },
+    input: { callable: 'path_from_text', args: [] },
+  },
+  PolygonValue: {
+    type: { package: 'pgsid', name: 'Polygon' },
+    input: { callable: 'polygon_from_text', args: [] },
+  },
+  CircleValue: {
+    type: { package: 'pgsid', name: 'Circle' },
+    input: { callable: 'circle_from_text', args: [] },
+  },
+  NumericValue: {
+    type: { package: 'pgsid', name: 'Numeric' },
+    input: { callable: 'scalar_numeric_from_text', args: [] },
+  },
+  XidValue: { type: { package: null, name: 'uint32' }, input: null },
+  CidValue: { type: { package: null, name: 'uint32' }, input: null },
+  Xid8Value: { type: { package: null, name: 'uint64' }, input: null },
+  InternalCharValue: { type: { package: null, name: 'string' }, input: null },
+}
+
+// Whether a Go type is the one named, as pgsid writes it or a type mapping spells it.
+const isGoType = (type: GoExpression, named: { package: 'pgsid' | null; name: string }): boolean =>
+  named.package === null
+    ? (type.kind === 'parsed' && type.value.trim() === named.name) ||
+      (type.kind === 'ident' && type.name === named.name)
+    : type.kind === 'selector' &&
+      type.left.kind === 'ident' &&
+      type.left.name === named.package &&
+      type.name === named.name
+
+// Whether the values of a family come in a Go type other than the one its converter is written
+// for, as a type mapping makes them.
+export const goCheckMappedFamily = (runtimeType: string, publicBase: GoExpression): boolean => {
+  const family = ownTypeFamilies[runtimeType]
+  return family !== undefined && !isGoType(publicBase, family.type)
+}
+
 /**
  * How an input of a scalar family is converted from its public value, or null where the input
- * still takes the runtime value. `goBase` is the public type, set.
+ * still takes the runtime value. `goBase` is the public type, set; `publicBase` the Go type beneath
+ * any domain type naming it, which a type mapping may have made another than pgsid's own.
  */
 export function goCheckPublicConversion(
   runtimeType: string,
   baseOid: number | undefined,
   goBase: GoExpression,
+  publicBase: GoExpression,
   context: CheckExecutionContext = {},
 ): GoCheckPublicConversion | null {
   const baseType =
@@ -940,6 +1042,37 @@ export function goCheckPublicConversion(
   })
   const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
   const utf8 = context.serverEncoding === 'UTF8'
+  // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
+  // the type's input reads; how it sends any other type depends on the codecs the application
+  // registers, so the evaluator does not read it.
+  const family = ownTypeFamilies[runtimeType]
+  const oid = runtimeType === 'OidValue' && baseType === undefined
+  if (
+    (family && !isGoType(publicBase, family.type)) ||
+    (oid && !isGoType(publicBase, { package: null, name: 'uint32' }))
+  ) {
+    if (family?.input && isGoType(publicBase, { package: null, name: 'string' }))
+      return text(asString, { module: 'operations', ...family.input })
+    return {
+      convert: {
+        kind: 'function-literal',
+        parameters: [{ names: ['_'], type: goBase }],
+        results: [{ type: go.selector(go.ident('checkruntime'), runtimeType) }],
+        body: [
+          go.return(
+            go.composite(go.selector(go.ident('checkruntime'), runtimeType), [
+              go.keyValue(
+                'Kind',
+                go.selector(go.ident('checkruntime'), `${runtimeType}Unimplemented`),
+              ),
+            ]),
+          ),
+        ],
+      },
+      converters: [],
+      packages: [],
+    }
+  }
   switch (runtimeType) {
     case 'DateValue':
       return named('checkPublicDate', ['time'])

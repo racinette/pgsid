@@ -100,6 +100,9 @@ export interface GoCheckPublicContainerOptions {
   domainGroup: (
     domain: DomainInfo,
   ) => { name: string; owners: readonly string[]; planned: number } | undefined
+  // Whether a type's values come in a Go type a type mapping gives them, which its family's
+  // converter is not written for.
+  mapped: (type: string, valueType: string) => boolean
 }
 
 /**
@@ -285,6 +288,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       )
     }
     const typed = typedConverters[valueType]
+    // How pgx sends a value of a mapped type inside a container depends on the codecs the
+    // application registers.
+    if (typed && options.mapped(type, valueType)) return null
     if (typed) {
       values = true
       helpers.add(typed.name)

@@ -1087,6 +1087,21 @@ expression handled and another not; the suites mostly take one feature at a time
       Each is fixed, the links pointing at the repository's `main` branch; it also gives the
       `go get` and `cargo add` commands for the generated code's dependencies and says emptied
       directories are reported with a trailing slash.
+- [x] Found by the release walk-through: a Go type mapping of a type the value package owns broke
+      the CHECK validators, though `pgsid generate` reported success. With
+      `pg_catalog.numeric: string` the package left out `numeric.go`, which the validators' converter
+      `checkPublicNumeric(pgsid.Numeric)` named, and the converter did not take the mapped type
+      either. The same held for every such type (`date`, `timestamp`, `timestamptz`, `interval`,
+      `time`, `timetz`, the geometric types) and for `xid`, `cid`, `xid8`, `oid` and `"char"`
+      mapped to a type their generic converter does not take. A converter is now chosen by the Go
+      type beneath the column's or domain's type: pgsid's own takes the fixed converter; a Go
+      `string`, which pgx sends as text, goes through the type's input where that input reads no
+      session setting (`numeric` and the geometric types); any other type, and a mapped part of an
+      array, range or record, is a value the evaluator does not read, so its CHECKs are
+      unsupported. The value package types a converter's source names count toward what the
+      package declares. A project mapping every such column builds, vets and checks values in Go;
+      TypeScript's and Rust's mappings (`jsonSchema`, `dimensions`) change no value type a CHECK
+      reads.
 
 ## After the release (not planned)
 

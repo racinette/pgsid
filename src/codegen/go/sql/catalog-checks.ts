@@ -108,6 +108,7 @@ import { goCheckInputSource } from './check-inputs.js'
 import {
   goCheckBaseOid,
   goCheckPublicConversion,
+  goCheckMappedFamily,
   goCallable,
   goCheckPublicSource,
   goMalformableAdapter,
@@ -121,19 +122,20 @@ import { createGoCheckPublicContainers } from './check-public-containers.js'
 const goCheckSchemaTypes = (config: Config, context: GoTypeContext | undefined): boolean =>
   Boolean(config.sql.codegen?.go?.schema && context)
 
-const goCheckTypeConfig = (config: Config, context: GoTypeContext | undefined): Config =>
-  !goCheckSchemaTypes(config, context) && config.sql.codegen?.go
+// The config with domains typed as their base types.
+const goWithoutDomainTypes = (config: Config): Config =>
+  config.sql.codegen?.go
     ? {
         ...config,
         sql: {
           ...config.sql,
-          codegen: {
-            ...config.sql.codegen,
-            go: { ...config.sql.codegen.go, domains: false },
-          },
+          codegen: { ...config.sql.codegen, go: { ...config.sql.codegen.go, domains: false } },
         },
       }
     : config
+
+const goCheckTypeConfig = (config: Config, context: GoTypeContext | undefined): Config =>
+  goCheckSchemaTypes(config, context) ? config : goWithoutDomainTypes(config)
 
 // The catalog CHECK input types are resolved in: none where the context's package has no schema
 // package beside it, so that the inputs take the types the queries there declare (a domain its base
@@ -182,6 +184,51 @@ export const goCheckDomainType = (
     domain.oid,
     goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
   )
+
+// The Go type a table's CHECK input holds a column's value in beneath any domain type naming it:
+// the type a mapping gives the column, its type or its domain's base type, or else pgsid's own.
+const goCheckColumnBase = (
+  table: TableInfo,
+  column: ColumnInfo,
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: GoTypeContext | undefined,
+): GoExpression => {
+  const schemaTypes = goCheckSchemaTypes(config, context)
+  const mapping = schemaTypes
+    ? config.sql.codegen?.go?.mappings.column[`${table.schema}.${table.name}.${column.name}`]
+    : undefined
+  if (
+    mapping &&
+    !arrayDimensionsMapping(mapping) &&
+    !(typeof mapping === 'object' && 'jsonSchema' in mapping)
+  )
+    return resolveGoColumnType(table.schema, table.name, column, catalog, config, context).type
+  return resolveGoPgType(
+    column.typeName,
+    goWithoutDomainTypes(config),
+    schemaTypes ? catalog : goCheckTypeCatalog(catalog, context),
+    table.schema,
+    column.typeOid,
+    schemaTypes ? context : goCheckLocalContext(context),
+  ).type
+}
+
+// The Go type a domain's CHECK input holds its value in beneath any domain type naming it.
+const goCheckDomainBase = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: GoTypeContext | undefined,
+): GoExpression =>
+  resolveGoPgType(
+    `${domain.schema}.${domain.name}`,
+    goWithoutDomainTypes(config),
+    goCheckTypeCatalog(catalog, context),
+    domain.schema,
+    domain.oid,
+    goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
+  ).type
 
 interface GoCheckInputField {
   name: string
@@ -727,6 +774,24 @@ export function renderGoSchemaCheckArtifacts(
         regex: rustGroup.requiresRegex,
         boundContext,
         compositeContext,
+        mapped: (type, valueType) => {
+          let base: GoExpression
+          try {
+            base = resolveGoPgType(
+              type,
+              goWithoutDomainTypes(config),
+              goCheckTypeCatalog(catalog, context),
+              undefined,
+              undefined,
+              goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
+            ).type
+          } catch (error) {
+            // Without the value package a value of its types is not named, so none is mapped.
+            if (error instanceof GoValuePackageError) return false
+            throw error
+          }
+          return goCheckMappedFamily(valueType, base)
+        },
         domainGroup: (domain) => {
           const group = groups.find(
             (item) =>
@@ -933,6 +998,7 @@ export function renderGoSchemaCheckArtifacts(
       baseOid: number | undefined,
       notNull: boolean,
       resolve: () => ReturnType<typeof resolveGoPgType>,
+      resolveBase: () => GoExpression,
     ): GoCheckInputField => {
       const names = [goName(name)]
       const publicField = () => {
@@ -979,6 +1045,7 @@ export function renderGoSchemaCheckArtifacts(
                   portable,
                   baseOid,
                   exposed.resolved.type,
+                  resolveBase(),
                   config.sql.codegen?.checks,
                 )
         if (!conversion || (isUnreadRead && conversion === 'unread')) {
@@ -1030,6 +1097,7 @@ export function renderGoSchemaCheckArtifacts(
             goCheckBaseOid(column.typeOid, domains),
             storedGoColumnNotNull(column, catalog),
             () => goCheckColumnType(table, column, catalog, config, context),
+            () => goCheckColumnBase(table, column, catalog, config, context),
           ),
         )
       : domain
@@ -1040,6 +1108,7 @@ export function renderGoSchemaCheckArtifacts(
               goCheckBaseOid(domain.baseTypeOid, domains),
               storedGoDomainNotNull(domain, catalog),
               () => goCheckDomainType(domain, catalog, config, context),
+              () => goCheckDomainBase(domain, catalog, config, context),
             ),
           ]
         : []
@@ -2903,7 +2972,7 @@ ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
     ...(evaluatorImportPath === undefined ? {} : { parts }),
     rust: rustFiles?.checks ?? null,
     rustFiles,
-    values: goValueNames(checkDeclarations),
+    values: new Set([...goValueNames(checkDeclarations), ...publicSource.values]),
   }
 }
 
