@@ -2,8 +2,8 @@
 import * as _checkRust from "./checks-rust/checks.js";
 import * as _checkRustRuntime from "./checks-rust/checkruntime/runtime.js";
 import type { InferSelect } from "../helpers.js";
-import type { Events } from "./tables.js";
-import type { DefaultEventId, EventId } from "./domains.js";
+import type * as tables from "./tables.js";
+import type * as domains from "./domains.js";
 type EvalValue<T> = {
     readonly certain: false;
 } | {
@@ -534,13 +534,13 @@ function checkRustElement5(value: unknown, name: string): _checkRust.ArrayElemen
     return value === null ? { kind: "Null" } : _checkRust.arrayElementFromNumeric(checkRustNumeric({ [name]: value }, name));
 }
 export type PublicEventsCheckInput = {
-    [K in keyof InferSelect<Events>]?: InferSelect<Events>[K] | null;
+    [K in keyof InferSelect<tables.Events>]?: InferSelect<tables.Events>[K] | null;
 };
 export type PublicDefaultEventIdCheckInput = {
-    value?: DefaultEventId | null;
+    value?: domains.DefaultEventId | null;
 };
 export type PublicEventIdCheckInput = {
-    value?: EventId | null;
+    value?: domains.EventId | null;
 };
 function evaluatePublicEventsChecksFilled(row: PublicEventsCheckInput, filled: readonly string[]): CheckEvaluations {
     return checkReadFirst(checkEvaluations([], { relation: "events" }), [

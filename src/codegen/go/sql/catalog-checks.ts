@@ -67,7 +67,7 @@ import {
 import { checkRustValueTypeOrNull } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
-import { transpileCheckRustGoFiles } from '../../shared/check-rust-transpile.js'
+import { goDeclaredNames, transpileCheckRustGoFiles } from '../../shared/check-rust-transpile.js'
 import {
   go,
   goValueNames,
@@ -78,7 +78,7 @@ import {
   type GoStatement,
 } from '../ast.js'
 import { normalizeGoImports } from '../imports.js'
-import { goName } from '../names.js'
+import { assertUniqueGoNames, goName } from '../names.js'
 import {
   addGoNullImport,
   GoValuePackageError,
@@ -393,6 +393,9 @@ export function renderGoSchemaCheckArtifacts(
   checks: string
   // The pgsid value package's types the checks name.
   values: ReadonlySet<string>
+  // The exported names the check file declares in its package, each with the table or domain it
+  // is generated for, or the CHECK runtime's own.
+  names: readonly GoCheckName[]
   // What the checks are translated from, where the caller writes the evaluator.
   parts?: CheckRustParts | null
   rust: string | null
@@ -498,7 +501,17 @@ export function renderGoSchemaCheckArtifacts(
     }),
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
-  if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
+  if (!groups.length)
+    return { checks: '', values: new Set(), names: [], rust: null, rustFiles: null }
+  // Each group's names are made from its own: two groups whose names are made alike would declare
+  // the same validators.
+  assertUniqueGoNames(
+    groups.map((group) => ({
+      source: `${group.kind} ${group.source.schema}.${group.source.name}`,
+      generated: goName(group.name),
+    })),
+    'CHECK input',
+  )
   // A group's checks, then what its route runs beyond them.
   const groupEntries = new Map(
     groups.map((group) => [
@@ -2886,63 +2899,60 @@ export function renderGoSchemaCheckArtifacts(
     ),
     ...validatorDeclarations,
   ]
-  return {
-    checks: printGoFile({
-      package: packageName,
-      imports: normalizeGoImports([
-        ...imports,
-        ...(parameterReads
-          ? [
-              { path: 'encoding/json' },
-              { path: 'math' },
-              { path: 'net' },
-              { path: 'net/netip' },
-              { path: 'reflect' },
-              { path: 'strconv' },
-              { path: 'strings' },
-              { path: 'time' },
-              { path: 'unicode/utf8' },
-              { path: 'github.com/jackc/pgx/v5/pgtype' },
-            ]
-          : []),
-        ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
-        ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
-        ...([
-          'checkRustName',
-          'checkRustRefcursor',
-          'checkRustText',
-          'checkRustJson',
-          'checkRustJsonb',
-          'checkRustTsvector',
-          'checkRustTsquery',
-          'checkRustJsonpath',
-          'checkRustXml',
-          'checkRustArrayElement',
-        ].some((helper) => rustInputAdapters.has(helper))
-          ? [{ path: 'unicode/utf8' }]
-          : []),
-        ...(rustInputAdapters.has('checkRustFloat4')
-          ? [{ path: 'math' }, { path: 'reflect' }]
-          : []),
-        ...(publicPackages.has('math') ? [{ path: 'math' }] : []),
-        ...(publicPackages.has('reflect') ? [{ path: 'reflect' }] : []),
-        ...(publicPackages.has('strconv') ? [{ path: 'strconv' }] : []),
-        ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
-        ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
-        ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
-        ...(publicPackages.has('json') ? [{ path: 'encoding/json' }] : []),
-        ...(publicPackages.has('operations')
-          ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
-          : []),
-        ...(['checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
-          publicConverters.has(name),
-        )
-          ? [{ path: 'unicode/utf8' }]
-          : []),
-        ...(rustGroup.source ? [{ path: `${rustImportPath}/checkrust`, as: 'checkrust' }] : []),
-        ...(rustGroup.source ? [{ path: `${evaluator}/checkruntime`, as: 'checkruntime' }] : []),
-      ]),
-      source: `${goSqlRuntime(inputSource.runtime, packageName)}
+  const checks = printGoFile({
+    package: packageName,
+    imports: normalizeGoImports([
+      ...imports,
+      ...(parameterReads
+        ? [
+            { path: 'encoding/json' },
+            { path: 'math' },
+            { path: 'net' },
+            { path: 'net/netip' },
+            { path: 'reflect' },
+            { path: 'strconv' },
+            { path: 'strings' },
+            { path: 'time' },
+            { path: 'unicode/utf8' },
+            { path: 'github.com/jackc/pgx/v5/pgtype' },
+          ]
+        : []),
+      ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
+      ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
+      ...([
+        'checkRustName',
+        'checkRustRefcursor',
+        'checkRustText',
+        'checkRustJson',
+        'checkRustJsonb',
+        'checkRustTsvector',
+        'checkRustTsquery',
+        'checkRustJsonpath',
+        'checkRustXml',
+        'checkRustArrayElement',
+      ].some((helper) => rustInputAdapters.has(helper))
+        ? [{ path: 'unicode/utf8' }]
+        : []),
+      ...(rustInputAdapters.has('checkRustFloat4') ? [{ path: 'math' }, { path: 'reflect' }] : []),
+      ...(publicPackages.has('math') ? [{ path: 'math' }] : []),
+      ...(publicPackages.has('reflect') ? [{ path: 'reflect' }] : []),
+      ...(publicPackages.has('strconv') ? [{ path: 'strconv' }] : []),
+      ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
+      ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
+      ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
+      ...(publicPackages.has('json') ? [{ path: 'encoding/json' }] : []),
+      ...(publicPackages.has('operations')
+        ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
+        : []),
+      ...(['checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
+        publicConverters.has(name),
+      )
+        ? [{ path: 'unicode/utf8' }]
+        : []),
+      ...(rustGroup.source ? [{ path: `${rustImportPath}/checkrust`, as: 'checkrust' }] : []),
+      ...(rustGroup.source ? [{ path: `${evaluator}/checkruntime`, as: 'checkruntime' }] : []),
+    ]),
+    source: `${goSqlRuntime(inputSource.runtime, packageName)}
 ${publicSource.source}
 
 ${inputSource.source}
@@ -2967,13 +2977,63 @@ ${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusal
 ${parameterReads || publicConverters.has('checkPublicTextValue') || rustGroup.source ? goTextEncodingSource : ''}
 ${parameterReads ? goParameterTextSource : ''}
 ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
-      declarations: checkDeclarations,
-    }),
+    declarations: checkDeclarations,
+  })
+  return {
+    checks,
     ...(evaluatorImportPath === undefined ? {} : { parts }),
     rust: rustFiles?.checks ?? null,
     rustFiles,
     values: new Set([...goValueNames(checkDeclarations), ...publicSource.values]),
+    names: goCheckNames(
+      groupInputs,
+      goDeclaredNames([checks])
+        .flat()
+        .filter((name) => /^[A-Z]/u.test(name)),
+    ),
   }
+}
+
+export interface GoCheckName {
+  readonly source: string
+  readonly generated: string
+}
+
+// The exported names of a check file, each a group's where the group's names make it, else the
+// CHECK runtime's. Two groups making one name each have an entry.
+const goCheckNames = (
+  groups: readonly {
+    name: string
+    kind: 'table' | 'domain'
+    source: { schema: string; name: string }
+  }[],
+  exported: readonly string[],
+): GoCheckName[] => {
+  const declared = new Set(exported)
+  const owned = new Set<string>()
+  const names: GoCheckName[] = []
+  for (const group of groups) {
+    const name = goName(group.name)
+    const domain = group.kind === 'domain' ? 'Domain' : ''
+    for (const generated of [
+      `${name}CheckInput`,
+      `Validate${name}${domain}Checks`,
+      `Validate${name}Row`,
+      `Evaluate${name}${domain}Constraints`,
+      `Evaluate${name}${domain}Checks`,
+      `Read${name}Checks`,
+    ])
+      if (declared.has(generated)) {
+        owned.add(generated)
+        names.push({
+          source: `${group.kind} ${group.source.schema}.${group.source.name}`,
+          generated,
+        })
+      }
+  }
+  for (const generated of new Set(exported))
+    if (!owned.has(generated)) names.push({ source: 'the CHECK runtime', generated })
+  return names
 }
 
 // An input as callers give it, which the zero value leaves omitted; and one check's result, named

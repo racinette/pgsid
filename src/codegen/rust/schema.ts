@@ -1191,6 +1191,54 @@ function parameterReaders(
   })
 }
 
+// The prelude's names a schema module's items use unqualified: types and traits, and the variants
+// a call or pattern names, which a tuple struct's constructor would shadow.
+const rustPreludeTypes = ['Box', 'From', 'Option', 'Result', 'Send', 'String', 'Sync', 'Vec']
+const rustPreludeValues = ['Err', 'None', 'Ok', 'Some']
+
+// A schema module's items, each object's distinct from every other's and from the prelude names
+// the items use: two items of one name in a namespace do not compile, and an item named for a
+// prelude name shadows it.
+const assertUniqueRustItemNames = (
+  sourced: readonly { source: string; items: readonly RustItem[] }[],
+  schema: string,
+): void => {
+  const named = (namespace: 'type' | 'value') =>
+    sourced.flatMap(({ source, items }) =>
+      items.flatMap((item) => {
+        const inNamespace =
+          namespace === 'type'
+            ? item.kind === 'struct' ||
+              item.kind === 'enum' ||
+              item.kind === 'type' ||
+              item.kind === 'mod'
+            : item.kind === 'fn' ||
+              item.kind === 'const' ||
+              (item.kind === 'struct' && item.fields.kind !== 'struct')
+        return inNamespace && 'name' in item ? [{ source, generated: item.name }] : []
+      }),
+    )
+  for (const [namespace, prelude] of [
+    ['type', rustPreludeTypes],
+    ['value', rustPreludeValues],
+  ] as const) {
+    const seen = new Map<string, string>()
+    for (const { source, generated } of named(namespace)) {
+      const kind = namespace === 'type' ? 'type' : 'value'
+      if (prelude.includes(generated))
+        throw new GeneratedRustNameCollisionError(
+          `${source} generates the Rust ${kind} ${generated} in the module of schema ${schema}, which would shadow the prelude's ${generated} that the module uses`,
+        )
+      const previous = seen.get(generated)
+      if (previous !== undefined)
+        throw new GeneratedRustNameCollisionError(
+          `${previous} and ${source} both generate the Rust ${kind} ${generated} in the module of schema ${schema}`,
+        )
+      seen.set(generated, source)
+    }
+  }
+}
+
 /**
  * The generated module tree for a catalog: a module per schema holding its enums, composite
  * types, domains and table rows, and the values module they use, under `directory`.
@@ -1248,22 +1296,29 @@ export function renderRustSchemaArtifacts(
       modules,
       searchPath: config?.sql.searchPath ?? ['public'],
     }
-    const items: RustItem[] = [
+    // Each object's items, with the object they are generated from.
+    const sourced: { source: string; items: RustItem[] }[] = [
       ...catalog.enums
         .filter((item) => item.schema === schema)
-        .flatMap((item) => enumItems(schema, item.name, item.values)),
+        .map((item) => ({
+          source: `enum ${item.schema}.${item.name}`,
+          items: enumItems(schema, item.name, item.values),
+        })),
       ...catalog.compositeTypes
         .filter((item) => item.schema === schema)
-        .flatMap((item) => compositeItems(schema, item.name, item.attributes, catalog, context)),
+        .map((item) => ({
+          source: `composite ${item.schema}.${item.name}`,
+          items: compositeItems(schema, item.name, item.attributes, catalog, context),
+        })),
       ...catalog.domains
         .filter((item) => item.schema === schema)
-        .flatMap((item) => {
+        .map((item) => {
           // A domain whose CHECKs admit only some literals is an enum of them.
           const literals = domainLiterals[`${item.schema}.${item.name}`]
           const base = literals && literalBase(rustDomainBase(item, catalog, context), literals)
           const group = checkGroup('domain', item.schema, item.name)
           const access = rustBaseAccess(item.oid, -1, catalog, literalDomain)
-          return [
+          const items: RustItem[] = [
             ...(literals && base
               ? literalItems(
                   rustTypeName(item.name),
@@ -1288,11 +1343,13 @@ export function renderRustSchemaArtifacts(
                 )
               : []),
           ]
+          return { source: `domain ${item.schema}.${item.name}`, items }
         }),
       ...catalog.tables
         .filter((item) => item.schema === schema && item.relkind !== 'S')
-        .flatMap((item) =>
-          tableItems(
+        .map((item) => ({
+          source: `table ${item.schema}.${item.name}`,
+          items: tableItems(
             item,
             catalog,
             context,
@@ -1307,8 +1364,10 @@ export function renderRustSchemaArtifacts(
               dimensions,
             },
           ),
-        ),
+        })),
     ]
+    assertUniqueRustItemNames(sourced, schema)
+    const items = sourced.flatMap((entry) => entry.items)
     const schemaRowTypes = rowTypes.filter((item) => item.schema === schema)
     assertUniqueRustNames(
       schemaRowTypes.map((item) => ({ source: item.name, generated: rustTypeName(item.name) })),

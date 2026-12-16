@@ -20,6 +20,7 @@ import {
   goPackageName,
   goName,
   assertUniqueGoNames,
+  assertUniqueGoPackageNames,
   GeneratedGoNameCollisionError,
 } from './names.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
@@ -375,7 +376,11 @@ export function createGoCodegenTarget(
                         evaluator.importPath,
                         true,
                       )
-                    : { checks: '', parts: null, values: new Set<string>() }
+                    : { checks: '', parts: null, values: new Set<string>(), names: [] }
+                  assertUniqueGoPackageNames(
+                    checkSupport.names,
+                    displayPath(baseDirectory, dirname(helper.path)),
+                  )
                   const values = goValueArtifacts(
                     valueDirectory,
                     checkSupport.values,

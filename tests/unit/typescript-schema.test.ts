@@ -160,7 +160,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(checks).not.toContain('function checkInputBoolean(')
     expect(checks).not.toContain('function checkInputFloat(')
     const tables = artifacts['/generated/public/tables.d.ts']!
-    expect(tables).toContain('export type Events = TableTypes<')
+    expect(tables).toContain('export type Events = helpers.TableTypes<')
     expect(tables).toContain(
       'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
     )
@@ -176,18 +176,18 @@ describe('renderTypescriptSchemaArtifacts', () => {
     )
     expect(tables.match(/"normalized"/gu)).toHaveLength(1)
     expect(tables.match(/"id"/gu)).toHaveLength(2)
-    expect(tables).toContain('export type EventLabels = TableTypes<')
+    expect(tables).toContain('export type EventLabels = helpers.TableTypes<')
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventLabels = TableTypes<{ "id": bigint; "label": string; }, never, never>;',
+      'export type EventLabels = helpers.TableTypes<{ "id": bigint; "label": string; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventKinds = TableTypes<{ "kind": PgsidJson<string> | null; }, never, never>;',
+      'export type EventKinds = helpers.TableTypes<{ "kind": PgsidJson<string> | null; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventSnapshot = TableTypes<{ "label": string | null; }, never, never>;',
+      'export type EventSnapshot = helpers.TableTypes<{ "label": string | null; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventNothings = TableTypes<{ "nothing": null; }, never, never>;',
+      'export type EventNothings = helpers.TableTypes<{ "nothing": null; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain('}, never, never>;')
     for (const source of Object.values(artifacts)) expectSyntax(source)

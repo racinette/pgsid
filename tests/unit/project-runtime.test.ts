@@ -104,7 +104,7 @@ describe('ProjectRuntime', () => {
       ).resolves.toContain('export type InferSelect')
       await expect(
         readFile(join(root, 'generated/schema/public/tables.d.ts'), 'utf8'),
-      ).resolves.toContain('export type Events = TableTypes<')
+      ).resolves.toContain('export type Events = helpers.TableTypes<')
       await expect(
         readFile(join(root, 'generated/schema/public/enums.d.ts'), 'utf8'),
       ).resolves.toContain('export type EventState = "ready" | "done";')

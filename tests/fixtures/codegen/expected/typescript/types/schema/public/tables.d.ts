@@ -27,8 +27,8 @@ interface PgsidNumericError extends Error {
   readonly code: string
 }
 export {};
-import type { TableTypes } from "../helpers.js";
-export type Accounts = TableTypes<{
+import type * as helpers from "../helpers.js";
+export type Accounts = helpers.TableTypes<{
     "id": bigint;
     "display_name": string;
 }, {
@@ -36,7 +36,7 @@ export type Accounts = TableTypes<{
 }, {
     "display_name"?: string;
 }>;
-export type Events = TableTypes<{
+export type Events = helpers.TableTypes<{
     "id": import("./domains.js").EventId;
     "default_id": import("./domains.js").DefaultEventId;
     "account_id": bigint | null;
@@ -91,7 +91,7 @@ export type Events = TableTypes<{
         readonly infinity: 1 | -1;
     };
 }>;
-export type EventDetails = TableTypes<{
+export type EventDetails = helpers.TableTypes<{
     "id": import("./domains.js").EventId;
     "actor": PgsidJson<import("../../jsonschemas/index.js").EventPayloadActor> | null;
     "account_id": bigint | null;
@@ -103,7 +103,7 @@ export type EventDetails = TableTypes<{
     "account_id": null;
     "display_name": null;
 }), never, never>;
-export type EventTotals = TableTypes<{
+export type EventTotals = helpers.TableTypes<{
     "state": import("./enums.js").EventState;
     "total": bigint;
 }, never, never>;

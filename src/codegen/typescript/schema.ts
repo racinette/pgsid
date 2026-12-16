@@ -242,6 +242,17 @@ export function renderTypescriptSchemaArtifacts(
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
       const exported = files.filter(([, content]) => content.length > 0)
+      const reexported = assertTypescriptSchemaNames(
+        schema,
+        exported,
+        [
+          ...tables.map((item) => ({ source: `table ${schema}.${item.name}`, item })),
+          ...views.map((item) => ({ source: `view ${schema}.${item.name}`, item })),
+          ...enums.map((item) => ({ source: `enum ${schema}.${item.name}`, item })),
+          ...domains.map((item) => ({ source: `domain ${schema}.${item.name}`, item })),
+        ].map(({ source, item }) => ({ source, generated: typeName(item.name) })),
+        checks.generated ?? [],
+      )
       for (const [name, content] of exported) {
         artifacts.push({ path: join(outDir, schemaDirectory(schema), name), content })
       }
@@ -257,8 +268,8 @@ export function renderTypescriptSchemaArtifacts(
           })
       artifacts.push({
         path: join(outDir, schemaDirectory(schema), 'index.d.ts'),
-        content: printFile(
-          exported.map(([name]) =>
+        content: printFile([
+          ...exported.map(([name]) =>
             factory.createExportDeclaration(
               undefined,
               name !== 'checks.ts' && name !== 'zod.ts',
@@ -266,7 +277,19 @@ export function renderTypescriptSchemaArtifacts(
               factory.createStringLiteral(`./${name.replace(/(?:\.d)?\.ts$/u, '.js')}`),
             ),
           ),
-        ),
+          // A table's, enum's or domain's type that a CHECK runtime type is named as too is the
+          // one the schema's index exports; the runtime type stays the checks module's.
+          ...reexported.map(([file, names]) =>
+            factory.createExportDeclaration(
+              undefined,
+              true,
+              factory.createNamedExports(
+                names.map((name) => factory.createExportSpecifier(false, undefined, name)),
+              ),
+              factory.createStringLiteral(`./${file.replace(/(?:\.d)?\.ts$/u, '.js')}`),
+            ),
+          ),
+        ]),
       })
     } catch (error) {
       if (!(
@@ -353,7 +376,7 @@ const renderRelations = (
         [exportModifier],
         typeName(relation.name),
         undefined,
-        factory.createTypeReferenceNode('TableTypes', [
+        factory.createTypeReferenceNode(helperType('TableTypes'), [
           rowType(tree, 'select', analysis?.outputCases),
           rowType(foreignInsert ? unconstrained : columns, 'insert', analysis?.writeCases),
           inherited
@@ -416,7 +439,7 @@ const renderRelations = (
         [exportModifier],
         typeName(relation.name),
         undefined,
-        factory.createTypeReferenceNode('TableTypes', [
+        factory.createTypeReferenceNode(helperType('TableTypes'), [
           viewRowType(columns, analysis?.outputPresenceGroups ?? [], analysis?.outputCases),
           factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
           factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
@@ -431,9 +454,7 @@ const renderRelations = (
       factory.createImportClause(
         true,
         undefined,
-        factory.createNamedImports([
-          factory.createImportSpecifier(false, undefined, factory.createIdentifier('TableTypes')),
-        ]),
+        factory.createNamespaceImport(factory.createIdentifier(helpersNamespace)),
       ),
       factory.createStringLiteral('../helpers.js'),
       undefined,
@@ -443,6 +464,11 @@ const renderRelations = (
   ]
   return printFile([...generatedImports, ...declarations])
 }
+
+// The helpers module, imported whole under a name no table's, enum's or domain's type takes.
+const helpersNamespace = 'helpers'
+const helperType = (name: string): ts.EntityName =>
+  factory.createQualifiedName(factory.createIdentifier(helpersNamespace), name)
 
 const rowType = (
   columns: readonly {
@@ -695,6 +721,112 @@ const assertUniqueNames = (
     }
     names.set(generated, value.name)
   }
+}
+
+// The names a module declares in its scope, those it exports, and the names its type
+// references give unqualified.
+const typescriptModuleNames = (
+  content: string,
+): { declared: string[]; exported: Set<string>; referenced: Set<string> } => {
+  const file = ts.createSourceFile('module.ts', content, ts.ScriptTarget.Latest, false)
+  const declared: string[] = []
+  const exported = new Set<string>()
+  const referenced = new Set<string>()
+  for (const statement of file.statements) {
+    const names = ts.isImportDeclaration(statement)
+      ? [
+          statement.importClause?.name,
+          ...(statement.importClause?.namedBindings
+            ? ts.isNamespaceImport(statement.importClause.namedBindings)
+              ? [statement.importClause.namedBindings.name]
+              : statement.importClause.namedBindings.elements.map((element) => element.name)
+            : []),
+        ]
+      : ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map((declaration) => declaration.name)
+        : 'name' in statement
+          ? [statement.name as ts.Node | undefined]
+          : []
+    const isExported =
+      ts.canHaveModifiers(statement) &&
+      (ts.getModifiers(statement) ?? []).some(
+        (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+      )
+    for (const name of names)
+      if (name && ts.isIdentifier(name)) {
+        declared.push(name.text)
+        if (isExported) exported.add(name.text)
+      }
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName))
+      referenced.add(node.typeName.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return { declared, exported, referenced }
+}
+
+// A schema's modules, each declaring every name once: a table's, enum's or domain's type is
+// distinct from every other generated name in its module and from the names a type there refers
+// to unqualified, which a module of types names its tables', enums' and domains' types by their
+// modules rather than by. Across the schema's index, a generated name two modules export is a
+// collision too, except a table's, enum's or domain's type that a CHECK runtime type is named as
+// as well: the index exports the former. Returns those, by the module declaring them.
+const assertTypescriptSchemaNames = (
+  schema: string,
+  files: readonly (readonly [string, string])[],
+  objects: readonly { source: string; generated: string }[],
+  checks: readonly { source: string; generated: string }[],
+): [string, string[]][] => {
+  const objectSources = new Map(objects.map((item) => [item.generated, item.source]))
+  const owned = new Map<string, string[]>()
+  for (const { source, generated } of checks)
+    owned.set(generated, [...(owned.get(generated) ?? []), source])
+  const typeFiles = new Set(['tables.d.ts', 'enums.d.ts', 'domains.d.ts'])
+  const sourceOf = (file: string, name: string): string =>
+    (typeFiles.has(file) ? objectSources.get(name) : undefined) ??
+    (file === 'checks.ts' ? owned.get(name)?.[0] : undefined) ??
+    (file === 'checks.ts' ? 'the CHECK runtime' : `pgsid's ${file}`)
+  const collision = (first: string, second: string, name: string, where: string) =>
+    new GeneratedNameCollisionError(
+      `${first} and ${second} both generate the TypeScript name ${name} in ${where} of schema ${JSON.stringify(schema)}`,
+    )
+  const modules = files.map(([file, content]) => ({ file, ...typescriptModuleNames(content) }))
+  for (const { file, declared, referenced } of modules) {
+    const seen = new Map<string, string>()
+    for (const name of declared) {
+      // A function's overloads are one runtime name.
+      const previous = seen.get(name)
+      if (previous !== undefined && previous !== sourceOf(file, name))
+        throw collision(previous, sourceOf(file, name), name, file)
+      seen.set(name, sourceOf(file, name))
+    }
+    for (const name of file === 'checks.ts' ? declared : [])
+      if ((owned.get(name)?.length ?? 0) > 1)
+        throw collision(owned.get(name)![0]!, owned.get(name)![1]!, name, file)
+    if (typeFiles.has(file))
+      for (const name of declared)
+        if (objectSources.has(name) && referenced.has(name))
+          throw new GeneratedNameCollisionError(
+            `${objectSources.get(name)} generates the TypeScript type ${name} in ${file} of schema ${JSON.stringify(schema)}, which the module refers to as the global or helper type ${name}`,
+          )
+  }
+  const exporters = new Map<string, string[]>()
+  for (const { file, exported } of modules)
+    for (const name of exported) exporters.set(name, [...(exporters.get(name) ?? []), file])
+  const reexported = new Map<string, string[]>()
+  for (const [name, exporting] of exporters) {
+    if (exporting.length < 2) continue
+    const own = exporting.filter((file) => typeFiles.has(file) && objectSources.has(name))
+    const runtime = exporting.filter((file) => file === 'checks.ts' && !owned.has(name))
+    if (own.length === 1 && own.length + runtime.length === exporting.length) {
+      reexported.set(own[0]!, [...(reexported.get(own[0]!) ?? []), name])
+      continue
+    }
+    throw collision(sourceOf(exporting[0]!, name), sourceOf(exporting[1]!, name), name, 'the index')
+  }
+  return [...reexported].map(([file, names]) => [file, names.sort(compareText)])
 }
 
 const byName = <T extends { name: string }>(left: T, right: T): number =>

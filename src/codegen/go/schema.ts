@@ -24,7 +24,7 @@ import {
   type GoField,
 } from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
-import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
+import { renderGoSchemaCheckArtifacts, type GoCheckName } from './sql/catalog-checks.js'
 import {
   usesGoNullStructs,
   goValueArtifacts,
@@ -42,6 +42,7 @@ import {
 } from './jsonschemas.js'
 import {
   assertUniqueGoNames,
+  assertUniqueGoPackageNames,
   GeneratedGoNameCollisionError,
   goName,
   goPackageName,
@@ -374,10 +375,16 @@ export function renderGoSchemaArtifacts(
       ]
       assertUniqueGoNames(named, 'generated Go type')
 
+      // Each declaration's name, with the object it is generated from.
+      const declared: GoCheckName[] = []
+      const declare = (source: string, items: readonly GoDeclaration[]) => {
+        declarations.push(...items)
+        declared.push(...items.map((item) => ({ source, generated: item.name })))
+      }
       for (const enumeration of catalog.enums
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName))
-        declarations.push(...goEnumDeclarations(enumeration))
+        declare(`enum ${enumeration.schema}.${enumeration.name}`, goEnumDeclarations(enumeration))
       if (target.domains) {
         for (const domain of orderedDomains(catalog.domains).filter(
           (item) => item.schema === scope,
@@ -386,29 +393,33 @@ export function renderGoSchemaArtifacts(
           imports.push(...resolved.imports)
           addGoNullImport(imports, config, context, resolved.type)
           // A defined type drops the methods pgx moves a pgsid value with; an alias keeps them.
-          declarations.push(
+          declare(`domain ${domain.schema}.${domain.name}`, [
             (ownsGoValue(domain, catalog, config, context) ? go.alias : go.type)(
               goName(domain.name),
               resolved.type,
             ),
-          )
+          ])
         }
       }
       for (const composite of catalog.compositeTypes
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName))
-        declarations.push(goCompositeDeclaration(composite, config, catalog, context, imports))
+        declare(`composite ${composite.schema}.${composite.name}`, [
+          goCompositeDeclaration(composite, config, catalog, context, imports),
+        ])
       for (const table of [...catalog.tables]
         .filter((item) => item.relkind !== 'S' && item.schema === scope)
         .sort(byQualifiedName)) {
         const fields = tableFields(table, catalog, config, imports, context)
-        declarations.push(go.type(goName(table.name), go.struct(fields)))
+        declare(`table ${table.schema}.${table.name}`, [
+          go.type(goName(table.name), go.struct(fields)),
+        ])
       }
       for (const view of [...catalog.views, ...catalog.materializedViews]
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName)) {
         const fields = viewFields(view, catalog, config, schemas, relations, imports, context)
-        declarations.push(go.type(goName(view.name), go.struct(fields)))
+        declare(`view ${view.schema}.${view.name}`, [go.type(goName(view.name), go.struct(fields))])
       }
 
       const directory = goSchemaDirectory(scope, target.schema.names)
@@ -450,6 +461,7 @@ export function renderGoSchemaArtifacts(
         evaluator?.importPath,
       )
       for (const name of checks.values) values.add(name)
+      assertUniqueGoPackageNames([...declared, ...checks.names], directory)
       if (checks.checks)
         artifacts.push({ path: join(outDir, directory, 'checks.go'), content: checks.checks })
       if (evaluator && checks.parts)

@@ -1102,6 +1102,24 @@ expression handled and another not; the suites mostly take one feature at a time
       package declares. A project mapping every such column builds, vets and checks values in Go;
       TypeScript's and Rust's mappings (`jsonSchema`, `dimensions`) change no value type a CHECK
       reads.
+- [x] Found by the release walk-through: a generated name could collide with another while
+      `pgsid generate` reported success, and the output failed to compile. A table named
+      `check_evaluation` redeclared Go's `CheckEvaluation`; with `check_failure` too, TypeScript's
+      checks module imported the tables' `CheckEvaluation` and `CheckFailure` beside its own; tables
+      `foo` and `foo_check_input` both made Rust's `FooCheckInput`. Generated modules now bring in
+      the modules they use whole and name through them what they use there: TypeScript's checks
+      module imports a schema's tables and domains as namespaces, and its tables module the helpers;
+      a schema's index exports a table's, enum's or domain's type over a CHECK runtime type of the
+      same name, which stays the checks module's. Go and Rust already named the value package's and
+      values module's types through them. Every target reports, naming both sources, two names
+      made from different objects that come out the same in one module or package (a table's
+      type and another's CHECK input, two schemas' tables whose CHECK inputs coincide in the query
+      helpers, which crashed Go generation), a name made from an object that a type in its module
+      refers to unqualified (TypeScript's `Uint8Array` and the JSON helper types; Rust's prelude
+      types and variants), and in Go a name the CHECK runtime declares in a schema package
+      (`CheckEvaluation`, `CheckOptional`, `KnownCheckValue` and the rest, read from the generated
+      file); the build then writes nothing. Tested by compiling tables named as those helpers and
+      runtime types in each target and by the diagnostics of each kind of collision.
 
 ## After the release (not planned)
 

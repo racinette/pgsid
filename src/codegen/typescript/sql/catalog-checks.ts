@@ -215,6 +215,8 @@ export function renderTypescriptSchemaCheckArtifacts(
   // The tables and domains whose checks evaluate, as `evaluate<Schema_Name>Checks` and
   // `evaluate<Schema_Name>DomainChecks`.
   evaluated?: readonly { kind: 'table' | 'domain'; schema: string; name: string }[]
+  // The names the checks may declare for each table or domain, with it.
+  generated?: readonly { source: string; generated: string }[]
   rustFiles: {
     regex: string
     operations: string
@@ -1510,8 +1512,25 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (module === undefined) throw new Error(`No domain types module for schema ${schema}`)
     return module
   }
-  const domainTypeName = (group: (typeof groups)[number]): string =>
-    typeName(foreignDomain(group.source.schema) ? group.name : group.source.name)
+  // The modules holding the inputs' types, each imported whole under a name no generated type
+  // takes, so that a table or domain may take any name: the schema's tables and domains, and each
+  // other schema's domains in turn.
+  const foreignSchemas = [
+    ...new Set(
+      groups
+        .filter((group) => group.kind === 'domain' && foreignDomain(group.source.schema))
+        .map((group) => group.source.schema),
+    ),
+  ].sort()
+  const domainsNamespace = (schema: string): string =>
+    foreignDomain(schema) ? `domains${foreignSchemas.indexOf(schema) + 1}` : 'domains'
+  const inputTypeReference = (group: (typeof groups)[number]): ts.TypeNode =>
+    factory.createTypeReferenceNode(
+      factory.createQualifiedName(
+        identifier(group.kind === 'domain' ? domainsNamespace(group.source.schema) : 'tables'),
+        typeName(group.source.name),
+      ),
+    )
   // A group's validators: the first check that rejects the input, in the order the server checks
   // them, and for a table the same over a complete row.
   const validators = (name: string, kind: 'table' | 'domain'): ts.Statement[] => {
@@ -1603,6 +1622,13 @@ export function renderTypescriptSchemaCheckArtifacts(
       factory.createStringLiteral(module),
       undefined,
     )
+  const namespaceImport = (name: string, module: string): ts.ImportDeclaration =>
+    factory.createImportDeclaration(
+      undefined,
+      factory.createImportClause(true, undefined, factory.createNamespaceImport(identifier(name))),
+      factory.createStringLiteral(module),
+      undefined,
+    )
   const inputType = (group: (typeof groups)[number]): ts.TypeNode => {
     if (group.kind === 'domain')
       return factory.createTypeLiteralNode([
@@ -1611,14 +1637,12 @@ export function renderTypescriptSchemaCheckArtifacts(
           'value',
           factory.createToken(ts.SyntaxKind.QuestionToken),
           factory.createUnionTypeNode([
-            factory.createTypeReferenceNode(domainTypeName(group)),
+            inputTypeReference(group),
             factory.createLiteralTypeNode(factory.createNull()),
           ]),
         ),
       ])
-    const selected = factory.createTypeReferenceNode('InferSelect', [
-      factory.createTypeReferenceNode(typeName(group.source.name)),
-    ])
+    const selected = factory.createTypeReferenceNode('InferSelect', [inputTypeReference(group)])
     return factory.createMappedTypeNode(
       undefined,
       factory.createTypeParameterDeclaration(
@@ -2359,15 +2383,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           ]
         : []),
       ...(typedInputs && groups.some((group) => group.kind === 'table')
-        ? [
-            namedImport(['InferSelect'], '../helpers.js'),
-            namedImport(
-              groups
-                .filter((group) => group.kind === 'table')
-                .map((group) => typeName(group.source.name)),
-              './tables.js',
-            ),
-          ]
+        ? [namedImport(['InferSelect'], '../helpers.js'), namespaceImport('tables', './tables.js')]
         : []),
       ...(typedInputs
         ? [
@@ -2375,35 +2391,10 @@ export function renderTypescriptSchemaCheckArtifacts(
               groups.filter((group) => group.kind === 'domain').map((group) => group.source.schema),
             ),
           ].map((schema) =>
-            foreignDomain(schema)
-              ? factory.createImportDeclaration(
-                  undefined,
-                  factory.createImportClause(
-                    true,
-                    undefined,
-                    factory.createNamedImports(
-                      groups
-                        .filter(
-                          (group) => group.kind === 'domain' && group.source.schema === schema,
-                        )
-                        .map((group) =>
-                          factory.createImportSpecifier(
-                            false,
-                            identifier(typeName(group.source.name)),
-                            identifier(domainTypeName(group)),
-                          ),
-                        ),
-                    ),
-                  ),
-                  factory.createStringLiteral(domainTypesModule(schema)),
-                  undefined,
-                )
-              : namedImport(
-                  groups
-                    .filter((group) => group.kind === 'domain' && group.source.schema === schema)
-                    .map((group) => typeName(group.source.name)),
-                  './domains.js',
-                ),
+            namespaceImport(
+              domainsNamespace(schema),
+              foreignDomain(schema) ? domainTypesModule(schema) : './domains.js',
+            ),
           )
         : []),
       ...typescriptSqlRuntime(['EvalValue']),
@@ -2779,6 +2770,19 @@ export function renderTypescriptSchemaCheckArtifacts(
       }),
     ]),
     rust: rustFiles?.checks ?? null,
+    generated: emitted.flatMap((group) => {
+      const name = typeName(group.name)
+      const domain = group.kind === 'domain' ? 'Domain' : ''
+      const source = `${group.kind === 'domain' ? 'domain' : 'table'} ${group.source.schema}.${group.source.name}`
+      return [
+        `${name}CheckInput`,
+        `${name}CheckRow`,
+        `evaluate${name}${domain}Constraints`,
+        `evaluate${name}${domain}Checks`,
+        `validate${name}${domain}Checks`,
+        `validate${name}Row`,
+      ].map((generated) => ({ source, generated }))
+    }),
     evaluated: emitted.map((group) => ({
       kind: group.kind === 'domain' ? ('domain' as const) : ('table' as const),
       schema: group.source.schema,
