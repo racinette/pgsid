@@ -1072,6 +1072,21 @@ expression handled and another not; the suites mostly take one feature at a time
       tarball installed in a module, `go vet ./...` passes and generation writes the same Go. The
       Rust value files stay in `dist/values/`: cargo builds only what a crate's manifest names, so
       it never reads `node_modules`.
+- [x] Found by the release walk-through, in the README: it did not say the generated TypeScript is
+      ES modules only (a package without `"type": "module"` gets TS1295 under `nodenext` with
+      `verbatimModuleSyntax`, and the example's top-level `await` needs ESM); its quickstart listed
+      `go.mod` and `Cargo.toml` without saying generation fails without them, nor how to make them
+      and `src/main.rs`; it installed with `npx pgsid` but ran a bare `pgsid`, which a local
+      devDependency does not put on PATH; it said a NUL byte in text is caught before sending in
+      every target, which holds in Rust, whose client sets UTF8, but in TypeScript and Go only with
+      `clientEncoding: UTF8` declared (otherwise the statement is sent and the server's error comes
+      back naming no parameter); the TypeScript example's `process.env.DATABASE_URL` fails
+      `noPropertyAccessFromIndexSignature`; the Go example did not say where `pgsid.CheckViolation`
+      comes from nor mention the `<queries out>/pgsid/pgx` helper package and its `RegisterTypes`;
+      and its links into `docs/`, `AGENTS.md` and `TODO.md`, none of them packed, were relative.
+      Each is fixed, the links pointing at the repository's `main` branch; it also gives the
+      `go get` and `cargo add` commands for the generated code's dependencies and says emptied
+      directories are reported with a trailing slash.
 
 ## After the release (not planned)
 
