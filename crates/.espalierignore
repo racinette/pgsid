@@ -51,6 +51,3 @@ CONTRIBUTORS
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# Cargo build output.
-*/target/

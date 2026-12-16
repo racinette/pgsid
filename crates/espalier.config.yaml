@@ -2,7 +2,8 @@ name: pgsid crates
 
 root: espalier
 
-ignoreFiles: []
+ignoreFiles:
+  - .gitignore
 
 skip:
   - AGENTS.MD
