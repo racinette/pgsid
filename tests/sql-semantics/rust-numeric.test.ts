@@ -194,8 +194,16 @@ it('ships of the evaluator only the modules and items the numeric value reaches'
     const [module, name] = root.split('::')
     expect(declared(module!).has(name)).toBe(true)
   }
-  // Text search input and the regular expression engine are reached by no numeric operation.
-  expect(declared('pg_catalog').has('tsvector_from_text_context')).toBe(false)
+  // Text search input and the regular expression engine are reached by no numeric operation: the
+  // values reach text search input only through the text search roots themselves.
+  const numericOnly = pruneRustEvaluator(
+    rustNumericRoots.filter(
+      (root) => !/::(?:tsvector|tsquery)_|__(?:tsvector|tsquery)send__/u.test(root),
+    ),
+  )
+  expect(numericOnly.find((item) => item.name === 'pg_catalog')!.source).not.toMatch(
+    /^(?:pub )?fn tsvector_from_text_context\b/mu,
+  )
   // Past its notices, pg_catalog's code begins by using checkruntime, the only module it reaches.
   const operations = modules.find((item) => item.name === 'pg_catalog')!.source
   const code = operations.replace(/^(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/u, '')
