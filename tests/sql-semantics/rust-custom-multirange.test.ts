@@ -15,7 +15,8 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // one looks its subtype up through its range type, once for the types its client holds, and then
 // reads and writes it as it does a built-in one: alone, inside an array, a record or a domain, over
 // a built-in subtype or an enum. A transaction holds its client's types, and so does another
-// client given them, so neither looks a type up again; a client with types of its own does.
+// client given them, so neither looks a type up again; a client with types of its own does, and so
+// does a table's row read from a statement run directly through such a client, once.
 const schema = `CREATE TYPE floatrange AS RANGE (subtype = float8);
 CREATE TYPE mood AS ENUM ('calm', 'loud', 'wild');
 CREATE TYPE moodrange AS RANGE (subtype = mood);
@@ -41,7 +42,7 @@ mod queries {
 
 use std::ops::Bound;
 
-use db::pgsid::{Client, Multirange, QueryError, Range, TypeCache};
+use db::pgsid::{Client, Multirange, Range, TypeCache};
 use db::public::{CalmSpans, Mood, Spanned, Spans};
 use queries::spans as q;
 
@@ -120,7 +121,7 @@ async fn main() {
     assert_eq!((kept[0].id, kept[0].f.clone(), kept[0].m.clone()), (1, Some(sorted.clone()), Some(m.clone())));
     assert_eq!((kept[1].id, kept[1].f.clone(), kept[1].m.clone()), (2, None, Some(Multirange(vec![]))));
     let rows = second.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
-    let row = Spans::from_row(&rows[0], second.types()).unwrap();
+    let row = Spans::from_row(&second, &rows[0]).await.unwrap();
     assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
 
     // Types of its own look the types up again, on the same connection, here in a transaction.
@@ -130,13 +131,16 @@ async fn main() {
     echoed(q::echo(&transaction, &echo).await.unwrap().unwrap());
     transaction.rollback().await.unwrap();
 
-    // Types that never looked a type up fail to read it, as its column.
-    phase(&first, "unlooked").await;
-    let rows = first.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
-    match Spans::from_row(&rows[0], &TypeCache::new()) {
-        Err(QueryError::Column { column, .. }) => assert_eq!(column, "f"),
-        other => panic!("read without the types: {other:?}"),
-    }
+    // A table's row read from a statement run directly, through a client whose types have looked
+    // nothing up, looks the row's types up once, and a second row looks nothing up.
+    phase(&first, "raw").await;
+    let fresh = Client::new(first.get_ref());
+    let rows = fresh.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
+    let row = Spans::from_row(&fresh, &rows[0]).await.unwrap();
+    assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
+    phase(&first, "again").await;
+    let row = Spans::from_row(&fresh, &rows[1]).await.unwrap();
+    assert_eq!((row.id, row.f, row.m), (2, None, Some(Multirange(vec![]))));
     println!("round trips");
 }
 `
@@ -157,7 +161,7 @@ beforeAll(async () => {
   server = await servePglite(db, (message) => {
     const text = (start: number) => message.toString('utf8', start, message.indexOf(0, start))
     // A Parse message holds its statement's name and then its query; a Query message its query.
-    if (message[0] === 0x50 && text(message.indexOf(0, 5) + 1).startsWith('SELECT NULL::'))
+    if (message[0] === 0x50 && text(message.indexOf(0, 5) + 1).startsWith('SELECT rngmultitypid'))
       received.push('lookup')
     if (message[0] === 0x51 && text(5).startsWith("SELECT 'phase "))
       received.push(text(5).slice("SELECT '".length, -1))
@@ -219,7 +223,9 @@ sql:
       'phase shared',
       'phase own',
       'lookup',
-      'phase unlooked',
+      'phase raw',
+      'lookup',
+      'phase again',
     ])
     // Clippy's default lints find nothing in the generated lookup either.
     if (spawnSync(cargo, ['clippy', '--version'], { encoding: 'utf8' }).status === 0) {

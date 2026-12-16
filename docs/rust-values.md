@@ -49,7 +49,8 @@ and reads back, its canonical form, so a range read again may differ from the
 one written while describing the same values. A multirange is the list of its
 ranges, which the server sorts and merges. tokio-postgres knows a multirange
 type a schema declares only by its name, without its subtype, so a value of one
-moves through the client's types, which looked the subtype up (see
+moves through the client, which looks the subtype up the first time its types
+lack it, wherever such a value is read or written (see
 [Rust queries](rust-queries.md#the-client)).
 
 ## Clocks

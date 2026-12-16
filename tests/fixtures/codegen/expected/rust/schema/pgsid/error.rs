@@ -10,8 +10,9 @@ use std::fmt;
 use super::check::{CheckError, CheckEvaluation, CheckFailure, SqlError};
 
 /// A generated query's failure: the database's error, which includes a value that fails to read;
-/// a value that fails to read from a column whose type its client looked up, such as a multirange
-/// type a schema declares, named by its column's position or name; a statement left unsent because
+/// a value that fails to read from a column whose type its client rebuilt, a multirange type a
+/// schema declares as a multirange of its subtype or a type built from one, named by its column's
+/// position or name; a statement left unsent because
 /// the server would refuse it, for a constraint a row it writes or a value it reads as a domain
 /// fails, or for a parameter whose reading the server's input refuses, named by the query and with
 /// the error the server raises; or a row that no member of one of the query's row groups describes.

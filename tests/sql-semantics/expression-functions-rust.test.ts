@@ -730,19 +730,28 @@ mod queries {
     pub mod values;
 }
 
-use db::pgsid::{Client, ExpressionError};
+use db::pgsid::{Client, ExpressionError, QueryError};
 use expressions::values as e;
 use postgres_types::{FromSqlOwned, ToSql};
 use queries::values as q;
 
-// The comparisons run their SQL directly, through the client's types, which hold the multirange
-// the schema declares as a generated query looks it up.
+// The comparisons run their SQL directly, through the client, which looks up the multirange the
+// schema declares as a generated query looks it up.
 async fn param<T: FromSqlOwned>(client: &Client<&tokio_postgres::Client>, text: Option<&str>, ty: &str) -> T {
     let row = client
         .query_one(&format!("SELECT CAST($1::text AS {ty})"), &[&text])
         .await
         .unwrap_or_else(|error| panic!("{ty} {text:?}: {error}"));
-    client.types().read_column(&row, 0).unwrap_or_else(|error| panic!("{ty} {text:?}: {error:?}"))
+    client.read_column(&row, 0).await.unwrap_or_else(|error| panic!("{ty} {text:?}: {error:?}"))
+}
+
+// Why a value failed to read: the conversion's own error.
+fn cause(error: QueryError) -> Option<String> {
+    match error {
+        QueryError::Database(error) => std::error::Error::source(&error).map(|cause| cause.to_string()),
+        QueryError::Column { error, .. } => Some(error.to_string()),
+        _ => None,
+    }
 }
 
 async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
@@ -754,13 +763,19 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
     failures: &mut Vec<String>,
     outcomes: &mut [u32; 3],
 ) {
-    let params: Vec<_> = params.iter().map(|param| client.types().parameter(*param)).collect();
+    let params: Vec<_> = params.iter().map(|param| client.parameter(*param)).collect();
     let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|param| param as &(dyn ToSql + Sync)).collect();
-    let theirs = client.query_one(sql, &params).await;
+    let theirs = match client.prepare(sql).await {
+        Ok(statement) => match client.look_up_statement(&statement).await {
+            Ok(()) => client.query_one(&statement, &params).await,
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
     match (ours, theirs) {
         (Ok(value), Ok(row)) => {
             outcomes[0] += 1;
-            match client.types().read_column::<_, V>(&row, 0) {
+            match client.read_column::<_, V>(&row, 0).await {
                 Ok(expected) if expected == value => {}
                 expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
             }
@@ -775,9 +790,7 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
         }
         // A value its Rust type cannot hold fails as reading the server's value into that type fails.
         (Err(ExpressionError::Conversion(error)), Ok(row))
-            if client.types().read_column::<_, V>(&row, 0).err().and_then(|theirs| {
-                std::error::Error::source(&theirs).map(|cause| cause.to_string())
-            }) == Some(error.to_string()) =>
+            if client.read_column::<_, V>(&row, 0).await.err().and_then(cause) == Some(error.to_string()) =>
         {
             outcomes[2] += 1;
         }
@@ -798,12 +811,6 @@ async fn main() {
     let (connected, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
     let client = Client::new(&connected);
-    // The comparisons run their SQL directly, so the multirange the schema declares is looked up
-    // as a generated query looks it up.
-    let declared = client.prepare("SELECT NULL::floatmultirange").await.unwrap();
-    db::pgsid::declare_multiranges(&client, &declared, "SELECT NULL::floatrange, NULL::floatmultirange", &[("public", "floatmultirange")])
-        .await
-        .unwrap();
     // A generated function holds for every argument, so it takes the plan made without the
     // arguments' values: the server's generic plan, where a parameter is never a constant.
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();

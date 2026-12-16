@@ -1038,10 +1038,15 @@ expression handled and another not; the suites mostly take one feature at a time
       wraps a tokio-postgres client or transaction (or a reference or box holding one) with a
       `pgsid::TypeCache`: a handle its clones share, so one made beside a pool serves each
       connection, and which a transaction or savepoint begun from the client shares. Each entry is
-      held by OID and checked against the type's schema and name, a mismatch looked up again. A
-      parameter is sent, and a column read, as the type the cache resolves, a declared multirange
-      rebuilt as a multirange of its subtype; `from_row` of a query or table row holding one takes the
-      types, and a value that fails to read there is `QueryError::Column`. No global state remains.
+      held by OID and checked against the type's schema and name, a mismatch looked up again. The
+      client looks a type up wherever one is read or written and its types lack it, through pg_range,
+      and keeps a type tokio-postgres knows only by name that is no multirange as such. A parameter
+      is sent, and a column read, as the type the cache resolves, a declared multirange rebuilt as a
+      multirange of its subtype. `from_row` of a query or table row holding one is async and takes
+      the client, so it looks the row's types up on a cold cache; every other `from_row` is
+      unchanged. Raw statements go through `Client::read_column`, `Client::look_up_statement` and
+      `Client::parameter`; `QueryError::Column` is left only for a value that fails to read as the
+      type the client rebuilt. No global state remains.
 
 ## After the release (not planned)
 

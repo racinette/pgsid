@@ -153,22 +153,115 @@ impl Client<Transaction<'_>> {
     }
 }
 
-// A multirange type a schema declares, which tokio-postgres knows only by its name: its schema and
-// name, and the type as a multirange of the subtype its range type has.
+impl<C: AsClient> Client<C> {
+    /// Looks up the types a statement reads or writes that tokio-postgres does not know whole and
+    /// the client's types lack, so that its parameters are sent through [`Client::parameter`].
+    pub async fn look_up_statement(&self, statement: &Statement) -> Result<(), tokio_postgres::Error> {
+        self.look_up(statement.params().iter().chain(statement.columns().iter().map(|column| column.type_()))).await
+    }
+    /// Looks up the types of a row's columns that tokio-postgres does not know whole and the
+    /// client's types lack.
+    pub async fn look_up_row(&self, row: &Row) -> Result<(), tokio_postgres::Error> {
+        self.look_up(row.columns().iter().map(|column| column.type_())).await
+    }
+
+    // Looks up each type tokio-postgres knows only by its name, as it does an extension's base type
+    // or a multirange type a schema declares, that the types are built from and the client's types
+    // lack: whether it is a multirange, by its range in pg_range, and the subtype of each that is,
+    // through a statement whose parameters have the subtypes where tokio-postgres does not know a
+    // subtype by its OID. A type that is no multirange is kept as such, so it is not looked up again.
+    async fn look_up<'t>(&self, types: impl Iterator<Item = &'t Type>) -> Result<(), tokio_postgres::Error> {
+        let mut unknown = Vec::new();
+        for ty in types {
+            self.types.unknown(ty, &mut unknown);
+        }
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let oids: Vec<u32> = unknown.iter().map(Type::oid).collect();
+        let ranges = self
+            .query_typed(
+                "SELECT rngmultitypid, rngsubtype FROM pg_catalog.pg_range WHERE rngmultitypid = ANY($1)",
+                &[(&oids, Type::OID_ARRAY)],
+            )
+            .await?
+            .iter()
+            .map(|row| Ok((row.try_get::<_, u32>(0)?, row.try_get::<_, u32>(1)?)))
+            .collect::<Result<HashMap<u32, u32>, tokio_postgres::Error>>()?;
+        let mut subtypes: HashMap<u32, Type> = HashMap::new();
+        let mut named: Vec<Type> = Vec::new();
+        for &oid in ranges.values() {
+            match Type::from_oid(oid) {
+                Some(ty) => {
+                    subtypes.insert(oid, ty);
+                }
+                None if !named.iter().any(|ty| ty.oid() == oid) => {
+                    named.push(Type::new(String::new(), oid, Kind::Pseudo, String::new()));
+                }
+                None => {}
+            }
+        }
+        if !named.is_empty() {
+            let placeholders: Vec<String> = (1..=named.len()).map(|number| format!("${number}")).collect();
+            let statement = self.prepare_typed(&format!("SELECT {}", placeholders.join(", ")), &named).await?;
+            subtypes.extend(statement.params().iter().map(|ty| (ty.oid(), ty.clone())));
+        }
+        let mut known = self.types.entries.write().unwrap_or_else(PoisonError::into_inner);
+        for ty in unknown {
+            let multirange = ranges
+                .get(&ty.oid())
+                .and_then(|subtype| subtypes.get(subtype))
+                .map(|subtype| Type::new(ty.name().to_owned(), ty.oid(), Kind::Multirange(subtype.clone()), ty.schema().to_owned()));
+            known.insert(ty.oid(), Entry { schema: ty.schema().to_owned(), name: ty.name().to_owned(), multirange });
+        }
+        Ok(())
+    }
+
+    /// A query parameter sent as the statement's type for it, with the client's types: a multirange
+    /// type a schema declares as a multirange of its subtype, once the statement's types are looked
+    /// up.
+    pub fn parameter<'a>(&'a self, value: &'a (dyn ToSql + Sync)) -> Resolved<'a> {
+        Resolved { value, types: &self.types }
+    }
+
+    /// Reads a column of a row, by position or name, looking its type up first where the client's
+    /// types lack it. A column whose type the client's types rebuild, a multirange type a schema
+    /// declares or a type built from one, is read as that type, and a value that fails to read
+    /// from it fails as the column; any other is read as tokio-postgres reads it.
+    pub async fn read_column<'a, I, T>(&self, row: &'a Row, index: I) -> Result<T, QueryError>
+    where
+        I: RowIndex + fmt::Display,
+        T: FromSql<'a>,
+    {
+        let Raw { ty, raw } = row.try_get::<_, Raw<'a>>(&index)?;
+        self.look_up(std::iter::once(&ty)).await?;
+        let Some(ty) = self.types.resolved(&ty) else {
+            return Ok(row.try_get(index)?);
+        };
+        if !T::accepts(&ty) {
+            return Err(QueryError::Column { column: index.to_string(), error: Box::new(WrongType::new::<T>(ty)) });
+        }
+        T::from_sql_nullable(&ty, raw).map_err(|error| QueryError::Column { column: index.to_string(), error })
+    }
+}
+
+// A type tokio-postgres knows only by its name, as the client looked it up: its schema and name, and
+// the type as a multirange of its subtype where it is a multirange type.
 #[derive(Debug)]
-struct DeclaredMultirange {
+struct Entry {
     schema: String,
     name: String,
-    ty: Type,
+    multirange: Option<Type>,
 }
 
 /// The types clients looked up that tokio-postgres does not know whole: the multirange types a
 /// schema declares, which it knows only by their names, with their subtypes, by OID and checked
-/// against their schemas and names. A clone shares what it holds, so one made beside a pool serves
-/// each of its connections, and each type is looked up once.
+/// against their schemas and names, and the other types it knows only by their names, as no
+/// multiranges. A clone shares what it holds, so one made beside a pool serves each of its
+/// connections, and each type is looked up once.
 #[derive(Debug, Clone, Default)]
 pub struct TypeCache {
-    multiranges: Arc<RwLock<HashMap<u32, DeclaredMultirange>>>,
+    entries: Arc<RwLock<HashMap<u32, Entry>>>,
 }
 
 impl TypeCache {
@@ -177,20 +270,41 @@ impl TypeCache {
         Self::default()
     }
 
-    // A multirange type a schema declares as looked up, if it was.
-    fn multirange(&self, ty: &Type) -> Option<Type> {
-        let known = self.multiranges.read().unwrap_or_else(PoisonError::into_inner);
+    // Whether the types hold a type tokio-postgres knows only by its name, as looked up, and the
+    // type as a multirange of its subtype where it is one.
+    fn entry(&self, ty: &Type) -> Option<Option<Type>> {
+        let known = self.entries.read().unwrap_or_else(PoisonError::into_inner);
         known
             .get(&ty.oid())
             .filter(|item| item.schema == ty.schema() && item.name == ty.name())
-            .map(|item| item.ty.clone())
+            .map(|item| item.multirange.clone())
+    }
+
+    // Each type tokio-postgres knows only by its name that a type is built from and these types
+    // lack, added to `unknown` once.
+    fn unknown(&self, ty: &Type, unknown: &mut Vec<Type>) {
+        match ty.kind() {
+            Kind::Simple => {
+                if Type::from_oid(ty.oid()).is_none()
+                    && self.entry(ty).is_none()
+                    && !unknown.iter().any(|item| item.oid() == ty.oid())
+                {
+                    unknown.push(ty.clone());
+                }
+            }
+            Kind::Array(inner) | Kind::Domain(inner) | Kind::Range(inner) | Kind::Multirange(inner) => {
+                self.unknown(inner, unknown)
+            }
+            Kind::Composite(fields) => fields.iter().for_each(|field| self.unknown(field.type_(), unknown)),
+            _ => {}
+        }
     }
 
     // A type with each multirange type a schema declares that it is built from, and that was looked
     // up, as a multirange of its subtype; none where it holds no such type.
     fn resolved(&self, ty: &Type) -> Option<Type> {
         let kind = match ty.kind() {
-            Kind::Simple => return self.multirange(ty),
+            Kind::Simple => return self.entry(ty).flatten(),
             Kind::Array(inner) => Kind::Array(self.resolved(inner)?),
             Kind::Domain(inner) => Kind::Domain(self.resolved(inner)?),
             Kind::Range(inner) => Kind::Range(self.resolved(inner)?),
@@ -211,39 +325,6 @@ impl TypeCache {
             _ => return None,
         };
         Some(Type::new(ty.name().to_owned(), ty.oid(), kind, ty.schema().to_owned()))
-    }
-
-    // Whether a type, or one it is built from, is one of the named multirange types and not looked
-    // up.
-    fn undeclared(&self, ty: &Type, names: &[(&str, &str)]) -> bool {
-        match ty.kind() {
-            Kind::Simple => names.contains(&(ty.schema(), ty.name())) && self.multirange(ty).is_none(),
-            Kind::Array(inner) | Kind::Domain(inner) | Kind::Range(inner) | Kind::Multirange(inner) => {
-                self.undeclared(inner, names)
-            }
-            Kind::Composite(fields) => fields.iter().any(|field| self.undeclared(field.type_(), names)),
-            _ => false,
-        }
-    }
-
-    /// A query parameter sent as the statement's type for it, with the types looked up.
-    pub fn parameter<'a>(&'a self, value: &'a (dyn ToSql + Sync)) -> Resolved<'a> {
-        Resolved { value, types: self }
-    }
-
-    /// Reads a column of a row, by position or name, with the types looked up. A value that fails
-    /// to read fails as the column.
-    pub fn read_column<'a, I, T>(&self, row: &'a Row, index: I) -> Result<T, QueryError>
-    where
-        I: RowIndex + fmt::Display,
-        T: FromSql<'a>,
-    {
-        let Raw { ty, raw } = row.try_get::<_, Raw<'a>>(&index)?;
-        let ty = self.resolved(&ty).unwrap_or(ty);
-        if !T::accepts(&ty) {
-            return Err(QueryError::Column { column: index.to_string(), error: Box::new(WrongType::new::<T>(ty)) });
-        }
-        T::from_sql_nullable(&ty, raw).map_err(|error| QueryError::Column { column: index.to_string(), error })
     }
 }
 
@@ -291,37 +372,4 @@ impl ToSql for Resolved<'_> {
             None => self.value.encode_format(ty),
         }
     }
-}
-
-/// Looks up the multirange types a schema declares that a statement reads or writes, which
-/// tokio-postgres knows only by their names: `names` holds each one's schema and name, and `lookup`
-/// is a query whose columns are each one's range type and then it. A type the client's types hold
-/// is not looked up again.
-pub async fn declare_multiranges<C: AsClient>(
-    client: &Client<C>,
-    statement: &Statement,
-    lookup: &str,
-    names: &[(&str, &str)],
-) -> Result<(), tokio_postgres::Error> {
-    let types = client.types();
-    let mut used = statement.params().iter().chain(statement.columns().iter().map(|column| column.type_()));
-    if !used.any(|ty| types.undeclared(ty, names)) {
-        return Ok(());
-    }
-    let found = client.prepare(lookup).await?;
-    let mut known = types.multiranges.write().unwrap_or_else(PoisonError::into_inner);
-    for pair in found.columns().chunks(2) {
-        let [range, multirange] = pair else { continue };
-        let Kind::Range(subtype) = range.type_().kind() else { continue };
-        let ty = multirange.type_();
-        known.insert(
-            ty.oid(),
-            DeclaredMultirange {
-                schema: ty.schema().to_owned(),
-                name: ty.name().to_owned(),
-                ty: Type::new(ty.name().to_owned(), ty.oid(), Kind::Multirange(subtype.clone()), ty.schema().to_owned()),
-            },
-        );
-    }
-    Ok(())
 }

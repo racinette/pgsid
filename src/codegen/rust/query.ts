@@ -55,7 +55,6 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
-import { qualifiedParts } from './expression.js'
 
 export interface RustQueryDiagnostic {
   code:
@@ -172,19 +171,12 @@ const reachedTypes = (analysis: QueryAnalysisItem, roots: readonly number[]): De
   return [...reached.values()]
 }
 
-// The multirange types a schema declares that the given types are built from, with their range
-// types, by their quoted names. tokio-postgres knows the six built-in ones.
-const declaredMultiranges = (
-  analysis: QueryAnalysisItem,
-  roots: readonly number[],
-): { name: string; range: string }[] => {
-  const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-  return reachedTypes(analysis, roots).flatMap((type) =>
-    type.kind === 'multirange' && !type.name.startsWith('pg_catalog.')
-      ? [{ name: type.name, range: types.get(type.range)!.name }]
-      : [],
+// Whether the given types are built from a multirange type a schema declares, which tokio-postgres
+// knows only by its name. It knows the six built-in ones.
+const declaredMultirange = (analysis: QueryAnalysisItem, roots: readonly number[]): boolean =>
+  reachedTypes(analysis, roots).some(
+    (type) => type.kind === 'multirange' && !type.name.startsWith('pg_catalog.'),
   )
-}
 
 // aclitem has no binary input or output. tokio-postgres reads every column in binary, and sends a
 // value inside an array, a record or a domain in binary, where the generated aclitem value writes
@@ -332,18 +324,16 @@ function queryItems(
   const queryError = rust.path(...values(context, 'QueryError'))
   // A multirange type a schema declares is one tokio-postgres knows only by its name; the query
   // prepares its statement and, unless the client's types hold it, looks such a type's subtype up
-  // through its range type first. A parameter or column built from one is sent or read through
-  // the client's types.
+  // first. A parameter built from one is sent through the client's types, and a row holding one is
+  // read through the client.
   const parameterOids = analysis.description?.parameterTypeOids ?? []
   const columnOids = analysis.description?.columnTypeOids ?? []
-  const multiranges = declaredMultiranges(analysis, [...parameterOids, ...columnOids])
+  const declared = declaredMultirange(analysis, [...parameterOids, ...columnOids])
   const declaredParameter = (index: number) =>
-    parameterOids[index] !== undefined &&
-    declaredMultiranges(analysis, [parameterOids[index]]).length > 0
+    parameterOids[index] !== undefined && declaredMultirange(analysis, [parameterOids[index]])
   const declaredColumn = (index: number) =>
-    columnOids[index] !== undefined && declaredMultiranges(analysis, [columnOids[index]]).length > 0
-  const types = rust.method(rust.ident('client'), 'types')
-  const prepared: RustStatement[] = multiranges.length
+    columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
+  const prepared: RustStatement[] = declared
     ? [
         rust.let(
           'statement',
@@ -352,20 +342,10 @@ function queryItems(
         rust.expression(
           rust.try(
             rust.await(
-              rust.call(
-                rust.expressionPath(...values(context, 'declare_multiranges')),
+              rust.method(
                 rust.ident('client'),
+                'look_up_statement',
                 rust.ref_(rust.ident('statement')),
-                rust.string(
-                  `SELECT ${multiranges.map((item) => `NULL::${item.range}, NULL::${item.name}`).join(', ')}`,
-                ),
-                rust.ref_({
-                  kind: 'array',
-                  items: multiranges.map((item) => ({
-                    kind: 'tuple',
-                    items: qualifiedParts(item.name).map((part) => rust.string(part)),
-                  })),
-                }),
               ),
             ),
           ),
@@ -382,34 +362,40 @@ function queryItems(
         rust.method(
           rust.ident('client'),
           method,
-          multiranges.length ? rust.ref_(rust.ident('statement')) : rust.ident(sqlName),
+          declared ? rust.ref_(rust.ident('statement')) : rust.ident(sqlName),
           rust.ref_({
             kind: 'array',
             items: parameters.map((item, index) => {
               const value = rust.ref_(rust.field(rust.ident('params'), item.field))
               return declaredParameter(index)
-                ? rust.ref_(rust.method(types, 'parameter', value))
+                ? rust.ref_(rust.method(rust.ident('client'), 'parameter', value))
                 : value
             }),
           }),
         ),
       ),
     )
-  const functionItem = (result: RustType, body: RustExpression[], doc: string): RustItem => ({
+  const clientParameter = {
+    pattern: rust.binding('client'),
+    type: rust.ref({
+      kind: 'path',
+      path: values(context, 'Client'),
+      generics: [{ kind: 'impl', bounds: [rust.path(...values(context, 'AsClient'))] }],
+    }),
+  }
+  const functionItem = (
+    result: RustType,
+    body: RustExpression[],
+    doc: string,
+    statements: RustStatement[] = [],
+  ): RustItem => ({
     kind: 'fn',
     name: rustFieldName(analysis.query.name),
     visibility: 'pub',
     async: true,
     doc,
     parameters: [
-      {
-        pattern: rust.binding('client'),
-        type: rust.ref({
-          kind: 'path',
-          path: values(context, 'Client'),
-          generics: [{ kind: 'impl', bounds: [rust.path(...values(context, 'AsClient'))] }],
-        }),
-      },
+      clientParameter,
       ...(parameters.length
         ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
         : []),
@@ -418,6 +404,7 @@ function queryItems(
     body: [
       ...checks,
       ...prepared,
+      ...statements,
       ...body.map((expression, index) =>
         index === body.length - 1 ? rust.return(expression) : rust.expression(expression),
       ),
@@ -604,12 +591,15 @@ function queryItems(
     groupColumns,
   )
   const columnType = (index: number) => nullableRustType(setTypes[index]!, notNull[index]!)
-  // A column built from a multirange type a schema declares is read through the client's types.
+  // A row with a column built from a multirange type a schema declares is read through the
+  // client, which looks the row's types up where its types lack them.
   const typed = outputNames.some((_, index) => declaredColumn(index))
   const readColumn = (index: number): RustExpression =>
     rust.try(
       declaredColumn(index)
-        ? rust.method(rust.ident('types'), 'read_column', rust.ident('row'), rust.number(index))
+        ? rust.await(
+            rust.method(rust.ident('client'), 'read_column', rust.ident('row'), rust.number(index)),
+          )
         : rust.method(rust.ident('row'), 'try_get', rust.number(index)),
     )
   // A group's field takes the place of its first column.
@@ -651,22 +641,28 @@ function queryItems(
           kind: 'fn',
           name: 'from_row',
           visibility: 'pub',
+          async: typed,
           doc: typed
-            ? "Reads a row of the query, by position, with a client's types."
+            ? "Reads a row of the query, by position, looking its types up through the client where the client's types lack them."
             : 'Reads a row of the query, by position.',
           parameters: [
+            ...(typed ? [clientParameter] : []),
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
-            ...(typed
-              ? [
-                  {
-                    pattern: rust.binding('types'),
-                    type: rust.ref(rust.path(...values(context, 'TypeCache'))),
-                  },
-                ]
-              : []),
           ],
           result: rust.generic('Result', rust.path('Self'), queryError),
           body: [
+            // The row's types are looked up at once, so reading each column looks nothing up.
+            ...(typed
+              ? [
+                  rust.expression(
+                    rust.try(
+                      rust.await(
+                        rust.method(rust.ident('client'), 'look_up_row', rust.ident('row')),
+                      ),
+                    ),
+                  ),
+                ]
+              : []),
             ...[...grouped]
               .sort((left, right) => left - right)
               .map((index) => ({
@@ -688,33 +684,89 @@ function queryItems(
     },
   )
   const row = rust.path(rowName)
-  const fromRow: RustExpression = typed
-    ? {
-        kind: 'closure',
-        parameters: [{ pattern: rust.binding('row') }],
-        body: rust.call(rust.expressionPath(rowName, 'from_row'), rust.ident('row'), types),
-      }
-    : rust.expressionPath(rowName, 'from_row')
+  const fromRow = rust.expressionPath(rowName, 'from_row')
+  // A row read through the client is read in turn, each awaited.
+  const readRow = (value: RustExpression): RustExpression =>
+    rust.try(rust.await(rust.call(fromRow, rust.ident('client'), value)))
+  const rows = rust.let('rows', call('query'))
   if (command === 'one') {
     items.push(
-      functionItem(
-        rust.option(row),
-        [
-          rust.method(
-            rust.method(rust.method(call('query'), 'first'), 'map', fromRow),
-            'transpose',
+      typed
+        ? functionItem(
+            rust.option(row),
+            [
+              {
+                kind: 'match',
+                value: rust.method(rust.ident('rows'), 'first'),
+                arms: [
+                  {
+                    pattern: { kind: 'tuple-struct', path: ['Some'], items: [rust.binding('row')] },
+                    body: rust.call(
+                      rust.ident('Ok'),
+                      rust.call(rust.ident('Some'), readRow(rust.ident('row'))),
+                    ),
+                  },
+                  {
+                    pattern: { kind: 'path', path: ['None'] },
+                    body: rust.call(rust.ident('Ok'), rust.ident('None')),
+                  },
+                ],
+              },
+            ],
+            `Runs ${analysis.query.name} and reads its first row, if it returns one.`,
+            [rows],
+          )
+        : functionItem(
+            rust.option(row),
+            [
+              rust.method(
+                rust.method(rust.method(call('query'), 'first'), 'map', fromRow),
+                'transpose',
+              ),
+            ],
+            `Runs ${analysis.query.name} and reads its first row, if it returns one.`,
           ),
-        ],
-        `Runs ${analysis.query.name} and reads its first row, if it returns one.`,
-      ),
     )
   } else {
     items.push(
-      functionItem(
-        rust.vec(row),
-        [rust.method(rust.method(rust.method(call('query'), 'iter'), 'map', fromRow), 'collect')],
-        `Runs ${analysis.query.name} and reads its rows.`,
-      ),
+      typed
+        ? functionItem(
+            rust.vec(row),
+            [rust.call(rust.ident('Ok'), rust.ident('read'))],
+            `Runs ${analysis.query.name} and reads its rows.`,
+            [
+              rows,
+              rust.let(
+                'read',
+                rust.call(
+                  rust.expressionPath('Vec', 'with_capacity'),
+                  rust.method(rust.ident('rows'), 'len'),
+                ),
+                undefined,
+                true,
+              ),
+              {
+                kind: 'for',
+                pattern: rust.binding('row'),
+                iterable: rust.ref_(rust.ident('rows')),
+                body: [
+                  rust.expression(
+                    rust.method(rust.ident('read'), 'push', readRow(rust.ident('row'))),
+                  ),
+                ],
+              },
+            ],
+          )
+        : functionItem(
+            rust.vec(row),
+            [
+              rust.method(
+                rust.method(rust.method(call('query'), 'iter'), 'map', fromRow),
+                'collect',
+              ),
+            ],
+            `Runs ${analysis.query.name} and reads its rows.`,
+          ),
     )
   }
   return items

@@ -221,7 +221,8 @@ use db::pgsid::{CheckError, CheckValue, Client};
 use queries::users::{create_user, CreateUserParams};
 
 // inside an async function, with a connected tokio_postgres::Client, wrapped
-// with the types it looks up, which its transactions share
+// with the types it looks up as it first reads or writes them (a multirange a
+// schema declares), which its transactions share
 let mut client = Client::new(client);
 let params = CreateUserParams { email: "ada@example.com".into(), age: Some(36) };
 let user = create_user(&client, &params).await?;

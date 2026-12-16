@@ -954,19 +954,29 @@ function tableItems(
           kind: 'fn',
           name: 'from_row',
           visibility: 'pub',
+          async: typed.some(Boolean),
           doc: typed.some(Boolean)
-            ? "Reads a row holding these columns, by name, with a client's types."
+            ? "Reads a row holding these columns, by name, looking its types up through the client where the client's types lack them."
             : 'Reads a row holding these columns, by name.',
           parameters: [
-            { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
             ...(typed.some(Boolean)
               ? [
                   {
-                    pattern: rust.binding('types'),
-                    type: rust.ref(rust.path(...rustValuesPath(context), 'TypeCache')),
+                    pattern: rust.binding('client'),
+                    type: rust.ref({
+                      kind: 'path' as const,
+                      path: [...rustValuesPath(context), 'Client'],
+                      generics: [
+                        {
+                          kind: 'impl' as const,
+                          bounds: [rust.path(...rustValuesPath(context), 'AsClient')],
+                        },
+                      ],
+                    }),
                   },
                 ]
               : []),
+            { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
           ],
           result: rust.generic(
             'Result',
@@ -976,6 +986,17 @@ function tableItems(
               : rust.path('tokio_postgres', 'Error'),
           ),
           body: [
+            ...(typed.some(Boolean)
+              ? [
+                  rust.expression(
+                    rust.try(
+                      rust.await(
+                        rust.method(rust.ident('client'), 'look_up_row', rust.ident('row')),
+                      ),
+                    ),
+                  ),
+                ]
+              : []),
             rust.return(
               rust.call(rust.ident('Ok'), {
                 kind: 'struct',
@@ -984,11 +1005,13 @@ function tableItems(
                   name: field,
                   value: rust.try(
                     typed[index]
-                      ? rust.method(
-                          rust.ident('types'),
-                          'read_column',
-                          rust.ident('row'),
-                          rust.string(column.name),
+                      ? rust.await(
+                          rust.method(
+                            rust.ident('client'),
+                            'read_column',
+                            rust.ident('row'),
+                            rust.string(column.name),
+                          ),
                         )
                       : rust.method(rust.ident('row'), 'try_get', rust.string(column.name)),
                   ),
