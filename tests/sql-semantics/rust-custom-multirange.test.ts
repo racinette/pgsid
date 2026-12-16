@@ -16,7 +16,8 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // reads and writes it as it does a built-in one: alone, inside an array, a record or a domain, over
 // a built-in subtype or an enum. A transaction holds its client's types, and so does another
 // client given them, so neither looks a type up again; a client with types of its own does, and so
-// does a table's row read from a statement run directly through such a client, once.
+// does a table's row read from a statement run directly through such a client, once, and so does
+// SQL the client runs itself, sending and returning such values with no other call.
 const schema = `CREATE TYPE floatrange AS RANGE (subtype = float8);
 CREATE TYPE mood AS ENUM ('calm', 'loud', 'wild');
 CREATE TYPE moodrange AS RANGE (subtype = mood);
@@ -141,6 +142,26 @@ async fn main() {
     phase(&first, "again").await;
     let row = Spans::from_row(&fresh, &rows[1]).await.unwrap();
     assert_eq!((row.id, row.f, row.m), (2, None, Some(Multirange(vec![]))));
+
+    // SQL run directly through a client whose types have looked nothing up sends and returns
+    // declared multiranges with no call but the query: the first statement looks its types up,
+    // the second, which the client prepared beforehand, looks nothing up.
+    phase(&first, "query").await;
+    let direct = Client::new(first.get_ref());
+    let rows = direct.query("SELECT $1::floatmultirange AS f, $2::moodmultirange AS m", &[&f, &m]).await.unwrap();
+    let back: Multirange<f64> = direct.read_column(&rows[0], "f").await.unwrap();
+    assert_eq!(back, sorted.clone());
+    let back: Multirange<Mood> = direct.read_column(&rows[0], 1).await.unwrap();
+    assert_eq!(back, m.clone());
+    phase(&first, "query again").await;
+    let statement = direct.prepare("SELECT $1::floatmultirange[] AS fs").await.unwrap();
+    let row = direct.query_one(&statement, &[&vec![Some(f.clone()), None]]).await.unwrap();
+    let back: Vec<Option<Multirange<f64>>> = direct.read_column(&row, 0).await.unwrap();
+    assert_eq!(back, vec![Some(sorted.clone()), None]);
+    assert_eq!(direct.execute("UPDATE spans SET f = $1 WHERE id = 2", &[&f]).await.unwrap(), 1);
+    let row = direct.query_opt("SELECT f FROM spans WHERE id = 2", &[]).await.unwrap().unwrap();
+    let back: Multirange<f64> = direct.read_column(&row, 0).await.unwrap();
+    assert_eq!(back, sorted.clone());
     println!("round trips");
 }
 `
@@ -226,6 +247,9 @@ sql:
       'phase raw',
       'lookup',
       'phase again',
+      'phase query',
+      'lookup',
+      'phase query again',
     ])
     // Clippy's default lints find nothing in the generated lookup either.
     if (spawnSync(cargo, ['clippy', '--version'], { encoding: 'utf8' }).status === 0) {

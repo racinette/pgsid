@@ -763,15 +763,7 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
     failures: &mut Vec<String>,
     outcomes: &mut [u32; 3],
 ) {
-    let params: Vec<_> = params.iter().map(|param| client.parameter(*param)).collect();
-    let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|param| param as &(dyn ToSql + Sync)).collect();
-    let theirs = match client.prepare(sql).await {
-        Ok(statement) => match client.look_up_statement(&statement).await {
-            Ok(()) => client.query_one(&statement, &params).await,
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(error),
-    };
+    let theirs = client.query_one(sql, params).await;
     match (ours, theirs) {
         (Ok(value), Ok(row)) => {
             outcomes[0] += 1;

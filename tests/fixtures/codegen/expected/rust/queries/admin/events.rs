@@ -3,8 +3,6 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 #![allow(dead_code)]
 
-use tokio_postgres::GenericClient as _;
-
 /// The SQL of GetEvent.
 pub const GET_EVENT_SQL: &str = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
 

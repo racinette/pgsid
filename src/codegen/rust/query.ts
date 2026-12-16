@@ -142,10 +142,6 @@ export function renderRustQueryModule(
     }
   }
   if (diagnostics.length) return { content: null, diagnostics }
-  // The functions run their statements through the client's tokio-postgres client, whose methods
-  // are GenericClient's.
-  if (items.some((item) => item.kind === 'fn'))
-    items.unshift({ kind: 'use', path: 'tokio_postgres::GenericClient as _' })
   // A crate calls some of its queries, so the rest are not reported as unused.
   return {
     content: printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }]),
@@ -322,36 +318,12 @@ function queryItems(
     })
 
   const queryError = rust.path(...values(context, 'QueryError'))
-  // A multirange type a schema declares is one tokio-postgres knows only by its name; the query
-  // prepares its statement and, unless the client's types hold it, looks such a type's subtype up
-  // first. A parameter built from one is sent through the client's types, and a row holding one is
-  // read through the client.
-  const parameterOids = analysis.description?.parameterTypeOids ?? []
+  // A multirange type a schema declares is one tokio-postgres knows only by its name. The client
+  // runs the statement with its types, looking such a type up where they lack it, and a row
+  // holding one is read through the client.
   const columnOids = analysis.description?.columnTypeOids ?? []
-  const declared = declaredMultirange(analysis, [...parameterOids, ...columnOids])
-  const declaredParameter = (index: number) =>
-    parameterOids[index] !== undefined && declaredMultirange(analysis, [parameterOids[index]])
   const declaredColumn = (index: number) =>
     columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
-  const prepared: RustStatement[] = declared
-    ? [
-        rust.let(
-          'statement',
-          rust.try(rust.await(rust.method(rust.ident('client'), 'prepare', rust.ident(sqlName)))),
-        ),
-        rust.expression(
-          rust.try(
-            rust.await(
-              rust.method(
-                rust.ident('client'),
-                'look_up_statement',
-                rust.ref_(rust.ident('statement')),
-              ),
-            ),
-          ),
-        ),
-      ]
-    : []
   const checks = inputs
     ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes, reads)
     : []
@@ -362,15 +334,12 @@ function queryItems(
         rust.method(
           rust.ident('client'),
           method,
-          declared ? rust.ref_(rust.ident('statement')) : rust.ident(sqlName),
+          rust.ident(sqlName),
           rust.ref_({
             kind: 'array',
-            items: parameters.map((item, index) => {
-              const value = rust.ref_(rust.field(rust.ident('params'), item.field))
-              return declaredParameter(index)
-                ? rust.ref_(rust.method(rust.ident('client'), 'parameter', value))
-                : value
-            }),
+            items: parameters.map((item) =>
+              rust.ref_(rust.field(rust.ident('params'), item.field)),
+            ),
           }),
         ),
       ),
@@ -403,7 +372,6 @@ function queryItems(
     result: rust.generic('Result', result, queryError),
     body: [
       ...checks,
-      ...prepared,
       ...statements,
       ...body.map((expression, index) =>
         index === body.length - 1 ? rust.return(expression) : rust.expression(expression),

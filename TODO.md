@@ -1044,9 +1044,13 @@ expression handled and another not; the suites mostly take one feature at a time
       is sent, and a column read, as the type the cache resolves, a declared multirange rebuilt as a
       multirange of its subtype. `from_row` of a query or table row holding one is async and takes
       the client, so it looks the row's types up on a cold cache; every other `from_row` is
-      unchanged. Raw statements go through `Client::read_column`, `Client::look_up_statement` and
-      `Client::parameter`; `QueryError::Column` is left only for a value that fails to read as the
-      type the client rebuilt. No global state remains.
+      unchanged. The client's own `prepare`, `query`, `query_one`, `query_opt` and `execute` take
+      SQL or a prepared statement (a sealed `pgsid::ToStatement`, since tokio-postgres's is sealed
+      and hides whether it was given a statement), look its types up and send each parameter with
+      them, so SQL run directly needs no other call; generated queries call them too.
+      `Client::read_column` reads such a column; `Client::look_up_statement` and
+      `Client::parameter` stay as the low-level helpers. `QueryError::Column` is left only for a
+      value that fails to read as the type the client rebuilt. No global state remains.
 
 ## After the release (not planned)
 

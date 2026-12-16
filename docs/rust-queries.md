@@ -45,9 +45,14 @@ and nothing is held outside the clients that share them.
 
 `Client::new` wraps a client with types of its own; `Client::with_types`
 wraps one with types it shares, such as one handle made beside a pool for each
-connection it hands out. A client dereferences to the tokio-postgres client or
-transaction it wraps, which runs any other statement; `get_ref`, `get_mut` and
-`into_inner` give the wrapped value itself. `transaction` begins a transaction,
+connection it hands out. A client runs SQL itself with `query`, `query_one`,
+`query_opt` and `execute`, which take SQL or a statement prepared already, as
+tokio-postgres's do, and `prepare`: each looks the statement's types up where
+the client's types lack them and sends every parameter with those types, so a
+declared multirange needs no other call. For anything else the client
+dereferences to the tokio-postgres client or transaction it wraps; `get_ref`,
+`get_mut` and `into_inner` give the wrapped value itself, which runs SQL
+without the client's types. `transaction` begins a transaction,
 or a nested one in a transaction, and `savepoint` a named nested one, each a
 client sharing the same types; `commit` and `rollback` end one.
 
@@ -55,16 +60,16 @@ A row a query returns, or a table's row, whose columns are built from a
 declared multirange is read by an async `from_row` that takes the client
 first, `from_row(&client, &row).await`, and looks the row's types up where the
 client's types lack them; every other `from_row` takes the row alone and reads
-it at once. A statement run directly reads such a column through
-`client.read_column(&row, index).await`, which looks its type up likewise, and
-sends such a parameter as `client.parameter(&value)` once
-`client.look_up_statement(&statement).await` has looked the prepared
-statement's types up. A value that fails to read from a column whose type the
-client rebuilt is `QueryError::Column`, naming the column; any other column
-fails as tokio-postgres fails it.
+it at once. A row of SQL the client runs itself reads such a column through
+`client.read_column(&row, index).await`, which looks its type up likewise. A
+value that fails to read from a column whose type the client rebuilt is
+`QueryError::Column`, naming the column; any other column fails as
+tokio-postgres fails it. Beneath these, `client.look_up_statement(&statement)`
+looks a prepared statement's types up and `client.parameter(&value)` sends a
+value with the client's types, for SQL run through the wrapped client.
 
 ```rust
-use db::pgsid::{Client, TypeCache};
+use db::pgsid::{Client, Multirange, TypeCache};
 
 // One connection, with types of its own.
 let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await?;
@@ -88,7 +93,10 @@ let transaction = client.transaction().await?;
 set_age(&transaction, &age).await?;
 transaction.rollback().await?;
 
-// A table's row holding a declared multirange, from a statement run directly.
+// SQL run directly, sending and reading a declared multirange, and a table's
+// row holding one.
+let rows = client.query("SELECT $1::floatmultirange AS f", &[&spans]).await?;
+let back: Multirange<f64> = client.read_column(&rows[0], "f").await?;
 let rows = client.query("SELECT id, f FROM spans", &[]).await?;
 let span = db::public::Spans::from_row(&client, &rows[0]).await?;
 ```

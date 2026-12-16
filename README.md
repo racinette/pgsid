@@ -230,6 +230,8 @@ let transaction = client.transaction().await?;
 let grace = CreateUserParams { email: "grace@example.com".into(), age: None };
 create_user(&transaction, &grace).await?;
 transaction.commit().await?;
+// SQL of its own runs through the client too, with the same types
+let removed = client.execute("DELETE FROM users WHERE age < $1", &[&18]).await?;
 
 let input = db::public::UsersCheckInput {
     email: CheckValue::Value("ada@example.com".into()),

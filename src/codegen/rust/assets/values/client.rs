@@ -84,8 +84,10 @@ impl<T: Transact + Send + ?Sized> Transact for Box<T> {
 }
 
 /// A tokio-postgres client or transaction that generated queries run through, with the types it
-/// looked up. It dereferences to the tokio-postgres client or transaction, which runs any other
-/// statement; a transaction it begins is a `Client` too, with the same types.
+/// looked up. Its `prepare`, `query`, `query_one`, `query_opt` and `execute` run SQL with those
+/// types, looking a statement's types up where they lack them; it dereferences to the
+/// tokio-postgres client or transaction for anything else, and `get_ref` gives it whole. A
+/// transaction it begins is a `Client` too, with the same types.
 #[derive(Debug, Clone)]
 pub struct Client<C> {
     client: C,
@@ -153,7 +155,110 @@ impl Client<Transaction<'_>> {
     }
 }
 
+/// A statement a [`Client`] runs: its SQL, which the client prepares, or a statement prepared
+/// already. This trait is sealed; `str`, `String` and `Statement` implement it, as they do
+/// tokio-postgres's.
+pub trait ToStatement: statement::Sealed {
+    #[doc(hidden)]
+    fn __statement(&self) -> statement::Given<'_>;
+}
+impl ToStatement for str {
+    fn __statement(&self) -> statement::Given<'_> {
+        statement::Given::Query(self)
+    }
+}
+impl ToStatement for String {
+    fn __statement(&self) -> statement::Given<'_> {
+        statement::Given::Query(self)
+    }
+}
+impl ToStatement for Statement {
+    fn __statement(&self) -> statement::Given<'_> {
+        statement::Given::Prepared(self)
+    }
+}
+
+mod statement {
+    use tokio_postgres::Statement;
+
+    pub trait Sealed {}
+    impl Sealed for str {}
+    impl Sealed for String {}
+    impl Sealed for Statement {}
+
+    // A statement as it is given: its SQL, or prepared already.
+    pub enum Given<'a> {
+        Query(&'a str),
+        Prepared(&'a Statement),
+    }
+}
+
 impl<C: AsClient> Client<C> {
+    /// Prepares a statement, looking its types up where the client's types lack them.
+    pub async fn prepare(&self, query: &str) -> Result<Statement, tokio_postgres::Error> {
+        let statement = self.client.as_client().prepare(query).await?;
+        self.look_up_statement(&statement).await?;
+        Ok(statement)
+    }
+
+    // The statement given, prepared where it is SQL, with its types looked up.
+    async fn prepared<T: ?Sized + ToStatement>(&self, statement: &T) -> Result<Statement, tokio_postgres::Error> {
+        match statement.__statement() {
+            statement::Given::Query(query) => self.prepare(query).await,
+            statement::Given::Prepared(statement) => {
+                self.look_up_statement(statement).await?;
+                Ok(statement.clone())
+            }
+        }
+    }
+
+    /// Runs a statement and returns its rows, as tokio-postgres does, with the client's types: the
+    /// statement's types are looked up where the client's types lack them, and each parameter is
+    /// sent as [`Client::parameter`] sends it. A column of a type the client rebuilds, a multirange
+    /// type a schema declares, is read through [`Client::read_column`].
+    pub async fn query<T: ?Sized + ToStatement>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, tokio_postgres::Error> {
+        let statement = self.prepared(statement).await?;
+        let params: Vec<Resolved<'_>> = params.iter().map(|value| self.parameter(*value)).collect();
+        self.client.as_client().query(&statement, &sent(&params)).await
+    }
+    /// Runs a statement that returns exactly one row, as [`Client::query`] does; any other number of
+    /// rows is an error.
+    pub async fn query_one<T: ?Sized + ToStatement>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Row, tokio_postgres::Error> {
+        let statement = self.prepared(statement).await?;
+        let params: Vec<Resolved<'_>> = params.iter().map(|value| self.parameter(*value)).collect();
+        self.client.as_client().query_one(&statement, &sent(&params)).await
+    }
+    /// Runs a statement that returns at most one row, as [`Client::query`] does; more rows are an
+    /// error.
+    pub async fn query_opt<T: ?Sized + ToStatement>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Option<Row>, tokio_postgres::Error> {
+        let statement = self.prepared(statement).await?;
+        let params: Vec<Resolved<'_>> = params.iter().map(|value| self.parameter(*value)).collect();
+        self.client.as_client().query_opt(&statement, &sent(&params)).await
+    }
+    /// Runs a statement and returns the number of rows it affected, with the client's types as
+    /// [`Client::query`] has them.
+    pub async fn execute<T: ?Sized + ToStatement>(
+        &self,
+        statement: &T,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, tokio_postgres::Error> {
+        let statement = self.prepared(statement).await?;
+        let params: Vec<Resolved<'_>> = params.iter().map(|value| self.parameter(*value)).collect();
+        self.client.as_client().execute(&statement, &sent(&params)).await
+    }
+
     /// Looks up the types a statement reads or writes that tokio-postgres does not know whole and
     /// the client's types lack, so that its parameters are sent through [`Client::parameter`].
     pub async fn look_up_statement(&self, statement: &Statement) -> Result<(), tokio_postgres::Error> {
@@ -326,6 +431,11 @@ impl TypeCache {
         };
         Some(Type::new(ty.name().to_owned(), ty.oid(), kind, ty.schema().to_owned()))
     }
+}
+
+// Parameters as tokio-postgres takes them.
+fn sent<'a>(params: &'a [Resolved<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
+    params.iter().map(|value| value as &(dyn ToSql + Sync)).collect()
 }
 
 // A column's type and its raw value, or `None` for NULL.
