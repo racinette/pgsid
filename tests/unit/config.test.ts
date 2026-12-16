@@ -641,7 +641,28 @@ describe('config schema', () => {
   })
 
   it('rejects missing schema', () => {
-    expect(() => parseConfigString(`sql: { paths: [] }`)).toThrow()
+    expect(() => parseConfigString(`sql: { paths: [] }`)).toThrow(
+      'at schema: Required, but missing',
+    )
+  })
+
+  it('says a required key is missing beside the misspelling that stands for it', () => {
+    let message = ''
+    try {
+      parseConfigString('schemas: migrations/*.sql\n', 'pgsid.yaml')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toBe(
+      [
+        'Invalid config in pgsid.yaml:',
+        '  at schema: Required, but missing',
+        "  at the top level: Unrecognized key(s) in object: 'schemas'",
+      ].join('\n'),
+    )
+    expect(() =>
+      parseConfigString('schema: s.sql\nsql:\n  codegen:\n    go:\n      schema: {}\n'),
+    ).toThrow('at sql.codegen.go.schema.outDir: Required, but missing')
   })
 
   it('says how to write an empty object for a key without a value', () => {

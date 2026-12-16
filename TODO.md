@@ -1051,6 +1051,11 @@ expression handled and another not; the suites mostly take one feature at a time
       `Client::read_column` reads such a column; `Client::look_up_statement` and
       `Client::parameter` stay as the low-level helpers. `QueryError::Column` is left only for a
       value that fails to read as the type the client rebuilt. No global state remains.
+- [x] Found by the release walk-through of the packed build: misspelling the top-level `schema` as
+      `schemas` reported `at schema: Invalid input` beside the unrecognized key, since a key taking a
+      string or a list is a union and zod words a missing one as no form matching. A missing
+      required key, also one of several forms, says `Required, but missing`. Tested in the config
+      suite with the misspelling and with a missing nested key.
 
 ## After the release (not planned)
 
