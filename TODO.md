@@ -54,7 +54,7 @@ again on every run.
       each target binds every CHECK again (about 20 s each) and parses the checks' Rust again (about 17 s
       each); finding composite types scans every definition (8 s, growing with tables times types).
       (Now 128 s for both, 127 s TypeScript, 101 s Go, output byte-identical.)
-- [ ] Large projects, next: a build of both took 112 s (TypeScript's schema render 56 s), then 96 s
+- [x] Large projects, next: a build of both took 112 s (TypeScript's schema render 56 s), then 96 s
       (47 s): the Rust parser no longer copies each tree once per node above it, and emitting an
       evaluator reads a builtin by its signature instead of scanning them all. Medians of five runs
       of the built project, both targets / TypeScript alone / Go alone: 96.1 / 72.0 / 68.1 s at the
@@ -78,7 +78,9 @@ again on every run.
       the binder's work for each check and folding with the evaluator, no function in it taking
       above 0.5 s of its own. Translating to Go 6.2 s and splitting the TypeScript 5.8 s, each
       mostly the one print of the output now; Go's schema render prints its files through the Go
-      AST bridge, 3.9 s.
+      AST bridge, 3.9 s. Accepted as done (2026-12-16): the checks' Rust stays printed and parsed
+      again by the translator, its one way in, rather than handing the translations the generator's
+      tree through a second entry that would have to agree with the first.
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)
