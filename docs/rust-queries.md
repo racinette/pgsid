@@ -15,14 +15,68 @@ reader of each type a writing query's parameter has whose reading may fail.
 
 A query has its SQL as a constant, a struct of its parameters where it takes
 any, a struct of its row where it returns one, and an async function that runs
-it through any tokio-postgres client, a connection or a transaction alike. A
-query returning one row gives the first row the server returns, or none; one
-returning many gives every row in order; one executing gives nothing, or the
-number of rows it affected. Every function fails with one error type: the
-database's error, which also carries a value that failed to read; a statement
-left unsent because the server would refuse it, for a constraint a row it
-writes fails or a parameter the server cannot read; or a row that no member of
-one of the query's groups describes.
+it through the values module's client, which wraps a tokio-postgres client or
+transaction. A query returning one row gives the first row the server returns,
+or none; one returning many gives every row in order; one executing gives
+nothing, or the number of rows it affected. Every function fails with one error
+type: the database's error, which also carries a value that failed to read; a
+value that failed to read from a column whose type the client looked up; a
+statement left unsent because the server would refuse it, for a constraint a
+row it writes fails or a parameter the server cannot read; or a row that no
+member of one of the query's groups describes.
+
+## The client
+
+Every query function takes `&pgsid::Client<C>`, where `C` is a tokio-postgres
+client or transaction, a reference to one, or a box holding one. The client
+holds the types it looked up that tokio-postgres does not know whole: a
+multirange type a schema declares, which tokio-postgres knows only by its name,
+without its subtype. A query whose parameters or columns are built from one
+prepares its statement and, the first time its client's types lack the type,
+looks its subtype up through a query whose columns are its range type and then
+it; the values are then sent and read as the client's types resolve them. The
+types are a handle, `pgsid::TypeCache`, which its clones share and which each
+entry holds by OID, checked against the type's schema and name, so a type found
+under another name is looked up again. No query needs to be told about them,
+and nothing is held outside the clients that share them.
+
+`Client::new` wraps a client with types of its own; `Client::with_types`
+wraps one with types it shares, such as one handle made beside a pool for each
+connection it hands out. A client dereferences to the tokio-postgres client or
+transaction it wraps, which runs any other statement; `get_ref`, `get_mut` and
+`into_inner` give the wrapped value itself. `transaction` begins a transaction,
+or a nested one in a transaction, and `savepoint` a named nested one, each a
+client sharing the same types; `commit` and `rollback` end one. A row a query
+returns, or a table's row, whose columns are built from a declared multirange
+is read by `from_row` with the types, and a statement run directly sends such
+a value through `TypeCache::parameter` and reads one through
+`TypeCache::read_column`.
+
+```rust
+use db::pgsid::{Client, TypeCache};
+
+// One connection, with types of its own.
+let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await?;
+tokio::spawn(connection);
+let mut client = Client::new(client);
+let user = create_user(&client, &params).await?;
+
+// A transaction shares the client's types.
+let transaction = client.transaction().await?;
+set_age(&transaction, &age).await?;
+transaction.commit().await?;
+
+// Each connection a pool hands out shares one handle, so a type is looked up
+// once for the pool rather than once per connection. A deadpool-postgres
+// connection holds its tokio_postgres::Client two dereferences down.
+let types = TypeCache::new();
+let mut pooled = pool.get().await?;
+let mut client = Client::with_types(&mut **pooled, types.clone());
+let user = create_user(&client, &params).await?;
+let transaction = client.transaction().await?;
+set_age(&transaction, &age).await?;
+transaction.rollback().await?;
+```
 
 ## Checks before sending
 

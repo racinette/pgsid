@@ -12,8 +12,10 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // tokio-postgres knows a multirange type a schema declares only by its name, so the generated
 // Multirange could neither write nor read one. A query whose parameters or columns are built from
-// one looks its subtype up through its range type, once, and then reads and writes it as it does a
-// built-in one: alone, inside an array, a record or a domain, over a built-in subtype or an enum.
+// one looks its subtype up through its range type, once for the types its client holds, and then
+// reads and writes it as it does a built-in one: alone, inside an array, a record or a domain, over
+// a built-in subtype or an enum. A transaction holds its client's types, and so does another
+// client given them, so neither looks a type up again; a client with types of its own does.
 const schema = `CREATE TYPE floatrange AS RANGE (subtype = float8);
 CREATE TYPE mood AS ENUM ('calm', 'loud', 'wild');
 CREATE TYPE moodrange AS RANGE (subtype = mood);
@@ -39,19 +41,28 @@ mod queries {
 
 use std::ops::Bound;
 
-use db::pgsid::{Multirange, Range};
-use db::public::{CalmSpans, Mood, Spanned};
+use db::pgsid::{Client, Multirange, QueryError, Range, TypeCache};
+use db::public::{CalmSpans, Mood, Spanned, Spans};
 use queries::spans as q;
 
 fn span(lower: Bound<f64>, upper: Bound<f64>) -> Range<f64> {
     Range::Bounds { lower, upper }
 }
 
+async fn connect(url: &str) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls).await.unwrap();
+    tokio::spawn(connection);
+    client
+}
+
+// Marks where the run is, among the lookups the server receives.
+async fn phase(client: &tokio_postgres::Client, name: &str) {
+    client.simple_query(&format!("SELECT 'phase {name}'")).await.unwrap();
+}
+
 #[tokio::main]
 async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
-    let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
-    tokio::spawn(connection);
     let f = Multirange(vec![
         span(Bound::Included(5.5), Bound::Excluded(8.0)),
         span(Bound::Unbounded, Bound::Included(1.0)),
@@ -70,8 +81,7 @@ async fn main() {
         s: Some(Spanned { f: Some(f.clone()), label: Some("x".to_owned()) }),
         d: Some(CalmSpans(f.clone())),
     };
-    for _ in 0..2 {
-        let row = q::echo(&client, &echo).await.unwrap().unwrap();
+    let echoed = |row: q::EchoRow| {
         assert_eq!(row.f, Some(sorted.clone()));
         assert_eq!(row.ft.as_deref(), Some("{(,1],[5.5,9]}"));
         assert_eq!(row.m, Some(m.clone()));
@@ -79,13 +89,54 @@ async fn main() {
         assert_eq!(row.s, Some(Spanned { f: Some(sorted.clone()), label: Some("x".to_owned()) }));
         assert_eq!(row.d, Some(sorted.clone()));
         assert_eq!(row.dt.as_deref(), Some("{(,1],[5.5,9]}"));
+    };
+
+    // A client with types of its own looks the types up on its first query, once.
+    let mut first = Client::new(connect(&url).await);
+    phase(&first, "fresh").await;
+    for _ in 0..2 {
+        echoed(q::echo(&first, &echo).await.unwrap().unwrap());
     }
-    q::keep(&client, &q::KeepParams { id: 1, f: Some(f.clone()), m: Some(m.clone()) }).await.unwrap();
-    q::keep(&client, &q::KeepParams { id: 2, f: None, m: Some(Multirange(vec![])) }).await.unwrap();
-    let kept = q::kept(&client).await.unwrap();
+
+    // A transaction, and a savepoint in it, share the client's types.
+    phase(&first, "transaction").await;
+    let mut transaction = first.transaction().await.unwrap();
+    q::keep(&transaction, &q::KeepParams { id: 1, f: Some(f.clone()), m: Some(m.clone()) }).await.unwrap();
+    let savepoint = transaction.savepoint("nested").await.unwrap();
+    q::keep(&savepoint, &q::KeepParams { id: 3, f: Some(f.clone()), m: None }).await.unwrap();
+    assert_eq!(q::kept(&savepoint).await.unwrap().len(), 2);
+    savepoint.rollback().await.unwrap();
+    q::keep(&transaction, &q::KeepParams { id: 2, f: None, m: Some(Multirange(vec![])) }).await.unwrap();
+    transaction.commit().await.unwrap();
+
+    // Another connection given the same types looks nothing up, as a query or as a table's row.
+    phase(&first, "shared").await;
+    let types: TypeCache = first.types().clone();
+    let mut other = connect(&url).await;
+    let second = Client::with_types(&other, types.clone());
+    echoed(q::echo(&second, &echo).await.unwrap().unwrap());
+    let kept = q::kept(&second).await.unwrap();
     assert_eq!(kept.len(), 2);
-    assert_eq!((kept[0].f.clone(), kept[0].m.clone()), (Some(sorted.clone()), Some(m.clone())));
-    assert_eq!((kept[1].f.clone(), kept[1].m.clone()), (None, Some(Multirange(vec![]))));
+    assert_eq!((kept[0].id, kept[0].f.clone(), kept[0].m.clone()), (1, Some(sorted.clone()), Some(m.clone())));
+    assert_eq!((kept[1].id, kept[1].f.clone(), kept[1].m.clone()), (2, None, Some(Multirange(vec![]))));
+    let rows = second.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
+    let row = Spans::from_row(&rows[0], second.types()).unwrap();
+    assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
+
+    // Types of its own look the types up again, on the same connection, here in a transaction.
+    phase(&first, "own").await;
+    let mut third = Client::new(&mut other);
+    let transaction = third.transaction().await.unwrap();
+    echoed(q::echo(&transaction, &echo).await.unwrap().unwrap());
+    transaction.rollback().await.unwrap();
+
+    // Types that never looked a type up fail to read it, as its column.
+    phase(&first, "unlooked").await;
+    let rows = first.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
+    match Spans::from_row(&rows[0], &TypeCache::new()) {
+        Err(QueryError::Column { column, .. }) => assert_eq!(column, "f"),
+        other => panic!("read without the types: {other:?}"),
+    }
     println!("round trips");
 }
 `
@@ -96,12 +147,21 @@ const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).sta
 let root: string
 let db: PGlite
 let server: Awaited<ReturnType<typeof servePglite>>
+const received: string[] = []
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-rust-custom-multirange-'))
   db = await PGlite.create()
   await db.exec(schema)
-  server = await servePglite(db)
+  // The lookups and the phases the program marks, in the order the server receives them.
+  server = await servePglite(db, (message) => {
+    const text = (start: number) => message.toString('utf8', start, message.indexOf(0, start))
+    // A Parse message holds its statement's name and then its query; a Query message its query.
+    if (message[0] === 0x50 && text(message.indexOf(0, 5) + 1).startsWith('SELECT NULL::'))
+      received.push('lookup')
+    if (message[0] === 0x51 && text(5).startsWith("SELECT 'phase "))
+      received.push(text(5).slice("SELECT '".length, -1))
+  })
 }, 120_000)
 
 afterAll(async () => {
@@ -111,7 +171,7 @@ afterAll(async () => {
 })
 
 it.skipIf(!cargoAvailable)(
-  'reads and writes multiranges a schema declares, alone and inside arrays, records and domains',
+  'reads and writes multiranges a schema declares, alone and inside arrays, records and domains, looking each up once for the types its clients share',
   async () => {
     await writeRustCrate(root, 'pgsid-rust-custom-multirange')
     await mkdir(join(root, 'queries'))
@@ -152,6 +212,15 @@ sql:
     })
     expect(result.stdout).toContain('round trips')
     expect(result.stderr).not.toContain('warning')
+    expect(received).toEqual([
+      'phase fresh',
+      'lookup',
+      'phase transaction',
+      'phase shared',
+      'phase own',
+      'lookup',
+      'phase unlooked',
+    ])
     // Clippy's default lints find nothing in the generated lookup either.
     if (spawnSync(cargo, ['clippy', '--version'], { encoding: 'utf8' }).status === 0) {
       const linted = await promisify(execFile)(cargo, ['clippy', '--offline', '--quiet'], {

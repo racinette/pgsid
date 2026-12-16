@@ -132,6 +132,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
+    let client = db::pgsid::Client::new(client);
     let mut failures = 0;
 
     let rows = list_account_payments(&client).await.unwrap();
@@ -262,7 +263,7 @@ async fn main() {
     }
     let mut client = client;
     let refused = set_price(&client, &SetPriceParams { price: price("-1"), name: Some("widget".to_owned()) }).await;
-    check!(failures, rejection(refused), Some(server(&mut client, &price("-1"), "widget").await));
+    check!(failures, rejection(refused), Some(server(client.get_mut(), &price("-1"), "widget").await));
     let unread = set_price(&client, &SetPriceParams { price: price("-1"), name: Some("a\0b".to_owned()) }).await;
     check!(
         failures,
@@ -270,7 +271,7 @@ async fn main() {
             Err(QueryError::Parameter { parameter, error }) => Some((parameter, error.code().to_owned(), error.message().to_owned())),
             _ => None,
         },
-        Some(("name", "22021".to_owned(), server(&mut client, &price("-1"), "a\0b").await))
+        Some(("name", "22021".to_owned(), server(client.get_mut(), &price("-1"), "a\0b").await))
     );
     let undecided = |error: QueryError| match error {
         QueryError::Database(error) => error.as_db_error().map(|db| db.constraint() == Some("products_price")).unwrap_or(false),

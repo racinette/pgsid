@@ -637,6 +637,7 @@ fn outcome<T>(result: Result<T, QueryError>) -> (bool, String) {
         }
         Err(QueryError::Check(other)) => (false, other.to_string()),
         Err(QueryError::NoMember { .. }) => (true, "no member".to_owned()),
+        Err(error @ QueryError::Column { .. }) => (true, error.to_string()),
     }
 }
 
@@ -652,8 +653,9 @@ macro_rules! case {
 #[tokio::main]
 async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
-    let (mut client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
+    let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
+    let mut client = db::pgsid::Client::new(client);
     client.batch_execute("INSERT INTO nn (a, k) VALUES (1, 5)").await.unwrap();
     case!(client, "InsertR1", db => insert_r1(&db, &InsertR1Params { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
     case!(client, "InsertPl", db => insert_pl(&db, &InsertPlParams { n: Some(0) }));

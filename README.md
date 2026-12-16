@@ -217,12 +217,18 @@ mod queries {
     pub mod users;
 }
 
-use db::pgsid::{CheckError, CheckValue};
+use db::pgsid::{CheckError, CheckValue, Client};
 use queries::users::{create_user, CreateUserParams};
 
-// inside an async function, with a connected tokio_postgres::Client
+// inside an async function, with a connected tokio_postgres::Client, wrapped
+// with the types it looks up, which its transactions share
+let mut client = Client::new(client);
 let params = CreateUserParams { email: "ada@example.com".into(), age: Some(36) };
 let user = create_user(&client, &params).await?;
+let transaction = client.transaction().await?;
+let grace = CreateUserParams { email: "grace@example.com".into(), age: None };
+create_user(&transaction, &grace).await?;
+transaction.commit().await?;
 
 let input = db::public::UsersCheckInput {
     email: CheckValue::Value("ada@example.com".into()),

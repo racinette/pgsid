@@ -47,7 +47,10 @@ excluding its value or unbounded, as the standard library's bound type
 expresses them. A range keeps the bounds it was built with; the server stores,
 and reads back, its canonical form, so a range read again may differ from the
 one written while describing the same values. A multirange is the list of its
-ranges, which the server sorts and merges.
+ranges, which the server sorts and merges. tokio-postgres knows a multirange
+type a schema declares only by its name, without its subtype, so a value of one
+moves through the client's types, which looked the subtype up (see
+[Rust queries](rust-queries.md#the-client)).
 
 ## Clocks
 

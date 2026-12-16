@@ -47,6 +47,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
+    let client = db::pgsid::Client::new(client);
     let echo = q::EchoParams {
         vs: Some(vec![Some(vector("b a:2 b:1")), None]),
         d: Some(Doc(vector("y x"))),

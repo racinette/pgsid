@@ -6,6 +6,7 @@
 
 mod bits;
 mod check;
+mod client;
 mod clock;
 mod dims;
 mod error;
@@ -19,6 +20,7 @@ mod temporal;
 
 pub use bits::BitString;
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
+pub use client::{declare_multiranges, AsClient, Client, Resolved, Transact, TypeCache};
 pub use clock::{Time, Timetz};
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
@@ -27,7 +29,7 @@ pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
-pub use range::{declare_multiranges, Multirange, Range};
+pub use range::{Multirange, Range};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
 

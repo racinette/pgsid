@@ -730,21 +730,23 @@ mod queries {
     pub mod values;
 }
 
-use db::pgsid::ExpressionError;
+use db::pgsid::{Client, ExpressionError};
 use expressions::values as e;
 use postgres_types::{FromSqlOwned, ToSql};
 use queries::values as q;
 
-async fn param<T: FromSqlOwned>(client: &tokio_postgres::Client, text: Option<&str>, ty: &str) -> T {
+// The comparisons run their SQL directly, through the client's types, which hold the multirange
+// the schema declares as a generated query looks it up.
+async fn param<T: FromSqlOwned>(client: &Client<&tokio_postgres::Client>, text: Option<&str>, ty: &str) -> T {
     let row = client
         .query_one(&format!("SELECT CAST($1::text AS {ty})"), &[&text])
         .await
         .unwrap_or_else(|error| panic!("{ty} {text:?}: {error}"));
-    row.try_get(0).unwrap_or_else(|error| panic!("{ty} {text:?}: {error:?}"))
+    client.types().read_column(&row, 0).unwrap_or_else(|error| panic!("{ty} {text:?}: {error:?}"))
 }
 
 async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
-    client: &tokio_postgres::Client,
+    client: &Client<&tokio_postgres::Client>,
     name: &str,
     sql: &str,
     params: &[&(dyn ToSql + Sync)],
@@ -752,11 +754,13 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
     failures: &mut Vec<String>,
     outcomes: &mut [u32; 3],
 ) {
-    let theirs = client.query_one(sql, params).await;
+    let params: Vec<_> = params.iter().map(|param| client.types().parameter(*param)).collect();
+    let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|param| param as &(dyn ToSql + Sync)).collect();
+    let theirs = client.query_one(sql, &params).await;
     match (ours, theirs) {
         (Ok(value), Ok(row)) => {
             outcomes[0] += 1;
-            match row.try_get::<_, V>(0) {
+            match client.types().read_column::<_, V>(&row, 0) {
                 Ok(expected) if expected == value => {}
                 expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
             }
@@ -771,7 +775,7 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
         }
         // A value its Rust type cannot hold fails as reading the server's value into that type fails.
         (Err(ExpressionError::Conversion(error)), Ok(row))
-            if row.try_get::<_, V>(0).err().and_then(|theirs| {
+            if client.types().read_column::<_, V>(&row, 0).err().and_then(|theirs| {
                 std::error::Error::source(&theirs).map(|cause| cause.to_string())
             }) == Some(error.to_string()) =>
         {
@@ -791,8 +795,9 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
 #[tokio::main]
 async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
-    let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
+    let (connected, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
+    let client = Client::new(&connected);
     // The comparisons run their SQL directly, so the multirange the schema declares is looked up
     // as a generated query looks it up.
     let declared = client.prepare("SELECT NULL::floatmultirange").await.unwrap();

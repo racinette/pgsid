@@ -1,9 +1,7 @@
 //! PostgreSQL's ranges and multiranges over any subtype.
 
-use std::collections::HashMap;
 use std::error::Error;
 use std::ops::Bound;
-use std::sync::{OnceLock, PoisonError, RwLock};
 
 use bytes::{Buf, BufMut, BytesMut};
 use postgres_protocol::types::{self as protocol, RangeBound};
@@ -38,77 +36,11 @@ fn range_subtype(ty: &Type) -> Option<&Type> {
         _ => None,
     }
 }
-// A multirange type a schema declares, which tokio-postgres knows only by its name: its schema,
-// its name and its subtype.
-struct DeclaredMultirange {
-    schema: String,
-    name: String,
-    subtype: Type,
-}
-
-// The multirange types a schema declares, by OID, with the subtypes their range types have, as the
-// queries using them looked them up.
-fn declared() -> &'static RwLock<HashMap<u32, DeclaredMultirange>> {
-    static DECLARED: OnceLock<RwLock<HashMap<u32, DeclaredMultirange>>> = OnceLock::new();
-    DECLARED.get_or_init(Default::default)
-}
-fn declared_subtype(ty: &Type) -> Option<Type> {
-    let known = declared().read().unwrap_or_else(PoisonError::into_inner);
-    known
-        .get(&ty.oid())
-        .filter(|item| item.schema == ty.schema() && item.name == ty.name())
-        .map(|item| item.subtype.clone())
-}
-
-// Whether a type, or one it is built from, is one of the named multirange types and not yet looked
-// up.
-fn undeclared(ty: &Type, names: &[(&str, &str)]) -> bool {
+// The subtype of a multirange type, or of a domain over one. A multirange type a schema declares
+// has its subtype once its client's types resolve it.
+fn multirange_subtype(ty: &Type) -> Option<&Type> {
     match ty.kind() {
-        Kind::Simple => {
-            names.contains(&(ty.schema(), ty.name())) && declared_subtype(ty).is_none()
-        }
-        Kind::Array(inner) | Kind::Domain(inner) | Kind::Range(inner) | Kind::Multirange(inner) => {
-            undeclared(inner, names)
-        }
-        Kind::Composite(fields) => fields.iter().any(|field| undeclared(field.type_(), names)),
-        _ => false,
-    }
-}
-
-/// Looks up the multirange types a schema declares that a statement reads or writes, which
-/// tokio-postgres knows only by their names: `names` holds each one's schema and name, and `lookup`
-/// is a query whose columns are each one's range type and then it. A type is looked up once, on
-/// the first statement that has it.
-pub async fn declare_multiranges(
-    client: &impl tokio_postgres::GenericClient,
-    statement: &tokio_postgres::Statement,
-    lookup: &str,
-    names: &[(&str, &str)],
-) -> Result<(), tokio_postgres::Error> {
-    let mut types = statement.params().iter().chain(statement.columns().iter().map(|column| column.type_()));
-    if !types.any(|ty| undeclared(ty, names)) {
-        return Ok(());
-    }
-    let found = client.prepare(lookup).await?;
-    let mut known = declared().write().unwrap_or_else(PoisonError::into_inner);
-    for pair in found.columns().chunks(2) {
-        let [range, multirange] = pair else { continue };
-        let Kind::Range(subtype) = range.type_().kind() else { continue };
-        let ty = multirange.type_();
-        known.insert(
-            ty.oid(),
-            DeclaredMultirange { schema: ty.schema().to_owned(), name: ty.name().to_owned(), subtype: subtype.clone() },
-        );
-    }
-    Ok(())
-}
-
-// The subtype of a multirange type, of one a schema declares as it was looked up, or of a domain
-// over one.
-fn multirange_subtype(ty: &Type) -> Option<Type> {
-    match ty.kind() {
-        Kind::Multirange(subtype) => Some(subtype.clone()),
-        Kind::Simple => declared_subtype(ty),
+        Kind::Multirange(subtype) => Some(subtype),
         Kind::Domain(base) => multirange_subtype(base),
         _ => None,
     }
@@ -198,7 +130,7 @@ impl<'a, T: FromSql<'a>> FromSql<'a> for Multirange<T> {
             }
             let length = usize::try_from(raw.get_i32()).map_err(|_| "invalid multirange")?;
             let (item, rest) = raw.split_at_checked(length).ok_or("invalid multirange")?;
-            ranges.push(Range::read(&subtype, item)?);
+            ranges.push(Range::read(subtype, item)?);
             raw = rest;
         }
         if !raw.is_empty() {
@@ -207,7 +139,7 @@ impl<'a, T: FromSql<'a>> FromSql<'a> for Multirange<T> {
         Ok(Self(ranges))
     }
     fn accepts(ty: &Type) -> bool {
-        multirange_subtype(ty).is_some_and(|subtype| <T as FromSql>::accepts(&subtype))
+        multirange_subtype(ty).is_some_and(<T as FromSql>::accepts)
     }
 }
 impl<T: ToSql> ToSql for Multirange<T> {
@@ -217,14 +149,14 @@ impl<T: ToSql> ToSql for Multirange<T> {
         for item in &self.0 {
             let start = out.len();
             out.put_i32(0);
-            item.write(&subtype, out)?;
+            item.write(subtype, out)?;
             let length = i32::try_from(out.len() - start - 4)?;
             out[start..start + 4].copy_from_slice(&length.to_be_bytes());
         }
         Ok(IsNull::No)
     }
     fn accepts(ty: &Type) -> bool {
-        multirange_subtype(ty).is_some_and(|subtype| <T as ToSql>::accepts(&subtype))
+        multirange_subtype(ty).is_some_and(<T as ToSql>::accepts)
     }
     to_sql_checked!();
 }

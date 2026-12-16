@@ -6,13 +6,15 @@ use std::fmt;
 use super::check::{CheckError, CheckEvaluation, CheckFailure, SqlError};
 
 /// A generated query's failure: the database's error, which includes a value that fails to read;
-/// a statement left unsent because the server would refuse it, for a constraint a row it writes or
-/// a value it reads as a domain fails, or for a parameter whose reading the server's input refuses,
-/// named by the query and with the error the server raises; or a row that no member of one of the
-/// query's row groups describes.
+/// a value that fails to read from a column whose type its client looked up, such as a multirange
+/// type a schema declares, named by its column's position or name; a statement left unsent because
+/// the server would refuse it, for a constraint a row it writes or a value it reads as a domain
+/// fails, or for a parameter whose reading the server's input refuses, named by the query and with
+/// the error the server raises; or a row that no member of one of the query's row groups describes.
 #[derive(Debug)]
 pub enum QueryError {
     Database(tokio_postgres::Error),
+    Column { column: String, error: Box<dyn Error + Sync + Send> },
     Check(CheckError),
     Parameter { parameter: &'static str, error: SqlError },
     NoMember { query: &'static str, group: &'static str },
@@ -22,6 +24,7 @@ impl fmt::Display for QueryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Database(error) => error.fmt(formatter),
+            Self::Column { column, error } => write!(formatter, "error deserializing column {column}: {error}"),
             Self::Check(error) => error.fmt(formatter),
             Self::Parameter { error, .. } => error.fmt(formatter),
             Self::NoMember { query, group } => write!(formatter, "{query}: the row is no member of {group}"),
@@ -32,6 +35,7 @@ impl Error for QueryError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Database(error) => Some(error),
+            Self::Column { error, .. } => Some(error.as_ref()),
             Self::Check(error) => Some(error),
             Self::Parameter { error, .. } => Some(error),
             Self::NoMember { .. } => None,

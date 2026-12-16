@@ -1031,6 +1031,15 @@ expression handled and another not; the suites mostly take one feature at a time
       result or inside an array, a record or a domain, which has no binary output or input, so the
       server fails every such exchange with 42883; an aclitem parameter is sent as its text, which
       works.
+- [x] A Rust query reading or writing a multirange type a schema declares kept the subtype it looked
+      up in a process-wide registry. Every generated Rust query now takes `&pgsid::Client<C>`, which
+      wraps a tokio-postgres client or transaction (or a reference or box holding one) with a
+      `pgsid::TypeCache`: a handle its clones share, so one made beside a pool serves each
+      connection, and which a transaction or savepoint begun from the client shares. Each entry is
+      held by OID and checked against the type's schema and name, a mismatch looked up again. A
+      parameter is sent, and a column read, as the type the cache resolves, a declared multirange
+      rebuilt as a multirange of its subtype; `from_row` of a query or table row holding one takes the
+      types, and a value that fails to read there is `QueryError::Column`. No global state remains.
 
 ## After the release (not planned)
 

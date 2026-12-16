@@ -17,6 +17,7 @@ import { rustEvaluatorArtifacts, type RustSourceModule } from './evaluator.js'
 const files = [
   'bits.rs',
   'check.rs',
+  'client.rs',
   'dims.rs',
   'error.rs',
   'expression.rs',

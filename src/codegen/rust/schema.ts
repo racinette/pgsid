@@ -26,6 +26,7 @@ import {
   resolveRustColumnType,
   resolveRustType,
   rustDeclaredCopy,
+  rustDeclaredMultirangeReached,
   rustDeclaredType,
   rustDomainBase,
   rustRowTypeDeclared,
@@ -854,6 +855,11 @@ function tableItems(
     columns.map(({ column, field }) => ({ source: column.name, generated: field })),
     `column in table ${table.schema}.${table.name}`,
   )
+  // A column built from a multirange type a schema declares, which tokio-postgres knows only by
+  // its name, is read through a client's types, which looked its subtype up.
+  const typed = columns.map(({ column }) =>
+    rustDeclaredMultirangeReached(column.typeName, catalog, context, column.typeOid),
+  )
   const checkItems = checks
     ? rustCheckItems(
         checks.group,
@@ -948,20 +954,43 @@ function tableItems(
           kind: 'fn',
           name: 'from_row',
           visibility: 'pub',
-          doc: 'Reads a row holding these columns, by name.',
+          doc: typed.some(Boolean)
+            ? "Reads a row holding these columns, by name, with a client's types."
+            : 'Reads a row holding these columns, by name.',
           parameters: [
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
+            ...(typed.some(Boolean)
+              ? [
+                  {
+                    pattern: rust.binding('types'),
+                    type: rust.ref(rust.path(...rustValuesPath(context), 'TypeCache')),
+                  },
+                ]
+              : []),
           ],
-          result: rust.generic('Result', rust.path('Self'), rust.path('tokio_postgres', 'Error')),
+          result: rust.generic(
+            'Result',
+            rust.path('Self'),
+            typed.some(Boolean)
+              ? rust.path(...rustValuesPath(context), 'QueryError')
+              : rust.path('tokio_postgres', 'Error'),
+          ),
           body: [
             rust.return(
               rust.call(rust.ident('Ok'), {
                 kind: 'struct',
                 path: ['Self'],
-                fields: columns.map(({ column, field }) => ({
+                fields: columns.map(({ column, field }, index) => ({
                   name: field,
                   value: rust.try(
-                    rust.method(rust.ident('row'), 'try_get', rust.string(column.name)),
+                    typed[index]
+                      ? rust.method(
+                          rust.ident('types'),
+                          'read_column',
+                          rust.ident('row'),
+                          rust.string(column.name),
+                        )
+                      : rust.method(rust.ident('row'), 'try_get', rust.string(column.name)),
                   ),
                 })),
               }),

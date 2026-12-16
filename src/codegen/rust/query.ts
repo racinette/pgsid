@@ -71,8 +71,9 @@ export interface RustQueryDiagnostic {
 
 /**
  * The module of one query file: for each query its SQL, a struct of its parameters, a struct of
- * its row with an enum for each row group, and an async function running it through any
- * tokio-postgres client. `root` is the generated schema tree's path in the crate.
+ * its row with an enum for each row group, and an async function running it through the values
+ * module's client, which wraps any tokio-postgres client or transaction. `root` is the generated
+ * schema tree's path in the crate.
  */
 export function renderRustQueryModule(
   analyses: readonly QueryAnalysisItem[],
@@ -142,6 +143,10 @@ export function renderRustQueryModule(
     }
   }
   if (diagnostics.length) return { content: null, diagnostics }
+  // The functions run their statements through the client's tokio-postgres client, whose methods
+  // are GenericClient's.
+  if (items.some((item) => item.kind === 'fn'))
+    items.unshift({ kind: 'use', path: 'tokio_postgres::GenericClient as _' })
   // A crate calls some of its queries, so the rest are not reported as unused.
   return {
     content: printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }]),
@@ -167,14 +172,14 @@ const reachedTypes = (analysis: QueryAnalysisItem, roots: readonly number[]): De
   return [...reached.values()]
 }
 
-// The multirange types a schema declares that a query's parameters and columns are built from,
-// with their range types, by their quoted names. tokio-postgres knows the six built-in ones.
-const declaredMultiranges = (analysis: QueryAnalysisItem): { name: string; range: string }[] => {
+// The multirange types a schema declares that the given types are built from, with their range
+// types, by their quoted names. tokio-postgres knows the six built-in ones.
+const declaredMultiranges = (
+  analysis: QueryAnalysisItem,
+  roots: readonly number[],
+): { name: string; range: string }[] => {
   const types = new Map((analysis.description?.types ?? []).map((type) => [type.oid, type]))
-  return reachedTypes(analysis, [
-    ...(analysis.description?.parameterTypeOids ?? []),
-    ...(analysis.description?.columnTypeOids ?? []),
-  ]).flatMap((type) =>
+  return reachedTypes(analysis, roots).flatMap((type) =>
     type.kind === 'multirange' && !type.name.startsWith('pg_catalog.')
       ? [{ name: type.name, range: types.get(type.range)!.name }]
       : [],
@@ -326,8 +331,18 @@ function queryItems(
 
   const queryError = rust.path(...values(context, 'QueryError'))
   // A multirange type a schema declares is one tokio-postgres knows only by its name; the query
-  // prepares its statement and looks such a type's subtype up through its range type first.
-  const multiranges = declaredMultiranges(analysis)
+  // prepares its statement and, unless the client's types hold it, looks such a type's subtype up
+  // through its range type first. A parameter or column built from one is sent or read through
+  // the client's types.
+  const parameterOids = analysis.description?.parameterTypeOids ?? []
+  const columnOids = analysis.description?.columnTypeOids ?? []
+  const multiranges = declaredMultiranges(analysis, [...parameterOids, ...columnOids])
+  const declaredParameter = (index: number) =>
+    parameterOids[index] !== undefined &&
+    declaredMultiranges(analysis, [parameterOids[index]]).length > 0
+  const declaredColumn = (index: number) =>
+    columnOids[index] !== undefined && declaredMultiranges(analysis, [columnOids[index]]).length > 0
+  const types = rust.method(rust.ident('client'), 'types')
   const prepared: RustStatement[] = multiranges.length
     ? [
         rust.let(
@@ -370,9 +385,12 @@ function queryItems(
           multiranges.length ? rust.ref_(rust.ident('statement')) : rust.ident(sqlName),
           rust.ref_({
             kind: 'array',
-            items: parameters.map((item) =>
-              rust.ref_(rust.field(rust.ident('params'), item.field)),
-            ),
+            items: parameters.map((item, index) => {
+              const value = rust.ref_(rust.field(rust.ident('params'), item.field))
+              return declaredParameter(index)
+                ? rust.ref_(rust.method(types, 'parameter', value))
+                : value
+            }),
           }),
         ),
       ),
@@ -386,7 +404,11 @@ function queryItems(
     parameters: [
       {
         pattern: rust.binding('client'),
-        type: rust.ref({ kind: 'impl', bounds: [rust.path('tokio_postgres', 'GenericClient')] }),
+        type: rust.ref({
+          kind: 'path',
+          path: values(context, 'Client'),
+          generics: [{ kind: 'impl', bounds: [rust.path(...values(context, 'AsClient'))] }],
+        }),
       },
       ...(parameters.length
         ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
@@ -582,6 +604,14 @@ function queryItems(
     groupColumns,
   )
   const columnType = (index: number) => nullableRustType(setTypes[index]!, notNull[index]!)
+  // A column built from a multirange type a schema declares is read through the client's types.
+  const typed = outputNames.some((_, index) => declaredColumn(index))
+  const readColumn = (index: number): RustExpression =>
+    rust.try(
+      declaredColumn(index)
+        ? rust.method(rust.ident('types'), 'read_column', rust.ident('row'), rust.number(index))
+        : rust.method(rust.ident('row'), 'try_get', rust.number(index)),
+    )
   // A group's field takes the place of its first column.
   const rowFields: (RustField & { value: RustExpression })[] = outputNames.flatMap((_, index) => [
     ...groups.fields
@@ -599,7 +629,7 @@ function queryItems(
             name: fieldNames[index]!,
             type: columnType(index),
             visibility: 'pub' as const,
-            value: rust.try(rust.method(rust.ident('row'), 'try_get', rust.number(index))),
+            value: readColumn(index),
           },
         ]),
   ])
@@ -621,9 +651,19 @@ function queryItems(
           kind: 'fn',
           name: 'from_row',
           visibility: 'pub',
-          doc: 'Reads a row of the query, by position.',
+          doc: typed
+            ? "Reads a row of the query, by position, with a client's types."
+            : 'Reads a row of the query, by position.',
           parameters: [
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
+            ...(typed
+              ? [
+                  {
+                    pattern: rust.binding('types'),
+                    type: rust.ref(rust.path(...values(context, 'TypeCache'))),
+                  },
+                ]
+              : []),
           ],
           result: rust.generic('Result', rust.path('Self'), queryError),
           body: [
@@ -633,7 +673,7 @@ function queryItems(
                 kind: 'let' as const,
                 pattern: rust.binding(rustRowGroupLocal(index)),
                 type: columnType(index),
-                value: rust.try(rust.method(rust.ident('row'), 'try_get', rust.number(index))),
+                value: readColumn(index),
               })),
             rust.return(
               rust.call(rust.ident('Ok'), {
@@ -648,7 +688,13 @@ function queryItems(
     },
   )
   const row = rust.path(rowName)
-  const fromRow = rust.expressionPath(rowName, 'from_row')
+  const fromRow: RustExpression = typed
+    ? {
+        kind: 'closure',
+        parameters: [{ pattern: rust.binding('row') }],
+        body: rust.call(rust.expressionPath(rowName, 'from_row'), rust.ident('row'), types),
+      }
+    : rust.expressionPath(rowName, 'from_row')
   if (command === 'one') {
     items.push(
       functionItem(

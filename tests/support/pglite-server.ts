@@ -3,8 +3,12 @@ import type { PGlite } from '@electric-sql/pglite'
 
 // Serves one PGlite session over the PostgreSQL wire protocol, so a network driver such as
 // node-postgres talks to the same backend the tests inspect directly. PGlite answers the startup
-// message itself; the server only declines encryption and frames messages.
-export async function servePglite(db: PGlite): Promise<{ port: number; close(): Promise<void> }> {
+// message itself; the server only declines encryption and frames messages. `observe` sees each
+// message a client sends after its startup, in the order the clients send them.
+export async function servePglite(
+  db: PGlite,
+  observe?: (message: Buffer) => void,
+): Promise<{ port: number; close(): Promise<void> }> {
   let chain = Promise.resolve()
   const sockets = new Set<net.Socket>()
   const server = net.createServer((socket) => {
@@ -45,6 +49,7 @@ export async function servePglite(db: PGlite): Promise<{ port: number; close(): 
           socket.end()
           return
         }
+        observe?.(message)
         messages.push(message)
       }
       if (!messages.length) return

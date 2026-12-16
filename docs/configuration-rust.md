@@ -14,9 +14,11 @@ directory of a crate (the nearest `Cargo.toml` above it), or takes from
 the `derive` feature), `postgres-protocol`, `chrono`, `serde` (with the
 `derive` feature), `serde_json` and `bytes`.
 
-Rust query functions check the rows a statement writes before sending it, as
-the schema module's CHECK validators do, and leave a statement certain to fail
-unsent.
+Rust query functions run through the values module's `Client`, which wraps a
+tokio-postgres client or transaction with the types it looks up (see
+[Rust queries](rust-queries.md#the-client)). They check the rows a statement
+writes before sending it, as the schema module's CHECK validators do, and leave
+a statement certain to fail unsent.
 
 ```yaml
 sql:

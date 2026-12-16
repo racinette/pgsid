@@ -3,6 +3,8 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 #![allow(dead_code)]
 
+use tokio_postgres::GenericClient as _;
+
 /// The SQL of GetEvent.
 pub const GET_EVENT_SQL: &str = "WITH selected AS (\n  SELECT id, account_id, payload, state, created_at\n  FROM public.events\n  WHERE id = $1\n)\nSELECT\n  selected.id,\n  selected.payload,\n  selected.payload -> 'actor' AS actor,\n  selected.state,\n  selected.created_at,\n  accounts.id AS joined_account_id,\n  accounts.display_name\nFROM selected\nLEFT JOIN public.accounts AS accounts ON accounts.id = selected.account_id;";
 
@@ -60,7 +62,7 @@ impl GetEventRow {
 }
 
 /// Runs GetEvent and reads its first row, if it returns one.
-pub async fn get_event(client: &impl tokio_postgres::GenericClient, params: &GetEventParams) -> Result<Option<GetEventRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventParams) -> Result<Option<GetEventRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_SQL, &[&params.id]).await?.first().map(GetEventRow::from_row).transpose()
 }
 
@@ -97,7 +99,7 @@ impl UpdateEventRow {
 }
 
 /// Runs UpdateEvent and reads its first row, if it returns one.
-pub async fn update_event(client: &impl tokio_postgres::GenericClient, params: &UpdateEventParams) -> Result<Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
+pub async fn update_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &UpdateEventParams) -> Result<Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
     let mut reading = crate::db::pgsid::ParameterReading::default();
     reading.check(crate::db::pgsid::parameters::read_3802("payload", crate::db::pgsid::CheckValue::Value(&params.payload)))?;
     reading.check(crate::db::pgsid::parameters::read_25("note", crate::db::pgsid::CheckValue::from(params.note.as_ref())))?;
@@ -119,7 +121,7 @@ pub struct DeleteFinishedEventsParams {
 }
 
 /// Runs DeleteFinishedEvents and returns the number of rows it affected.
-pub async fn delete_finished_events(client: &impl tokio_postgres::GenericClient, params: &DeleteFinishedEventsParams) -> Result<u64, crate::db::pgsid::QueryError> {
+pub async fn delete_finished_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &DeleteFinishedEventsParams) -> Result<u64, crate::db::pgsid::QueryError> {
     Ok(client.execute(DELETE_FINISHED_EVENTS_SQL, &[&params.state]).await?)
 }
 
@@ -146,7 +148,7 @@ impl ListEventsRow {
 }
 
 /// Runs ListEvents and reads its rows.
-pub async fn list_events(client: &impl tokio_postgres::GenericClient) -> Result<Vec<ListEventsRow>, crate::db::pgsid::QueryError> {
+pub async fn list_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Vec<ListEventsRow>, crate::db::pgsid::QueryError> {
     client.query(LIST_EVENTS_SQL, &[]).await?.iter().map(ListEventsRow::from_row).collect()
 }
 
@@ -161,7 +163,7 @@ pub struct RenameEventParams {
 }
 
 /// Runs RenameEvent.
-pub async fn rename_event(client: &impl tokio_postgres::GenericClient, params: &RenameEventParams) -> Result<(), crate::db::pgsid::QueryError> {
+pub async fn rename_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &RenameEventParams) -> Result<(), crate::db::pgsid::QueryError> {
     client.execute(RENAME_EVENT_SQL, &[&params.note, &params.id]).await?;
     Ok(())
 }
@@ -191,7 +193,7 @@ impl GetEventStatesRow {
 }
 
 /// Runs GetEventStates and reads its first row, if it returns one.
-pub async fn get_event_states(client: &impl tokio_postgres::GenericClient, params: &GetEventStatesParams) -> Result<Option<GetEventStatesRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_states(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventStatesParams) -> Result<Option<GetEventStatesRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_STATES_SQL, &[&params.id]).await?.first().map(GetEventStatesRow::from_row).transpose()
 }
 
@@ -228,7 +230,7 @@ impl GetEventTypesRow {
 }
 
 /// Runs GetEventTypes and reads its first row, if it returns one.
-pub async fn get_event_types(client: &impl tokio_postgres::GenericClient, params: &GetEventTypesParams) -> Result<Option<GetEventTypesRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_types(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventTypesParams) -> Result<Option<GetEventTypesRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_TYPES_SQL, &[&params.id]).await?.first().map(GetEventTypesRow::from_row).transpose()
 }
 
@@ -261,6 +263,6 @@ impl GetBillingEventRow {
 }
 
 /// Runs GetBillingEvent and reads its first row, if it returns one.
-pub async fn get_billing_event(client: &impl tokio_postgres::GenericClient, params: &GetBillingEventParams) -> Result<Option<GetBillingEventRow>, crate::db::pgsid::QueryError> {
+pub async fn get_billing_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetBillingEventParams) -> Result<Option<GetBillingEventRow>, crate::db::pgsid::QueryError> {
     client.query(GET_BILLING_EVENT_SQL, &[&params.id]).await?.first().map(GetBillingEventRow::from_row).transpose()
 }
