@@ -3,8 +3,8 @@
 package checkrust
 
 import (
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/checkruntime"
-	pg_catalog "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/pg_catalog"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/checkruntime"
+	pg_catalog "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/pg_catalog"
 )
 
 func EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(inputValue checkruntime.Int8Value) checkruntime.CheckOutcome {

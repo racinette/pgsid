@@ -196,9 +196,8 @@ ${go}`,
     evaluators: files
       .filter((path) => path.endsWith('/checkruntime/runtime.go'))
       .map((path) => dirname(dirname(path))),
-    checks: files
-      .filter((path) => path.endsWith('/checkrust/checks.go'))
-      .map((path) => dirname(dirname(path))),
+    // Each package's translated checks, in a package of their own beneath it.
+    checks: files.filter((path) => path.endsWith('/checkrust/checks.go')).map(dirname),
   }
 }
 
@@ -210,16 +209,22 @@ it('shares one evaluator among packages whose checks use different parts of it',
       expressions: { out: { expressions: generated/expressions } }
 `,
   })
-  expect(evaluators).toEqual(['generated/schema/pgsid/checkrust'])
-  expect(checks).toEqual([
-    'generated/expressions/names',
-    'generated/queries/internal/pgsidcheck',
-    'generated/schema/docs',
-    'generated/schema/public',
-    'generated/schema/times',
-    'generated/schema/words',
+  // Each output root has its own, in an internal directory only that output's packages import.
+  expect(evaluators).toEqual([
+    'generated/expressions/internal/checkrust',
+    'generated/queries/internal/checkrust',
+    'generated/schema/internal/checkrust',
   ])
-  expect(await run('gofmt', ['-l', 'generated/schema/pgsid/checkrust'], project)).toBe('')
+  expect(checks).toEqual([
+    'generated/expressions/names/internal/checkrust',
+    'generated/queries/internal/pgsidcheck/checkrust',
+    'generated/schema/docs/internal/checkrust',
+    'generated/schema/public/internal/checkrust',
+    'generated/schema/times/internal/checkrust',
+    'generated/schema/words/internal/checkrust',
+  ])
+  for (const evaluator of evaluators)
+    expect(await run('gofmt', ['-l', evaluator], project), evaluator).toBe('')
 
   // The evaluator does not depend on the order its users come in.
   const uses = goEvaluatorUses(built)
@@ -344,7 +349,7 @@ ${answers.join('\n')}
   await run('go', ['test', '-mod=mod', '-count=1', './generated/queries/answers'], project)
 
   // Each part is there because a check uses it.
-  const packages = await goPackages(join(project, 'generated/schema/pgsid/checkrust'))
+  const packages = await goPackages(join(project, 'generated/schema/internal/checkrust'))
   expect(Object.keys(packages).sort()).toEqual([
     'checkruntime',
     'langruntime',
@@ -358,7 +363,7 @@ ${answers.join('\n')}
 `,
   })
   const integerPackages = await goPackages(
-    join(integer.project, 'generated/schema/pgsid/checkrust'),
+    join(integer.project, 'generated/schema/internal/checkrust'),
   )
   expect(Object.keys(integerPackages).sort()).toEqual(['checkruntime', 'langruntime', 'pg_catalog'])
   const names = (found: typeof packages) =>
@@ -376,28 +381,28 @@ describe('places the evaluator in every output layout', () => {
     {
       name: 'a schema alone',
       go: schemaOut,
-      evaluators: ['generated/schema/pgsid/checkrust'],
-      checks: ['generated/schema/public'],
+      evaluators: ['generated/schema/internal/checkrust'],
+      checks: ['generated/schema/public/internal/checkrust'],
     },
     {
       name: 'queries alone',
       go: '      queries: { out: { queries: generated/queries } }\n',
-      evaluators: ['generated/queries/pgsid/checkrust'],
-      checks: ['generated/queries/internal/pgsidcheck'],
+      evaluators: ['generated/queries/internal/checkrust'],
+      checks: ['generated/queries/internal/pgsidcheck/checkrust'],
     },
     {
       name: 'expressions alone',
       go: '      expressions: { out: { expressions: generated/expressions } }\n',
-      evaluators: ['generated/expressions/pgsid/checkrust'],
-      checks: ['generated/expressions/names'],
+      evaluators: ['generated/expressions/internal/checkrust'],
+      checks: ['generated/expressions/names/internal/checkrust'],
     },
     {
       name: 'a schema and queries in trees of their own',
       go: `      schema: { outDir: db/schema }
       queries: { out: { queries: app/queries } }
 `,
-      evaluators: ['db/schema/pgsid/checkrust'],
-      checks: ['app/queries/internal/pgsidcheck', 'db/schema/public'],
+      evaluators: ['app/queries/internal/checkrust', 'db/schema/internal/checkrust'],
+      checks: ['app/queries/internal/pgsidcheck/checkrust', 'db/schema/public/internal/checkrust'],
     },
     {
       name: 'a schema and queries in modules of their own',
@@ -408,11 +413,15 @@ describe('places the evaluator in every output layout', () => {
         'example.com/db': { directory: 'db' },
         'example.com/app': { directory: 'app', requires: ['example.com/db'] },
       },
-      evaluators: ['db/schema/pgsid/checkrust'],
+      evaluators: [
+        'app/more/internal/checkrust',
+        'app/queries/internal/checkrust',
+        'db/schema/internal/checkrust',
+      ],
       checks: [
-        'app/more/internal/pgsidcheck',
-        'app/queries/internal/pgsidcheck',
-        'db/schema/public',
+        'app/more/internal/pgsidcheck/checkrust',
+        'app/queries/internal/pgsidcheck/checkrust',
+        'db/schema/public/internal/checkrust',
       ],
     },
     {
@@ -420,19 +429,23 @@ describe('places the evaluator in every output layout', () => {
       go: `      queries: { out: { queries: generated } }
       expressions: { out: { expressions: generated } }
 `,
-      evaluators: ['generated/pgsid/checkrust'],
-      checks: ['generated/internal/pgsidcheck', 'generated/names'],
+      evaluators: ['generated/internal/checkrust'],
+      checks: ['generated/internal/pgsidcheck/checkrust', 'generated/names/internal/checkrust'],
     },
     {
       name: 'queries and expressions in directories of one module',
       go: `      queries: { out: { queries: generated/queries, more: generated/more } }
       expressions: { out: { expressions: generated/expressions } }
 `,
-      evaluators: ['generated/expressions/pgsid/checkrust'],
+      evaluators: [
+        'generated/expressions/internal/checkrust',
+        'generated/more/internal/checkrust',
+        'generated/queries/internal/checkrust',
+      ],
       checks: [
-        'generated/expressions/names',
-        'generated/more/internal/pgsidcheck',
-        'generated/queries/internal/pgsidcheck',
+        'generated/expressions/names/internal/checkrust',
+        'generated/more/internal/pgsidcheck/checkrust',
+        'generated/queries/internal/pgsidcheck/checkrust',
       ],
     },
     {
@@ -444,27 +457,37 @@ describe('places the evaluator in every output layout', () => {
         'example.com/app': { directory: 'app' },
         'example.com/lib': { directory: 'lib' },
       },
-      evaluators: ['app/more/pgsid/checkrust', 'lib/expressions/pgsid/checkrust'],
+      evaluators: [
+        'app/more/internal/checkrust',
+        'app/queries/internal/checkrust',
+        'lib/expressions/internal/checkrust',
+      ],
       checks: [
-        'app/more/internal/pgsidcheck',
-        'app/queries/internal/pgsidcheck',
-        'lib/expressions/names',
+        'app/more/internal/pgsidcheck/checkrust',
+        'app/queries/internal/pgsidcheck/checkrust',
+        'lib/expressions/names/internal/checkrust',
       ],
     },
     {
       name: 'queries hidden in internal directories',
       go: `      queries: { out: { queries: a/internal/queries, more: b/internal/more } }
 `,
-      evaluators: ['a/internal/queries/pgsid/checkrust', 'b/internal/more/pgsid/checkrust'],
-      checks: ['a/internal/queries/internal/pgsidcheck', 'b/internal/more/internal/pgsidcheck'],
+      evaluators: ['a/internal/queries/internal/checkrust', 'b/internal/more/internal/checkrust'],
+      checks: [
+        'a/internal/queries/internal/pgsidcheck/checkrust',
+        'b/internal/more/internal/pgsidcheck/checkrust',
+      ],
     },
     {
       name: 'queries hidden in an internal directory beside expressions that are not',
       go: `      queries: { out: { queries: a/internal/queries } }
       expressions: { out: { expressions: b/expressions } }
 `,
-      evaluators: ['b/expressions/pgsid/checkrust'],
-      checks: ['a/internal/queries/internal/pgsidcheck', 'b/expressions/names'],
+      evaluators: ['a/internal/queries/internal/checkrust', 'b/expressions/internal/checkrust'],
+      checks: [
+        'a/internal/queries/internal/pgsidcheck/checkrust',
+        'b/expressions/names/internal/checkrust',
+      ],
     },
   ]
   it.each(cases)(

@@ -3,9 +3,9 @@
 package billing
 
 import (
-	checkrust "example.com/pgsid-fixture/generated/go/schema/billing/checkrust"
+	checkrust "example.com/pgsid-fixture/generated/go/schema/billing/internal/checkrust"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/checkruntime"
 	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"reflect"
 	"strconv"

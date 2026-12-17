@@ -347,7 +347,7 @@ it('admits projected dates through generated public row adapters and checked rec
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
         values: 'date_storage/schema/pgsid',
-        dateRuntime: 'date_storage/schema/public/checkrust/checkruntime',
+        dateRuntime: 'date_storage/schema/public/internal/checkrust/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

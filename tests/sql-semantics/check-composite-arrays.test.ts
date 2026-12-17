@@ -624,7 +624,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     await writeFile(
       join(root, 'schema/public/composite_arrays_test.go'),
       `package public
-import("testing";"reflect";checkruntime "compositearrayspublic/schema/public/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "compositearrayspublic/schema/public/internal/checkrust/checkruntime")
 func TestPublicCompositeArrays(t *testing.T){
  value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"public.leaf",ElementKind:44,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementComposite,Composite:checkruntime.CompositePayload{TypeName:"public.leaf",Fields:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt2,Int2:2},{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:0,LabelOid:999}},{Kind:checkruntime.ArrayElementText,Text:"hi"}}}}},NullBitmap:checkruntime.BoolValue{Kind:checkruntime.BoolValueValue,Value:false}}}
  evaluate:=func(value checkruntime.ArrayValue,bypass bool)[]checkEvaluation{return func() []checkEvaluation {r, e := evaluatePublicBundlesChecks(publicBundlesCheckInput{A:checkKnownValue(value),Bypass:checkKnownValue(bypass)}); if e != nil {panic(e)}; return r}()}

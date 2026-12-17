@@ -249,7 +249,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
     await writeFile(
       join(root, 'schema/public/xml_null_test.go'),
       `package public
-import("testing";"strings";runtime "xmlnull/schema/public/checkrust/checkruntime")
+import("testing";"strings";runtime "xmlnull/schema/public/internal/checkrust/checkruntime")
 func TestXmlKnowledge(t *testing.T){
  expected:="0.3333333333333333";bad:="<broken"
  for _,document:=range []runtime.BoolValue{{Kind:runtime.BoolValueValue,Value:false},{Kind:runtime.BoolValueValue,Value:true},{Kind:runtime.BoolValueUnknown},{Kind:runtime.BoolValueNull},{Kind:runtime.BoolValueError,Error:runtime.MakeSqlError(1)},{Kind:runtime.BoolValueKind(99)}} {

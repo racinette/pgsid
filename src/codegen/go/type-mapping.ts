@@ -132,6 +132,8 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   line: 'Line',
   lseg: 'Lseg',
   numeric: 'Numeric',
+  oidvector: 'Oidvector',
+  int2vector: 'Int2vector',
   path: 'Path',
   point: 'Point',
   polygon: 'Polygon',

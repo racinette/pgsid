@@ -39,7 +39,7 @@ const rowCompare = (count: number) =>
 
 const outputs = {
   typescript: 'generated/schema/public/checks-rust/checks.ts',
-  go: 'generated/go/schema/public/checkrust/checks.go',
+  go: 'generated/go/schema/public/internal/checkrust/checks.go',
   rust: 'rust/src/db/pgsid/evaluator/checks.rs',
 } as const
 

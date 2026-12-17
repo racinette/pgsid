@@ -338,6 +338,7 @@ export function renderGoSchemaArtifacts(
     ].sort(compareText)
     assertUniqueGoSchemaDirectories(scopes, target.schema.names, {
       pgsid: 'values',
+      internal: 'the CHECK evaluator',
       ...(jsonArtifacts.length ? { jsonschemas: 'JSON Schema types' } : {}),
     })
     for (const scope of scopes) {
@@ -453,7 +454,8 @@ export function renderGoSchemaArtifacts(
         catalog,
         config,
         context,
-        currentPath,
+        // The package's own translated checks sit in an internal directory beneath it.
+        `${currentPath}/internal`,
         false,
         [],
         undefined,
@@ -468,7 +470,7 @@ export function renderGoSchemaArtifacts(
           kind: 'evaluator',
           location: evaluator,
           checks: {
-            path: join(outDir, directory, 'checkrust', 'checks.go'),
+            path: join(outDir, directory, 'internal', 'checkrust', 'checks.go'),
             parts: checks.parts,
             parses: checkRustParses(catalog),
           },
@@ -476,7 +478,7 @@ export function renderGoSchemaArtifacts(
         })
       if (checks.rust)
         artifacts.push({
-          path: join(outDir, directory, 'checkrust', 'checks.go'),
+          path: join(outDir, directory, 'internal', 'checkrust', 'checks.go'),
           content: withGeneratedHeader('go', checks.rustFiles?.checks ?? checks.rust),
         })
       if (checks.rustFiles) {
@@ -485,16 +487,16 @@ export function renderGoSchemaArtifacts(
           ['langruntime', checks.rustFiles.language],
         ] as const)
           artifacts.push({
-            path: join(outDir, directory, 'checkrust', module, 'runtime.go'),
+            path: join(outDir, directory, 'internal', 'checkrust', module, 'runtime.go'),
             content: withGeneratedHeader('go', content),
           })
         artifacts.push({
-          path: join(outDir, directory, 'checkrust', 'pg_catalog', 'operations.go'),
+          path: join(outDir, directory, 'internal', 'checkrust', 'pg_catalog', 'operations.go'),
           content: withGeneratedHeader('go', checks.rustFiles.operations),
         })
         if (checks.rustFiles.regex)
           artifacts.push({
-            path: join(outDir, directory, 'checkrust', 'regexengine', 'regex.go'),
+            path: join(outDir, directory, 'internal', 'checkrust', 'regexengine', 'regex.go'),
             content: withGeneratedHeader('go', checks.rustFiles.regex),
           })
       }

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { expectUndecidedOrRejected } from './check-public-inputs.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 import {
   differingChecks,
   serverCheckResults,
@@ -13,7 +14,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -330,14 +331,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     expect(() => evaluate(cycle)).toThrow(TypeError)
     expect(() => evaluate({ kind: 'Value', value: cycle })).toThrow(TypeError)
     expect(storedOrRejected(() => stored(cycle))).toBeUndefined()
-    await writeFile(
-      join(root, 'go.mod'),
-      'module nestedinput\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
-    )
-    await writeFile(
-      join(root, 'go.sum'),
-      await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
-    )
+    await writeGoModule(root, 'nestedinput')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
       goCheckResultHelpers('public'),
@@ -345,7 +339,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     await writeFile(
       join(root, 'schema/public/checks_test.go'),
       `package public
-import("testing";"nestedinput/schema/public/checkrust/checkruntime")
+import("testing";"nestedinput/schema/public/internal/checkrust/checkruntime")
 func sampleNested() checkruntime.ArrayValue {
  first:=checkruntime.MakeArrayArguments("pg_catalog.int4",2)
  first=checkruntime.AppendArrayDimension(first,5,2)

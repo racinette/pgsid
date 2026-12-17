@@ -471,7 +471,10 @@ it('validates range array and domain-cell profiles before copying public inputs,
       printGoFile({
         package: 'public',
         imports: [
-          { alias: 'checkruntime', path: 'rangearraypayload/schema/public/checkrust/checkruntime' },
+          {
+            alias: 'checkruntime',
+            path: 'rangearraypayload/schema/public/internal/checkrust/checkruntime',
+          },
         ],
         declarations: fixtureFunctions,
       }),
@@ -482,7 +485,7 @@ it('validates range array and domain-cell profiles before copying public inputs,
     )
     await writeFile(
       join(root, 'schema/public/array_test.go'),
-      'package public\nimport "testing"\nimport checkruntime "rangearraypayload/schema/public/checkrust/checkruntime"\nfunc TestRangeArrayInputs(t *testing.T){' +
+      'package public\nimport "testing"\nimport checkruntime "rangearraypayload/schema/public/internal/checkrust/checkruntime"\nfunc TestRangeArrayInputs(t *testing.T){' +
         goCases.join('\n') +
         '}\n',
     )

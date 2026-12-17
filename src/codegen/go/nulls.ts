@@ -42,6 +42,7 @@ export const runtimeSource = (
     | 'tsvector.go'
     | 'expression.go'
     | 'check.go'
+    | 'vectors.go'
     | 'register.go',
 ): string => {
   // Beside the sources in a checkout; in `_go` beside the bundle, which the go tool skips.
@@ -101,6 +102,7 @@ export const goCheckValueTypes = [
 const goValueFiles = [
   { name: 'temporal.go', types: ['Timestamptz', 'Timestamp', 'Date', 'Interval'] },
   { name: 'check.go', types: goCheckValueTypes },
+  { name: 'vectors.go', types: ['Oidvector', 'Int2vector'] },
   { name: 'range.go', types: ['Range', 'Multirange', 'Bound'] },
   { name: 'json.go', types: ['JSON'] },
   { name: 'time.go', types: ['Time', 'Timetz'] },

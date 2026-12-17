@@ -416,7 +416,10 @@ if !reflect.DeepEqual(beforeItems,row.Items.value)||!reflect.DeepEqual(beforePac
       printGoFile({
         package: 'public',
         imports: [
-          { alias: 'checkruntime', path: 'profilewords/schema/public/checkrust/checkruntime' },
+          {
+            alias: 'checkruntime',
+            path: 'profilewords/schema/public/internal/checkrust/checkruntime',
+          },
         ],
         declarations,
       }),
@@ -424,7 +427,7 @@ if !reflect.DeepEqual(beforeItems,row.Items.value)||!reflect.DeepEqual(beforePac
     await writeFile(
       join(root, 'schema/public/profile_words_test.go'),
       `package public
-import("testing";"reflect";checkruntime "profilewords/schema/public/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "profilewords/schema/public/internal/checkrust/checkruntime")
 func forgeProfileWords(input checkruntime.ArrayValue)checkruntime.ArrayValue{for i,c:=range input.Value.Elements{if c.Kind==checkruntime.ArrayElementRange{input.Value.Elements[i].Range.Support=checkruntime.MakeRangeSupport(99,99)};if c.Kind==checkruntime.ArrayElementMultirange{for j:=range input.Value.Elements[i].Multirange.Ranges{input.Value.Elements[i].Multirange.Ranges[j].Value.Support=checkruntime.MakeRangeSupport(99,99)}};if c.Kind==checkruntime.ArrayElementArray{input.Value.Elements[i].Array=forgeProfileWords(checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:c.Array}).Value}};return input}
 func TestProfileWords(t *testing.T){${assertions.join('\n')}}\n`,
     )

@@ -4,11 +4,11 @@ package pgsidcheck
 
 import (
 	"encoding/json"
+	checkruntime "example.com/pgsid-fixture/generated/go/queries/internal/checkrust/checkruntime"
 	checkrust "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck/checkrust"
 	billing "example.com/pgsid-fixture/generated/go/schema/billing"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgtype"
 	"math"

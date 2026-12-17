@@ -17,6 +17,7 @@ import {
   catalogCircleType,
   catalogJsonType,
   catalogJsonbType,
+  catalogVectorType,
   catalogLineType,
   catalogLsegType,
   catalogMultirangeType,
@@ -328,7 +329,8 @@ const renderQuery = (
             catalogPathType(column.typeName, column.typeOid, domains) ||
             catalogPolygonType(column.typeName, column.typeOid, domains) ||
             catalogJsonType(column.typeName, column.typeOid, domains) ||
-            catalogJsonbType(column.typeName, column.typeOid, domains)
+            catalogJsonbType(column.typeName, column.typeOid, domains) ||
+            catalogVectorType(column.typeName, column.typeOid, domains)
           )
             return 'public'
           const range = catalogRangeType(column.typeName, column.typeOid, domains, rangeTypes)

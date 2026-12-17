@@ -1,4 +1,4 @@
-import { join, posix, relative, sep } from 'node:path'
+import { join } from 'node:path'
 import {
   checkEvaluatorRuntime,
   checkEvaluatorTextAssets,
@@ -23,65 +23,16 @@ export interface GoEvaluatorLocation {
   importPath: string
 }
 
-// A pgsid value package, which everything in its output imports; and the directory of the module
-// the output belongs to, where a go.mod tells it.
-export interface GoValuePackage {
-  directory: string
-  importPath: string
-  module: string | undefined
-}
-
 /**
- * Where the packages using a value package find their evaluator: beneath a value package, which
- * every package with checks or expressions imports already. Outputs with value packages of their
- * own share the evaluator beneath one of them where the packages of one can import the other's:
- * where one go.mod encloses both, their import paths follow their directories from it, and no
- * internal directory hides the evaluator. Anywhere else each output has its own.
+ * Where the packages of an output find their evaluator: an internal directory beneath the output's
+ * root, which Go lets only that output's packages import, so the evaluator is no part of the
+ * generated API. Outputs at different roots each have their own.
  */
-export function goEvaluatorLocation(
-  directory: string,
-  packages: readonly GoValuePackage[],
-): GoEvaluatorLocation {
-  const own = packages.find((item) => item.directory === directory)
-  if (!own) throw new Error(`Go output has no value package in ${directory}`)
-  const root = modulePath(own)
-  const together = packages.filter(
-    (item) =>
-      item.directory === directory ||
-      (root !== undefined && item.module === own.module && modulePath(item) === root),
-  )
-  const serves = (item: GoValuePackage) =>
-    new Set(together.filter((user) => importable(item, user)).map((user) => user.directory)).size
-  const chosen = together
-    .filter((item) => importable(item, own))
-    .sort(
-      (left, right) => serves(right) - serves(left) || (left.directory < right.directory ? -1 : 1),
-    )[0]!
+export function goEvaluatorLocation(root: string, importPath: string): GoEvaluatorLocation {
   return {
-    directory: join(chosen.directory, 'checkrust'),
-    importPath: `${chosen.importPath}/checkrust`,
+    directory: join(root, 'internal', 'checkrust'),
+    importPath: `${importPath.replace(/\/$/u, '')}/internal/checkrust`,
   }
-}
-
-// The path of the module an output belongs to, where its import path follows its directory there.
-const modulePath = (item: GoValuePackage): string | undefined => {
-  if (item.module === undefined) return undefined
-  const tail = relative(item.module, item.directory).split(sep).join('/')
-  return item.importPath.endsWith(`/${tail}`)
-    ? item.importPath.slice(0, -tail.length - 1)
-    : undefined
-}
-
-// Whether the packages of the user's output may import one beneath the value package: a package in
-// an internal directory is visible beneath that directory's parent only.
-const importable = (item: GoValuePackage, user: GoValuePackage): boolean => {
-  const segments = item.importPath.split('/')
-  const output = posix.dirname(user.importPath).split('/')
-  return segments.every(
-    (segment, index) =>
-      segment !== 'internal' ||
-      segments.slice(0, index).every((parent, at) => output[at] === parent),
-  )
 }
 
 // One package's checks, and the Go files written beside them that call the evaluator too.

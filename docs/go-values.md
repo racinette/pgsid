@@ -64,6 +64,12 @@ transaction and command identifiers are unsigned integers. A text search vector
 is a string type of its own, since pgx reads that type in binary, which only
 its own value takes: the text is rendered from it, and parsed back to be sent.
 
+The catalog vectors, oidvector and int2vector, are slice types of their own,
+of OIDs and of smallints. pgx has no codec for them, so it sends and reads
+them as their text, the numbers separated by spaces, which the types' input
+and output functions read and write. A nil vector is the empty one, never
+NULL: a nullable column holds a pointer to one.
+
 ## Numerics
 
 A numeric is an opaque value that keeps the server's exact text: every digit,

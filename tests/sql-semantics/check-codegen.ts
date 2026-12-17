@@ -707,6 +707,11 @@ export function renderGoCheckTests(
         statements.push(go.assign([go.selector(field, 'value')], [dateValue], '='))
         continue
       }
+      // A plain Go value has no NULL of its own, so the input's null flag is its only NULL.
+      if (value === null) {
+        statements.push(go.assign([go.selector(field, 'null')], [go.ident('true')], '='))
+        continue
+      }
       jsonUsed = true
       const encoded =
         value instanceof Uint8Array

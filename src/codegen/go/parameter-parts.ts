@@ -107,6 +107,12 @@ export function goParameterParts(
       return other()
     }
     const inner = new Set([...seen, typeOid])
+    // pgx has no codec for a catalog vector, so it sends pgsid's as its text, which the type's
+    // input may refuse, as for too many elements.
+    if (type.receive === 'oidvectorrecv' || type.receive === 'int2vectorrecv') {
+      binary = false
+      return other()
+    }
     switch (type.kind) {
       case 'array':
         container = true

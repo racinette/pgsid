@@ -282,7 +282,10 @@ it('attaches compiled enum definitions before public range, multirange and recur
       printGoFile({
         package: 'public',
         imports: [
-          { alias: 'checkruntime', path: 'enumpublic/schema/public/checkrust/checkruntime' },
+          {
+            alias: 'checkruntime',
+            path: 'enumpublic/schema/public/internal/checkrust/checkruntime',
+          },
         ],
         declarations: [
           {
@@ -322,7 +325,7 @@ it('attaches compiled enum definitions before public range, multirange and recur
     await writeFile(
       join(root, 'schema/public/enum_payload_test.go'),
       `package public
-import("testing";"reflect";checkruntime "enumpublic/schema/public/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "enumpublic/schema/public/internal/checkrust/checkruntime")
 func forgeEnumSpan(span checkruntime.RangeValue)checkruntime.RangeValue{span.Value.EnumLabels="forged";span.Value.EnumCount=999;span.Value.Support=checkruntime.MakeRangeSupport(99,99);return span}
 func forgeEnumArray(input checkruntime.ArrayValue)checkruntime.ArrayValue{for i,cell:=range input.Value.Elements{if cell.Kind==checkruntime.ArrayElementRange{input.Value.Elements[i].Range=forgeEnumSpan(checkruntime.RangeValue{Kind:checkruntime.RangeValueValue,Value:cell.Range}).Value};if cell.Kind==checkruntime.ArrayElementArray{input.Value.Elements[i].Array=forgeEnumArray(checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:cell.Array}).Value}};return input}
 func TestEnumPayload(t *testing.T){

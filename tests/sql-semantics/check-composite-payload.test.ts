@@ -558,7 +558,7 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
     await writeFile(
       join(root, 'schema/public/composite_test.go'),
       `package public
-import("testing";"reflect";checkruntime "compositepublic/schema/public/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "compositepublic/schema/public/internal/checkrust/checkruntime")
 func TestCompositePayloads(t *testing.T){
  cases:=[]struct{v,w checkruntime.CompositeValue;rowNull,rowNotNull,choose bool;expected map[string]int}{${cases.join(',')}}
  for i,c:=range cases{skip:=false;row:=publicRecordsCheckInput{V:checkKnownValue(c.v),W:checkKnownValue(c.w),ExpectedNull:checkKnownValue(c.rowNull),ExpectedNotNull:checkKnownValue(c.rowNotNull),ChooseFirst:checkKnownValue(c.choose),Bypass:checkKnownValue(skip)}

@@ -787,7 +787,7 @@ export function renderGoExpressionPackage(
         imports: normalizeGoImports([
           ...imports,
           { path: options.valueImportPath, as: 'pgsid' },
-          { path: `${options.importPath}/checkrust`, as: 'checkrust' },
+          { path: `${options.importPath}/internal/checkrust`, as: 'checkrust' },
           ...(inputs.length
             ? [{ path: `${options.evaluator.importPath}/pg_catalog`, as: 'pg_catalog' }]
             : []),
@@ -890,7 +890,7 @@ export function renderGoExpressionPackage(
     evaluatorUse: {
       kind: 'evaluator',
       location: options.evaluator,
-      checks: { path: 'checkrust/checks.go', parts: group.parts },
+      checks: { path: 'internal/checkrust/checks.go', parts: group.parts },
       // The expressions' files convert their parameters' texts through the evaluator too.
       sources: files.map((file) => file.content),
     },

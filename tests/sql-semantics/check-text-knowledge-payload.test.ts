@@ -227,7 +227,7 @@ it('validates partial text cells in public arrays and nested records', async () 
     await writeFile(
       join(root, 'schema/public/text_knowledge_test.go'),
       `package public
-import("testing";"strings";runtime "textknowledge/schema/public/checkrust/checkruntime")
+import("testing";"strings";runtime "textknowledge/schema/public/internal/checkrust/checkruntime")
 func TestPartialText(t *testing.T){
  expected:="present"
  for _,cell:=range []runtime.ArrayElement{{Kind:runtime.ArrayElementTextNonNull},{Kind:runtime.ArrayElementNull},{Kind:runtime.ArrayElementUnknown},{Kind:runtime.ArrayElementError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})},{Kind:runtime.ArrayElementXml,Xml:"plain"}} {

@@ -142,7 +142,7 @@ func TestPublicAliases(t *testing.T) {
       `package pgsidcheck
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/queries/internal/checkrust/checkruntime"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}

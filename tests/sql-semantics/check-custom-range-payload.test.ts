@@ -699,7 +699,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     await writeFile(
       join(root, 'schema/public/custom_test.go'),
       `package public
-import("testing";"fmt";checkruntime "custompayload/schema/public/checkrust/checkruntime";custom "custompayload/schema/schema_437573746f6d2e52616e6765")
+import("testing";"fmt";checkruntime "custompayload/schema/public/internal/checkrust/checkruntime";custom "custompayload/schema/schema_437573746f6d2e52616e6765")
 func span(name string,lo int,hi int,element string,forge bool)checkruntime.RangeValue{
  support:=checkruntime.RangeSupport{};if forge{support=checkruntime.RangeSupport{Comparison:2,Canonical:2}}
  return checkruntime.MakeCoercedRangeValue(checkruntime.RangePayload{TypeName:"\\"Custom.Range\\"."+name,ElementType:element,ElementKind:2,Support:support,LowerInclusive:true,UpperInclusive:true,Bounds:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt4,Int4:lo},{Kind:checkruntime.ArrayElementInt4,Int4:hi}}})

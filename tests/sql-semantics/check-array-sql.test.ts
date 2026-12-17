@@ -696,7 +696,7 @@ evaluatePublicFamily2Checks(nested)
     )
     await writeFile(
       join(root, 'schema/public/checks_test.go'),
-      `package public\nimport("testing";"arraysql/schema/public/checkrust/checkruntime";"arraysql/schema/public/checkrust/pg_catalog")\nfunc TestArrayFamilies(t *testing.T){${goCases.join('\n')}}`,
+      `package public\nimport("testing";"arraysql/schema/public/internal/checkrust/checkruntime";"arraysql/schema/public/internal/checkrust/pg_catalog")\nfunc TestArrayFamilies(t *testing.T){${goCases.join('\n')}}`,
     )
     await run('go', ['test', '-p', '1', './...'], {
       cwd: root,

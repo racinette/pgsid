@@ -29,8 +29,8 @@
 package pg_catalog
 
 import (
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/checkruntime"
-	langruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/checkrust/langruntime"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/checkruntime"
+	langruntime "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/langruntime"
 )
 
 func Int84gtP7f5(left checkruntime.Int8Value, right checkruntime.Int4Value) checkruntime.BoolValue {

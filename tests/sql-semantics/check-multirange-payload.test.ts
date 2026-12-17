@@ -384,7 +384,7 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
     await writeFile(
       join(root, 'schema/public/range_test.go'),
       `package public
-import("testing";checkruntime "multirangepayload/schema/public/checkrust/checkruntime")
+import("testing";checkruntime "multirangepayload/schema/public/internal/checkrust/checkruntime")
 func TestPublicMultiranges(t *testing.T){
  expected:=int64(9007199254740993);bypass:=true
  span:=checkruntime.MakeCoercedRangeValue(checkruntime.RangePayload{TypeName:"pg_catalog.int8range",ElementType:"pg_catalog.int8",ElementKind:3,LowerInclusive:true,Bounds:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt8,Int8:9007199254740993},{Kind:checkruntime.ArrayElementInt8,Int8:9007199254740999}}})

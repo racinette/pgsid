@@ -112,7 +112,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
       `package pgsidcheck
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/queries/internal/checkrust/checkruntime"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
@@ -145,7 +145,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/internal/pgsidcheck/line_payload_test.go'))
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/internal/pgsidcheck/line_payload_test.go'),
+    )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

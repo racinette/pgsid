@@ -898,6 +898,111 @@ export const goCheckMappedFamily = (runtimeType: string, publicBase: GoExpressio
   return family !== undefined && !isGoType(publicBase, family.type)
 }
 
+// A type sent as text, read through its input function with the declared server settings, once
+// the server has validated the text as it validates any, with the server's message for a refusal.
+export const goCheckTextConversion = (
+  runtimeType: string,
+  goBase: GoExpression,
+  read: (value: GoExpression) => GoExpression,
+  call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
+  context: CheckExecutionContext = {},
+): GoCheckPublicConversion => ({
+  convert: {
+    kind: 'function-literal',
+    parameters: [{ names: ['value'], type: goBase }],
+    results: [
+      { type: go.selector(go.ident('checkruntime'), runtimeType) },
+      { type: go.ident('checkReadNote') },
+      { type: go.ident('bool') },
+    ],
+    body: [
+      go.assign(
+        [go.ident('text'), go.ident('message')],
+        [
+          go.call(go.ident('checkPublicTextValue'), [
+            read(go.ident('value')),
+            ...textEncoding(context),
+          ]),
+        ],
+      ),
+      go.return(
+        go.call(
+          go.selector(
+            go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
+            goCallable(call.callable),
+          ),
+          [go.ident('text'), ...call.args.map(literal)],
+        ),
+        go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
+        go.ident('true'),
+      ),
+    ],
+  },
+  message: true,
+  converters: ['checkPublicTextValue'],
+  packages: call.module === 'operations' ? ['operations'] : [],
+})
+
+// A public value the evaluator does not read: a value of it is unsupported, and NULL stays NULL.
+// A container's converter gives the read note and whether the value is malformed beside it.
+export const goCheckUnreadConversion = (
+  runtimeType: string,
+  goBase: GoExpression,
+  container: boolean,
+): GoCheckPublicConversion => {
+  const unimplemented = go.composite(go.selector(go.ident('checkruntime'), runtimeType), [
+    go.keyValue('Kind', go.selector(go.ident('checkruntime'), `${runtimeType}Unimplemented`)),
+  ])
+  return {
+    convert: {
+      kind: 'function-literal',
+      parameters: [{ names: ['_'], type: goBase }],
+      results: [
+        { type: go.selector(go.ident('checkruntime'), runtimeType) },
+        ...(container ? [{ type: go.ident('checkReadNote') }, { type: go.ident('bool') }] : []),
+      ],
+      body: [
+        go.return(
+          unimplemented,
+          ...(container ? [go.composite(go.ident('checkReadNote')), go.ident('true')] : []),
+        ),
+      ],
+    },
+    converters: [],
+    packages: [],
+  }
+}
+
+// How a catalog vector (oidvector, int2vector) is converted from its public value: through its text,
+// which its input reads, as pgx sends the value pgsid's type gives it, or a Go string, as text.
+// Another type's value is one the evaluator does not read.
+export function goCheckCatalogVectorConversion(
+  type: string,
+  goBase: GoExpression,
+  publicBase: GoExpression,
+  context: CheckExecutionContext = {},
+): GoCheckPublicConversion {
+  const input = checkRustTextInput(type, context)
+  const own = type === 'pg_catalog.oidvector' ? 'Oidvector' : 'Int2vector'
+  if (input && isGoType(publicBase, { package: 'pgsid', name: own }))
+    return goCheckTextConversion(
+      'ArrayValue',
+      goBase,
+      (value) => go.call(go.selector(value, 'String'), []),
+      input,
+      context,
+    )
+  if (input && isGoType(publicBase, { package: null, name: 'string' }))
+    return goCheckTextConversion(
+      'ArrayValue',
+      goBase,
+      (value) => go.call(go.ident('string'), [value]),
+      input,
+      context,
+    )
+  return goCheckUnreadConversion('ArrayValue', goBase, true)
+}
+
 /**
  * How an input of a scalar family is converted from its public value, or null where the input
  * still takes the runtime value. `goBase` is the public type, set; `publicBase` the Go type beneath
@@ -921,47 +1026,10 @@ export function goCheckPublicConversion(
     converters: [name],
     packages,
   })
-  // A type sent as text, read through its input function with the declared server settings, once
-  // the server has validated the text as it validates any, with the server's message for a refusal.
   const text = (
     read: (value: GoExpression) => GoExpression,
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
-  ): GoCheckPublicConversion => ({
-    convert: {
-      kind: 'function-literal',
-      parameters: [{ names: ['value'], type: goBase }],
-      results: [
-        { type: go.selector(go.ident('checkruntime'), runtimeType) },
-        { type: go.ident('checkReadNote') },
-        { type: go.ident('bool') },
-      ],
-      body: [
-        go.assign(
-          [go.ident('text'), go.ident('message')],
-          [
-            go.call(go.ident('checkPublicTextValue'), [
-              read(go.ident('value')),
-              ...textEncoding(context),
-            ]),
-          ],
-        ),
-        go.return(
-          go.call(
-            go.selector(
-              go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
-              goCallable(call.callable),
-            ),
-            [go.ident('text'), ...call.args.map(literal)],
-          ),
-          go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
-          go.ident('true'),
-        ),
-      ],
-    },
-    message: true,
-    converters: ['checkPublicTextValue'],
-    packages: call.module === 'operations' ? ['operations'] : [],
-  })
+  ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call, context)
   // JSON and JSONB values are marshaled by pgx via encoding/json.Marshal (unless string/[]byte/RawMessage),
   // failing locally before sending if marshaling fails.
   const jsonText = (call: {

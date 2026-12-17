@@ -144,7 +144,7 @@ describe('Go codegen target', () => {
     expect(result.diagnostics).toMatchObject([{ code: 'reserved-output-path', severity: 'error' }])
   })
 
-  it.each(['pgsid.sql', 'pgsid/nested.sql', 'internal/pgsidcheck.sql'])(
+  it.each(['pgsid.sql', 'pgsid/nested.sql', 'internal/pgsidcheck.sql', 'internal/checkrust.sql'])(
     'reports expression path %s occupying a package pgsid writes beside it',
     (path) => {
       const config = parseConfigString(`
@@ -214,6 +214,7 @@ describe('Go codegen target', () => {
     ['pgsid', '', 'pgsid'],
     ['jsonschemas', '', 'jsonschemas'],
     ['public', ', names: {public: pgsid}', 'pgsid'],
+    ['internal', '', 'internal'],
   ])(
     'reports a PostgreSQL schema %s whose directory is a generated package %s',
     (schema, names, directory) => {
@@ -244,7 +245,7 @@ describe('Go codegen target', () => {
             code: 'generated-name-collision',
             severity: 'error',
             queryId: '<schema>',
-            message: `Database schema ${JSON.stringify(schema)} generates Go directory ${JSON.stringify(directory)}, which holds generated ${directory === 'pgsid' ? 'values' : 'JSON Schema types'}; set a sql.codegen.go.schema.names override`,
+            message: `Database schema ${JSON.stringify(schema)} generates Go directory ${JSON.stringify(directory)}, which holds generated ${{ pgsid: 'values', internal: 'the CHECK evaluator' }[directory] ?? 'JSON Schema types'}; set a sql.codegen.go.schema.names override`,
           },
         ],
       })

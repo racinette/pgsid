@@ -108,6 +108,8 @@ import { goCheckInputSource } from './check-inputs.js'
 import {
   goCheckBaseOid,
   goCheckPublicConversion,
+  goCheckCatalogVectorConversion,
+  goCheckUnreadConversion,
   goCheckMappedFamily,
   goCallable,
   goCheckPublicSource,
@@ -978,13 +980,15 @@ export function renderGoSchemaCheckArtifacts(
       name: string,
       portable: string,
       goBase: GoExpression,
+      publicBase: GoExpression,
     ): GoCheckPublicConversion | 'unread' | null => {
       // Without a type context a check file cannot name a record's type, or a range's.
       if (!context) return null
       const type =
         inputTypes.get(group)?.get(name) ?? unreadReadSpecs.get(group.name)?.get(name)?.type
       if (!type || !containers) return 'unread'
-      if (isCatalogVectorType(type)) return null
+      if (isCatalogVectorType(type))
+        return goCheckCatalogVectorConversion(type, goBase, publicBase, config.sql.codegen?.checks)
       const converter =
         portable === 'RangeValue'
           ? containers.rangeConverter(type)
@@ -1064,7 +1068,7 @@ export function renderGoSchemaCheckArtifacts(
           !isChecked && !isUnreadRead
             ? 'unread'
             : containerTypes.has(portable)
-              ? containerConversion(name, portable, exposed.resolved.type)
+              ? containerConversion(name, portable, exposed.resolved.type, resolveBase())
               : goCheckPublicConversion(
                   portable,
                   baseOid,
@@ -1088,7 +1092,25 @@ export function renderGoSchemaCheckArtifacts(
               notNull,
             }
           }
-          return { name, internal, exposed: goExposedField(internal), portable }
+          // A check file rendered without a type context cannot name the public types: its input
+          // takes the evaluator's values, which only a project's own check files never do.
+          if (!context) return { name, internal, exposed: goExposedField(internal), portable }
+          // A value the evaluator has no conversion of is one it does not read.
+          const unread = goCheckUnreadConversion(
+            portable,
+            exposed.resolved.type,
+            containerTypes.has(portable),
+          )
+          use(exposed)
+          return {
+            name,
+            internal,
+            exposed: exposed.field,
+            portable,
+            conversion: { ...unread, malformable: containerTypes.has(portable) },
+            type: exposed.type,
+            notNull,
+          }
         }
         use(exposed)
         return {

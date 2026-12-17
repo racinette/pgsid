@@ -99,11 +99,12 @@ them calls, so a check two files write appears once. An expression's entries
 are named by its file as well as its name, since two files may each have an
 expression of the same name.
 
-Generated Go packages share theirs too. It sits beneath the value package that
-every package of an output already imports, and a package with checks holds
-only its own. Outputs that cannot import each other, because they are in
-different modules, nothing shows that they are in one, or an internal directory
-hides one from the other, each have an evaluator of their own.
+Generated Go packages share theirs too, within an output root: it sits in an
+internal directory beneath the root, which Go lets only that root's packages
+import, so no evaluator type is part of the generated API, and a package with
+checks holds its own translated checks in an internal directory beneath it.
+Output roots that do not nest each have an evaluator of their own, since an
+internal directory of one is hidden from the others.
 
 The generator lowers each constraint separately. A constraint outside the
 supported expression or value subset is unsupported, saying why, and keeps its

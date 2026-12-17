@@ -23,6 +23,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { parseConfigString } from '../../src/config/loader.js'
 import { type CheckResult, entryOutcome, resultCode } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
@@ -606,9 +607,9 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     )
     await writeFile(
       join(root, 'schema/public/vector_test.go'),
-      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/checkrust/checkruntime")\nfunc (o checkOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
+      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/internal/checkrust/checkruntime")\nfunc (o checkOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
     )
-    await writeFile(join(root, 'go.mod'), 'module vectorpublic\n\ngo 1.25\n')
+    await writeGoModule(root, 'vectorpublic')
     await run('go', ['test', '-p', '1', './...'], {
       cwd: root,
       env: process.env,

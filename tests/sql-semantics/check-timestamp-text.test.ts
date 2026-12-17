@@ -525,7 +525,7 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
         values: 'timestamptextrows/schema/pgsid',
-        dateRuntime: 'timestamptextrows/schema/public/checkrust/checkruntime',
+        dateRuntime: 'timestamptextrows/schema/public/internal/checkrust/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

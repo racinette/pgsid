@@ -112,7 +112,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
       `package pgsidcheck
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/queries/internal/checkrust/checkruntime"
 )
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}

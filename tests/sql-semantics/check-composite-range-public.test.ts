@@ -323,7 +323,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
     await writeFile(
       join(root, 'schema/public/composite_range_test.go'),
       `package public
-import("testing";"reflect";checkruntime "compositerangepublic/schema/public/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "compositerangepublic/schema/public/internal/checkrust/checkruntime")
 func TestCompositeRangeInputs(t *testing.T){
  record:=func(n int,phase int)checkruntime.ArrayElement{return checkruntime.ArrayElement{Kind:checkruntime.ArrayElementComposite,Composite:checkruntime.CompositePayload{TypeName:"public.leaf",Fields:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt2,Int2:n},{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:phase,LabelOid:987654321}}}}}}
  good:=checkruntime.RangeValue{Kind:checkruntime.RangeValueValue,Value:checkruntime.RangePayload{TypeName:"public.span",ElementType:"public.leaf",ElementKind:44,LowerInclusive:true,Bounds:[]checkruntime.ArrayElement{record(2,0),record(5,1)},EnumLabels:"caller",EnumCount:99}}

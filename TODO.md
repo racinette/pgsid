@@ -1241,6 +1241,19 @@ expression handled and another not; the suites mostly take one feature at a time
       runtime name generate, vet and validate; every Go suite moved to the new API. Still open:
       a CHECK on an `oidvector` or `int2vector` column exposes the evaluator's
       `checkruntime.ArrayValue` in the exported input.
+- [x] Found while moving the Go CHECK runtime: an `oidvector` or `int2vector` column was `*any` in
+      Go, so its table had no row validator, and a CHECK reading it exposed the evaluator's
+      `checkruntime.ArrayValue` in the exported input. They are now `pgsid.Oidvector` (`[]uint32`)
+      and `pgsid.Int2vector` (`[]int16`), which pgx, having no codec for the types, sends and
+      reads as their text; a CHECK reads that text through the types' input, as the server reads
+      the parameter, and a query's parameter of them is read so too. An input of any type the
+      evaluator has no conversion from is now one it does not read, leaving its checks
+      unsupported, as for a mapped type, never the evaluator's own type. The evaluator and each
+      package's translated checks moved under `internal/` beneath each output root, so no
+      evaluator type is reachable from the generated API; an output root of its own gets its own
+      evaluator, and a schema, query or expression path landing on one is reported. TypeScript
+      (a string) and Rust (`Vec<u32>`, `Vec<i16>`) exposed no evaluator type. Tested by validating
+      rows against PGlite's verdicts and round-tripping them through pgx.
 
 ## After the release (not planned)
 
