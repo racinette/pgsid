@@ -151,8 +151,8 @@ describe('renderGoQueryArtifacts', () => {
       [
         analysis({
           columns: ['id', 'actor'],
-          columnTypes: ['event_id', 'jsonb'],
-          parameterTypes: ['event_id'],
+          columnTypes: ['public.event_id', 'jsonb'],
+          parameterTypes: ['public.event_id'],
           parameters: [parameter('id', 1)],
           notNull: [true, false],
           paramNotNull: [true],
