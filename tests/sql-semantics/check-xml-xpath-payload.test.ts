@@ -285,7 +285,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     await writeFile(
       join(root, 'schema/public/xpath_payload_test.go'),
       `package public
-import("testing";"encoding/json";runtime "xpathpayload/schema/public/internal/checkrust/checkruntime")
+import("testing";"encoding/json";runtime "xpathpayload/schema/public/internal/evaluator/checkruntime")
 // A case's value, a nil one NULL.
 func given[T any](value *T)checkOptional[T]{if value==nil{return checkNullValue[T]()};return checkKnownValue(*value)}
 func TestXPathPayload(t *testing.T){

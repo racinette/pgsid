@@ -331,7 +331,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     await writeFile(
       join(root, 'schema/public/xml_container_payload_test.go'),
       `package public
-import("testing";runtime "xmlpayload/schema/public/internal/checkrust/checkruntime")
+import("testing";runtime "xmlpayload/schema/public/internal/evaluator/checkruntime")
 func TestXmlContainerPayload(t *testing.T){
  raw:=${JSON.stringify(raw)};expected:=raw;bypass:=false
  cell:=runtime.ArrayElement{Kind:runtime.ArrayElementXml,Xml:raw}

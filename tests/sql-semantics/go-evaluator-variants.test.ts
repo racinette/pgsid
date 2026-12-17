@@ -62,7 +62,7 @@ it('prunes the same evaluator whichever sources its translation included', async
     callables: [],
   })
   const translated = [whole, translate([])].map((evaluator) =>
-    translateGoEvaluatorChecks(checks, evaluator, 'example.com/evaluator', 'checkrust'),
+    translateGoEvaluatorChecks(checks, evaluator, 'example.com/evaluator', 'evaluator'),
   )
   expect(translated[0]!.references).toContain('Int4IsNull')
   expect(translated[0]).toEqual(translated[1])

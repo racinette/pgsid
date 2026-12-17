@@ -206,7 +206,7 @@ it('preserves exact int8 values through table and domain validators', async () =
         if (!source) continue
         const path = join(
           directory,
-          'checkrust',
+          'evaluator',
           name === 'checks'
             ? 'checks.go'
             : name === 'runtime'

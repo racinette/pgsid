@@ -1004,7 +1004,7 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -1098,7 +1098,7 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsvector-public/checkrust/checkruntime")
+import("testing";checkruntime "tsvector-public/evaluator/checkruntime")
 func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 

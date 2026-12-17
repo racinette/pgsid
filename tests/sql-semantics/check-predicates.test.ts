@@ -215,7 +215,7 @@ describe('CHECK list and range validators', () => {
           if (!source) continue
           const path = join(
             directory,
-            'checkrust',
+            'evaluator',
             name === 'checks'
               ? 'checks.go'
               : name === 'runtime'

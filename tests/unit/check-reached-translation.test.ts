@@ -58,7 +58,7 @@ it('translates an evaluator module identically against reached and all declarati
 it('translates a Go checks package identically against reached and all declarations', () => {
   const evaluator = shippedGoEvaluator()
   const translate = (reachedOnly: boolean) =>
-    translateGoEvaluatorChecks(evaluators(), evaluator, 'example.com/e', 'checkrust', reachedOnly)
+    translateGoEvaluatorChecks(evaluators(), evaluator, 'example.com/e', 'evaluator', reachedOnly)
   const reached = translate(true)
   expect(reached.references.length).toBeGreaterThan(0)
   expect(reached).toEqual(translate(false))
@@ -80,11 +80,11 @@ it('parses a checks module once for the translations sharing its parses', () => 
     source,
     evaluator,
     'example.com/e',
-    'checkrust',
+    'evaluator',
     true,
     parses,
   )
   expect([...parses.values()]).toEqual(parsed)
   expect(typescript).toBe(translateCheckRustTypescriptChecks(source, runtime))
-  expect(go).toEqual(translateGoEvaluatorChecks(source, evaluator, 'example.com/e', 'checkrust'))
+  expect(go).toEqual(translateGoEvaluatorChecks(source, evaluator, 'example.com/e', 'evaluator'))
 }, 120_000)

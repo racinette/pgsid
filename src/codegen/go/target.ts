@@ -9,7 +9,12 @@ import type {
   CodegenRenderResult,
   CodegenTarget,
 } from '../target.js'
-import { goEvaluatorLocation, renderGoEvaluators, type GoEvaluatorUse } from './evaluator.js'
+import {
+  goEvaluatorLocation,
+  renderGoEvaluators,
+  type GoEvaluatorUse,
+  type GoValuePackage,
+} from './evaluator.js'
 import { normalizeQueryName } from '../../query-file.js'
 import {
   goPackageName,
@@ -147,6 +152,32 @@ export function createGoCodegenTarget(
     return typeof importPath === 'string' ? importPath.replace(/\/$/u, '') : null
   }
 
+  // The schema's value package serves every output; without a schema each query or expression
+  // output has its own. An output whose import path is unknown fails where it is rendered.
+  const valuePackages: GoValuePackage[] = schemaOutDir
+    ? schemaImportPath === undefined
+      ? []
+      : [
+          {
+            directory: goNullsOutDir(schemaOutDir),
+            importPath: goNullsImportPath(schemaImportPath),
+            module: goModuleDirectory(schemaOutDir, manifests),
+          },
+        ]
+    : [...routes, ...expressionRoutes].flatMap((route) => {
+        const root = resolve(baseDirectory, route.output)
+        const importPath = importPathOf(route)
+        return importPath === null
+          ? []
+          : [
+              {
+                directory: join(root, 'pgsid'),
+                importPath: `${importPath}/pgsid`,
+                module: goModuleDirectory(root, manifests),
+              },
+            ]
+      })
+
   // Without a schema output the value package of each output declares the catalog's enums and
   // composites that the output names, so that a query, a CHECK input and an expression there take
   // one type for each; a render collects the ones it names.
@@ -182,6 +213,7 @@ export function createGoCodegenTarget(
       schemaUnresolved,
       [...helpers],
       [...unresolved],
+      valuePackages,
       expressionRoutes.map(importPathOf),
     ]),
     outputRoots: roots,
@@ -222,7 +254,6 @@ export function createGoCodegenTarget(
         // An expression package may not lie in a package pgsid writes beside it.
         const reserved = [
           valueDirectory,
-          goEvaluatorLocation(root, '').directory,
           ...[...helpers.values()].flatMap((helper) => [
             dirname(dirname(helper.path)),
             goCheckReadingDirectory(helper.path),
@@ -258,7 +289,7 @@ export function createGoCodegenTarget(
             packageName: target.package ?? goPackageName(basename(directory)),
             importPath,
             valueImportPath,
-            evaluator: goEvaluatorLocation(root, rootImportPath),
+            evaluator: goEvaluatorLocation(valueDirectory, valuePackages),
             context:
               typeContext ??
               (outsideContext && options.catalog
@@ -350,10 +381,7 @@ export function createGoCodegenTarget(
                   const valueImportPath = schemaImportPath
                     ? goNullsImportPath(schemaImportPath)
                     : helper.importPath.replace(/\/pgx$/u, '')
-                  const evaluator = goEvaluatorLocation(
-                    dirname(dirname(dirname(helper.path))),
-                    helper.importPath.replace(/\/pgsid\/pgx$/u, ''),
-                  )
+                  const evaluator = goEvaluatorLocation(valueDirectory, valuePackages)
                   // The checks the output's statements read their parameters and rows through,
                   // which only the output's own packages import.
                   const checkDirectory = goCheckReadingDirectory(helper.path)
@@ -392,7 +420,7 @@ export function createGoCodegenTarget(
                       kind: 'evaluator',
                       location: evaluator,
                       checks: {
-                        path: join(checkDirectory, 'checkrust', 'checks.go'),
+                        path: join(checkDirectory, 'evaluator', 'checks.go'),
                         parts: checkSupport.parts,
                       },
                       sources: [checkSupport.checks],
@@ -506,11 +534,7 @@ export function createGoCodegenTarget(
     renderQueries(analyses, route) {
       const directory = outputPath(route.outputs)
       const reserved = [...helpers.values()]
-        .flatMap((helper) => [
-          dirname(dirname(helper.path)),
-          goCheckReadingDirectory(helper.path),
-          goEvaluatorLocation(dirname(dirname(dirname(helper.path))), '').directory,
-        ])
+        .flatMap((helper) => [dirname(dirname(helper.path)), goCheckReadingDirectory(helper.path)])
         .concat(jsonOutDir ? [jsonOutDir] : [])
         .concat(schemaOutDir ? [goNullsOutDir(schemaOutDir)] : [])
         .concat(
@@ -697,7 +721,7 @@ export function createGoCodegenTarget(
               schemaOutDir,
               schemaImportPath,
               input.relations,
-              goEvaluatorLocation(schemaOutDir, schemaImportPath),
+              goEvaluatorLocation(goNullsOutDir(schemaOutDir), valuePackages),
             )
             return {
               shared: rendered.evaluatorUses ?? [],

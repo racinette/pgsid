@@ -528,7 +528,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
         values: 'timestamp_storage/schema/pgsid',
-        dateRuntime: 'timestamp_storage/schema/public/internal/checkrust/checkruntime',
+        dateRuntime: 'timestamp_storage/schema/public/internal/evaluator/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

@@ -602,7 +602,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -647,7 +647,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "acl-nested/checkrust/checkruntime")
+import("testing";checkruntime "acl-nested/evaluator/checkruntime")
 func TestNested(t *testing.T){rows:=[]publicAclNestedCheckInput{${rows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{out:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclNestedChecks(row); if e != nil {panic(e)}; return r}(){out[c.Constraint()]=c};results=append(results,out)}
 ${assertions.join('\n')}
 base:=rows[0];base.Payload=checkKnownValue(${goComposite(partial)});for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclNestedChecks(base); if e != nil {panic(e)}; return r}(){if c.Constraint()=="entry"&&resultDecided(c){t.Fatal("unknown field became definite",c)};if(c.Constraint()=="covers"||c.Constraint()=="history_entry")&&(!resultDecided(c)||!resultValid(c)||!resultTrue(c)){t.Fatal("known nested field lost",c)}}
@@ -739,7 +739,7 @@ func TestPublicACLInputs(t *testing.T){entry:="acl_writer=r/acl_owner";domain:=s
     await writeFile(
       join(root, 'generated/queries/internal/pgsidcheck/acl_payload_test.go'),
       `package pgsidcheck
-import("testing";checkruntime "example.com/pgsid-fixture/generated/queries/internal/checkrust/checkruntime")
+import("testing";checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime")
 func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,0);input:=publicAclWritesCheckInput{Entry:checkKnownValue(v),DomainEntry:checkKnownValue(v),Reference:checkKnownValue(v)};if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err!=nil{t.Fatal(err)};input.Entry=checkKnownValue(checkruntime.MakeAclitemValue(1,2,1,0));if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err==nil{t.Fatal("portable ACL mismatch did not reject")};input.Entry=checkKnownValue(checkruntime.MakeAclitemValue(4294967295,4294967295,2,0));found:=false;for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclWritesChecks(input); if e != nil {panic(e)}; return r}(){if c.Constraint()=="checked_entry"{found=true;if resultCode(c)!="23514"{t.Fatalf("domain failure lost: %+v",c)}}};if !found{t.Fatal("missing checked ACL cast")}}
 `,
     )

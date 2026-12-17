@@ -55,7 +55,7 @@ export async function writeGoChecks(
     if (!source) continue
     const path = join(
       directory,
-      'checkrust',
+      'evaluator',
       name === 'checks'
         ? 'checks.go'
         : name === 'runtime'

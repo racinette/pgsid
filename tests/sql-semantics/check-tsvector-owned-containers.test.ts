@@ -425,7 +425,7 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -467,7 +467,7 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     const rowSource = printGoFile({
       package: 'checks',
       imports: [
-        { path: 'tsvector-owned/checkrust/checkruntime' },
+        { path: 'tsvector-owned/evaluator/checkruntime' },
         { path: 'tsvector-owned/pgsid' },
       ],
       declarations: [
@@ -489,7 +489,7 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsvector-owned/checkrust/checkruntime";pgsid "tsvector-owned/pgsid")
+import("testing";checkruntime "tsvector-owned/evaluator/checkruntime";pgsid "tsvector-owned/pgsid")
 func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]pgsid.CheckEvaluation{};for _,row:=range ownedRows{values:=map[string]pgsid.CheckEvaluation{};for _,c:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
 for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad,_:=row.Items.Value();bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsvector;payload.Lexemes=append([]checkruntime.TsvectorLexeme(nil),payload.Lexemes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Lexemes[0].Text="a\\x00"};if badKind==2{payload.Lexemes[0].Positions=[]checkruntime.TsvectorPosition{{Position:-1,Weight:3}}};bad.Value.Elements[0].Tsvector=payload;row.Items=pgsid.KnownCheckValue(bad);for _,c:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed tsvector cell accepted",badKind,c)}}}}

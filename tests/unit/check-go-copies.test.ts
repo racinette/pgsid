@@ -24,7 +24,7 @@ import {
 
 const run = promisify(execFile)
 const goModule = 'example.com/copies'
-const importPath = `${goModule}/checkrust`
+const importPath = `${goModule}/evaluator`
 
 // Writes the files into a module of their own and builds and vets it, as a project's `go build`
 // would; nothing is fetched.
@@ -79,9 +79,9 @@ it("keeps the copy helper a project's check reaches in the evaluator written bes
     renderGoEvaluators([
       {
         kind: 'evaluator',
-        location: { directory: join(root, 'checkrust'), importPath },
+        location: { directory: join(root, 'evaluator'), importPath },
         checks: {
-          path: join(root, 'checkrust', 'checks.go'),
+          path: join(root, 'evaluator', 'checks.go'),
           parts: {
             evaluatorItems: [check],
             sharedDeclarations: [],
@@ -94,7 +94,7 @@ it("keeps the copy helper a project's check reaches in the evaluator written bes
     ]),
   )
   const content = (path: string) => written.find((file) => file.path.endsWith(path))?.content
-  expect(content('/checkrust/checks.go')).toContain('checkruntime.CopyArraySortPayload(plan)')
+  expect(content('/evaluator/checks.go')).toContain('checkruntime.CopyArraySortPayload(plan)')
   expect(content('/checkruntime/runtime.go')).toContain('func CopyArraySortPayload(')
 }, 300_000)
 
@@ -108,12 +108,12 @@ pub fn borrowed_box_probe(value:&BoxPayload)->BoolValue {BoolValue::Unknown}`,
     callables: [],
   })
   const evaluator = shippedGoEvaluator()
-  const translated = translateGoEvaluatorChecks(source, evaluator, importPath, 'checkrust')
+  const translated = translateGoEvaluatorChecks(source, evaluator, importPath, 'evaluator')
   expect(translated.checks).not.toContain('CopyBoxPayload')
   await buildGo((root) => [
-    { path: join(root, 'checkrust', 'checks.go'), content: translated.checks },
+    { path: join(root, 'evaluator', 'checks.go'), content: translated.checks },
     ...pruneGoEvaluator(evaluator, translated.references, importPath).map((file) => ({
-      path: join(root, 'checkrust', file.path),
+      path: join(root, 'evaluator', file.path),
       content: file.content,
     })),
   ])

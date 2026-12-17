@@ -438,26 +438,26 @@ describe('catalog CHECK lowering', () => {
         join(directory, 'check_entries_test.go'),
         goCheckEntryTest('mixed', goEntryConstraints),
       )
-      await mkdir(join(directory, 'checkrust', 'pg_catalog'), { recursive: true })
-      await mkdir(join(directory, 'checkrust', 'regexengine'), { recursive: true })
-      await mkdir(join(directory, 'checkrust', 'checkruntime'), { recursive: true })
-      await mkdir(join(directory, 'checkrust', 'langruntime'), { recursive: true })
+      await mkdir(join(directory, 'evaluator', 'pg_catalog'), { recursive: true })
+      await mkdir(join(directory, 'evaluator', 'regexengine'), { recursive: true })
+      await mkdir(join(directory, 'evaluator', 'checkruntime'), { recursive: true })
+      await mkdir(join(directory, 'evaluator', 'langruntime'), { recursive: true })
       await writeFile(
-        join(directory, 'checkrust', 'checkruntime', 'runtime.go'),
+        join(directory, 'evaluator', 'checkruntime', 'runtime.go'),
         go.rustFiles!.runtime,
       )
       await writeFile(
-        join(directory, 'checkrust', 'langruntime', 'runtime.go'),
+        join(directory, 'evaluator', 'langruntime', 'runtime.go'),
         go.rustFiles!.language,
       )
-      await writeFile(join(directory, 'checkrust', 'checks.go'), go.rustFiles!.checks)
+      await writeFile(join(directory, 'evaluator', 'checks.go'), go.rustFiles!.checks)
       await writeFile(
-        join(directory, 'checkrust', 'pg_catalog', 'operations.go'),
+        join(directory, 'evaluator', 'pg_catalog', 'operations.go'),
         go.rustFiles!.operations,
       )
       if (go.rustFiles!.regex)
         await writeFile(
-          join(directory, 'checkrust', 'regexengine', 'regex.go'),
+          join(directory, 'evaluator', 'regexengine', 'regex.go'),
           go.rustFiles!.regex,
         )
       await writeFile(
@@ -465,7 +465,7 @@ describe('catalog CHECK lowering', () => {
         `package mixed
 import (
   "testing"
-  checkruntime "check-rust-production/checkrust/checkruntime"
+  checkruntime "check-rust-production/evaluator/checkruntime"
   pgsid "check-rust-production/pgsid"
 )
 func TestMixedChecks(t *testing.T) {
@@ -1386,26 +1386,26 @@ func TestPartialCheckInputs(t *testing.T) {
       expect(goSupport.rust).not.toBeNull()
       await writeFile(join(helperDir, 'checks.go'), goSupport.checks)
       await writeGoCheckValues(directory, 'example.com/checks', goSupport.values)
-      await mkdir(join(helperDir, 'checkrust', 'pg_catalog'), { recursive: true })
-      await mkdir(join(helperDir, 'checkrust', 'regexengine'), { recursive: true })
-      await mkdir(join(helperDir, 'checkrust', 'checkruntime'), { recursive: true })
-      await mkdir(join(helperDir, 'checkrust', 'langruntime'), { recursive: true })
+      await mkdir(join(helperDir, 'evaluator', 'pg_catalog'), { recursive: true })
+      await mkdir(join(helperDir, 'evaluator', 'regexengine'), { recursive: true })
+      await mkdir(join(helperDir, 'evaluator', 'checkruntime'), { recursive: true })
+      await mkdir(join(helperDir, 'evaluator', 'langruntime'), { recursive: true })
       await writeFile(
-        join(helperDir, 'checkrust', 'checkruntime', 'runtime.go'),
+        join(helperDir, 'evaluator', 'checkruntime', 'runtime.go'),
         goSupport.rustFiles!.runtime,
       )
       await writeFile(
-        join(helperDir, 'checkrust', 'langruntime', 'runtime.go'),
+        join(helperDir, 'evaluator', 'langruntime', 'runtime.go'),
         goSupport.rustFiles!.language,
       )
-      await writeFile(join(helperDir, 'checkrust', 'checks.go'), goSupport.rustFiles!.checks)
+      await writeFile(join(helperDir, 'evaluator', 'checks.go'), goSupport.rustFiles!.checks)
       await writeFile(
-        join(helperDir, 'checkrust', 'pg_catalog', 'operations.go'),
+        join(helperDir, 'evaluator', 'pg_catalog', 'operations.go'),
         goSupport.rustFiles!.operations,
       )
       if (goSupport.rustFiles!.regex)
         await writeFile(
-          join(helperDir, 'checkrust', 'regexengine', 'regex.go'),
+          join(helperDir, 'evaluator', 'regexengine', 'regex.go'),
           goSupport.rustFiles!.regex,
         )
       await writeFile(join(directory, 'query.go'), goQuery.types!)

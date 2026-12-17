@@ -301,7 +301,7 @@ func TestJSONBRelationWrites(t *testing.T){
 import (
  "encoding/json"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/internal/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}

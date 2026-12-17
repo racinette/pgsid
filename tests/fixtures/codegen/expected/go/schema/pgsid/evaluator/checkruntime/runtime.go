@@ -28,7 +28,7 @@
 
 package checkruntime
 
-import langruntime "example.com/pgsid-fixture/generated/go/queries/internal/checkrust/langruntime"
+import langruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/langruntime"
 
 type Int2ValueKind uint8
 

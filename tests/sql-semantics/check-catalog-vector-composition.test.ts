@@ -607,7 +607,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     )
     await writeFile(
       join(root, 'schema/public/vector_test.go'),
-      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/internal/checkrust/checkruntime")\nfunc (o checkOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
+      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/internal/evaluator/checkruntime")\nfunc (o checkOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
     )
     await writeGoModule(root, 'vectorpublic')
     await run('go', ['test', '-p', '1', './...'], {

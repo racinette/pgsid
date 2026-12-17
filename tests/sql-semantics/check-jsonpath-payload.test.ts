@@ -305,8 +305,8 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       `package public
 import (
  "testing"
- runtime "pathpayload/schema/public/internal/checkrust/checkruntime"
- operations "pathpayload/schema/public/internal/checkrust/pg_catalog"
+ runtime "pathpayload/schema/public/internal/evaluator/checkruntime"
+ operations "pathpayload/schema/public/internal/evaluator/pg_catalog"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}

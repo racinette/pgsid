@@ -332,7 +332,7 @@ it('injects compiled array-bound contexts before public range, multirange and re
         imports: [
           {
             alias: 'checkruntime',
-            path: 'arraypublic/schema/public/internal/checkrust/checkruntime',
+            path: 'arraypublic/schema/public/internal/evaluator/checkruntime',
           },
         ],
         declarations: [
@@ -369,7 +369,7 @@ it('injects compiled array-bound contexts before public range, multirange and re
     await writeFile(
       join(root, 'schema/public/array_payload_test.go'),
       `package public
-import("testing";"reflect";checkruntime "arraypublic/schema/public/internal/checkrust/checkruntime")
+import("testing";"reflect";checkruntime "arraypublic/schema/public/internal/evaluator/checkruntime")
 func forgeEnumSpan(span checkruntime.RangeValue)checkruntime.RangeValue{span.Value.EnumLabels="forged";span.Value.EnumCount=999;span.Value.Support=checkruntime.MakeRangeSupport(99,99);span.Value.BoundProfile=checkruntime.RangeBoundContext{Nodes:[]checkruntime.RangeBoundProfile{{Child:-1}}};return span}
 func forgeEnumArray(input checkruntime.ArrayValue)checkruntime.ArrayValue{for i,cell:=range input.Value.Elements{if cell.Kind==checkruntime.ArrayElementRange{input.Value.Elements[i].Range=forgeEnumSpan(checkruntime.RangeValue{Kind:checkruntime.RangeValueValue,Value:cell.Range}).Value};if cell.Kind==checkruntime.ArrayElementArray{input.Value.Elements[i].Array=forgeEnumArray(checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:cell.Array}).Value}};return input}
 func TestEnumPayload(t *testing.T){

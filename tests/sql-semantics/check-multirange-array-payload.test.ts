@@ -485,7 +485,7 @@ it('validates multirange array and domain-cell profiles before copying public in
         imports: [
           {
             alias: 'checkruntime',
-            path: 'multiarraypayload/schema/public/internal/checkrust/checkruntime',
+            path: 'multiarraypayload/schema/public/internal/evaluator/checkruntime',
           },
         ],
         declarations: fixtureFunctions,
@@ -493,7 +493,7 @@ it('validates multirange array and domain-cell profiles before copying public in
     )
     await writeFile(
       join(root, 'schema/public/array_test.go'),
-      'package public\nimport "testing"\nimport checkruntime "multiarraypayload/schema/public/internal/checkrust/checkruntime"\nfunc TestMultirangeArrayInputs(t *testing.T){' +
+      'package public\nimport "testing"\nimport checkruntime "multiarraypayload/schema/public/internal/evaluator/checkruntime"\nfunc TestMultirangeArrayInputs(t *testing.T){' +
         goCases.join('\n') +
         '}\n',
     )

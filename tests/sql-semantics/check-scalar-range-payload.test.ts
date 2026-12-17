@@ -488,7 +488,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
         imports: [
           {
             alias: 'checkruntime',
-            path: 'scalarpayload/schema/public/internal/checkrust/checkruntime',
+            path: 'scalarpayload/schema/public/internal/evaluator/checkruntime',
           },
         ],
         declarations,
@@ -496,7 +496,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     )
     await writeFile(
       join(root, 'schema/public/scalar_payload_test.go'),
-      `package public\nimport("testing";checkruntime "scalarpayload/schema/public/internal/checkrust/checkruntime")\nfunc TestScalarPayloads(t *testing.T){${checks.join('\n')}}\n`,
+      `package public\nimport("testing";checkruntime "scalarpayload/schema/public/internal/evaluator/checkruntime")\nfunc TestScalarPayloads(t *testing.T){${checks.join('\n')}}\n`,
     )
     await writeGoModule(root, 'scalarpayload')
     await writeFile(

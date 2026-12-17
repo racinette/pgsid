@@ -489,7 +489,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
     await writeFile(
       join(root, 'schema/public/nested_test.go'),
       `package public
-import("testing";"reflect";r "nestedcompositepublic/schema/public/internal/checkrust/checkruntime")
+import("testing";"reflect";r "nestedcompositepublic/schema/public/internal/evaluator/checkruntime")
 func TestNestedPayloads(t *testing.T){
  inner:=r.ArrayPayload{ElementType:${JSON.stringify('"public"."approved"')},ElementKind:44,Dimensions:[]r.ArrayDimension{{Lower:1,Length:1}},Elements:[]r.ArrayElement{{Kind:r.ArrayElementComposite,Composite:r.CompositePayload{TypeName:"public.leaf",Fields:[]r.ArrayElement{{Kind:r.ArrayElementInt2,Int2:2},{Kind:r.ArrayElementText,Text:"abc"}}}}}}
  value:=r.ArrayValue{Kind:r.ArrayValueValue,Value:r.ArrayPayload{ElementType:${JSON.stringify('"public"."required_batch"')},ElementKind:41,Dimensions:[]r.ArrayDimension{{Lower:1,Length:1}},Elements:[]r.ArrayElement{{Kind:r.ArrayElementArray,Array:inner}}}}

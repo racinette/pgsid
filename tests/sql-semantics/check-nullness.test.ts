@@ -324,7 +324,7 @@ describe('CHECK input nullness', () => {
           })),
           {
             values: 'nullchecks/schema/pgsid',
-            dateRuntime: 'nullchecks/schema/public/internal/checkrust/checkruntime',
+            dateRuntime: 'nullchecks/schema/public/internal/evaluator/checkruntime',
           },
         ),
       )

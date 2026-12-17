@@ -547,7 +547,7 @@ describe('time, timetz and interval CHECK values', () => {
       join(folder, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
         values: 'clockpublic/schema/pgsid',
-        dateRuntime: 'clockpublic/schema/public/internal/checkrust/checkruntime',
+        dateRuntime: 'clockpublic/schema/public/internal/evaluator/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

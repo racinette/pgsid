@@ -1315,6 +1315,13 @@ expression handled and another not; the suites mostly take one feature at a time
       codegen golden's two checks modules went from 58,199 to 12,374 bytes beside a 31,537-byte
       shared module (2,382 before), and a two-schema project's schema output from 564,871 to
       548,881 bytes.
+- [x] Move the shared Go CHECK evaluator from `<root>/internal/checkrust` to
+      `<value package>/evaluator` (matching Rust's `pgsid/evaluator`) and rename per-package
+      translated checks from `checkrust` to `evaluator` (`<pkg>/internal/evaluator` and
+      `internal/pgsidcheck/evaluator`). Sibling schema, query and expression outputs in one Go
+      module now share one evaluator copy instead of duplicating it per root; a Go AST test in
+      `go-shared-evaluator` verifies that no exported generated declaration references evaluator
+      types.
 
 ## After the release (not planned)
 

@@ -339,7 +339,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     await writeFile(
       join(root, 'schema/public/checks_test.go'),
       `package public
-import("testing";"nestedinput/schema/public/internal/checkrust/checkruntime")
+import("testing";"nestedinput/schema/public/internal/evaluator/checkruntime")
 func sampleNested() checkruntime.ArrayValue {
  first:=checkruntime.MakeArrayArguments("pg_catalog.int4",2)
  first=checkruntime.AppendArrayDimension(first,5,2)

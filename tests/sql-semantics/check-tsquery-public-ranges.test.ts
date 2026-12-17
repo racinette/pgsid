@@ -626,7 +626,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -717,7 +717,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
         join(goRoot, `rows_${family}_test.go`),
         printGoFile({
           package: 'checks',
-          imports: [{ path: 'tsquery-ranges/checkrust/checkruntime' }],
+          imports: [{ path: 'tsquery-ranges/evaluator/checkruntime' }],
           declarations: [declaration],
         }),
       )
@@ -742,7 +742,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";"bytes";"encoding/json";checkruntime "tsquery-ranges/checkrust/checkruntime")
+import("testing";"bytes";"encoding/json";checkruntime "tsquery-ranges/evaluator/checkruntime")
 func nullInt()checkOptional[int64]{return checkNullValue[int64]()}
 func nullStr()checkOptional[string]{return checkNullValue[string]()}
 func nullBool()checkOptional[bool]{return checkNullValue[bool]()}

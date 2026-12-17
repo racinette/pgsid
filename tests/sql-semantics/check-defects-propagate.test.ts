@@ -132,7 +132,7 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
       if (!source) continue
       const path = join(
         goDirectory,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -157,7 +157,7 @@ import (
 	"testing"
 
 	pgsid "defects/pgsid"
-	checkruntime "defects/checkrust/checkruntime"
+	checkruntime "defects/evaluator/checkruntime"
 )
 
 func raised(t *testing.T, name string, want any, run func()) {

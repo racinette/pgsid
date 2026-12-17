@@ -189,7 +189,7 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     await writeFile(
       join(root, 'schema/public/xml_payload_test.go'),
       `package public
-import("testing";runtime "xmlpayload/schema/public/internal/checkrust/checkruntime")
+import("testing";runtime "xmlpayload/schema/public/internal/evaluator/checkruntime")
 func TestXmlPayload(t *testing.T){
  expected:=${JSON.stringify(raw)};bypass:=false
  input:=publicXmlPayloadsCheckInput{V:checkKnownValue(runtime.MakeXmlValue(expected))}

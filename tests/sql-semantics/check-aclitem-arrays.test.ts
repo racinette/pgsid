@@ -594,7 +594,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -625,7 +625,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "acl-owned/checkrust/checkruntime")
+import("testing";checkruntime "acl-owned/evaluator/checkruntime")
 func TestArrays(t *testing.T){rows:=[]publicOwnedAclsCheckInput{${rows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedAclsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
 base:=rows[0];bad:=base.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);bad.Value.Elements[0].Aclitem.Privileges=-1;base.Items=checkKnownValue(bad);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if(c.Constraint()=="covers"||c.Constraint()=="same")&&resultDecided(c){t.Fatal("malformed ACL array accepted",c)}}

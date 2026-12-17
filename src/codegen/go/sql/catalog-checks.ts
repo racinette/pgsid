@@ -1715,7 +1715,7 @@ export function renderGoSchemaCheckArtifacts(
           const entry = (name: string): GoExpression =>
             go.call(
               go.selector(
-                go.ident('checkrust'),
+                go.ident('evaluator'),
                 name.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
                   part.toUpperCase(),
                 ),
@@ -1745,7 +1745,7 @@ export function renderGoSchemaCheckArtifacts(
               rustInputAdapters.add(planAdapter)
               const planCall = go.call(
                 go.selector(
-                  go.ident('checkrust'),
+                  go.ident('evaluator'),
                   (prepared.planning.diagnosticEntryName ?? prepared.planning.entryName).replace(
                     /(^|_)([a-z0-9])/gu,
                     (_, _separator, part: string) => part.toUpperCase(),
@@ -2190,11 +2190,11 @@ export function renderGoSchemaCheckArtifacts(
     rustGroup.source && evaluatorImportPath === undefined
       ? (Object.fromEntries(
           Object.entries(
-            transpileCheckRustGoFiles(rustGroup.source, `${rustImportPath}/checkrust/pg_catalog`),
+            transpileCheckRustGoFiles(rustGroup.source, `${rustImportPath}/evaluator/pg_catalog`),
           ).map(([name, source]) => [
             name,
             name === 'checks'
-              ? source.replace(/^package generated\b/u, 'package checkrust')
+              ? source.replace(/^package generated\b/u, 'package evaluator')
               : source,
           ]),
         ) as {
@@ -2205,7 +2205,7 @@ export function renderGoSchemaCheckArtifacts(
           checks: string
         })
       : null
-  const evaluator = evaluatorImportPath ?? `${rustImportPath}/checkrust`
+  const evaluator = evaluatorImportPath ?? `${rustImportPath}/evaluator`
   const checkDeclarations: GoDeclaration[] = [
     ...containerDeclarations,
     ...(parameterReads
@@ -2998,7 +2998,7 @@ export function renderGoSchemaCheckArtifacts(
       )
         ? [{ path: 'unicode/utf8' }]
         : []),
-      ...(rustGroup.source ? [{ path: `${rustImportPath}/checkrust`, as: 'checkrust' }] : []),
+      ...(rustGroup.source ? [{ path: `${rustImportPath}/evaluator`, as: 'evaluator' }] : []),
       ...(rustGroup.source ? [{ path: `${evaluator}/checkruntime`, as: 'checkruntime' }] : []),
     ]),
     source: `${goSqlRuntime(inputSource.runtime, packageName)}

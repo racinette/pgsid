@@ -552,7 +552,7 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -625,7 +625,7 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsvector-public/checkrust/checkruntime";pgsid "tsvector-public/pgsid")
+import("testing";checkruntime "tsvector-public/evaluator/checkruntime";pgsid "tsvector-public/pgsid")
 func TestPayloads(t *testing.T){rows:=[]PublicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]pgsid.CheckEvaluation{};for _,row:=range rows{values:=map[string]pgsid.CheckEvaluation{};for _,check:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 

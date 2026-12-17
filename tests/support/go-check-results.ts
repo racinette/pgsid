@@ -115,7 +115,7 @@ func resultWaits(check any) []string {
 
 // A Go test, in the check file's package, that reads the generated check source with Go's own parser
 // and requires each named constraint to be evaluated by checkRustEvaluate with a closure whose
-// final return calls an evaluator entry, `checkrust.<Entry>(...)`.
+// final return calls an evaluator entry, `evaluator.<Entry>(...)`.
 export const goCheckEntryTest = (packageName: string, constraints: readonly string[]): string =>
   `package ${packageName}
 
@@ -159,7 +159,7 @@ func TestCheckEntries(t *testing.T) {
 		if !selects {
 			return true
 		}
-		if module, ok := selector.X.(*ast.Ident); ok && module.Name == "checkrust" {
+		if module, ok := selector.X.(*ast.Ident); ok && module.Name == "evaluator" {
 			name, err := strconv.Unquote(constraint.Value)
 			if err != nil {
 				t.Fatal(err)

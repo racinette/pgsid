@@ -361,12 +361,12 @@ describe('catalog enum CHECKs', () => {
         join(root, 'schema/enums_a/checks_test.go'),
         renderGoCheckTests('enums_a', cases, {
           values: 'enumchecks/schema/pgsid',
-          dateRuntime: 'enumchecks/schema/enums_a/internal/checkrust/checkruntime',
+          dateRuntime: 'enumchecks/schema/enums_a/internal/evaluator/checkruntime',
         }),
       )
       await writeFile(
         join(root, 'schema/enums_a/operations_test.go'),
-        operationTests('enumchecks/schema/enums_a/internal/checkrust', fixtures),
+        operationTests('enumchecks/schema/enums_a/internal/evaluator', fixtures),
       )
       await run('go', ['test', '-mod=mod', './...'], {
         cwd: root,

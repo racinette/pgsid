@@ -575,7 +575,7 @@ export function renderGoExpressionPackage(
     const entryCall = (entryName: string, called: { inputs: readonly { name: string }[] }) =>
       go.call(
         go.selector(
-          id('checkrust'),
+          id('evaluator'),
           entryName.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
             part.toUpperCase(),
           ),
@@ -787,7 +787,7 @@ export function renderGoExpressionPackage(
         imports: normalizeGoImports([
           ...imports,
           { path: options.valueImportPath, as: 'pgsid' },
-          { path: `${options.importPath}/internal/checkrust`, as: 'checkrust' },
+          { path: `${options.importPath}/internal/evaluator`, as: 'evaluator' },
           ...(inputs.length
             ? [{ path: `${options.evaluator.importPath}/pg_catalog`, as: 'pg_catalog' }]
             : []),
@@ -890,7 +890,7 @@ export function renderGoExpressionPackage(
     evaluatorUse: {
       kind: 'evaluator',
       location: options.evaluator,
-      checks: { path: 'internal/checkrust/checks.go', parts: group.parts },
+      checks: { path: 'internal/evaluator/checks.go', parts: group.parts },
       // The expressions' files convert their parameters' texts through the evaluator too.
       sources: files.map((file) => file.content),
     },

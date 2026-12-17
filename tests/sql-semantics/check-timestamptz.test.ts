@@ -519,7 +519,7 @@ describe('portable Rust CHECK timestamptz', () => {
         join(root, 'schema/public/checks_test.go'),
         renderGoCheckTests('public', cases, {
           values: 'timestamptzchecks/schema/pgsid',
-          dateRuntime: 'timestamptzchecks/schema/public/internal/checkrust/checkruntime',
+          dateRuntime: 'timestamptzchecks/schema/public/internal/evaluator/checkruntime',
         }),
       )
       await run('go', ['test', '-mod=mod', './...'], {

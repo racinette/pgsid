@@ -4,11 +4,11 @@ package pgsidcheck
 
 import (
 	"encoding/json"
-	checkruntime "example.com/pgsid-fixture/generated/go/queries/internal/checkrust/checkruntime"
-	checkrust "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck/checkrust"
+	evaluator "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck/evaluator"
 	billing "example.com/pgsid-fixture/generated/go/schema/billing"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgtype"
 	"math"
@@ -4000,7 +4000,7 @@ func evaluatePublicDefaultEventIdDomainConstraints(row publicDefaultEventIdCheck
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault
 		}
-		return checkrust.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read1), nil
+		return evaluator.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read1), nil
 	})
 	if err != nil {
 		return nil, err
@@ -4020,7 +4020,7 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]chec
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault
 		}
-		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(read1), nil
+		return evaluator.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(read1), nil
 	})
 	if err != nil {
 		return nil, err

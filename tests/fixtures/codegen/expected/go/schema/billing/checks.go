@@ -3,9 +3,9 @@
 package billing
 
 import (
-	checkrust "example.com/pgsid-fixture/generated/go/schema/billing/internal/checkrust"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/internal/checkrust/checkruntime"
+	evaluator "example.com/pgsid-fixture/generated/go/schema/billing/internal/evaluator"
 	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
+	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"reflect"
 	"strconv"
@@ -1869,7 +1869,7 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]chec
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault
 		}
-		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(read1), nil
+		return evaluator.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(read1), nil
 	})
 	if err != nil {
 		return nil, err

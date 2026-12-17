@@ -60,7 +60,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     expect(go.diagnostics).toEqual([])
     const tsCalls = [...ts.checks.matchAll(/\b_checkRust\.(evaluateCheck\w+)\s*\(/gu)]
     const goCalls = go.artifacts.flatMap((artifact) => [
-      ...artifact.content.matchAll(/\bcheckrust\.(EvaluateCheck\w+)\s*\(/gu),
+      ...artifact.content.matchAll(/\bevaluator\.(EvaluateCheck\w+)\s*\(/gu),
     ])
     expect(tsCalls).toHaveLength(6)
     expect(goCalls).toHaveLength(6)
@@ -241,7 +241,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     await writeFile(
       join(root, 'schema/public/xpath_reason_test.go'),
       `package public
-import("testing";"strings";runtime "xpathreason/schema/public/internal/checkrust/checkruntime")
+import("testing";"strings";runtime "xpathreason/schema/public/internal/evaluator/checkruntime")
 func TestXPathReasons(t *testing.T){
  path:="1 div 3"; expected:="0.3333333333333333";flag:=true;bypass:=false
  base:=publicXpathReasonPayloadsCheckInput{V:checkKnownValue(runtime.MakeXmlValue("<r/>")),Path:checkKnownValue(path),Expected:checkKnownValue(expected),Flag:checkKnownValue(flag),Bypass:checkKnownValue(bypass)}

@@ -399,7 +399,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -442,7 +442,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     )
     const rowSource = printGoFile({
       package: 'checks',
-      imports: [{ path: 'tsquery-owned/checkrust/checkruntime' }],
+      imports: [{ path: 'tsquery-owned/evaluator/checkruntime' }],
       declarations: [
         go.function(
           'getOwnedRows',
@@ -462,7 +462,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsquery-owned/checkrust/checkruntime")
+import("testing";checkruntime "tsquery-owned/evaluator/checkruntime")
 func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]checkEvaluation{};for _,row:=range ownedRows{values:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
 for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad:=row.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsquery;payload.Nodes=append([]checkruntime.TsqueryNode(nil),payload.Nodes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Nodes[0].Text="a\\x00"};if badKind==2{payload.Root=999};bad.Value.Elements[0].Tsquery=payload;row.Items=checkKnownValue(bad);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed tsquery cell accepted",badKind,c)}}}}

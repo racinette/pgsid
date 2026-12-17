@@ -620,7 +620,7 @@ it('validates public tsvector range, array, record and nested range inputs with 
       if (!source) continue
       const path = join(
         goRoot,
-        'checkrust',
+        'evaluator',
         name === 'checks'
           ? 'checks.go'
           : name === 'runtime'
@@ -713,7 +713,7 @@ it('validates public tsvector range, array, record and nested range inputs with 
         printGoFile({
           package: 'checks',
           imports: [
-            { path: 'tsvector-ranges/checkrust/checkruntime' },
+            { path: 'tsvector-ranges/evaluator/checkruntime' },
             { path: 'tsvector-ranges/pgsid' },
           ],
           declarations: [declaration],
@@ -733,7 +733,7 @@ it('validates public tsvector range, array, record and nested range inputs with 
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";"bytes";"encoding/json";"reflect";checkruntime "tsvector-ranges/checkrust/checkruntime";pgsid "tsvector-ranges/pgsid")
+import("testing";"bytes";"encoding/json";"reflect";checkruntime "tsvector-ranges/evaluator/checkruntime";pgsid "tsvector-ranges/pgsid")
 func known[T any](v pgsid.CheckValue[T])T{value,_:=v.Value();return value}
 // Every input field's state and value, to tell whether evaluating a row changed it.
 func snapshot(row any)[]byte{fields:=reflect.ValueOf(row);parts:=[]any{};for i:=0;i<fields.NumField();i++{if !fields.Type().Field(i).IsExported(){continue};field:=fields.Field(i);value:=field.MethodByName("Value").Call(nil);parts=append(parts,[]any{field.MethodByName("Omitted").Call(nil)[0].Interface(),field.MethodByName("Null").Call(nil)[0].Interface(),value[0].Interface(),value[1].Interface()})};out,err:=json.Marshal(parts);if err!=nil{panic(err)};return out}
