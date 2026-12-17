@@ -1285,6 +1285,14 @@ expression handled and another not; the suites mostly take one feature at a time
       own modules; two generated files on one path, or JSON Schema types placed in the support
       directory, are reported. A two-schema project's schema output went from 956,483 to 567,121
       bytes.
+- [x] Left by the shared schema evaluator: each schema's `checks.ts` declared its own CHECK result
+      types (`CheckFailure`, `CheckEvaluations`, `CheckValidationResult` and the rest), so a
+      multi-schema project had one distinct `CheckFailure` per schema. The schema output now
+      declares them once, in `<outDir>/pgsid/check-results.ts`; each schema's `checks.ts` imports
+      them and re-exports those it exported before, so every schema's import path names the one
+      type. The queries output's `pgsid/checks.ts` declares them from the same source, and a result
+      passes between the two in both directions. A schema's validators, input types and the
+      helpers its checks call stay its own.
 
 ## After the release (not planned)
 

@@ -89,6 +89,31 @@ const imports = (path: string, source: string): Map<string, string> => {
   )
 }
 
+// The names a module re-exports from another, with that module resolved from it.
+const reexports = (path: string, source: string): Map<string, string> => {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
+  return new Map(
+    file.statements.flatMap((statement) =>
+      ts.isExportDeclaration(statement) &&
+      statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+        ? statement.exportClause.elements.map(
+            (element) =>
+              [
+                element.name.text,
+                resolve(
+                  dirname(path),
+                  (statement.moduleSpecifier as ts.StringLiteral).text.replace(/\.js$/u, '.ts'),
+                ),
+              ] as const,
+          )
+        : [],
+    ),
+  )
+}
+
 // The names a module declares at its top level, and those it exports.
 const declarations = (source: string) => {
   const file = ts.createSourceFile('m.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
@@ -153,20 +178,37 @@ it("shares one module of a table's checks between the queries that write it", as
   )
   expect(new Set(sharedChecks.declared).size).toBe(sharedChecks.declared.length)
   expect(sharedChecks.declared).not.toContain('validatePublicUsersChecks')
-  // The schema output keeps its own public validators.
-  const schemaChecks = declarations(
-    await readFile(join(root, 'gen/schema/public/checks.ts'), 'utf8'),
-  )
-  expect(schemaChecks.exported).toEqual(
+  // The schema output keeps its own public validators, with the CHECK result types its support
+  // directory declares.
+  const schemaChecksPath = join(root, 'gen/schema/public/checks.ts')
+  const schemaChecksSource = await readFile(schemaChecksPath, 'utf8')
+  expect(declarations(schemaChecksSource).exported).toEqual(
     expect.arrayContaining([
       'evaluatePublicUsersConstraints',
       'evaluatePublicUsersChecks',
       'validatePublicUsersChecks',
-      'CheckValidationResult',
     ]),
   )
+  expect(reexports(schemaChecksPath, schemaChecksSource).get('CheckValidationResult')).toBe(
+    join(root, 'gen/schema/pgsid/check-results.ts'),
+  )
+  // A result passes between the queries' checks and the schema's, in both directions.
+  await writeFile(
+    join(root, 'results.ts'),
+    `import type * as queries from './gen/queries/pgsid/checks.js'
+import type * as schema from './gen/schema/public/checks.js'
+declare const query: queries.CheckValidationResult
+declare const evaluated: queries.CheckEvaluations
+declare const validated: schema.CheckValidationResult
+declare const failure: schema.CheckFailure
+export const results: [schema.CheckValidationResult, schema.CheckEvaluations, queries.CheckValidationResult, queries.CheckFailure] = [query, evaluated, validated, failure]
+`,
+  )
   expect(
-    strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),
+    strictestDiagnostics([
+      ...(await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path)),
+      join(root, 'results.ts'),
+    ]),
   ).toEqual([])
 
   // Each query reads its parameters through the shared checks, refusing a row they reject unsent.
@@ -294,11 +336,25 @@ ${json}`
     'pgsid/check-rust/checks.ts',
   ])
   expect(generated.filter((path) => path.includes('checks-rust'))).toEqual([])
+  // Each schema's checks re-export the CHECK result types the support directory declares once,
+  // so every schema's CheckFailure is one type.
   for (const schema of ['pgsid', 'billing', 'public']) {
     const path = join(root, 'gen/schema', schema, 'checks.ts')
-    expect(imports(path, await readFile(path, 'utf8')).get('_checkRust')).toBe(
+    const source = await readFile(path, 'utf8')
+    expect(imports(path, source).get('_checkRust')).toBe(
       join(root, 'gen/schema/pgsid/check-rust/checks.ts'),
     )
+    expect(
+      declarations(source).declared.filter((name) =>
+        ['CheckFailure', 'CheckEvaluation', 'CheckEvaluations', 'CheckValidationResult'].includes(
+          name,
+        ),
+      ),
+    ).toEqual([])
+    for (const name of ['CheckFailure', 'CheckEvaluations', 'CheckValidationResult'])
+      expect(reexports(path, source).get(name)).toBe(
+        join(root, 'gen/schema/pgsid/check-results.ts'),
+      )
   }
   expect(
     strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),

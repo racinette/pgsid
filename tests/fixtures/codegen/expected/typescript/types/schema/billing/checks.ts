@@ -3,6 +3,8 @@ import * as _checkRust from "../pgsid/check-rust/checks.js";
 import type { InferSelect } from "../helpers.js";
 import type * as tables from "./tables.js";
 import type * as domains1 from "../public/domains.js";
+import type { CheckFailure, CheckResult, CheckEvaluated, CheckEvaluation, CheckInputError, CheckEvaluations, CheckValidationResult } from "../pgsid/check-results.js";
+export type { CheckFailure, CheckEvaluation, CheckInputError, CheckPartitionFailure, CheckPartitionKeyFailure, CheckEvaluations, CheckValidationFailure, CheckValidationResult } from "../pgsid/check-results.js";
 type EvalValue<T> = {
     readonly certain: false;
 } | {
@@ -29,66 +31,6 @@ function checkTextValue(row: object, name: string): string | null {
 function checkInputText(row: object, name: string): EvalValue<string> {
     return checkTextKnown(row, name) ? { certain: true, value: checkTextValue(row, name) } : { certain: false };
 }
-export type CheckFailure = {
-    readonly kind: "sql";
-    readonly code: string;
-    readonly message: string;
-} | {
-    readonly kind: "database";
-    readonly waits: readonly string[];
-    readonly message: string;
-} | {
-    readonly kind: "unsupported";
-    readonly message: string;
-};
-type CheckResult = {
-    readonly ok: true;
-    readonly value: boolean | null;
-} | {
-    readonly ok: false;
-    readonly error: CheckFailure;
-};
-type CheckEvaluated = {
-    readonly owner: string;
-    readonly constraint: string;
-    readonly result: CheckResult;
-    readonly read?: string;
-    readonly readCheck?: {
-        readonly owner: string;
-        readonly constraint: string;
-        readonly domain: string;
-    };
-    readonly column?: string;
-};
-export type CheckEvaluation = CheckEvaluated & ({
-    readonly domain: string;
-} | {
-    readonly relation: string | null;
-});
-export type CheckInputError = {
-    readonly kind: "conversion";
-    readonly input: string;
-    readonly message: string;
-};
-export type CheckPartitionFailure = {
-    readonly kind: "partition";
-    readonly owner: string;
-    readonly message: string;
-};
-export type CheckPartitionKeyFailure = {
-    readonly kind: "partition-key";
-    readonly owner: string;
-    readonly error: Extract<CheckFailure, {
-        readonly kind: "sql";
-    }>;
-};
-export type CheckEvaluations = {
-    readonly ok: true;
-    readonly value: readonly CheckEvaluation[];
-} | {
-    readonly ok: false;
-    readonly error: CheckInputError | CheckPartitionFailure | CheckPartitionKeyFailure;
-};
 function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | CheckEvaluations)[], label: {
     readonly domain: string;
 } | {
@@ -108,33 +50,6 @@ function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | Ch
     }
     return { ok: true, value: evaluations };
 }
-export type CheckValidationFailure = {
-    readonly kind: "violation";
-    readonly owner: string;
-    readonly constraint: string;
-    readonly domain: string;
-} | {
-    readonly kind: "violation";
-    readonly owner: string;
-    readonly constraint: string;
-    readonly relation: string | null;
-} | {
-    readonly kind: "evaluation";
-    readonly owner: string;
-    readonly constraint: string;
-    readonly error: Extract<CheckFailure, {
-        readonly kind: "sql";
-    }>;
-    readonly read?: string;
-    readonly column?: string;
-} | CheckPartitionFailure | CheckPartitionKeyFailure | CheckInputError;
-export type CheckValidationResult = {
-    readonly ok: true;
-    readonly value: void;
-} | {
-    readonly ok: false;
-    readonly error: CheckValidationFailure;
-};
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;

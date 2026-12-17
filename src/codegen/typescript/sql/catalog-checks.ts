@@ -211,6 +211,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     parameterDomainReads?: boolean
     // Whether the checks are part of a query's module, which keeps only what it uses of them.
     embedded?: boolean
+    // The module declaring the CHECK result types once for every module, which this one imports
+    // and re-exports them from instead of declaring them.
+    resultTypesModuleSpecifier?: string
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -2404,9 +2407,45 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           )
         : []),
+      // The result types every schema's checks share.
+      ...(options.resultTypesModuleSpecifier
+        ? [
+            factory.createImportDeclaration(
+              undefined,
+              factory.createImportClause(
+                true,
+                undefined,
+                factory.createNamedImports(
+                  typescriptCheckResultTypeNames.map((name) =>
+                    factory.createImportSpecifier(false, undefined, identifier(name)),
+                  ),
+                ),
+              ),
+              factory.createStringLiteral(options.resultTypesModuleSpecifier),
+            ),
+            factory.createExportDeclaration(
+              undefined,
+              true,
+              factory.createNamedExports(
+                typescriptPublicCheckResultTypeNames.map((name) =>
+                  factory.createExportSpecifier(false, undefined, name),
+                ),
+              ),
+              factory.createStringLiteral(options.resultTypesModuleSpecifier),
+            ),
+          ]
+        : []),
       ...typescriptSqlRuntime(['EvalValue']),
       ...checkInputStatements(inputHelpers),
-      ...synthesizedStatements(typescriptCheckEvaluationSource),
+      ...(options.resultTypesModuleSpecifier
+        ? synthesizedStatements(typescriptCheckEvaluationSource).filter(
+            (statement) =>
+              !(
+                ts.isTypeAliasDeclaration(statement) &&
+                typescriptCheckResultTypeNames.includes(statement.name.text)
+              ),
+          )
+        : synthesizedStatements(typescriptCheckEvaluationSource)),
       ...synthesizedStatements(typescriptCheckRowSource),
       ...([...domainColumns.values()].some((columns) => columns.length)
         ? synthesizedStatements(typescriptCheckColumnValueSource)
@@ -3651,6 +3690,50 @@ function checkRustEvaluation(owner: string, constraint: string, row: object, inp
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
   return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
 }`
+
+// The CHECK result types, which every module of an output may share; those a checks module
+// exports, which its importers name.
+const typescriptCheckResultTypeNames = [
+  'CheckFailure',
+  'CheckResult',
+  'CheckEvaluated',
+  'CheckEvaluation',
+  'CheckInputError',
+  'CheckPartitionFailure',
+  'CheckPartitionKeyFailure',
+  'CheckEvaluations',
+  'CheckValidationFailure',
+  'CheckValidationResult',
+]
+const typescriptPublicCheckResultTypeNames = [
+  'CheckFailure',
+  'CheckEvaluation',
+  'CheckInputError',
+  'CheckPartitionFailure',
+  'CheckPartitionKeyFailure',
+  'CheckEvaluations',
+  'CheckValidationFailure',
+  'CheckValidationResult',
+]
+
+// The module declaring the CHECK result types once, each exported.
+export const renderTypescriptCheckResultTypes = (): string =>
+  printFile(
+    synthesizedStatements(typescriptCheckEvaluationSource).flatMap((statement) =>
+      ts.isTypeAliasDeclaration(statement) &&
+      typescriptCheckResultTypeNames.includes(statement.name.text)
+        ? [
+            factory.updateTypeAliasDeclaration(
+              statement,
+              [exportModifier],
+              statement.name,
+              statement.typeParameters,
+              statement.type,
+            ),
+          ]
+        : [],
+    ),
+  )
 
 const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only
 // the database decides it, saying why and naming the declarable settings it waits on; or undecided

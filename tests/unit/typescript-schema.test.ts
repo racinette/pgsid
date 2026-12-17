@@ -135,6 +135,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/domains.d.ts',
       '/generated/public/checks.ts',
       '/generated/public/index.d.ts',
+      '/generated/pgsid/check-results.ts',
       '/generated/pgsid/check-rust/checks.ts',
       '/generated/pgsid/check-rust/pg_catalog/operations.ts',
       '/generated/pgsid/check-rust/checkruntime/runtime.ts',

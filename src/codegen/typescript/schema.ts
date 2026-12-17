@@ -8,7 +8,10 @@ import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { renderTypescriptEvaluator } from './evaluator.js'
 import { checkRustParses } from '../shared/check-rust-transpile.js'
-import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
+import {
+  renderTypescriptCheckResultTypes,
+  renderTypescriptSchemaCheckArtifacts,
+} from './sql/catalog-checks.js'
 import { withTypescriptJsonValue } from './sql/codecs.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
@@ -74,6 +77,9 @@ export function renderTypescriptSchemaChecks(
   // Where the module finds the evaluator: by default beside it, in the schema output in the
   // directory every schema shares.
   rustModuleSpecifier = './checks-rust/checks.js',
+  // The module declaring the CHECK result types for every schema; by default the module declares
+  // them itself.
+  resultTypesModuleSpecifier?: string,
 ): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> {
   return renderTypescriptSchemaCheckArtifacts(
     catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S'),
@@ -83,6 +89,7 @@ export function renderTypescriptSchemaChecks(
       typedInputs: true,
       deferRust: true,
       rustModuleSpecifier,
+      ...(resultTypesModuleSpecifier ? { resultTypesModuleSpecifier } : {}),
       executionContext: config.sql.codegen?.checks,
       enums: catalog.enums,
       rangeTypes: catalog.rangeTypes,
@@ -179,6 +186,9 @@ export function renderTypescriptSchemaArtifacts(
   const evaluatorEntry = join(support, 'check-rust', 'checks.ts')
   const evaluated: { parts: CheckRustParts; consumer: CheckTypescriptConsumer }[] = []
   const runtimeHelpersModule = join(support, 'runtime.ts')
+  // The CHECK result types, which every schema's checks name and re-export.
+  const resultTypesModule = join(support, 'check-results.ts')
+  let checksWritten = false
   const runtimeHelpers = new Set<string>()
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
@@ -246,15 +256,15 @@ export function renderTypescriptSchemaArtifacts(
         ...importDeclarations(domainImports),
         ...domainDeclarations,
       ])
+      const checksModule = join(outDir, schemaDirectory(schema), 'checks.ts')
       const checks = renderTypescriptSchemaChecks(
         schema,
         catalog,
         config,
-        typescriptModuleSpecifier(
-          join(outDir, schemaDirectory(schema), 'checks.ts'),
-          evaluatorEntry,
-        ),
+        typescriptModuleSpecifier(checksModule, evaluatorEntry),
+        typescriptModuleSpecifier(checksModule, resultTypesModule),
       )
+      if (checks.checks) checksWritten = true
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
         ? renderTypescriptZodSchemas({
             schema,
@@ -346,6 +356,8 @@ export function renderTypescriptSchemaArtifacts(
       })
     }
   }
+  if (checksWritten)
+    artifacts.push({ path: resultTypesModule, content: renderTypescriptCheckResultTypes() })
   // The codecs and zod helpers the schemas' zod modules call, written once beside the schemas.
   if (runtimeHelpers.size)
     artifacts.push({
@@ -800,6 +812,15 @@ const typescriptModuleNames = (content: string): { declared: string[]; exported:
   const declared: string[] = []
   const exported = new Set<string>()
   for (const statement of file.statements) {
+    // A name re-exported from another module is exported here, and declares nothing.
+    if (
+      ts.isExportDeclaration(statement) &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+    ) {
+      for (const element of statement.exportClause.elements) exported.add(element.name.text)
+      continue
+    }
     const names = ts.isImportDeclaration(statement)
       ? [
           statement.importClause?.name,
