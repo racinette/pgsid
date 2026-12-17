@@ -323,14 +323,13 @@ describe('builtin planner facts', () => {
         prosrc: string
         prosecdef: boolean
         proconfig: string[] | null
-        proacl: string[] | null
         proisstrict: boolean
         provolatile: string
         proretset: boolean
         procost: number
       }>(
-        `SELECT prosrc, prosecdef, proconfig, proacl::text[] AS proacl, proisstrict, provolatile,
-           proretset, procost FROM pg_proc WHERE oid = $1::regprocedure`,
+        `SELECT prosrc, prosecdef, proconfig, proisstrict, provolatile, proretset, procost
+           FROM pg_proc WHERE oid = $1::regprocedure`,
         [regprocedure],
       )
       const live = rows[0]!
@@ -340,7 +339,6 @@ describe('builtin planner facts', () => {
         definition: captured.definition,
         securityDefiner: live.prosecdef,
         config: live.proconfig,
-        acl: live.proacl,
       })
       expect(metadata).toMatchObject({
         sqlBody: true,
@@ -354,7 +352,6 @@ describe('builtin planner facts', () => {
       source: '',
       securityDefiner: false,
       config: null,
-      acl: null,
     })
     expect(builtinSqlFunction(fn('lpad', 'text', 'int4'))!.definition).toContain(
       "RETURN lpad($1, $2, ' '::text)",
@@ -435,7 +432,6 @@ ALTER OPERATOR FAMILY public.hashed_unflagged USING hash ADD OPERATOR 1 public.=
 CREATE OPERATOR FAMILY public.hashed_builtin USING hash;
 ALTER OPERATOR FAMILY public.hashed_builtin USING hash ADD OPERATOR 1 pg_catalog.= (int4, int8);
 CREATE FUNCTION public.configured() RETURNS int4 LANGUAGE sql SET search_path = public AS 'SELECT 1';
-REVOKE EXECUTE ON FUNCTION public.configured() FROM PUBLIC;
 CREATE FUNCTION public.plain() RETURNS int4 LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION public.supported(varchar, int4, bool) RETURNS varchar LANGUAGE sql
   SUPPORT pg_catalog.varchar_support AS 'SELECT $1';
@@ -634,17 +630,14 @@ describe('user planner facts', () => {
     expect(rows[0]!.support).toBe('varchar_support(internal)')
   })
 
-  it("captures a routine's settings and privileges, null where it has the defaults", async () => {
+  it("captures a routine's settings, null where it has the defaults", async () => {
     const configured = snapshot.functions.find((entry) => entry.name === 'configured')!
     const plain = snapshot.functions.find((entry) => entry.name === 'plain')!
-    const { rows } = await pg.query<{ proconfig: string[] | null; proacl: string[] | null }>(
-      `SELECT proconfig, proacl::text[] AS proacl FROM pg_proc
-       WHERE oid = 'public.configured()'::regprocedure`,
+    const { rows } = await pg.query<{ proconfig: string[] | null }>(
+      `SELECT proconfig FROM pg_proc WHERE oid = 'public.configured()'::regprocedure`,
     )
     expect(configured.config).toEqual(['search_path=public'])
     expect(configured.config).toEqual(rows[0]!.proconfig)
-    expect(configured.acl).toEqual(rows[0]!.proacl)
-    expect(configured.acl).not.toContainEqual(expect.stringMatching(/^=/))
-    expect([plain.config, plain.acl]).toEqual([null, null])
+    expect(plain.config).toBeNull()
   })
 })

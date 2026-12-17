@@ -64,13 +64,16 @@ for every row even in an arm that is never selected. A body written as text has
 its literals made the same way when the call is planned, before the planner
 decides whether to expand it.
 
-pgsid assumes the role writing a row may execute every function the row's
-constraints, partition keys and partition bounds call, PUBLIC may or not, so a
-function revoked from PUBLIC is planned and computed as any other. The server
-checks that privilege as it prepares a constraint and fails every row with a
-permission error where the role lacks it; a write is not meant to run as such a
-role. The user and role names a constraint reads itself, such as
-`current_user`, stay the session's and undecided.
+pgsid keeps the role a query or a write runs as out of its picture: it assumes
+that role may execute every function the statement, its constraints, partition
+keys and partition bounds call, and may use every schema a function's search
+path or body names, PUBLIC may or not. A function revoked from PUBLIC is planned
+and computed as any other, and a schema is searched wherever it exists. The
+server checks those privileges and fails the statement where the role lacks
+one; a statement is not meant to run as such a role. What reads the role
+itself, such as `current_user` or a `has_function_privilege` call, stays the
+session's and undecided; the owner a SECURITY DEFINER function runs as is the
+catalog's.
 
 ## Generated evaluators
 

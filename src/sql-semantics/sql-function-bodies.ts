@@ -47,13 +47,11 @@ export type SqlRoutine = {
   // known.
   readonly owner: string | null
   readonly config: readonly string[] | null
-  readonly acl: readonly string[] | null
-  // The schemas of the database and who may use them; null where they are not read.
+  // The schemas of the database and the types each holds; null where they are not read.
   readonly namespaces: readonly NamespaceUsage[] | null
 }
 
-// A routine of pg_catalog as the inventory holds it; null for one it does not hold. Its ACL is
-// the inventory's, as every other fact of pg_catalog the pass reads is.
+// A routine of pg_catalog as the inventory holds it; null for one it does not hold.
 export function builtinRoutineFacts(identity: string): RoutineFacts | null {
   const metadata = builtinCallable(identity)
   if (metadata === null || metadata.kind === 'operator') return null
@@ -79,7 +77,6 @@ export function builtinRoutineFacts(identity: string): RoutineFacts | null {
             // The bootstrap superuser, whose name initdb takes from the installation.
             owner: null,
             config: body.config,
-            acl: body.acl,
             namespaces: null,
           },
   }
@@ -128,7 +125,6 @@ export function userRoutineFacts(routine: FunctionInfo): RoutineFacts | null {
             securityDefiner: routine.securityDefiner,
             owner: routine.owner,
             config: routine.config,
-            acl: routine.acl,
             namespaces: routine.namespaces,
           },
   }
@@ -216,18 +212,6 @@ export function snapshotRoutineResolver(
     if (argumentTypes.some((type, index) => type !== null && type !== args[index])) return null
     return { identity: routine.identity, args: args as ScalarType[], result }
   }
-}
-
-// Whether every role may execute the routine: the default privileges of a function grant EXECUTE
-// to PUBLIC, and an ACL that lists PUBLIC (an empty grantee) with EXECUTE grants it too. Otherwise
-// the answer is the current user's, which the session decides.
-export function executableByEveryone(acl: readonly string[] | null): boolean {
-  if (acl === null) return true
-  return acl.some((item) => {
-    if (!item.startsWith('=')) return false
-    const slash = item.indexOf('/')
-    return item.slice(1, slash < 0 ? undefined : slash).includes('X')
-  })
 }
 
 const fieldsOf = (value: unknown): Raw | null =>
@@ -726,18 +710,17 @@ function identifierList(text: string): string[] | null {
   }
 }
 
-// A state of the session that what a search path names turns on: the path itself, the session's
-// temporary schema, which may not exist and may hold any type, or which schemas the session's
-// current user may use.
-export type PathState = 'search-path' | 'temporary-schema' | 'schema-privilege'
+// A state of the session that what a search path names turns on: the path itself, or the
+// session's temporary schema, which may not exist and may hold any type.
+export type PathState = 'search-path' | 'temporary-schema'
 
 // The schemas a search path makes active for the role a body runs as, as recomputeNamespacePath
 // makes them, or why that is not known.
 export type ActivePath =
   | {
       readonly kind: 'path'
-      // What preprocessNamespacePath keeps, in order, each once: a schema that exists and that the
-      // role may use, $user naming the schema called as the role, under the same tests, and
+      // What preprocessNamespacePath keeps, in order, each once: a schema that exists, which the
+      // role is taken to be allowed to use, $user naming the schema called as the role, and
       // pg_temp for the session's temporary schema, which it keeps where that exists, or where
       // nothing precedes it, as the schema the session creates when it is needed.
       readonly explicit: readonly string[]
@@ -746,13 +729,6 @@ export type ActivePath =
   | { readonly kind: 'unbound'; readonly detail: string }
 
 const temporaryPrefixes = ['pg_temp_', 'pg_toast_temp_']
-
-// Whether the role may use the schema (object_aclcheck for USAGE): every role may where PUBLIC
-// holds the privilege; null where the role is the session's current user and PUBLIC does not.
-function usable(schema: NamespaceUsage, role: string | null): boolean | null {
-  if (schema.everyone) return true
-  return role === null ? null : schema.roles.includes(role)
-}
 
 // preprocessNamespacePath over a search path's names for the role a body runs as, null for the
 // session's current user; the names null for the session's own search path.
@@ -782,17 +758,9 @@ export function activePath(
     const schema = name === '$user' ? role! : name
     if (temporaryPrefixes.some((prefix) => schema.startsWith(prefix)))
       return { kind: 'session', state: 'temporary-schema', detail: `the schema ${schema}` }
-    const found = namespaces.find((item) => item.name === schema)
-    // A schema that does not exist is left out.
-    if (found === undefined) continue
-    const may = usable(found, role)
-    if (may === null)
-      return {
-        kind: 'session',
-        state: 'schema-privilege',
-        detail: `whether the session's current user may use the schema ${schema}`,
-      }
-    if (may) keep(schema)
+    // A schema that does not exist is left out; pgsid takes the role to be allowed to use every
+    // one that does.
+    if (namespaces.some((item) => item.name === schema)) keep(schema)
   }
   return { kind: 'path', explicit }
 }
@@ -928,8 +896,8 @@ export function bodyQuery(
     else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
   }
   // A body parsed at each use looks up each schema a name is qualified by, which must exist and
-  // which the role must be allowed to use (LookupExplicitNamespace); pg_temp is the session's
-  // temporary schema.
+  // which the role must be allowed to use (LookupExplicitNamespace), as pgsid takes it to be;
+  // pg_temp is the session's temporary schema.
   if (text && sql.namespaces !== null)
     for (const schema of statements.flatMap(qualifyingSchemas)) {
       if (schema === 'pg_temp' || temporaryPrefixes.some((prefix) => schema.startsWith(prefix)))
@@ -938,20 +906,12 @@ export function bodyQuery(
           reason: 'temporary-schema',
           detail: 'a SQL body that names a temporary schema',
         }
-      const found = sql.namespaces.find((item) => item.name === schema)
-      const may = found === undefined ? false : usable(found, user)
-      if (may === null)
-        return {
-          kind: 'undecided',
-          reason: 'schema-privilege',
-          detail: `whether the session's current user may use the schema ${schema}`,
-        }
-      // The parser fails on a schema that is missing or that the role may not use.
-      if (!may)
+      // The parser fails on a schema that is missing.
+      if (!sql.namespaces.some((item) => item.name === schema))
         return {
           kind: 'undecided',
           reason: 'unbound',
-          detail: 'a SQL body naming a schema it may not use',
+          detail: 'a SQL body naming a schema that does not exist',
         }
     }
   // It resolves its other names through the search path then: the session's, or the one the

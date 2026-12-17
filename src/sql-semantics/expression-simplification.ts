@@ -72,7 +72,6 @@ import {
   bodyParseFacts,
   bodyQuery,
   builtinRoutineFacts,
-  executableByEveryone,
   routineSettings,
   type PlanCacheMode,
   activePath,
@@ -158,16 +157,11 @@ export type UnknownReason =
   | 'catalog-fact'
   // The function's planner support may rewrite the call, and that rewrite is not replayed.
   | 'support-function'
-  // Whether a SQL function is expanded in place turns on the session's user holding EXECUTE.
-  | 'execute-privilege'
   // A SQL function's body is parsed when the call is planned, under the session's search path.
   | 'search-path'
   // A type name in a SQL function's body is looked up in the session's temporary schema, which
   // the session may not have, first.
   | 'temporary-schema'
-  // A schema a SQL function's body names is searched only where the session's current user may
-  // use it.
-  | 'schema-privilege'
   // The decision reads the value of a constant whose value is not computed.
   | 'constant-value'
   // The decision reads whether a child that cannot be told is a constant or which node it is.
@@ -476,9 +470,6 @@ export type PlanningCatalog = {
   readonly compositeGraph?: CompositeTypeGraph
   // The deployment's routines, which a call names by identity.
   readonly functions?: readonly FunctionInfo[]
-  // Whether whoever runs the expression may execute every routine it calls, as pgsid assumes of a
-  // CHECK's: no row is meant to be written as a role that may not execute its CHECKs' functions.
-  readonly executesAll?: true
 }
 
 export type SimplificationFacts = {
@@ -494,8 +485,6 @@ export type SimplificationFacts = {
     columns: readonly CheckColumn[],
     context?: BodyContext,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
-  // Whether whoever runs the expression may execute every routine it calls.
-  readonly executesAll?: true
 }
 
 // Where a SQL function body is bound.
@@ -519,7 +508,6 @@ export function catalogSimplificationFacts(
   catalog: PlanningCatalog & { readonly resolve?: RoutineResolver } = {},
 ): SimplificationFacts {
   return {
-    ...(catalog.executesAll ? { executesAll: catalog.executesAll } : {}),
     support(identity) {
       const routine = routines.get(identity)
       if (routine) return routine.support
@@ -1069,10 +1057,8 @@ const plainFacts: NodeFacts = { typmod: -1, collation: noCollation }
 // carry over what is not told beneath the node.
 const sessionReasons: ReadonlySet<UnknownReason> = new Set([
   'deployment',
-  'execute-privilege',
   'search-path',
   'temporary-schema',
-  'schema-privilege',
   'planner-setting',
 ])
 const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 'undecided-child'])
@@ -1080,7 +1066,6 @@ const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 
 export const sessionStateReasons: ReadonlySet<UnknownReason> = new Set([
   'search-path',
   'temporary-schema',
-  'schema-privilege',
 ])
 
 // Why a node is not told or a constant not computed; the executions whose values, not computed
@@ -3601,13 +3586,6 @@ class Simplifier {
     const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
     const user = this.runningUser(sql)
     const scope = this.bodyScope(settings)
-    // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
-    if (!this.facts.executesAll && !executableByEveryone(sql.acl))
-      return {
-        kind: 'undecided',
-        reason: 'execute-privilege',
-        detail: `whether the session may execute ${identity}`,
-      }
     if (metadata.args.length !== args.length)
       return refused(`a call of ${identity} with arguments its parameters do not match`)
     if (type === null)
@@ -3774,9 +3752,6 @@ class Simplifier {
     )
       return kept
     if (this.active.includes(identity)) return kept
-    // inline_function expands only a function the current user may execute.
-    if (!this.facts.executesAll && !executableByEveryone(sql.acl))
-      return undecided('execute-privilege', `whether the session may execute ${identity}`)
     if (type === null) return undecided('catalog-fact', 'the type of a SQL function call')
     const bound = this.boundBody(metadata, sql, args, type, facts)
     if (!('body' in bound)) return bound
@@ -4386,14 +4361,6 @@ class Simplifier {
     if (metadata.strict && nullArgument === 'maybe') {
       // Either branch gives a constant only when the call would otherwise be executed.
       if (executes === 'yes') {
-        if (this.restricted(metadata, user)) {
-          const call = build(operands)
-          this.evaluations.push(
-            this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
-          )
-          this.reached = 'maybe'
-          return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
-        }
         return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
       }
       // Over constants and calls that are each a NULL constant or kept, the call is a NULL
@@ -4419,33 +4386,11 @@ class Simplifier {
         detail: 'whether every argument is a constant',
       }
     if (executes === 'yes') {
-      // evaluate_expr runs ExecInitExpr -> ExecInitFunc, which checks EXECUTE before running.
-      if (this.restricted(metadata, user)) {
-        const call = build(operands)
-        this.evaluations.push(
-          this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
-        )
-        this.reached = 'maybe'
-        return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
-      }
       if (user !== undefined)
         return this.executeBody(user, metadata, operands, type, facts, build, origins)
       return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
     }
     return { kind: 'kept' }
-  }
-
-  // Whether running a routine of the deployment's turns on the session's user holding EXECUTE on
-  // it: one PUBLIC may not execute, where the expression is not one whoever runs it may execute
-  // all of.
-  private restricted(metadata: RoutineFacts, user: string | undefined): boolean {
-    return (
-      !this.facts.executesAll &&
-      user !== undefined &&
-      metadata.sql !== undefined &&
-      metadata.sql !== null &&
-      !executableByEveryone(metadata.sql.acl)
-    )
   }
 
   private undecidedReason(operands: readonly Simplified[]): UnknownReason {

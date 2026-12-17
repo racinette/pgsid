@@ -229,7 +229,6 @@ interface FunctionRow {
   procost: number
   prorows: number
   proconfig: string[] | null
-  acl: string[] | null
   namespaces: NamespaceUsage[] | null
   support_schema: string | null
   support_name: string | null
@@ -1402,7 +1401,6 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       cost: f.procost,
       rows: f.prorows,
       config: f.proconfig,
-      acl: f.acl,
       namespaces: f.namespaces,
       identity: `function:${JSON.stringify([f.schema, f.name])}(${(f.identity_args ?? []).join(',')})`,
       support:
@@ -2015,19 +2013,9 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
             p.procost,
             p.prorows,
             p.proconfig,
-            p.proacl::text[] AS acl,
             CASE WHEN l.lanname = 'sql' THEN (
               SELECT coalesce(json_agg(json_build_object(
                        'name', ns.nspname,
-                       'everyone', has_schema_privilege('public', ns.oid, 'USAGE'),
-                       'roles', ARRAY(
-                         SELECT DISTINCT r.rolname::text
-                         FROM pg_proc dp
-                         JOIN pg_language dl ON dl.oid = dp.prolang
-                         JOIN pg_roles r ON r.oid = dp.proowner
-                         WHERE dp.prosecdef AND dl.lanname = 'sql'
-                           AND has_schema_privilege(dp.proowner, ns.oid, 'USAGE')
-                         ORDER BY 1),
                        'types', ARRAY(
                          SELECT t.typname::text FROM pg_type t
                          WHERE t.typnamespace = ns.oid ORDER BY 1))

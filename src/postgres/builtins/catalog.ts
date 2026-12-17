@@ -98,7 +98,6 @@ export interface BuiltinSqlFunction {
   definition: string
   securityDefiner: boolean
   config: readonly string[] | null
-  acl: readonly string[] | null
 }
 
 export interface BuiltinTypeResolution {
@@ -668,7 +667,6 @@ async function readSqlFunctions(pg: PGlite): Promise<BuiltinSqlFunction[]> {
     definition: string
     security_definer: boolean
     config: string[] | null
-    acl: string[] | null
   }
   let rows: Row[] = []
   await withRolledBackProbe(pg, async (tx) => {
@@ -678,7 +676,7 @@ async function readSqlFunctions(pg: PGlite): Promise<BuiltinSqlFunction[]> {
       ${argumentIdentities('p.proargtypes')} AS args,
       p.prosrc AS source,
       pg_get_functiondef(p.oid) AS definition,
-      p.prosecdef AS security_definer, p.proconfig AS config, p.proacl::text[] AS acl
+      p.prosecdef AS security_definer, p.proconfig AS config
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_language l ON l.oid = p.prolang
       WHERE l.lanname = 'sql' AND n.nspname = 'pg_catalog'
@@ -691,6 +689,5 @@ async function readSqlFunctions(pg: PGlite): Promise<BuiltinSqlFunction[]> {
     definition: row.definition,
     securityDefiner: row.security_definer,
     config: row.config,
-    acl: row.acl,
   }))
 }

@@ -12,6 +12,7 @@ import { serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { evaluating } from './check-evaluations.js'
 
 // Preparing a CHECK checks EXECUTE on every function it calls as the session's current user
 // (ExecInitFunc), and fails every row with 42501 where the user lacks it. pgsid assumes the role
@@ -42,6 +43,10 @@ CREATE TABLE session (n integer, CONSTRAINT a_current_user CHECK (current_user <
   CONSTRAINT b_session_user CHECK (session_user <> 'nobody'),
   CONSTRAINT c_current_role CHECK (current_role <> 'nobody'),
   CONSTRAINT d_user CHECK (user <> 'nobody'));
+CREATE TABLE asks (n integer,
+  CONSTRAINT a_function CHECK (has_function_privilege('pg_catalog.abs(bigint)', 'EXECUTE')),
+  CONSTRAINT b_schema CHECK (has_schema_privilege('public', 'USAGE')),
+  CONSTRAINT c_table CHECK (has_table_privilege('public.own', 'INSERT')));
 GRANT INSERT ON inherited, restricted, own, domained, session TO writer;
 `
 
@@ -177,6 +182,24 @@ it("leaves the session's user and role names, read in a CHECK, to the database",
     ['d_user', 'uncertain', ['"operation":"user"']],
   ])
 })
+
+it('leaves a privilege a CHECK asks of the role to the database', async () => {
+  const checks = evaluating(
+    (await import(join(root, 'generated/schema/public/checks.ts'))) as Record<
+      string,
+      (row: object) => { constraint: string; result: unknown }[]
+    >,
+  )
+  expect(
+    Object.fromEntries(
+      checks['evaluatePublicAsksChecks']!({ n: 1 }).map((item) => [item.constraint, item.result]),
+    ),
+  ).toEqual({
+    a_function: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+    b_schema: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+    c_table: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+  })
+}, 300_000)
 
 type Validation = {
   ok: boolean

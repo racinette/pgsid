@@ -579,9 +579,6 @@ export function checkDatabaseHints(
   if (waitsOnSession(expression, 'temporary-schema'))
     message +=
       " A type name in a SQL function body kept as text is looked up first in the session's temporary schema, unless the function's search path places pg_temp later, which a generated check does not have."
-  if (waitsOnSession(expression, 'schema-privilege'))
-    message +=
-      " A schema a SQL function body kept as text names, or its search path lists, is searched only where the session's current user may use it, which a generated check does not have."
   if (waitsOnSession(expression, 'constraint-order'))
     message +=
       " The server plans a domain's CHECKs, each domain's apart, in the order the database stores them, which a generated check does not have, and two of them fail while planned with errors that differ."

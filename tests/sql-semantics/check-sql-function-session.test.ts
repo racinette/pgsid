@@ -11,18 +11,20 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
 
 // Roles and schemas the bodies run as and search: definer_role owns no schema of its own name,
-// definer_named's schema of that name belongs to another role that grants it nothing, shared
-// grants USAGE to PUBLIC, and tools grants nobody anything. A type named counted is in shared, in
-// other as a bigint, and in tables as a table's row type.
+// and definer_named's schema of that name belongs to another role. pgsid takes every role to be
+// allowed to use every schema, so each role the bodies run as is granted USAGE on what it
+// searches, and the server runs as postgres, which may use them all. A type named counted is in
+// shared, in other as a bigint, and in tables as a table's row type.
 const setup = `
   CREATE ROLE definer_role;
   CREATE ROLE definer_named;
-  CREATE ROLE outsider;
   CREATE SCHEMA owned AUTHORIZATION definer_role;
   CREATE SCHEMA definer_named;
   CREATE SCHEMA shared;
   GRANT USAGE ON SCHEMA shared TO PUBLIC;
   CREATE SCHEMA tools;
+  GRANT USAGE ON SCHEMA tools TO definer_role;
+  GRANT USAGE ON SCHEMA definer_named TO definer_named;
   CREATE DOMAIN shared.counted AS int4;
   CREATE SCHEMA other;
   GRANT USAGE ON SCHEMA other TO PUBLIC;
@@ -37,10 +39,10 @@ const setup = `
     RETURN x + length(current_user);
   CREATE FUNCTION definer_schema(x int4) RETURNS text LANGUAGE sql IMMUTABLE SECURITY DEFINER
     SET search_path = missing, owned, shared RETURN current_schema || x;
-  CREATE FUNCTION definer_unusable(x int4) RETURNS text LANGUAGE sql IMMUTABLE SECURITY DEFINER
+  CREATE FUNCTION definer_tools(x int4) RETURNS text LANGUAGE sql IMMUTABLE SECURITY DEFINER
     SET search_path = tools, shared RETURN current_schema() || x;
   CREATE FUNCTION definer_none(x int4) RETURNS text LANGUAGE sql IMMUTABLE SECURITY DEFINER
-    SET search_path = missing, tools RETURN coalesce(current_schema, 'none') || x;
+    SET search_path = missing RETURN coalesce(current_schema, 'none') || x;
   CREATE FUNCTION definer_user(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE SECURITY DEFINER
     SET search_path = "$user", pg_catalog, shared AS 'SELECT add_two(x)';
   CREATE FUNCTION named_user(x int4) RETURNS text LANGUAGE sql IMMUTABLE SECURITY DEFINER
@@ -70,7 +72,7 @@ const setup = `
     SET search_path = pg_catalog, shared, pg_temp AS 'SELECT (x::counted(3))::pg_catalog.int4';
   RESET check_function_bodies;
   ALTER FUNCTION definer_schema(int4) OWNER TO definer_role;
-  ALTER FUNCTION definer_unusable(int4) OWNER TO definer_role;
+  ALTER FUNCTION definer_tools(int4) OWNER TO definer_role;
   ALTER FUNCTION definer_none(int4) OWNER TO definer_role;
   ALTER FUNCTION definer_user(int4) OWNER TO definer_role;
   ALTER FUNCTION named_user(int4) OWNER TO definer_named;`
@@ -131,9 +133,9 @@ function waits(value: unknown): unknown[] {
 
 const values = [5, -1, null]
 
-// recomputeNamespacePath keeps of a function's search path only the schemas that exist and that
-// the role it runs as may use, $user naming the schema called as that role; current_schema is the
-// first it keeps. A strict call with a NULL argument is NULL whatever its body reads, and a kept
+// recomputeNamespacePath keeps of a function's search path only the schemas that exist (and that
+// the role it runs as may use, as pgsid takes it to), $user naming the schema called as that role;
+// current_schema is the first it keeps. A strict call with a NULL argument is NULL whatever its body reads, and a kept
 // call whose body fails while it is parsed fails only where it runs. A type name is the type of
 // that name in the first schema the path keeps that holds one, whatever other schemas hold.
 it('runs SQL function bodies under the schemas their search path keeps', async () => {
@@ -148,10 +150,12 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
     > = {
       strict_user: { check: 'strict_user(a) > 0', unknown: (a) => a !== null },
       definer_schema: { check: "definer_schema(a) = 'owned' || a" },
-      definer_unusable: { check: "definer_unusable(a) = 'shared' || a" },
+      definer_tools: { check: "definer_tools(a) = 'tools' || a" },
       definer_none: { check: "definer_none(a) = 'none' || a" },
       definer_user: { check: 'definer_user(a) > 0' },
-      named_user: { check: "named_user(a) = 'shared' || a" },
+      named_user: { check: "named_user(a) = 'definer_named' || a" },
+      caller_tools: { check: 'caller_tools(a) > 0' },
+      qualified_tools: { check: 'qualified_tools(a) > 0' },
       caller_shared: { check: 'caller_shared(a) > 0' },
       temp_last: { check: 'temp_last(a) > 0' },
       literal_fails: { check: 'literal_fails(a) > 0' },
@@ -172,7 +176,7 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
       const answers = await Promise.all(values.map((value) => answer(pg, name, value)))
       // The server tells each row; where it reads the session, that is not what decides it here.
       if (name === 'strict_user') expect(answers.at(-1)).toBe('null')
-      if (['definer_schema', 'definer_unusable', 'definer_none', 'named_user'].includes(name))
+      if (['definer_schema', 'definer_tools', 'definer_none', 'named_user'].includes(name))
         expect(answers.slice(0, -1), name).toEqual(['true', 'true'])
       // shared's counted overflows where other's does not.
       if (name === 'counted_shared') expect(answers).toEqual(['22003', '23514', 'null'])
@@ -208,18 +212,13 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
 }, 480_000)
 
 // What the session decides of a body it parses: a type name is looked up in its temporary schema
-// before pg_catalog where the path does not place pg_temp later, a schema is searched only where
-// its current user may use it, and current_schemas reads its search path.
+// before pg_catalog where the path does not place pg_temp later, and current_schemas reads its
+// search path.
 it('names the session state a body parsed from text reads', async () => {
   const pg = await PGlite.create()
   try {
     await pg.exec(setup)
     const undecided: Readonly<Record<string, [string, unknown]>> = {
-      caller_tools: ['caller_tools(a) > 0', { kind: 'session-state', state: 'schema-privilege' }],
-      qualified_tools: [
-        'qualified_tools(a) > 0',
-        { kind: 'session-state', state: 'schema-privilege' },
-      ],
       temp_first: ['temp_first(a) > 0', { kind: 'session-state', state: 'temporary-schema' }],
       schemas: [
         'cardinality(current_schemas(true)) > a',
@@ -237,7 +236,7 @@ it('names the session state a body parsed from text reads', async () => {
           [[wait]],
         ])
     // The server answers otherwise as the session differs: a temporary table's row type named
-    // int8 shadows pg_catalog's, and a role without USAGE on tools finds no add_one.
+    // int8 shadows pg_catalog's.
     expect(await outcome(pg, 'INSERT INTO temp_first VALUES($1)', [5])).toBe('accepted')
     await pg.exec('CREATE TEMP TABLE int8(x int4)')
     expect(await outcome(pg, 'INSERT INTO temp_first VALUES($1)', [5])).toBe('42846')
@@ -266,13 +265,6 @@ it('names the session state a body parsed from text reads', async () => {
         kind: 'raises',
         error: { code: '42601', message: 'type modifier is not allowed for type "counted"' },
       })
-    for (const name of ['caller_tools', 'qualified_tools']) {
-      expect(await outcome(pg, `INSERT INTO ${name} VALUES($1)`, [5])).toBe('accepted')
-      await pg.exec(`GRANT INSERT ON ${name} TO outsider; GRANT USAGE ON SCHEMA public TO outsider`)
-      await pg.exec('SET ROLE outsider')
-      expect(await outcome(pg, `INSERT INTO ${name} VALUES($1)`, [5]), name).not.toBe('accepted')
-      await pg.exec('RESET ROLE')
-    }
   } finally {
     await pg.close()
   }

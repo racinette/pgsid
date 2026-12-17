@@ -15,8 +15,9 @@ Rust, the TypeScript and Go query wrappers that run them, and expression
 functions. Declare only
 what is true of every server the code will talk to.
 
-pgsid assumes the role a write runs as may execute every function the CHECKs
-call, so no key names that role.
+pgsid keeps the role a query or a write runs as out of its picture: it assumes
+that role holds every privilege the statement and its CHECKs need, so no key
+names it.
 
 ```yaml
 sql:

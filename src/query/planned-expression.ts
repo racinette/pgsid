@@ -2054,7 +2054,7 @@ function ownWaits(node: Simplified): readonly Wait[] | null {
     return [
       {
         kind: 'session-state',
-        state: node.reason as 'search-path' | 'temporary-schema' | 'schema-privilege',
+        state: node.reason as 'search-path' | 'temporary-schema',
       },
     ]
   return node.named ?? null

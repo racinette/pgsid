@@ -1159,6 +1159,22 @@ expression handled and another not; the suites mostly take one feature at a time
       `t`, `k`, `p`, `r`, `s` and as the runtime's fields and methods (`value`, `owner`,
       `constraint`, `relation`, `set`, `text`, `valid`, `certain`, `input`) generate with no
       collision and compile in all three targets.
+- [x] User decision (2026-12-17), extending the CHECK one: pgsid keeps the role a query or a write
+      runs as out of its picture and assumes it holds every privilege the statement needs. Query
+      analysis no longer leaves a function revoked from PUBLIC to the role: the `execute-privilege`
+      unknown reason is gone, and with it the snapshot's `proacl` (FunctionInfo.acl, the builtin
+      inventory's `acl`) and `executableByEveryone`. Schema USAGE is gone the same way: the
+      `schema-privilege` reason and session-state wait, and the snapshot's per-schema `everyone`
+      and SECURITY DEFINER owner `roles` (has_schema_privilege), so a schema a body's search path or
+      text names is searched wherever it exists. No table, column or sequence privilege was
+      modelled. `current_user` and the other role names, `$user` in a caller's search path, and
+      `has_*_privilege` calls stay undecided; a SECURITY DEFINER body still runs as its catalog
+      owner. Tested against PGlite run as a role holding the privileges: a revoked SQL function
+      inlined and computed over constants in a query as an open one is, matched with the planner's
+      output, with the same nullability; the planner-oracle corpus's `fi_revoked` now claimed;
+      SECURITY DEFINER and caller bodies searching schemas granted to their roles; and CHECKs
+      calling `has_function_privilege`, `has_schema_privilege` and `has_table_privilege` left to
+      the database.
 
 ## After the release (not planned)
 

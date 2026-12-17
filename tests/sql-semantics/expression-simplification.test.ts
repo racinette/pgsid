@@ -24,7 +24,6 @@ import {
 } from '../../src/sql-semantics/expression-simplification.js'
 import type { SqlExpression } from '../../src/sql-semantics/expressions.js'
 import {
-  executableByEveryone,
   snapshotRoutineResolver,
   type RoutineFacts,
   type RoutineResolver,
@@ -1029,14 +1028,14 @@ describe('against the planner', () => {
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
       statements: 569,
-      claimed: 437,
+      claimed: 438,
       valueDatabase: 0,
       valueUnsupported: 51,
-      cantTell: 46,
+      cantTell: 45,
       notBindable: 39,
       planningFailed: 26,
       laterRewritten: 11,
-      innerHoles: 46,
+      innerHoles: 45,
       innerPending: 69,
       unstatedTypmods: 0,
       unstatedCollations: 0,
@@ -1083,14 +1082,14 @@ describe("with the evaluator's constants", () => {
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
       statements: 569,
-      claimed: 525,
+      claimed: 526,
       valueDatabase: 2,
       valueUnsupported: 0,
-      cantTell: 7,
+      cantTell: 6,
       notBindable: 39,
       planningFailed: 26,
       laterRewritten: 11,
-      innerHoles: 7,
+      innerHoles: 6,
       innerPending: 3,
       unstatedTypmods: 0,
       unstatedCollations: 0,
@@ -1111,7 +1110,6 @@ describe("with the evaluator's constants", () => {
     ).toEqual([
       "constant-value: SELECT CASE WHEN 'a' < 'B' THEN 1 ELSE a END FROM t | target 1",
       'deployment: SELECT CURRENT_USER | target 1',
-      'execute-privilege: SELECT fi_revoked(a) FROM t | target 1',
       'planner-setting: SELECT fi_twice(a + a + a + a + a + a + a + a + a + a + a + a) FROM t | target 1',
       'search-path: SELECT f_add1(a) FROM t | target 1',
       'search-path: SELECT f_vol_add1(1) | target 1',
@@ -1635,16 +1633,6 @@ describe('expanding a SQL function', () => {
       kind: 'unknown',
       reason: 'catalog-fact',
     })
-  })
-
-  it.each([
-    [null, true],
-    [['=X/postgres'], true],
-    [['=X*/postgres', 'postgres=X/postgres'], true],
-    [['postgres=X/postgres'], false],
-    [['=r/postgres'], false],
-  ])('reads EXECUTE for PUBLIC in %j', (acl, everyone) => {
-    expect(executableByEveryone(acl)).toBe(everyone)
   })
 
   // An array cast's element conversion reads its element through a placeholder, which

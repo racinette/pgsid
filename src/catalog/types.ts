@@ -718,8 +718,6 @@ export interface FunctionInfo {
   rows: number
   /** pg_proc.proconfig: the settings a call runs under, null when it sets none. */
   config: string[] | null
-  /** pg_proc.proacl as text, null for the default privileges. */
-  acl: string[] | null
   /**
    * For a SQL function, every schema of the database but the temporary ones, as a search path
    * its body is parsed or run under may name them; null for another language.
@@ -909,14 +907,11 @@ export interface ExtensionInfo {
 }
 
 /**
- * A schema as a search path reaches it: who may use it (USAGE), every role, where PUBLIC holds the
- * privilege, and otherwise the roles, among the owners of SECURITY DEFINER SQL functions, that
- * hold it as has_schema_privilege tells; and the names of the types it holds.
+ * A schema as a search path reaches it, and the names of the types it holds. pgsid takes the role
+ * a query or a write runs as to be allowed to use every schema.
  */
 export interface NamespaceUsage {
   name: string
-  everyone: boolean
-  roles: string[]
   /** pg_type.typname of every type the schema holds. */
   types: string[]
 }

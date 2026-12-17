@@ -340,8 +340,6 @@ function plannedChecks(
   visiting: ReadonlySet<DomainInfo> = new Set(),
 ): CatalogCheckPlan[] {
   const engine = checkEngine(context)
-  // Whoever writes a row may execute every function its CHECKs call.
-  catalog = { ...catalog, executesAll: true }
   // A CHECK the binding leaves to the database is planned where the binding with parse facts
   // resolves more of it, such as a call of a routine of the deployment's.
   const planning = checks.flatMap((check, index) =>
@@ -1477,13 +1475,7 @@ export function tableCheckPlanning(
     domains,
     'qual',
     bound.parsed === true,
-    {
-      enums,
-      rangeTypes,
-      functions,
-      executesAll: true,
-      ...(compositeGraph ? { compositeGraph } : {}),
-    },
+    { enums, rangeTypes, functions, ...(compositeGraph ? { compositeGraph } : {}) },
   )
   return { bound: bound.expression, withFacts: bound.withFacts, planned: planned!.planned }
 }
