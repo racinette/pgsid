@@ -9,11 +9,12 @@ import {
   deploymentTypeHolder,
   parsedTypeName,
   printedTypeReference,
-  roleDependentTypeNames,
+  roleDependentNames,
   snapshotTypeName,
 } from '../../src/catalog/type-lookup.js'
 import { parseSql } from '../../src/ast.js'
 import { inferQueryContract } from '../../src/query/nullability-walk.js'
+import { tableColumnCases } from '../../src/query/check-cases.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { lowerDomainCheck, lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
@@ -516,12 +517,12 @@ describe('$user in the search path', () => {
         CREATE TABLE public.thing (id int);`)
       const catalog = await snapshotCatalog(pg)
       // app could be the role's schema; public could not, nor any pg_ schema.
-      expect(roleDependentTypeNames(['$user', 'public'], catalog)).toEqual(['mood'])
-      expect(roleDependentTypeNames(['public'], catalog)).toEqual([])
+      expect(roleDependentNames(['$user', 'public'], catalog).types).toEqual(['mood'])
+      expect(roleDependentNames(['public'], catalog).types).toEqual([])
       // Named anyway later on the path, app's types are found whatever the role.
-      expect(roleDependentTypeNames(['$user', 'public', 'app'], catalog)).toEqual([])
+      expect(roleDependentNames(['$user', 'public', 'app'], catalog).types).toEqual([])
       // A schema before $user holding the name decides it first.
-      expect(roleDependentTypeNames(['app', '$user'], catalog)).toEqual([])
+      expect(roleDependentNames(['app', '$user'], catalog).types).toEqual([])
       // The server takes $user as the role's schema: under role postgres, none here.
       await pg.query("SELECT set_config('search_path', '\"$user\", public', false)")
       expect((await pg.query(`SELECT to_regtype('mood') AS t`)).rows).toEqual([{ t: null }])
@@ -543,13 +544,156 @@ describe('$user in the search path', () => {
         "schema: schema.sql\nsql:\n  searchPath: ['$user', public]\n",
       )
       await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
-        'the type name "mood" would then mean a type of a schema the migrations create',
+        'type "mood"; name the schemas in sql.searchPath instead',
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
         "schema: schema.sql\nsql:\n  searchPath: ['$user', public, app]\n",
       )
       expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
+})
+
+// The CHECK readers compare a cast's type in a stored CHECK, which the server prints under an
+// empty search path, with one in a statement, which the walk qualifies under the project's path.
+// A type of the deployment named as a built-in one is not that built-in type.
+describe('CHECK readings where a type of the deployment is named as a built-in one', () => {
+  it('does not entail from a cast to a domain named text what a cast to text would', async () => {
+    const pg = await PGlite.create()
+    try {
+      // The domain compares as bpchar, blank-insensitively, where text does not.
+      await pg.exec(`
+CREATE DOMAIN public."text" AS pg_catalog.bpchar NOT NULL;
+CREATE TABLE public.e (id int PRIMARY KEY, k varchar(4) NOT NULL, x int,
+  CONSTRAINT kx CHECK (k <> 'a ' OR x IS NOT NULL));
+INSERT INTO public.e VALUES (1, 'a', NULL);`)
+      const path = ['public', 'pg_catalog']
+      const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: path })
+      await pg.query("SELECT set_config('search_path', $1, false)", [pathSetting(path)])
+      const contract = async (sql: string) =>
+        (await inferQueryContract((await parseSql(sql)).stmts![0]!.stmt!, catalog)).outputs.map(
+          (output) => [output.name, output.notNull],
+        )
+      // `text` here is the domain: the row whose k is 'a' matches 'a ' and its x is NULL.
+      expect((await pg.query(`SELECT x FROM e WHERE k = 'a '::text`)).rows).toEqual([{ x: null }])
+      expect(await contract(`SELECT x FROM e WHERE k = 'a '::text`)).toEqual([['x', false]])
+      // pg_catalog's text matches no row, and the CHECK makes x NOT NULL wherever it would.
+      expect((await pg.query(`SELECT x FROM e WHERE k = 'a '::pg_catalog.text`)).rows).toEqual([])
+      expect(await contract(`SELECT x FROM e WHERE k = 'a '::pg_catalog.text`)).toEqual([
+        ['x', true],
+      ])
+    } finally {
+      await pg.close()
+    }
+  }, 120_000)
+
+  it("reads a column of a built-in type by its own CHECKs, not a same-named domain's", async () => {
+    const pg = await PGlite.create()
+    try {
+      await pg.exec(`
+CREATE TYPE public.mood AS ENUM ('x', 'y');
+CREATE DOMAIN public."text" AS public.mood;
+CREATE TABLE public.c (id int PRIMARY KEY, t pg_catalog.text NOT NULL CHECK (t <> 'x'));`)
+      // The column is pg_catalog's text: the CHECK leaves every value but 'x'.
+      await pg.query(`INSERT INTO public.c VALUES (1, 'zzz')`)
+      expect((await pg.query(`SELECT t FROM public.c`)).rows).toEqual([{ t: 'zzz' }])
+      for (const path of [['public'], ['public', 'pg_catalog']]) {
+        const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), {
+          searchPath: path,
+        })
+        expect(tableColumnCases(catalog, 'public', 'c', ['t'], 'stored')).toBeUndefined()
+      }
+    } finally {
+      await pg.close()
+    }
+  }, 120_000)
+})
+
+// A relation, a function and an operator are looked up along the same path as a type: `$user`
+// stands for the connecting role's schema, and a schema literally named "$user" is not it.
+describe('relation and routine lookup in the walk', () => {
+  it('reads the search path as the server does', async () => {
+    const pg = await PGlite.create()
+    try {
+      await pg.exec(`
+CREATE SCHEMA "$user";
+CREATE TABLE "$user".t (a int NOT NULL);
+CREATE TABLE public.t (b int);
+CREATE FUNCTION "$user".f() RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+CREATE FUNCTION public.f() RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT NULL::int';
+CREATE TABLE public.pg_stats (x int NOT NULL);
+INSERT INTO "$user".t VALUES (1);
+INSERT INTO public.t VALUES (NULL);`)
+      const path = ['$user', 'public']
+      const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: path })
+      await pg.query("SELECT set_config('search_path', $1, false)", ['"$user", public'])
+      const contract = async (sql: string) =>
+        (await inferQueryContract((await parseSql(sql)).stmts![0]!.stmt!, catalog)).outputs.map(
+          (output) => [output.name, output.notNull],
+        )
+      // Under role postgres $user names no schema, so t and f are public's.
+      expect((await pg.query(`SELECT * FROM t`)).rows).toEqual([{ b: null }])
+      expect(await contract(`SELECT * FROM t`)).toEqual([['b', false]])
+      expect((await pg.query(`SELECT f() AS v`)).rows).toEqual([{ v: null }])
+      expect(await contract(`SELECT f() AS v`)).toEqual([['v', false]])
+      // pg_catalog is searched first for a relation too: pg_stats is the system view.
+      const stats = await pg.query(`SELECT * FROM pg_stats LIMIT 0`)
+      expect(stats.fields.map((field) => field.name)).toContain('schemaname')
+      await expect(contract(`SELECT * FROM pg_stats`)).rejects.toThrow()
+    } finally {
+      await pg.close()
+    }
+  }, 120_000)
+
+  it('reports relations and routines whose meaning turns on the connecting role', async () => {
+    const pg = await PGlite.create()
+    try {
+      await pg.exec(`
+CREATE SCHEMA postgres;
+CREATE TABLE postgres.t2 (a int);
+CREATE FUNCTION postgres.g() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE TABLE public.thing (id int);`)
+      const catalog = await snapshotCatalog(pg)
+      // The server takes $user as the schema named as the role, postgres here.
+      await pg.query("SELECT set_config('search_path', '\"$user\", public', false)")
+      expect(
+        (
+          await pg.query(
+            `SELECT relnamespace::regnamespace::text AS r FROM pg_class WHERE oid = to_regclass('t2')`,
+          )
+        ).rows,
+      ).toEqual([{ r: 'postgres' }])
+      const names = roleDependentNames(['$user', 'public'], catalog)
+      expect(names.relations).toEqual(['t2'])
+      expect(names.routines).toEqual(['g'])
+      expect(names.types).toEqual(['t2'])
+      expect(roleDependentNames(['$user', 'public', 'postgres'], catalog)).toEqual({
+        types: [],
+        relations: [],
+        routines: [],
+      })
+    } finally {
+      await pg.close()
+    }
+  }, 120_000)
+
+  it('refuses to build a project whose relations turn on the connecting role', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-role-relation-'))
+    try {
+      await writeFile(
+        join(root, 'schema.sql'),
+        'CREATE SCHEMA app; CREATE SEQUENCE app.counter; CREATE TABLE public.thing (id int);\n',
+      )
+      await writeFile(
+        join(root, 'pgsid.yaml'),
+        "schema: schema.sql\nsql:\n  searchPath: ['$user', public]\n",
+      )
+      await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
+        'relation "counter"; name the schemas in sql.searchPath instead',
+      )
     } finally {
       await rm(root, { recursive: true, force: true })
     }

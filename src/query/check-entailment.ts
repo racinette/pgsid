@@ -592,7 +592,12 @@ function boolLiteral(expr: Node): boolean | null {
   return lit.value as boolean
 }
 
-/** Normalized cast target from a TypeName's names list. */
+/**
+ * Normalized cast target from a TypeName's names list: schema null for a type of pg_catalog, which
+ * is how a stored CHECK (printed under an empty search path) and a statement (qualified by the
+ * walk where its search path reaches a type of the deployment) leave such a name, and the schema
+ * for any other.
+ */
 function typeRefOf(names: Node[]): TypeRef | null {
   const parts: string[] = []
   for (const n of names) {
@@ -1227,7 +1232,10 @@ class EntailmentKernel {
     const effB = b.cast ?? colType
     if (!effA || !effB) return false
     if (effA.name === effB.name && effA.schema === effB.schema) return true
+    // The family is pg_catalog's two types; a type of the deployment named as one is neither.
     return (
+      effA.schema === null &&
+      effB.schema === null &&
       TEXT_FAMILY_NAMES.has(effA.name) &&
       TEXT_FAMILY_NAMES.has(effB.name) &&
       this.textFamilyColumn(colKey)

@@ -23,7 +23,8 @@ import { splitQualifiedName } from '../catalog/qualified-name.js'
 import {
   deploymentTypeHolder,
   qualifiedTypeNameTree,
-  roleDependentTypeNames,
+  relationSchema,
+  roleDependentNames,
   snapshotTypeName,
   typenameSchema,
   writtenTypeNameTree,
@@ -80,13 +81,34 @@ export async function buildNullabilityCatalog(
   // per-query/per-project input the engine cannot discover — `SET
   // search_path` is a real connection input; the default keeps every existing caller
   // byte-identical.
-  const searchPath = options?.searchPath ?? ['public']
+  const configuredPath = options?.searchPath ?? ['public']
+  // `$user` names the connecting role's schema, which is the session's, and the session's temporary
+  // schema holds nothing of the deployment's; a project whose names either would change is refused
+  // before it is analysed. Neither adds a schema here.
+  const searchPath = configuredPath.filter((schema) => schema !== '$user' && schema !== 'pg_temp')
+  // RelnameGetRelid: the first schema on the path, pg_catalog first unless the path names it, that
+  // holds a relation of the name. One of pg_catalog's is no relation of the deployment's.
+  const builtinRelations = new Set(
+    Object.entries(snapshot.builtinTypeKinds ?? {})
+      .filter(([, kind]) => kind === 'c')
+      .map(([printed]) => splitQualifiedName(printed).name),
+  )
+  const relationNames = new Set(
+    [
+      ...snapshot.tables,
+      ...snapshot.views,
+      ...snapshot.materializedViews,
+      ...snapshot.sequences,
+    ].map((relation) => JSON.stringify([relation.schema, relation.name])),
+  )
   const inPath = <T>(map: { get(key: string): T | undefined }, name: string): T | undefined => {
-    for (const s of searchPath) {
-      const hit = map.get(`${s}.${name}`)
-      if (hit !== undefined) return hit
-    }
-    return undefined
+    const schema = relationSchema(
+      name,
+      searchPath,
+      (holder, relation) => relationNames.has(JSON.stringify([holder, relation])),
+      (relation) => builtinRelations.has(relation),
+    )
+    return schema === null || schema === 'pg_catalog' ? undefined : map.get(`${schema}.${name}`)
   }
   // The walk reads every type name as the snapshot prints it: a type of the deployment qualified
   // by its schema, an unqualified name pg_catalog's. A statement's own names, written under the
@@ -241,8 +263,16 @@ export async function buildNullabilityCatalog(
     // at each call, under the path the function's SET clause gives or else the session's; a body
     // whose names that path cannot tell, or tells only by the connecting role, is not read.
     const settings = routineSettings(f.config).searchPath
-    const path = settings === null ? searchPath : settings.schemas
-    if (parsed.written && (path === null || roleDependentTypeNames(path, snapshot).length > 0))
+    const path = settings === null ? configuredPath : settings.schemas
+    const roleDependent = path === null ? null : roleDependentNames(path, snapshot)
+    if (
+      parsed.written &&
+      (roleDependent === null ||
+        roleDependent.types.length +
+          roleDependent.relations.length +
+          roleDependent.routines.length >
+          0)
+    )
       continue
     const stmts = parsed.written
       ? writtenTypeNameTree(parsed.stmts, path!, typeHolder)

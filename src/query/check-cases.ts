@@ -1,3 +1,4 @@
+import { splitQualifiedName } from '../catalog/qualified-name.js'
 import type { Node } from 'libpg-query'
 import { litOf, type Lit } from './check-entailment.js'
 import type { CheckCaseCatalog, ColumnOrigin, OutputNullability } from './types.js'
@@ -141,13 +142,13 @@ function deriveCases(
     (column) => {
       const typeName = catalog.resolveColumnTypeName(schema, table, column)
       if (typeName === null) return null
-      // A column of a domain compares its literals at the domain's base type.
-      const dot = typeName.lastIndexOf('.')
+      // A column of a domain compares its literals at the domain's base type. The type is named as
+      // the snapshot prints it: a domain qualified by its schema, an unqualified name pg_catalog's.
+      const printed = splitQualifiedName(typeName)
       const domain =
-        catalog.resolveDomainCheckFacts(
-          dot < 0 ? schema : typeName.slice(0, dot),
-          dot < 0 ? typeName : typeName.slice(dot + 1),
-        ) ?? null
+        printed.schema === undefined
+          ? null
+          : (catalog.resolveDomainCheckFacts(printed.schema, printed.name) ?? null)
       if (domain)
         return {
           typeName: domain.baseTypeName,
@@ -567,11 +568,14 @@ function columnName(node: Node): string | null {
   return (fields[0] as { String?: { sval?: string } }).String?.sval ?? null
 }
 
+// The name of a pg_catalog type, operator or function a stored CHECK names, or null for one of the
+// deployment's: the server prints the CHECK under an empty search path, so a name it leaves
+// unqualified is pg_catalog's, and any other keeps its schema.
 function castName(names: Node[] | undefined): string | null {
   const parts = (names ?? []).map((name) => (name as { String?: { sval?: string } }).String?.sval)
   if (parts.some((part) => part === undefined)) return null
   if (parts[0] === 'pg_catalog') parts.shift()
-  return parts.length ? parts[parts.length - 1]! : null
+  return parts.length === 1 ? parts[0]! : null
 }
 
 /** A literal read as a value of the column, or null when it cannot be read exactly. */
@@ -588,7 +592,14 @@ function literalValue(space: ColumnSpace, node: Node): string | null {
   const negated = negatedConstant(node)
   const lit: Lit | null = negated ?? litOf(node)
   if (!lit) return null
-  const cast = lit.cast?.name ?? null
+  // A cast to a type of the deployment's keeps its schema, so it is no built-in type's whatever
+  // its name.
+  const cast =
+    lit.cast === null
+      ? null
+      : lit.cast.schema === null
+        ? lit.cast.name
+        : `${lit.cast.schema}.${lit.cast.name}`
   switch (space.kind) {
     case 'string': {
       if (lit.kind !== 'sval') return null

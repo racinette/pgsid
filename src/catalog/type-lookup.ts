@@ -38,11 +38,12 @@ export const SNAPSHOT_SEARCH_PATH: readonly string[] = []
  * The schemas searched for an unqualified type name, in order, as
  * finalNamespacePath gives them: pg_catalog first unless the path names it.
  * The session's temporary schema, where the path names it or in front of
- * everything where it does not, holds no type of the deployment's, which the
- * snapshot does not read from it. `$user` stands for the schema named as the
+ * everything where it does not, holds no type or relation of the deployment's,
+ * which the snapshot does not read from it. `$user` stands for the schema named as the
  * connecting role (preprocessNamespacePath), which is the session's: it adds
- * nothing here, and roleDependentTypeNames tells where that reading would be a
- * guess.
+ * nothing here, and roleDependentNames tells where that reading would be a
+ * guess. The same path finds a relation; a function or an operator is never
+ * looked up in the temporary schema.
  */
 export function typeSearchPath(searchPath: readonly string[]): readonly string[] {
   const explicit = [
@@ -60,32 +61,115 @@ const roleSchemaCandidate = (schema: string): boolean =>
   schema !== 'public' && schema !== 'none' && !schema.startsWith('pg_')
 
 /**
- * The type names of the deployment whose lookup under the search path turns
- * on which schema `$user` names, the connecting role's: those a schema that
- * could be the role's holds and that the path finds elsewhere or not at all
- * without it. Empty where the path has no `$user`.
+ * RelnameGetRelid: the schema of the first one on the path, which is the type
+ * path above, that holds a relation of the name, or null where none does.
+ * pg_catalog's relations are PostgreSQL's own, `builtinRelation` tells them.
  */
-export function roleDependentTypeNames(
+export function relationSchema(
+  name: string,
   searchPath: readonly string[],
-  catalog: DeploymentTypes,
-): readonly string[] {
-  if (!searchPath.includes('$user')) return []
-  const holds = deploymentTypeHolder(catalog)
-  const named = new Map<string, Set<string>>()
-  for (const item of deploymentTypeEntries(catalog)) {
-    if (!roleSchemaCandidate(item.schema)) continue
-    const names = named.get(item.schema) ?? new Set<string>()
-    names.add(item.name)
-    named.set(item.schema, names)
+  holds: (schema: string, name: string) => boolean,
+  builtinRelation: (name: string) => boolean,
+): string | null {
+  for (const schema of typeSearchPath(searchPath))
+    if (schema === 'pg_catalog' ? builtinRelation(name) : holds(schema, name)) return schema
+  return null
+}
+
+/** The names a project's search path resolves differently when `$user` names a schema of it. */
+export interface RoleDependentNames {
+  readonly types: readonly string[]
+  readonly relations: readonly string[]
+  readonly routines: readonly string[]
+}
+
+/** The parts of a catalog whose names a search path resolves. */
+export interface DeploymentNames extends DeploymentTypes {
+  readonly sequences?: readonly { readonly schema: string; readonly name: string }[]
+  readonly functions?: readonly { readonly schema: string; readonly name: string }[]
+  readonly operators?: readonly { readonly schema: string; readonly name: string }[]
+  /** Every pg_catalog type's typtype by its printed name; a relation's row type is `c`. */
+  readonly builtinTypeKinds?: Readonly<Record<string, string>>
+}
+
+/**
+ * The names of the deployment whose lookup under the search path turns on
+ * which schema `$user` names, the connecting role's: for each schema that
+ * could be the role's, the names it holds that the path finds elsewhere or
+ * not at all without it. A type or a relation is the first schema's that
+ * holds one (TypenameGetTypid, RelnameGetRelid); a function or an operator is
+ * chosen among every schema's of its name in path order (FuncnameGetCandidates,
+ * OpernameGetCandidates), so a change in the schemas that hold it is one. All
+ * are empty where the path has no `$user`.
+ */
+export function roleDependentNames(
+  searchPath: readonly string[],
+  catalog: DeploymentNames,
+): RoleDependentNames {
+  const none = { types: [], relations: [], routines: [] }
+  if (!searchPath.includes('$user')) return none
+  const keyed = (items: readonly { readonly schema: string; readonly name: string }[]) => {
+    const keys = new Set(items.map((item) => JSON.stringify([item.schema, item.name])))
+    return (schema: string, name: string) => keys.has(JSON.stringify([schema, name]))
   }
-  const dependent = new Set<string>()
-  for (const [schema, names] of named) {
+  const relations = [
+    ...(catalog.tables ?? []),
+    ...(catalog.views ?? []),
+    ...(catalog.materializedViews ?? []),
+    ...(catalog.sequences ?? []),
+  ]
+  const routines = [...(catalog.functions ?? []), ...(catalog.operators ?? [])]
+  const builtinRelations = new Set(
+    Object.entries(catalog.builtinTypeKinds ?? {})
+      .filter(([, kind]) => kind === 'c')
+      .map(([printed]) => splitQualifiedName(printed).name),
+  )
+  const holdsType = deploymentTypeHolder(catalog)
+  const holdsRelation = keyed(relations)
+  const holdsRoutine = keyed(routines)
+  const routineSchemas = (name: string, path: readonly string[]) =>
+    typeSearchPath(path)
+      .filter((schema) => schema !== 'pg_catalog' && holdsRoutine(schema, name))
+      .join('\0')
+  const dependent = {
+    types: new Set<string>(),
+    relations: new Set<string>(),
+    routines: new Set<string>(),
+  }
+  const candidates = new Set(
+    [...deploymentTypeEntries(catalog), ...relations, ...routines]
+      .map((item) => item.schema)
+      .filter(roleSchemaCandidate),
+  )
+  for (const schema of candidates) {
     const asRole = searchPath.map((entry) => (entry === '$user' ? schema : entry))
-    for (const name of names)
-      if (typenameSchema(name, asRole, holds) !== typenameSchema(name, searchPath, holds))
-        dependent.add(name)
+    for (const item of deploymentTypeEntries(catalog))
+      if (
+        item.schema === schema &&
+        typenameSchema(item.name, asRole, holdsType) !==
+          typenameSchema(item.name, searchPath, holdsType)
+      )
+        dependent.types.add(item.name)
+    const builtin = (name: string) => builtinRelations.has(name)
+    for (const item of relations)
+      if (
+        item.schema === schema &&
+        relationSchema(item.name, asRole, holdsRelation, builtin) !==
+          relationSchema(item.name, searchPath, holdsRelation, builtin)
+      )
+        dependent.relations.add(item.name)
+    for (const item of routines)
+      if (
+        item.schema === schema &&
+        routineSchemas(item.name, asRole) !== routineSchemas(item.name, searchPath)
+      )
+        dependent.routines.add(item.name)
   }
-  return [...dependent].sort()
+  return {
+    types: [...dependent.types].sort(),
+    relations: [...dependent.relations].sort(),
+    routines: [...dependent.routines].sort(),
+  }
 }
 
 /** Every pg_type.typname in pg_catalog. */

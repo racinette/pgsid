@@ -15,7 +15,7 @@ import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, parseConfigString } from './config/loader.js'
 import {
   deploymentTypeHolder,
-  roleDependentTypeNames,
+  roleDependentNames,
   snapshotTypeName,
 } from './catalog/type-lookup.js'
 import type { Config } from './config/schema.js'
@@ -263,7 +263,7 @@ export class ProjectRuntime {
     }
     const generation = this.#generation!
     validateMaterializedViewOverrides(config, generation.snapshot)
-    validateRoleSchemaTypes(config, generation.snapshot)
+    validateRoleSchemaNames(config, generation.snapshot)
     await validateCatalogKeys(config, generation, this.configPath)
     const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
     await setSearchPath(generation.pg, config.sql.searchPath)
@@ -398,12 +398,19 @@ export class ProjectRuntime {
 
 // `$user` in the search path names the schema called as the connecting role, which is the
 // session's to tell. Where a schema the migrations create could be that schema and would change
-// which type a name means, the project cannot be analysed without guessing the role.
-const validateRoleSchemaTypes = (config: Config, snapshot: CatalogSnapshot): void => {
-  const names = roleDependentTypeNames(config.sql.searchPath, snapshot)
-  if (names.length > 0)
+// what a name means, the project cannot be analysed without guessing the role.
+const validateRoleSchemaNames = (config: Config, snapshot: CatalogSnapshot): void => {
+  const names = roleDependentNames(config.sql.searchPath, snapshot)
+  const listed = (kind: string, items: readonly string[]) =>
+    items.length === 0 ? [] : [`${kind} ${items.map((name) => JSON.stringify(name)).join(', ')}`]
+  const parts = [
+    ...listed('type', names.types),
+    ...listed('relation', names.relations),
+    ...listed('function or operator', names.routines),
+  ]
+  if (parts.length > 0)
     throw new ConfigError(
-      `sql.searchPath names $user, the schema called as the connecting role, and the type ${names.length === 1 ? 'name' : 'names'} ${names.map((name) => JSON.stringify(name)).join(', ')} would then mean a type of a schema the migrations create, so what ${names.length === 1 ? 'it means' : 'they mean'} depends on the role; name the schemas in sql.searchPath instead`,
+      `sql.searchPath names $user, the schema called as the connecting role, and these names would then mean objects of a schema the migrations create, so what they mean depends on the role: ${parts.join('; ')}; name the schemas in sql.searchPath instead`,
     )
 }
 

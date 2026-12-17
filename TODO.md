@@ -1164,6 +1164,20 @@ expression handled and another not; the suites mostly take one feature at a time
       find) fails to build saying so; a function body under such a `SET search_path` is not
       read. The session's temporary schema holds no type of the deployment and adds nothing.
       Tested against the server under `public, pg_catalog` with a `public."date"` table.
+- [x] Left open by the walk's type-name fix, and found with it: the CHECK readers compared casts by
+      their last name, and the walk looked relations and routines up along the path with `$user`
+      as a schema name. With a domain `public."text"` over bpchar under `public, pg_catalog`,
+      `WHERE k = 'a '::text` was taken for a text comparison and a CHECK
+      `k <> 'a ' OR x IS NOT NULL` claimed `x` NOT NULL, where the server returns NULL; a domain
+      `public."text"` over an enum closed a `pg_catalog.text` column's CHECK cases to the enum's
+      labels under any path, so `t <> 'x'` read as `t = 'y'`; with a schema literally named
+      `"$user"`, `t` and `f()` were that schema's where the server takes public's, and a
+      `public.pg_stats` was read for the system view. The CHECK readers take a qualified name of
+      the deployment as no built-in type, operator or function (and a column of a built-in type
+      as no domain), and the grounder's substituted column types say pg_catalog. A relation is
+      looked up as RelnameGetRelid does, pg_catalog first; `$user` and the temporary schema add
+      nothing to any lookup, and a project whose relations, functions or operators `$user` could
+      change fails to build naming them, as its types already did. Tested against the server.
 - [x] Found after the name-collision check landed: it reported a table named `t` in TypeScript as
       colliding with the type a module refers to, since it took the type parameter `T` of the JSON
       helper `PgsidJson<T>` for a reference to the table's type, and `generated-type-paths` failed.

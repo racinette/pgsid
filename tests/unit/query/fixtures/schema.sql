@@ -496,7 +496,9 @@ CREATE TABLE shipment_tracking (
   id             integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   shipment_id    integer NOT NULL REFERENCES shipments(id),
   state          shipment_state NOT NULL,
-  declared_value capped_amount,
+  -- A table CHECK reading a column of a domain with CHECKs, whose values the
+  -- domain's own CHECKs bound: CHECK case derivation reads the domain's.
+  declared_value capped_amount CHECK (declared_value <> 0),
   weight_kg      numeric NOT NULL,
   weight_g       numeric GENERATED ALWAYS AS (weight_kg * 1000) VIRTUAL
 );

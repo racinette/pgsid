@@ -39,6 +39,7 @@
 // grounds nothing.
 // ---------------------------------------------------------------------------
 
+import { qualifiedTypeNameTree } from '../catalog/type-lookup.js'
 import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
 import {
@@ -282,7 +283,10 @@ async function typeNameAst(
     (parsed.stmts?.[0]?.stmt as Fields | undefined)?.['SelectStmt'] as
       { targetList?: { ResTarget?: { val?: Fields } }[] } | undefined
   )?.targetList?.[0]?.ResTarget?.val
-  const ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
+  // The name as the snapshot prints it: an unqualified one is pg_catalog's, which it is made
+  // explicit as, since the grounded body is later read under the search path.
+  const typeName = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName
+  const ast = typeName === undefined ? null : qualifiedTypeNameTree(typeName, () => 'pg_catalog')
   cache.set(rendered, ast)
   return ast
 }
@@ -457,7 +461,12 @@ function emptyStringImplicants(n: Node | undefined, catalog: NullabilityCatalog)
     const names = (cast.typeName?.names ?? []).map(
       (part) => ((part as Fields)['String'] as { sval?: string } | undefined)?.sval ?? '',
     )
-    const target = names[names.length - 1]
+    // Only pg_catalog's text and varchar keep the empty string; a type of the deployment of either
+    // name keeps its schema.
+    const target =
+      names.length === 1 || (names.length === 2 && names[0] === 'pg_catalog')
+        ? names[names.length - 1]
+        : undefined
     return target === 'text' || target === 'varchar' ? emptyStringImplicants(cast.arg, catalog) : []
   }
 
