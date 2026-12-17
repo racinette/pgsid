@@ -250,8 +250,8 @@ async fn main() {
 
     // The server reads every parameter by its type before it checks a row, a WHERE parameter's
     // too: a price the CHECK refuses is refused unsent once the name is read, a name the server
-    // cannot read is refused first, and a name whose reading the server encoding decides leaves the
-    // statement to the server. Each unsent statement fails on the server with the same message.
+    // cannot read is refused first, and a name whose reading the server encoding leaves undecided
+    // is skipped so a definite CHECK violation still rejects unsent.
     async fn server(client: &mut tokio_postgres::Client, price: &Numeric, name: &str) -> String {
         let db = client.transaction().await.unwrap();
         let message = match db.execute(SET_PRICE_SQL, &[price, &name]).await {
@@ -273,11 +273,9 @@ async fn main() {
         },
         Some(("name", "22021".to_owned(), server(client.get_mut(), &price("-1"), "a\0b").await))
     );
-    let undecided = |error: QueryError| match error {
-        QueryError::Database(error) => error.as_db_error().map(|db| db.constraint() == Some("products_price")).unwrap_or(false),
-        _ => false,
-    };
-    check!(failures, set_price(&client, &SetPriceParams { price: price("-1"), name: Some("é".to_owned()) }).await.map_err(undecided), Err(true));
+    let skipped = set_price(&client, &SetPriceParams { price: price("-1"), name: Some("é".to_owned()) }).await;
+    check!(failures, rejection(skipped), Some(server(client.get_mut(), &price("-1"), "é").await));
+    check!(failures, set_price(&client, &SetPriceParams { price: price("5"), name: Some("é".to_owned()) }).await.unwrap(), 1);
     check!(failures, set_price(&client, &SetPriceParams { price: price("5"), name: Some("widget".to_owned()) }).await.unwrap(), 1);
     // A positional parameter is named as the server names it.
     check!(

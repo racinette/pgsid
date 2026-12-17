@@ -114,10 +114,11 @@ it('reads every value before routing in TypeScript', async () => {
     ok: false,
     error: { kind: 'partition', message: noPartition },
   })
-  // Text beyond ASCII under a server encoding not declared UTF8 reads as that encoding decides.
-  expect(checks['validatePublicRrChecks']!({ k: 5, t: 'é' })).toEqual({
-    ok: true,
-    value: undefined,
+  // Text beyond ASCII under an undeclared server encoding leaves that reading undecided and skipped,
+  // so no-partition still rejects the row.
+  expect(checks['validatePublicRrChecks']!({ k: 5, t: 'é' })).toMatchObject({
+    ok: false,
+    error: { kind: 'partition', message: noPartition },
   })
   expect(checks['validatePublicRkChecks']!({ k: 0, t: 'ab' })).toMatchObject({
     ok: false,
@@ -172,8 +173,8 @@ it('reads every value before routing in TypeScript', async () => {
   expect(await run('InsertRr', 'insertRr', { k: 2, t: 'a\0b' })).toEqual([nulByte, 0])
   expect(await run('InsertRk', 'insertRk', { k: 0, t: 'a\0b' })).toEqual([nulByte, 0])
   expect(await run('InsertRr', 'insertRr', { k: 5, t: 'ab' })).toEqual([noPartition, 0])
-  // Sent, as reading the text is undecided here; the server takes it and then finds no partition.
-  expect(await run('InsertRr', 'insertRr', { k: 5, t: 'é' })).toEqual([noPartition, 1])
+  // Reading the text is undecided and skipped, so no-partition rejects unsent.
+  expect(await run('InsertRr', 'insertRr', { k: 5, t: 'é' })).toEqual([noPartition, 0])
 })
 
 const goValidators = `package public
@@ -199,7 +200,7 @@ func TestRoutingReadings(t *testing.T) {
 	if failure, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("ab")}).(*pgsid.CheckPartitionFailure); !ok || failure.Error() != ${JSON.stringify(noPartition)} {
 		t.Errorf("no partition: %v", failure)
 	}
-	if failure := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("é")}); failure != nil {
+	if failure, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("é")}).(*pgsid.CheckPartitionFailure); !ok || failure.Error() != ${JSON.stringify(noPartition)} {
 		t.Errorf("an undecided reading before no partition: %v", failure)
 	}
 	if failure, ok := ValidatePublicRkChecks(PublicRkCheckInput{K: pgsid.KnownCheckValue(int32(0)), T: pgsid.KnownCheckValue("ab")}).(*pgsid.CheckPartitionKeyFailure); !ok || failure.SQLState() != "22012" {
@@ -257,7 +258,7 @@ func TestRows(t *testing.T) {
 	db = &recordingDB{}
 	expect("a key failing", New(db).InsertRk(context.Background(), InsertRkParams{K: pointer(int32(0)), T: pointer("a\\x00b")}), db, read, 0)
 	db = &recordingDB{}
-	expect("an undecided reading before no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pointer(int32(5)), T: pointer("é")}), db, "", 1)
+	expect("an undecided reading before no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pointer(int32(5)), T: pointer("é")}), db, ${JSON.stringify(noPartition)}, 0)
 }
 `
 
@@ -298,7 +299,7 @@ fn main() {
     let rejected = RrCheckInput { k: CheckValue::Value(5), t: CheckValue::Value("ab".to_owned()) }.validate();
     assert!(matches!(rejected, Err(CheckError::Partition { .. })), "no partition: {rejected:?}");
     let undecided = RrCheckInput { k: CheckValue::Value(5), t: CheckValue::Value("é".to_owned()) }.validate();
-    assert!(undecided.is_ok(), "an undecided reading before no partition: {undecided:?}");
+    assert!(matches!(undecided, Err(CheckError::Partition { .. })), "an undecided reading before no partition: {undecided:?}");
     let key = RkCheckInput { k: CheckValue::Value(0), t: CheckValue::Value("ab".to_owned()) }.validate();
     assert!(matches!(&key, Err(CheckError::PartitionKey { error, .. }) if error.code() == "22012"), "a key failing: {key:?}");
     let other = RrCheckInput { k: CheckValue::Value(2), t: CheckValue::Value("abc".to_owned()) }.validate();

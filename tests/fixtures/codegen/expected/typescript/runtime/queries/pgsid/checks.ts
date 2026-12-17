@@ -134,8 +134,6 @@ export function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationR
             return { ok: false, error: { kind: "violation", owner: readCheck.owner, constraint: readCheck.constraint, domain: readCheck.domain } };
         else if (result.error.kind === "sql")
             return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } };
-        else
-            return { ok: true, value: undefined };
     }
     return { ok: true, value: undefined };
 }
@@ -159,7 +157,7 @@ function checkReadFirst(before: CheckEvaluations, columns: readonly (readonly [
             ordered.push(...unread(stage));
     }
     if (!after.ok)
-        return ordered.some(({ result }) => !result.ok || result.value === false) ? { ok: true, value: ordered } : after;
+        return ordered.some(({ result }) => (result.ok ? result.value === false : result.error.kind === "sql")) ? { ok: true, value: ordered } : after;
     return { ok: true, value: [...ordered, ...unread(after)] };
 }
 function checkNotNull(row: object, owner: string, constraint: string, name: string, message: string, filled: boolean): CheckEvaluated {
@@ -172,16 +170,6 @@ function checkColumnDomain(row: object, name: string, evaluate: (value: never) =
     if (!evaluated.ok)
         return { ok: false, error: { kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" } };
     return { ok: true, value: evaluated.value.map(evaluation => (evaluation.read === undefined ? evaluation : { ...evaluation, read: name })) };
-}
-export function checkUndecided(evaluated: CheckEvaluations): boolean {
-    if (evaluated.ok)
-        for (const { result } of evaluated.value) {
-            if (result.ok ? result.value === false : result.error.kind === "sql")
-                return false;
-            if (!result.ok)
-                return true;
-        }
-    return false;
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {

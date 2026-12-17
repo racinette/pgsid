@@ -1628,7 +1628,6 @@ const renderWrapper = (
                   '"',
                 ),
               ),
-              ...(parameter === undefined ? [undecided] : []),
             ],
             true,
           ),
@@ -1636,7 +1635,7 @@ const renderWrapper = (
       ],
       true,
     )
-    return parameter === undefined ? leaves(block) : block
+    return block
   }
   // The domain parameters, each with the domain its column reads it as.
   const domainParameters = inParameterOrder(
@@ -1786,25 +1785,12 @@ const renderWrapper = (
   // from the client's encoding, which refuses a NUL byte, then its type's input reads it, a
   // domain's checking the value. Reading a parameter the way a table's checks read it finds what
   // that input raises; a domain's checks read it the way the server does. A value no driver sends
-  // leaves nothing sent, whichever parameter holds it. Where reading a parameter is undecided here,
-  // the server may fail it, so no later check rejects the statement: it is sent.
+  // leaves nothing sent, whichever parameter holds it. Undecided readings and checks are skipped
+  // so any definite failure is still caught before sending.
   const reads: ts.Statement[] = []
   const readings = new Map<number, ts.Statement[]>()
   const reading = (parameter: number, ...statements: ts.Statement[]) =>
     readings.set(parameter, [...(readings.get(parameter) ?? []), ...statements])
-  const label = factory.createIdentifier('reading')
-  const undecided = factory.createBreakStatement(label)
-  // The statements that may leave the readings.
-  const leaving = new Set<ts.Statement>()
-  const leaves = (statement: ts.Statement): ts.Statement => {
-    leaving.add(statement)
-    return statement
-  }
-  // A reading undecided where the condition holds.
-  const undecidedWhen = (condition: ts.Expression): ts.Statement =>
-    leaves(factory.createIfStatement(condition, undecided))
-  // A parameter whose reading is undecided whatever it holds: nothing after its text is read.
-  const unread = factory.createEmptyStatement()
   // A failure a helper finds, bound to a name of its own, fails the query with the error made of
   // it.
   const found = (
@@ -1868,9 +1854,11 @@ const renderWrapper = (
           serverEncodingArg,
         ]),
       ),
-      undecidedWhen(factory.createStrictEquality(refused, undefinedValue)),
       factory.createIfStatement(
-        factory.createStrictInequality(refused, factory.createNull()),
+        factory.createLogicalAnd(
+          factory.createStrictInequality(refused, factory.createNull()),
+          factory.createStrictInequality(refused, undefinedValue),
+        ),
         readingFailure(parameterName(parameter), sqlError),
       ),
     )
@@ -1886,29 +1874,8 @@ const renderWrapper = (
       analysis.description?.types,
       domains,
     )
-    if (reading.kind === 'accepts') return []
-    if (reading.kind === 'label')
-      return [
-        undecidedWhen(
-          factory.createLogicalAnd(
-            factory.createStrictInequality(text, factory.createNull()),
-            factory.createLogicalNot(
-              factory.createCallExpression(
-                factory.createPropertyAccessExpression(
-                  factory.createArrayLiteralExpression(
-                    reading.labels.map((label) => factory.createStringLiteral(label)),
-                  ),
-                  'includes',
-                ),
-                undefined,
-                [text],
-              ),
-            ),
-          ),
-        ),
-      ]
-    if (reading.kind === 'undecided')
-      return [undecidedWhen(factory.createStrictInequality(text, factory.createNull()))]
+    if (reading.kind === 'accepts' || reading.kind === 'label' || reading.kind === 'undecided')
+      return []
     const bigint = (value: bigint): ts.Expression =>
       value < 0n
         ? factory.createPrefixUnaryExpression(
@@ -1987,11 +1954,13 @@ const renderWrapper = (
         refused,
         factory.createCallExpression(factory.createIdentifier(reader), undefined, [text, ...args]),
       ),
-      ...(reader === 'encodedUuidRefusal'
-        ? []
-        : [undecidedWhen(factory.createStrictEquality(refused, undefinedValue))]),
       factory.createIfStatement(
-        factory.createStrictInequality(refused, factory.createNull()),
+        reader === 'encodedUuidRefusal'
+          ? factory.createStrictInequality(refused, factory.createNull())
+          : factory.createLogicalAnd(
+              factory.createStrictInequality(refused, factory.createNull()),
+              factory.createStrictInequality(refused, undefinedValue),
+            ),
         readingFailure(
           parameterName(parameter),
           factory.createNewExpression(
@@ -2022,11 +1991,11 @@ const renderWrapper = (
             parts.expression,
           ]),
         ),
-        undecidedWhen(
-          factory.createStrictEquality(outcome, factory.createStringLiteral('undecided')),
-        ),
         factory.createIfStatement(
-          factory.createStrictInequality(outcome, undefinedValue),
+          factory.createLogicalAnd(
+            factory.createStrictInequality(outcome, undefinedValue),
+            factory.createStrictInequality(outcome, factory.createStringLiteral('undecided')),
+          ),
           factory.createBlock(
             [
               factory.createIfStatement(
@@ -2077,19 +2046,16 @@ const renderWrapper = (
       )
       continue
     }
-    const { domain, checked, notNull, within } = constraints(parameter)
+    const { domain, checked, notNull } = constraints(parameter)
     if (
       (!tableRead.has(parameter) || modified.has(parameter)) &&
       !domainRead.has(parameter) &&
       !(domain && checked)
     )
       reading(parameter, ...typeReading(parameter))
-    // A domain parameter whose checks are not run here, as where the column's type maps to
-    // another value, may be refused by them.
-    if (domain && checked && !domainRead.has(parameter)) reading(parameter, unread)
     // Its domain's NOT NULL refuses NULL, naming the parameter's domain, where no checks of the
     // domain run here, which meet it in its place among them.
-    else if (domain && notNull && !domainRead.has(parameter))
+    if (domain && notNull && !(domain && checked) && !domainRead.has(parameter))
       reading(
         parameter,
         factory.createIfStatement(
@@ -2105,10 +2071,6 @@ const renderWrapper = (
           ),
         ),
       )
-    // A value holding a constrained domain's value within it is read through that domain's input,
-    // which may refuse it, unless a table's checks read it the way the server does.
-    else if (!domain && within && !tableRead.has(parameter))
-      reading(parameter, undecidedWhen(factory.createLogicalNot(nullish(raw(parameter)))))
   }
   const unsentReads: ts.Statement[] = []
   let readCount = 0
@@ -2146,39 +2108,30 @@ const renderWrapper = (
         failed,
         factory.createCallExpression(checkFunction('checkReading'), undefined, [evaluated]),
       ),
-      leaves(
-        factory.createIfStatement(
-          factory.createStrictInequality(failed, undefinedValue),
-          factory.createBlock(
-            [
-              factory.createIfStatement(
-                factory.createStrictInequality(
-                  factory.createPropertyAccessExpression(failed, 'kind'),
-                  factory.createStringLiteral('sql'),
-                ),
-                undecided,
-              ),
-              factory.createIfStatement(
-                constraintFailure(factory.createPropertyAccessExpression(failed, 'code')),
-                failure(
-                  factory.createNewExpression(runtime('SqlError'), undefined, [
-                    factory.createPropertyAccessExpression(failed, 'code'),
-                    factory.createPropertyAccessExpression(failed, 'message'),
-                    factory.createPropertyAccessExpression(failed, 'owner'),
-                    factory.createPropertyAccessExpression(failed, 'constraint'),
-                  ]),
-                ),
-              ),
-              readingFailure(
-                parameterName(parameter),
+      factory.createIfStatement(
+        factory.createStrictInequality(failed, undefinedValue),
+        factory.createBlock(
+          [
+            factory.createIfStatement(
+              constraintFailure(factory.createPropertyAccessExpression(failed, 'code')),
+              failure(
                 factory.createNewExpression(runtime('SqlError'), undefined, [
                   factory.createPropertyAccessExpression(failed, 'code'),
                   factory.createPropertyAccessExpression(failed, 'message'),
+                  factory.createPropertyAccessExpression(failed, 'owner'),
+                  factory.createPropertyAccessExpression(failed, 'constraint'),
                 ]),
               ),
-            ],
-            true,
-          ),
+            ),
+            readingFailure(
+              parameterName(parameter),
+              factory.createNewExpression(runtime('SqlError'), undefined, [
+                factory.createPropertyAccessExpression(failed, 'code'),
+                factory.createPropertyAccessExpression(failed, 'message'),
+              ]),
+            ),
+          ],
+          true,
         ),
       ),
     )
@@ -2217,9 +2170,6 @@ const renderWrapper = (
     )
     reading(
       parameter,
-      undecidedWhen(
-        factory.createCallExpression(checkFunction('checkUndecided'), undefined, [evaluated]),
-      ),
       rejection(
         factory.createCallExpression(checkFunction('checkFirstFailure'), undefined, [evaluated]),
         parameterName(parameter),
@@ -2227,21 +2177,13 @@ const renderWrapper = (
     )
   }
   if (lastChecked > 0) inputStatements.push(...refusals, ...reads, ...unsentReads)
-  // The parameters' readings in order, up to one whose reading is undecided whatever it holds.
+  // The parameters' readings in order; undecided readings are skipped.
   const readStatements: ts.Statement[] = []
-  let stopped = false
   for (const [, statements] of [...readings].sort(([left], [right]) => left - right)) {
-    const end = statements.indexOf(unread)
-    readStatements.push(...(end < 0 ? statements : statements.slice(0, end)))
-    if (end >= 0) {
-      stopped = true
-      break
-    }
+    readStatements.push(...statements)
   }
-  // The tables' checks then run over each row in turn, as the server checks the rows in order: a
-  // check undecided here before any rejects leaves the rest to the server, which may fail there.
+  // The tables' checks then run over each row in turn; undecided checks are skipped.
   checkedTables.forEach((plan, index) => {
-    if (stopped) return
     // The row holds every column the statement gives the table's checks or its domains, a domain
     // column's value too, which the row's checks meet first, and NULL where the statement writes it.
     // A NOT NULL constraint reads only whether a value is NULL: one given in a column the row does
@@ -2311,19 +2253,12 @@ const renderWrapper = (
           ],
         ),
       ),
-      undecidedWhen(
-        factory.createCallExpression(checkFunction('checkUndecided'), undefined, [evaluated]),
-      ),
       rejection(
         factory.createCallExpression(checkFunction('checkFirstFailure'), undefined, [evaluated]),
       ),
     )
   })
-  inputStatements.push(
-    ...(readStatements.some((statement) => leaving.has(statement))
-      ? [factory.createLabeledStatement(label, factory.createBlock(readStatements, true))]
-      : readStatements),
-  )
+  inputStatements.push(...readStatements)
   const decodedRow = (values: ts.Expression) =>
     factory.createObjectLiteralExpression(
       outputCodecs.map(({ name, codec }, index) =>

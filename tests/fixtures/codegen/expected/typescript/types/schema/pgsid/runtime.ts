@@ -239,7 +239,7 @@ export function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: nev
         }
         for (const check of evaluated.value) {
             if (!check.result.ok && check.result.error.kind !== "sql")
-                break;
+                continue;
             if (!check.result.ok && check.result.error.kind === "sql" && check.column !== undefined && !("domain" in check))
                 context.addIssue({ code: "custom", message: check.result.error.message, path: [check.column], params: { code: check.result.error.code } });
             else if (!check.result.ok && check.result.error.kind === "sql" && check.readCheck !== undefined)

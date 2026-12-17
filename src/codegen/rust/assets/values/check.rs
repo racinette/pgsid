@@ -213,9 +213,8 @@ impl Error for CheckError {
 }
 
 // The first check that is false, as `violation` reports it, or whose evaluation fails, or the NOT
-// NULL constraint refusing a NULL, as `null` names its column; `false` where a check undecided here
-// comes before any, since the server decides it and may fail there first, and `true` where every
-// check passes.
+// NULL constraint refusing a NULL, as `null` names its column; checks undecided here are skipped so
+// any definite failure is still reported.
 fn first_failure(
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
     violation: impl Fn(&'static str, &'static str) -> CheckError,
@@ -231,16 +230,14 @@ fn first_failure(
                 })
             }
             Err(CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
-            Err(_) => return Ok(false),
-            Ok(_) => {}
+            Err(_) | Ok(_) => {}
         }
     }
     Ok(true)
 }
 
-/// The first check a row of `relation` fails, in order, as the server would reject the row;
-/// `relation` is the name its message prints. A check undecided here passes, and so does every
-/// check after it, since the server decides it.
+/// The first check a row of `relation` fails, in order; `relation` is the name its message prints.
+/// Checks undecided here are skipped so any definite failure is still reported.
 pub fn validate_checks(
     relation: &'static str,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,

@@ -234,8 +234,12 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
     ok: false,
     error: { kind: 'violation', owner: 'public.dpos', constraint: 'dpos_positive', domain: 'dpos' },
   })
-  // Text beyond ASCII under a server encoding not declared UTF8 reads as that encoding decides.
-  expect(checks['validatePublicR3Checks']!({ n: 0, s: 'é' })).toEqual(undecided)
+  // Text beyond ASCII under a server encoding not declared UTF8 leaves that reading undecided,
+  // which is skipped so a_pos is still reported.
+  expect(checks['validatePublicR3Checks']!({ n: 0, s: 'é' })).toMatchObject({
+    ok: false,
+    error: { kind: 'violation', constraint: 'a_pos' },
+  })
   expect(checks['validatePublicR3Checks']!({ n: 0, s: 'e' })).toMatchObject({
     ok: false,
     error: { kind: 'violation', constraint: 'a_pos' },
@@ -244,8 +248,11 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
     ok: false,
     error: { kind: 'evaluation', constraint: 'b_short', read: 's', error: { message: nulByte } },
   })
-  // A check whose planning is undecided here comes before every verdict.
-  expect(checks['validatePublicPlChecks']!({ n: 0 })).toEqual(undecided)
+  // A check whose planning is undecided here is skipped so the definite verdict a_pos is reported.
+  expect(checks['validatePublicPlChecks']!({ n: 0 })).toMatchObject({
+    ok: false,
+    error: { kind: 'violation', constraint: 'a_pos' },
+  })
   expect(checks['validatePublicNnChecks']!({ a: null, k: 0 })).toEqual({
     ok: false,
     error: {
@@ -259,8 +266,11 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
   expect(checks['validatePublicNnChecks']!({ a: null, b: null, k: 0 })).toMatchObject({
     error: { column: 'a', error: { message: nullA } },
   })
-  // An omitted column whose default is NULL fails, one whose default is not passes.
-  expect(checks['validatePublicNnChecks']!({ k: 0 })).toEqual(undecided)
+  // An omitted NOT NULL column is undecided and skipped so k_pos is still reported.
+  expect(checks['validatePublicNnChecks']!({ k: 0 })).toMatchObject({
+    ok: false,
+    error: { kind: 'violation', constraint: 'k_pos', relation: 'nn' },
+  })
   expect(checks['validatePublicNnChecks']!({ a: 1, k: 0 })).toMatchObject({
     ok: false,
     error: { kind: 'violation', constraint: 'k_pos', relation: 'nn' },
@@ -286,7 +296,7 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
     [nullA, ['a']],
     ['new row for relation "nn" violates check constraint "k_pos"', []],
   ])
-  expect(zod['withPlChecks']!(z.object({ n: z.number() })).safeParse({ n: 0 }).success).toBe(true)
+  expect(zod['withPlChecks']!(z.object({ n: z.number() })).safeParse({ n: 0 }).success).toBe(false)
   // A domain's check false for an element is that check's violation, as for any domain value.
   expect(checks['validatePublicTgChecks']!({ tags: ['long'] })).toEqual({
     ok: false,
@@ -350,8 +360,9 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
     }
   }
   expect(await run('InsertR1', 'insertR1', { t: 'a\0b', d: -1 })).toEqual([nulByte, 0, 't'])
-  // Sent, as the server's planning of z_boom is undecided here; it fails there.
-  expect(await run('InsertPl', 'insertPl', { n: 0 })).toEqual(['division by zero', 1])
+  // Planning of z_boom is undecided and skipped, so the definite a_pos violation rejects unsent.
+  const aPos = 'new row for relation "pl" violates check constraint "a_pos"'
+  expect(await run('InsertPl', 'insertPl', { n: 0 })).toEqual([aPos, 0])
   expect(await run('InsertNn', 'insertNn', { a: null, k: 0 })).toEqual([nullA, 0])
   expect(await run('InsertNn', 'insertNn', { a: 1, k: 0 })).toEqual([
     'new row for relation "nn" violates check constraint "k_pos"',
@@ -380,10 +391,7 @@ it('rejects a TypeScript statement unsent where the server refuses NULL first', 
     0,
     't',
   ])
-  expect(await run('InsertPlReturning', 'insertPlReturning', { n: 0 })).toEqual([
-    'division by zero',
-    1,
-  ])
+  expect(await run('InsertPlReturning', 'insertPlReturning', { n: 0 })).toEqual([aPos, 0])
 })
 
 const goValidators = `package public
@@ -403,21 +411,21 @@ func TestFailureOrder(t *testing.T) {
 	if violation, ok := ValidatePublicR2Checks(PublicR2CheckInput{D: pgsid.KnownCheckValue(Dpos(-1)), T: pgsid.KnownCheckValue("a\\x00b")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
 		t.Errorf("a domain's check before a reading: %v", violation)
 	}
-	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("é")}); failure != nil {
-		t.Errorf("a check before an undecided reading: %v", failure)
+	if violation, ok := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("é")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "a_pos" {
+		t.Errorf("a check with an undecided reading: %v", violation)
 	}
 	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("a\\x00b")}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
 		t.Errorf("a false check before a reading that fails: %v", failure)
 	}
-	if failure := ValidatePublicPlChecks(PublicPlCheckInput{N: pgsid.KnownCheckValue(int32(0))}); failure != nil {
-		t.Errorf("a verdict after an undecided planning: %v", failure)
+	if violation, ok := ValidatePublicPlChecks(PublicPlCheckInput{N: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "a_pos" {
+		t.Errorf("a verdict after an undecided planning: %v", violation)
 	}
 	null, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: pgsid.NullCheckValue[int32](), B: pgsid.NullCheckValue[int32](), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.NotNullViolation)
 	if !ok || null.Error() != ${JSON.stringify(nullA)} || null.Column() != "a" || null.Owner() != "public.nn" || null.SQLState() != "23502" {
 		t.Errorf("a NULL in a NOT NULL column: %v", null)
 	}
-	if failure := ValidatePublicNnChecks(PublicNnCheckInput{K: pgsid.KnownCheckValue(int32(0))}); failure != nil {
-		t.Errorf("a column left to a NULL default: %v", failure)
+	if violation, ok := ValidatePublicNnChecks(PublicNnCheckInput{K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "k_pos" {
+		t.Errorf("a column left to a NULL default: %v", violation)
 	}
 	if violation, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: pgsid.KnownCheckValue(int32(1)), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "k_pos" {
 		t.Errorf("a check after NOT NULL constraints that pass: %v", violation)
@@ -493,8 +501,9 @@ func TestRows(t *testing.T) {
 	}
 	db := &recordingDB{}
 	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
+	aPos := "new row for relation \\"pl\\" violates check constraint \\"a_pos\\""
 	db = &recordingDB{}
-	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pointer(int32(0))}), db, "", 1)
+	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pointer(int32(0))}), db, aPos, 0)
 	db = &recordingDB{}
 	expect("a check after NOT NULL", New(db).InsertNn(context.Background(), InsertNnParams{A: 1, K: pointer(int32(0))}), db, "new row for relation \\"nn\\" violates check constraint \\"k_pos\\"", 0)
 	db = &recordingDB{}
@@ -526,7 +535,7 @@ func TestRows(t *testing.T) {
 	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	db = &recordingDB{}
 	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pointer(int32(0))})
-	expect("an undecided planning, returning a row", err, db, "", 1)
+	expect("an undecided planning, returning a row", err, db, aPos, 0)
 }
 `
 
@@ -565,14 +574,14 @@ fn main() {
         "a domain's check before a reading: {domain:?}"
     );
     let undecided = R3CheckInput { n: CheckValue::Value(0), s: CheckValue::Value("é".to_owned()) }.validate();
-    assert!(undecided.is_ok(), "a check before an undecided reading: {undecided:?}");
+    assert!(matches!(undecided, Err(CheckError::Violation { constraint: "a_pos", .. })), "a check with an undecided reading: {undecided:?}");
     let refused = R3CheckInput { n: CheckValue::Value(0), s: CheckValue::Value("a\\0b".to_owned()) }.validate();
     assert!(
         matches!(&refused, Err(CheckError::Evaluation { constraint: "b_short", error, .. }) if error.code() == "22021" && error.message() == ${JSON.stringify(nulByte)}),
         "a false check before a reading that fails: {refused:?}"
     );
     let planned = PlCheckInput { n: CheckValue::Value(0) }.validate();
-    assert!(planned.is_ok(), "a verdict after an undecided planning: {planned:?}");
+    assert!(matches!(planned, Err(CheckError::Violation { constraint: "a_pos", .. })), "a verdict after an undecided planning: {planned:?}");
     let null = NnCheckInput { a: CheckValue::Null, b: CheckValue::Null, k: CheckValue::Value(0), ..Default::default() }.validate();
     assert!(
         matches!(&null, Err(CheckError::NotNull { owner: "public.nn", column: Some("a"), error }) if error.message() == ${JSON.stringify(nullA)}),
@@ -580,7 +589,7 @@ fn main() {
     );
     assert_eq!(null.unwrap_err().to_string(), ${JSON.stringify(nullA)});
     let omitted = NnCheckInput { k: CheckValue::Value(0), ..Default::default() }.validate();
-    assert!(omitted.is_ok(), "a column left to a NULL default: {omitted:?}");
+    assert!(matches!(omitted, Err(CheckError::Violation { constraint: "k_pos", .. })), "a column left to a NULL default: {omitted:?}");
     let checked = NnCheckInput { a: CheckValue::Value(1), k: CheckValue::Value(0), ..Default::default() }.validate();
     assert!(
         matches!(checked, Err(CheckError::Violation { constraint: "k_pos", .. })),
@@ -695,11 +704,12 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
         throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
       })
       const kPos = 'new row for relation "nn" violates check constraint "k_pos"'
+      const aPos = 'new row for relation "pl" violates check constraint "a_pos"'
       expect(result.stdout.trim().split('\n')).toEqual(
         [
           ['InsertR1', 'unsent', nulByte],
-          // Sent, as the server's planning of z_boom is undecided here; it fails there.
-          ['InsertPl', 'sent', 'division by zero'],
+          // Planning of z_boom is undecided and skipped, so the definite a_pos violation rejects unsent.
+          ['InsertPl', 'unsent', aPos],
           ['InsertNn', 'unsent', kPos],
           ['InsertNnNull', 'unsent', nullA],
           // The columns an UPDATE keeps hold no NULL, as their NOT NULL constraints are validated.
@@ -714,7 +724,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
           ['UpdateNnRows 0', 'unsent', kPos],
           ['UpdateNnRows 5', 'sent', 'accepted'],
           ['InsertR1Returning', 'unsent', nulByte],
-          ['InsertPlReturning', 'sent', 'division by zero'],
+          ['InsertPlReturning', 'unsent', aPos],
         ].map((line) => line.join('\t')),
       )
     } finally {

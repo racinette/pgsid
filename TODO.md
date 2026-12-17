@@ -1327,6 +1327,12 @@ expression handled and another not; the suites mostly take one feature at a time
       `pgsid/numeric.ts` under the schema output across schema, query and expression outputs when
       a schema output is configured (falling back to each runtime root's `pgsid/` when there is no
       schema output).
+- [x] Decided 2026-12-17: CHECK validation skips undecided checks and readings instead of stopping at
+      them across TypeScript, Go and Rust (direct `validate*` functions, TypeScript zod refinements,
+      and generated query pre-send validation). Omitting an unrelated NOT NULL column or having a
+      session-dependent check sort earlier no longer hides definite failures on later checks,
+      parameters or rows; when no check definitely fails, undecided checks still pass locally and
+      queries are sent to PostgreSQL.
 
 ## After the release (not planned)
 

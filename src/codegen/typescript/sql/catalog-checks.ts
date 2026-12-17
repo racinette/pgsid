@@ -3811,9 +3811,8 @@ export type CheckValidationFailure =
   | CheckPartitionKeyFailure
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
-// The first check that rejects, in the order the server checks them, as the server stops there. A
-// check undecided here passes, and so does every check after it: the server decides it, and may
-// fail there first.
+// The first check that rejects, in the order the server checks them; checks undecided here are
+// skipped so any definite failure is still reported.
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
   if (!evaluated.ok) return evaluated
   for (const evaluation of evaluated.value) {
@@ -3824,7 +3823,6 @@ function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
       // A domain's check that is false for a part of a value read is that check's violation.
       return { ok: false, error: { kind: 'violation', owner: readCheck.owner, constraint: readCheck.constraint, domain: readCheck.domain } }
     else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } }
-    else return { ok: true, value: undefined }
   }
   return { ok: true, value: undefined }
 }`
@@ -3852,7 +3850,7 @@ function checkReadFirst(before: CheckEvaluations, columns: readonly (readonly [s
     ordered.push(...failed.filter(({ result }) => !result.ok && result.error.kind !== 'sql'), ...failed.filter(({ result }) => !result.ok && result.error.kind === 'sql'))
     if (stage !== null) ordered.push(...unread(stage))
   }
-  if (!after.ok) return ordered.some(({ result }) => !result.ok || result.value === false) ? { ok: true, value: ordered } : after
+  if (!after.ok) return ordered.some(({ result }) => (result.ok ? result.value === false : result.error.kind === 'sql')) ? { ok: true, value: ordered } : after
   return { ok: true, value: [...ordered, ...unread(after)] }
 }
 // The results of the checks alone, NOT NULL constraints' aside.
@@ -3952,7 +3950,7 @@ function checkRouted(route: CheckRoute): CheckEvaluations {
   if (failed !== undefined) return { ok: false, error: failed }
   const seen = new Set(routed.ok ? routed.value.flatMap(({ read, result }) => (read !== undefined && !result.ok ? [read] : [])) : [])
   const unread = reads.filter(({ read }) => !seen.has(read!)).map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, relation: null }))
-  if (!routed.ok) return unread.length > 0 ? { ok: true, value: unread } : routed
+  if (!routed.ok) return unread.some(({ result }) => !result.ok && result.error.kind === 'sql') ? { ok: true, value: unread } : routed
   return { ok: true, value: [...unread, ...routed.value] }
 }
 function checkRoute(route: CheckRoute): CheckEvaluations {
@@ -4044,27 +4042,14 @@ const typescriptCheckReadingSource = `function checkUnsent(evaluated: CheckEvalu
   return !evaluated.ok && evaluated.error.kind === 'conversion' ? evaluated.error : undefined
 }
 // The error the server raises reading a value, with the check of a domain within it that refuses
-// it, where one does; undecided where any reading of it is.
-type CheckReadFailure =
-  | Exclude<CheckFailure, { readonly kind: 'sql' }>
-  | (Extract<CheckFailure, { readonly kind: 'sql' }> & { readonly owner?: string; readonly constraint?: string })
+// it, where one does; undecided readings are skipped.
+type CheckReadFailure = Extract<CheckFailure, { readonly kind: 'sql' }> & { readonly owner?: string; readonly constraint?: string }
 function checkReading(evaluated: CheckEvaluations): CheckReadFailure | undefined {
-  let failed: CheckReadFailure | undefined
   if (evaluated.ok)
     for (const { result, read, readCheck } of evaluated.value)
-      if (read !== undefined && !result.ok) {
-        if (result.error.kind !== 'sql') return result.error
-        failed ??= readCheck === undefined ? result.error : { ...result.error, owner: readCheck.owner, constraint: readCheck.constraint }
-      }
-  return failed
-}
-function checkUndecided(evaluated: CheckEvaluations): boolean {
-  if (evaluated.ok)
-    for (const { result } of evaluated.value) {
-      if (result.ok ? result.value === false : result.error.kind === 'sql') return false
-      if (!result.ok) return true
-    }
-  return false
+      if (read !== undefined && !result.ok && result.error.kind === 'sql')
+        return readCheck === undefined ? result.error : { ...result.error, owner: readCheck.owner, constraint: readCheck.constraint }
+  return undefined
 }`
 
 const typescriptParameterDomainSource = `function checkParameterDomain(
@@ -4080,10 +4065,7 @@ const typescriptParameterDomainSource = `function checkParameterDomain(
   if (unsent !== undefined) return { kind: 'conversion', error: unsent }
   const failed = checkReading(evaluated)
   if (failed !== undefined)
-    return failed.kind !== 'sql'
-      ? 'undecided'
-      : { kind: 'sql', code: failed.code, message: failed.message, ...(failed.owner === undefined ? {} : { owner: failed.owner, constraint: failed.constraint }) }
-  if (checkUndecided(evaluated)) return 'undecided'
+    return { kind: 'sql', code: failed.code, message: failed.message, ...(failed.owner === undefined ? {} : { owner: failed.owner, constraint: failed.constraint }) }
   const first = checkFirstFailure(evaluated)
   if (!first.ok) {
     const error = first.error

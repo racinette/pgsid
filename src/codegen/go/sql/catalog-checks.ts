@@ -3256,7 +3256,7 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
   }
   if rejected != nil {
     for _, item := range met {
-      if item.failure != nil || item.value.Valid && !item.value.V { return met, nil }
+      if _, sql := item.failure.(*pgsid.SQLError); sql || item.value.Valid && !item.value.V { return met, nil }
     }
     return nil, rejected
   }
@@ -3293,8 +3293,8 @@ func (columns checkColumns) readFirst(checks []checkEvaluation, err error) ([]ch
   }
   return met, nil
 }
-// checkWalk is the first result of the stages that rejects, in the order the server meets them,
-// and false where one undecided here comes before any does.
+// checkWalk is the first result of the stages that rejects, in the order the server meets them;
+// checks undecided here are skipped so any definite failure is still reported.
 func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
   met, err := checkOrder(columns, stages)
   if err != nil { return err.(pgsid.CheckValidationFailure), true }
@@ -3305,7 +3305,7 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
       if check.column != "" { return pgsid.NewNotNullViolation(check.owner, check.column, sql.Message()), true }
       return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
     }
-    if failure != nil { return nil, false }
+    if failure != nil { continue }
     if !value.Valid || value.V { continue }
     if check.domain != "" {
       return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + check.domain + " violates check constraint \\"" + check.constraint + "\\""), true
@@ -3390,7 +3390,9 @@ func checkDomainNotNullOnly(nulls map[string]bool, filled []string, owner, colum
 func checkUnreadMerge(unread []checkEvaluation, checks []checkEvaluation, err error) ([]checkEvaluation, error) {
   if _, conversion := err.(*pgsid.ConversionError); conversion { return nil, err }
   if err != nil {
-    if len(unread) > 0 { return unread, nil }
+    for _, item := range unread {
+      if _, sql := item.failure.(*pgsid.SQLError); sql { return unread, nil }
+    }
     return nil, err
   }
   if len(unread) == 0 { return checks, nil }
@@ -3482,43 +3484,24 @@ func CheckUnsent(readings ...CheckReading) error {
   }
   return nil
 }
-// Failure is the error the server's input raises reading the parameter, before any check runs, or
-// errParameterUndecided where any check's reading of it is undecided, as every check reads the
-// same value.
+// Failure is the error the server's input raises reading the parameter, before any check runs;
+// undecided readings are skipped.
 func (r CheckReading) Failure() error {
   if r.err != nil { return nil }
-  var failed error
-  evaluated, unsupported := false, false
   for _, check := range r.checks {
-    if check.read == "" {
-      if check.failure == nil { evaluated = true }
-      if _, ok := check.failure.(*pgsid.Unsupported); ok { unsupported = true }
-      continue
-    }
-    if check.failure == nil { continue }
+    if check.read == "" || check.failure == nil { continue }
     sql, ok := check.failure.(*pgsid.SQLError)
-    if !ok { return errParameterUndecided }
-    if failed == nil {
-      if check.readConstraint != "" {
-        failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
-      } else {
-        failed = parameterReadingFailure(r.parameter, sql)
-      }
+    if !ok { continue }
+    if check.readConstraint != "" {
+      return pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
     }
+    return parameterReadingFailure(r.parameter, sql)
   }
-  if failed != nil { return failed }
-  if !evaluated && unsupported { return errParameterUndecided }
   return nil
 }
 // DomainFailure is the first of the domain's checks that rejects the parameter read as that
-// domain, named as its validation names it; where one is undecided here before any rejects, the
-// reading is undecided.
+// domain, named as its validation names it; undecided checks are skipped.
 func (r CheckReading) DomainFailure(domain string) error {
-  for _, check := range r.checks {
-    value, failure := check.Result()
-    if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V { break }
-    if failure != nil { return errParameterUndecided }
-  }
   return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]checkEvaluation, error) { return r.checks, r.err }}))
 }
 // errParameterUndecided is a parameter's reading the server may fail, which is not decided here.
@@ -3598,22 +3581,18 @@ func checkEncodingWaits(encodings string) []string {
 `
 
 // A statement's parameter pgx sends as a string, read the way the server converts its text.
-const goParameterTextSource = `// ParameterReading is the server's reading of a statement's parameters, in order, before the
-// statement runs. Once reading one is undecided here the server may fail it, so nothing after that
-// rejects the statement: it is sent.
-type ParameterReading struct { undecided bool }
-// Check is the error reading the parameters raises at this point, nil once the reading is
-// undecided.
+const goParameterTextSource = `// ParameterReading checks a statement's parameters and rows in order before the statement runs;
+// undecided steps are skipped so any definite failure is still caught before sending.
+type ParameterReading struct{}
+// Check is the error reading the parameters raises at this point, ignoring undecided steps.
 func (r *ParameterReading) Check(err error) error {
-  if err == errParameterUndecided { r.undecided = true }
-  if r.undecided { return nil }
+  if err == errParameterUndecided { return nil }
   return err
 }
 // checkRowReading is the error a statement fails with before it is sent where a row it writes fails
-// its validation, or errParameterUndecided where the server decides that: a check undecided here
-// comes before any rejects, or the violation is in a relation the validation leaves undecided,
-// which the server's message names. Domain columns left unchanged by an UPDATE are never read
-// through their domain, so their stages are skipped.
+// its validation, or nil where the violation is in a relation tuple routing leaves undecided.
+// Domain columns left unchanged by an UPDATE are never read through their domain, so their stages
+// are skipped.
 func checkRowReading(columns, kept []string, stages ...checkStage) error {
   if len(kept) > 0 {
     keptSet := map[string]bool{}
@@ -3625,8 +3604,8 @@ func checkRowReading(columns, kept []string, stages ...checkStage) error {
     }
     stages = active
   }
-  failure, decided := checkWalk(columns, stages...)
-  if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() { return errParameterUndecided }
+  failure, _ := checkWalk(columns, stages...)
+  if violation, ok := failure.(*pgsid.CheckViolation); ok && !violation.Named() { return nil }
   if failure == nil { return nil }
   return failure
 }
@@ -3675,10 +3654,9 @@ func CheckDomainNull(value any, owner, printed string) error {
   if _, set := parameterValue(value); set { return nil }
   return pgsid.NewNotNullViolation(owner, "", "domain " + printed + " does not allow null values")
 }
-// Given leaves the reading undecided where pgx sends the value, which an input may refuse.
-func (r *ParameterReading) Given(value any) {
-  if _, set := parameterValue(value); set { r.undecided = true }
-}
+// Given records a parameter value whose type's input is not read here; undecided readings are
+// skipped so later definite failures are still caught before sending.
+func (r *ParameterReading) Given(any) {}
 // CheckParameterText is the error the server raises converting a parameter pgx sends as a string
 // from the client's encoding, before the parameter's input reads it.
 func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEncoding string) error {
@@ -3848,7 +3826,7 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
       continue
     }
     sql, ok := failure.(*pgsid.SQLError)
-    if !ok { return nil, false }
+    if !ok { continue }
     if check.read != "" { return sql, true }
     if check.column != "" { return pgsid.NewNotNullViolation(check.owner, "", sql.Message()), true }
     return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
@@ -4236,10 +4214,10 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
           for planCount < len(evaluated) && evaluated[planCount].planned { planCount++ }
         }
         checks, planned, known = evaluated, planCount, true
-        if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided { return failure, decided }
+        if failure, _ := parameterDomainFailure(checks[:planned], p.printed); failure != nil { return failure, true }
       }
     }
-    if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+    if failure, _ := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil { return failure, true }
     if !set && p.notNull { return pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values"), true }
     if !known { return nil, false }
     return parameterDomainFailure(checks[planned:], p.printed)
@@ -4526,7 +4504,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     if !ok { return nil, false }
     if valuer.IsNull() { return nil, true }
     for i := 0; i < valuer.Len(); i++ {
-      if failure, decided := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+      if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
     }
     return nil, true
   case 'a':
@@ -4541,10 +4519,10 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
         item := items.Index(index)
         if !item.CanInterface() { return nil, false }
         if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-          if failure, decided := walk(item, depth+1); failure != nil || !decided { return failure, decided }
+          if failure, _ := walk(item, depth+1); failure != nil { return failure, true }
           continue
         }
-        if failure, decided := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+        if failure, _ := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
       }
       return nil, true
     }
@@ -4554,7 +4532,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     for index, name := range p.fields {
       field := native.Field(index)
       if native.Type().Field(index).Name != name || !field.CanInterface() { return nil, false }
-      if failure, decided := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+      if failure, _ := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
     }
     return nil, true
   }
@@ -4669,7 +4647,9 @@ func checkRoutedRead(route *checkRoute) ([]checkEvaluation, error) {
     unread = append(unread, check)
   }
   if rejected != nil {
-    if len(unread) > 0 { return unread, nil }
+    for _, check := range unread {
+      if _, sql := check.failure.(*pgsid.SQLError); sql { return unread, nil }
+    }
     return nil, rejected
   }
   return append(unread, routed...), nil

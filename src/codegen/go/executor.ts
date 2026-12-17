@@ -401,8 +401,6 @@ export function goExecutorDeclaration(
   const parameterReads = new Map<number, GoStatement[]>()
   const reading = (parameter: number, statement: GoStatement) =>
     parameterReads.set(parameter, [...(parameterReads.get(parameter) ?? []), statement])
-  // A parameter whose reading is undecided whatever it holds: nothing after its text is read.
-  const unread: GoStatement = go.expression(id('unread'))
   const readThrough = (
     parameter: number,
     parameterName: string,
@@ -462,7 +460,6 @@ export function goExecutorDeclaration(
       domain,
       checked: constrained,
       notNull,
-      within,
     } = parameterDomainConstraints(
       analysis.description?.parameterTypeOids?.[parameter - 1],
       analysis.description?.types,
@@ -503,12 +500,9 @@ export function goExecutorDeclaration(
               ]),
             ),
     )
-    // A domain parameter whose checks are not run here, as where its Go type is not the one they
-    // take, may be refused by them.
-    if (domain && constrained && !domainRead.has(parameter)) reading(parameter, unread)
     // Its domain's NOT NULL refuses NULL, naming the parameter's domain, where no checks of the
     // domain run here, which meet it in its place among them.
-    else if (domain && notNull && !domainRead.has(parameter))
+    if (domain && notNull && !(domain && constrained) && !domainRead.has(parameter))
       reading(
         parameter,
         checked(
@@ -519,10 +513,6 @@ export function goExecutorDeclaration(
           ]),
         ),
       )
-    // A value holding a constrained domain's value within it, which no walk of its parts reads, is
-    // read through that domain's input, which may refuse it, unless a table's checks read it.
-    else if (!domain && within && !described?.container && !tableRead.has(parameter))
-      reading(parameter, go.expression(go.call(go.selector(readingState, 'Given'), [value])))
   }
   for (const plan of tablePlans)
     for (const { name: column, parameter, parameterName, value } of plan.columns)
@@ -567,23 +557,15 @@ export function goExecutorDeclaration(
       ),
     )
   }
-  // The parameters' readings in order, up to one whose reading is undecided whatever it holds.
+  // The parameters' readings in order; undecided readings are skipped.
   const ordered: GoStatement[] = []
-  let stopped = false
   for (const [, statements] of [...parameterReads].sort(([left], [right]) => left - right)) {
-    const end = statements.indexOf(unread)
-    ordered.push(...(end < 0 ? statements : statements.slice(0, end)))
-    if (end >= 0) {
-      stopped = true
-      break
-    }
+    ordered.push(...statements)
   }
-  // The tables' checks then run over each row in turn, as the server checks the rows in order: a
-  // check undecided here before any rejects, or a violation in a partition the parameters do not
-  // decide, which the server's message names, leaves the rest to the server. A table's checks
-  // given none of its columns decide nothing, nor those of a row whose relation only the stored
-  // data decides, as the server names that relation in a violation and runs its checks.
-  const tableStatements: GoStatement[] = (stopped ? [] : tablePlans).map((plan) => {
+  // The tables' checks then run over each row in turn; undecided checks are skipped. A table's
+  // checks given none of its columns decide nothing, nor those of a row whose relation only the
+  // stored data decides, as the server names that relation in a violation and runs its checks.
+  const tableStatements: GoStatement[] = tablePlans.map((plan) => {
     const input = member(
       'pgsidcheck',
       `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`,

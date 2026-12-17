@@ -323,9 +323,10 @@ Every constraint has one of these outcomes:
 - **Unsupported:** the constraint uses something the generator cannot
   translate yet, and the result says what.
 
-Validation stops at the first constraint that fails. An undecided or
-unsupported one passes, and so does every constraint after it, because the
-server may fail there first: a validator that passes means only that nothing
+Validation reports the first constraint that certainly fails, in the order
+PostgreSQL reaches them. Undecided or unsupported constraints are skipped so
+any later definite failure is still reported (even if the database might raise
+an earlier undecided constraint first): a validator that passes means nothing
 certainly fails. The database stays the final authority.
 
 Where validation runs:

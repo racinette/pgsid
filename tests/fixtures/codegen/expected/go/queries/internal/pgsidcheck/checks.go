@@ -1621,7 +1621,7 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 	}
 	if rejected != nil {
 		for _, item := range met {
-			if item.failure != nil || item.value.Valid && !item.value.V {
+			if _, sql := item.failure.(*pgsid.SQLError); sql || item.value.Valid && !item.value.V {
 				return met, nil
 			}
 		}
@@ -1689,7 +1689,7 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 			return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
 		}
 		if failure != nil {
-			return nil, false
+			continue
 		}
 		if !value.Valid || value.V {
 			continue
@@ -1782,8 +1782,10 @@ func checkUnreadMerge(unread []checkEvaluation, checks []checkEvaluation, err er
 		return nil, err
 	}
 	if err != nil {
-		if len(unread) > 0 {
-			return unread, nil
+		for _, item := range unread {
+			if _, sql := item.failure.(*pgsid.SQLError); sql {
+				return unread, nil
+			}
 		}
 		return nil, err
 	}
@@ -1861,51 +1863,22 @@ func (r CheckReading) Failure() error {
 	if r.err != nil {
 		return nil
 	}
-	var failed error
-	evaluated, unsupported := false, false
 	for _, check := range r.checks {
-		if check.read == "" {
-			if check.failure == nil {
-				evaluated = true
-			}
-			if _, ok := check.failure.(*pgsid.Unsupported); ok {
-				unsupported = true
-			}
-			continue
-		}
-		if check.failure == nil {
+		if check.read == "" || check.failure == nil {
 			continue
 		}
 		sql, ok := check.failure.(*pgsid.SQLError)
 		if !ok {
-			return errParameterUndecided
+			continue
 		}
-		if failed == nil {
-			if check.readConstraint != "" {
-				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
-			} else {
-				failed = parameterReadingFailure(r.parameter, sql)
-			}
+		if check.readConstraint != "" {
+			return pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
 		}
-	}
-	if failed != nil {
-		return failed
-	}
-	if !evaluated && unsupported {
-		return errParameterUndecided
+		return parameterReadingFailure(r.parameter, sql)
 	}
 	return nil
 }
 func (r CheckReading) DomainFailure(domain string) error {
-	for _, check := range r.checks {
-		value, failure := check.Result()
-		if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V {
-			break
-		}
-		if failure != nil {
-			return errParameterUndecided
-		}
-	}
 	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]checkEvaluation, error) {
 		return r.checks, r.err
 	}}))
@@ -2000,13 +1973,10 @@ func checkEncodingWaits(encodings string) []string {
 	return nil
 }
 
-type ParameterReading struct{ undecided bool }
+type ParameterReading struct{}
 
 func (r *ParameterReading) Check(err error) error {
 	if err == errParameterUndecided {
-		r.undecided = true
-	}
-	if r.undecided {
 		return nil
 	}
 	return err
@@ -2026,9 +1996,9 @@ func checkRowReading(columns, kept []string, stages ...checkStage) error {
 		}
 		stages = active
 	}
-	failure, decided := checkWalk(columns, stages...)
-	if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() {
-		return errParameterUndecided
+	failure, _ := checkWalk(columns, stages...)
+	if violation, ok := failure.(*pgsid.CheckViolation); ok && !violation.Named() {
+		return nil
 	}
 	if failure == nil {
 		return nil
@@ -2088,10 +2058,7 @@ func CheckDomainNull(value any, owner, printed string) error {
 	}
 	return pgsid.NewNotNullViolation(owner, "", "domain "+printed+" does not allow null values")
 }
-func (r *ParameterReading) Given(value any) {
-	if _, set := parameterValue(value); set {
-		r.undecided = true
-	}
+func (r *ParameterReading) Given(any) {
 }
 func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEncoding string) error {
 	if nullable, ok := value.(interface {
@@ -2299,7 +2266,7 @@ func parameterDomainFailure(checks []checkEvaluation, printed string) (error, bo
 		}
 		sql, ok := failure.(*pgsid.SQLError)
 		if !ok {
-			return nil, false
+			continue
 		}
 		if check.read != "" {
 			return sql, true
@@ -2894,13 +2861,13 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 					}
 				}
 				checks, planned, known = evaluated, planCount, true
-				if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided {
-					return failure, decided
+				if failure, _ := parameterDomainFailure(checks[:planned], p.printed); failure != nil {
+					return failure, true
 				}
 			}
 		}
-		if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided {
-			return failure, decided
+		if failure, _ := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil {
+			return failure, true
 		}
 		if !set && p.notNull {
 			return pgsid.NewSQLError("23502", "domain "+p.printed+" does not allow null values"), true
@@ -3359,8 +3326,8 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 			return nil, true
 		}
 		for i := 0; i < valuer.Len(); i++ {
-			if failure, decided := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
-				return failure, decided
+			if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil {
+				return failure, true
 			}
 		}
 		return nil, true
@@ -3384,13 +3351,13 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 					return nil, false
 				}
 				if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-					if failure, decided := walk(item, depth+1); failure != nil || !decided {
-						return failure, decided
+					if failure, _ := walk(item, depth+1); failure != nil {
+						return failure, true
 					}
 					continue
 				}
-				if failure, decided := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
-					return failure, decided
+				if failure, _ := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil {
+					return failure, true
 				}
 			}
 			return nil, true
@@ -3405,8 +3372,8 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 			if native.Type().Field(index).Name != name || !field.CanInterface() {
 				return nil, false
 			}
-			if failure, decided := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
-				return failure, decided
+			if failure, _ := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil {
+				return failure, true
 			}
 		}
 		return nil, true

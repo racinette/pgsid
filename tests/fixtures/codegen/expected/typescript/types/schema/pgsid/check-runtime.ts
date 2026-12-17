@@ -146,8 +146,6 @@ export function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationR
             return { ok: false, error: { kind: "violation", owner: readCheck.owner, constraint: readCheck.constraint, domain: readCheck.domain } };
         else if (result.error.kind === "sql")
             return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } };
-        else
-            return { ok: true, value: undefined };
     }
     return { ok: true, value: undefined };
 }
@@ -171,7 +169,7 @@ export function checkReadFirst(before: CheckEvaluations, columns: readonly (read
             ordered.push(...unread(stage));
     }
     if (!after.ok)
-        return ordered.some(({ result }) => !result.ok || result.value === false) ? { ok: true, value: ordered } : after;
+        return ordered.some(({ result }) => (result.ok ? result.value === false : result.error.kind === "sql")) ? { ok: true, value: ordered } : after;
     return { ok: true, value: [...ordered, ...unread(after)] };
 }
 export function checkChecksAlone(evaluated: CheckEvaluations): CheckEvaluations {

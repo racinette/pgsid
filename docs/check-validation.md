@@ -28,22 +28,21 @@ Input admission and each reached operation apply their own PostgreSQL rules.
 
 ## The first rejection
 
-Validation reports what the server would answer: nothing, or the first check
-that rejects the input, a false check as a violation and a check whose
-evaluation raises as that error. A check that is NULL passes. One that only the
-database decides, or that the evaluator does not support, passes too, and so
-does every check after it: the server decides it and may fail there first. The
-server reads every value of a row before the row meets its relation, and checks
-a value against its domain as it reads it, so a table's validation meets each
-value's reading and each domain column's checks first, in column order, and of
-each domain its base domains' first; a reading that is undecided leaves every
-constraint of the row undecided. The relation then refuses NULL in each column
-a NOT NULL constraint holds, in column order, with the server's 23502 error, and
-plans every check before any verdict, so a check whose planning fails comes
-first, as does an undecided one holding a part its planning computes that is not
-told to succeed. A value a statement leaves to the database is NULL or
-not as the database gives it: a default never NULL and a stored value a
-validated constraint holds are not, and an identity never is.
+Validation reports success, or the first check that rejects the input — a false
+check as a violation, or a check whose evaluation raises as that error — in the
+order the server meets them. A check that is NULL passes. One that only the
+database decides, or that the evaluator does not support, is skipped so any
+later definite failure is still reported, even when the server might raise an
+earlier undecided constraint first. The server reads every value of a row
+before the row meets its relation, and checks a value against its domain as it
+reads it, so a table's validation meets each value's reading and each domain
+column's checks first, in column order, and of each domain its base domains'
+first. The relation then refuses NULL in each column a NOT NULL constraint
+holds, in column order, with the server's 23502 error, and plans every check
+before any verdict, so a check whose planning fails comes first. A value a
+statement leaves to the database is NULL or not as the database gives it: a
+default never NULL and a stored value a validated constraint holds are not, and
+an identity never is.
 
 A row written through a partitioned table whose given values leave its
 partition undecided may land in any partition they allow. Its validation
@@ -53,18 +52,17 @@ own check may come first. Routing computes each partitioned table's expression
 keys once the row's values are read and before any bound is compared, so an
 error a key raises rejects the row with that error, before any NOT NULL
 constraint or check. The values are read before the row is routed, whichever
-partition takes it, so a value whose reading fails or is undecided in a check
-or bound of any partition decides the row first, even where no partition takes
-it or its key fails to compute.
+partition takes it, so a value whose reading fails in a check or bound of any partition decides the
+row before routing, whereas an undecided reading is skipped so a partition or
+partition-key rejection is still reported.
 
 Generated queries validate before sending the statement: each parameter
 assigned to a column of a domain with CHECKs against that domain, in column
 order, then each candidate row against the table's validation, in the order the
-statement writes them. The server reads every parameter through its type's
-input first, so a parameter no check reads is read too, where the generated
-code ports that input's reading of what the driver sends; where it does not,
-or where a reading or a check is undecided, nothing after it rejects the
-statement, which is sent. The server reads
+statement writes them. The server reads every parameter through its type's input first, so a parameter
+no check reads is read too, where the generated code ports that input's reading
+of what the driver sends; where a reading or check is undecided, it is skipped
+so any later definite failure still rejects the statement before sending. The server reads
 such a parameter through the domain's input when it binds it, so a false check
 there fails with SQLSTATE 23514 and a message naming the column's own domain,
 however deep the domain declaring the check lies. The message qualifies the

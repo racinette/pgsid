@@ -83,53 +83,38 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const input3 = _pgsidRuntime.encodeBigint(params["id"], "id");
-    reading: {
-        const refused1 = _pgsidRuntime.encodedBytesRefusal(jsonInput1, false, false);
-        if (refused1 === undefined)
-            break reading;
-        if (refused1 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
-        const input1Refused = _pgsidRuntime.encodedJsonbRefusal(jsonInput1, false);
-        if (input1Refused === undefined)
-            break reading;
-        if (input1Refused !== null)
-            return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message), parameter: "payload" };
-        const refused2 = _pgsidRuntime.encodedBytesRefusal(input2, false, false);
-        if (refused2 === undefined)
-            break reading;
-        if (refused2 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused2 as string), parameter: "note" };
-        const refused3 = _pgsidRuntime.encodedBytesRefusal(input3, false, false);
-        if (refused3 === undefined)
-            break reading;
-        if (refused3 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
-        const input3Refused = _pgsidRuntime.encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
-        if (input3Refused === undefined)
-            break reading;
-        if (input3Refused !== null)
-            return { ok: false, error: new pgsid.SqlError("22003", input3Refused), parameter: "id" };
-        const checked1 = _pgsidChecks.evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
-        if (_pgsidChecks.checkUndecided(checked1))
-            break reading;
-        {
-            const validation = _pgsidChecks.checkFirstFailure(checked1);
-            if (!validation.ok) {
-                const failed = validation.error;
-                if (failed.kind === "conversion")
-                    return { ok: false, error: new pgsid.ConversionError(failed.message, failed) };
-                if (failed.kind === "evaluation")
-                    return { ok: false, error: failed.read === undefined ? failed.column === undefined ? new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner, failed.constraint) : new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner) : new pgsid.SqlError(failed.error.code, failed.error.message) };
-                if (failed.kind === "partition")
-                    return { ok: false, error: new pgsid.SqlError("23514", failed.message, failed.owner) };
-                if (failed.kind === "partition-key")
-                    return { ok: false, error: new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner) };
-                if ("domain" in failed)
-                    return { ok: false, error: new pgsid.SqlError("23514", "value for domain " + failed.domain + " violates check constraint \"" + failed.constraint + "\"", failed.owner, failed.constraint) };
-                if (failed.relation !== null)
-                    return { ok: false, error: new pgsid.SqlError("23514", "new row for relation \"" + failed.relation + "\" violates check constraint \"" + failed.constraint + "\"", failed.owner, failed.constraint) };
-                break reading;
-            }
+    const refused1 = _pgsidRuntime.encodedBytesRefusal(jsonInput1, false, false);
+    if (refused1 !== null && refused1 !== undefined)
+        return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
+    const input1Refused = _pgsidRuntime.encodedJsonbRefusal(jsonInput1, false);
+    if (input1Refused !== null && input1Refused !== undefined)
+        return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message), parameter: "payload" };
+    const refused2 = _pgsidRuntime.encodedBytesRefusal(input2, false, false);
+    if (refused2 !== null && refused2 !== undefined)
+        return { ok: false, error: new pgsid.SqlError("22021", refused2 as string), parameter: "note" };
+    const refused3 = _pgsidRuntime.encodedBytesRefusal(input3, false, false);
+    if (refused3 !== null && refused3 !== undefined)
+        return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
+    const input3Refused = _pgsidRuntime.encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
+    if (input3Refused !== null && input3Refused !== undefined)
+        return { ok: false, error: new pgsid.SqlError("22003", input3Refused), parameter: "id" };
+    const checked1 = _pgsidChecks.evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
+    {
+        const validation = _pgsidChecks.checkFirstFailure(checked1);
+        if (!validation.ok) {
+            const failed = validation.error;
+            if (failed.kind === "conversion")
+                return { ok: false, error: new pgsid.ConversionError(failed.message, failed) };
+            if (failed.kind === "evaluation")
+                return { ok: false, error: failed.read === undefined ? failed.column === undefined ? new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner, failed.constraint) : new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner) : new pgsid.SqlError(failed.error.code, failed.error.message) };
+            if (failed.kind === "partition")
+                return { ok: false, error: new pgsid.SqlError("23514", failed.message, failed.owner) };
+            if (failed.kind === "partition-key")
+                return { ok: false, error: new pgsid.SqlError(failed.error.code, failed.error.message, failed.owner) };
+            if ("domain" in failed)
+                return { ok: false, error: new pgsid.SqlError("23514", "value for domain " + failed.domain + " violates check constraint \"" + failed.constraint + "\"", failed.owner, failed.constraint) };
+            if (failed.relation !== null)
+                return { ok: false, error: new pgsid.SqlError("23514", "new row for relation \"" + failed.relation + "\" violates check constraint \"" + failed.constraint + "\"", failed.owner, failed.constraint) };
         }
     }
     if (jsonInput1 !== null) {

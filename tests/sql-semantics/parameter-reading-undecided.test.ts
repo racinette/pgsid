@@ -120,43 +120,63 @@ const named: Record<string, readonly string[]> = {
 const nul = String.fromCharCode(0)
 const long = 'far too long text'
 const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
+const bShort = '23514 value for domain twofold violates check constraint "b_short" [b_short]'
 const nulRefused = '22021 invalid byte sequence for encoding "UTF8": 0x00 []'
 const wordNotOne =
   '23514 value for domain word violates check constraint "word_not_one" [word_not_one]'
 
 // Each call, its parameters in order as the generated query takes them and as the server is sent
-// them, what the server answers, and whether the generated query sends it.
+// them, what the server answers, whether the generated query sends it, and what it reports locally
+// when skipping an earlier undecided parameter/check to report a later definite failure.
 type Case = {
   query: string
   params: readonly unknown[]
   sentParams?: readonly unknown[]
   server: string
+  local?: string
   sends: boolean
 }
 // Under a declared UTF8 client encoding, with the server's not declared.
 const clientUtf8Cases: Case[] = [
-  // Text beyond ASCII ahead of a NUL converts to the server encoding first, which may refuse it.
-  { query: 'insertCA', params: ['é' + nul, long], server: nulRefused, sends: true },
-  // A domain check only the database decides.
+  // Text beyond ASCII ahead of a NUL is undecided under undeclared server encoding and skipped,
+  // so a later definite domain failure rejects unsent; without one, the statement is sent.
+  {
+    query: 'insertCA',
+    params: ['é' + nul, long],
+    server: nulRefused,
+    local: tagShort,
+    sends: false,
+  },
+  { query: 'insertCA', params: ['é' + nul, 'ok'], server: nulRefused, sends: true },
+  // A domain check only the database decides is skipped when a later parameter definitely fails,
+  // and sent when nothing else fails.
   {
     query: 'insertDA',
     params: ['postgres', long],
     server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
+    local: tagShort,
+    sends: false,
+  },
+  {
+    query: 'insertDA',
+    params: ['postgres', 'ok'],
+    server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
     sends: true,
   },
-  { query: 'insertDA', params: ['ok', long], server: tagShort, sends: true },
-  // A domain's check only the database decides, before one that is false.
+  { query: 'insertDA', params: ['ok', long], server: tagShort, sends: false },
+  // A domain's check only the database decides, before one that is false, is skipped.
   {
     query: 'insertE',
     params: ['postgres'],
     server: '23514 value for domain twofold violates check constraint "a_not_user" [a_not_user]',
-    sends: true,
+    local: bShort,
+    sends: false,
   },
   {
     query: 'insertE',
     params: ['abcd'],
-    server: '23514 value for domain twofold violates check constraint "b_short" [b_short]',
-    sends: true,
+    server: bShort,
+    sends: false,
   },
   // A domain's value within an array or a composite is read through its domain's checks.
   {
@@ -234,6 +254,14 @@ const clientUtf8Cases: Case[] = [
     params: [['postgres'], long],
     sentParams: ['{postgres}', long],
     server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
+    local: tagShort,
+    sends: false,
+  },
+  {
+    query: 'insertDynsA',
+    params: [['postgres'], 'ok'],
+    sentParams: ['{postgres}', 'ok'],
+    server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
     sends: true,
   },
   {
@@ -269,16 +297,25 @@ const clientUtf8Cases: Case[] = [
   },
   { query: 'insertA', params: ['ok'], server: 'stored', sends: true },
 ]
-// With no encoding declared: a NUL is refused with a message naming the client encoding.
+// With no encoding declared: a NUL reading is undecided and skipped when a later parameter
+// definitely fails, and sent when nothing else fails.
 const undeclaredCases: Case[] = [
-  { query: 'insertCA', params: [nul, long], server: nulRefused, sends: true },
-  { query: 'insertBA', params: ['x' + nul, long], server: nulRefused, sends: true },
+  { query: 'insertCA', params: [nul, long], server: nulRefused, local: tagShort, sends: false },
+  { query: 'insertCA', params: [nul, 'ok'], server: nulRefused, sends: true },
+  {
+    query: 'insertBA',
+    params: ['x' + nul, long],
+    server: nulRefused,
+    local: tagShort,
+    sends: false,
+  },
   {
     query: 'insertWordsA',
     params: [['x' + nul], long],
     sentParams: ['{"x' + nul + '"}', long],
     server: nulRefused,
-    sends: true,
+    local: tagShort,
+    sends: false,
   },
   { query: 'insertCA', params: ['ok', long], server: tagShort, sends: false },
 ]
@@ -368,15 +405,20 @@ func TestParameterReading(t *testing.T) {
 		args      []any
 		generated func(q *Queries) error
 		sends     bool
+		local     string
 	}{
 ${cases}
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.args...)
 		server := describe(err)
+		want := server
+		if c.local != "" {
+			want = c.local
+		}
 		db := &counting{DBTX: conn}
 		got := describe(c.generated(New(db)))
-		if got != server {
-			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, server)
+		if got != want {
+			t.Errorf("%s: the generated query gives %q, want %q (server %q)", c.name, got, want, server)
 		}
 		if c.sends != (db.sent == 1) || db.sent > 1 {
 			t.Errorf("%s: sent %d", c.name, db.sent)
@@ -386,43 +428,51 @@ ${cases}
 }
 `
 const goClientUtf8Cases = `		{"text the server encoding decides", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("é\\x00"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("é\\x00"), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("é\\x00"), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
+		{"text the server encoding decides, passing second", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("é\\x00"), tag("ok")},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("é\\x00"), A: tag("ok")}) }, true, ""},
 		{"a check the database decides", "INSERT INTO notes (d, a) VALUES ($1, $2)", []any{dyn("postgres"), tag(long)},
-			func(q *Queries) error { return q.InsertDA(ctx, InsertDAParams{D: dyn("postgres"), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertDA(ctx, InsertDAParams{D: dyn("postgres"), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
+		{"a check the database decides, passing second", "INSERT INTO notes (d, a) VALUES ($1, $2)", []any{dyn("postgres"), tag("ok")},
+			func(q *Queries) error { return q.InsertDA(ctx, InsertDAParams{D: dyn("postgres"), A: tag("ok")}) }, true, ""},
 		{"a check the database decides before a false one", "INSERT INTO notes (e) VALUES ($1)", []any{twofold("postgres")},
-			func(q *Queries) error { return q.InsertE(ctx, InsertEParams{E: twofold("postgres")}) }, true},
+			func(q *Queries) error { return q.InsertE(ctx, InsertEParams{E: twofold("postgres")}) }, false, ${JSON.stringify(bShort)}},
 		{"its domain's element", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]public.Dyn{"postgres"}, tag(long)},
-			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: []public.Dyn{"postgres"}, A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: []public.Dyn{"postgres"}, A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
+		{"its domain's element, passing second", "INSERT INTO notes (dyns, a) VALUES ($1, $2)", []any{[]public.Dyn{"postgres"}, tag("ok")},
+			func(q *Queries) error { return q.InsertDynsA(ctx, InsertDynsAParams{Dyns: []public.Dyn{"postgres"}, A: tag("ok")}) }, true, ""},
 		{"checks not run", "INSERT INTO notes (n, a) VALUES ($1, $2)", []any{num(1), tag(long)},
-			func(q *Queries) error { return q.InsertNA(ctx, InsertNAParams{N: num(1), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertNA(ctx, InsertNAParams{N: num(1), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
 		{"a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok", "1"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"ok", "1"}, A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"ok", "1"}, A: tag(long)}) }, false, ""},
 		{"a domain element before refused bytes", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"1", "x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"1", "x\\x00"}, A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"1", "x\\x00"}, A: tag(long)}) }, false, ""},
 		{"refused bytes before a domain element", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00", "1"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"x\\x00", "1"}, A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"x\\x00", "1"}, A: tag(long)}) }, false, ""},
 		{"passing domain elements", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"ok"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"ok"}, A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"ok"}, A: tag(long)}) }, false, ""},
 		{"a domain field", "INSERT INTO notes (wd, a) VALUES ($1, $2)", []any{public.Worded{W: word("1"), N: &one}, tag(long)},
-			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: &public.Worded{W: word("1"), N: &one}, A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertWdA(ctx, InsertWdAParams{Wd: &public.Worded{W: word("1"), N: &one}, A: tag(long)}) }, false, ""},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("ok"), A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("ok"), A: tag(long)}) }, false, ""},
 		{"a domain named like another", "INSERT INTO notes (a) VALUES ($1)", []any{tag(long)},
-			func(q *Queries) error { return q.InsertA(ctx, InsertAParams{A: tag(long)}) }, false},
+			func(q *Queries) error { return q.InsertA(ctx, InsertAParams{A: tag(long)}) }, false, ""},
 		{"the other", "INSERT INTO notes (at) VALUES ($1)", []any{apptag("abcd")},
-			func(q *Queries) error { return q.InsertAt(ctx, InsertAtParams{At: apptag("abcd")}) }, false},
+			func(q *Queries) error { return q.InsertAt(ctx, InsertAtParams{At: apptag("abcd")}) }, false, ""},
 		{"stored", "INSERT INTO notes (a) VALUES ($1)", []any{tag("ok")},
-			func(q *Queries) error { return q.InsertA(ctx, InsertAParams{A: tag("ok")}) }, true},`
+			func(q *Queries) error { return q.InsertA(ctx, InsertAParams{A: tag("ok")}) }, true, ""},`
 const goUndeclaredCases = `		{"a NUL", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("\\x00"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("\\x00"), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("\\x00"), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
+		{"a NUL, passing second", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("\\x00"), tag("ok")},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("\\x00"), A: tag("ok")}) }, true, ""},
 		{"bytes the client encoding decides", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("\\xff"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("\\xff"), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("\\xff"), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
 		{"a checked NUL", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("x\\x00"), tag(long)},
-			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("x\\x00"), A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("x\\x00"), A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
 		{"an element's NUL", "INSERT INTO notes (words, a) VALUES ($1, $2)", []any{[]public.Word{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"x\\x00"}, A: tag(long)}) }, true},
+			func(q *Queries) error { return q.InsertWordsA(ctx, InsertWordsAParams{Words: []public.Word{"x\\x00"}, A: tag(long)}) }, false, ${JSON.stringify(tagShort)}},
 		{"decided", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("ok"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("ok"), A: tag(long)}) }, false},`
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("ok"), A: tag(long)}) }, false, ""},`
 
 const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
 
@@ -492,7 +542,7 @@ ${checks}    typescript:
   }
   const describe = (error: { code?: string; message: string; constraint?: string }): string =>
     `${error.code} ${error.message} [${error.constraint ?? ''}]`
-  for (const { query, params, sentParams, server: expected, sends } of cases) {
+  for (const { query, params, sentParams, server: expected, local, sends } of cases) {
     const answer = await db.query(statements[query]!, [...(sentParams ?? params)]).then(
       () => 'stored',
       (error: { code: string; message: string; constraint?: string }) => describe(error),
@@ -507,7 +557,7 @@ ${checks}    typescript:
     expect(
       [query, params, result.ok ? 'stored' : describe(result.error), sent],
       'the generated query',
-    ).toEqual([query, params, expected, sends ? 1 : 0])
+    ).toEqual([query, params, local ?? expected, sends ? 1 : 0])
   }
   await writeFile(
     join(root, 'generated/go/queries/notes/parameter_reading_test.go'),

@@ -519,7 +519,18 @@ pub fn routed_read(routed: Routed, reads: Vec<super::super::CheckEvaluation>) ->
     match routed {
         Routed::Checks(relation, evaluations) => Routed::Checks(relation, unread.into_iter().chain(evaluations).collect()),
         rejected if unread.is_empty() => rejected,
-        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => {
+            if unread.iter().any(|item| {
+                matches!(
+                    item.result,
+                    Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_))
+                )
+            }) {
+                Routed::Checks(None, unread)
+            } else {
+                routed
+            }
+        }
     }
 }
 
@@ -577,7 +588,18 @@ pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) 
         Routed::Checks(relation, evaluations) => {
             Routed::Checks(relation, unread.into_iter().chain(evaluations).collect())
         }
-        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => {
+            if unread.iter().any(|item| {
+                matches!(
+                    item.result,
+                    Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_))
+                )
+            }) {
+                Routed::Checks(None, unread)
+            } else {
+                routed
+            }
+        }
     }
 }
 
@@ -622,7 +644,12 @@ fn row_met(
         }
     }
     if let Some(rejection) = rejected {
-        return if met.iter().any(|(item, _)| !matches!(item.result, Ok(Some(true)) | Ok(None))) {
+        return if met.iter().any(|(item, _)| {
+            matches!(
+                item.result,
+                Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_))
+            )
+        }) {
             Ok((relation, met))
         } else {
             Err(rejection)
@@ -720,8 +747,7 @@ fn row_failure(
                     None => super::super::CheckError::Evaluation { owner, constraint, error },
                 })
             }
-            Err(_) => return Ok(false),
-            Ok(_) => {}
+            Err(_) | Ok(_) => {}
         }
     }
     Ok(true)

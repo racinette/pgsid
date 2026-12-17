@@ -1020,7 +1020,6 @@ function writeChecks(
   // parameter read as a domain.
   const last = tablePlans.length ? parameters.length : Math.max(0, ...domainReads.keys())
   const steps: RustExpression[] = []
-  let stopped = false
   for (let number = 1; number <= last; number++) {
     const oid = oids?.[number - 1]
     const { domain, checked, notNull } = parameterDomainConstraints(
@@ -1033,12 +1032,8 @@ function writeChecks(
       steps.push(domainStep)
       continue
     }
-    // A domain parameter whose checks are not run here may be refused by them: nothing after it
-    // is decided here.
-    if (domain && checked) {
-      stopped = true
-      break
-    }
+    // A domain parameter whose checks are not run here is skipped so later checks still run.
+    if (domain && checked) continue
     const type = { typeName: parameterTypes[number - 1] ?? 'unknown', typeOid: oid ?? 0 }
     const reading =
       oid === undefined ? ({ kind: 'unread' } as const) : rustParameterReading(type, catalog)
@@ -1062,63 +1057,62 @@ function writeChecks(
   // Then each row against its table's constraints, a column given a value, NULL where the
   // statement writes NULL, or, where a NOT NULL constraint reads only whether it is NULL, NULL or
   // filled as its parameter is.
-  if (!stopped)
-    for (const { plan, input } of tablePlans) {
-      const values = columnValues(input, plan.written)
-      const fields = [
-        ...values.map(({ column, value }) => ({ name: column, value })),
-        ...plan.nulls
-          .filter((column) => !values.some((item) => item.column === column))
-          .map((column) => ({ name: column, value: pgsid('CheckValue', 'Null') })),
-      ]
-      const nullOnly = plan.notNullColumns.filter(
-        ({ name: column }) => !fields.some((item) => item.name === column),
-      )
-      const optionalNulls = nullOnly.filter(({ parameter: number }) => optional(number))
-      const filled = rust.call(
-        pgsid('filled_when'),
-        rust.ref_({
-          kind: 'array',
-          items: [
-            ...plan.filled,
-            ...nullOnly
-              .filter(({ parameter: number }) => !optional(number))
-              .map(({ name: column }) => column),
-          ].map((column) => rust.string(column)),
-        }),
-        rust.ref_({
-          kind: 'array',
-          items: optionalNulls.map(({ name: column, parameter: number }) => ({
-            kind: 'tuple' as const,
-            items: [rust.string(column), set(number)],
-          })),
-        }),
-      )
-      const row = inputOf(input, [
-        ...fields,
-        ...optionalNulls.map(({ name: column, parameter: number }) => ({
-          name: column,
-          value: {
-            kind: 'if' as const,
-            condition: rust.method(parameter(number), 'is_none'),
-            then: [rust.return(pgsid('CheckValue', 'Null'))],
-            else: [rust.return(pgsid('CheckValue', 'Omitted'))],
-          } satisfies RustExpression,
+  for (const { plan, input } of tablePlans) {
+    const values = columnValues(input, plan.written)
+    const fields = [
+      ...values.map(({ column, value }) => ({ name: column, value })),
+      ...plan.nulls
+        .filter((column) => !values.some((item) => item.column === column))
+        .map((column) => ({ name: column, value: pgsid('CheckValue', 'Null') })),
+    ]
+    const nullOnly = plan.notNullColumns.filter(
+      ({ name: column }) => !fields.some((item) => item.name === column),
+    )
+    const optionalNulls = nullOnly.filter(({ parameter: number }) => optional(number))
+    const filled = rust.call(
+      pgsid('filled_when'),
+      rust.ref_({
+        kind: 'array',
+        items: [
+          ...plan.filled,
+          ...nullOnly
+            .filter(({ parameter: number }) => !optional(number))
+            .map(({ name: column }) => column),
+        ].map((column) => rust.string(column)),
+      }),
+      rust.ref_({
+        kind: 'array',
+        items: optionalNulls.map(({ name: column, parameter: number }) => ({
+          kind: 'tuple' as const,
+          items: [rust.string(column), set(number)],
         })),
-      ])
-      steps.push(
+      }),
+    )
+    const row = inputOf(input, [
+      ...fields,
+      ...optionalNulls.map(({ name: column, parameter: number }) => ({
+        name: column,
+        value: {
+          kind: 'if' as const,
+          condition: rust.method(parameter(number), 'is_none'),
+          then: [rust.return(pgsid('CheckValue', 'Null'))],
+          else: [rust.return(pgsid('CheckValue', 'Omitted'))],
+        } satisfies RustExpression,
+      })),
+    ])
+    steps.push(
+      rust.method(
         rust.method(
-          rust.method(
-            row,
-            'validate_written',
-            rust.ref_(filled),
-            rust.ref_({ kind: 'array', items: plan.kept.map((column) => rust.string(column)) }),
-          ),
-          'map_err',
-          pgsid('QueryError', 'Check'),
+          row,
+          'validate_written',
+          rust.ref_(filled),
+          rust.ref_({ kind: 'array', items: plan.kept.map((column) => rust.string(column)) }),
         ),
-      )
-    }
+        'map_err',
+        pgsid('QueryError', 'Check'),
+      ),
+    )
+  }
   if (!steps.length) return []
   return [
     rust.let('reading', rust.call(pgsid('ParameterReading', 'default')), undefined, true),

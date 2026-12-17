@@ -333,7 +333,9 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
   )
 
   expect(fmt(checks['validatePublicUnreadNnDomChecks']!({ x: null, y: 1, k: -1 }))).toBe(domainNull)
-  expect(fmt(checks['validatePublicUnreadNnDomChecks']!({ y: 1, k: -1 }))).toBe('undecided')
+  expect(fmt(checks['validatePublicUnreadNnDomChecks']!({ y: 1, k: -1 }))).toBe(
+    kPos('unread_nn_dom'),
+  )
   expect(fmt(checks['validatePublicUnreadNnDomChecks']!({ x: 1, k: -1 }))).toBe(
     kPos('unread_nn_dom'),
   )
@@ -348,14 +350,16 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
   expect(fmt(checks['validatePublicUnreadPartChecks']!({ k: 1, note: 'ok', v: -1 }))).toBe(vPos)
 
   expect(fmt(checks['validatePublicRichDefaultsChecks']!({ k: -1 }))).toBe(kPos('rich_defaults'))
-  expect(fmt(checks['validatePublicMaybeNullDefaultChecks']!({ k: -1 }))).toBe('undecided')
+  expect(fmt(checks['validatePublicMaybeNullDefaultChecks']!({ k: -1 }))).toBe(
+    kPos('maybe_null_default'),
+  )
 
-  // Undeclared serverEncoding leaves non-ASCII unread text undecided rather than reporting k_pos.
+  // Undeclared serverEncoding leaves non-ASCII unread text undecided and skipped, so k_pos is still reported.
   const undeclaredChecks = (await import(
     join(undeclaredRoot, 'generated/schema/public/checks.ts')
   )) as Record<string, (row: object) => Validation>
   expect(fmt(undeclaredChecks['validatePublicUnreadScalarsChecks']!({ s: 'é', k: -1 }))).toBe(
-    'undecided',
+    kPos('unread_scalars'),
   )
   expect(fmt(undeclaredChecks['validatePublicUnreadScalarsChecks']!({ s: 'ok', k: -1 }))).toBe(
     kPos('unread_scalars'),
@@ -484,7 +488,7 @@ func TestUnreadValidatorInputs(t *testing.T) {
 	})), ${JSON.stringify(domainNull)})
 	check("nnDomOmitted", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
 		Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
-	})), "undecided")
+	})), ${JSON.stringify(kPos('unread_nn_dom'))})
 	check("nnDomFilled", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
 		X: pgsid.KnownCheckValue(NnInt(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_nn_dom'))})
@@ -502,7 +506,7 @@ func TestUnreadValidatorInputs(t *testing.T) {
 	})), ${JSON.stringify(kPos('rich_defaults'))})
 	check("maybeNullDefault", fmtFailure(ValidatePublicMaybeNullDefaultChecks(PublicMaybeNullDefaultCheckInput{
 		K: pgsid.KnownCheckValue(int32(-1)),
-	})), "undecided")
+	})), ${JSON.stringify(kPos('maybe_null_default'))})
 }
 `,
   )
@@ -517,10 +521,10 @@ import (
 )
 
 func TestUndeclaredUnread(t *testing.T) {
-	if f := ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
+	if v, ok := ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
 		S: pgsid.KnownCheckValue("é"), K: pgsid.KnownCheckValue(int32(-1)),
-	}); f != nil {
-		t.Errorf("non-ASCII under undeclared serverEncoding: got %v, want nil", f)
+	}).(*pgsid.CheckViolation); !ok || v.Constraint() != "k_pos" {
+		t.Errorf("non-ASCII under undeclared serverEncoding: got %v, want k_pos", v)
 	}
 }
 `,
@@ -576,13 +580,13 @@ fn main() {
     assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(vec![Some(Dpos(1)), Some(Dpos(-1))]), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainPos)});
     assert_eq!(fmt(UnreadContainerCheckInput { xs: CheckValue::Value(vec![Some(Dpos(1)), Some(Dpos(2))]), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_container'))});
     assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Null, y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(domainNull)});
-    assert_eq!(fmt(UnreadNnDomCheckInput { y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), "undecided");
+    assert_eq!(fmt(UnreadNnDomCheckInput { y: CheckValue::Value(NnDef(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
     assert_eq!(fmt(UnreadNnDomCheckInput { x: CheckValue::Value(NnInt(1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_nn_dom'))});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(99), note: CheckValue::Value("a\\0b".to_owned()), v: CheckValue::Value(1) }.validate()), ${JSON.stringify(nulByte)});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(1), note: CheckValue::Value("a\\0b".to_owned()), v: CheckValue::Value(-1) }.validate()), ${JSON.stringify(nulByte)});
     assert_eq!(fmt(UnreadPartCheckInput { k: CheckValue::Value(99), note: CheckValue::Value("ok".to_owned()), v: CheckValue::Value(1) }.validate()), ${JSON.stringify(noPart)});
     assert_eq!(fmt(RichDefaultsCheckInput { k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('rich_defaults'))});
-    assert_eq!(fmt(MaybeNullDefaultCheckInput { k: CheckValue::Value(-1), ..Default::default() }.validate()), "undecided");
+    assert_eq!(fmt(MaybeNullDefaultCheckInput { k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('maybe_null_default'))});
     println!("ok");
 }
 `,
@@ -596,7 +600,7 @@ use db::public::*;
 
 fn main() {
     let res = UnreadScalarsCheckInput { s: CheckValue::Value("é".to_owned()), k: CheckValue::Value(-1) }.validate();
-    assert!(res.is_ok(), "non-ASCII under undeclared serverEncoding: {res:?}");
+    assert!(matches!(res, Err(CheckError::Violation { constraint: "k_pos", .. })), "non-ASCII under undeclared serverEncoding: {res:?}");
     println!("ok");
 }
 `,

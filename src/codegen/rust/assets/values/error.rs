@@ -49,23 +49,18 @@ impl From<tokio_postgres::Error> for QueryError {
     }
 }
 
-/// The server's reading of a statement's parameters, in order, and its checks of the rows the
-/// statement writes, before the statement runs. Once a step is undecided here the server may fail
-/// there first, so no step after it rejects the statement: it is sent.
+/// Checks of a statement's parameters and written rows, in order, before the statement runs.
+/// Undecided steps are skipped so any definite failure is still caught before sending.
 #[derive(Debug, Default)]
 pub struct ParameterReading {
-    undecided: bool,
+    _private: (),
 }
 
 impl ParameterReading {
-    /// A step's outcome, `true` where it is decided and passes, `false` where it is undecided here,
-    /// or the error the server would raise; the error rejects the statement unless an earlier step
-    /// was undecided.
+    /// A step's outcome, `true` where decided and passing, `false` where undecided here, or the
+    /// error that rejects the statement.
     pub fn check(&mut self, step: Result<bool, QueryError>) -> Result<(), QueryError> {
-        if self.undecided {
-            return Ok(());
-        }
-        self.undecided = !step?;
+        step?;
         Ok(())
     }
 }
@@ -73,7 +68,7 @@ impl ParameterReading {
 /// A parameter read as the domain the server's message names `domain`, through the domain's results
 /// in the order its input meets them: the first that rejects it, as the error the server raises
 /// reading the parameter, its NOT NULL constraint's refusal or a check's violation or failure;
-/// undecided where one undecided here comes first.
+/// undecided checks are skipped.
 pub fn read_domain_parameter(
     parameter: &'static str,
     domain: &'static str,
@@ -90,8 +85,7 @@ pub fn read_domain_parameter(
                     (None, None) => QueryError::Check(CheckError::Evaluation { owner, constraint, error }),
                 })
             }
-            Err(_) => return Ok(false),
-            Ok(_) => {}
+            Err(_) | Ok(_) => {}
         }
     }
     Ok(true)

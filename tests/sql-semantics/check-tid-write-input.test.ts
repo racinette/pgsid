@@ -110,8 +110,8 @@ func TestPublicValuesStillValidate(t *testing.T) {
  changed:="(0,126)"
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(changed)
- // The heap lookup, named ahead of the wire check, is the server's, and it may fail there first.
- if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal("a check after the undecided heap lookup decided the row",err)}
+ // The heap lookup is undecided and skipped, so the definite wire check violation is reported.
+ if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("wire check after undecided heap lookup did not reject wrong wire bytes")}
  wireChecks:=0
  for _,check:=range mustChecks(pgsidcheck.EvaluatePublicHeapPointerWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if value,failure:=check.Result(); failure!=nil||!value.Valid||value.V {t.Fatal("changed tuple pointer kept the old wire bytes")}}

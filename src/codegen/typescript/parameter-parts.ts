@@ -544,7 +544,7 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       return part.read(value)
     case 'domain': {
       const base = checkParameterParts(value, part.base)
-      if (base !== undefined) return base
+      if (base !== undefined && base !== 'undecided') return base
       if (part.check !== undefined) return part.check(value)
       if ((value === null || value === undefined) && part.notNull)
         return { kind: 'sql', code: '23502', message: 'domain ' + part.printed + ' does not allow null values', owner: part.owner }
@@ -582,7 +582,7 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       const walk = (list: readonly unknown[], level: number): ParameterPartOutcome => {
         for (const item of list) {
           const outcome = level > 1 ? walk(item as readonly unknown[], level - 1) : checkParameterParts(item, part.element)
-          if (outcome !== undefined) return outcome
+          if (outcome !== undefined && outcome !== 'undecided') return outcome
         }
         return undefined
       }
@@ -593,7 +593,7 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       if (typeof value !== 'object' || Array.isArray(value)) return 'undecided'
       for (const [name, field] of part.fields) {
         const outcome = checkParameterParts((value as Record<string, unknown>)[name], field)
-        if (outcome !== undefined) return outcome
+        if (outcome !== undefined && outcome !== 'undecided') return outcome
       }
       return undefined
     }
@@ -661,7 +661,7 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       if (!Array.isArray(value)) return 'undecided'
       for (const range of value) {
         const outcome = checkParameterParts(range, part.range)
-        if (outcome !== undefined) return outcome
+        if (outcome !== undefined && outcome !== 'undecided') return outcome
       }
       return undefined
     }

@@ -53,10 +53,10 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
       else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
       return
     }
-    // The results come in the order the server meets them, the values' readings first; one undecided
-    // here leaves the rest to the server, which may fail there first.
+    // The results come in the order the server meets them, the values' readings first; undecided
+    // checks are skipped so every known failure is reported.
     for (const check of evaluated.value) {
-      if (!check.result.ok && check.result.error.kind !== 'sql') break
+      if (!check.result.ok && check.result.error.kind !== 'sql') continue
       // A NOT NULL constraint's refusal is the column's, and names no constraint.
       if (!check.result.ok && check.result.error.kind === 'sql' && check.column !== undefined && !('domain' in check))
         context.addIssue({ code: 'custom', message: check.result.error.message, path: [check.column], params: { code: check.result.error.code } })

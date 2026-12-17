@@ -132,9 +132,9 @@ as the server's SQL error when evaluating it raises one; a NOT NULL constraint
 refusing a NULL fails with the server's 23502 error, naming its column. A
 column a NOT NULL constraint holds that the input leaves out is the database's,
 whose NULL-ness is undecided unless every value the database would give it is
-not NULL, as an identity's or a validated constraint's is. True and NULL pass, and so does a check only the database
-decides or the evaluator does not support, with every check after it, since the
-server decides it and may fail there first. The validation result has the runtime's result shape, so it goes wherever the
+not NULL, as an identity's or a validated constraint's is. True and NULL pass,
+and checks only the database decides or the evaluator does not support are
+skipped so any later definite failure is still reported. The validation result has the runtime's result shape, so it goes wherever the
 runtime takes a result. A table's validation takes the columns given, leaving an omitted one to
 the database, or a complete row, whose type requires every column as a value or
 NULL, so a row missing one does not compile. Query prevalidation is that

@@ -277,7 +277,7 @@ describe('generated CHECK validators', () => {
     }
   })
 
-  it('pass a check only the database or the server decides, and every check after it', async () => {
+  it('skip checks only the database or the server decides and still report later definite failures', async () => {
     const row = { ...complete, divisor: 0 }
     const undecided = Object.fromEntries(
       checks
@@ -294,28 +294,43 @@ describe('generated CHECK validators', () => {
       },
     ])
     expect(checks.validatePublicLedgerChecks({ ...complete, codes: ['ab'], amount: -3 })).toEqual({
-      ok: true,
-      value: undefined,
+      ok: false,
+      error: {
+        kind: 'violation',
+        owner: 'public.ledger',
+        constraint: 'b_amount',
+        relation: 'ledger',
+      },
     })
     expect(checks.validatePublicLedgerChecks(row)).toMatchObject({
       ok: false,
       error: { kind: 'evaluation', constraint: 'd_divisor' },
     })
     expect(answer(checks.validatePublicLedgerChecks(row))).toEqual(await server(row))
-    // Omitted columns leave the checks reading them to the database, and every check after the
-    // first of those, where the server may fail first. An omitted column of a domain is read
-    // through the domain from a default the validator does not know, before the table's checks.
+    // Omitted columns leave the checks reading them undecided; validators skip those so any
+    // definite failure on supplied columns is still reported.
     expect(checks.validatePublicLedgerChecks({})).toEqual({ ok: true, value: undefined })
-    expect(checks.validatePublicLedgerChecks({ label: '' })).toEqual({ ok: true, value: undefined })
+    expect(checks.validatePublicLedgerChecks({ label: '' })).toEqual({
+      ok: false,
+      error: {
+        kind: 'violation',
+        owner: 'public.ledger',
+        constraint: 'c_label',
+        relation: 'ledger',
+      },
+    })
     expect(checks.validatePublicLedgerChecks({ amount: -3, label: '' })).toEqual({
-      ok: true,
-      value: undefined,
+      ok: false,
+      error: {
+        kind: 'violation',
+        owner: 'public.ledger',
+        constraint: 'b_amount',
+        relation: 'ledger',
+      },
     })
     expect(
       answer(checks.validatePublicLedgerChecks({ id: 1, amount: -3, label: '', tiny: null })),
     ).toEqual(await server({ id: 1, amount: -3, label: '', tiny: null }))
-    // The primary key, which has no default, is given: left out, it may be NULL, which the server
-    // refuses before any check.
     expect(
       checks.validatePublicLedgerChecks({ id: 1, amount: -10, label: '', tiny: null }),
     ).toEqual({
@@ -823,7 +838,7 @@ describe('generated Go CHECK validators', () => {
     }
   })
 
-  it('pass a check only the database or the server decides, and every check after it', () => {
+  it('skip checks only the database or the server decides and still report later definite failures', () => {
     expect(validations.undecided).toEqual({
       x_half: 'database',
       d_divisor: 'sql',
@@ -833,8 +848,14 @@ describe('generated Go CHECK validators', () => {
       error: { kind: 'evaluation', constraint: 'd_divisor' },
     })
     expect(validations.omitted).toEqual({ ok: true })
-    expect(validations.unread).toEqual({ ok: true })
-    expect(validations.untiny).toEqual({ ok: true })
+    expect(validations.unread).toEqual({
+      ok: false,
+      error: { kind: 'violation', owner: 'public.ledger', constraint: 'c_label' },
+    })
+    expect(validations.untiny).toEqual({
+      ok: false,
+      error: { kind: 'violation', owner: 'public.ledger', constraint: 'c_label' },
+    })
     expect(validations.label).toEqual({
       ok: false,
       error: { kind: 'violation', owner: 'public.ledger', constraint: 'c_label' },
@@ -1133,15 +1154,15 @@ func TestMappedDomainColumn(t *testing.T) {
 	if db.calls != 0 {
 		t.Fatalf("a rejected write was sent: %d", db.calls)
 	}
-	// The table's check of the mapped column is left to the database, and so is every check after
-	// it, where the server may fail first.
+	// The table's check of the mapped column is left to the database, so a row with no other
+	// failure is sent, while a later definite check violation (c_label) still rejects unsent.
 	if err := ledger(-3, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ledger(-10, ""); err != nil {
-		t.Fatal(err)
+	if err := ledger(-10, ""); !errors.As(err, &violation) || violation.Owner() != "public.ledger" || violation.Constraint() != "c_label" {
+		t.Fatalf("ledger label: %v", err)
 	}
-	if db.calls != 2 {
+	if db.calls != 1 {
 		t.Fatalf("calls: %d", db.calls)
 	}
 }

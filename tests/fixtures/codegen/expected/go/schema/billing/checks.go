@@ -1398,7 +1398,7 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 	}
 	if rejected != nil {
 		for _, item := range met {
-			if item.failure != nil || item.value.Valid && !item.value.V {
+			if _, sql := item.failure.(*pgsid.SQLError); sql || item.value.Valid && !item.value.V {
 				return met, nil
 			}
 		}
@@ -1466,7 +1466,7 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 			return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
 		}
 		if failure != nil {
-			return nil, false
+			continue
 		}
 		if !value.Valid || value.V {
 			continue
@@ -1559,8 +1559,10 @@ func checkUnreadMerge(unread []checkEvaluation, checks []checkEvaluation, err er
 		return nil, err
 	}
 	if err != nil {
-		if len(unread) > 0 {
-			return unread, nil
+		for _, item := range unread {
+			if _, sql := item.failure.(*pgsid.SQLError); sql {
+				return unread, nil
+			}
 		}
 		return nil, err
 	}
