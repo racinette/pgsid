@@ -1998,7 +1998,9 @@ export function collectParamFacts(
     jointRejected: [],
     bindRejected: new Set(),
   }
-  visit(c, stmt)
+  // The statement's type names as the catalog reads them, qualified where the search path finds a
+  // type of the deployment.
+  visit(c, catalog.qualifyTypeNames(stmt))
   if (mechanismE) {
     for (const num of mechanismE.rejected) c.rejected.add(num)
     for (const set of mechanismE.joint) c.jointRejected.push([...set])

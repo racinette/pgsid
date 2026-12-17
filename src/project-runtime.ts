@@ -13,6 +13,11 @@ import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, parseConfigString } from './config/loader.js'
+import {
+  deploymentTypeHolder,
+  roleDependentTypeNames,
+  snapshotTypeName,
+} from './catalog/type-lookup.js'
 import type { Config } from './config/schema.js'
 import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import {
@@ -258,6 +263,7 @@ export class ProjectRuntime {
     }
     const generation = this.#generation!
     validateMaterializedViewOverrides(config, generation.snapshot)
+    validateRoleSchemaTypes(config, generation.snapshot)
     await validateCatalogKeys(config, generation, this.configPath)
     const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
     await setSearchPath(generation.pg, config.sql.searchPath)
@@ -285,7 +291,12 @@ export class ProjectRuntime {
     const walkOptions = {
       evaluate: createExpressionEvaluator(),
       materializedViews: config.sql.analysis.nullability.materializedViews,
-      resolveColumnTypes: (sql: string) => resolveColumnTypes(generation, sql),
+      // The server prints the types under the search path; the walk reads them as the snapshot
+      // prints them.
+      resolveColumnTypes: async (sql: string) =>
+        (await resolveColumnTypes(generation, sql)).map((type) =>
+          snapshotTypeName(type, config.sql.searchPath, deploymentTypeHolder(generation.snapshot)),
+        ),
     }
     const relationAnalysisKey = hash(
       stableJson([
@@ -383,6 +394,17 @@ export class ProjectRuntime {
     const content = this.#fileOverlays.get(resolve(path))
     return content ? Promise.resolve(Buffer.from(content)) : readFile(path)
   }
+}
+
+// `$user` in the search path names the schema called as the connecting role, which is the
+// session's to tell. Where a schema the migrations create could be that schema and would change
+// which type a name means, the project cannot be analysed without guessing the role.
+const validateRoleSchemaTypes = (config: Config, snapshot: CatalogSnapshot): void => {
+  const names = roleDependentTypeNames(config.sql.searchPath, snapshot)
+  if (names.length > 0)
+    throw new ConfigError(
+      `sql.searchPath names $user, the schema called as the connecting role, and the type ${names.length === 1 ? 'name' : 'names'} ${names.map((name) => JSON.stringify(name)).join(', ')} would then mean a type of a schema the migrations create, so what ${names.length === 1 ? 'it means' : 'they mean'} depends on the role; name the schemas in sql.searchPath instead`,
+    )
 }
 
 const validateMaterializedViewOverrides = (config: Config, snapshot: CatalogSnapshot): void => {

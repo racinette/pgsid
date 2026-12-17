@@ -106,6 +106,8 @@ const FLOOR: string[] = [
   'isPolymorphicBuiltin',
   'isSetReturningBuiltin',
   'isStrictBuiltin',
+  // every statement: each walk entry qualifies the statement's own type names before reading them
+  'qualifyTypeNames',
   // the `unnest(...)` structures' json_each_text item: a pg_catalog SRF in
   // FROM position, whose named output columns the fallback would get wrong
   'resolveBuiltinFunctionShape',

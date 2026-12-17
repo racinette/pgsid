@@ -177,9 +177,13 @@ const analyzeQuery = async (
   const description = described.kind === 'described' ? described.shape : null
   const parameterTypes = validParameterTypes(description, diagnostics)
   const dependencies = extractDeps(query.definition.stmt, options.catalog, [...options.searchPath])
+  // The walk reads type names as the snapshot prints them, so the described parameter types,
+  // printed under the search path, are printed again so.
   const walkOptions: WalkOptions = {
     ...options.walkOptions,
-    ...(parameterTypes ? { paramTypes: parameterTypes } : {}),
+    ...(parameterTypes
+      ? { paramTypes: parameterTypes.map((type) => options.catalog.snapshotTypeName(type)) }
+      : {}),
   }
 
   let contract: QueryContract

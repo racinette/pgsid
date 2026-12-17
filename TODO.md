@@ -1149,6 +1149,21 @@ expression handled and another not; the suites mostly take one feature at a time
       reprinting under six search paths, CHECKs and domains over the shadowed types lowering as
       without the tables, and the TypeScript, Go and Rust types of columns, composites, domains,
       arrays and query results, also under a path that puts public before pg_catalog.
+- [x] Left open by the type-lookup fix: under a search path that names a schema before pg_catalog,
+      the nullability walk read a name the server printed (a view definition, a default, a CHECK, a
+      rendered SQL function body) under the project's path. With a NOT NULL domain `public."text"`
+      and `searchPath: [public, pg_catalog]`, a view column `NULL::pg_catalog.text`, stored as
+      `NULL::text`, was claimed NOT NULL while the server returns NULL. The walk now reads every
+      type name as the snapshot prints it, an unqualified one pg_catalog's: the catalog qualifies
+      the names the server printed by pg_catalog, a statement's own names and a SQL function's
+      body as written are qualified by the schema the path finds (the function's own `SET
+      search_path` where it has one), and the described parameter and delegated result types are
+      reprinted so. `$user` in a search path names the connecting role's schema, the session's: it
+      adds nothing to a type lookup, and a project whose type names it would change (a schema that
+      could be a role's, so not `public`, `none` or `pg_*`, holding a type the path would then
+      find) fails to build saying so; a function body under such a `SET search_path` is not
+      read. The session's temporary schema holds no type of the deployment and adds nothing.
+      Tested against the server under `public, pg_catalog` with a `public."date"` table.
 - [x] Found after the name-collision check landed: it reported a table named `t` in TypeScript as
       colliding with the type a module refers to, since it took the type parameter `T` of the JSON
       helper `PgsidJson<T>` for a reference to the table's type, and `generated-type-paths` failed.

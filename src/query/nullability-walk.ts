@@ -313,6 +313,7 @@ export async function inferNullability(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<OutputNullability[]> {
+  stmt = catalog.qualifyTypeNames(stmt)
   const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   const comparisons = await comparisonGroundings(
     stmt,
@@ -416,6 +417,7 @@ export async function inferQueryContract(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<QueryContract> {
+  stmt = catalog.qualifyTypeNames(stmt)
   const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   // The CHECK grounder: the same pre-walk step over synthesized
   // trees, answers consumed by
@@ -481,6 +483,7 @@ export function inferPresenceGroups(
   traced = false,
   options?: Pick<WalkOptions, 'materializedViews'>,
 ): OutputPresenceGroup[] {
+  stmt = catalog.qualifyTypeNames(stmt)
   const engine = new NullabilityEngine(
     catalog,
     traced,
@@ -509,6 +512,7 @@ export async function inferNullabilityTraced(
   onUnhandled?: UnhandledNodeObserver,
   options?: WalkOptions,
 ): Promise<OutputNullabilityTraced[]> {
+  stmt = catalog.qualifyTypeNames(stmt)
   const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   const comparisons = await comparisonGroundings(
     stmt,
@@ -5863,10 +5867,12 @@ class NullabilityEngine {
     // A known composite type's fields, all forced nullable — the rule every
     // value-reading arm shares: a NULL composite expands to a NULL in every
     // field, domains included (measured).
+    // A type name as the snapshot prints it, where an unqualified one is pg_catalog's, which holds
+    // no composite or relation of the deployment's.
     const fieldsOf = (typeParts: (string | undefined)[]): OutputNullability[] | null => {
-      const cleaned = typeParts.filter((p): p is string => !!p && p !== 'pg_catalog')
-      if (!cleaned.length) return null
-      const schema = cleaned.length >= 2 ? cleaned[cleaned.length - 2] : undefined
+      const cleaned = typeParts.filter((p): p is string => !!p)
+      if (cleaned.length < 2 || cleaned[cleaned.length - 2] === 'pg_catalog') return null
+      const schema = cleaned[cleaned.length - 2]!
       const name = cleaned[cleaned.length - 1]!
       const ct = this.catalog.resolveCompositeType(schema, name)
       if (ct) return ct.fields.map((f) => ({ name: f.name, notNull: false }))
@@ -5925,7 +5931,8 @@ class NullabilityEngine {
                 colName,
               )
             : null
-          const expanded = rendered ? fieldsOf(rendered.split('.')) : null
+          const printed = rendered ? splitQualifiedName(rendered) : null
+          const expanded = printed ? fieldsOf([printed.schema, printed.name]) : null
           if (expanded) return expanded
           // The column exists and IS the value reading; a type the catalog
           // cannot expand (an uncaptured composite, a subquery's column —
@@ -6671,8 +6678,11 @@ class NullabilityEngine {
         // every valid call — PostgreSQL requires a composite-typed argument.
         if (NullabilityEngine.POPULATE_RECORD_NAMES.has(name) && (fc.args?.length ?? 0) >= 1) {
           const types = this.operandTypeSet(fc.args![0]!, scope, depth)
-          const single = types?.length === 1 ? types[0]! : null
-          const composite = single ? this.catalog.resolveCompositeType(undefined, single) : null
+          const single = types?.length === 1 ? splitQualifiedName(types[0]!) : null
+          const composite =
+            single?.schema === undefined
+              ? null
+              : this.catalog.resolveCompositeType(single.schema, single.name)
           if (composite) {
             push(composite.fields.map((f) => ({ name: f.name, notNull: false })))
             continue
@@ -6862,7 +6872,9 @@ class NullabilityEngine {
     const parts = element.parts
     const typeName = parts[parts.length - 1]!
     const typeSchema = parts.length >= 2 ? parts[parts.length - 2] : undefined
-    const ct = this.catalog.resolveCompositeType(typeSchema, typeName)
+    // An unqualified name is pg_catalog's, as the snapshot prints names.
+    const ct =
+      typeSchema === undefined ? null : this.catalog.resolveCompositeType(typeSchema, typeName)
     if (ct) return ct.fields.map((f) => f.name)
     // A TABLE's ROW TYPE is a composite too, and it is not in
     // `compositeTypes` — the same two-step `columnsForReturnType` takes for
@@ -6871,7 +6883,7 @@ class NullabilityEngine {
     // relation's row type: `unnest(h.rows)` over a `trow[]` column expands
     // to trow's columns (measured), where the composite lookup alone
     // answered one column and shifted every position after it.
-    const table = this.catalog.resolveTable(typeSchema, typeName)
+    const table = typeSchema === undefined ? null : this.catalog.resolveTable(typeSchema, typeName)
     if (table) return [...table.columns]
     if (element.provablyComposite) {
       throw new UnsupportedNodeError(
@@ -9397,7 +9409,12 @@ class NullabilityEngine {
       const childTrace = trace.addChild('TypeCast: arg')
       const result = this.walkExprTraced(tc.arg, scope, depth + 1, childTrace)
       if (result && tc.typeName?.names) {
-        const target = this.stringVal(tc.typeName.names[tc.typeName.names.length - 1]!)
+        // A type of the deployment keeps its schema, which no built-in cast's target has.
+        const targetNames = tc.typeName.names.map((n) => this.stringVal(n))
+        const target =
+          targetNames.length >= 2 && targetNames[targetNames.length - 2] !== 'pg_catalog'
+            ? targetNames.slice(-2).join('.')
+            : targetNames[targetNames.length - 1]!
         const sources = this.operandTypeSet(tc.arg, scope, depth + 1)
         const cast = this.catalog.resolveCastTotality(sources, target)
         trace.addFact('castSource', sources?.join('|') ?? 'unknown')

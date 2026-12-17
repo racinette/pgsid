@@ -9,8 +9,11 @@ import {
   deploymentTypeHolder,
   parsedTypeName,
   printedTypeReference,
+  roleDependentTypeNames,
   snapshotTypeName,
 } from '../../src/catalog/type-lookup.js'
+import { parseSql } from '../../src/ast.js'
+import { inferQueryContract } from '../../src/query/nullability-walk.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { lowerDomainCheck, lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
@@ -408,4 +411,147 @@ SELECT $1::date AS v;
     expect(field(goQuery, 'type QRow struct', 'RealD')).toMatch(/^RealD\s+pgsid\.Date\s/u)
     expect(field(await read('go/queries/q/p.go'), 'type PRow struct', 'V')).toMatch(/^V\s+\*any\s/u)
   }, 180_000)
+})
+
+// The walk reads names of two conventions: the statement's, written under the project's search
+// path, and the catalog's (view definitions, defaults, CHECKs, rendered function bodies), printed
+// under an empty one. Under `public, pg_catalog`, `text` written in a statement is the NOT NULL
+// domain public."text" and `date` the table's row type, while the same names printed by the server
+// are pg_catalog's.
+describe('nullability where the search path puts a schema before pg_catalog', () => {
+  const schema = `
+CREATE TABLE public."date" (id int PRIMARY KEY, d pg_catalog.date NOT NULL);
+CREATE DOMAIN public."text" AS pg_catalog.text NOT NULL;
+CREATE TABLE public.t (id int PRIMARY KEY, real_d pg_catalog.date NOT NULL, rowd public."date");
+CREATE VIEW public.v AS SELECT NULL::pg_catalog.text AS x, t.real_d FROM public.t;
+CREATE FUNCTION public.atomic_null() RETURNS pg_catalog.text LANGUAGE sql
+  BEGIN ATOMIC SELECT NULL::pg_catalog.text; END;
+INSERT INTO public."date" VALUES (1, '2020-01-01');
+INSERT INTO public.t VALUES (1, '2020-01-01', NULL);
+`
+  const path = ['public', 'pg_catalog']
+  let pg: PGlite
+  let nullability: Awaited<ReturnType<typeof buildNullabilityCatalog>>
+  beforeAll(async () => {
+    pg = await PGlite.create()
+    await pg.exec(schema)
+    nullability = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: path })
+    await pg.query("SELECT set_config('search_path', $1, false)", [pathSetting(path)])
+  }, 120_000)
+  afterAll(async () => {
+    await pg.close()
+  })
+  const contract = async (sql: string) => {
+    const parsed = await parseSql(sql)
+    return (await inferQueryContract(parsed.stmts![0]!.stmt!, nullability)).outputs.map(
+      (output) => [output.name, output.notNull] as const,
+    )
+  }
+  const server = async (sql: string) => {
+    try {
+      const result = await pg.query<Record<string, unknown>>(sql)
+      return { rows: result.rows, fields: result.fields.map((field) => field.name) }
+    } catch (error) {
+      return { error: (error as { code?: string }).code }
+    }
+  }
+
+  it('reads the names of view definitions and rendered bodies as pg_catalog types', async () => {
+    // The server stores the view's cast and the body's as pg_catalog.text, and both give NULL.
+    expect(await server('SELECT x, real_d FROM v')).toEqual({
+      rows: [{ x: null, real_d: new Date('2020-01-01T00:00:00.000Z') }],
+      fields: ['x', 'real_d'],
+    })
+    expect(await server('SELECT atomic_null() AS a')).toEqual({
+      rows: [{ a: null }],
+      fields: ['a'],
+    })
+    expect(await contract('SELECT x, real_d FROM v')).toEqual([
+      ['x', false],
+      ['real_d', true],
+    ])
+    expect(await contract('SELECT atomic_null() AS a')).toEqual([['a', false]])
+  })
+
+  it("reads a statement's own names under the search path", async () => {
+    // `text` written here is the NOT NULL domain, whose cast of NULL raises; pg_catalog.text's
+    // gives NULL.
+    expect(await server('SELECT NULL::text AS y')).toEqual({ error: '23502' })
+    expect(await server('SELECT NULL::pg_catalog.text AS z')).toEqual({
+      rows: [{ z: null }],
+      fields: ['z'],
+    })
+    expect(await contract('SELECT NULL::text AS y')).toEqual([['y', true]])
+    expect(await contract('SELECT NULL::pg_catalog.text AS z')).toEqual([['z', false]])
+    // `date` written here is the table's row type, which expands to its columns.
+    expect(await server('SELECT (NULL::date).*')).toEqual({
+      rows: [{ id: null, d: null }],
+      fields: ['id', 'd'],
+    })
+    expect(await contract('SELECT (NULL::date).*')).toEqual([
+      ['id', false],
+      ['d', false],
+    ])
+  })
+
+  it('reads a pg_catalog.date column and a row-type column as the server does', async () => {
+    expect(await server('SELECT real_d, rowd, (rowd).* FROM t')).toEqual({
+      rows: [{ real_d: new Date('2020-01-01T00:00:00.000Z'), rowd: null, id: null, d: null }],
+      fields: ['real_d', 'rowd', 'id', 'd'],
+    })
+    expect(await contract('SELECT real_d, rowd, (rowd).* FROM t')).toEqual([
+      ['real_d', true],
+      ['rowd', false],
+      ['id', false],
+      ['d', false],
+    ])
+  })
+})
+
+describe('$user in the search path', () => {
+  it('reports a type name whose meaning turns on the connecting role', async () => {
+    const pg = await PGlite.create()
+    try {
+      await pg.exec(`CREATE SCHEMA app; CREATE TABLE app.mood (m text);
+        CREATE TABLE public.thing (id int);`)
+      const catalog = await snapshotCatalog(pg)
+      // app could be the role's schema; public could not, nor any pg_ schema.
+      expect(roleDependentTypeNames(['$user', 'public'], catalog)).toEqual(['mood'])
+      expect(roleDependentTypeNames(['public'], catalog)).toEqual([])
+      // Named anyway later on the path, app's types are found whatever the role.
+      expect(roleDependentTypeNames(['$user', 'public', 'app'], catalog)).toEqual([])
+      // A schema before $user holding the name decides it first.
+      expect(roleDependentTypeNames(['app', '$user'], catalog)).toEqual([])
+      // The server takes $user as the role's schema: under role postgres, none here.
+      await pg.query("SELECT set_config('search_path', '\"$user\", public', false)")
+      expect((await pg.query(`SELECT to_regtype('mood') AS t`)).rows).toEqual([{ t: null }])
+      expect((await pg.query(`SELECT to_regtype('thing') AS t`)).rows).toEqual([{ t: 'thing' }])
+    } finally {
+      await pg.close()
+    }
+  })
+
+  it('refuses to build a project whose type names turn on the connecting role', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-role-schema-'))
+    try {
+      await writeFile(
+        join(root, 'schema.sql'),
+        "CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('a');\n",
+      )
+      await writeFile(
+        join(root, 'pgsid.yaml'),
+        "schema: schema.sql\nsql:\n  searchPath: ['$user', public]\n",
+      )
+      await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
+        'the type name "mood" would then mean a type of a schema the migrations create',
+      )
+      await writeFile(
+        join(root, 'pgsid.yaml'),
+        "schema: schema.sql\nsql:\n  searchPath: ['$user', public, app]\n",
+      )
+      expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
 })

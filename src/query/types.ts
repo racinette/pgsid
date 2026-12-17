@@ -376,6 +376,12 @@ export const CHECK_CASE_CATALOG_ONLY = [
  */
 export interface NullabilityCatalog {
   /**
+   * A statement's parse tree with each type name it leaves unqualified that the search path finds
+   * in a schema of the deployment qualified by that schema, as the snapshot names types: the walk
+   * reads an unqualified type name as pg_catalog's.
+   */
+  qualifyTypeNames<T>(tree: T): T
+  /**
    * Resolve a table/view by (schema, name) via search_path.
    * If `schema` is undefined, search each schema in the search path in order.
    * Returns null if not found.

@@ -37,12 +37,55 @@ export const SNAPSHOT_SEARCH_PATH: readonly string[] = []
 /**
  * The schemas searched for an unqualified type name, in order, as
  * finalNamespacePath gives them: pg_catalog first unless the path names it.
- * The session's temporary schema, which it would put before both, holds no
- * type of a deployment.
+ * The session's temporary schema, where the path names it or in front of
+ * everything where it does not, holds no type of the deployment's, which the
+ * snapshot does not read from it. `$user` stands for the schema named as the
+ * connecting role (preprocessNamespacePath), which is the session's: it adds
+ * nothing here, and roleDependentTypeNames tells where that reading would be a
+ * guess.
  */
 export function typeSearchPath(searchPath: readonly string[]): readonly string[] {
-  const explicit = [...new Set(searchPath.filter((schema) => schema !== 'pg_temp'))]
+  const explicit = [
+    ...new Set(searchPath.filter((schema) => schema !== 'pg_temp' && schema !== '$user')),
+  ]
   return explicit.includes('pg_catalog') ? explicit : ['pg_catalog', ...explicit]
+}
+
+/**
+ * Whether a schema could be the one `$user` names: a role may not be named
+ * `public` or `none`, nor begin with `pg_` (the grammar's RoleSpec and
+ * IsReservedName).
+ */
+const roleSchemaCandidate = (schema: string): boolean =>
+  schema !== 'public' && schema !== 'none' && !schema.startsWith('pg_')
+
+/**
+ * The type names of the deployment whose lookup under the search path turns
+ * on which schema `$user` names, the connecting role's: those a schema that
+ * could be the role's holds and that the path finds elsewhere or not at all
+ * without it. Empty where the path has no `$user`.
+ */
+export function roleDependentTypeNames(
+  searchPath: readonly string[],
+  catalog: DeploymentTypes,
+): readonly string[] {
+  if (!searchPath.includes('$user')) return []
+  const holds = deploymentTypeHolder(catalog)
+  const named = new Map<string, Set<string>>()
+  for (const item of deploymentTypeEntries(catalog)) {
+    if (!roleSchemaCandidate(item.schema)) continue
+    const names = named.get(item.schema) ?? new Set<string>()
+    names.add(item.name)
+    named.set(item.schema, names)
+  }
+  const dependent = new Set<string>()
+  for (const [schema, names] of named) {
+    const asRole = searchPath.map((entry) => (entry === '$user' ? schema : entry))
+    for (const name of names)
+      if (typenameSchema(name, asRole, holds) !== typenameSchema(name, searchPath, holds))
+        dependent.add(name)
+  }
+  return [...dependent].sort()
 }
 
 /** Every pg_type.typname in pg_catalog. */
@@ -142,6 +185,23 @@ export interface DeploymentTypes {
   readonly materializedViews?: readonly { readonly schema: string; readonly name: string }[]
 }
 
+// Each type of the deployment, by schema and name.
+const deploymentTypeEntries = (
+  catalog: DeploymentTypes,
+): readonly { readonly schema: string; readonly name: string }[] => [
+  ...(catalog.domains ?? []),
+  ...(catalog.enums ?? []),
+  ...(catalog.compositeTypes ?? []),
+  ...(catalog.rangeTypes ?? []),
+  ...(catalog.rangeTypes ?? []).map((range) => ({
+    schema: range.multirangeSchema,
+    name: range.multirangeName,
+  })),
+  ...(catalog.tables ?? []),
+  ...(catalog.views ?? []),
+  ...(catalog.materializedViews ?? []),
+]
+
 const holdersByCatalog = new WeakMap<DeploymentTypes, (schema: string, name: string) => boolean>()
 
 /**
@@ -156,18 +216,8 @@ export function deploymentTypeHolder(
   const cached = holdersByCatalog.get(catalog)
   if (cached) return cached
   const keys = new Set<string>()
-  const add = (schema: string, name: string) => keys.add(JSON.stringify([schema, name]))
-  for (const item of [
-    ...(catalog.domains ?? []),
-    ...(catalog.enums ?? []),
-    ...(catalog.compositeTypes ?? []),
-    ...(catalog.rangeTypes ?? []),
-    ...(catalog.tables ?? []),
-    ...(catalog.views ?? []),
-    ...(catalog.materializedViews ?? []),
-  ])
-    add(item.schema, item.name)
-  for (const range of catalog.rangeTypes ?? []) add(range.multirangeSchema, range.multirangeName)
+  for (const item of deploymentTypeEntries(catalog))
+    keys.add(JSON.stringify([item.schema, item.name]))
   const holds = (schema: string, name: string) => keys.has(JSON.stringify([schema, name]))
   holdersByCatalog.set(catalog, holds)
   return holds
@@ -230,4 +280,56 @@ export function typeNamed(
   if (!names) return false
   if (names.length === 1) return names[0] === type.name && !isBuiltinTypeName(type.name)
   return names.length === 2 && names[0] === type.schema && names[1] === type.name
+}
+
+/**
+ * A parse tree with each type name of one name qualified by the schema
+ * `schemaOf` gives it, where it gives one: a tree whose names were written
+ * under a search path, read as the snapshot reads its own, where an
+ * unqualified name is pg_catalog's. A `%TYPE` reference names a column and is
+ * kept. The tree is copied only along the paths to a name that changes.
+ */
+export function qualifiedTypeNameTree<T>(root: T, schemaOf: (name: string) => string | null): T {
+  const qualify = (type: unknown): unknown => {
+    if (!type || typeof type !== 'object' || Array.isArray(type)) return type
+    const fields = type as { names?: unknown; pct_type?: unknown }
+    if (fields.pct_type === true || !Array.isArray(fields.names) || fields.names.length !== 1)
+      return type
+    const name = (fields.names[0] as { String?: { sval?: unknown } } | undefined)?.String?.sval
+    const schema = typeof name === 'string' ? schemaOf(name) : null
+    return schema === null
+      ? type
+      : { ...fields, names: [{ String: { sval: schema } }, ...fields.names] }
+  }
+  const visit = (node: unknown): unknown => {
+    if (!node || typeof node !== 'object') return node
+    if (Array.isArray(node)) {
+      const items = node.map(visit)
+      return items.some((item, index) => item !== node[index]) ? items : node
+    }
+    let copy: Record<string, unknown> | null = null
+    for (const [key, child] of Object.entries(node)) {
+      const visited = visit(child)
+      const next = key === 'TypeName' || key === 'typeName' ? qualify(visited) : visited
+      if (next !== child) (copy ??= { ...(node as Record<string, unknown>) })[key] = next
+    }
+    return copy ?? node
+  }
+  return visit(root) as T
+}
+
+/**
+ * A parse tree written under the search path, with each type name the path
+ * reaches in a schema of the deployment qualified by it and every other one
+ * left to pg_catalog, as the snapshot names types.
+ */
+export function writtenTypeNameTree<T>(
+  root: T,
+  searchPath: readonly string[],
+  holds: (schema: string, name: string) => boolean,
+): T {
+  return qualifiedTypeNameTree(root, (name) => {
+    const schema = typenameSchema(name, searchPath, holds)
+    return schema === null || schema === 'pg_catalog' ? null : schema
+  })
 }

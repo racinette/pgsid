@@ -20,7 +20,15 @@ import type {
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
-import { deploymentTypeHolder, snapshotTypeName, typenameSchema } from '../catalog/type-lookup.js'
+import {
+  deploymentTypeHolder,
+  qualifiedTypeNameTree,
+  roleDependentTypeNames,
+  snapshotTypeName,
+  typenameSchema,
+  writtenTypeNameTree,
+} from '../catalog/type-lookup.js'
+import { routineSettings } from '../sql-semantics/sql-function-bodies.js'
 import { createRoutineSelection } from '../sql-semantics/routine-selection.js'
 import {
   TOTAL_OPERATORS as TOTAL_OPERATOR_NAMES,
@@ -80,14 +88,10 @@ export async function buildNullabilityCatalog(
     }
     return undefined
   }
-  // A type name is looked up as TypenameGetTypid looks it up: in the first schema on the path,
-  // pg_catalog first unless the path places it, that holds a type of the name, whatever kind of
-  // type that is. A name pg_catalog's type takes is no type of the deployment's.
+  // The walk reads every type name as the snapshot prints it: a type of the deployment qualified
+  // by its schema, an unqualified name pg_catalog's. A statement's own names, written under the
+  // search path, are qualified so before it is walked, and so are the bodies of SQL functions.
   const typeHolder = deploymentTypeHolder(snapshot)
-  const typeInPath = <T>(map: { get(key: string): T | undefined }, name: string): T | undefined => {
-    const schema = typenameSchema(name, searchPath, typeHolder)
-    return schema === null || schema === 'pg_catalog' ? undefined : map.get(`${schema}.${name}`)
-  }
   // Build table lookup map.
   const tableMap = new Map<
     string,
@@ -232,7 +236,17 @@ export async function buildNullabilityCatalog(
   for (const f of snapshot.functions) {
     if (f.language !== 'sql' || f.isAggregate) continue
     const fnKey = `${f.schema}.${f.name}(${f.argTypes})`
-    const stmts = await parseFnBodyStmts(f.body, f.definition)
+    const parsed = await parseFnBodyStmts(f.body, f.definition)
+    // A body the server renders names types as the snapshot does. One kept as written is parsed
+    // at each call, under the path the function's SET clause gives or else the session's; a body
+    // whose names that path cannot tell, or tells only by the connecting role, is not read.
+    const settings = routineSettings(f.config).searchPath
+    const path = settings === null ? searchPath : settings.schemas
+    if (parsed.written && (path === null || roleDependentTypeNames(path, snapshot).length > 0))
+      continue
+    const stmts = parsed.written
+      ? writtenTypeNameTree(parsed.stmts, path!, typeHolder)
+      : snapshotTypeNames(parsed.stmts)
     if (stmts.length === 0) continue
     fnBodyAsts.set(fnKey, stmts[stmts.length - 1]!)
     if (stmts.length > 1) fnBodyPreludeAsts.set(fnKey, stmts.slice(0, -1))
@@ -320,8 +334,10 @@ export async function buildNullabilityCatalog(
     for (const con of t.constraints) {
       if (con.type !== 'check' || (con.validated !== true && con.enforced !== true)) continue
       // The server's own rendering, which parses.
-      const parsed = await parseSql(
-        `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${con.definition}`,
+      const parsed = snapshotTypeNames(
+        await parseSql(
+          `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${con.definition}`,
+        ),
       )
       const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
         'AlterTableStmt'
@@ -365,8 +381,10 @@ export async function buildNullabilityCatalog(
       t.partitionBound.definition !== null &&
       (t.partitionBound.strategy === 'range' || t.partitionBound.strategy === 'list')
     ) {
-      const parsed = await parseSql(
-        `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check CHECK ${t.partitionBound.definition}`,
+      const parsed = snapshotTypeNames(
+        await parseSql(
+          `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check CHECK ${t.partitionBound.definition}`,
+        ),
       )
       const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
         'AlterTableStmt'
@@ -412,8 +430,8 @@ export async function buildNullabilityCatalog(
     for (let hops = 0; hops < 32 && cur !== undefined; hops++) {
       notNull ||= cur.notNull
       for (const check of cur.checks) {
-        const parsed = await parseSql(
-          `ALTER DOMAIN _pgsid_dom ADD CONSTRAINT _pgsid_c ${check.definition}`,
+        const parsed = snapshotTypeNames(
+          await parseSql(`ALTER DOMAIN _pgsid_dom ADD CONSTRAINT _pgsid_c ${check.definition}`),
         )
         const constraint = (
           (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.['AlterDomainStmt'] as
@@ -597,7 +615,7 @@ export async function buildNullabilityCatalog(
     if (!v.definition) continue
     const parsed = await parseSql(v.definition)
     const stmt = parsed.stmts?.[0]?.stmt
-    if (stmt) viewAsts.set(`${v.schema}.${v.name}`, stmt)
+    if (stmt) viewAsts.set(`${v.schema}.${v.name}`, snapshotTypeNames(stmt))
   }
 
   const resolveTable = (schema: string | undefined, name: string): ResolvedTable | null => {
@@ -896,9 +914,7 @@ export async function buildNullabilityCatalog(
     schema: string | undefined,
     name: string,
   ): { fields: { name: string; typeOid: number }[] } | null => {
-    return (
-      (schema ? compositeTypes.get(`${schema}.${name}`) : typeInPath(compositeTypes, name)) ?? null
-    )
+    return (schema === undefined ? undefined : compositeTypes.get(`${schema}.${name}`)) ?? null
   }
 
   const resolveFunctionMetadata = (schema: string | undefined, name: string) => {
@@ -939,10 +955,7 @@ export async function buildNullabilityCatalog(
     // `inPath` stops at the FIRST schema holding the name, so a notNull=false
     // domain shadowing a notNull one answers false — resolution order, not
     // best answer.
-    return (
-      (schema ? domainNames.get(`${schema}.${typeName}`) : typeInPath(domainNames, typeName)) ??
-      false
-    )
+    return (schema === undefined ? undefined : domainNames.get(`${schema}.${typeName}`)) ?? false
   }
 
   const domainBaseNames = new Map<string, string>()
@@ -950,9 +963,7 @@ export async function buildNullabilityCatalog(
     domainBaseNames.set(`${d.schema}.${d.name}`, d.baseTypeName)
   }
   const resolveDomainBaseTypeName = (schema: string | undefined, typeName: string): string | null =>
-    (schema
-      ? domainBaseNames.get(`${schema}.${typeName}`)
-      : typeInPath(domainBaseNames, typeName)) ?? null
+    (schema === undefined ? undefined : domainBaseNames.get(`${schema}.${typeName}`)) ?? null
 
   const builtinPolymorphic = new Set(snapshot.builtinPolymorphicFunctions ?? [])
   const isPolymorphicBuiltin = (name: string): boolean => builtinPolymorphic.has(name)
@@ -1318,12 +1329,10 @@ export async function buildNullabilityCatalog(
   // A rendered name is qualified for user types (the snapshot reads with an
   // empty search_path) and bare for builtins — both sides of every
   // comparison here use the same rendering, which is what makes string
-  // equality sound. A bare USER-typed name (a cast target as the query
-  // wrote it) resolves through the path, like every other bare reference.
+  // equality sound. A statement's names are qualified so before the walk.
   const domainBaseOfRendered = (rendered: string): string | null => {
     const direct = domainBaseNames.get(rendered)
     if (direct !== undefined) return direct
-    if (!rendered.includes('.')) return typeInPath(domainBaseNames, rendered) ?? null
     return null
   }
 
@@ -1356,8 +1365,7 @@ export async function buildNullabilityCatalog(
     const builtin = builtinTypeKinds[rendered]
     if (builtin !== undefined) return builtin
     const qualified = rendered.includes('.')
-    if (qualified ? enumTypeNames.has(rendered) : typeInPath(enumTypeNames, rendered) !== undefined)
-      return 'e'
+    if (qualified && enumTypeNames.has(rendered)) return 'e'
     if (
       qualified ? compositeTypes.has(rendered) : resolveCompositeType(undefined, rendered) !== null
     )
@@ -2213,6 +2221,7 @@ export async function buildNullabilityCatalog(
     resolveOperatorIdentity,
     resolveCanonicalTypeName,
     snapshotTypeName: (printed: string) => snapshotTypeName(printed, searchPath, typeHolder),
+    qualifyTypeNames: <T>(tree: T): T => writtenTypeNameTree(tree, searchPath, typeHolder),
     mayCoerceImplicitly,
     resolveBinaryCoercionTargets,
     resolveGenerationExpr,
@@ -2254,8 +2263,13 @@ async function parseExprAst(expr: string): Promise<Node | null> {
   const parsed = await parseSql(`SELECT ${expr}`)
   const stmt = parsed.stmts?.[0]?.stmt as
     { SelectStmt?: { targetList?: { ResTarget?: { val?: Node } }[] } } | undefined
-  return stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val ?? null
+  const expression = stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val
+  return expression === undefined ? null : snapshotTypeNames(expression)
 }
+
+// A tree the server rendered under the snapshot's empty search path, whose unqualified type names
+// are all pg_catalog's, with each qualified so: a reading under another path takes them as such.
+const snapshotTypeNames = <T>(tree: T): T => qualifiedTypeNameTree(tree, () => 'pg_catalog')
 
 // ---------------------------------------------------------------------------
 // Parse a LANGUAGE sql function body into the last statement's AST.
@@ -2281,7 +2295,10 @@ async function parseExprAst(expr: string): Promise<Node | null> {
  * to answer conservatively. The last element is still what `fnBodyAsts` holds;
  * the rest becomes `fnBodyPreludeAsts`.
  */
-async function parseFnBodyStmts(body: string, definition?: string): Promise<Node[]> {
+async function parseFnBodyStmts(
+  body: string,
+  definition?: string,
+): Promise<{ stmts: Node[]; written: boolean }> {
   // The body is the user's text, kept unparsed where function bodies were not checked.
   const tryParse = async (text: string): Promise<Node[]> => {
     try {
@@ -2295,12 +2312,12 @@ async function parseFnBodyStmts(body: string, definition?: string): Promise<Node
   // Case 1: prosrc has the raw body (old-style functions).
   if (body && body.trim().length > 0) {
     const direct = await tryParse(body)
-    if (direct.length > 0) return direct
+    if (direct.length > 0) return { stmts: direct, written: true }
     // prosrc might contain BEGIN ATOMIC text (rare) — try stripping.
     const stripped = stripBeginAtomic(body)
     if (stripped) {
       const s = await tryParse(stripped)
-      if (s.length > 0) return s
+      if (s.length > 0) return { stmts: s, written: true }
     }
   }
 
@@ -2319,12 +2336,12 @@ async function parseFnBodyStmts(body: string, definition?: string): Promise<Node
         // exactly so that what `fnBodyAsts` receives does not change.
         const lastList = items[items.length - 1]
         const innerItems = (lastList as { List?: { items?: Node[] } })?.List?.items ?? []
-        return innerItems
+        return { stmts: innerItems, written: false }
       }
     }
   }
 
-  return []
+  return { stmts: [], written: false }
 }
 
 function stripBeginAtomic(body: string): string | null {
