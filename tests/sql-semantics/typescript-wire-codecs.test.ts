@@ -190,7 +190,7 @@ sql:
   ;({ json, jsonText } = helpers)
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+      (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,
@@ -226,7 +226,7 @@ describe('TypeScript wire codecs', () => {
       `import pg from 'pg'
 import { PGlite } from '@electric-sql/pglite'
 import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
-import { numeric, type PgsidNumeric } from './generated/runtime/pgsid/numeric.js'
+import { numeric, type PgsidNumeric } from './generated/schema/pgsid/numeric.js'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {

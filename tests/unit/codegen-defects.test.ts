@@ -652,7 +652,7 @@ sql:
         typesModuleSpecifier: './types.js',
         queryableModuleSpecifier: './queryable.js',
         numericModuleSpecifier: './numeric.js',
-        checkRustModuleSpecifier: './check-rust/checks.js',
+        checkRustModuleSpecifier: './evaluator/checks.js',
       })
     const shared = parseConfigString(`schema: schema.sql
 types:

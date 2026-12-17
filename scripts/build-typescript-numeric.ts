@@ -17,7 +17,7 @@ const asset = fileURLToPath(
 export function buildTypescriptNumericAsset(): string {
   const files = checkTypescriptArtifacts(
     transpileCheckRustTypescriptFiles(assembleCheckRust({ items: [], callables: [] })),
-    [{ source: typescriptNumericModule, prefix: './check-rust/' }],
+    [{ source: typescriptNumericModule, prefix: './evaluator/' }],
   )
   return JSON.stringify({ files }, null, 1) + '\n'
 }

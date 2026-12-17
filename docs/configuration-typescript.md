@@ -32,16 +32,18 @@ key is a directory or file path relative to the config file; `.` matches every
 file. A file takes the longest key it lies under; a file under none generates
 nothing for this target. A query file `queries/admin/users.sql` under the key
 `queries` writes to `<out>/admin/users/`, one module per query, named after it.
-The support code those modules import, `fromPg`, `fromPglite`, `numeric` and
-the CHECK evaluator among it, is written once per runtime directory, under
-`<runtime>/pgsid/`, and shared by every query and expression file routed there.
-So are the CHECK validators of the tables and domains the queries write, with
-the CHECK result types, in `<runtime>/pgsid/checks.ts`, and the codecs that
-send parameters and read rows, with the readers of parameters, in
-`<runtime>/pgsid/runtime.ts`. Each holds only what some module calls. A query
-or expression module imports them from there and exports none of them. The
-schema output has validators of its own, and a queries output needs no schema
-output. The schema output's zod modules share their codecs the same way, in
+The support code those modules import — `fromPg` and `fromPglite` in
+`<runtime>/pgsid/queryable.ts`, the CHECK validators and result types of the
+tables and domains the queries write in `<runtime>/pgsid/checks.ts`, and the
+codecs and parameter readers in `<runtime>/pgsid/runtime.ts` — is written once
+per runtime directory and shared by every query and expression file routed
+there. Each holds only what some module calls. The CHECK evaluator and
+`numeric` module live once under `<schema outDir>/pgsid/` when a schema output
+is configured, shared by schema, query and expression outputs alike, or under
+`<runtime>/pgsid/` when there is no schema output. A query or expression module
+imports them from there and exports none of them. The schema output has
+validators of its own, and a queries output needs no schema output. The schema
+output's zod modules share their codecs the same way, in
 `<outDir>/pgsid/runtime.ts`.
 
 ## Keys

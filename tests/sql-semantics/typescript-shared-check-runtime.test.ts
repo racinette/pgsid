@@ -98,8 +98,8 @@ it('writes one support directory per runtime output root, shared by its query an
     expect.arrayContaining([
       'pgsid/queryable.ts',
       'pgsid/numeric.ts',
-      'pgsid/check-rust/checks.ts',
-      'pgsid/check-rust/checkruntime/runtime.ts',
+      'pgsid/evaluator/checks.ts',
+      'pgsid/evaluator/checkruntime/runtime.ts',
       'items/AddItem.ts',
       'tags/AddTag.ts',
       'prices/GetPrice.ts',
@@ -108,7 +108,7 @@ it('writes one support directory per runtime output root, shared by its query an
     ]),
   )
   // A table's check two files write is declared once, and each file's own checks are there.
-  const checks = await readFile(join(root, 'generated/runtime/pgsid/check-rust/checks.ts'), 'utf8')
+  const checks = await readFile(join(root, 'generated/runtime/pgsid/evaluator/checks.ts'), 'utf8')
   const declared = [...checks.matchAll(/export function (\w+)/gu)].map((match) => match[1]!)
   expect(new Set(declared).size).toBe(declared.length)
   expect(declared.filter((name) => /ItemsItemsNameCheck/u.test(name)).length).toBe(1)
@@ -124,14 +124,14 @@ it('writes one support directory per runtime output root, shared by its query an
   }
   // The numeric module computes with the root's evaluator, pruned for it too.
   expect(await readFile(join(root, 'generated/runtime/pgsid/numeric.ts'), 'utf8')).toContain(
-    '"./check-rust/pg_catalog/operations.js"',
+    '"./evaluator/pg_catalog/operations.js"',
   )
   // Another root has its own support directory, with only what its files use.
   const admin = await files(join(root, 'generated/admin-runtime'))
   expect(admin).toEqual(
     expect.arrayContaining([
       'pgsid/queryable.ts',
-      'pgsid/check-rust/checks.ts',
+      'pgsid/evaluator/checks.ts',
       'tags/RelabelTag.ts',
     ]),
   )
@@ -212,12 +212,12 @@ it('removes what no file of the root uses any more, and the numeric module keeps
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   const runtime = await files(join(root, 'generated/runtime'))
-  expect(runtime.filter((path) => !path.startsWith('pgsid/check-rust/'))).toEqual([
+  expect(runtime.filter((path) => !path.startsWith('pgsid/evaluator/'))).toEqual([
     'pgsid/numeric.ts',
     'pgsid/queryable.ts',
     'pgsid/runtime.ts',
     'prices/GetPrice.ts',
   ])
-  expect(runtime).not.toContain('pgsid/check-rust/checks.ts')
-  expect(runtime).toContain('pgsid/check-rust/pg_catalog/operations.ts')
+  expect(runtime).not.toContain('pgsid/evaluator/checks.ts')
+  expect(runtime).toContain('pgsid/evaluator/pg_catalog/operations.ts')
 }, 300_000)

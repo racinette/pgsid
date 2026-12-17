@@ -2,8 +2,8 @@
 import type { NextEventIdParams, NextEventIdValue, NextEventIdError } from "../../../types/expressions/values/NextEventId.js";
 export type { NextEventIdParams, NextEventIdValue, NextEventIdError } from "../../../types/expressions/values/NextEventId.js";
 import * as pgsid from "../pgsid/queryable.js";
-import * as _checkRust from "../pgsid/check-rust/checks.js";
-import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
+import * as _checkRust from "../../../types/schema/pgsid/evaluator/checks.js";
+import * as _checkRustOperations from "../../../types/schema/pgsid/evaluator/pg_catalog/operations.js";
 import * as _pgsidRuntime from "../pgsid/runtime.js";
 export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventIdValue, NextEventIdError> {
     const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeBigint(params["id"], "id"));

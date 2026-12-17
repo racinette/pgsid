@@ -144,6 +144,15 @@ export type TimestamptzValue = {
     readonly kind: "Error";
     readonly value: SqlError;
 };
+export function equalTimestamptzValue(left: TimestamptzValue, right: TimestamptzValue): boolean {
+    if (left.kind !== right.kind)
+        return false;
+    if (left.kind === "Value" && right.kind === "Value")
+        return left.value === right.value;
+    if (left.kind === "Error" && right.kind === "Error")
+        return equalSqlError(left.value, right.value);
+    return true;
+}
 export function timestamptzUnknown(): TimestamptzValue {
     return { kind: "Unknown" };
 }
@@ -163,6 +172,32 @@ export function makeStoredTimestamptzValue(value: bigint): TimestamptzValue {
         return { kind: "Value", value: value };
     }
     return makeTimestamptzValue(value);
+}
+export function timestamptzIsNull(value: TimestamptzValue): BoolValue {
+    let unresolvedFlavor: number = 0;
+    if (value.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (value.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (value.kind === "Error") {
+        const error: SqlError = value.value;
+        return { kind: "Error", value: error };
+    }
+    let conditionFlavor1984: number = unresolvedFlavor;
+    if (value.kind === "Unknown") {
+        if (conditionFlavor1984 < 1) {
+            conditionFlavor1984 = langruntime.checkedI32(1);
+        }
+    }
+    if (value.kind === "Unimplemented") {
+        conditionFlavor1984 = langruntime.checkedI32(2);
+    }
+    if (equalTimestamptzValue(value, { kind: "Unknown" }) || equalTimestamptzValue(value, { kind: "Unimplemented" })) {
+        return boolUnresolved(conditionFlavor1984);
+    }
+    return { kind: "Value", value: equalTimestamptzValue(value, { kind: "Null" }) };
 }
 export interface EnumPayload {
     readonly ordinal: number;
@@ -235,6 +270,16 @@ export type TextValue = {
 } | {
     readonly kind: "NonNull";
 };
+export function copyTextValue(value: TextValue): TextValue {
+    switch (value.kind) {
+        case "Unknown": return { kind: "Unknown" };
+        case "Unimplemented": return { kind: "Unimplemented" };
+        case "Null": return { kind: "Null" };
+        case "Value": return { kind: "Value", value: langruntime.checkedString(value.value) };
+        case "Error": return { kind: "Error", value: value.value };
+        case "NonNull": return { kind: "NonNull" };
+    }
+}
 export function equalTextValue(left: TextValue, right: TextValue): boolean {
     if (left.kind !== right.kind)
         return false;
@@ -462,6 +507,29 @@ export function checkRequirementMessage(reason: number): TextValue {
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
+export function checkRequirementWaits(reason: number): TextValue[] {
+    reason = langruntime.checkedI32(reason);
+    let waits: TextValue[] = [];
+    if (reason <= 0 || reason > 2047) {
+        return waits;
+    }
+    if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 1)), 2) === 0)) {
+        langruntime.pushStruct(waits, makeTextValue("sql.codegen.checks.xpathPowerOfTenBits"), copyTextValue);
+    }
+    if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 8)), 2) === 0)) {
+        langruntime.pushStruct(waits, makeTextValue("sql.codegen.checks.xpathRecursionLimit"), copyTextValue);
+    }
+    if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 16)), 2) === 0)) {
+        langruntime.pushStruct(waits, makeTextValue("sql.codegen.checks.extraFloatDigits"), copyTextValue);
+    }
+    if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 64)), 2) === 0)) {
+        langruntime.pushStruct(waits, makeTextValue("sql.codegen.checks.serverEncoding"), copyTextValue);
+    }
+    if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 1024)), 2) === 0)) {
+        langruntime.pushStruct(waits, makeTextValue("sql.codegen.checks.mathLibrary"), copyTextValue);
+    }
+    return waits;
+}
 export interface SqlError {
     readonly state: number;
     readonly message: string;
@@ -482,6 +550,10 @@ export function equalOptionalSqlError(left: OptionalSqlError, right: OptionalSql
         return equalSqlError(left.value, right.value);
     return true;
 }
+export function makeSqlError(state: number): SqlError {
+    state = langruntime.checkedIndex(state);
+    return { state: state, message: "" };
+}
 export function makeSqlErrorMessage(state: number, message: string): SqlError {
     state = langruntime.checkedIndex(state);
     message = langruntime.checkedString(message);
@@ -492,6 +564,64 @@ export function makeSqlErrorOwned(state: number, message: string): SqlError {
     message = langruntime.checkedString(message);
     return { state: state, message: message };
 }
+function sqlErrorDigitChar(digit: number): string {
+    digit = langruntime.checkedI32(digit);
+    if (digit === 0) {
+        return "0";
+    }
+    if (digit === 1) {
+        return "1";
+    }
+    if (digit === 2) {
+        return "2";
+    }
+    if (digit === 3) {
+        return "3";
+    }
+    if (digit === 4) {
+        return "4";
+    }
+    if (digit === 5) {
+        return "5";
+    }
+    if (digit === 6) {
+        return "6";
+    }
+    if (digit === 7) {
+        return "7";
+    }
+    if (digit === 8) {
+        return "8";
+    }
+    return "9";
+}
+export function sqlErrorI64Text(value: bigint): string {
+    value = langruntime.checkedI64(value);
+    if (value === 0n) {
+        return "0";
+    }
+    let digits: langruntime.CharacterVector = langruntime.ownedCharacters([]);
+    let current: bigint = value;
+    const negative: boolean = current < 0n;
+    while (!(current === 0n)) {
+        let remainder: bigint = langruntime.checkedI64Remainder(current, 10n);
+        if (remainder < 0n) {
+            remainder = langruntime.checkedI64(langruntime.checkedI64Subtract(0n, remainder));
+        }
+        langruntime.pushCharacter(digits, sqlErrorDigitChar(Number(BigInt.asIntN(32, langruntime.checkedI64(remainder)))));
+        current = langruntime.checkedI64(langruntime.checkedI64Divide(current, 10n));
+    }
+    const output = langruntime.textBuffer("");
+    if (negative) {
+        langruntime.bufferAppend(output, langruntime.checkedChar("-"));
+    }
+    let index: number = digits.length;
+    while (index > 0) {
+        index = langruntime.checkedIndex(langruntime.checkedSubtract(index, 1));
+        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(digits, langruntime.checkedIndex(index))));
+    }
+    return langruntime.bufferedText(output);
+}
 export function sqlErrorInvalidInput(typeName: string, value: string): SqlError {
     typeName = langruntime.checkedString(typeName);
     value = langruntime.checkedString(value);
@@ -501,6 +631,46 @@ export function sqlErrorInvalidInput(typeName: string, value: string): SqlError 
     langruntime.bufferAppend(message, value);
     langruntime.bufferAppend(message, langruntime.checkedChar("\""));
     return { state: sqlErrorInvalidTextRepresentation, message: langruntime.bufferedText(message) };
+}
+export function sqlErrorWithText(state: number, prefix: string, middle: string, suffix: string): SqlError {
+    state = langruntime.checkedIndex(state);
+    prefix = langruntime.checkedString(prefix);
+    middle = langruntime.checkedString(middle);
+    suffix = langruntime.checkedString(suffix);
+    const message = langruntime.textBuffer(prefix);
+    langruntime.bufferAppend(message, middle);
+    langruntime.bufferAppend(message, suffix);
+    return { state: state, message: langruntime.bufferedText(message) };
+}
+export function sqlErrorWithTwoTexts(state: number, p1: string, t1: string, p2: string, t2: string, p3: string): SqlError {
+    state = langruntime.checkedIndex(state);
+    p1 = langruntime.checkedString(p1);
+    t1 = langruntime.checkedString(t1);
+    p2 = langruntime.checkedString(p2);
+    t2 = langruntime.checkedString(t2);
+    p3 = langruntime.checkedString(p3);
+    const message = langruntime.textBuffer(p1);
+    langruntime.bufferAppend(message, t1);
+    langruntime.bufferAppend(message, p2);
+    langruntime.bufferAppend(message, t2);
+    langruntime.bufferAppend(message, p3);
+    return { state: state, message: langruntime.bufferedText(message) };
+}
+export function sqlErrorWithI64(state: number, prefix: string, number: bigint, suffix: string): SqlError {
+    state = langruntime.checkedIndex(state);
+    prefix = langruntime.checkedString(prefix);
+    number = langruntime.checkedI64(number);
+    suffix = langruntime.checkedString(suffix);
+    const text: string = sqlErrorI64Text(number);
+    const message = langruntime.textBuffer(prefix);
+    langruntime.bufferAppend(message, text);
+    langruntime.bufferAppend(message, suffix);
+    return { state: state, message: langruntime.bufferedText(message) };
+}
+export function sqlErrorPalloc(state: number, size: bigint): SqlError {
+    state = langruntime.checkedIndex(state);
+    size = langruntime.checkedI64(size);
+    return sqlErrorWithI64(state, "invalid memory alloc request size ", size, "");
 }
 export interface SqlErrorDescription {
     message: string;
@@ -737,6 +907,9 @@ export function checkFromBool(value: BoolValue): CheckOutcome {
     }
     return { kind: "True" };
 }
+export function checkUnknown(): CheckOutcome {
+    return { kind: "Unknown" };
+}
 export function int4IsNull(value: Int4Value): BoolValue {
     let unresolvedFlavor: number = 0;
     if (value.kind === "Unknown") {
@@ -789,6 +962,37 @@ export function int8IsNull(value: Int8Value): BoolValue {
     }
     return { kind: "Value", value: equalInt8Value(value, { kind: "Null" }) };
 }
+export function textIsNull(value: TextValue): BoolValue {
+    let unresolvedFlavor: number = 0;
+    if (value.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (value.kind === "NonNull") {
+        if (unresolvedFlavor < 1) {
+            unresolvedFlavor = langruntime.checkedI32(1);
+        }
+    }
+    if (value.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (value.kind === "Error") {
+        const error: SqlError = value.value;
+        return { kind: "Error", value: error };
+    }
+    let conditionFlavor8954: number = unresolvedFlavor;
+    if (value.kind === "Unknown") {
+        if (conditionFlavor8954 < 1) {
+            conditionFlavor8954 = langruntime.checkedI32(1);
+        }
+    }
+    if (value.kind === "Unimplemented") {
+        conditionFlavor8954 = langruntime.checkedI32(2);
+    }
+    if (equalTextValue(value, { kind: "Unknown" }) || equalTextValue(value, { kind: "Unimplemented" })) {
+        return boolUnresolved(conditionFlavor8954);
+    }
+    return { kind: "Value", value: equalTextValue(value, { kind: "Null" }) };
+}
 export function boolIsNull(value: BoolValue): BoolValue {
     let unresolvedFlavor: number = 0;
     if (value.kind === "Unknown") {
@@ -814,6 +1018,20 @@ export function boolIsNull(value: BoolValue): BoolValue {
         return boolUnresolved(conditionFlavor9084);
     }
     return { kind: "Value", value: equalBoolValue(value, { kind: "Null" }) };
+}
+export function textFromCaseGuard(value: CheckOutcome): TextValue {
+    let unresolvedFlavor: number = 0;
+    if (value.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (value.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (value.kind === "Error") {
+        const error: SqlError = value.value;
+        return { kind: "Error", value: error };
+    }
+    return textUnresolved(unresolvedFlavor);
 }
 export type NumericValue = {
     readonly kind: "Unknown";
@@ -928,6 +1146,45 @@ export function numericUnknown(): NumericValue {
 }
 export function numericNull(): NumericValue {
     return { kind: "Null" };
+}
+export function numericIsNull(value: NumericValue): BoolValue {
+    value = copyNumericValue(value);
+    let unresolvedFlavor: number = 0;
+    if (value.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (value.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (value.kind === "Error") {
+        const error: SqlError = value.value;
+        return { kind: "Error", value: error };
+    }
+    let numericUnknownValue1: boolean = false;
+    if (value.kind === "Unknown") {
+        numericUnknownValue1 = langruntime.checkedBool(true);
+    }
+    let numericUnimplementedValue2: boolean = false;
+    if (value.kind === "Unimplemented") {
+        numericUnimplementedValue2 = langruntime.checkedBool(true);
+    }
+    let conditionFlavor9924: number = unresolvedFlavor;
+    if (value.kind === "Unknown") {
+        if (conditionFlavor9924 < 1) {
+            conditionFlavor9924 = langruntime.checkedI32(1);
+        }
+    }
+    if (value.kind === "Unimplemented") {
+        conditionFlavor9924 = langruntime.checkedI32(2);
+    }
+    if (numericUnknownValue1 || numericUnimplementedValue2) {
+        return boolUnresolved(conditionFlavor9924);
+    }
+    let numericNullValue3: boolean = false;
+    if (value.kind === "Null") {
+        numericNullValue3 = langruntime.checkedBool(true);
+    }
+    return { kind: "Value", value: numericNullValue3 };
 }
 export interface JsonPayload {
     readonly source: string;
@@ -1131,6 +1388,20 @@ export type ByteaValue = {
     readonly kind: "Unspecified";
     readonly value: number;
 };
+export function equalByteaValue(left: ByteaValue, right: ByteaValue): boolean {
+    if (left.kind !== right.kind)
+        return false;
+    if (left.kind === "Value" && right.kind === "Value")
+        return left.value === right.value;
+    if (left.kind === "Error" && right.kind === "Error")
+        return equalSqlError(left.value, right.value);
+    if (left.kind === "Unspecified" && right.kind === "Unspecified")
+        return left.value === right.value;
+    return true;
+}
+export function byteaNull(): ByteaValue {
+    return { kind: "Null" };
+}
 export function makeByteaValue(value: string): ByteaValue {
     try {
         value = langruntime.checkedString(value);
@@ -2250,6 +2521,13 @@ export function int4Unresolved(flavor: number): Int4Value {
     }
     return { kind: "Unimplemented" };
 }
+export function int8Unresolved(flavor: number): Int8Value {
+    flavor = langruntime.checkedI32(flavor);
+    if (flavor === 1) {
+        return { kind: "Unknown" };
+    }
+    return { kind: "Unimplemented" };
+}
 export function internalCharUnresolved(flavor: number): InternalCharValue {
     flavor = langruntime.checkedI32(flavor);
     if (flavor === 1) {
@@ -2335,6 +2613,13 @@ export function textUnresolved(flavor: number): TextValue {
     return { kind: "Unimplemented" };
 }
 export function tidUnresolved(flavor: number): TidValue {
+    flavor = langruntime.checkedI32(flavor);
+    if (flavor === 1) {
+        return { kind: "Unknown" };
+    }
+    return { kind: "Unimplemented" };
+}
+export function timestamptzUnresolved(flavor: number): TimestamptzValue {
     flavor = langruntime.checkedI32(flavor);
     if (flavor === 1) {
         return { kind: "Unknown" };
@@ -7408,6 +7693,118 @@ export function arrayElementBitmap(input: ArrayElement): BoolValue {
     }
     return { kind: "Value", value: false };
 }
+export function textNumber(value: number, base: number): string {
+    value = langruntime.checkedI32(value);
+    base = langruntime.checkedI32(base);
+    const digits = langruntime.textView("0123456789abcdef");
+    let reversed: langruntime.CharacterVector = langruntime.ownedCharacters([]);
+    let remaining: number = value;
+    if (remaining === 0) {
+        langruntime.pushCharacter(reversed, "0");
+    }
+    while (remaining > 0) {
+        let digit: number = langruntime.checkedSignedRemainder(remaining, base);
+        let index: number = 0;
+        while (digit > 0) {
+            index = langruntime.checkedAdd(index, 1);
+            digit = langruntime.checkedI32(langruntime.checkedSignedSubtract(digit, 1));
+        }
+        langruntime.pushCharacter(reversed, langruntime.indexView(digits, langruntime.checkedIndex(index)));
+        remaining = langruntime.checkedI32(langruntime.checkedSignedDivide(remaining, base));
+    }
+    const output = langruntime.textBuffer("");
+    let position: number = reversed.length;
+    while (position > 0) {
+        position = langruntime.checkedIndex(langruntime.checkedSubtract(position, 1));
+        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(reversed, langruntime.checkedIndex(position))));
+    }
+    return langruntime.bufferedText(output);
+}
+export function hexDigit(ch: string): number {
+    ch = langruntime.checkedChar(ch);
+    if (ch === "0") {
+        return 0;
+    }
+    if (ch === "1") {
+        return 1;
+    }
+    if (ch === "2") {
+        return 2;
+    }
+    if (ch === "3") {
+        return 3;
+    }
+    if (ch === "4") {
+        return 4;
+    }
+    if (ch === "5") {
+        return 5;
+    }
+    if (ch === "6") {
+        return 6;
+    }
+    if (ch === "7") {
+        return 7;
+    }
+    if (ch === "8") {
+        return 8;
+    }
+    if (ch === "9") {
+        return 9;
+    }
+    const lower: string = langruntime.asciiLowercase(ch);
+    if (lower === "a") {
+        return 10;
+    }
+    if (lower === "b") {
+        return 11;
+    }
+    if (lower === "c") {
+        return 12;
+    }
+    if (lower === "d") {
+        return 13;
+    }
+    if (lower === "e") {
+        return 14;
+    }
+    if (lower === "f") {
+        return 15;
+    }
+    return 16;
+}
+export function textSignedNumber(value: bigint): string {
+    value = langruntime.checkedI64(value);
+    const digits = langruntime.textView("0123456789");
+    let reversed: langruntime.CharacterVector = langruntime.ownedCharacters([]);
+    let remaining: bigint = value;
+    if (remaining > 0n) {
+        remaining = langruntime.checkedI64(langruntime.checkedI64Subtract(0n, remaining));
+    }
+    if (remaining === 0n) {
+        langruntime.pushCharacter(reversed, "0");
+    }
+    while (remaining < 0n) {
+        let digit: bigint = langruntime.checkedI64Subtract(0n, (langruntime.checkedI64Remainder(remaining, 10n)));
+        let index: number = 0;
+        while (digit > 0n) {
+            index = langruntime.checkedAdd(index, 1);
+            digit = langruntime.checkedI64(langruntime.checkedI64Subtract(digit, 1n));
+        }
+        langruntime.pushCharacter(reversed, langruntime.indexView(digits, langruntime.checkedIndex(index)));
+        remaining = langruntime.checkedI64(langruntime.checkedI64Divide(remaining, 10n));
+    }
+    const output = langruntime.textBuffer("");
+    if (value < 0n) {
+        langruntime.bufferAppend(output, langruntime.checkedChar("-"));
+    }
+    let position: number = reversed.length;
+    while (position > 0) {
+        position = langruntime.checkedIndex(langruntime.checkedSubtract(position, 1));
+        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(reversed, langruntime.checkedIndex(position))));
+    }
+    return langruntime.bufferedText(output);
+}
 const dateFieldOverflow = 3452552;
 export function orFinish(left: CheckOutcome, right: CheckOutcome): CheckOutcome {
     let unresolvedFlavor: number = 0;
@@ -7470,4 +7867,48 @@ export function caseGuardStops(value: CheckOutcome): boolean {
 }
 export function caseGuardTakes(value: CheckOutcome): boolean {
     return equalCheckOutcome(value, { kind: "True" });
+}
+export function constantFinish(left: CheckOutcome, right: CheckOutcome): CheckOutcome {
+    let unresolvedFlavor: number = 0;
+    if (left.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (right.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (left.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (right.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (left.kind === "Error") {
+        const error: SqlError = left.value;
+        return { kind: "Error", value: error };
+    }
+    if (right.kind === "Error") {
+        const error: SqlError = right.value;
+        return { kind: "Error", value: error };
+    }
+    let conditionFlavor134: number = unresolvedFlavor;
+    if (left.kind === "Unknown") {
+        if (conditionFlavor134 < 1) {
+            conditionFlavor134 = langruntime.checkedI32(1);
+        }
+    }
+    if (left.kind === "Unimplemented") {
+        conditionFlavor134 = langruntime.checkedI32(2);
+    }
+    if (right.kind === "Unknown") {
+        if (conditionFlavor134 < 1) {
+            conditionFlavor134 = langruntime.checkedI32(1);
+        }
+    }
+    if (right.kind === "Unimplemented") {
+        conditionFlavor134 = langruntime.checkedI32(2);
+    }
+    if ((equalCheckOutcome(left, { kind: "Unknown" }) || equalCheckOutcome(left, { kind: "Unimplemented" })) || (equalCheckOutcome(right, { kind: "Unknown" }) || equalCheckOutcome(right, { kind: "Unimplemented" }))) {
+        return checkUnresolved(conditionFlavor134);
+    }
+    return { kind: "True" };
 }

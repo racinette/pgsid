@@ -2,8 +2,8 @@
 import type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expressions/values/IsLate.js";
 export type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expressions/values/IsLate.js";
 import * as pgsid from "../pgsid/queryable.js";
-import * as _checkRust from "../pgsid/check-rust/checks.js";
-import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
+import * as _checkRust from "../../../types/schema/pgsid/evaluator/checks.js";
+import * as _checkRustOperations from "../../../types/schema/pgsid/evaluator/pg_catalog/operations.js";
 import * as _pgsidRuntime from "../pgsid/runtime.js";
 export function isLate(params: IsLateParams): pgsid.Result<IsLateValue, IsLateError> {
     const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeTimestamptz(params["created"], "created"));

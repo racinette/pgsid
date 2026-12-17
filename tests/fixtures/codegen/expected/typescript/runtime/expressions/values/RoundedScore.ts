@@ -2,8 +2,8 @@
 import type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from "../../../types/expressions/values/RoundedScore.js";
 export type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from "../../../types/expressions/values/RoundedScore.js";
 import * as pgsid from "../pgsid/queryable.js";
-import * as _checkRust from "../pgsid/check-rust/checks.js";
-import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
+import * as _checkRust from "../../../types/schema/pgsid/evaluator/checks.js";
+import * as _checkRustOperations from "../../../types/schema/pgsid/evaluator/pg_catalog/operations.js";
 import * as _pgsidRuntime from "../pgsid/runtime.js";
 export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedScoreValue, RoundedScoreError> {
     const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeNumeric(params["score"], "score"));

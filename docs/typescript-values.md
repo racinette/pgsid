@@ -68,13 +68,14 @@ which NaN equals itself and sorts after every other value; `isNaN`,
 rather than act on the text.
 
 `numeric` and `PgsidNumeric` are exported from the `pgsid/numeric.ts` module
-generated in a runtime output root's `pgsid` support directory, and beside the schema
-declarations, whenever a numeric is used. Each copy of the module accepts
-values made by any other, so a value read through one query can be sent through
-another. The module computes with the evaluator's numeric operations: in a
-runtime output root whose files have checks, through the evaluator those
-files share, pruned to what both use; elsewhere through an evaluator of its
-own, pruned to those operations, in the same place.
+generated beside the schema declarations when a schema output is configured —
+shared by schema, query and expression outputs — or in a runtime output root's
+`pgsid` support directory when there is no schema output, whenever a numeric is
+used. Each copy of the module accepts values made by any other, so a value read
+through one query can be sent through another. The module computes with the
+evaluator's numeric operations: through the shared evaluator where checks or
+expressions need one, pruned to what all of them use; elsewhere through an
+evaluator of its own, pruned to those operations, in the same place.
 
 ## Sending and reading
 

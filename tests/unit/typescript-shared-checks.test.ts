@@ -163,6 +163,11 @@ it("shares one module of a table's checks between the queries that write it", as
   expect(shared.exported).toEqual(
     expect.arrayContaining(['encodeInt', 'encodeBigint', 'decodeText', 'encodedBytesRefusal']),
   )
+  // The queries output shares the schema output's evaluator rather than writing a copy of its own.
+  expect((await files(queriesDirectory)).filter((path) => path.includes('/evaluator/'))).toEqual([])
+  expect(imports(checks, await readFile(checks, 'utf8')).get('_checkRust')).toBe(
+    join(root, 'gen/schema/pgsid/evaluator/checks.ts'),
+  )
   // The module declares the table's checks and the CHECK result types once, exporting what the
   // queries call and the types; the public validators the queries do not call are left out.
   const sharedChecks = declarations(await readFile(checks, 'utf8'))
@@ -334,8 +339,8 @@ ${json}`
   const generated = (await files(join(root, 'gen/schema'))).map((path) =>
     path.slice(join(root, 'gen/schema').length + 1),
   )
-  expect(generated.filter((path) => path.includes('check-rust/checks.ts'))).toEqual([
-    'pgsid/check-rust/checks.ts',
+  expect(generated.filter((path) => path.includes('evaluator/checks.ts'))).toEqual([
+    'pgsid/evaluator/checks.ts',
   ])
   expect(generated.filter((path) => path.includes('checks-rust'))).toEqual([])
   // Each schema's checks re-export the CHECK result types the support directory declares once,
@@ -344,7 +349,7 @@ ${json}`
     const path = join(root, 'gen/schema', schema, 'checks.ts')
     const source = await readFile(path, 'utf8')
     expect(imports(path, source).get('_checkRust')).toBe(
-      join(root, 'gen/schema/pgsid/check-rust/checks.ts'),
+      join(root, 'gen/schema/pgsid/evaluator/checks.ts'),
     )
     expect(
       declarations(source).declared.filter((name) =>

@@ -273,6 +273,61 @@ export function arrayNumericOutput(input: checkruntime.NumericValue): checkrunti
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
+export function int84gtP7f5(left: checkruntime.Int8Value, right: checkruntime.Int4Value): checkruntime.BoolValue {
+    let unresolvedFlavor: number = 0;
+    if (left.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (right.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
+    }
+    if (left.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (right.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
+    }
+    if (left.kind === "Error") {
+        const error: checkruntime.SqlError = left.value;
+        return { kind: "Error", value: error };
+    }
+    if (right.kind === "Error") {
+        const error: checkruntime.SqlError = right.value;
+        return { kind: "Error", value: error };
+    }
+    if (checkruntime.equalInt8Value(left, { kind: "Null" }) || checkruntime.equalInt4Value(right, { kind: "Null" })) {
+        return { kind: "Null" };
+    }
+    let conditionFlavor3634: number = unresolvedFlavor;
+    if (left.kind === "Unknown") {
+        if (conditionFlavor3634 < 1) {
+            conditionFlavor3634 = langruntime.checkedI32(1);
+        }
+    }
+    if (left.kind === "Unimplemented") {
+        conditionFlavor3634 = langruntime.checkedI32(2);
+    }
+    if (right.kind === "Unknown") {
+        if (conditionFlavor3634 < 1) {
+            conditionFlavor3634 = langruntime.checkedI32(1);
+        }
+    }
+    if (right.kind === "Unimplemented") {
+        conditionFlavor3634 = langruntime.checkedI32(2);
+    }
+    if ((checkruntime.equalInt8Value(left, { kind: "Unknown" }) || checkruntime.equalInt8Value(left, { kind: "Unimplemented" })) || (checkruntime.equalInt4Value(right, { kind: "Unknown" }) || checkruntime.equalInt4Value(right, { kind: "Unimplemented" }))) {
+        return checkruntime.boolUnresolved(conditionFlavor3634);
+    }
+    if (left.kind === "Value") {
+        const leftValue: bigint = langruntime.checkedI64(left.value);
+        if (right.kind === "Value") {
+            const rightValue: number = langruntime.checkedI32(right.value);
+            const wideRight: bigint = BigInt(langruntime.checkedI32(rightValue));
+            return { kind: "Value", value: leftValue > wideRight };
+        }
+    }
+    return checkruntime.boolUnresolved(unresolvedFlavor);
+}
 export function int8pl1v1h(left: checkruntime.Int8Value, right: checkruntime.Int8Value): checkruntime.Int8Value {
     let unresolvedFlavor: number = 0;
     if (left.kind === "Unknown") {

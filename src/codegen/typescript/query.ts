@@ -193,6 +193,7 @@ export function renderTypescriptQueryChecksModule(
   config: Config,
   catalog: CatalogSnapshot,
   uses: readonly TypescriptCheckModuleUse[],
+  evaluatorModuleSpecifier = './evaluator/checks.js',
 ):
   | {
       readonly kind: 'rendered'
@@ -222,7 +223,7 @@ export function renderTypescriptQueryChecksModule(
     catalog,
     tables,
     domains,
-    './check-rust/checks.js',
+    evaluatorModuleSpecifier,
     true,
   )
   const statements = synthesizedStatements(rendered.checks)

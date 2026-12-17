@@ -39,12 +39,12 @@ export const typescriptNumericDeclaration = numericDeclaration(
   '_PgsidNumericError',
 )
 
-// The module emitted as pgsid/numeric.ts, reading the evaluator in pgsid/check-rust: the
+// The module emitted as pgsid/numeric.ts, reading the evaluator in pgsid/evaluator: the
 // directory's CHECK evaluator where its checks need one, else the evaluator the asset build
-// prunes to what this module uses. A value from another copy of this module, as each runtime
-// directory has its own, is recognised by its registered symbol.
-export const typescriptNumericModule = `import * as operations from "./check-rust/pg_catalog/operations.js";
-import * as runtime from "./check-rust/checkruntime/runtime.js";
+// prunes to what this module uses. A value from another copy of this module, as outputs without a
+// schema each have their own, is recognised by its registered symbol.
+export const typescriptNumericModule = `import * as operations from "./evaluator/pg_catalog/operations.js";
+import * as runtime from "./evaluator/checkruntime/runtime.js";
 ${numericDeclaration('PgsidNumeric', 'PgsidNumericResult', 'PgsidNumericError').replace(/^(interface|type) /gmu, 'export $1 ')}
 const numericBrand = Symbol.for("pgsid.numeric");
 const numericTexts = new WeakMap<object, string>();
@@ -187,7 +187,7 @@ export function typescriptNumericArtifacts(evaluator = true): TypescriptNumericF
   return [
     { path: 'numeric.ts', content: typescriptNumericModule },
     ...(evaluator
-      ? typescriptNumericFiles().map((file) => ({ ...file, path: `check-rust/${file.path}` }))
+      ? typescriptNumericFiles().map((file) => ({ ...file, path: `evaluator/${file.path}` }))
       : []),
   ].map((file) => ({ ...file, content: withGeneratedHeader('typescript', file.content) }))
 }

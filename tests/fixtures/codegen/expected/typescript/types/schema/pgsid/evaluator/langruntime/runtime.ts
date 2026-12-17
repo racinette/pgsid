@@ -322,6 +322,9 @@ export // How many times a function has answered unknown for a length the engine
 // that reads it before and after knows whether its unknown is that refusal, which no value it
 // returns says.
 let engineLengthRefusals = 0;
+export function engineLengthRefused(): number {
+    return engineLengthRefusals;
+}
 export // A function's answer where its evaluation met that refusal; anything else it throws is a fault.
 function beyondEngineLength<T>(cause: unknown, unknown: T): T {
     if (!(cause instanceof EngineLengthLimit))
@@ -428,6 +431,11 @@ export function f64FromText(value: string, fallback: number): number {
     if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/u.test(value))
         return fallback;
     return Number(value);
+}
+export function f64FromI64Bits(value: bigint): number {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigInt64(0, checkedI64(value));
+    return view.getFloat64(0);
 }
 export // The kernels' exact base-10000 digit arithmetic on BigInt. Digits are most significant first,
 // and results keep the lengths the Rust reference implementation returns.

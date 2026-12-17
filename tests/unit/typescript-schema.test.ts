@@ -136,10 +136,10 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/checks.ts',
       '/generated/public/index.d.ts',
       '/generated/pgsid/check-runtime.ts',
-      '/generated/pgsid/check-rust/checks.ts',
-      '/generated/pgsid/check-rust/pg_catalog/operations.ts',
-      '/generated/pgsid/check-rust/checkruntime/runtime.ts',
-      '/generated/pgsid/check-rust/langruntime/runtime.ts',
+      '/generated/pgsid/evaluator/checks.ts',
+      '/generated/pgsid/evaluator/pg_catalog/operations.ts',
+      '/generated/pgsid/evaluator/checkruntime/runtime.ts',
+      '/generated/pgsid/evaluator/langruntime/runtime.ts',
     ])
     expect(artifacts['/generated/helpers.d.ts']).toContain('export type InferInsert')
     expect(artifacts['/generated/public/enums.d.ts']).toContain(

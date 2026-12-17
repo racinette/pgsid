@@ -1322,6 +1322,11 @@ expression handled and another not; the suites mostly take one feature at a time
       module now share one evaluator copy instead of duplicating it per root; a Go AST test in
       `go-shared-evaluator` verifies that no exported generated declaration references evaluator
       types.
+- [x] Rename the generated TypeScript CHECK evaluator directory from `pgsid/check-rust/` to
+      `pgsid/evaluator/` (matching Go and Rust) and share one `pgsid/evaluator/` and
+      `pgsid/numeric.ts` under the schema output across schema, query and expression outputs when
+      a schema output is configured (falling back to each runtime root's `pgsid/` when there is no
+      schema output).
 
 ## After the release (not planned)
 

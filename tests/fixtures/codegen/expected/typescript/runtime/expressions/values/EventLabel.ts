@@ -2,8 +2,8 @@
 import type { EventLabelParams, EventLabelValue, EventLabelError } from "../../../types/expressions/values/EventLabel.js";
 export type { EventLabelParams, EventLabelValue, EventLabelError } from "../../../types/expressions/values/EventLabel.js";
 import * as pgsid from "../pgsid/queryable.js";
-import * as _checkRust from "../pgsid/check-rust/checks.js";
-import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
+import * as _checkRust from "../../../types/schema/pgsid/evaluator/checks.js";
+import * as _checkRustOperations from "../../../types/schema/pgsid/evaluator/pg_catalog/operations.js";
 import * as _pgsidRuntime from "../pgsid/runtime.js";
 export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelValue, EventLabelError> {
     const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeText(params["state"], "state"));

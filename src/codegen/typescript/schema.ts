@@ -61,9 +61,16 @@ export interface TypescriptSchemaDiagnostic {
   message: string
 }
 
+export interface TypescriptSchemaEvaluatorUse {
+  parts: readonly CheckRustParts[]
+  consumers: readonly CheckTypescriptConsumer[]
+  numeric: boolean
+}
+
 export interface TypescriptSchemaArtifacts {
   artifacts: readonly TypescriptSchemaArtifact[]
   diagnostics: readonly TypescriptSchemaDiagnostic[]
+  evaluatorUse?: TypescriptSchemaEvaluatorUse
 }
 
 export interface RenderTypescriptSchemaArtifactsOptions {
@@ -72,6 +79,9 @@ export interface RenderTypescriptSchemaArtifactsOptions {
   domains?: SchemaDomainLiterals
   jsonSchemasDirectory?: string
   emitJsonSchemaTypes?: boolean
+  // Omit pgsid/evaluator and pgsid/numeric.ts and return what they need so the target can write
+  // one evaluator shared by schema, query and expression outputs.
+  deferEvaluator?: boolean
 }
 
 // A schema's checks module: its tables' and domains' validations and evaluations.
@@ -189,7 +199,7 @@ export function renderTypescriptSchemaArtifacts(
         },
       ],
     }
-  const evaluatorEntry = join(support, 'check-rust', 'checks.ts')
+  const evaluatorEntry = join(support, 'evaluator', 'checks.ts')
   const runtimeHelpersModule = join(support, 'runtime.ts')
   // The CHECK result types, which every schema's checks name and re-export, and the helpers their
   // checks share.
@@ -385,7 +395,7 @@ export function renderTypescriptSchemaArtifacts(
         source: module.content,
         prefix: typescriptModuleSpecifier(module.path, evaluatorEntry).replace(/checks\.js$/u, ''),
       })),
-      { source: sharing.shared, prefix: './check-rust/' },
+      { source: sharing.shared, prefix: './evaluator/' },
     )
   }
   // The codecs and zod helpers the schemas' zod modules call, written once beside the schemas.
@@ -396,22 +406,28 @@ export function renderTypescriptSchemaArtifacts(
     })
   // Numerics are made and computed with the numeric module, written once beside the schemas.
   const numeric = artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content))
-  // One evaluator for every schema's checks and the numeric module, pruned to what they call.
-  const evaluator = checkParts.length
-    ? renderTypescriptEvaluator(
-        checkParts,
-        [
-          ...evaluated,
-          ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
-        ],
-        checkRustParses(catalog),
-      )
-    : []
-  for (const artifact of evaluator)
-    artifacts.push({ path: join(support, 'check-rust', artifact.path), content: artifact.content })
-  if (numeric)
-    for (const artifact of typescriptNumericArtifacts(!evaluator.length))
-      artifacts.push({ path: join(support, artifact.path), content: artifact.content })
+  const evaluatorUse: TypescriptSchemaEvaluatorUse | undefined =
+    options.deferEvaluator && (checkParts.length || numeric)
+      ? { parts: checkParts, consumers: evaluated, numeric }
+      : undefined
+  if (!options.deferEvaluator) {
+    // One evaluator for every schema's checks and the numeric module, pruned to what they call.
+    const evaluator = checkParts.length
+      ? renderTypescriptEvaluator(
+          checkParts,
+          [
+            ...evaluated,
+            ...(numeric ? [{ source: typescriptNumericModule, prefix: './evaluator/' }] : []),
+          ],
+          checkRustParses(catalog),
+        )
+      : []
+    for (const artifact of evaluator)
+      artifacts.push({ path: join(support, 'evaluator', artifact.path), content: artifact.content })
+    if (numeric)
+      for (const artifact of typescriptNumericArtifacts(!evaluator.length))
+        artifacts.push({ path: join(support, artifact.path), content: artifact.content })
+  }
   // A schema's directory may be the support directory, whose files no schema's may take.
   const paths = new Set<string>()
   for (const { path } of artifacts) {
@@ -425,7 +441,7 @@ export function renderTypescriptSchemaArtifacts(
   }
   return diagnostics.some((item) => item.severity === 'error')
     ? { artifacts: [], diagnostics }
-    : { artifacts, diagnostics }
+    : { artifacts, diagnostics, ...(evaluatorUse ? { evaluatorUse } : {}) }
 }
 
 const renderRelations = (

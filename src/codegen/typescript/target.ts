@@ -1,3 +1,4 @@
+import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { renderTypescriptEvaluator } from './evaluator.js'
 import picomatch from 'picomatch'
 import ts from 'typescript'
@@ -46,23 +47,34 @@ interface OutputRoute {
   types: string
   runtime?: string
 }
-// What a render of a query or expression file needs of the support directory of its runtime output
-// root, which every file routed to that root shares: the query support module, the validation
-// errors it re-exports, the numeric module, the checks module with the checks of what the files
-// write, and the CHECK evaluator with every check the files call and what each file imports of it.
-interface TypescriptSupportUse {
-  root: string
-  validation: boolean
-  numeric: boolean
-  checkModule: TypescriptCheckModuleUse[]
-  // What the files call of the shared runtime helpers.
-  runtimeHelpers: string[]
-  checks: { parts: CheckRustParts[]; consumers: CheckTypescriptConsumer[] } | null
-}
-// The support directory of a runtime output root.
+// What a render needs of a support directory: either a runtime root's support modules (queryable,
+// checks, runtime helpers) or a schema output's evaluator and numeric use, merged into one shared
+// evaluator under the schema output where configured, else per runtime root.
+type TypescriptSupportUse =
+  | {
+      kind: 'runtime'
+      root: string
+      validation: boolean
+      numeric: boolean
+      checkModule: TypescriptCheckModuleUse[]
+      // What the files call of the shared runtime helpers.
+      runtimeHelpers: string[]
+      checks: { parts: CheckRustParts[]; consumers: CheckTypescriptConsumer[] } | null
+    }
+  | {
+      kind: 'schema'
+      root: string
+      numeric: boolean
+      checks: {
+        parts: readonly CheckRustParts[]
+        consumers: readonly CheckTypescriptConsumer[]
+      } | null
+    }
+// The support directory of an output root.
 const supportDirectory = (root: string): string => join(root, 'pgsid')
-const checkRustEntry = (root: string): string =>
-  join(supportDirectory(root), 'check-rust', 'checks.ts')
+const evaluatorEntry = (root: string): string =>
+  join(supportDirectory(root), 'evaluator', 'checks.ts')
+const numericModule = (root: string): string => join(supportDirectory(root), 'numeric.ts')
 // The checks of the tables and domains the root's queries write, which they import.
 const checksModule = (root: string): string => join(supportDirectory(root), 'checks.ts')
 // The codecs, parameter readers and other helpers the root's files share.
@@ -80,6 +92,9 @@ export function createTypescriptCodegenTarget(
   const routes = outputRoutes(config)
   const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
+  // Where the CHECK evaluator and numeric module live: under the schema output where one is
+  // configured, so schema, queries and expressions share one copy; else under each runtime root.
+  const evaluatorRootFor = (root: string): string => schemaOutDir ?? root
   const jsonRuntime = target.jsonSchemas.runtime
     ? resolve(baseDirectory, target.jsonSchemas.runtime.outDir)
     : undefined
@@ -155,6 +170,7 @@ export function createTypescriptCodegenTarget(
       if (resolve(typesDirectory) === resolve(runtimeDirectory))
         return failure('TypeScript types and runtime must use different module destinations')
       const root = runtimeRoot(route.outputs) ?? runtimeDirectory
+      const evalRoot = evaluatorRootFor(root)
       const helper = join(supportDirectory(root), 'queryable.ts')
       try {
         const results = analyses.map((analysis) => {
@@ -176,11 +192,8 @@ export function createTypescriptCodegenTarget(
             typesModuleSpecifier: typescriptModuleSpecifier(runtime, types),
             typesQueryableModuleSpecifier: typescriptModuleSpecifier(types, helper),
             queryableModuleSpecifier: typescriptModuleSpecifier(runtime, helper),
-            numericModuleSpecifier: typescriptModuleSpecifier(
-              runtime,
-              join(supportDirectory(root), 'numeric.ts'),
-            ),
-            checkRustModuleSpecifier: typescriptModuleSpecifier(runtime, checkRustEntry(root)),
+            numericModuleSpecifier: typescriptModuleSpecifier(runtime, numericModule(evalRoot)),
+            checkRustModuleSpecifier: typescriptModuleSpecifier(runtime, evaluatorEntry(evalRoot)),
             runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
               runtime,
               runtimeHelpersModule(root),
@@ -202,7 +215,7 @@ export function createTypescriptCodegenTarget(
                   parts: rendered.checkRustParts,
                   consumer: {
                     source: rendered.runtime ?? '',
-                    prefix: checkRustPrefix(runtime, root),
+                    prefix: evaluatorPrefix(runtime, evalRoot),
                   },
                 }
               : null,
@@ -326,17 +339,17 @@ export function createTypescriptCodegenTarget(
               join(jsonTypesDirectory, 'index.d.ts'),
             ),
             typesModuleSpecifier: runtime ? typescriptModuleSpecifier(runtime, types) : undefined,
-            // Every query of the root shares one evaluator, translated and pruned with the root's
-            // support directory.
+            // Every query shares one evaluator: the schema output's where configured, else the
+            // root's own support directory.
             ...(runtime && root
               ? {
                   checkRustModuleSpecifier: typescriptModuleSpecifier(
                     runtime,
-                    checkRustEntry(root),
+                    evaluatorEntry(evaluatorRootFor(root)),
                   ),
                   numericModuleSpecifier: typescriptModuleSpecifier(
                     runtime,
-                    join(supportDirectory(root), 'numeric.ts'),
+                    numericModule(evaluatorRootFor(root)),
                   ),
                   checksModuleSpecifier: typescriptModuleSpecifier(runtime, checksModule(root)),
                   runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
@@ -382,7 +395,7 @@ export function createTypescriptCodegenTarget(
                     parts: rendered.checkRustParts,
                     consumer: {
                       source: rendered.runtime ?? '',
-                      prefix: checkRustPrefix(runtime, root),
+                      prefix: evaluatorPrefix(runtime, evaluatorRootFor(root)),
                     },
                   }
                 : null,
@@ -413,100 +426,149 @@ export function createTypescriptCodegenTarget(
       }
     },
     ...(sharedJsonOutput ? { renderSupport: renderShared } : {}),
-    // Each runtime output root's support directory, from what every file routed to it uses.
+    // Each runtime output root's support modules, and one shared CHECK evaluator and numeric
+    // module per evaluator root (the schema output where configured, else each runtime root).
     renderShared(uses) {
-      const roots = new Map<string, TypescriptSupportUse[]>()
-      for (const use of uses) roots.set(use.root, [...(roots.get(use.root) ?? []), use])
-      const rendered = [...roots].map(([root, used]) => {
+      type RuntimeUse = Extract<TypescriptSupportUse, { kind: 'runtime' }>
+      const runtimeRoots = new Map<string, RuntimeUse[]>()
+      for (const use of uses)
+        if (use.kind === 'runtime')
+          runtimeRoots.set(use.root, [...(runtimeRoots.get(use.root) ?? []), use])
+      const evaluatorGroups = new Map<
+        string,
+        {
+          kind: 'schema' | 'runtime'
+          parts: CheckRustParts[]
+          consumers: CheckTypescriptConsumer[]
+          numeric: boolean
+        }
+      >()
+      const groupFor = (root: string, kind: 'schema' | 'runtime') => {
+        let group = evaluatorGroups.get(root)
+        if (!group) {
+          group = { kind, parts: [], consumers: [], numeric: false }
+          evaluatorGroups.set(root, group)
+        } else if (kind === 'schema') group.kind = 'schema'
+        return group
+      }
+      for (const use of uses) {
+        if (use.kind !== 'schema') continue
+        const group = groupFor(use.root, 'schema')
+        group.numeric ||= use.numeric
+        if (use.checks) {
+          group.parts.push(...use.checks.parts)
+          group.consumers.push(...use.checks.consumers)
+        }
+      }
+      const artifacts: { kind: string; path: string; content: string }[] = []
+      const diagnostics: CodegenDiagnostic[] = []
+      for (const [root, used] of runtimeRoots) {
         const support = supportDirectory(root)
+        const evalRoot = evaluatorRootFor(root)
+        const evalEntry = evaluatorEntry(evalRoot)
         const helper = join(support, 'queryable.ts')
         const numeric = used.some((use) => use.numeric)
         // The checks of what the root's queries write, once for all of them.
         const checkUses = used.flatMap((use) => use.checkModule)
+        const checksPath = checksModule(root)
+        const checksEvaluatorSpecifier = typescriptModuleSpecifier(checksPath, evalEntry)
         let shared: ReturnType<typeof renderTypescriptQueryChecksModule> | null = null
         try {
           shared =
             checkUses.length && options.catalog
-              ? renderTypescriptQueryChecksModule(config, options.catalog, checkUses)
+              ? renderTypescriptQueryChecksModule(
+                  config,
+                  options.catalog,
+                  checkUses,
+                  checksEvaluatorSpecifier,
+                )
               : null
         } catch (error) {
           if (!(error instanceof InvalidTypeMappingError)) throw error
-          return { artifacts: [], diagnostics: failure(error.message).diagnostics }
+          diagnostics.push(...failure(error.message).diagnostics)
+          continue
+        }
+        if (shared?.kind === 'collision') {
+          diagnostics.push(
+            collision(
+              `${shared.sources[0]} and ${shared.sources[1]} both generate the TypeScript name ${shared.name} in ${normalizePath(relative(baseDirectory, checksPath))}, the checks module of the queries`,
+            ),
+          )
+          continue
         }
         // The helpers the root's files call, once for all of them.
+        const helpersPath = runtimeHelpersModule(root)
+        const helpersEvaluatorSpecifier = typescriptModuleSpecifier(helpersPath, evalEntry)
         const helperNames = new Set(used.flatMap((use) => use.runtimeHelpers))
-        const helpers = helperNames.size ? renderTypescriptRuntimeHelpers(helperNames) : null
-        if (shared?.kind === 'collision')
-          return {
-            artifacts: [],
-            diagnostics: [
-              collision(
-                `${shared.sources[0]} and ${shared.sources[1]} both generate the TypeScript name ${shared.name} in ${normalizePath(relative(baseDirectory, checksModule(root)))}, the checks module of the queries`,
-              ),
-            ],
+        const helpers = helperNames.size
+          ? renderTypescriptRuntimeHelpers(helperNames, {
+              evaluator: helpersEvaluatorSpecifier,
+              numeric: typescriptModuleSpecifier(helpersPath, numericModule(evalRoot)),
+            })
+          : null
+        const group = groupFor(evalRoot, schemaOutDir === evalRoot ? 'schema' : 'runtime')
+        group.numeric ||= numeric
+        if (shared?.rustParts) {
+          group.parts.push(shared.rustParts)
+          group.consumers.push({
+            source: shared.source,
+            prefix: checksEvaluatorSpecifier.replace(/checks\.js$/u, ''),
+          })
+        }
+        for (const use of used)
+          if (use.checks) {
+            group.parts.push(...use.checks.parts)
+            group.consumers.push(...use.checks.consumers)
           }
-        const checks = [
-          ...(shared?.rustParts
-            ? [
-                {
-                  parts: [shared.rustParts],
-                  consumers: [{ source: shared.source, prefix: './check-rust/' }],
-                },
-              ]
-            : []),
-          ...used.flatMap((use) => (use.checks ? [use.checks] : [])),
-        ]
+        if (helpers)
+          group.consumers.push({
+            source: helpers,
+            prefix: helpersEvaluatorSpecifier.replace(/checks\.js$/u, ''),
+          })
+        artifacts.push(
+          {
+            kind: 'runtime',
+            path: helper,
+            content: renderTypescriptQueryHelpers(
+              jsonRuntime && used.some((use) => use.validation)
+                ? typescriptModuleSpecifier(helper, join(jsonRuntime, 'pgsid', 'validation.ts'))
+                : undefined,
+            ),
+          },
+          ...(shared ? [{ kind: 'runtime', path: checksPath, content: shared.source }] : []),
+          ...(helpers ? [{ kind: 'runtime', path: helpersPath, content: helpers }] : []),
+        )
+      }
+      const parses = options.catalog ? checkRustParses(options.catalog) : undefined
+      for (const [evalRoot, group] of evaluatorGroups) {
+        const support = supportDirectory(evalRoot)
         const consumers = [
-          ...(helpers ? [{ source: helpers, prefix: './check-rust/' }] : []),
-          ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
+          ...group.consumers,
+          ...(group.numeric ? [{ source: typescriptNumericModule, prefix: './evaluator/' }] : []),
         ]
         // One evaluator for the root's checks, pruned to what its files and the numeric module
         // call.
-        const evaluator = checks.length
-          ? renderTypescriptEvaluator(
-              checks.flatMap((item) => item.parts),
-              [...checks.flatMap((item) => item.consumers), ...consumers],
-            ).map((artifact) => ({
-              kind: 'runtime',
-              path: join(support, 'check-rust', artifact.path),
+        const evaluator = group.parts.length
+          ? renderTypescriptEvaluator(group.parts, consumers, parses).map((artifact) => ({
+              kind: group.kind,
+              path: join(support, 'evaluator', artifact.path),
               content: artifact.content,
             }))
           : []
-        return {
-          artifacts: [
-            {
-              kind: 'runtime',
-              path: helper,
-              content: renderTypescriptQueryHelpers(
-                jsonRuntime && used.some((use) => use.validation)
-                  ? typescriptModuleSpecifier(helper, join(jsonRuntime, 'pgsid', 'validation.ts'))
-                  : undefined,
-              ),
-            },
-            ...(shared
-              ? [{ kind: 'runtime', path: checksModule(root), content: shared.source }]
-              : []),
-            ...(helpers
-              ? [{ kind: 'runtime', path: runtimeHelpersModule(root), content: helpers }]
-              : []),
-            ...evaluator,
-            // The numeric module, once a file of the root reads a numeric, with an evaluator of
-            // its own only where no check needs one.
-            ...(numeric
-              ? typescriptNumericArtifacts(!evaluator.length).map((artifact) => ({
-                  kind: 'runtime',
-                  path: join(support, artifact.path),
-                  content: artifact.content,
-                }))
-              : []),
-          ],
-          diagnostics: [],
-        }
-      })
-      return {
-        artifacts: rendered.flatMap((item) => item.artifacts),
-        diagnostics: rendered.flatMap((item) => item.diagnostics),
+        artifacts.push(
+          ...evaluator,
+          // The numeric module, once any file reads a numeric, with an evaluator of its own only
+          // where no check needs one.
+          ...(group.numeric
+            ? typescriptNumericArtifacts(!evaluator.length).map((artifact) => ({
+                kind: group.kind,
+                path: join(support, artifact.path),
+                content: artifact.content,
+              }))
+            : []),
+        )
       }
+      return { artifacts, diagnostics }
     },
     ...(schemaOutDir
       ? {
@@ -526,6 +588,7 @@ export function createTypescriptCodegenTarget(
                 ...(input.domains ? { domains: input.domains } : {}),
                 jsonSchemasDirectory: jsonTypes,
                 emitJsonSchemaTypes: !sharedJsonOutput,
+                deferEvaluator: true,
               },
             )
             return {
@@ -534,15 +597,30 @@ export function createTypescriptCodegenTarget(
                 ...diagnostic,
                 queryId: '<schema>',
               })),
+              shared: rendered.evaluatorUse
+                ? [
+                    {
+                      kind: 'schema',
+                      root: schemaOutDir,
+                      numeric: rendered.evaluatorUse.numeric,
+                      checks: rendered.evaluatorUse.parts.length
+                        ? {
+                            parts: rendered.evaluatorUse.parts,
+                            consumers: rendered.evaluatorUse.consumers,
+                          }
+                        : null,
+                    },
+                  ]
+                : [],
             }
           },
         }
       : {}),
   }
 }
-// The specifier prefix under which a runtime file reaches the evaluator of its root.
-const checkRustPrefix = (runtime: string, root: string): string =>
-  typescriptModuleSpecifier(runtime, checkRustEntry(root)).replace(/checks\.js$/u, '')
+// The specifier prefix under which a runtime file reaches its evaluator.
+const evaluatorPrefix = (runtime: string, evalRoot: string): string =>
+  typescriptModuleSpecifier(runtime, evaluatorEntry(evalRoot)).replace(/checks\.js$/u, '')
 // A file's use of its root's support directory, from what each of its renders needs.
 const supportUse = (
   root: string,
@@ -556,6 +634,7 @@ const supportUse = (
 ): TypescriptSupportUse => {
   const checks = results.flatMap((result) => (result.checkRust ? [result.checkRust] : []))
   return {
+    kind: 'runtime',
     root,
     validation,
     numeric: results.some((result) => result.usesNumeric),

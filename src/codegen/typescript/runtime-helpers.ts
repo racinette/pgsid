@@ -166,12 +166,17 @@ const parsedStatements = (source: string): ts.Statement[] => {
 
 export const parsedHelpers = (): ts.Statement[] => parsedStatements(zodHelpers)
 
-// The helpers, with what they import from beside them in the support directory: the query support
-// module, the evaluator, the numeric module and zod.
-const helperStatements = (): ts.Statement[] => [
+export interface TypescriptRuntimeHelperSpecifiers {
+  evaluator?: string
+  numeric?: string
+}
+
+// The helpers, with what they import from the support directory: the query support module beside
+// them, the evaluator, the numeric module and zod.
+const helperStatements = (specifiers: TypescriptRuntimeHelperSpecifiers = {}): ts.Statement[] => [
   namespaceImport('pgsid', './queryable.js'),
-  namespaceImport('_checkRust', './check-rust/checks.js'),
-  namespaceImport('_numeric', './numeric.js'),
+  namespaceImport('_checkRust', specifiers.evaluator ?? './evaluator/checks.js'),
+  namespaceImport('_numeric', specifiers.numeric ?? './numeric.js'),
   factory.createImportDeclaration(
     undefined,
     factory.createImportClause(
@@ -235,9 +240,12 @@ export const runtimeHelpersUsed = (source: string): string[] =>
 
 // The shared module: what the output's modules call of the helpers and what that reaches, with
 // the JSON and numeric helper types its declarations name, exported with every type it keeps.
-export const renderTypescriptRuntimeHelpers = (names: ReadonlySet<string>): string => {
+export const renderTypescriptRuntimeHelpers = (
+  names: ReadonlySet<string>,
+  specifiers?: TypescriptRuntimeHelperSpecifiers,
+): string => {
   const statements = parsedStatements(
-    withTypescriptJsonValue(printSharedFile(helperStatements(), names)),
+    withTypescriptJsonValue(printSharedFile(helperStatements(specifiers), names)),
   )
   // The imports open the module, ahead of the helper types.
   return printSharedFile(
