@@ -1,3 +1,4 @@
+import { typeNamed } from '../catalog/type-lookup.js'
 import type { CompositeTypeGraph, StoredRowCoercionContext } from '../catalog/types.js'
 
 type Fields = Record<string, unknown>
@@ -86,11 +87,7 @@ export function alignStoredRowCoercions(
     if (!Array.isArray(parts)) return null
     const names = parts.map((n) => fields(fields(n)?.['String'])?.['sval'])
     if (!names.every((n) => typeof n === 'string')) return null
-    const matches = graph.definitions.filter((n) =>
-      names.length === 2
-        ? n.schema === names[0] && n.name === names[1]
-        : names.length === 1 && n.name === names[0],
-    )
+    const matches = graph.definitions.filter((n) => typeNamed(names as string[], n))
     if (matches.length !== 1) return null
     const value = physical(matches[0]!.identity),
       bounds = type?.['arrayBounds']

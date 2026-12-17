@@ -164,7 +164,6 @@ export const goCheckColumnType = (
         column.typeName,
         goCheckTypeConfig(config, context),
         goCheckTypeCatalog(catalog, context),
-        table.schema,
         column.typeOid,
         goCheckLocalContext(context),
       )
@@ -180,7 +179,6 @@ export const goCheckDomainType = (
     `${domain.schema}.${domain.name}`,
     goCheckTypeConfig(config, context),
     goCheckTypeCatalog(catalog, context),
-    domain.schema,
     domain.oid,
     goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
   )
@@ -208,7 +206,6 @@ const goCheckColumnBase = (
     column.typeName,
     goWithoutDomainTypes(config),
     schemaTypes ? catalog : goCheckTypeCatalog(catalog, context),
-    table.schema,
     column.typeOid,
     schemaTypes ? context : goCheckLocalContext(context),
   ).type
@@ -225,7 +222,6 @@ const goCheckDomainBase = (
     `${domain.schema}.${domain.name}`,
     goWithoutDomainTypes(config),
     goCheckTypeCatalog(catalog, context),
-    domain.schema,
     domain.oid,
     goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
   ).type
@@ -794,7 +790,6 @@ export function renderGoSchemaCheckArtifacts(
               type,
               goWithoutDomainTypes(config),
               goCheckTypeCatalog(catalog, context),
-              undefined,
               undefined,
               goCheckSchemaTypes(config, context) ? context : goCheckLocalContext(context),
             ).type

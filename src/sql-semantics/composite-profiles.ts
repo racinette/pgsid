@@ -1,3 +1,4 @@
+import { isBuiltinTypeName } from '../catalog/type-lookup.js'
 import { parseIfSql } from '../sql-parser.js'
 import type {
   CompositeTypeGraph,
@@ -136,11 +137,12 @@ function indexedNames(index: GraphIndex, name: string): string[] | null {
   return parts
 }
 
-// The definitions a name of one or two parts names, in the graph's order.
+// The definitions a name of one or two parts names, in the graph's order. An unqualified name of a
+// type pg_catalog has is that type, which the graph does not hold.
 const named = (index: GraphIndex, parts: readonly string[]): readonly CompositeTypeDefinition[] =>
   (parts.length === 2
     ? index.qualified.get(parts[0]!)?.get(parts[1]!)
-    : parts.length === 1
+    : parts.length === 1 && !isBuiltinTypeName(parts[0]!)
       ? index.named.get(parts[0]!)
       : undefined) ?? []
 

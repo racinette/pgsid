@@ -41,7 +41,6 @@ export function resolveTypescriptValueType(
       config,
       catalog,
       undefined,
-      undefined,
       context,
       dimensions.dimensions,
     )
@@ -75,7 +74,7 @@ export function resolveTypescriptValueType(
   const column = directColumn(value)
   if (!column)
     return catalog && value.resolvedType
-      ? resolveTypescriptPgType(value.resolvedType, config, catalog, undefined, undefined, context)
+      ? resolveTypescriptPgType(value.resolvedType, config, catalog, undefined, context)
       : null
   const mapping = config.sql.codegen?.typescript?.mappings.column[columnKey(column)]
   if (!mapping) {

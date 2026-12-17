@@ -16,8 +16,11 @@ type TypeName = { names?: { String?: { sval?: string } }[]; arrayBounds?: unknow
 type Cast = { typeName?: TypeName; arg?: { A_Const?: { sval?: { sval?: string } } } }
 const names = (type: TypeName | undefined): string[] =>
   type?.names?.map((part) => part.String?.sval ?? '') ?? []
+// A name is read as the snapshot prints it: an unqualified one is pg_catalog's.
 const matches = (type: readonly string[], schema: string, name: string) =>
-  type.length === 1 ? type[0] === name : type.length === 2 && type[0] === schema && type[1] === name
+  type.length === 1
+    ? schema === 'pg_catalog' && type[0] === name
+    : type.length === 2 && type[0] === schema && type[1] === name
 const parseType = (type: string): TypeName | null => {
   const parsed = parseIfSql(`SELECT NULL::${type}`)
   if (parsed === null) return null

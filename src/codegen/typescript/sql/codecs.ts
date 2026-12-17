@@ -4,6 +4,7 @@ import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import { rangeSubtype } from '../../shared/range-subtype.js'
+import { splitQualifiedName } from '../../../catalog/qualified-name.js'
 
 // Generated queries exchange every value with the server as text the driver leaves untouched, so
 // each PostgreSQL type has one public TypeScript shape and native conversions to and from it.
@@ -165,7 +166,9 @@ export const typescriptBuiltinName = (type: string): string => {
     .replace(/\([^)]*\)/gu, '')
     .replace(/\s+/gu, ' ')
     .trim()
-  const unqualified = unmodified.split('.').at(-1)?.replaceAll('"', '') ?? unmodified
+  // A type a schema of the deployment holds is no built-in type, whatever its name.
+  const { schema, name: unqualified } = splitQualifiedName(unmodified)
+  if (schema !== undefined && schema !== 'pg_catalog') return unmodified
   if (/^interval(?: |$)/u.test(unqualified)) return 'interval'
   return aliases[unqualified] ?? unqualified
 }
@@ -240,13 +243,9 @@ export function typescriptScalarCodec(type: string): TypescriptScalarCodec {
 export function typescriptDomainBase(type: string, catalog: CatalogSnapshot | undefined): string {
   const seen = new Set<string>()
   for (;;) {
-    const unmodified = type.replace(/\([^)]*\)$/u, '')
-    const parts = unmodified.split('.').map((part) => part.replaceAll('"', ''))
-    const [schema, name] =
-      parts.length > 1 ? [parts[0], parts.slice(1).join('.')] : [undefined, parts[0]]
-    const domain = catalog?.domains.find(
-      (item) => item.name === name && (schema === undefined || item.schema === schema),
-    )
+    // A name is read as the snapshot prints it: unqualified for a type of pg_catalog alone.
+    const { schema, name } = splitQualifiedName(type.replace(/\([^)]*\)$/u, ''))
+    const domain = catalog?.domains.find((item) => item.name === name && item.schema === schema)
     if (!domain || seen.has(`${domain.schema}.${domain.name}`)) return type
     seen.add(`${domain.schema}.${domain.name}`)
     type = domain.baseTypeName
@@ -270,14 +269,10 @@ export function typescriptCodec(
       setting: 'the default of one array dimension',
     }
   }
-  const unmodified = type.replace(/\([^)]*\)$/u, '')
-  const [schema, name] = unmodified.includes('.')
-    ? [unmodified.split('.')[0]!.replaceAll('"', ''), unmodified.split('.').slice(1).join('.')]
-    : [undefined, unmodified]
-  const plain = name.replaceAll('"', '')
-  const domain = catalog?.domains.find(
-    (item) => item.name === plain && (schema === undefined || item.schema === schema),
-  )
+  // A name is read as the snapshot prints it: unqualified for a type of pg_catalog alone, which
+  // no domain, range or composite of the deployment is, whatever its name.
+  const { schema, name: plain } = splitQualifiedName(type.replace(/\([^)]*\)$/u, ''))
+  const domain = catalog?.domains.find((item) => item.name === plain && item.schema === schema)
   if (domain && !seen.has(`${domain.schema}.${domain.name}`))
     return typescriptCodec(
       domain.baseTypeName,
@@ -302,7 +297,7 @@ export function typescriptCodec(
       name: item.name,
       fields: item.columns.map((field) => ({ name: field.name, type: field.typeName })),
     })),
-  ].find((item) => item.name === plain && (schema === undefined || item.schema === schema))
+  ].find((item) => item.name === plain && item.schema === schema)
   if (composite && !seen.has(`${composite.schema}.${composite.name}`)) {
     const inner = new Set([...seen, `${composite.schema}.${composite.name}`])
     return {

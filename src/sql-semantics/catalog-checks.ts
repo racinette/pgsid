@@ -1,3 +1,4 @@
+import { typeNamed } from '../catalog/type-lookup.js'
 import {
   isExpandedRowComparison,
   alignExpandedBooleanArguments,
@@ -1334,12 +1335,7 @@ function bindTableCheck(
       // Without the stored tree's facts, a type name stands for any domain of its name.
       checkedDomain: (names: readonly string[]) =>
         facts === undefined &&
-        domains.some(
-          (domain) =>
-            domain.name === names.at(-1) &&
-            (names.length === 1 || domain.schema === names.at(-2)) &&
-            domainHoldsCheck(domain, domains),
-        ),
+        domains.some((domain) => typeNamed(names, domain) && domainHoldsCheck(domain, domains)),
       routines: (names: readonly string[]) => {
         if (names.at(-2) === 'pg_catalog') return []
         const named = planningFunctions.filter(

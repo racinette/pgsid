@@ -1,3 +1,4 @@
+import { quotedIdentifier } from '../catalog/type-lookup.js'
 import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { ResolvedTable } from './types.js'
@@ -126,6 +127,11 @@ export interface ValueLineageCatalog {
   viewAsts: ReadonlyMap<string, Node>
   resolveColumnTypeName(schema: string, table: string, column: string): string | null
   resolveCanonicalTypeName(typeName: string): string
+  /**
+   * A type name printed under the search path, as the catalog snapshot prints it under an empty
+   * one: a type of pg_catalog unqualified, any other qualified by its schema.
+   */
+  snapshotTypeName(printed: string): string
   resolveOperatorIdentity(
     schema: string | undefined,
     name: string,
@@ -145,6 +151,7 @@ export const VALUE_LINEAGE_CATALOG_ONLY = [
   'resolveFunctionIdentity',
   'resolveOperatorIdentity',
   'resolveColumnDefaultExpr',
+  'snapshotTypeName',
 ] as const satisfies readonly (keyof ValueLineageCatalog)[]
 
 export class UnsupportedValueLineageError extends Error {
@@ -1125,8 +1132,17 @@ class ValueLineageAnalyzer {
       const target = this.typeName(cast.typeName)
       const parsedTarget =
         target.schema === 'pg_catalog' ? (BUILTIN_TYPE_ALIASES[target.name] ?? target.name) : null
+      // A name the statement leaves unqualified is the type the search path finds, named as the
+      // snapshot names it.
       const rendered = this.catalog.resolveCanonicalTypeName(
-        parsedTarget ?? `${target.schema ? `${target.schema}.` : ''}${target.name}`,
+        parsedTarget ??
+          (target.schema
+            ? `${target.schema}.${target.name}`
+            : this.catalog.snapshotTypeName(
+                target.name.endsWith('[]')
+                  ? `${quotedIdentifier(target.name.slice(0, -2))}[]`
+                  : quotedIdentifier(target.name),
+              )),
       )
       return {
         value: {

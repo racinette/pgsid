@@ -102,7 +102,6 @@ export const goCompositeDeclaration = (
       attribute.typeName,
       config,
       catalog,
-      composite.schema,
       attribute.typeOid,
       context,
     )

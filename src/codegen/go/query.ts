@@ -380,7 +380,6 @@ const renderQuery = (
           config,
           catalog,
           undefined,
-          undefined,
           context,
           declared.dimensions,
         )
@@ -390,14 +389,7 @@ const renderQuery = (
           )
           ? destinationType
           : { type: go.any(), imports: [] }
-        : resolveGoPgType(
-            parameterTypes[index] ?? 'unknown',
-            config,
-            catalog,
-            undefined,
-            undefined,
-            context,
-          )
+        : resolveGoPgType(parameterTypes[index] ?? 'unknown', config, catalog, undefined, context)
     if (arrayInputs.has(index + 1) && destinations.length > 1) {
       const constraints = destinations.map(
         (destination) =>
@@ -418,7 +410,6 @@ const renderQuery = (
         parameterTypes[index] ?? 'unknown',
         config,
         catalog,
-        undefined,
         undefined,
         context,
         common.length > 1 ? common : common[0]!,
@@ -655,20 +646,12 @@ const renderQuery = (
             config,
             catalog,
             undefined,
-            undefined,
             context,
             declared.dimensions,
           )
         : null) ??
       resolveGoValueType(lineage?.[index], config, schemas, catalog, context) ??
-      resolveGoPgType(
-        outputTypes[index] ?? 'unknown',
-        config,
-        catalog,
-        undefined,
-        undefined,
-        context,
-      )
+      resolveGoPgType(outputTypes[index] ?? 'unknown', config, catalog, undefined, context)
     setTypes[index] = resolved.type
     imports.push(...resolved.imports)
     addGoNullImport(

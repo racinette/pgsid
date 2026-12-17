@@ -5,7 +5,8 @@ import { factory, intersectionType, parseType, nullableType, unionType } from '.
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
-import { typescriptBuiltinName, typescriptCodec, typescriptCodecType } from './sql/codecs.js'
+import { typescriptCodec, typescriptCodecType } from './sql/codecs.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 
 export interface TypescriptTypeContext {
   inlineNative?: boolean
@@ -48,7 +49,6 @@ export function resolveTypescriptColumnType(
         column.typeName,
         config,
         catalog,
-        schema,
         column.typeOid,
         context,
         arrayMapping.dimensions,
@@ -69,14 +69,13 @@ export function resolveTypescriptColumnType(
       }
     }
   }
-  return resolveTypescriptPgType(column.typeName, config, catalog, schema, column.typeOid, context)
+  return resolveTypescriptPgType(column.typeName, config, catalog, column.typeOid, context)
 }
 
 export function resolveTypescriptPgType(
   pgType: string,
   config: Config,
   catalog?: CatalogSnapshot,
-  defaultSchema?: string,
   typeOid?: number,
   context?: TypescriptTypeContext,
   dimensions?: number | readonly number[],
@@ -84,19 +83,13 @@ export function resolveTypescriptPgType(
   const array = pgType.endsWith('[]')
   const base = array ? pgType.slice(0, -2) : pgType
   const unmodified = base.replace(/\([^)]*\)$/u, '')
-  const unqualified = typescriptBuiltinName(unmodified)
-  const sourceSchema =
-    defaultSchema ??
-    config.sql.searchPath.find((schema) =>
-      [...(catalog?.domains ?? []), ...(catalog?.enums ?? [])].some(
-        (item) => item.schema === schema && item.name === unqualified,
-      ),
-    )
-  const normalized = normalizeTypeName(unmodified, sourceSchema ?? 'public')
-  const domain = catalog?.domains.find(
-    (item) => (!array && item.oid === typeOid) || qualifiedTypeName(item) === normalized,
-  )
-  const enumeration = catalog?.enums.find((item) => qualifiedTypeName(item) === normalized)
+  // A name is read as the snapshot prints it: a type of the deployment qualified by its schema,
+  // an unqualified one pg_catalog's, whatever a schema of the deployment holds of that name.
+  const { schema, name } = splitQualifiedName(unmodified)
+  const named = (item: { schema: string; name: string }) =>
+    item.schema === schema && item.name === name
+  const domain = catalog?.domains.find((item) => (!array && item.oid === typeOid) || named(item))
+  const enumeration = catalog?.enums.find(named)
   const native = domain
     ? domainReference(domain)
     : enumeration
@@ -146,8 +139,10 @@ export function resolveTypescriptDomainBase(
   context?: TypescriptTypeContext,
 ): ResolvedTypescriptType {
   const nestedDomain = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
+  // The base as the snapshot prints it: qualified for an enum of the deployment's.
+  const printedBase = splitQualifiedName(domain.baseTypeName.replace(/\([^)]*\)$/u, ''))
   const enumeration = catalog.enums.find(
-    (item) => qualifiedTypeName(item) === normalizeTypeName(domain.baseTypeName, domain.schema),
+    (item) => item.schema === printedBase.schema && item.name === printedBase.name,
   )
   const keys = config.sql.codegen?.typescript?.brands ?? ['__brand']
   const base = nestedDomain
@@ -170,14 +165,7 @@ export function resolveTypescriptDomainBase(
           config,
           context,
         )
-      : resolveTypescriptPgType(
-          domain.baseTypeName,
-          config,
-          catalog,
-          domain.schema,
-          undefined,
-          context,
-        )
+      : resolveTypescriptPgType(domain.baseTypeName, config, catalog, undefined, context)
   if (keys.length === 0) return base
   const brand = factory.createTypeLiteralNode(
     keys.map((key) =>
@@ -203,14 +191,7 @@ const domainRepresentation = (
   const nested = catalog.domains.find((item) => item.oid === domain.baseTypeOid)
   return nested
     ? domainRepresentation(nested, catalog, config, context)
-    : resolveTypescriptPgType(
-        domain.baseTypeName,
-        config,
-        catalog,
-        domain.schema,
-        domain.baseTypeOid,
-        context,
-      )
+    : resolveTypescriptPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
 }
 
 const domainReference = (domain: DomainInfo): ResolvedTypescriptType => ({
@@ -268,14 +249,6 @@ const arrayReference = (
         })(),
       }
     : resolved
-
-const qualifiedTypeName = (value: { schema: string; name: string }): string =>
-  `${value.schema}.${value.name}`
-
-const normalizeTypeName = (name: string, schema: string): string => {
-  const normalized = name.replaceAll('"', '')
-  return normalized.includes('.') ? normalized : `${schema}.${normalized}`
-}
 
 const parenthesized = (type: ts.TypeNode): ts.TypeNode =>
   ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)

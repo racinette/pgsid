@@ -1,5 +1,6 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { printRustType, rust, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
@@ -14,8 +15,6 @@ export interface RustTypeContext {
   root?: readonly string[]
   // Module names given to schemas in place of their own.
   modules?: Readonly<Record<string, string>>
-  // The schemas an unqualified type name is looked up in, in order.
-  searchPath?: readonly string[]
 }
 
 // The module a schema's types are declared in.
@@ -284,12 +283,15 @@ export function resolveRustType(
     const element = resolveRustType(pgType.slice(0, -2), catalog, context)
     return rust.vec(rust.option(element))
   }
-  const { schema, name, domain, enumeration, composite, relation, relationFirst } = namedType(
-    pgType,
-    catalog,
-    context,
-    typeOid,
-  )
+  const {
+    schema,
+    name,
+    builtin: isBuiltin,
+    domain,
+    enumeration,
+    composite,
+    relation,
+  } = namedType(pgType, catalog, typeOid)
   if (domain) return rustDeclaredType(domain.schema, domain.name, context)
   if (enumeration) return rustDeclaredType(enumeration.schema, enumeration.name, context)
   if (composite) return rustDeclaredType(composite.schema, composite.name, context)
@@ -298,70 +300,41 @@ export function resolveRustType(
       throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
     return rustRowType(found.schema, found.name, context)
   }
-  if (relation && relationFirst) return rowType(relation)
+  if (relation) return rowType(relation)
   const range = rangeSubtype(schema, name, catalog)
   if (range) {
     const subtype = resolveRustType(range.subtype, catalog, context)
     return rustValues(context, range.kind === 'range' ? 'Range' : 'Multirange', subtype)
   }
-  const alias = builtinName(name)
+  const alias = isBuiltin ? builtinName(name) : ''
   if (alias === 'json' || alias === 'jsonb') return rustValues(context, 'Json')
   if (values[alias]) return rustValues(context, values[alias])
   const type = builtin[alias]
   if (type) return type
-  if (relation) return rowType(relation)
   throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
 }
 
 export class UnsupportedRustTypeError extends Error {}
 
-// The type a name not of an array names, as the server finds it: a domain, an enum, a composite
-// type or a relation's row type the catalog holds, its schema if the name gives one, and its name.
-// An unqualified name is the type of the first schema on the search path that has one, as the
-// server names a type it would find there unqualified, and a built-in type's before a relation's,
-// unless the search path places the relation's schema before pg_catalog, which the server
-// otherwise searches first: `relationFirst` says the relation comes before a built-in type.
-function namedType(
-  pgType: string,
-  catalog: CatalogSnapshot,
-  context: RustTypeContext,
-  typeOid?: number,
-) {
-  const unmodified = pgType.replace(/\([^)]*\)$/u, '')
-  // The dots between names, outside the quotes a name with a dot is written in.
-  const parts = (unmodified.match(/(?:"(?:[^"]|"")*"|[^."])+/gu) ?? []).map((part) =>
-    part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part,
-  )
-  const [schema, name] =
-    parts.length > 1 ? [parts[0], parts.slice(1).join('.')] : [undefined, parts[0]!]
-  const visible =
-    schema ??
-    (context.searchPath ?? ['public']).find((item) =>
-      [
-        ...catalog.domains,
-        ...catalog.enums,
-        ...catalog.compositeTypes,
-        ...rustRowTypeRelations(catalog),
-      ].some((type) => type.schema === item && type.name === name),
-    )
+// The type a name not of an array names: a domain, an enum, a composite type or a relation's row
+// type the catalog holds, its schema if the name gives one, and its name. A name is read as the
+// snapshot prints it: a type of the deployment qualified by its schema, an unqualified one
+// pg_catalog's, whatever a schema of the deployment holds of that name.
+function namedType(pgType: string, catalog: CatalogSnapshot, typeOid?: number) {
+  const { schema, name } = splitQualifiedName(pgType.replace(/\([^)]*\)$/u, ''))
   const matches = (item: { schema: string; name: string; oid?: number }) =>
     (typeOid !== undefined && item.oid === typeOid) ||
-    (item.name === name && item.schema === visible)
-  const relation = rustRowTypeRelations(catalog).find(
-    (item) => item.name === name && item.schema === visible,
-  )
-  const searchPath = context.searchPath ?? ['public']
+    (item.name === name && item.schema === schema)
   return {
     schema,
     name,
+    builtin: schema === undefined || schema === 'pg_catalog',
     domain: catalog.domains.find(matches),
     enumeration: catalog.enums.find(matches),
     composite: catalog.compositeTypes.find(matches),
-    relation,
-    relationFirst:
-      !!relation &&
-      (schema !== undefined ||
-        searchPath.indexOf(relation.schema) < searchPath.indexOf('pg_catalog')),
+    relation: rustRowTypeRelations(catalog).find(
+      (item) => item.name === name && item.schema === schema,
+    ),
   }
 }
 
@@ -384,10 +357,9 @@ export function rustDeclaredMultirangeReached(
   seen.add(key)
   const reached = (type: string, oid?: number) =>
     rustDeclaredMultirangeReached(type, catalog, context, oid, seen)
-  const { schema, name, domain, enumeration, composite, relation, relationFirst } = namedType(
+  const { schema, name, domain, enumeration, composite, relation } = namedType(
     pgType,
     catalog,
-    context,
     typeOid,
   )
   if (domain) return reached(domain.baseTypeName, domain.baseTypeOid)
@@ -396,18 +368,15 @@ export function rustDeclaredMultirangeReached(
     return composite.attributes.some((attribute) => reached(attribute.typeName, attribute.typeOid))
   const row = (found: TableInfo | ViewInfo) =>
     found.columns.some((column) => reached(column.typeName, column.typeOid))
-  if (relation && relationFirst) return row(relation)
+  if (relation) return row(relation)
   const range = rangeSubtype(schema, name, catalog)
   if (range)
     return range.kind === 'range'
       ? reached(range.subtype)
       : catalog.rangeTypes.some(
-          (item) =>
-            item.multirangeName === name &&
-            item.multirangeSchema !== 'pg_catalog' &&
-            (schema === undefined || item.multirangeSchema === schema),
+          (item) => item.multirangeName === name && item.multirangeSchema === schema,
         )
-  return !!relation && row(relation)
+  return false
 }
 
 // A domain's base type, as the domain's newtype holds it.

@@ -585,7 +585,6 @@ const renderQuery = (
             config,
             options.catalog,
             undefined,
-            undefined,
             context,
             declared.dimensions,
           )
@@ -601,7 +600,6 @@ const renderQuery = (
         outputTypes[index] ?? 'unknown',
         config,
         options.catalog,
-        undefined,
         undefined,
         context,
       )
@@ -757,7 +755,6 @@ const renderQuery = (
           config,
           options.catalog,
           undefined,
-          undefined,
           context,
           declared.dimensions,
         )
@@ -770,7 +767,6 @@ const renderQuery = (
             parameterTypes[index] ?? 'unknown',
             config,
             options.catalog,
-            undefined,
             undefined,
             context,
           )

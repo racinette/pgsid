@@ -25,6 +25,7 @@ import {
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { splitQualifiedName } from '../../catalog/qualified-name.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 // A type of the value package, which a file generated without that package's import path cannot
@@ -175,7 +176,6 @@ export function resolveGoColumnType(
         column.typeName,
         config,
         catalog,
-        schema,
         column.typeOid,
         context,
         dimensions.dimensions,
@@ -186,14 +186,13 @@ export function resolveGoColumnType(
     }
     return mapped(mapping as GoTargetTypeMapping)
   }
-  return resolveGoPgType(column.typeName, config, catalog, schema, column.typeOid, context)
+  return resolveGoPgType(column.typeName, config, catalog, column.typeOid, context)
 }
 
 export function resolveGoPgType(
   pgType: string,
   config: Config,
   catalog?: CatalogSnapshot,
-  defaultSchema?: string,
   typeOid?: number,
   context?: GoTypeContext,
   dimensions?: number | readonly number[],
@@ -206,62 +205,50 @@ export function resolveGoPgType(
       `Array dimensions cannot accompany a complete ${pgType} type mapping; map the element type instead`,
     )
   const unmodified = base.replace(/\([^)]*\)$/u, '')
-  const unqualified = unmodified.split('.').at(-1)?.replaceAll('"', '') ?? unmodified
+  // A name is read as the snapshot prints it: a type of the deployment qualified by its schema,
+  // an unqualified one pg_catalog's, whatever a schema of the deployment holds of that name.
+  const { schema, name: unqualified } = splitQualifiedName(unmodified)
+  const pgCatalog = schema === undefined || schema === 'pg_catalog'
   // Type modifiers can sit inside a name, as in timestamp(3) with time zone, and an interval can
   // carry its fields; neither changes the value.
   const builtin = unqualified
     .replace(/\([^)]*\)/gu, '')
     .replace(/\s+/gu, ' ')
     .trim()
-  const alias = /^interval(?: |$)/u.test(builtin) ? 'interval' : (aliases[builtin] ?? builtin)
+  const alias = !pgCatalog
+    ? unmodified
+    : /^interval(?: |$)/u.test(builtin)
+      ? 'interval'
+      : (aliases[builtin] ?? builtin)
   const mapping =
-    mappings[pgType] ?? mappings[base] ?? mappings[unmodified] ?? mappings[`pg_catalog.${alias}`]
+    mappings[pgType] ??
+    mappings[base] ??
+    mappings[unmodified] ??
+    (pgCatalog ? mappings[`pg_catalog.${alias}`] : undefined)
   if (mapping) {
     const resolved = mapped(mapping)
     return array
       ? arrayType(resolved, config, dimensions ?? 1, dimensions !== undefined, context)
       : resolved
   }
-  const declared = catalog
-    ? [...catalog.domains, ...catalog.enums, ...catalog.compositeTypes]
-    : [
-        ...(context?.baseDomains ?? []),
-        ...(context?.valueTypes?.enums ?? []),
-        ...(context?.valueTypes?.composites ?? []),
-      ]
-  const visibleSchema = !unmodified.includes('.')
-    ? config.sql.searchPath.find((schema) =>
-        declared.some((item) => item.schema === schema && item.name === unqualified),
-      )
-    : undefined
-  const sourceSchema = defaultSchema ?? visibleSchema
+  const named = (item: { schema: string; name: string }) =>
+    item.schema === schema && item.name === unqualified
   const domain = catalog
-    ? findDomain(base, catalog, sourceSchema, typeOid)
+    ? findDomain(named, catalog.domains, typeOid)
     : context?.baseDomains
-      ? findDomain(base, { domains: context.baseDomains }, sourceSchema, typeOid)
+      ? findDomain(named, context.baseDomains, typeOid)
       : undefined
   const valueType =
     catalog || !context?.valueTypes
       ? undefined
-      : (findEnum(base, context.valueTypes, sourceSchema, typeOid) ??
-        findComposite(base, { compositeTypes: context.valueTypes.composites }, sourceSchema))
-  const enumeration = catalog ? findEnum(base, catalog, sourceSchema) : undefined
-  const composite = catalog ? findComposite(base, catalog, sourceSchema) : undefined
-  const range = rangeSubtype(
-    unmodified.includes('.') ? unmodified.split('.')[0]!.replaceAll('"', '') : undefined,
-    unqualified,
-    catalog,
-  )
+      : (findEnum(named, context.valueTypes.enums, typeOid) ??
+        context.valueTypes.composites.find(named))
+  const enumeration = catalog ? findEnum(named, catalog.enums) : undefined
+  const composite = catalog ? catalog.compositeTypes.find(named) : undefined
+  const range = rangeSubtype(schema, unqualified, catalog)
   let resolved: ResolvedGoType
   if (domain && !catalog) {
-    resolved = resolveGoPgType(
-      domain.baseTypeName,
-      config,
-      undefined,
-      domain.schema,
-      domain.baseTypeOid,
-      context,
-    )
+    resolved = resolveGoPgType(domain.baseTypeName, config, undefined, domain.baseTypeOid, context)
   } else if (domain) {
     resolved = config.sql.codegen?.go?.domains
       ? namedType(domain.name, domain.schema, context)
@@ -281,7 +268,7 @@ export function resolveGoPgType(
   } else if (range) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${unqualified} values require an import path context`)
-    const subtype = resolveGoPgType(range.subtype, config, catalog, undefined, undefined, context)
+    const subtype = resolveGoPgType(range.subtype, config, catalog, undefined, context)
     resolved = {
       type: go.index(
         go.selector(go.ident('pgsid'), range.kind === 'range' ? 'Range' : 'Multirange'),
@@ -350,14 +337,7 @@ export function resolveGoDomainBase(
       ? namedType(nested.name, nested.schema, context)
       : resolveGoDomainBase(nested, catalog, config, context)
   }
-  return resolveGoPgType(
-    domain.baseTypeName,
-    config,
-    catalog,
-    domain.schema,
-    domain.baseTypeOid,
-    context,
-  )
+  return resolveGoPgType(domain.baseTypeName, config, catalog, domain.baseTypeOid, context)
 }
 
 // Whether a domain's values are, under every domain it is declared over, a pgsid value type.
@@ -375,14 +355,7 @@ export function ownsGoValue(
   )
     base = nested
   if (base.baseTypeName.endsWith('[]')) return false
-  let type = resolveGoPgType(
-    base.baseTypeName,
-    config,
-    catalog,
-    base.schema,
-    base.baseTypeOid,
-    context,
-  ).type
+  let type = resolveGoPgType(base.baseTypeName, config, catalog, base.baseTypeOid, context).type
   while (type.kind === 'index') type = type.left
   return type.kind === 'selector' && type.left.kind === 'ident' && type.left.name === 'pgsid'
 }
@@ -401,7 +374,6 @@ export function resolveGoValueType(
       value.resolvedType,
       config,
       catalog,
-      undefined,
       undefined,
       context,
       dimensions.dimensions,
@@ -461,7 +433,7 @@ export function resolveGoValueType(
     if (!(typeof mapping === 'object' && 'dimensions' in mapping)) return mapped(mapping)
   }
   return value.resolvedType
-    ? resolveGoPgType(value.resolvedType, config, catalog, column.schema, undefined, context)
+    ? resolveGoPgType(value.resolvedType, config, catalog, undefined, context)
     : null
 }
 
@@ -541,61 +513,18 @@ const mapped = (
     : { type: go.parsed(mapping.type), imports: [...(mapping.imports ?? [])] }
 
 const findDomain = (
-  name: string,
-  catalog: { domains: readonly DomainInfo[] },
-  defaultSchema?: string,
+  named: (item: DomainInfo) => boolean,
+  domains: readonly DomainInfo[],
   oid?: number,
-): DomainInfo | undefined => {
-  if (oid !== undefined) {
-    const exact = catalog.domains.find((item) => item.oid === oid)
-    if (exact) return exact
-  }
-  const qualified = normalizeTypeName(name, defaultSchema)
-  if (qualified.includes('.')) {
-    return catalog.domains.find((item) => qualifiedTypeName(item) === qualified)
-  }
-  const matches = catalog.domains.filter((item) => item.name === qualified)
-  return matches.length === 1 ? matches[0] : undefined
-}
+): DomainInfo | undefined =>
+  (oid === undefined ? undefined : domains.find((item) => item.oid === oid)) ?? domains.find(named)
 
 const findEnum = (
-  name: string,
-  catalog: { enums: readonly EnumInfo[] },
-  defaultSchema?: string,
+  named: (item: EnumInfo) => boolean,
+  enums: readonly EnumInfo[],
   oid?: number,
-): EnumInfo | undefined => {
-  if (oid !== undefined) {
-    const exact = catalog.enums.find((item) => item.oid === oid)
-    if (exact) return exact
-  }
-  const qualified = normalizeTypeName(name, defaultSchema)
-  if (qualified.includes('.')) {
-    return catalog.enums.find((item) => qualifiedTypeName(item) === qualified)
-  }
-  const matches = catalog.enums.filter((item) => item.name === qualified)
-  return matches.length === 1 ? matches[0] : undefined
-}
-
-const findComposite = (
-  name: string,
-  catalog: { compositeTypes: readonly CompositeTypeInfo[] },
-  defaultSchema?: string,
-): CompositeTypeInfo | undefined => {
-  const qualified = normalizeTypeName(name, defaultSchema)
-  if (qualified.includes('.')) {
-    return catalog.compositeTypes.find((item) => qualifiedTypeName(item) === qualified)
-  }
-  const matches = catalog.compositeTypes.filter((item) => item.name === qualified)
-  return matches.length === 1 ? matches[0] : undefined
-}
-
-const normalizeTypeName = (name: string, defaultSchema?: string): string => {
-  const normalized = name.replaceAll('"', '')
-  return normalized.includes('.') || !defaultSchema ? normalized : `${defaultSchema}.${normalized}`
-}
-
-const qualifiedTypeName = (value: { schema: string; name: string }): string =>
-  `${value.schema}.${value.name}`
+): EnumInfo | undefined =>
+  (oid === undefined ? undefined : enums.find((item) => item.oid === oid)) ?? enums.find(named)
 
 const directColumn = (value: ValueLineage): DatabaseColumn | null =>
   value.kind === 'column'

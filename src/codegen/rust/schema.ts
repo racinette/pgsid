@@ -1294,7 +1294,6 @@ export function renderRustSchemaArtifacts(
       depth: 1,
       schema,
       modules,
-      searchPath: config?.sql.searchPath ?? ['public'],
     }
     // Each object's items, with the object they are generated from.
     const sourced: { source: string; items: RustItem[] }[] = [
@@ -1377,7 +1376,6 @@ export function renderRustSchemaArtifacts(
     const rowContext: RustTypeContext = {
       depth: 2,
       modules,
-      searchPath: config?.sql.searchPath ?? ['public'],
     }
     if (schemaRowTypes.length)
       items.push({
@@ -1428,7 +1426,6 @@ export function renderRustSchemaArtifacts(
           ? parameterReaders(parameterTypes ?? [], catalog, checkPlan, literalDomain, {
               depth: 2,
               modules,
-              searchPath: config?.sql.searchPath ?? ['public'],
             })
           : []
         const checks = checkPlan.module()

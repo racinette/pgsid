@@ -59,7 +59,6 @@ describe('array dimensions', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       [1, 2],
     ).type
     // Several counts are told apart by the count, since nesting cannot tell a dimension from a list.
@@ -68,8 +67,7 @@ describe('array dimensions', () => {
     )
     expect(
       printNode(
-        resolveTypescriptPgType('integer[]', config, undefined, undefined, undefined, undefined, 2)
-          .type,
+        resolveTypescriptPgType('integer[]', config, undefined, undefined, undefined, 2).type,
       ),
     ).toBe('(number | null)[][]')
     // TypeScript owns every value representation, so an element can no longer be remapped.
@@ -81,19 +79,10 @@ describe('array dimensions', () => {
   })
 
   it('uses nested Go slices for fixed depths and a shared pgsid interface for a union', () => {
-    const fixed = resolveGoPgType(
-      'integer[]',
-      config,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      3,
-    )
+    const fixed = resolveGoPgType('integer[]', config, undefined, undefined, undefined, 3)
     const union = resolveGoPgType(
       'integer[]',
       config,
-      undefined,
       undefined,
       undefined,
       createGoTypeContext('example.com/app/schema', config),
@@ -114,7 +103,7 @@ describe('array dimensions', () => {
       `schema: schema.sql\nsql:\n  codegen:\n    go:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
     )
     expect(() =>
-      resolveGoPgType('integer[]', overridden, undefined, undefined, undefined, undefined, 2),
+      resolveGoPgType('integer[]', overridden, undefined, undefined, undefined, 2),
     ).toThrow('map the element type instead')
     expect(() =>
       parseConfigString(

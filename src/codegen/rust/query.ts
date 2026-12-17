@@ -113,7 +113,6 @@ export function renderRustQueryModule(
     depth: 0,
     root,
     modules: config.sql.codegen?.rust?.schema?.names ?? {},
-    searchPath: config.sql.searchPath,
   }
   const taken = new Set<string>()
   const items: RustItem[] = []

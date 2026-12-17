@@ -20,6 +20,7 @@ import type {
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
+import { deploymentTypeHolder, snapshotTypeName, typenameSchema } from '../catalog/type-lookup.js'
 import { createRoutineSelection } from '../sql-semantics/routine-selection.js'
 import {
   TOTAL_OPERATORS as TOTAL_OPERATOR_NAMES,
@@ -79,6 +80,14 @@ export async function buildNullabilityCatalog(
     }
     return undefined
   }
+  // A type name is looked up as TypenameGetTypid looks it up: in the first schema on the path,
+  // pg_catalog first unless the path places it, that holds a type of the name, whatever kind of
+  // type that is. A name pg_catalog's type takes is no type of the deployment's.
+  const typeHolder = deploymentTypeHolder(snapshot)
+  const typeInPath = <T>(map: { get(key: string): T | undefined }, name: string): T | undefined => {
+    const schema = typenameSchema(name, searchPath, typeHolder)
+    return schema === null || schema === 'pg_catalog' ? undefined : map.get(`${schema}.${name}`)
+  }
   // Build table lookup map.
   const tableMap = new Map<
     string,
@@ -104,12 +113,12 @@ export async function buildNullabilityCatalog(
   const TEXT_FAMILY_OIDS = new Set([25, 1043])
   const enumLabels = new Map(snapshot.enums.map((e) => [`${e.schema}\0${e.name}`, e.values]))
   const enumTypes = new Set(snapshot.enums.map((e) => `${e.schema}\0${e.name}`))
-  const isEnumType = (rendered: string, relationSchema: string): boolean => {
+  // A column's type as the snapshot prints it: an enum of the deployment's is qualified.
+  const isEnumType = (rendered: string): boolean => {
     const type = splitQualifiedName(rendered)
-    return enumTypes.has(`${type.schema ?? relationSchema}\0${type.name}`)
+    return enumTypes.has(`${type.schema}\0${type.name}`)
   }
   const distinctnessSound = (
-    relationSchema: string,
     cols: {
       name: string
       typeOid: number
@@ -122,7 +131,7 @@ export async function buildNullabilityCatalog(
         .filter(
           (c) =>
             (TEXT_FAMILY_OIDS.has(c.typeOid) && c.collationDeterministic === true) ||
-            isEnumType(c.typeName, relationSchema),
+            isEnumType(c.typeName),
         )
         .map((c) => c.name),
     )
@@ -164,7 +173,7 @@ export async function buildNullabilityCatalog(
       ),
       colTypeOids: new Map(t.columns.map((c) => [c.name, c.typeOid])),
       colTypeNames: new Map(t.columns.map((c) => [c.name, c.typeName])),
-      colDistinctnessSound: distinctnessSound(t.schema, t.columns),
+      colDistinctnessSound: distinctnessSound(t.columns),
     })
   }
   // Views have columns too — treat them like tables for resolution. A view
@@ -185,7 +194,7 @@ export async function buildNullabilityCatalog(
         notNullTreeCols: notNullCols,
         colTypeOids: new Map(v.columns.map((c) => [c.name, c.typeOid])),
         colTypeNames: new Map(v.columns.map((c) => [c.name, c.typeName])),
-        colDistinctnessSound: distinctnessSound(v.schema, v.columns),
+        colDistinctnessSound: distinctnessSound(v.columns),
       })
     }
   }
@@ -429,7 +438,7 @@ export async function buildNullabilityCatalog(
     domainCheckFacts.set(`${d.schema}.${d.name}`, {
       checks,
       baseTypeName: last.baseTypeName,
-      labels: enumLabels.get(`${base.schema ?? last.schema}\0${base.name}`) ?? null,
+      labels: enumLabels.get(`${base.schema}\0${base.name}`) ?? null,
       distinctText: TEXT_FAMILY_OIDS.has(last.baseTypeOid) && d.collationDeterministic === true,
       notNull,
     })
@@ -747,7 +756,7 @@ export async function buildNullabilityCatalog(
     const rendered = resolveColumnTypeName(schema, table, column)
     if (!rendered) return null
     const type = splitQualifiedName(rendered)
-    return enumLabels.get(`${type.schema ?? schema}\0${type.name}`) ?? null
+    return enumLabels.get(`${type.schema}\0${type.name}`) ?? null
   }
 
   const resolveLiteralDistinctnessSound = (
@@ -867,8 +876,10 @@ export async function buildNullabilityCatalog(
   // namespace.
   const domainBase = new Map<string, string>()
   for (const d of snapshot.domains) {
+    // The base as the snapshot prints it: unqualified for a type of pg_catalog, which is none of
+    // the composites keyed here.
     const { schema, name } = splitQualifiedName(d.baseTypeName)
-    domainBase.set(`${d.schema}.${d.name}`, `${schema ?? d.schema}.${name}`)
+    domainBase.set(`${d.schema}.${d.name}`, `${schema ?? 'pg_catalog'}.${name}`)
   }
   for (const [key, firstBase] of domainBase) {
     let base = firstBase
@@ -885,7 +896,9 @@ export async function buildNullabilityCatalog(
     schema: string | undefined,
     name: string,
   ): { fields: { name: string; typeOid: number }[] } | null => {
-    return (schema ? compositeTypes.get(`${schema}.${name}`) : inPath(compositeTypes, name)) ?? null
+    return (
+      (schema ? compositeTypes.get(`${schema}.${name}`) : typeInPath(compositeTypes, name)) ?? null
+    )
   }
 
   const resolveFunctionMetadata = (schema: string | undefined, name: string) => {
@@ -927,7 +940,8 @@ export async function buildNullabilityCatalog(
     // domain shadowing a notNull one answers false — resolution order, not
     // best answer.
     return (
-      (schema ? domainNames.get(`${schema}.${typeName}`) : inPath(domainNames, typeName)) ?? false
+      (schema ? domainNames.get(`${schema}.${typeName}`) : typeInPath(domainNames, typeName)) ??
+      false
     )
   }
 
@@ -936,8 +950,9 @@ export async function buildNullabilityCatalog(
     domainBaseNames.set(`${d.schema}.${d.name}`, d.baseTypeName)
   }
   const resolveDomainBaseTypeName = (schema: string | undefined, typeName: string): string | null =>
-    (schema ? domainBaseNames.get(`${schema}.${typeName}`) : inPath(domainBaseNames, typeName)) ??
-    null
+    (schema
+      ? domainBaseNames.get(`${schema}.${typeName}`)
+      : typeInPath(domainBaseNames, typeName)) ?? null
 
   const builtinPolymorphic = new Set(snapshot.builtinPolymorphicFunctions ?? [])
   const isPolymorphicBuiltin = (name: string): boolean => builtinPolymorphic.has(name)
@@ -1061,42 +1076,19 @@ export async function buildNullabilityCatalog(
   // -------------------------------------------------------------------------
 
   const evalUserOperatorNames = new Set(snapshot.operators.map((o) => o.name))
-  // Every user TYPE name a cast could resolve to instead of the pg_catalog
-  // type: domains, enums, composites — and relations, whose rowtypes are
-  // types with the relation's name. Kept with its SCHEMA, because whether the
-  // name shadows is a search-path question (below).
-  const evalUserTypeSchemas = new Map<string, string[]>()
-  for (const o of [
-    ...snapshot.domains,
-    ...snapshot.enums,
-    ...snapshot.compositeTypes,
-    ...snapshot.tables,
-    ...snapshot.views,
-    ...snapshot.materializedViews,
-    ...snapshot.sequences,
-    ...snapshot.rangeTypes,
-  ]) {
-    const existing = evalUserTypeSchemas.get(o.name)
-    if (existing) {
-      if (!existing.includes(o.schema)) existing.push(o.schema)
-    } else evalUserTypeSchemas.set(o.name, [o.schema])
-  }
-
   // pg_catalog is searched FIRST unless the path names it explicitly —
   // measured against a `public."date"` table: under `search_path = public` a
   // bare `date` is pg_catalog's, and under `search_path = public, pg_catalog`
   // it is the table's rowtype (there `'2020-01-01'::date` raises "malformed
   // record literal"). A caller that under-reports the session path gets the
   // builtin's reading where the session would take the user's — the same
-  // contract every other path-visible resolution here runs on.
-  const typePath = searchPath.includes('pg_catalog') ? searchPath : ['pg_catalog', ...searchPath]
+  // contract every other path-visible resolution here runs on. The name
+  // reaches the first schema holding a type of it: a domain, an enum, a
+  // composite, a range or multirange, or a relation's row type (a sequence
+  // has none).
   const resolveTypeName = (name: string): readonly [string, string] | null => {
-    for (const schema of typePath) {
-      if (schema === 'pg_catalog') {
-        if (builtinTypeKinds[name] !== undefined || typeAliases[name] !== undefined) return null
-      } else if (evalUserTypeSchemas.get(name)?.includes(schema)) return [schema, name]
-    }
-    return null
+    const schema = typenameSchema(name, searchPath, typeHolder)
+    return schema === null || schema === 'pg_catalog' ? null : [schema, name]
   }
   const valueCatalog = {
     enums: snapshot.enums,
@@ -1331,7 +1323,7 @@ export async function buildNullabilityCatalog(
   const domainBaseOfRendered = (rendered: string): string | null => {
     const direct = domainBaseNames.get(rendered)
     if (direct !== undefined) return direct
-    if (!rendered.includes('.')) return inPath(domainBaseNames, rendered) ?? null
+    if (!rendered.includes('.')) return typeInPath(domainBaseNames, rendered) ?? null
     return null
   }
 
@@ -1364,7 +1356,7 @@ export async function buildNullabilityCatalog(
     const builtin = builtinTypeKinds[rendered]
     if (builtin !== undefined) return builtin
     const qualified = rendered.includes('.')
-    if (qualified ? enumTypeNames.has(rendered) : inPath(enumTypeNames, rendered) !== undefined)
+    if (qualified ? enumTypeNames.has(rendered) : typeInPath(enumTypeNames, rendered) !== undefined)
       return 'e'
     if (
       qualified ? compositeTypes.has(rendered) : resolveCompositeType(undefined, rendered) !== null
@@ -2220,6 +2212,7 @@ export async function buildNullabilityCatalog(
     resolveFunctionIdentity,
     resolveOperatorIdentity,
     resolveCanonicalTypeName,
+    snapshotTypeName: (printed: string) => snapshotTypeName(printed, searchPath, typeHolder),
     mayCoerceImplicitly,
     resolveBinaryCoercionTargets,
     resolveGenerationExpr,

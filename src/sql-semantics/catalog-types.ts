@@ -1,3 +1,4 @@
+import { typeNamed } from '../catalog/type-lookup.js'
 import {
   rangeArraySubtype,
   rangeContainerSubtype,
@@ -62,11 +63,7 @@ export function catalogEnumDefinition(
   const type = fields(cast?.['typeName'])
   if (Array.isArray(type?.['arrayBounds']) && type['arrayBounds'].length) return null
   const names = strings(type?.['names'])
-  const matches = enums.filter((item) =>
-    names?.length === 2
-      ? item.schema === names[0] && item.name === names[1]
-      : names?.length === 1 && item.name === names[0],
-  )
+  const matches = enums.filter((item) => typeNamed(names, item))
   return matches.length === 1 ? matches[0]! : null
 }
 
@@ -153,11 +150,7 @@ export function catalogArrayType(
   const cast = fields(fields(target?.['val'])?.['TypeCast'])
   const typeName = fields(cast?.['typeName'])
   const names = strings(typeName?.['names'])
-  const matches = domains.filter((item) =>
-    names?.length === 2
-      ? item.schema === names[0] && item.name === names[1]
-      : names?.length === 1 && item.name === names[0],
-  )
+  const matches = domains.filter((item) => typeNamed(names, item))
   if (matches.length !== 1) return null
   const domain = matches[0]!
   if (elementDomains.has(domain.oid)) return null
@@ -212,9 +205,7 @@ function capturedCatalogRange(
   const matches = catalogRangeDefinitions(rangeTypes).filter((profile) => {
     const schema = multi ? profile.multirangeSchema : profile.schema
     const typeName = multi ? profile.multirangeName : profile.name
-    return names.length === 2
-      ? names[0] === schema && names[1] === typeName
-      : names.length === 1 && names[0] === typeName
+    return typeNamed(names, { schema, name: typeName })
   })
   if (matches.length !== 1) return null
   const profile = matches[0]!

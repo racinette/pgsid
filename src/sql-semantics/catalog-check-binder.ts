@@ -1,3 +1,4 @@
+import { typeNamed } from '../catalog/type-lookup.js'
 import { isTextFormatCallable } from './text-format-callables.js'
 import { PG18_TYPE_NAMES } from '../postgres/builtins/type-names.generated.js'
 import { PG18_BTREE_IN_RANGE } from '../postgres/builtins/btree-in-range.generated.js'
@@ -9238,11 +9239,7 @@ function bindCatalogCheckTree(
           }
           return unbound()
         }
-        const definitions = enums.filter((item) =>
-          names.length === 2
-            ? item.schema === names[0] && item.name === names[1]
-            : names.length === 1 && item.name === names[0],
-        )
+        const definitions = enums.filter((item) => typeNamed(names, item))
         const definition = definitions.length === 1 ? definitions[0] : undefined
         const domainArray = catalogArrayType(
           names.map((name) => '"' + name.replaceAll('"', '""') + '"').join('.') + '[]',
@@ -9583,11 +9580,7 @@ function bindCatalogCheckTree(
         fields(fields(cast['arg'])?.['A_Const'])?.['isnull'] === true
       )
         return castOperand()
-      const definitions = enums.filter((item) =>
-        names?.length === 2
-          ? item.schema === names[0] && item.name === names[1]
-          : names?.length === 1 && item.name === names[0],
-      )
+      const definitions = enums.filter((item) => typeNamed(names, item))
       const definition =
         definitions.length === 1
           ? definitions[0]
@@ -9633,12 +9626,8 @@ function bindCatalogCheckTree(
         }
         return value ? { type, value, enum: definition } : unbound()
       }
-      const castDomains = domains.filter((domain) =>
-        names?.length === 2
-          ? domain.schema === names[0] && domain.name === names[1]
-          : names?.length === 1 && domain.name === names[0],
-      )
-      if (castDomains.length && !(names?.length === 1 && catalogScalarType(names[0]!) !== null)) {
+      const castDomains = domains.filter((domain) => typeNamed(names, domain))
+      if (castDomains.length) {
         if (castDomains.length !== 1) return unbound()
         const target = castDomains[0]!
         const identity = JSON.stringify([target.schema, target.name])

@@ -8150,7 +8150,10 @@ class NullabilityEngine {
     // pg_catalog arrives schema-qualified: `SETOF public.order_items`, not
     // `SETOF order_items`. Resolve against the schema PostgreSQL named rather
     // than re-deriving it from a search path this code cannot see.
+    // An unqualified name is therefore pg_catalog's, never a relation or a composite of the
+    // deployment's of the same name.
     const { schema: typeSchema, name: typeBase } = splitQualifiedName(type)
+    if (typeSchema === undefined) return null
 
     const table = this.catalog.resolveTable(typeSchema, typeBase)
     if (table) {

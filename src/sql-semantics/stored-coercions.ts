@@ -1,3 +1,4 @@
+import { typeNamed } from '../catalog/type-lookup.js'
 import type { DomainInfo, StoredDomainCoercionContext } from '../catalog/types.js'
 import { catalogScalarType } from './expressions.js'
 
@@ -38,11 +39,7 @@ export function alignStoredDomainCoercions(
       names.length &&
       !(names.length === 1 && catalogScalarType(names[0] as string))
     ) {
-      const matches = domains.filter((domain) =>
-        names.length === 2
-          ? domain.schema === names[0] && domain.name === names[1]
-          : names.length === 1 && domain.name === names[0],
-      )
+      const matches = domains.filter((domain) => typeNamed(names as string[], domain))
       if (matches.length === 1)
         nodes.push({
           node: wrapper,

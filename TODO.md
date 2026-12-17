@@ -1133,6 +1133,22 @@ expression handled and another not; the suites mostly take one feature at a time
       builtins and a SQL function revoked from PUBLIC, decided alike in TypeScript, Go and Rust; and
       inlined, folded and negated calls, expression partition keys and a sub-partitioned table's
       bound in TypeScript.
+- [x] Found by the release walk-through: a table named after a built-in type took over that type's
+      name in generated types while `pgsid generate` reported success. With tables `"date"` and
+      `"bigint"`, TypeScript typed a `date` column as the `date` table's row and a `bigint` one as
+      the `bigint` table's; Go typed a column of the `date` table's row type as `pgsid.Date`. Every
+      reading of a type name now follows PostgreSQL: a keyword type is pg_catalog's (gram.y), any
+      other unqualified name the type of the first schema on the search path that holds one,
+      pg_catalog first unless the path names it (TypenameGetTypid, finalNamespacePath). The
+      snapshot prints names under an empty path, so an unqualified printed name is pg_catalog's;
+      the generators read every name so, and the names the server describes a query's results and
+      parameters with, printed under the project's search path, are printed again as the snapshot
+      prints them. The CHECK binder, the composite and range profiles, the query binder's type
+      lookup and the nullability catalog's domain, enum and composite lookups take an unqualified
+      name of a built-in type as the built-in type. Tested against the server: name lookup and
+      reprinting under six search paths, CHECKs and domains over the shadowed types lowering as
+      without the tables, and the TypeScript, Go and Rust types of columns, composites, domains,
+      arrays and query results, also under a path that puts public before pg_catalog.
 
 ## After the release (not planned)
 

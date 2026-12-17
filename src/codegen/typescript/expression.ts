@@ -379,7 +379,6 @@ export function renderTypescriptExpressionArtifacts(
       config,
       options.catalog,
       undefined,
-      undefined,
       context,
       dimensions,
     )
@@ -402,7 +401,6 @@ export function renderTypescriptExpressionArtifacts(
     valueType,
     config,
     options.catalog,
-    undefined,
     undefined,
     context,
     valueDimensions,

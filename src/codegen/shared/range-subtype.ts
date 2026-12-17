@@ -12,7 +12,8 @@ export const rangeSubtype = (
     identity.split('.').map((part) => part.replaceAll('"', ''))
   const matches = (identity: string) => {
     const [owner, item] = qualified(identity)
-    return item === name && (schema === undefined ? true : owner === schema)
+    // An unqualified name, as the snapshot prints it, is a type of pg_catalog.
+    return item === name && owner === (schema ?? 'pg_catalog')
   }
   for (const range of [...(catalog?.rangeTypes ?? []), ...builtinRanges]) {
     // The catalog names an array subtype by its internal name (pg_catalog._int4); its element

@@ -475,7 +475,6 @@ export function renderGoExpressionPackage(
         config,
         catalog,
         undefined,
-        undefined,
         options.context,
         declaredDimensions(definition, { parameter: position + 1 }, parameterTypes[position])
           ?.dimensions,
@@ -510,7 +509,6 @@ export function renderGoExpressionPackage(
       analysis.description?.columnTypes?.[0] ?? 'unknown',
       config,
       catalog,
-      undefined,
       undefined,
       options.context,
       declaredDimensions(definition, { column: valueName }, analysis.description?.columnTypes?.[0])

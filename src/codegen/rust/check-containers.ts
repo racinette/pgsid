@@ -88,7 +88,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   const { catalog } = options
   const items: RustItem[] = []
   const names = new Map<string, string | null>()
-  const typeContext: RustTypeContext = { ...context, searchPath: ['public'] }
+  const typeContext: RustTypeContext = context
   // A converter generated once per key; null where the type is not read.
   const define = (key: string, build: (name: string) => RustItem | null): string | null => {
     if (names.has(key)) return names.get(key)!

@@ -4,6 +4,8 @@ import { ConfigError } from '../config/loader.js'
 import type { Config, JsonSchemaDocument } from '../config/schema.js'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type { CodegenTarget } from './target.js'
+import type { QueryAnalysisItem } from '../query-analysis.js'
+import { deploymentTypeHolder, snapshotTypeName } from '../catalog/type-lookup.js'
 import type { CheckCaseCatalog } from '../query/types.js'
 import { createGoCodegenTarget } from './go/target.js'
 import { createRustCodegenTarget } from './rust/target.js'
@@ -48,7 +50,9 @@ export function createCodegenTargets(
       catalog: options.catalog,
       ...(options.checkCases ? { checkCases: options.checkCases } : {}),
     }),
-  ].filter((target): target is CodegenTarget => target !== undefined)
+  ]
+    .filter((target): target is CodegenTarget => target !== undefined)
+    .map((target) => withSnapshotTypeNames(target, config.sql.searchPath, options.catalog))
   assertUniqueTargetIds(targets)
   assertOutputsBesideProject(targets, resolve(options.baseDirectory ?? process.cwd()))
   return targets
@@ -96,3 +100,46 @@ const canonical = (value: unknown): unknown => {
 const hash = (content: string): string => createHash('sha256').update(content).digest('hex')
 const compareText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0
+
+// The server describes a statement's types as format_type prints them under the project's search
+// path, where a type of the deployment the path finds is unqualified and a built-in type it hides
+// is qualified by pg_catalog. A target reads every type name as the catalog snapshot prints it,
+// under an empty search path, so the described names are printed that way before it sees them.
+const withSnapshotTypeNames = (
+  target: CodegenTarget,
+  searchPath: readonly string[],
+  catalog: CatalogSnapshot | undefined,
+): CodegenTarget => {
+  const holds = deploymentTypeHolder(catalog ?? {})
+  const printed = (types: readonly string[] | undefined) =>
+    types?.map((type) => snapshotTypeName(type, searchPath, holds))
+  const reprinted = (analyses: readonly QueryAnalysisItem[]): QueryAnalysisItem[] =>
+    analyses.map((analysis) => {
+      const description = analysis.description
+      if (!description) return analysis
+      const columnTypes = printed(description.columnTypes)
+      const parameterTypes = printed(description.parameterTypes)
+      return {
+        ...analysis,
+        description: {
+          ...description,
+          ...(columnTypes ? { columnTypes } : {}),
+          ...(parameterTypes ? { parameterTypes } : {}),
+        },
+      }
+    })
+  // The target is fresh and its own, and some of its members are getters read after renders, so
+  // its render functions are replaced in place.
+  const { renderQueries, renderExpressions, renderSchema } = target
+  target.renderQueries = (analyses, route) => renderQueries.call(target, reprinted(analyses), route)
+  if (renderExpressions)
+    target.renderExpressions = (analyses, route) =>
+      renderExpressions.call(target, reprinted(analyses), route)
+  if (renderSchema)
+    target.renderSchema = (input) =>
+      renderSchema.call(target, {
+        ...input,
+        ...(input.queries ? { queries: reprinted(input.queries) } : {}),
+      })
+  return target
+}

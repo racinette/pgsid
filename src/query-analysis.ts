@@ -220,8 +220,12 @@ const analyzeQuery = async (
   let writeLineage: readonly WriteValueLineage[] = []
   let lineageGate: GateOutcome | null = null
   try {
+    // The lineage names a type as the catalog snapshot prints it, which the description's
+    // parameter types, printed under the search path, are printed again as.
     const statementLineage = traceStatementValueLineage(query.definition.stmt, options.catalog, {
-      parameterTypes,
+      ...(parameterTypes
+        ? { parameterTypes: parameterTypes.map((type) => options.catalog.snapshotTypeName(type)) }
+        : {}),
     })
     const traced = statementLineage.outputs
     writeLineage = statementLineage.writes
