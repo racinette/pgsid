@@ -24,6 +24,20 @@ be a column of a table, view or materialized view. A key naming no column is an
 error. A dimension count or JSON Schema also applies to a query parameter
 written to the column and to a result read from it.
 
+## Mapped values in CHECK validators
+
+A generated CHECK validator reads a column's or domain's value in the Go type
+its mapping gives it. pgx sends a Go `string` as text, so a plain `string`
+mapped for `numeric` or a geometric type (`point`, `line`, `lseg`, `box`,
+`path`, `polygon`, `circle`) is read through that type's input function, as
+the server reads it. The evaluator does not read a `string` mapped for `date`,
+`time`, `timetz`, `timestamp`, `timestamptz` or `interval`, whose inputs depend
+on session settings, nor a value mapped to any other Go type, such as
+`decimal.Decimal`, which pgx sends as the codecs the application registers
+decide. The same holds for `xid`, `cid`, `xid8`, `oid` and `"char"` mapped to a
+type other than pgsid's own, and for a mapped value inside an array, range or
+composite. A CHECK that reads such a value is unsupported.
+
 ## Keys
 
 ### `sql.codegen.go.mappings`
