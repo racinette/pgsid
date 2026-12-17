@@ -758,12 +758,38 @@ const typescriptModuleNames = (
         if (isExported) exported.add(name.text)
       }
   }
-  const visit = (node: ts.Node): void => {
-    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName))
-      referenced.add(node.typeName.text)
-    ts.forEachChild(node, visit)
+  // A type reference by a bare name, unless the name is a type parameter in scope there: one a
+  // declaration, signature or mapped type declares, or one a conditional type infers for its
+  // extends clause and true branch.
+  const visit = (node: ts.Node, bound: ReadonlySet<string>): void => {
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+      if (!bound.has(node.typeName.text)) referenced.add(node.typeName.text)
+    }
+    const parameters = [
+      ...('typeParameters' in node
+        ? ((node.typeParameters as ts.NodeArray<ts.TypeParameterDeclaration> | undefined) ?? [])
+        : []),
+      ...(ts.isMappedTypeNode(node) ? [node.typeParameter] : []),
+    ]
+    const scope = parameters.length
+      ? new Set([...bound, ...parameters.map((parameter) => parameter.name.text)])
+      : bound
+    if (ts.isConditionalTypeNode(node)) {
+      const inferred = new Set(scope)
+      const collect = (child: ts.Node): void => {
+        if (ts.isInferTypeNode(child)) inferred.add(child.typeParameter.name.text)
+        ts.forEachChild(child, collect)
+      }
+      collect(node.extendsType)
+      visit(node.checkType, scope)
+      visit(node.extendsType, inferred)
+      visit(node.trueType, inferred)
+      visit(node.falseType, scope)
+      return
+    }
+    ts.forEachChild(node, (child) => visit(child, scope))
   }
-  visit(file)
+  visit(file, new Set())
   return { declared, exported, referenced }
 }
 

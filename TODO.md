@@ -1149,6 +1149,16 @@ expression handled and another not; the suites mostly take one feature at a time
       reprinting under six search paths, CHECKs and domains over the shadowed types lowering as
       without the tables, and the TypeScript, Go and Rust types of columns, composites, domains,
       arrays and query results, also under a path that puts public before pg_catalog.
+- [x] Found after the name-collision check landed: it reported a table named `t` in TypeScript as
+      colliding with the type a module refers to, since it took the type parameter `T` of the JSON
+      helper `PgsidJson<T>` for a reference to the table's type, and `generated-type-paths` failed.
+      A bare type reference now counts only where no type parameter of that name is in scope: one
+      a declaration, signature or mapped type declares, or one a conditional type infers. Go's
+      check reads package-scope declarations only (no type parameters, fields or methods) and
+      Rust's a module's own items and the prelude, so neither had the false hit. Tables named
+      `t`, `k`, `p`, `r`, `s` and as the runtime's fields and methods (`value`, `owner`,
+      `constraint`, `relation`, `set`, `text`, `valid`, `certain`, `input`) generate with no
+      collision and compile in all three targets.
 
 ## After the release (not planned)
 

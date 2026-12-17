@@ -87,6 +87,28 @@ it.each([
     config:
       'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: generated/go }\n',
   },
+  {
+    targets: 'TypeScript, Go and Rust',
+    // The type parameters, fields and methods the generated code and its runtime declare, which
+    // are no names a type takes in a module's scope.
+    names: [
+      't',
+      'k',
+      'p',
+      'r',
+      's',
+      'value',
+      'owner',
+      'constraint',
+      'relation',
+      'set',
+      'text',
+      'valid',
+      'certain',
+      'input',
+    ],
+    config,
+  },
 ])(
   'compiles $targets tables named as the helpers and runtime types generated code imports',
   async ({ names, config }) => {
@@ -118,7 +140,7 @@ it.each([
       typescript.length > 0,
       existsSync(join(root, 'generated/go')),
       existsSync(join(root, 'rust/src/db')),
-    ]).toEqual(config.includes('go:') ? [false, true, false] : [true, false, true])
+    ]).toEqual(['typescript:', 'go:', 'rust:'].map((target) => config.includes(target)))
   },
   600_000,
 )
