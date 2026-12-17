@@ -26,6 +26,7 @@ import {
 } from '../shared/expression-outcomes.js'
 import { evaluatorParameters } from '../shared/parameter-text.js'
 import {
+  isRustStd,
   printRustFile,
   rust,
   type RustExpression,
@@ -442,21 +443,12 @@ export function renderRustExpressionModule(
     const typeName = rustTypeName(name)
     const entryTypes = new Map((analysis.description?.types ?? []).map((t) => [t.oid, t]))
     const unwrapRustScalar = (ty: RustType): string | null => {
-      if (
-        ty.kind === 'path' &&
-        ty.path.length === 1 &&
-        ty.path[0] === 'Option' &&
-        ty.generics?.length === 1
-      ) {
+      if (ty.kind === 'path' && isRustStd(ty, 'Option') && ty.generics?.length === 1) {
         return unwrapRustScalar(ty.generics[0]!)
       }
+      if (isRustStd(ty, 'String')) return 'String'
       if (ty.kind === 'path' && !ty.generics?.length) return ty.path.join('::')
-      if (
-        ty.kind === 'path' &&
-        ty.path.length === 1 &&
-        ty.path[0] === 'Vec' &&
-        ty.generics?.length === 1
-      ) {
+      if (ty.kind === 'path' && isRustStd(ty, 'Vec') && ty.generics?.length === 1) {
         const inner = ty.generics[0]!
         if (inner.kind === 'path' && inner.path.length === 1 && inner.path[0] === 'u8')
           return 'Vec<u8>'
@@ -602,7 +594,7 @@ export function renderRustExpressionModule(
         {
           kind: 'let',
           pattern: rust.binding('result'),
-          type: rust.generic('Result', value, rust.path('ExpressionError')),
+          type: rust.result(value, rust.path('ExpressionError')),
           value: rust.call({
             kind: 'paren',
             value: {
@@ -628,16 +620,16 @@ export function renderRustExpressionModule(
         type: rust.path('ExpressionError'),
         doc: `The error of ${name}.`,
       })
-      fnResult = rust.generic('Result', value, rust.path(errorTypeName))
+      fnResult = rust.result(value, rust.path(errorTypeName))
       fnBody = statements
     } else {
       items.push(...rustNarrowedErrorItems(name, errorTypeName, sqlCodeTypeName, outcome))
-      fnResult = rust.generic('Result', value, rust.path(errorTypeName))
+      fnResult = rust.result(value, rust.path(errorTypeName))
       fnBody = [
         {
           kind: 'let',
           pattern: rust.binding('result'),
-          type: rust.generic('Result', value, rust.path('ExpressionError')),
+          type: rust.result(value, rust.path('ExpressionError')),
           value: rust.call({
             kind: 'paren',
             value: {
@@ -953,7 +945,7 @@ function valueReader(
               rust.bool(whole),
             ),
           ),
-          rust.let(elements, rust.call(rust.expressionPath('Vec', 'new')), undefined, true),
+          rust.let(elements, rust.call(rust.stdValue('Vec', 'new')), undefined, true),
           {
             kind: 'for',
             pattern: rust.binding(cell),
@@ -1175,7 +1167,7 @@ function valueReader(
           cell = `${variable}_cell`
         return [
           rust.let(plan, evaluatorCall('pg_catalog::multirange_receive_start', bytes)),
-          rust.let(members, rust.call(rust.expressionPath('Vec', 'new')), undefined, true),
+          rust.let(members, rust.call(rust.stdValue('Vec', 'new')), undefined, true),
           {
             kind: 'for',
             pattern: rust.binding(cell),
@@ -1236,8 +1228,7 @@ const enumTypeName = (type: DescribedType): string => {
 
 const rustValueName = (type: RustType): string | null => {
   let inner = type
-  while (inner.kind === 'path' && inner.path.length === 1 && inner.path[0] === 'Option')
-    inner = inner.generics![0]!
+  while (inner.kind === 'path' && isRustStd(inner, 'Option')) inner = inner.generics![0]!
   return inner.kind === 'path' && inner.path.at(-2) === 'pgsid' ? inner.path.at(-1)! : null
 }
 
@@ -1309,7 +1300,7 @@ function rustNarrowedErrorItems(
     })
     items.push({
       kind: 'impl',
-      trait: rust.path('std', 'fmt', 'Display'),
+      trait: rust.path('', 'std', 'fmt', 'Display'),
       type: rust.path(sqlCodeTypeName),
       items: [
         {
@@ -1322,11 +1313,14 @@ function rustNarrowedErrorItems(
               type: {
                 kind: 'reference',
                 mutable: true,
-                type: rust.generic(['std', 'fmt', 'Formatter'], { kind: 'lifetime', name: '_' }),
+                type: rust.generic(['', 'std', 'fmt', 'Formatter'], {
+                  kind: 'lifetime',
+                  name: '_',
+                }),
               },
             },
           ],
-          result: rust.path('std', 'fmt', 'Result'),
+          result: rust.path('', 'std', 'fmt', 'Result'),
           body: [
             rust.return(
               rust.method(
@@ -1353,7 +1347,7 @@ function rustNarrowedErrorItems(
         kind: 'struct',
         items: [
           { name: 'code', type: rust.path(sqlCodeTypeName) },
-          { name: 'message', type: rust.path('String') },
+          { name: 'message', type: rust.std('String') },
         ],
       },
     })
@@ -1403,7 +1397,7 @@ function rustNarrowedErrorItems(
         path: ['Self', 'Sql'],
         items: [rust.binding('error')],
       },
-      body: rust.call(rust.ident('Some'), rust.ident('error')),
+      body: rust.call(rust.stdValue('Some'), rust.ident('error')),
     })
     intoArms.push({
       pattern: {
@@ -1421,8 +1415,8 @@ function rustNarrowedErrorItems(
       fields: {
         kind: 'struct',
         items: [
-          { name: 'waits', type: rust.vec(rust.path('String')) },
-          { name: 'reason', type: rust.path('String') },
+          { name: 'waits', type: rust.vec(rust.std('String')) },
+          { name: 'reason', type: rust.std('String') },
         ],
       },
     })
@@ -1469,7 +1463,7 @@ function rustNarrowedErrorItems(
       name: 'Unsupported',
       fields: {
         kind: 'struct',
-        items: [{ name: 'reason', type: rust.path('String') }],
+        items: [{ name: 'reason', type: rust.std('String') }],
       },
     })
     displayArms.push({
@@ -1497,11 +1491,11 @@ function rustNarrowedErrorItems(
   if (outcome.conversion) {
     const dynError: RustType = {
       kind: 'dyn',
-      bounds: [rust.path('std', 'error', 'Error'), rust.path('Sync'), rust.path('Send')],
+      bounds: [rust.std('Error'), rust.std('Sync'), rust.std('Send')],
     }
     variants.push({
       name: 'Conversion',
-      fields: { kind: 'tuple', items: [{ type: rust.generic('Box', dynError) }] },
+      fields: { kind: 'tuple', items: [{ type: rust.std('Box', dynError) }] },
     })
     displayArms.push({
       pattern: {
@@ -1517,7 +1511,7 @@ function rustNarrowedErrorItems(
         path: ['Self', 'Conversion'],
         items: [rust.binding('error')],
       },
-      body: rust.call(rust.ident('Some'), rust.method(rust.ident('error'), 'as_ref')),
+      body: rust.call(rust.stdValue('Some'), rust.method(rust.ident('error'), 'as_ref')),
     })
     intoArms.push({
       pattern: {
@@ -1541,7 +1535,7 @@ function rustNarrowedErrorItems(
   })
   items.push({
     kind: 'impl',
-    trait: rust.path('std', 'fmt', 'Display'),
+    trait: rust.path('', 'std', 'fmt', 'Display'),
     type: rust.path(errorTypeName),
     items: [
       {
@@ -1554,11 +1548,11 @@ function rustNarrowedErrorItems(
             type: {
               kind: 'reference',
               mutable: true,
-              type: rust.generic(['std', 'fmt', 'Formatter'], { kind: 'lifetime', name: '_' }),
+              type: rust.generic(['', 'std', 'fmt', 'Formatter'], { kind: 'lifetime', name: '_' }),
             },
           },
         ],
-        result: rust.path('std', 'fmt', 'Result'),
+        result: rust.path('', 'std', 'fmt', 'Result'),
         body: [
           rust.return({
             kind: 'match',
@@ -1571,12 +1565,12 @@ function rustNarrowedErrorItems(
   })
   const errorDynStatic: RustType = {
     kind: 'dyn',
-    bounds: [rust.path('std', 'error', 'Error'), { kind: 'lifetime', name: 'static' }],
+    bounds: [rust.std('Error'), { kind: 'lifetime', name: 'static' }],
   }
   const hasUnmatchedSourceArm = sourceArms.length < variants.length
   items.push({
     kind: 'impl',
-    trait: rust.path('std', 'error', 'Error'),
+    trait: rust.std('Error'),
     type: rust.path(errorTypeName),
     items: sourceArms.length
       ? [
@@ -1593,7 +1587,7 @@ function rustNarrowedErrorItems(
                 arms: [
                   ...sourceArms,
                   ...(hasUnmatchedSourceArm
-                    ? [{ pattern: { kind: 'wild' as const }, body: rust.ident('None') }]
+                    ? [{ pattern: { kind: 'wild' as const }, body: rust.stdValue('None') }]
                     : []),
                 ],
               }),
@@ -1604,7 +1598,7 @@ function rustNarrowedErrorItems(
   })
   items.push({
     kind: 'impl',
-    trait: rust.generic('From', rust.path(errorTypeName)),
+    trait: rust.std('From', rust.path(errorTypeName)),
     type: rust.path('ExpressionError'),
     items: [
       {

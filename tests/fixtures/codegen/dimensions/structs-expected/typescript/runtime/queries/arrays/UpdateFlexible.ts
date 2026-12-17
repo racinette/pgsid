@@ -52,7 +52,7 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const updateFlexibleSql = "UPDATE arrays SET flexible = $1, optional_flexible = $2 WHERE id = $3;";
-export async function updateFlexible(db: pgsid.Queryable, params: UpdateFlexibleParams): Promise<pgsid.Result<number, pgsid.QueryError>> {
+export async function updateFlexible(db: pgsid.Queryable, params: UpdateFlexibleParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
     const input1 = encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

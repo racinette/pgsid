@@ -697,7 +697,9 @@ sql:
     const snake = (name: string) => name.replace(/(?<!^)([A-Z])/gu, '_$1').toLowerCase()
     const generatedRust = await readFile(join(root, 'src/expressions/values.rs'), 'utf8')
     const isRustFallible = (name: string) =>
-      new RegExp(`pub fn ${snake(name)}\\([^)]*\\) -> Result<`, 'u').test(generatedRust)
+      new RegExp(`pub fn ${snake(name)}\\([^)]*\\) -> ::core::result::Result<`, 'u').test(
+        generatedRust,
+      )
     const block = (name: string, parameters: Parameter[], check: string): string => {
       const shape = shapes.get(name)!
       const fields = shape.fields.map((field, index) => {

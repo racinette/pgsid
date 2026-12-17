@@ -111,7 +111,7 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const returnManySql = "UPDATE arrays SET flexible = $1 RETURNING flexible;";
-export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
+export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): globalThis.Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
     const input1 = encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

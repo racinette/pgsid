@@ -1,5 +1,12 @@
 import ts from 'typescript'
-import { exportModifier, factory, identifier, parseType, readonlyModifier } from './ast.js'
+import {
+  exportModifier,
+  factory,
+  globalValue,
+  identifier,
+  parseType,
+  readonlyModifier,
+} from './ast.js'
 
 export const validationIssueType = (): ts.TypeNode =>
   parseType(`{
@@ -43,7 +50,7 @@ export const diagnosticHelperDeclarations = (): ts.Statement[] => {
         oneOf: 'Expected exactly one matching alternative',
       }).map(([keyword, message]) => factory.createPropertyAssignment(keyword, string(message))),
     ),
-    parseType('Record<string, string>'),
+    parseType('globalThis.Record<string, string>'),
   )
   const message = conditional(
     equal(identifier('keyword'), string('type')),
@@ -281,7 +288,7 @@ export const queryValidationErrorDeclarations = (): ts.Statement[] => {
       undefined,
       [
         factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
-          factory.createExpressionWithTypeArguments(identifier('Error'), undefined),
+          factory.createExpressionWithTypeArguments(globalValue('Error'), undefined),
         ]),
       ],
       [

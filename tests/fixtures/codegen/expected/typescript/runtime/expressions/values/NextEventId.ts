@@ -88,5 +88,5 @@ export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventId
 function declaredFailure(error: pgsid.ExpressionError): NextEventIdError {
     if (error.kind === "sql" && (error.code === "22003") || error.kind === "unsupported")
         return error as NextEventIdError;
-    throw new Error("pgsid: unexpected expression failure: " + error.message);
+    throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

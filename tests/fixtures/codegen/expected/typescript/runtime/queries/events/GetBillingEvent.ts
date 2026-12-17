@@ -34,12 +34,12 @@ export const getBillingEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getBillingEventRowSchema = z.object({
-    "id": z.custom<NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"])
 });
 export const getBillingEventSql = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
-export async function getBillingEvent(db: pgsid.Queryable, params: GetBillingEventParams): Promise<pgsid.Result<GetBillingEventRow | undefined, pgsid.QueryError>> {
+export async function getBillingEvent(db: pgsid.Queryable, params: GetBillingEventParams): globalThis.Promise<pgsid.Result<GetBillingEventRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

@@ -28,12 +28,12 @@ function pgsidAccepts(encode: () => unknown): boolean {
     }
 }
 export const getAliasesRowSchema = z.object({
-    "public_id": z.custom<NonNullable<GetAliasesRow["public_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "public_id")), { error: "Expected a value for public_id" }),
-    "dotted_id": z.custom<NonNullable<GetAliasesRow["dotted_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "dotted_id")), { error: "Expected a value for dotted_id" }),
-    "underscored_id": z.custom<NonNullable<GetAliasesRow["underscored_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "underscored_id")), { error: "Expected a value for underscored_id" })
+    "public_id": z.custom<globalThis.NonNullable<GetAliasesRow["public_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "public_id")), { error: "Expected a value for public_id" }),
+    "dotted_id": z.custom<globalThis.NonNullable<GetAliasesRow["dotted_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "dotted_id")), { error: "Expected a value for dotted_id" }),
+    "underscored_id": z.custom<globalThis.NonNullable<GetAliasesRow["underscored_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "underscored_id")), { error: "Expected a value for underscored_id" })
 });
 export const getAliasesSql = "SELECT p.id AS public_id, q.id AS dotted_id, r.id AS underscored_id\nFROM public.events p, \"billing.extra\".events q, billing_extra.events r;";
-export async function getAliases(db: pgsid.Queryable): Promise<pgsid.Result<GetAliasesRow | undefined, pgsid.QueryError>> {
+export async function getAliases(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetAliasesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

@@ -34,7 +34,7 @@ export const renameEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const renameEventSql = "UPDATE public.events SET note = $1 WHERE id = $2;";
-export async function renameEvent(db: pgsid.Queryable, params: RenameEventParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function renameEvent(db: pgsid.Queryable, params: RenameEventParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const input1 = encodeText(params["note"], "note");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

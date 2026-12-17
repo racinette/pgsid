@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { JsonSchemaDocument, JsonValue } from '../../config/schema.js'
 import type { JsonSchemaLineage } from '../shared/json-schema-lineage.js'
-import { factory, intersectionType, parseType, printNode, unionType } from './ast.js'
+import { factory, globalType, intersectionType, parseType, printNode, unionType } from './ast.js'
 
 export interface RenderTypescriptJsonSchemaOptions {
   document?: JsonSchemaDocument
@@ -134,7 +134,7 @@ const compileDirect = (
       compileDeclared('null', schema, document, seen, options),
       object
         ? compileObject(schema, document, seen, options)
-        : parseType('Record<string, unknown>'),
+        : parseType('globalThis.Record<string, unknown>'),
       array ? compileArray(schema, document, seen, options) : parseType('unknown[]'),
     ])
   return null
@@ -222,7 +222,7 @@ const compileObject = (
         ),
       )
     } else if (members.length === 0) {
-      return factory.createTypeReferenceNode('Record', [
+      return globalType('Record', [
         factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
         factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
       ])

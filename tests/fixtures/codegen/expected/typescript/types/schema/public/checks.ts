@@ -571,7 +571,7 @@ export function validatePublicEventsChecks(row: PublicEventsCheckInput): CheckVa
     return checkFirstFailure(evaluatePublicEventsConstraints(row));
 }
 export type PublicEventsCheckRow = {
-    [K in keyof PublicEventsCheckInput]-?: Exclude<PublicEventsCheckInput[K], undefined>;
+    [K in keyof PublicEventsCheckInput]-?: globalThis.Exclude<PublicEventsCheckInput[K], undefined>;
 };
 export function validatePublicEventsRow(row: PublicEventsCheckRow): CheckValidationResult {
     return validatePublicEventsChecks(row);

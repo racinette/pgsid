@@ -81,7 +81,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getArraysSql = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;";
-export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
+export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): globalThis.Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
     const input1 = encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

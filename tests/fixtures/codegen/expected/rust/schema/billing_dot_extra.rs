@@ -7,8 +7,8 @@
 pub struct EventId(pub i64);
 
 impl<'a> postgres_types::FromSql<'a> for EventId {
-    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<EventId, Box<dyn std::error::Error + Sync + Send>> {
-        Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(super::pgsid::domain_base(ty), raw)?))
+    fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventId, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        ::core::result::Result::Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(super::pgsid::domain_base(ty), raw)?))
     }
 
     fn accepts(ty: &postgres_types::Type) -> bool {
@@ -17,7 +17,7 @@ impl<'a> postgres_types::FromSql<'a> for EventId {
 }
 
 impl postgres_types::ToSql for EventId {
-    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+    fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
         <i64 as postgres_types::ToSql>::to_sql(&self.0, super::pgsid::domain_base(ty), out)
     }
 
@@ -25,7 +25,12 @@ impl postgres_types::ToSql for EventId {
         (ty.name() == "event_id" && ty.schema() == "billing.extra") || <i64 as postgres_types::ToSql>::accepts(super::pgsid::domain_base(ty))
     }
 
-    postgres_types::to_sql_checked!();
+    fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+        if !<Self as postgres_types::ToSql>::accepts(ty) {
+            return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
+        };
+        postgres_types::ToSql::to_sql(self, ty, out)
+    }
 }
 
 /// A row of billing.extra.events.
@@ -36,8 +41,8 @@ pub struct Events {
 
 impl Events {
     /// Reads a row holding these columns, by name.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, tokio_postgres::Error> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get("id")?,
         })
     }
@@ -47,19 +52,19 @@ pub mod row_types {
     /// The row type of billing.extra.events.
     #[derive(Debug, Clone, PartialEq)]
     pub struct Events {
-        pub id: Option<super::super::billing_dot_extra::EventId>,
+        pub id: ::core::option::Option<super::super::billing_dot_extra::EventId>,
     }
 
     impl<'a> postgres_types::FromSql<'a> for Events {
-        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> Result<Events, Box<dyn std::error::Error + Sync + Send>> {
-            let mut id: Option<super::super::billing_dot_extra::EventId> = None;
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<Events, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+            let mut id: ::core::option::Option<super::super::billing_dot_extra::EventId> = ::core::option::Option::None;
             for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
                 match field.name() {
-                    "id" => id = <Option<super::super::billing_dot_extra::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    other => return Err(format!("unexpected composite field {other} in billing.extra.events").into()),
+                    "id" => id = <::core::option::Option<super::super::billing_dot_extra::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in billing.extra.events").into()),
                 };
             }
-            Ok(Self {
+            ::core::result::Result::Ok(Self {
                 id,
             })
         }
@@ -68,7 +73,7 @@ pub mod row_types {
             if ty.name() == "events" && ty.schema() == "billing.extra" {
                 match ty.kind() {
                     postgres_types::Kind::Composite(fields) => fields.len() == 1 && fields.iter().all(|field| match field.name() {
-                        "id" => <Option<super::super::billing_dot_extra::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "id" => <::core::option::Option<super::super::billing_dot_extra::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         _ => false,
                     }),
                     _ => false,
@@ -80,26 +85,26 @@ pub mod row_types {
     }
 
     impl postgres_types::ToSql for Events {
-        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> Result<postgres_types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
             let fields = match ty.kind() {
                 postgres_types::Kind::Composite(fields) => fields,
-                _ => return Err(format!("expected composite type, got {ty}").into()),
+                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
             };
             out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
             for field in fields {
                 match field.name() {
                     "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
-                    other => return Err(format!("unexpected composite field {other} in billing.extra.events").into()),
+                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in billing.extra.events").into()),
                 };
             }
-            Ok(postgres_types::IsNull::No)
+            ::core::result::Result::Ok(postgres_types::IsNull::No)
         }
 
         fn accepts(ty: &postgres_types::Type) -> bool {
             if ty.name() == "events" && ty.schema() == "billing.extra" {
                 match ty.kind() {
                     postgres_types::Kind::Composite(fields) => fields.len() == 1 && fields.iter().all(|field| match field.name() {
-                        "id" => <Option<super::super::billing_dot_extra::EventId> as postgres_types::ToSql>::accepts(field.type_()),
+                        "id" => <::core::option::Option<super::super::billing_dot_extra::EventId> as postgres_types::ToSql>::accepts(field.type_()),
                         _ => false,
                     }),
                     _ => false,
@@ -109,6 +114,11 @@ pub mod row_types {
             }
         }
 
-        postgres_types::to_sql_checked!();
+        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+            if !<Self as postgres_types::ToSql>::accepts(ty) {
+                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
+            };
+            postgres_types::ToSql::to_sql(self, ty, out)
+        }
     }
 }

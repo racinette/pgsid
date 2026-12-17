@@ -10,7 +10,7 @@ export const hiddenRowSchema = z.object({
     "value": z.int()
 });
 export const hiddenSql = "SELECT 3 AS value;";
-export async function hidden(db: pgsid.Queryable): Promise<pgsid.Result<HiddenRow | undefined, pgsid.QueryError>> {
+export async function hidden(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<HiddenRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, hiddenSql, [], 1);

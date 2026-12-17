@@ -435,7 +435,7 @@ const string = (value: string) => f.createStringLiteral(value)
 const unknown = () => f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)
 const boolean = () => f.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)
 const pathType = () => parseType('readonly (string | number)[]')
-const activeType = () => parseType('Map<number, Set<unknown>>')
+const activeType = () => parseType('globalThis.Map<number, globalThis.Set<unknown>>')
 const issuesType = () => f.createArrayTypeNode(f.createTypeReferenceNode('_ValidationIssue'))
 const resultType = () => f.createTypeReferenceNode('_ValidationResult')
 const member = (value: ts.Expression, key: string) => f.createPropertyAccessExpression(value, key)
@@ -447,7 +447,7 @@ const parameter = (name: string, type: ts.TypeNode) =>
 const newActive = () =>
   f.createNewExpression(
     id('Map'),
-    [f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword), parseType('Set<unknown>')],
+    [f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword), parseType('globalThis.Set<unknown>')],
     [],
   )
 const constant = (name: string, value: ts.Expression, type?: ts.TypeNode, exported = false) =>

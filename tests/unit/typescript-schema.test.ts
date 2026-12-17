@@ -162,10 +162,10 @@ describe('renderTypescriptSchemaArtifacts', () => {
     const tables = artifacts['/generated/public/tables.d.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
     expect(tables).toContain(
-      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
+      'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
     )
     expect(tables).toContain(
-      '"payload"?: PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
+      '"payload"?: _PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
     )
     expect(tables).toContain('"label": string;')
     expect(tables.match(/"external_id": import\("\.\/domains\.js"\)\.EventId;/gu)).toHaveLength(2)
@@ -181,7 +181,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       'export type EventLabels = helpers.TableTypes<{ "id": bigint; "label": string; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventKinds = helpers.TableTypes<{ "kind": PgsidJson<string> | null; }, never, never>;',
+      'export type EventKinds = helpers.TableTypes<{ "kind": _PgsidJson<string> | null; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
       'export type EventSnapshot = helpers.TableTypes<{ "label": string | null; }, never, never>;',

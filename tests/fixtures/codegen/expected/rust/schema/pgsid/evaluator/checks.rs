@@ -751,11 +751,11 @@ fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided
     Ok(())
 }
 
-fn part_2(value: Option<&super::super::super::public::EventId>) -> Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| Ok(array_element_from_int8(super::super::evaluator::checks::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::super::public::EventId::decide_checks(super::super::CheckValue::from(value)), 0)
+fn part_2(value: ::core::option::Option<&super::super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
+    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(super::super::evaluator::checks::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::super::public::EventId::decide_checks(super::super::CheckValue::from(value)), 0)
 }
 
-fn part_1(value: &super::super::super::billing::EventMetadata) -> Result<CompositeValue, Fault> {
+fn part_1(value: &super::super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("billing.event_metadata");
     composite = append_composite_field(composite, part(&mut parts, part_2(value.event.as_ref())));
@@ -793,35 +793,35 @@ fn part_1(value: &super::super::super::billing::EventMetadata) -> Result<Composi
     })))
 }
 
-pub fn part_0(value: &super::super::super::billing::EventMetadata) -> Result<CompositeValue, Fault> {
+pub fn part_0(value: &super::super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     part_1(&value)
 }
 
-fn part_5(value: Option<&super::super::super::public::EventState>) -> Result<ArrayElement, Fault> {
-    cell(value, |value| Ok(array_element_from_enum(super::super::evaluator::checks::enumeration(match value {
+fn part_5(value: ::core::option::Option<&super::super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(super::super::evaluator::checks::enumeration(match value {
         super::super::super::public::EventState::Ready => 0,
         super::super::super::public::EventState::InProgress => 1,
         super::super::super::public::EventState::Done => 2,
     }))))
 }
 
-fn part_4(value: &Vec<Option<super::super::super::public::EventState>>) -> Result<ArrayValue, Fault> {
+fn part_4(value: &::std::vec::Vec<::core::option::Option<super::super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
     array(value, "enum:[\"public\",\"event_state\"]", 6, part_5)
 }
 
-pub fn part_3(value: &Vec<Option<super::super::super::public::EventState>>) -> Result<ArrayValue, Fault> {
+pub fn part_3(value: &::std::vec::Vec<::core::option::Option<super::super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
     part_4(&value)
 }
 
-fn part_8(value: Option<&String>) -> Result<ArrayElement, Fault> {
-    cell(value, |value| Ok(array_element_from_text(super::super::evaluator::checks::text_value(&value, false))))
+fn part_8(value: ::core::option::Option<&::std::string::String>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_text(super::super::evaluator::checks::text_value(&value, false))))
 }
 
-fn part_9(value: Option<&super::super::super::pgsid::Numeric>) -> Result<ArrayElement, Fault> {
-    cell(value, |value| Ok(array_element_from_numeric(super::super::evaluator::checks::numeric(&value))))
+fn part_9(value: ::core::option::Option<&super::super::super::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(super::super::evaluator::checks::numeric(&value))))
 }
 
-fn part_7(value: &super::super::super::public::EventMetadata) -> Result<CompositeValue, Fault> {
+fn part_7(value: &super::super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("public.event_metadata");
     composite = append_composite_field(composite, part(&mut parts, part_8(value.source.as_ref())));
@@ -880,6 +880,6 @@ fn part_7(value: &super::super::super::public::EventMetadata) -> Result<Composit
     })))
 }
 
-pub fn part_6(value: &super::super::super::public::EventMetadata) -> Result<CompositeValue, Fault> {
+pub fn part_6(value: &super::super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     part_7(&value)
 }

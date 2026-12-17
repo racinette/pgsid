@@ -10,7 +10,7 @@ export const getEventTestRowSchema = z.object({
     "value": z.int()
 });
 export const getEventTestSql = "SELECT 2 AS value;";
-export async function getEventTest(db: pgsid.Queryable): Promise<pgsid.Result<GetEventTestRow | undefined, pgsid.QueryError>> {
+export async function getEventTest(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetEventTestRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventTestSql, [], 1);

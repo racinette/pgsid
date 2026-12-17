@@ -349,7 +349,7 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
     expect(field(rustSchema, 'pub struct Bigint {', 'n')).toBe('pub n: i64,')
     expect(field(rustSchema, 'pub struct Date {', 'd')).toBe('pub d: super::pgsid::Date,')
     expect(field(rustSchema, 'pub struct Uses {', 'rowd')).toBe(
-      'pub rowd: Option<row_types::Date>,',
+      'pub rowd: ::core::option::Option<row_types::Date>,',
     )
     const rustQuery = await read('rust/queries/q.rs')
     expect(field(rustQuery, 'pub struct QRow {', 'n')).toBe('pub n: i64,')
@@ -399,7 +399,7 @@ SELECT $1::date AS v;
     expect(field(await read('tsq/q/P.d.ts'), 'export type PRow', 'v')).toBe('"v": {')
     const rustQuery = await read('rust/queries/q.rs')
     expect(field(rustQuery, 'pub struct PRow {', 'v')).toBe(
-      'pub v: Option<crate::db::public::row_types::Date>,',
+      'pub v: ::core::option::Option<crate::db::public::row_types::Date>,',
     )
     expect(field(rustQuery, 'pub struct QRow {', 'real_d')).toBe(
       'pub real_d: crate::db::pgsid::Date,',

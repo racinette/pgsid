@@ -26,7 +26,7 @@ export const deleteFinishedEventsParamsSchema = z.object({
     "state": z.enum(["ready", "in-progress", "done"]).nullable()
 });
 export const deleteFinishedEventsSql = "DELETE FROM public.events\nWHERE state = $1;";
-export async function deleteFinishedEvents(db: pgsid.Queryable, params: DeleteFinishedEventsParams): Promise<pgsid.Result<number, pgsid.QueryError>> {
+export async function deleteFinishedEvents(db: pgsid.Queryable, params: DeleteFinishedEventsParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
     const input1 = encodeText(params["state"], "state");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

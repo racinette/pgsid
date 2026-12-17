@@ -1,5 +1,12 @@
 import type { RowGroup, RowGroupMember, RowGroupTest } from '../shared/row-groups.js'
-import { rust, type RustExpression, type RustItem, type RustPattern, type RustType } from './ast.js'
+import {
+  rustStdPath,
+  rust,
+  type RustExpression,
+  type RustItem,
+  type RustPattern,
+  type RustType,
+} from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // A row's groups as Rust enums with data: the row holds each group in one field, and each member
@@ -180,9 +187,11 @@ export function renderRustRowGroups(
           ? rust.binding(local(column))
           : { kind: 'wild' }
         const wrap = (inner: RustPattern): RustPattern =>
-          nullable(column) ? { kind: 'tuple-struct', path: ['Some'], items: [inner] } : inner
+          nullable(column)
+            ? { kind: 'tuple-struct', path: rustStdPath('Some'), items: [inner] }
+            : inner
         if (test === undefined) return binding
-        if (test === 'null') return { kind: 'path', path: ['None'] }
+        if (test === 'null') return { kind: 'path', path: rustStdPath('None') }
         if (test === 'set') return wrap(binding)
         if (test.guard) guards.push(test.guard)
         return wrap(test.pattern)
@@ -191,7 +200,7 @@ export function renderRustRowGroups(
       const whole = (column: number): RustExpression => {
         const test = tests.get(column)
         return nullable(column) && (test === 'set' || typeof test === 'object')
-          ? rust.call(rust.ident('Some'), rust.ident(local(column)))
+          ? rust.call(rust.stdValue('Some'), rust.ident(local(column)))
           : rust.ident(local(column))
       }
       const body: RustExpression = {
@@ -240,7 +249,7 @@ export function renderRustRowGroups(
       pattern: { kind: 'wild' } as RustPattern,
       body: {
         kind: 'return',
-        value: rust.call(rust.ident('Err'), {
+        value: rust.call(rust.stdValue('Err'), {
           kind: 'struct',
           path: [...columns.values, 'QueryError', 'NoMember'],
           fields: [

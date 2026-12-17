@@ -5,7 +5,7 @@ import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.j
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
 import { notNullColumns } from '../shared/check-inputs.js'
-import { exportModifier, factory, identifier, printUsedFile } from './ast.js'
+import { exportModifier, factory, globalType, identifier, printUsedFile } from './ast.js'
 import { codecStatements, encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
@@ -309,7 +309,7 @@ export function renderTypescriptZodSchemas(input: {
       return factory.createCallExpression(
         factory.createPropertyAccessExpression(identifier('z'), 'custom'),
         [
-          factory.createTypeReferenceNode('NonNullable', [
+          globalType('NonNullable', [
             factory.createIndexedAccessTypeNode(
               factory.createTypeReferenceNode(helper, [
                 factory.createTypeReferenceNode(

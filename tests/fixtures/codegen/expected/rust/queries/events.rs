@@ -9,7 +9,7 @@ pub const GET_EVENT_SQL: &str = "WITH selected AS (\n  SELECT id, account_id, pa
 /// The parameters of GetEvent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventParams {
-    pub id: Option<i64>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of GetEvent.
@@ -17,7 +17,7 @@ pub struct GetEventParams {
 pub struct GetEventRow {
     pub id: crate::db::public::EventId,
     pub payload: crate::db::pgsid::Json,
-    pub actor: Option<crate::db::pgsid::Json>,
+    pub actor: ::core::option::Option<crate::db::pgsid::Json>,
     pub state: crate::db::public::EventState,
     pub created_at: crate::db::pgsid::Timestamptz,
     pub accounts: GetEventAccounts,
@@ -29,28 +29,28 @@ pub enum GetEventAccounts {
     Absent,
     Present {
         joined_account_id: i64,
-        display_name: String,
+        display_name: ::std::string::String,
     },
 }
 
 impl GetEventRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        let column5: Option<i64> = row.try_get(5)?;
-        let column6: Option<String> = row.try_get(6)?;
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        let column5: ::core::option::Option<i64> = row.try_get(5)?;
+        let column6: ::core::option::Option<::std::string::String> = row.try_get(6)?;
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             payload: row.try_get(1)?,
             actor: row.try_get(2)?,
             state: row.try_get(3)?,
             created_at: row.try_get(4)?,
             accounts: match (column5, column6) {
-                (None, _) => GetEventAccounts::Absent,
-                (Some(column5), Some(column6)) => GetEventAccounts::Present {
+                (::core::option::Option::None, _) => GetEventAccounts::Absent,
+                (::core::option::Option::Some(column5), ::core::option::Option::Some(column6)) => GetEventAccounts::Present {
                     joined_account_id: column5,
                     display_name: column6,
                 },
-                _ => return Err(crate::db::pgsid::QueryError::NoMember {
+                _ => return ::core::result::Result::Err(crate::db::pgsid::QueryError::NoMember {
                     query: "GetEvent",
                     group: "GetEventAccounts",
                 }),
@@ -60,7 +60,7 @@ impl GetEventRow {
 }
 
 /// Runs GetEvent and reads its first row, if it returns one.
-pub async fn get_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventParams) -> Result<Option<GetEventRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventParams) -> ::core::result::Result<::core::option::Option<GetEventRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_SQL, &[&params.id]).await?.first().map(GetEventRow::from_row).transpose()
 }
 
@@ -71,8 +71,8 @@ pub const UPDATE_EVENT_SQL: &str = "UPDATE public.events\nSET payload = $1, note
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpdateEventParams {
     pub payload: crate::db::pgsid::Json,
-    pub note: Option<String>,
-    pub id: Option<i64>,
+    pub note: ::core::option::Option<::std::string::String>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of UpdateEvent.
@@ -80,14 +80,14 @@ pub struct UpdateEventParams {
 pub struct UpdateEventRow {
     pub id: crate::db::public::EventId,
     pub payload: crate::db::pgsid::Json,
-    pub score: Option<String>,
-    pub note: Option<String>,
+    pub score: ::core::option::Option<::std::string::String>,
+    pub note: ::core::option::Option<::std::string::String>,
 }
 
 impl UpdateEventRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             payload: row.try_get(1)?,
             score: row.try_get(2)?,
@@ -97,14 +97,14 @@ impl UpdateEventRow {
 }
 
 /// Runs UpdateEvent and reads its first row, if it returns one.
-pub async fn update_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &UpdateEventParams) -> Result<Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
+pub async fn update_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &UpdateEventParams) -> ::core::result::Result<::core::option::Option<UpdateEventRow>, crate::db::pgsid::QueryError> {
     let mut reading = crate::db::pgsid::ParameterReading::default();
     reading.check(crate::db::pgsid::parameters::read_3802("payload", crate::db::pgsid::CheckValue::Value(&params.payload)))?;
     reading.check(crate::db::pgsid::parameters::read_25("note", crate::db::pgsid::CheckValue::from(params.note.as_ref())))?;
     reading.check(crate::db::public::EventsCheckInput {
         payload: crate::db::pgsid::CheckValue::Value(params.payload.clone()),
         note: crate::db::pgsid::CheckValue::from(params.note.clone()),
-        ..Default::default()
+        ..::core::default::Default::default()
     }.validate_written(&crate::db::pgsid::filled_when(&["id", "state", "created_at"], &[]), &["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]).map_err(crate::db::pgsid::QueryError::Check))?;
     client.query(UPDATE_EVENT_SQL, &[&params.payload, &params.note, &params.id]).await?.first().map(UpdateEventRow::from_row).transpose()
 }
@@ -115,12 +115,12 @@ pub const DELETE_FINISHED_EVENTS_SQL: &str = "DELETE FROM public.events\nWHERE s
 /// The parameters of DeleteFinishedEvents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeleteFinishedEventsParams {
-    pub state: Option<crate::db::public::EventState>,
+    pub state: ::core::option::Option<crate::db::public::EventState>,
 }
 
 /// Runs DeleteFinishedEvents and returns the number of rows it affected.
-pub async fn delete_finished_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &DeleteFinishedEventsParams) -> Result<u64, crate::db::pgsid::QueryError> {
-    Ok(client.execute(DELETE_FINISHED_EVENTS_SQL, &[&params.state]).await?)
+pub async fn delete_finished_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &DeleteFinishedEventsParams) -> ::core::result::Result<u64, crate::db::pgsid::QueryError> {
+    ::core::result::Result::Ok(client.execute(DELETE_FINISHED_EVENTS_SQL, &[&params.state]).await?)
 }
 
 /// The SQL of ListEvents.
@@ -131,13 +131,13 @@ pub const LIST_EVENTS_SQL: &str = "WITH selected AS (SELECT id, payload, note FR
 pub struct ListEventsRow {
     pub id: crate::db::public::EventId,
     pub payload: crate::db::pgsid::Json,
-    pub note: Option<String>,
+    pub note: ::core::option::Option<::std::string::String>,
 }
 
 impl ListEventsRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             payload: row.try_get(1)?,
             note: row.try_get(2)?,
@@ -146,7 +146,7 @@ impl ListEventsRow {
 }
 
 /// Runs ListEvents and reads its rows.
-pub async fn list_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Vec<ListEventsRow>, crate::db::pgsid::QueryError> {
+pub async fn list_events(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> ::core::result::Result<::std::vec::Vec<ListEventsRow>, crate::db::pgsid::QueryError> {
     client.query(LIST_EVENTS_SQL, &[]).await?.iter().map(ListEventsRow::from_row).collect()
 }
 
@@ -156,14 +156,14 @@ pub const RENAME_EVENT_SQL: &str = "UPDATE public.events SET note = $1 WHERE id 
 /// The parameters of RenameEvent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenameEventParams {
-    pub note: Option<String>,
-    pub id: Option<i64>,
+    pub note: ::core::option::Option<::std::string::String>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// Runs RenameEvent.
-pub async fn rename_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &RenameEventParams) -> Result<(), crate::db::pgsid::QueryError> {
+pub async fn rename_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &RenameEventParams) -> ::core::result::Result<(), crate::db::pgsid::QueryError> {
     client.execute(RENAME_EVENT_SQL, &[&params.note, &params.id]).await?;
-    Ok(())
+    ::core::result::Result::Ok(())
 }
 
 /// The SQL of GetEventStates.
@@ -172,26 +172,26 @@ pub const GET_EVENT_STATES_SQL: &str = "SELECT states FROM public.events WHERE i
 /// The parameters of GetEventStates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventStatesParams {
-    pub id: Option<i64>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of GetEventStates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventStatesRow {
-    pub states: Option<Vec<Option<crate::db::public::EventState>>>,
+    pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<crate::db::public::EventState>>>,
 }
 
 impl GetEventStatesRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             states: row.try_get(0)?,
         })
     }
 }
 
 /// Runs GetEventStates and reads its first row, if it returns one.
-pub async fn get_event_states(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventStatesParams) -> Result<Option<GetEventStatesRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_states(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventStatesParams) -> ::core::result::Result<::core::option::Option<GetEventStatesRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_STATES_SQL, &[&params.id]).await?.first().map(GetEventStatesRow::from_row).transpose()
 }
 
@@ -201,23 +201,23 @@ pub const GET_EVENT_TYPES_SQL: &str = "SELECT id, default_id, state, states, ARR
 /// The parameters of GetEventTypes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventTypesParams {
-    pub id: Option<i64>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of GetEventTypes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventTypesRow {
     pub id: crate::db::public::EventId,
-    pub default_id: Option<crate::db::public::DefaultEventId>,
+    pub default_id: ::core::option::Option<crate::db::public::DefaultEventId>,
     pub state: crate::db::public::EventState,
-    pub states: Option<Vec<Option<crate::db::public::EventState>>>,
-    pub numbers: Vec<Option<i32>>,
+    pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<crate::db::public::EventState>>>,
+    pub numbers: ::std::vec::Vec<::core::option::Option<i32>>,
 }
 
 impl GetEventTypesRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             default_id: row.try_get(1)?,
             state: row.try_get(2)?,
@@ -228,7 +228,7 @@ impl GetEventTypesRow {
 }
 
 /// Runs GetEventTypes and reads its first row, if it returns one.
-pub async fn get_event_types(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventTypesParams) -> Result<Option<GetEventTypesRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_types(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventTypesParams) -> ::core::result::Result<::core::option::Option<GetEventTypesRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_TYPES_SQL, &[&params.id]).await?.first().map(GetEventTypesRow::from_row).transpose()
 }
 
@@ -238,7 +238,7 @@ pub const GET_BILLING_EVENT_SQL: &str = "SELECT id, source_id, state FROM billin
 /// The parameters of GetBillingEvent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetBillingEventParams {
-    pub id: Option<i64>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of GetBillingEvent.
@@ -251,8 +251,8 @@ pub struct GetBillingEventRow {
 
 impl GetBillingEventRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             source_id: row.try_get(1)?,
             state: row.try_get(2)?,
@@ -261,6 +261,6 @@ impl GetBillingEventRow {
 }
 
 /// Runs GetBillingEvent and reads its first row, if it returns one.
-pub async fn get_billing_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetBillingEventParams) -> Result<Option<GetBillingEventRow>, crate::db::pgsid::QueryError> {
+pub async fn get_billing_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetBillingEventParams) -> ::core::result::Result<::core::option::Option<GetBillingEventRow>, crate::db::pgsid::QueryError> {
     client.query(GET_BILLING_EVENT_SQL, &[&params.id]).await?.first().map(GetBillingEventRow::from_row).transpose()
 }

@@ -70,9 +70,14 @@ export function regexCharacterProfileDeclaration(profile: RegexCharacterProfileF
         kind: 'fn',
         name: `${name}_${kind}`,
         parameters: [],
-        result: rust.vec(usize),
+        result: rust.generic('Vec', usize),
         body: [
-          rust.let('values', rust.call(rust.expressionPath('Vec', 'new')), rust.vec(usize), true),
+          rust.let(
+            'values',
+            rust.call(rust.expressionPath('Vec', 'new')),
+            rust.generic('Vec', usize),
+            true,
+          ),
           rust.let('index', rust.number(0), usize, true),
           rust.while(
             { kind: 'binary', operator: '<', left: index, right: rust.method(data, 'len') },

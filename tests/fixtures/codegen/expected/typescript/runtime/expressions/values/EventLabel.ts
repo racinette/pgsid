@@ -104,5 +104,5 @@ export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelVal
 function declaredFailure(error: pgsid.ExpressionError): EventLabelError {
     if (error.kind === "sql" && (error.code === "22021") || error.kind === "database" || error.kind === "unsupported" || error.kind === "conversion")
         return error as EventLabelError;
-    throw new Error("pgsid: unexpected expression failure: " + error.message);
+    throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

@@ -63,7 +63,7 @@ export function resolveTypescriptColumnType(
       return {
         type:
           codec.kind === 'scalar' && codec.name === 'Json'
-            ? factory.createTypeReferenceNode('PgsidJson', [type])
+            ? factory.createTypeReferenceNode('_PgsidJson', [type])
             : type,
         imports: [],
       }

@@ -62,7 +62,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getNestedSql = "WITH first AS (SELECT matrix, flexible FROM arrays),\nsecond AS (SELECT matrix AS renamed, flexible FROM first)\nSELECT renamed, flexible FROM second;";
-export async function getNested(db: pgsid.Queryable): Promise<pgsid.Result<GetNestedRow | undefined, pgsid.QueryError>> {
+export async function getNested(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetNestedRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null

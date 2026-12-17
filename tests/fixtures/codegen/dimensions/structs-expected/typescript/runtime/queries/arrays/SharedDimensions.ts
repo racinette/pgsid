@@ -52,7 +52,7 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const sharedDimensionsSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES (1, ARRAY[1], $1, $1, ARRAY[1]::user_id[]);";
-export async function sharedDimensions(db: pgsid.Queryable, params: SharedDimensionsParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function sharedDimensions(db: pgsid.Queryable, params: SharedDimensionsParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const input1 = encodeArray(params["shared"], encodeInt, ",", [2], "shared");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

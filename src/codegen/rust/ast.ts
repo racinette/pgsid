@@ -201,6 +201,39 @@ export type RustItem =
       attributes?: RustAttribute[]
     }
 
+// The standard library's items generated code names, each by its global path: a generated module
+// declares items named for the user's objects, and one of them may take the name of a prelude
+// item, which an unqualified name would then reach instead.
+const rustStdPaths = {
+  Option: ['', 'core', 'option', 'Option'],
+  Some: ['', 'core', 'option', 'Option', 'Some'],
+  None: ['', 'core', 'option', 'Option', 'None'],
+  Result: ['', 'core', 'result', 'Result'],
+  Ok: ['', 'core', 'result', 'Result', 'Ok'],
+  Err: ['', 'core', 'result', 'Result', 'Err'],
+  String: ['', 'std', 'string', 'String'],
+  Vec: ['', 'std', 'vec', 'Vec'],
+  Box: ['', 'std', 'boxed', 'Box'],
+  From: ['', 'core', 'convert', 'From'],
+  Default: ['', 'core', 'default', 'Default'],
+  Send: ['', 'core', 'marker', 'Send'],
+  Sync: ['', 'core', 'marker', 'Sync'],
+  Error: ['', 'std', 'error', 'Error'],
+} as const
+export type RustStdName = keyof typeof rustStdPaths
+
+/** The global path of a standard library item. */
+export const rustStdPath = (name: RustStdName, ...rest: string[]): string[] => [
+  ...rustStdPaths[name],
+  ...rest,
+]
+
+/** Whether a type is the standard library item `name`, as `rust.std` builds it. */
+export const isRustStd = (type: RustType | undefined, name: RustStdName): boolean =>
+  type?.kind === 'path' &&
+  type.path.length === rustStdPaths[name].length &&
+  type.path.every((segment, index) => segment === rustStdPaths[name][index])
+
 // Expressions known to be references already, which a borrow passes on as they are: borrowing one
 // again only makes a reference the compiler dereferences at once.
 const references = new WeakSet<RustExpression>()
@@ -212,8 +245,25 @@ export const rust = {
     path: typeof path === 'string' ? [path] : path,
     generics,
   }),
-  option: (type: RustType): RustType => ({ kind: 'path', path: ['Option'], generics: [type] }),
-  vec: (type: RustType): RustType => ({ kind: 'path', path: ['Vec'], generics: [type] }),
+  std: (name: RustStdName, ...generics: RustType[]): RustType => ({
+    kind: 'path',
+    path: rustStdPath(name),
+    ...(generics.length ? { generics } : {}),
+  }),
+  option: (type: RustType): RustType => rust.std('Option', type),
+  vec: (type: RustType): RustType => rust.std('Vec', type),
+  result: (ok: RustType, error: RustType): RustType => rust.std('Result', ok, error),
+  // A standard library item's path as an expression, such as `Vec::new`.
+  stdValue: (name: RustStdName, ...rest: string[]): RustExpression => ({
+    kind: 'path',
+    path: rustStdPath(name, ...rest),
+  }),
+  // `Box<dyn Error + Sync + Send>`, the error a trait of tokio-postgres returns.
+  boxError: (): RustType =>
+    rust.std('Box', {
+      kind: 'dyn',
+      bounds: [rust.std('Error'), rust.std('Sync'), rust.std('Send')],
+    }),
   ref: (type: RustType, lifetime?: string): RustType => ({
     kind: 'reference',
     type,
@@ -368,7 +418,9 @@ const segment = (name: string): string =>
   ['crate', 'self', 'Self', 'super'].includes(name) || /^'/u.test(name)
     ? name
     : rustIdentifier(name)
-const pathText = (path: string[]): string => path.map(segment).join('::')
+// A leading empty segment makes the path global, starting at an external crate such as `core`.
+const pathText = (path: string[]): string =>
+  path.map((name, index) => (index === 0 && name === '' ? '' : segment(name))).join('::')
 
 export function printRustType(type: RustType): string {
   switch (type.kind) {

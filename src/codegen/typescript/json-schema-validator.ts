@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import type { JsonSchemaDocument, JsonValue } from '../../config/schema.js'
 import type { JsonSchemaLineage, JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
-import { exportModifier, factory, identifier, parseType, printNode } from './ast.js'
+import { exportModifier, factory, globalType, identifier, parseType, printNode } from './ast.js'
 import { diagnosticHelperDeclarations, validationResultType } from './validation-diagnostics.js'
 
 export interface GenerateTypescriptJsonSchemaValidatorOptions {
@@ -1339,10 +1339,7 @@ const returnBoolean = (value: boolean): ts.ReturnStatement =>
 const unknownType = (): ts.KeywordTypeNode =>
   factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)
 const recordType = (): ts.TypeReferenceNode =>
-  factory.createTypeReferenceNode('Record', [
-    factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-    unknownType(),
-  ])
+  globalType('Record', [factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword), unknownType()])
 
 const validatePattern = (pattern: string, keyword: string): void => {
   try {

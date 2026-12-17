@@ -164,10 +164,10 @@ describe('renderTypescriptQueryArtifacts', () => {
     const runtime = compact(rendered.runtime!)
     expect(types).toContain('export type GetEventParams = { "id": bigint; };')
     expect(types).toContain(
-      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
+      'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
     )
     expect(types).toContain(
-      'export type GetEventRow = { "id": bigint; "actor": PgsidJson<number> | null; };',
+      'export type GetEventRow = { "id": bigint; "actor": _PgsidJson<number> | null; };',
     )
     expect(runtime).toContain('export function isGetEventActor(value: unknown): value is ')
     expect(runtime).toContain('export function validateGetEventActor(value: unknown)')

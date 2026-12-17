@@ -62,7 +62,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getViewSql = "SELECT matrix, flexible FROM array_view;";
-export async function getView(db: pgsid.Queryable): Promise<pgsid.Result<GetViewRow | undefined, pgsid.QueryError>> {
+export async function getView(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetViewRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null

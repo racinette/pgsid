@@ -9,7 +9,7 @@ pub const GET_EVENT_SQL: &str = "SELECT id, source_id, state, metadata FROM bill
 /// The parameters of GetEvent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventParams {
-    pub id: Option<i64>,
+    pub id: ::core::option::Option<i64>,
 }
 
 /// A row of GetEvent.
@@ -18,13 +18,13 @@ pub struct GetEventRow {
     pub id: crate::db::billing::EventId,
     pub source_id: crate::db::public::EventId,
     pub state: crate::db::billing::EventState,
-    pub metadata: Option<crate::db::billing::EventMetadata>,
+    pub metadata: ::core::option::Option<crate::db::billing::EventMetadata>,
 }
 
 impl GetEventRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
             source_id: row.try_get(1)?,
             state: row.try_get(2)?,
@@ -34,7 +34,7 @@ impl GetEventRow {
 }
 
 /// Runs GetEvent and reads its first row, if it returns one.
-pub async fn get_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventParams) -> Result<Option<GetEventRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>, params: &GetEventParams) -> ::core::result::Result<::core::option::Option<GetEventRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_SQL, &[&params.id]).await?.first().map(GetEventRow::from_row).transpose()
 }
 
@@ -49,15 +49,15 @@ pub struct GetEventLinuxRow {
 
 impl GetEventLinuxRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             value: row.try_get(0)?,
         })
     }
 }
 
 /// Runs GetEvent_linux and reads its first row, if it returns one.
-pub async fn get_event_linux(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Option<GetEventLinuxRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_linux(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> ::core::result::Result<::core::option::Option<GetEventLinuxRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_LINUX_SQL, &[]).await?.first().map(GetEventLinuxRow::from_row).transpose()
 }
 
@@ -72,15 +72,15 @@ pub struct GetEventTestRow {
 
 impl GetEventTestRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             value: row.try_get(0)?,
         })
     }
 }
 
 /// Runs GetEvent_test and reads its first row, if it returns one.
-pub async fn get_event_test(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Option<GetEventTestRow>, crate::db::pgsid::QueryError> {
+pub async fn get_event_test(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> ::core::result::Result<::core::option::Option<GetEventTestRow>, crate::db::pgsid::QueryError> {
     client.query(GET_EVENT_TEST_SQL, &[]).await?.first().map(GetEventTestRow::from_row).transpose()
 }
 
@@ -95,15 +95,15 @@ pub struct HiddenRow {
 
 impl HiddenRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             value: row.try_get(0)?,
         })
     }
 }
 
 /// Runs _Hidden and reads its first row, if it returns one.
-pub async fn hidden(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Option<HiddenRow>, crate::db::pgsid::QueryError> {
+pub async fn hidden(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> ::core::result::Result<::core::option::Option<HiddenRow>, crate::db::pgsid::QueryError> {
     client.query(HIDDEN_SQL, &[]).await?.first().map(HiddenRow::from_row).transpose()
 }
 
@@ -120,8 +120,8 @@ pub struct GetAliasesRow {
 
 impl GetAliasesRow {
     /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> Result<Self, crate::db::pgsid::QueryError> {
-        Ok(Self {
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, crate::db::pgsid::QueryError> {
+        ::core::result::Result::Ok(Self {
             public_id: row.try_get(0)?,
             dotted_id: row.try_get(1)?,
             underscored_id: row.try_get(2)?,
@@ -130,6 +130,6 @@ impl GetAliasesRow {
 }
 
 /// Runs GetAliases and reads its first row, if it returns one.
-pub async fn get_aliases(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> Result<Option<GetAliasesRow>, crate::db::pgsid::QueryError> {
+pub async fn get_aliases(client: &crate::db::pgsid::Client<impl crate::db::pgsid::AsClient>) -> ::core::result::Result<::core::option::Option<GetAliasesRow>, crate::db::pgsid::QueryError> {
     client.query(GET_ALIASES_SQL, &[]).await?.first().map(GetAliasesRow::from_row).transpose()
 }

@@ -4,10 +4,11 @@ import type { Config } from '../../config/schema.js'
 import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import {
+  isRustStd,
   printRustFile,
-  printRustType,
   rust,
   type RustExpression,
+  type RustFunction,
   type RustItem,
   type RustPattern,
   type RustStatement,
@@ -52,33 +53,84 @@ import {
 type Artifact = { path: string; content: string }
 
 const postgres = (name: string): string => `postgres(name = ${JSON.stringify(name)})`
-const boxError: RustType = rust.generic('Box', {
-  kind: 'dyn',
-  bounds: [rust.path('std', 'error', 'Error'), rust.path('Sync'), rust.path('Send')],
-})
+const boxError: RustType = rust.boxError()
 const typeParameter: { pattern: { kind: 'ident'; name: string }; type: RustType } = {
   pattern: { kind: 'ident', name: 'ty' },
   type: rust.ref(rust.path('postgres_types', 'Type')),
 }
 
+const outParameter: { pattern: RustPattern; type: RustType } = {
+  pattern: rust.binding('out'),
+  type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
+}
+
+// `ToSql::to_sql_checked` as postgres-types' `to_sql_checked!` writes it, but with the standard
+// library's names global: the macro names `Box` unqualified, which an item of the module the impl
+// is in may take.
+const toSqlChecked = (): RustFunction => ({
+  kind: 'fn',
+  name: 'to_sql_checked',
+  receiver: '&self',
+  parameters: [typeParameter, outParameter],
+  result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
+  body: [
+    rust.if(
+      {
+        kind: 'unary',
+        operator: '!',
+        operand: rust.call(
+          {
+            kind: 'qualified',
+            type: rust.path('Self'),
+            trait: rust.path('postgres_types', 'ToSql'),
+            name: 'accepts',
+          },
+          rust.ident('ty'),
+        ),
+      },
+      [
+        rust.expression({
+          kind: 'return',
+          value: rust.call(
+            rust.stdValue('Err'),
+            rust.call(
+              rust.stdValue('Box', 'new'),
+              rust.call(
+                {
+                  kind: 'path',
+                  path: ['postgres_types', 'WrongType', 'new'],
+                  generics: [rust.path('Self')],
+                },
+                rust.method(rust.ident('ty'), 'clone'),
+              ),
+            ),
+          ),
+        }),
+      ],
+    ),
+    rust.return(
+      rust.call(
+        rust.expressionPath('postgres_types', 'ToSql', 'to_sql'),
+        rust.ident('self'),
+        rust.ident('ty'),
+        rust.ident('out'),
+      ),
+    ),
+  ],
+})
+
+// An enum is read by the derived `FromSql` and written by its own `ToSql`, which is the derived
+// one's but for `to_sql_checked`: it writes a label and accepts the enum of the same labels.
 function enumItems(schema: string, name: string, labels: readonly string[]): RustItem[] {
   const variants = rustEnumVariants(labels)
+  const typeName = rustTypeName(name)
   return [
     {
       kind: 'enum',
-      name: rustTypeName(name),
+      name: typeName,
       visibility: 'pub',
       attributes: [
-        rust.derive(
-          'Debug',
-          'Clone',
-          'Copy',
-          'PartialEq',
-          'Eq',
-          'Hash',
-          'postgres_types::ToSql',
-          'postgres_types::FromSql',
-        ),
+        rust.derive('Debug', 'Clone', 'Copy', 'PartialEq', 'Eq', 'Hash', 'postgres_types::FromSql'),
         { path: postgres(name) },
       ],
       doc: `The enum ${schema}.${name}.`,
@@ -86,6 +138,95 @@ function enumItems(schema: string, name: string, labels: readonly string[]): Rus
         name: variants[index]!,
         attributes: [{ path: postgres(label) }],
       })),
+    },
+    {
+      kind: 'impl',
+      trait: rust.path('postgres_types', 'ToSql'),
+      type: rust.path(typeName),
+      items: [
+        {
+          kind: 'fn',
+          name: 'to_sql',
+          receiver: '&self',
+          // The label alone is written, whatever the type.
+          parameters: [{ ...typeParameter, pattern: rust.binding('_ty') }, outParameter],
+          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
+          body: [
+            rust.expression(
+              rust.method(
+                rust.ident('out'),
+                'extend_from_slice',
+                rust.method(
+                  {
+                    kind: 'match',
+                    value: { kind: 'unary', operator: '*', operand: rust.ident('self') },
+                    arms: labels.map((label, index) => ({
+                      pattern: { kind: 'path' as const, path: ['Self', variants[index]!] },
+                      body: rust.string(label),
+                    })),
+                  },
+                  'as_bytes',
+                ),
+              ),
+            ),
+            rust.return(
+              rust.call(rust.stdValue('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No')),
+            ),
+          ],
+        },
+        {
+          kind: 'fn',
+          name: 'accepts',
+          parameters: [typeParameter],
+          result: rust.path('bool'),
+          body: [
+            rust.return({
+              kind: 'binary',
+              operator: '&&',
+              left: {
+                kind: 'binary',
+                operator: '==',
+                left: rust.method(rust.ident('ty'), 'name'),
+                right: rust.string(name),
+              },
+              right: {
+                kind: 'match',
+                value: rust.method(rust.ident('ty'), 'kind'),
+                arms: [
+                  {
+                    pattern: {
+                      kind: 'tuple-struct',
+                      path: ['postgres_types', 'Kind', 'Enum'],
+                      items: [rust.binding('labels')],
+                    },
+                    body: {
+                      kind: 'binary',
+                      operator: '&&',
+                      left: {
+                        kind: 'binary',
+                        operator: '==',
+                        left: rust.method(rust.ident('labels'), 'len'),
+                        right: rust.number(labels.length),
+                      },
+                      right: rust.method(rust.method(rust.ident('labels'), 'iter'), 'all', {
+                        kind: 'closure',
+                        parameters: [{ pattern: rust.binding('label') }],
+                        body: rust.method(
+                          { kind: 'array', items: labels.map((label) => rust.string(label)) },
+                          'contains',
+                          rust.ref_(rust.method(rust.ident('label'), 'as_str')),
+                        ),
+                      }),
+                    },
+                  },
+                  { pattern: { kind: 'wild' }, body: rust.bool(false) },
+                ],
+              },
+            }),
+          ],
+        },
+        toSqlChecked(),
+      ],
     },
   ]
 }
@@ -118,10 +259,7 @@ function compositeItems(
     generics: [{ kind: 'lifetime', name: 'a' }],
   }
   const toSql = rust.path('postgres_types', 'ToSql')
-  const boxError = rust.generic('Box', {
-    kind: 'dyn',
-    bounds: [rust.path('std', 'error', 'Error'), rust.path('Sync'), rust.path('Send')],
-  })
+  const boxError = rust.boxError()
   const typeParameter = {
     pattern: rust.binding('ty'),
     type: rust.ref(rust.path('postgres_types', 'Type')),
@@ -224,14 +362,16 @@ function compositeItems(
           rust.expression(
             rust.try(rust.call(compositeFieldsFn, rust.ident('ty'), rust.ident('raw'))),
           ),
-          rust.return(rust.call(rust.ident('Ok'), { kind: 'struct', path: ['Self'], fields: [] })),
+          rust.return(
+            rust.call(rust.stdValue('Ok'), { kind: 'struct', path: ['Self'], fields: [] }),
+          ),
         ]
       : [
           ...fields.map((field): RustStatement => ({
             kind: 'let',
             pattern: { kind: 'ident', name: field.rustName, mutable: true },
             type: field.type,
-            value: rust.ident('None'),
+            value: rust.stdValue('None'),
           })),
           {
             kind: 'for',
@@ -270,7 +410,7 @@ function compositeItems(
                     body: {
                       kind: 'return' as const,
                       value: rust.call(
-                        rust.ident('Err'),
+                        rust.stdValue('Err'),
                         rust.method(
                           rust.macro(
                             'format',
@@ -286,7 +426,7 @@ function compositeItems(
             ],
           },
           rust.return(
-            rust.call(rust.ident('Ok'), {
+            rust.call(rust.stdValue('Ok'), {
               kind: 'struct',
               path: ['Self'],
               fields: fields.map((field) => ({ name: field.rustName })),
@@ -315,7 +455,7 @@ function compositeItems(
             body: {
               kind: 'return',
               value: rust.call(
-                rust.ident('Err'),
+                rust.stdValue('Err'),
                 rust.method(
                   rust.macro('format', rust.string('expected composite type, got {ty}')),
                   'into',
@@ -373,7 +513,7 @@ function compositeItems(
                     body: {
                       kind: 'return' as const,
                       value: rust.call(
-                        rust.ident('Err'),
+                        rust.stdValue('Err'),
                         rust.method(
                           rust.macro(
                             'format',
@@ -389,7 +529,9 @@ function compositeItems(
             ],
           },
         ]),
-    rust.return(rust.call(rust.ident('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No'))),
+    rust.return(
+      rust.call(rust.stdValue('Ok'), rust.expressionPath('postgres_types', 'IsNull', 'No')),
+    ),
   ]
 
   return [
@@ -424,7 +566,7 @@ function compositeItems(
               type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
             },
           ],
-          result: rust.generic('Result', self, boxError),
+          result: rust.result(self, boxError),
           body: fromSqlBody,
         },
         acceptsMethod(fromSql),
@@ -446,11 +588,11 @@ function compositeItems(
               type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
             },
           ],
-          result: rust.generic('Result', rust.path('postgres_types', 'IsNull'), boxError),
+          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
           body: toSqlBody,
         },
         acceptsMethod(toSql),
-        { kind: 'macro', path: ['postgres_types', 'to_sql_checked'] },
+        toSqlChecked(),
       ],
     },
   ]
@@ -533,11 +675,11 @@ function domainItems(
               type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
             },
           ],
-          result: rust.generic('Result', self, boxError),
+          result: rust.result(self, boxError),
           body: [
             rust.return(
               rust.call(
-                rust.ident('Ok'),
+                rust.stdValue('Ok'),
                 rust.call(
                   rust.ident(name),
                   rust.try(
@@ -571,7 +713,7 @@ function domainItems(
               type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
             },
           ],
-          result: rust.generic('Result', rust.path('postgres_types', 'IsNull'), boxError),
+          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
           body: [
             rust.return(
               rust.call(
@@ -584,7 +726,7 @@ function domainItems(
           ],
         },
         acceptsFunction(toSql),
-        { kind: 'macro', path: ['postgres_types', 'to_sql_checked'] },
+        toSqlChecked(),
       ],
     },
   ]
@@ -593,9 +735,9 @@ function domainItems(
 // A Rust type a literal set narrows: text to an enum of its strings, an integer to an enum of its
 // integers. Other types keep their values.
 export const literalBase = (type: RustType, literals: OutputLiterals): string | null => {
+  if (literals.kind === 'string' && isRustStd(type, 'String')) return 'String'
   if (type.kind !== 'path' || type.path.length !== 1 || type.generics) return null
   const name = type.path[0]!
-  if (literals.kind === 'string' && name === 'String') return name
   if (
     (literals.kind === 'number' || literals.kind === 'bigint') &&
     ['i16', 'i32', 'i64'].includes(name)
@@ -626,6 +768,7 @@ export function literalItems(
   const variants = uniqueNames(literals.values.map((value) => literalVariant(value, literals.kind)))
   const text = base === 'String'
   const valueType: RustType = text ? rust.ref(rust.path('str'), 'static') : rust.path(base)
+  const storedType: RustType = text ? rust.std('String') : rust.path(base)
   const literal = (value: string): RustExpression =>
     text ? rust.string(value) : rust.number(value)
   const self = rust.path(name)
@@ -670,7 +813,7 @@ export function literalItems(
       rust.return(
         [
           ...named,
-          rust.call({ kind: 'qualified', type: rust.path(base), trait, name: 'accepts' }, baseType),
+          rust.call({ kind: 'qualified', type: storedType, trait, name: 'accepts' }, baseType),
         ].reduce((left, right): RustExpression => ({
           kind: 'binary',
           operator: '||',
@@ -682,7 +825,7 @@ export function literalItems(
   })
   const read: RustExpression = rust.try(
     rust.call(
-      { kind: 'qualified', type: rust.path(base), trait: fromSql, name: 'from_sql' },
+      { kind: 'qualified', type: storedType, trait: fromSql, name: 'from_sql' },
       baseType,
       rust.ident('raw'),
     ),
@@ -737,7 +880,7 @@ export function literalItems(
               type: rust.ref({ kind: 'slice', type: rust.path('u8') }, 'a'),
             },
           ],
-          result: rust.generic('Result', self, boxError),
+          result: rust.result(self, boxError),
           body: [
             rust.return({
               kind: 'match',
@@ -748,12 +891,12 @@ export function literalItems(
                     kind: 'literal',
                     value: literal(literals.values[index]!),
                   } as RustPattern,
-                  body: rust.call(rust.ident('Ok'), rust.expressionPath('Self', variant)),
+                  body: rust.call(rust.stdValue('Ok'), rust.expressionPath('Self', variant)),
                 })),
                 {
                   pattern: rust.binding('other'),
                   body: rust.call(
-                    rust.ident('Err'),
+                    rust.stdValue('Err'),
                     rust.method(
                       rust.macro(
                         'format',
@@ -787,7 +930,7 @@ export function literalItems(
               type: { kind: 'reference', mutable: true, type: rust.path('bytes', 'BytesMut') },
             },
           ],
-          result: rust.generic('Result', rust.path('postgres_types', 'IsNull'), boxError),
+          result: rust.result(rust.path('postgres_types', 'IsNull'), boxError),
           body: [
             rust.return(
               rust.call(
@@ -800,7 +943,7 @@ export function literalItems(
           ],
         },
         accepts(toSql),
-        { kind: 'macro', path: ['postgres_types', 'to_sql_checked'] },
+        toSqlChecked(),
       ],
     },
   ]
@@ -978,8 +1121,7 @@ function tableItems(
               : []),
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
           ],
-          result: rust.generic(
-            'Result',
+          result: rust.result(
             rust.path('Self'),
             typed.some(Boolean)
               ? rust.path(...rustValuesPath(context), 'QueryError')
@@ -998,7 +1140,7 @@ function tableItems(
                 ]
               : []),
             rust.return(
-              rust.call(rust.ident('Ok'), {
+              rust.call(rust.stdValue('Ok'), {
                 kind: 'struct',
                 path: ['Self'],
                 fields: columns.map(({ column, field }, index) => ({
@@ -1055,7 +1197,7 @@ function rustBaseAccess(
     if (!unwrapped) {
       if (literalDomain(domain)) {
         // A text literal's value is a `&'static str`, an integer's the integer.
-        const text = printRustType(rustDomainBase(domain, catalog, { depth: 0 })) === 'String'
+        const text = isRustStd(rustDomainBase(domain, catalog, { depth: 0 }), 'String')
         access = (value) =>
           text
             ? rust.reference(rust.method(outer(value), 'value'))
@@ -1160,7 +1302,7 @@ function parameterReaders(
             type: rust.generic([...values, 'CheckValue'], rust.ref(taken)),
           },
         ],
-        result: rust.generic('Result', rust.path('bool'), rust.path(...values, 'QueryError')),
+        result: rust.result(rust.path('bool'), rust.path(...values, 'QueryError')),
         body: [
           rust.return(
             rust.call(
@@ -1179,7 +1321,7 @@ function parameterReaders(
                       ],
                     }
                   : rust.call(
-                      rust.ident('Some'),
+                      rust.stdValue('Some'),
                       valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
                     ),
               },
@@ -1191,14 +1333,8 @@ function parameterReaders(
   })
 }
 
-// The prelude's names a schema module's items use unqualified: types and traits, and the variants
-// a call or pattern names, which a tuple struct's constructor would shadow.
-const rustPreludeTypes = ['Box', 'From', 'Option', 'Result', 'Send', 'String', 'Sync', 'Vec']
-const rustPreludeValues = ['Err', 'None', 'Ok', 'Some']
-
-// A schema module's items, each object's distinct from every other's and from the prelude names
-// the items use: two items of one name in a namespace do not compile, and an item named for a
-// prelude name shadows it.
+// A schema module's items, each object's distinct from every other's: two items of one name in a
+// namespace do not compile.
 const assertUniqueRustItemNames = (
   sourced: readonly { source: string; items: readonly RustItem[] }[],
   schema: string,
@@ -1218,21 +1354,13 @@ const assertUniqueRustItemNames = (
         return inNamespace && 'name' in item ? [{ source, generated: item.name }] : []
       }),
     )
-  for (const [namespace, prelude] of [
-    ['type', rustPreludeTypes],
-    ['value', rustPreludeValues],
-  ] as const) {
+  for (const namespace of ['type', 'value'] as const) {
     const seen = new Map<string, string>()
     for (const { source, generated } of named(namespace)) {
-      const kind = namespace === 'type' ? 'type' : 'value'
-      if (prelude.includes(generated))
-        throw new GeneratedRustNameCollisionError(
-          `${source} generates the Rust ${kind} ${generated} in the module of schema ${schema}, which would shadow the prelude's ${generated} that the module uses`,
-        )
       const previous = seen.get(generated)
       if (previous !== undefined)
         throw new GeneratedRustNameCollisionError(
-          `${previous} and ${source} both generate the Rust ${kind} ${generated} in the module of schema ${schema}`,
+          `${previous} and ${source} both generate the Rust ${namespace} ${generated} in the module of schema ${schema}`,
         )
       seen.set(generated, source)
     }

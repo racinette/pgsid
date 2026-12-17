@@ -62,7 +62,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getChoiceSql = "SELECT CASE WHEN id > 0 THEN matrix ELSE ordinary END AS mixed FROM arrays;";
-export async function getChoice(db: pgsid.Queryable): Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
+export async function getChoice(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getChoiceSql, [], 1);

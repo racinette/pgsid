@@ -23,6 +23,7 @@ import {
 } from '../shared/check-inputs.js'
 import { rustParameterReading } from './checks.js'
 import {
+  isRustStd,
   printRustFile,
   printRustType,
   rust,
@@ -31,6 +32,7 @@ import {
   type RustItem,
   type RustPattern,
   type RustStatement,
+  rustStdPath,
   type RustType,
 } from './ast.js'
 import {
@@ -368,7 +370,7 @@ function queryItems(
         ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
         : []),
     ],
-    result: rust.generic('Result', result, queryError),
+    result: rust.result(result, queryError),
     body: [
       ...checks,
       ...statements,
@@ -381,7 +383,7 @@ function queryItems(
     items.push(
       functionItem(
         { kind: 'tuple', items: [] },
-        [call('execute'), rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })],
+        [call('execute'), rust.call(rust.stdValue('Ok'), { kind: 'tuple', items: [] })],
         `Runs ${analysis.query.name}.`,
       ),
     )
@@ -391,7 +393,7 @@ function queryItems(
     items.push(
       functionItem(
         rust.path('u64'),
-        [rust.call(rust.ident('Ok'), call('execute'))],
+        [rust.call(rust.stdValue('Ok'), call('execute'))],
         `Runs ${analysis.query.name} and returns the number of rows it affected.`,
       ),
     )
@@ -494,11 +496,12 @@ function queryItems(
             },
           }
     }
-    if (type.path.length !== 1) return null
     const guard = (right: RustExpression) => ({
       pattern: rust.binding(binding),
       guard: { kind: 'binary', operator: '==', left: rust.ident(binding), right } as RustExpression,
     })
+    if (isRustStd(type, 'String')) return guard(rust.string(value))
+    if (type.path.length !== 1) return null
     switch (type.path[0]) {
       case 'i16':
       case 'i32':
@@ -510,8 +513,6 @@ function queryItems(
         return value === 'true' || value === 'false'
           ? { pattern: { kind: 'literal', value: rust.bool(value === 'true') } }
           : null
-      case 'String':
-        return guard(rust.string(value))
       case 'f32':
       case 'f64':
         return /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/u.test(value)
@@ -616,7 +617,7 @@ function queryItems(
             ...(typed ? [clientParameter] : []),
             { pattern: rust.binding('row'), type: rust.ref(rust.path('tokio_postgres', 'Row')) },
           ],
-          result: rust.generic('Result', rust.path('Self'), queryError),
+          result: rust.result(rust.path('Self'), queryError),
           body: [
             // The row's types are looked up at once, so reading each column looks nothing up.
             ...(typed
@@ -639,7 +640,7 @@ function queryItems(
                 value: readColumn(index),
               })),
             rust.return(
-              rust.call(rust.ident('Ok'), {
+              rust.call(rust.stdValue('Ok'), {
                 kind: 'struct',
                 path: ['Self'],
                 fields: rowFields.map((field) => ({ name: field.name!, value: field.value })),
@@ -667,15 +668,19 @@ function queryItems(
                 value: rust.method(rust.ident('rows'), 'first'),
                 arms: [
                   {
-                    pattern: { kind: 'tuple-struct', path: ['Some'], items: [rust.binding('row')] },
+                    pattern: {
+                      kind: 'tuple-struct',
+                      path: rustStdPath('Some'),
+                      items: [rust.binding('row')],
+                    },
                     body: rust.call(
-                      rust.ident('Ok'),
-                      rust.call(rust.ident('Some'), readRow(rust.ident('row'))),
+                      rust.stdValue('Ok'),
+                      rust.call(rust.stdValue('Some'), readRow(rust.ident('row'))),
                     ),
                   },
                   {
-                    pattern: { kind: 'path', path: ['None'] },
-                    body: rust.call(rust.ident('Ok'), rust.ident('None')),
+                    pattern: { kind: 'path', path: rustStdPath('None') },
+                    body: rust.call(rust.stdValue('Ok'), rust.stdValue('None')),
                   },
                 ],
               },
@@ -699,14 +704,14 @@ function queryItems(
       typed
         ? functionItem(
             rust.vec(row),
-            [rust.call(rust.ident('Ok'), rust.ident('read'))],
+            [rust.call(rust.stdValue('Ok'), rust.ident('read'))],
             `Runs ${analysis.query.name} and reads its rows.`,
             [
               rows,
               rust.let(
                 'read',
                 rust.call(
-                  rust.expressionPath('Vec', 'with_capacity'),
+                  rust.stdValue('Vec', 'with_capacity'),
                   rust.method(rust.ident('rows'), 'len'),
                 ),
                 undefined,
@@ -879,7 +884,7 @@ function writeChecks(
   }
   const optional = (number: number) => {
     const type = parameters[number - 1]?.type
-    return type?.kind === 'path' && type.path.length === 1 && type.path[0] === 'Option'
+    return isRustStd(type, 'Option')
   }
   // Whether the parameter holds a value: an optional one where it is set.
   const set = (number: number): RustExpression =>
@@ -911,7 +916,7 @@ function writeChecks(
     kind: 'struct' as const,
     path: input.path,
     fields: fields.map(({ name: column, value }) => ({ name: rustFieldName(column), value })),
-    base: rust.call(rust.expressionPath('Default', 'default')),
+    base: rust.call(rust.stdValue('Default', 'default')),
   })
   // A parameter of a domain with CHECKs, read through the domain's input, which checks it.
   const domainReads = new Map(
@@ -972,14 +977,14 @@ function writeChecks(
             value: rust.method(parameter(number), 'as_ref'),
             arms: [
               {
-                pattern: { kind: 'path', path: ['None'] },
-                body: rust.call(rust.ident('Ok'), rust.bool(true)),
+                pattern: { kind: 'path', path: rustStdPath('None') },
+                body: rust.call(rust.stdValue('Ok'), rust.bool(true)),
               },
               ...counts.map((count) => ({
                 ...variant(count, read),
                 pattern: {
                   kind: 'tuple-struct' as const,
-                  path: ['Some'],
+                  path: rustStdPath('Some'),
                   items: [variant(count, read).pattern],
                 },
               })),

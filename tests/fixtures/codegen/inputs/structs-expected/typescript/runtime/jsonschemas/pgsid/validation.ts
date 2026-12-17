@@ -16,7 +16,7 @@ export type ValidationResult = {
         message: string;
     }[];
 };
-export class QueryValidationError extends Error {
+export class QueryValidationError extends globalThis.Error {
     readonly kind = "validation";
     readonly query: string;
     readonly column: string;

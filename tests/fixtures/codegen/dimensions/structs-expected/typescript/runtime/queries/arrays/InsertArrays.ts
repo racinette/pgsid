@@ -52,7 +52,7 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const insertArraysSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES ($1, $2, $3, $4, $5);";
-export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const input1 = encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

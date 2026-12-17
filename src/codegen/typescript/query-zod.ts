@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import type { OutputLiterals } from '../../query/check-cases.js'
-import { exportModifier, factory, identifier } from './ast.js'
+import { exportModifier, factory, globalType, identifier } from './ast.js'
 import { encodeExpression } from './query.js'
 import { typescriptCodecNames, type TypescriptCodec } from './sql/codecs.js'
 import { literalSchema, method, nativeSchema, z } from './zod.js'
@@ -49,7 +49,7 @@ export function queryZodSchema(
       schema = factory.createCallExpression(
         factory.createPropertyAccessExpression(identifier('z'), 'custom'),
         [
-          factory.createTypeReferenceNode('NonNullable', [
+          globalType('NonNullable', [
             factory.createIndexedAccessTypeNode(
               factory.createTypeReferenceNode(typeName),
               factory.createLiteralTypeNode(

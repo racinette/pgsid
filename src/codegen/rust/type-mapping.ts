@@ -1,7 +1,7 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
-import { printRustType, rust, type RustType } from './ast.js'
+import { isRustStd, printRustType, rust, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // Where generated code stands relative to the generated module root, so that a type of another
@@ -33,10 +33,10 @@ const builtin: Readonly<Record<string, RustType>> = {
   int8: rust.path('i64'),
   float4: rust.path('f32'),
   float8: rust.path('f64'),
-  text: rust.path('String'),
-  varchar: rust.path('String'),
-  bpchar: rust.path('String'),
-  name: rust.path('String'),
+  text: rust.std('String'),
+  varchar: rust.std('String'),
+  bpchar: rust.std('String'),
+  name: rust.std('String'),
   bytea: rust.vec(rust.path('u8')),
   oid: rust.path('u32'),
   int2vector: rust.vec(rust.path('i16')),
@@ -140,7 +140,7 @@ export function rustTypeIsCopy(
 ): boolean {
   if (type.kind !== 'path') return false
   const [only] = type.path
-  if (type.path.length === 1 && only === 'Option' && type.generics?.length === 1)
+  if (isRustStd(type, 'Option') && type.generics?.length === 1)
     return rustTypeIsCopy(type.generics[0]!, values, declaredCopy)
   if (type.generics?.length) return false
   if (type.path.length === 1 && copyPrimitives.has(only!)) return true

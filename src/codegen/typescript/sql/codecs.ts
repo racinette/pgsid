@@ -54,10 +54,10 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Bigint: 'bigint',
   Float: 'number',
   Float4: 'number',
-  Numeric: 'PgsidNumeric',
+  Numeric: '_PgsidNumeric',
   Text: 'string',
-  Bytea: 'Uint8Array',
-  Json: 'PgsidJson<PgsidJsonValue>',
+  Bytea: 'globalThis.Uint8Array',
+  Json: '_PgsidJson<_PgsidJsonValue>',
   Date: 'string',
   Timestamp: '{ readonly localMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
   Timestamptz: '{ readonly epochMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
@@ -74,15 +74,17 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Circle: `{ readonly center: ${point}; readonly radius: number }`,
 }
 
-// JSON values recurse, so the generated declarations that use them carry this alias.
+// JSON values recurse, so the generated declarations that use them carry this alias. The helpers a
+// module declares for itself start with an underscore, which no name of a table, enum or domain
+// does, and name the globals they use through `globalThis`, which those names may shadow.
 export const typescriptJsonValueDeclaration =
-  'type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue }'
+  'type _PgsidJsonValue = null | boolean | number | string | _PgsidJsonValue[] | { [key: string]: _PgsidJsonValue }'
 
 // A JSON value is kept as the server's text and parsed on demand, so a JSON null document is a
 // container whose value is null, apart from SQL NULL, and a column's JSON Schema is checked when
 // its value is read.
 export const typescriptJsonDeclaration =
-  'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }'
+  'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }'
 
 // The declarations go after the header a printed module opens with, which stays its first line,
 // or first in fixed source without one. A declaration file exports every declaration it holds
@@ -90,14 +92,9 @@ export const typescriptJsonDeclaration =
 // of them is not given the same name twice.
 export const withTypescriptJsonValue = (source: string, declarationFile = false): string => {
   // A numeric is declared where it is used, as a JSON value is; the numeric module exports it.
-  const numeric =
-    /\bPgsidNumeric\b/u.test(source) && !/\bexport interface PgsidNumeric\b/u.test(source)
-      ? `${typescriptNumericDeclaration}\n`
-      : ''
-  // A source that exports them, as the inlined runtime support does, declares them already.
-  const exported = /\bexport (?:type PgsidJsonValue|interface PgsidJson)\b/u.test(source)
-  const container = !exported && /\bPgsidJson\b/u.test(source)
-  const value = !exported && (container || /\bPgsidJsonValue\b/u.test(source))
+  const numeric = /\b_PgsidNumeric\b/u.test(source) ? `${typescriptNumericDeclaration}\n` : ''
+  const container = /\b_PgsidJson\b/u.test(source)
+  const value = container || /\b_PgsidJsonValue\b/u.test(source)
   const helpers = `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}`
   if (!helpers) return source
   const declarations = declarationFile ? `${helpers}export {};\n` : helpers
@@ -903,7 +900,7 @@ function encodeFloat4(value: unknown, name: string): string | null {
   return Object.is(value, -0) ? '-0' : String(value)
 }
 // A numeric is read into the numeric module's value, whose arithmetic is PostgreSQL's.
-function decodeNumeric(value: string | null): PgsidNumeric | null {
+function decodeNumeric(value: string | null): _PgsidNumeric | null {
   return value === null ? null : _numeric.numericFromServer(value)
 }
 // Any copy of the numeric module makes a value this recognises; it is sent as its exact text.
@@ -950,7 +947,7 @@ function encodeBytea(value: unknown, name: string): string | null {
   for (const byte of value) text += byte.toString(16).padStart(2, '0')
   return text
 }
-function jsonContainer(text: string, validate?: (value: unknown) => Error | null): PgsidJson<unknown> {
+function jsonContainer(text: string, validate?: (value: unknown) => Error | null): _PgsidJson<unknown> {
   let read: { value: unknown } | { error: Error } | undefined
   const parsed = () => {
     if (!read)
@@ -970,9 +967,9 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
       const result = parsed()
       return 'error' in result ? { ok: false, error: result.error } : { ok: true, value: result.value }
     },
-  }) as PgsidJson<unknown>
+  }) as _PgsidJson<unknown>
 }
-function isJson(value: unknown): value is PgsidJson<unknown> {
+function isJson(value: unknown): value is _PgsidJson<unknown> {
   return typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true && typeof (value as { text?: unknown }).text === 'string'
 }
 function decodeJson(value: string | null): unknown {

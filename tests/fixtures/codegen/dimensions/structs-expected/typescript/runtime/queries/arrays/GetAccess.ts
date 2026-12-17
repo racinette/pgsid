@@ -62,7 +62,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getAccessSql = "SELECT matrix[1][2] AS element, matrix[1] AS incomplete,\nmatrix[1:2][1:2] AS sliced, flexible[1:2] AS flexible_slice FROM arrays;";
-export async function getAccess(db: pgsid.Queryable): Promise<pgsid.Result<GetAccessRow | undefined, pgsid.QueryError>> {
+export async function getAccess(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetAccessRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

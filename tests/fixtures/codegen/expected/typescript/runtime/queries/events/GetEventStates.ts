@@ -133,10 +133,10 @@ export const getEventStatesParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventStatesRowSchema = z.object({
-    "states": z.custom<NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
+    "states": z.custom<globalThis.NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
 });
 export const getEventStatesSql = "SELECT states FROM public.events WHERE id = $1;";
-export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
+export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): globalThis.Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventStatesSql, [encodeBigint(params["id"], "id")], 1);

@@ -50,14 +50,15 @@ import {
   asyncModifier,
   exportModifier,
   factory,
+  globalType,
   importDeclarations,
   intersectionType,
   nullableType,
-  printFile,
   parseType,
+  printFile,
+  printUsedFile,
   propertyName,
   unionType,
-  printUsedFile,
 } from './ast.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
@@ -166,15 +167,15 @@ interface RenderedValidator {
 const isJsonContainer = (type: ts.TypeNode): boolean =>
   ts.isTypeReferenceNode(type) &&
   ts.isIdentifier(type.typeName) &&
-  type.typeName.text === 'PgsidJson' &&
+  type.typeName.text === '_PgsidJson' &&
   type.typeArguments?.length === 1
 
 // The value a field's JSON container holds, read off the field's own type: `Row["payload"]`
 // unwrapped, so the validator names no type the runtime module does not export.
 const containedJson = (field: ts.TypeNode): ts.TypeNode =>
   factory.createConditionalTypeNode(
-    factory.createTypeReferenceNode('NonNullable', [field]),
-    factory.createTypeReferenceNode('PgsidJson', [
+    globalType('NonNullable', [field]),
+    factory.createTypeReferenceNode('_PgsidJson', [
       factory.createInferTypeNode(factory.createTypeParameterDeclaration(undefined, 'T')),
     ]),
     factory.createTypeReferenceNode('T'),
@@ -245,6 +246,15 @@ export function renderTypescriptQueryArtifacts(
       continue
     }
     names.add(generatedName)
+    if (camelCase(analysis.query.name) === 'globalThis') {
+      diagnostics.push({
+        code: 'generated-name-collision',
+        severity: 'error',
+        queryId: analysis.query.id,
+        message: globalThisCollision('Query', analysis.query.name),
+      })
+      continue
+    }
     try {
       const query = renderQuery(
         analysis,
@@ -2318,7 +2328,7 @@ const renderWrapper = (
     functionName,
     undefined,
     parameters,
-    factory.createTypeReferenceNode('Promise', [
+    globalType('Promise', [
       readStatements.some(function fails(node: ts.Node): boolean {
         return readingFailures.has(node) || ts.forEachChild(node, fails) === true
       })
@@ -2693,6 +2703,12 @@ export const pascalCase = (name: string): string =>
   words(name)
     .map((word) => `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`)
     .join('')
+
+// A query's or expression's function would shadow `globalThis`, which its module names the globals
+// through.
+export const globalThisCollision = (kind: string, name: string): string =>
+  `${kind} name ${JSON.stringify(name)} generates the function globalThis, which the module names the globals through`
+
 export const camelCase = (name: string): string => {
   const pascal = pascalCase(name)
   return `${pascal[0]?.toLowerCase() ?? ''}${pascal.slice(1)}`

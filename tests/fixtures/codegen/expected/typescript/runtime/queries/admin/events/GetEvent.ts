@@ -98,13 +98,13 @@ export const getEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventRowSchema = z.object({
-    "id": z.custom<NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a value for metadata" }).nullable()
+    "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a value for metadata" }).nullable()
 });
 export const getEventSql = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
-export async function getEvent(db: pgsid.Queryable, params: GetEventParams): Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
+export async function getEvent(db: pgsid.Queryable, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

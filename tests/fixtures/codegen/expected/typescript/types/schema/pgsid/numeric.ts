@@ -22,7 +22,7 @@ export interface PgsidNumeric {
   sign(): number
 }
 export type PgsidNumericResult = { readonly ok: true; readonly value: PgsidNumeric } | { readonly ok: false; readonly error: PgsidNumericError }
-export interface PgsidNumericError extends Error {
+export interface PgsidNumericError extends globalThis.Error {
   readonly kind: 'sql'
   readonly code: string
 }

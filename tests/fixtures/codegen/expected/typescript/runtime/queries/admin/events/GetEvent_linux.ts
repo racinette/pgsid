@@ -10,7 +10,7 @@ export const getEventLinuxRowSchema = z.object({
     "value": z.int()
 });
 export const getEventLinuxSql = "SELECT 1 AS value;";
-export async function getEventLinux(db: pgsid.Queryable): Promise<pgsid.Result<GetEventLinuxRow | undefined, pgsid.QueryError>> {
+export async function getEventLinux(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetEventLinuxRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventLinuxSql, [], 1);

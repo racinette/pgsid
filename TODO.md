@@ -1175,6 +1175,25 @@ expression handled and another not; the suites mostly take one feature at a time
       SECURITY DEFINER and caller bodies searching schemas granted to their roles; and CHECKs
       calling `has_function_privilege`, `has_schema_privilege` and `has_table_privilege` left to
       the database.
+- [x] Generated TypeScript and Rust name the globals and prelude items they use so that no object's
+      name can shadow them, and the generator no longer reports a table, enum or domain named
+      after one. Rust names `Option`, `Result`, `String`, `Vec`, `Box`, `From`, `Default`, `Send`,
+      `Sync` and `Error` by their global paths (`::core::option::Option` and the rest), and
+      `Some`, `None`, `Ok` and `Err` so in expressions and patterns, which a domain's newtype
+      constructor would otherwise take; schema modules write `to_sql_checked` and an enum's
+      `ToSql` themselves, since postgres-types' `to_sql_checked!` (used by its derive) names `Box`
+      unqualified. TypeScript names the globals its type references use as `globalThis.X`
+      (`Uint8Array`, `Error`, `Record`, `NonNullable`, `Promise`, `Exclude`, `Map`, `Set`), and the
+      JSON and numeric helpers a module declares for itself are `_PgsidJson`, `_PgsidJsonValue`,
+      `_PgsidNumeric`, `_PgsidNumericResult` and `_PgsidNumericError`, which no table, enum or
+      domain type name can be; the exported `PgsidJson` and `PgsidNumeric` keep their names. A
+      query or expression whose function would be `globalThis` is reported as a collision. Tested
+      by compiling, under TypeScript's strictest settings and with cargo, tables named `error`,
+      `record`, `extract`, `exclude`, `readonly`, `readonly_array`, `non_nullable`, `promise`,
+      `date`, `map`, `set`, `array`, `object`, `symbol`, `pgsid_json_value`,
+      `pgsid_numeric_result`, `pgsid_numeric_error`, `result`, `option`, `string`, `vec`, `box`,
+      `sync` and `default`, enums `send` and `from`, and domains `some`, `none`, `ok`, `err`,
+      `uint8_array`, `pgsid_json` and `pgsid_numeric` used by a table's columns.
 
 ## After the release (not planned)
 

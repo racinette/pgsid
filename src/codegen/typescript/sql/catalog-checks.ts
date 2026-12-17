@@ -75,7 +75,14 @@ import {
   transpileCheckRustTypescriptFiles,
   typescriptRuntimeName,
 } from '../../shared/check-rust-transpile.js'
-import { exportModifier, factory, identifier, printFile, printUsedFile } from '../ast.js'
+import {
+  exportModifier,
+  factory,
+  globalType,
+  identifier,
+  printFile,
+  printUsedFile,
+} from '../ast.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
 
@@ -1587,7 +1594,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           ),
           undefined,
           factory.createToken(ts.SyntaxKind.MinusToken),
-          factory.createTypeReferenceNode('Exclude', [
+          globalType('Exclude', [
             factory.createIndexedAccessTypeNode(input, key),
             factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
           ]),

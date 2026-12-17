@@ -67,6 +67,21 @@ export const identifier = (name: string): ts.Identifier => {
   return factory.createIdentifier(name)
 }
 
+// A global type, named through `globalThis`: a generated module declares types named for the user's
+// objects, and one of them may take a global's name, which a bare reference would then reach.
+export const globalType = (
+  name: string,
+  typeArguments?: readonly ts.TypeNode[],
+): ts.TypeReferenceNode =>
+  factory.createTypeReferenceNode(
+    factory.createQualifiedName(factory.createIdentifier('globalThis'), identifier(name)),
+    typeArguments,
+  )
+
+// A global value, named through `globalThis` as a global type is.
+export const globalValue = (name: string): ts.Expression =>
+  factory.createPropertyAccessExpression(factory.createIdentifier('globalThis'), identifier(name))
+
 export const propertyName = (name: string): ts.PropertyName => factory.createStringLiteral(name)
 
 export const unionType = (members: readonly ts.TypeNode[]): ts.TypeNode => {

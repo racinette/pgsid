@@ -32,6 +32,7 @@ import {
 import {
   exportModifier,
   factory,
+  globalValue,
   importDeclarations,
   nullableType,
   printFile,
@@ -42,6 +43,7 @@ import {
   codecStatements,
   decodeExpression,
   encodeExpression,
+  globalThisCollision,
   namedImport,
   objectType,
   pascalCase,
@@ -273,7 +275,7 @@ function declaredFailureFunction(
           ),
         ),
         factory.createThrowStatement(
-          factory.createNewExpression(factory.createIdentifier('Error'), undefined, [
+          factory.createNewExpression(globalValue('Error'), undefined, [
             factory.createBinaryExpression(
               factory.createStringLiteral('pgsid: unexpected expression failure: '),
               ts.SyntaxKind.PlusToken,
@@ -309,6 +311,21 @@ export function renderTypescriptExpressionArtifacts(
   const bound = binding.function
   const name = pascalCase(analysis.query.name)
   const functionName = camelCase(analysis.query.name)
+  if (functionName === 'globalThis')
+    return {
+      types: null,
+      runtime: null,
+      checkRustParts: null,
+      usesNumeric: false,
+      diagnostics: [
+        {
+          code: 'generated-name-collision',
+          severity: 'error',
+          queryId,
+          message: globalThisCollision('Expression', analysis.query.name),
+        },
+      ],
+    }
   // An expression function returns one answer, so rows whose order SQL leaves open take the
   // evaluator's.
   const executionContext: CheckExecutionContext = {

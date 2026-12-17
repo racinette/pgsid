@@ -32,6 +32,7 @@ import {
   type RustItem,
   type RustPattern,
   type RustStatement,
+  rustStdPath,
   type RustType,
 } from './ast.js'
 import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
@@ -570,7 +571,7 @@ export function rustInputReadings(
     } else converted = payload(input, rustType, base, subject, context, found.baseOid)
     if (!converted) return null
     const given = (value: RustExpression) =>
-      container(input, rustType) ? rust.call(rust.ident('Ok'), value) : value
+      container(input, rustType) ? rust.call(rust.stdValue('Ok'), value) : value
     // A reading that only passes the reference on to one function is that function, where the
     // reference is the one it takes: one to the public value, not to a reference to it, nor bytes
     // the call coerces to the slice bytea's reader takes.
@@ -618,7 +619,7 @@ export function rustInputReadings(
             items: [rust.binding('error')],
           },
           body: rust.call(
-            rust.ident('Some'),
+            rust.stdValue('Some'),
             rust.call(
               valueExpression('evaluator', 'checks', 'Fault', 'Error'),
               rust.method(rust.ident('error'), 'clone'),
@@ -628,18 +629,18 @@ export function rustInputReadings(
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
           body: rust.call(
-            rust.ident('Some'),
+            rust.stdValue('Some'),
             valueExpression('evaluator', 'checks', 'Fault', 'Database'),
           ),
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
           body: rust.call(
-            rust.ident('Some'),
+            rust.stdValue('Some'),
             valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
           ),
         },
-        { pattern: { kind: 'wild' }, body: rust.ident('None') },
+        { pattern: { kind: 'wild' }, body: rust.stdValue('None') },
       ],
     })
     if (container(input, rustType))
@@ -911,7 +912,7 @@ export function rustCheckItems(
         kind: 'let',
         pattern: { kind: 'ident', name: 'plan_checks', mutable: true },
         type: rust.vec(values('evaluator', 'checks', 'Decided')),
-        value: rust.call(path('Vec', 'new')),
+        value: rust.call(rust.stdValue('Vec', 'new')),
       },
       {
         kind: 'let',
@@ -1056,7 +1057,7 @@ export function rustCheckItems(
     doc,
     receiver: '&self' as const,
     parameters: [],
-    result: rust.generic('Result', { kind: 'tuple', items: [] }, values('CheckError')),
+    result: rust.result({ kind: 'tuple', items: [] }, values('CheckError')),
     body,
   })
   const reported = (decided: RustExpression) =>
@@ -1243,7 +1244,7 @@ export function rustCheckItems(
     const nns = notNullChecks(relation)
     return rust.call(
       checksModule('Routed', 'Checks'),
-      rust.call(rust.ident('Some'), rust.string(relation.name)),
+      rust.call(rust.stdValue('Some'), rust.string(relation.name)),
       reported(
         items.some((item) => item.hasDynamicPlan)
           ? stagedDecisions('table', items, nns)
@@ -1307,7 +1308,7 @@ export function rustCheckItems(
     if (node.kind === 'unknown')
       return rust.call(
         checksModule('Routed', 'Checks'),
-        rust.ident('None'),
+        rust.stdValue('None'),
         reported(
           rust.macro(
             'vec',
@@ -1319,7 +1320,7 @@ export function rustCheckItems(
                 kind: 'struct',
                 path: [...subject.values, 'evaluator', 'checks', 'Decision', 'Database'],
                 fields: [
-                  { name: 'waits', value: rust.call(path('Vec', 'new')) },
+                  { name: 'waits', value: rust.call(rust.stdValue('Vec', 'new')) },
                   {
                     name: 'reason',
                     value: rust.method(rust.string(unknownRouteMessage(node)), 'to_owned'),
@@ -1332,8 +1333,8 @@ export function rustCheckItems(
       )
     const chosen = (index: RustPattern): RustPattern => ({
       kind: 'tuple-struct',
-      path: ['Ok'],
-      items: [{ kind: 'tuple-struct', path: ['Some'], items: [index] }],
+      path: rustStdPath('Ok'),
+      items: [{ kind: 'tuple-struct', path: rustStdPath('Some'), items: [index] }],
     })
     // Each route below the level is a method of its own, which every arm reaching it calls.
     const below = node.partitions.map(({ route: next }) => routeMethod(next))
@@ -1373,13 +1374,17 @@ export function rustCheckItems(
           body,
         })),
         {
-          pattern: { kind: 'tuple-struct', path: ['Ok'], items: [{ kind: 'wild' }] } as RustPattern,
+          pattern: {
+            kind: 'tuple-struct',
+            path: rustStdPath('Ok'),
+            items: [{ kind: 'wild' }],
+          } as RustPattern,
           body: otherwise,
         },
         {
           pattern: {
             kind: 'tuple-struct',
-            path: ['Err'],
+            path: rustStdPath('Err'),
             items: [rust.binding('level')],
           } as RustPattern,
           body: rust.call(
@@ -1388,13 +1393,13 @@ export function rustCheckItems(
             rust.string(`${node.relation.schema}.${node.relation.name}`),
             node.undecided
               ? rust.call(
-                  rust.ident('Some'),
+                  rust.stdValue('Some'),
                   rust.macro(
                     'vec',
                     ...node.undecided.checks.map((check) => rust.string(check.plan.name)),
                   ),
                 )
-              : rust.ident('None'),
+              : rust.stdValue('None'),
             rust.macro('vec', ...below, otherwise),
           ),
         },
@@ -1407,7 +1412,11 @@ export function rustCheckItems(
       value: rust.call(checksModule('key_failure'), evaluation(plan!.routed.get(node.keys.plan)!)),
       arms: [
         {
-          pattern: { kind: 'tuple-struct', path: ['Some'], items: [rust.binding('failed')] },
+          pattern: {
+            kind: 'tuple-struct',
+            path: rustStdPath('Some'),
+            items: [rust.binding('failed')],
+          },
           body: rust.ident('failed'),
         },
         { pattern: { kind: 'wild' }, body: level },
@@ -1472,7 +1481,7 @@ export function rustCheckItems(
             ],
           }
         : rust.call(
-            rust.ident('Some'),
+            rust.stdValue('Some'),
             valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
           )
     unreadReadExprs.push(
@@ -1502,7 +1511,7 @@ export function rustCheckItems(
   // Each domain column's checks, which the server meets as it reads the column's value, a
   // violation of one naming the column's domain; and the row's own, as a statement writing it says
   // where it says nothing.
-  const none = rust.ident('None')
+  const none = rust.stdValue('None')
   const nothingKept = rust.ref_({ kind: 'array', items: [] })
   const domainChecks = rust.method(rust.ident('self'), 'domain_checks', none)
   const row = rust.method(rust.ident('self'), 'row', none, nothingKept)
@@ -1522,7 +1531,7 @@ export function rustCheckItems(
       )
     : rust.call(
         checksModule('Routed', 'Checks'),
-        rust.call(rust.ident('Some'), rust.string(table.name)),
+        rust.call(rust.stdValue('Some'), rust.string(table.name)),
         reported(
           checks.some((item) => item.hasDynamicPlan)
             ? stagedDecisions('table', checks, notNullChecks(table))
@@ -1648,7 +1657,7 @@ export function rustCheckItems(
             { pattern: rust.binding('filled'), type: columnNames },
             { pattern: rust.binding('kept'), type: columnNames },
           ],
-          result: rust.generic('Result', rust.path('bool'), values('CheckError')),
+          result: rust.result(rust.path('bool'), values('CheckError')),
           body: [
             rust.return(
               rust.call(
@@ -1657,13 +1666,13 @@ export function rustCheckItems(
                 rust.method(
                   rust.ident('self'),
                   'domain_checks',
-                  rust.call(rust.ident('Some'), rust.ident('filled')),
+                  rust.call(rust.stdValue('Some'), rust.ident('filled')),
                 ),
                 rust.ident('kept'),
                 rust.method(
                   rust.ident('self'),
                   'row',
-                  rust.call(rust.ident('Some'), rust.ident('filled')),
+                  rust.call(rust.stdValue('Some'), rust.ident('filled')),
                   rust.ident('kept'),
                 ),
               ),
@@ -1674,7 +1683,7 @@ export function rustCheckItems(
     },
     {
       kind: 'impl',
-      trait: rust.generic('From', rust.ref(rust.path(owner.row))),
+      trait: rust.std('From', rust.ref(rust.path(owner.row))),
       type: rust.path(name),
       items: [
         {

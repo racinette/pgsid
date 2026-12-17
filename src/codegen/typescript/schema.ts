@@ -307,7 +307,7 @@ export function renderTypescriptSchemaArtifacts(
     }
   }
   // Numerics are made and computed with the numeric module, written once beside the schemas.
-  if (artifacts.some((artifact) => /\bPgsidNumeric\b/u.test(artifact.content)))
+  if (artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content)))
     for (const artifact of typescriptNumericArtifacts())
       artifacts.push({ path: join(outDir, 'pgsid', artifact.path), content: artifact.content })
   return diagnostics.some((item) => item.severity === 'error')
@@ -723,15 +723,11 @@ const assertUniqueNames = (
   }
 }
 
-// The names a module declares in its scope, those it exports, and the names its type
-// references give unqualified.
-const typescriptModuleNames = (
-  content: string,
-): { declared: string[]; exported: Set<string>; referenced: Set<string> } => {
+// The names a module declares in its scope, and those it exports.
+const typescriptModuleNames = (content: string): { declared: string[]; exported: Set<string> } => {
   const file = ts.createSourceFile('module.ts', content, ts.ScriptTarget.Latest, false)
   const declared: string[] = []
   const exported = new Set<string>()
-  const referenced = new Set<string>()
   for (const statement of file.statements) {
     const names = ts.isImportDeclaration(statement)
       ? [
@@ -758,47 +754,14 @@ const typescriptModuleNames = (
         if (isExported) exported.add(name.text)
       }
   }
-  // A type reference by a bare name, unless the name is a type parameter in scope there: one a
-  // declaration, signature or mapped type declares, or one a conditional type infers for its
-  // extends clause and true branch.
-  const visit = (node: ts.Node, bound: ReadonlySet<string>): void => {
-    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-      if (!bound.has(node.typeName.text)) referenced.add(node.typeName.text)
-    }
-    const parameters = [
-      ...('typeParameters' in node
-        ? ((node.typeParameters as ts.NodeArray<ts.TypeParameterDeclaration> | undefined) ?? [])
-        : []),
-      ...(ts.isMappedTypeNode(node) ? [node.typeParameter] : []),
-    ]
-    const scope = parameters.length
-      ? new Set([...bound, ...parameters.map((parameter) => parameter.name.text)])
-      : bound
-    if (ts.isConditionalTypeNode(node)) {
-      const inferred = new Set(scope)
-      const collect = (child: ts.Node): void => {
-        if (ts.isInferTypeNode(child)) inferred.add(child.typeParameter.name.text)
-        ts.forEachChild(child, collect)
-      }
-      collect(node.extendsType)
-      visit(node.checkType, scope)
-      visit(node.extendsType, inferred)
-      visit(node.trueType, inferred)
-      visit(node.falseType, scope)
-      return
-    }
-    ts.forEachChild(node, (child) => visit(child, scope))
-  }
-  visit(file, new Set())
-  return { declared, exported, referenced }
+  return { declared, exported }
 }
 
 // A schema's modules, each declaring every name once: a table's, enum's or domain's type is
-// distinct from every other generated name in its module and from the names a type there refers
-// to unqualified, which a module of types names its tables', enums' and domains' types by their
-// modules rather than by. Across the schema's index, a generated name two modules export is a
-// collision too, except a table's, enum's or domain's type that a CHECK runtime type is named as
-// as well: the index exports the former. Returns those, by the module declaring them.
+// distinct from every other generated name in its module. Across the schema's index, a generated
+// name two modules export is a collision too, except a table's, enum's or domain's type that a
+// CHECK runtime type is named as as well: the index exports the former. Returns those, by the
+// module declaring them.
 const assertTypescriptSchemaNames = (
   schema: string,
   files: readonly (readonly [string, string])[],
@@ -819,7 +782,7 @@ const assertTypescriptSchemaNames = (
       `${first} and ${second} both generate the TypeScript name ${name} in ${where} of schema ${JSON.stringify(schema)}`,
     )
   const modules = files.map(([file, content]) => ({ file, ...typescriptModuleNames(content) }))
-  for (const { file, declared, referenced } of modules) {
+  for (const { file, declared } of modules) {
     const seen = new Map<string, string>()
     for (const name of declared) {
       // A function's overloads are one runtime name.
@@ -831,12 +794,6 @@ const assertTypescriptSchemaNames = (
     for (const name of file === 'checks.ts' ? declared : [])
       if ((owned.get(name)?.length ?? 0) > 1)
         throw collision(owned.get(name)![0]!, owned.get(name)![1]!, name, file)
-    if (typeFiles.has(file))
-      for (const name of declared)
-        if (objectSources.has(name) && referenced.has(name))
-          throw new GeneratedNameCollisionError(
-            `${objectSources.get(name)} generates the TypeScript type ${name} in ${file} of schema ${JSON.stringify(schema)}, which the module refers to as the global or helper type ${name}`,
-          )
   }
   const exporters = new Map<string, string[]>()
   for (const { file, exported } of modules)

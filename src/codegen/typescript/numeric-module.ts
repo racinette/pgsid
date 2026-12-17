@@ -3,32 +3,41 @@ import { checkRustAsset } from '../shared/check-rust-assets.js'
 
 // A PostgreSQL numeric: exact, carrying its scale, NaN and the infinities, with PostgreSQL's own
 // arithmetic and comparison from the CHECK evaluator. The value is opaque: it is made from text
-// or a bigint, read back as its exact text, and is a numeric by construction.
-export const typescriptNumericDeclaration = `interface PgsidNumeric {
+// or a bigint, read back as its exact text, and is a numeric by construction. Its tag names the
+// numeric module's type, whichever name a module declares the type by.
+const numericDeclaration = (numeric: string, result: string, error: string): string =>
+  `interface ${numeric} {
   readonly [Symbol.toStringTag]: 'PgsidNumeric'
   toString(): string
   toJSON(): string
   toNumber(): number
-  add(other: PgsidNumeric): PgsidNumericResult
-  sub(other: PgsidNumeric): PgsidNumericResult
-  mul(other: PgsidNumeric): PgsidNumericResult
-  div(other: PgsidNumeric): PgsidNumericResult
-  mod(other: PgsidNumeric): PgsidNumericResult
-  neg(): PgsidNumeric
-  abs(): PgsidNumeric
-  round(scale?: number): PgsidNumericResult
-  trunc(scale?: number): PgsidNumeric
-  compare(other: PgsidNumeric): -1 | 0 | 1
-  equals(other: PgsidNumeric): boolean
+  add(other: ${numeric}): ${result}
+  sub(other: ${numeric}): ${result}
+  mul(other: ${numeric}): ${result}
+  div(other: ${numeric}): ${result}
+  mod(other: ${numeric}): ${result}
+  neg(): ${numeric}
+  abs(): ${numeric}
+  round(scale?: number): ${result}
+  trunc(scale?: number): ${numeric}
+  compare(other: ${numeric}): -1 | 0 | 1
+  equals(other: ${numeric}): boolean
   isNaN(): boolean
   isInfinite(): boolean
   sign(): number
 }
-type PgsidNumericResult = { readonly ok: true; readonly value: PgsidNumeric } | { readonly ok: false; readonly error: PgsidNumericError }
-interface PgsidNumericError extends Error {
+type ${result} = { readonly ok: true; readonly value: ${numeric} } | { readonly ok: false; readonly error: ${error} }
+interface ${error} extends globalThis.Error {
   readonly kind: 'sql'
   readonly code: string
 }`
+
+// The numeric a generated module declares for itself, by a name no table, enum or domain takes.
+export const typescriptNumericDeclaration = numericDeclaration(
+  '_PgsidNumeric',
+  '_PgsidNumericResult',
+  '_PgsidNumericError',
+)
 
 // The module emitted as pgsid/numeric.ts, reading the evaluator in pgsid/check-rust: the
 // directory's CHECK evaluator where its checks need one, else the evaluator the asset build
@@ -36,7 +45,7 @@ interface PgsidNumericError extends Error {
 // directory has its own, is recognised by its registered symbol.
 export const typescriptNumericModule = `import * as operations from "./check-rust/pg_catalog/operations.js";
 import * as runtime from "./check-rust/checkruntime/runtime.js";
-${typescriptNumericDeclaration.replace(/^(interface|type) /gmu, 'export $1 ')}
+${numericDeclaration('PgsidNumeric', 'PgsidNumericResult', 'PgsidNumericError').replace(/^(interface|type) /gmu, 'export $1 ')}
 const numericBrand = Symbol.for("pgsid.numeric");
 const numericTexts = new WeakMap<object, string>();
 class NumericSqlError extends Error implements PgsidNumericError {

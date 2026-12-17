@@ -127,5 +127,5 @@ export function isLate(params: IsLateParams): pgsid.Result<IsLateValue, IsLateEr
 function declaredFailure(error: pgsid.ExpressionError): IsLateError {
     if (error.kind === "sql" && (error.code === "22007" || error.code === "22008" || error.code === "22009" || error.code === "22015" || error.code === "22021" || error.code === "22023" || error.code === "F0000") || error.kind === "database" || error.kind === "unsupported" || error.kind === "conversion")
         return error as IsLateError;
-    throw new Error("pgsid: unexpected expression failure: " + error.message);
+    throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

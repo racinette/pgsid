@@ -150,14 +150,14 @@ export const getEventTypesParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventTypesRowSchema = z.object({
-    "id": z.custom<NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "default_id": z.custom<NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
+    "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
-    "states": z.custom<NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
-    "numbers": z.custom<NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
+    "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
+    "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
 });
 export const getEventTypesSql = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
-export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesParams): Promise<pgsid.Result<GetEventTypesRow | undefined, pgsid.QueryError>> {
+export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesParams): globalThis.Promise<pgsid.Result<GetEventTypesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

@@ -66,7 +66,7 @@ export function resolveTypescriptValueType(
     const codec = value.resolvedType ? typescriptCodec(value.resolvedType, catalog) : null
     const container = codec?.kind === 'scalar' && codec.name === 'Json'
     return {
-      type: container ? factory.createTypeReferenceNode('PgsidJson', [type]) : type,
+      type: container ? factory.createTypeReferenceNode('_PgsidJson', [type]) : type,
       imports: [],
       lineage,
     }

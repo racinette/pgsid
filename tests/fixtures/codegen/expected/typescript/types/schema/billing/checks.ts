@@ -477,7 +477,7 @@ export function validateBillingEventsChecks(row: BillingEventsCheckInput): Check
     return checkFirstFailure(evaluateBillingEventsConstraints(row));
 }
 export type BillingEventsCheckRow = {
-    [K in keyof BillingEventsCheckInput]-?: Exclude<BillingEventsCheckInput[K], undefined>;
+    [K in keyof BillingEventsCheckInput]-?: globalThis.Exclude<BillingEventsCheckInput[K], undefined>;
 };
 export function validateBillingEventsRow(row: BillingEventsCheckRow): CheckValidationResult {
     return validateBillingEventsChecks(row);

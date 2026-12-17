@@ -62,7 +62,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const optionalFlexibleSql = "SELECT optional_flexible FROM arrays;";
-export async function optionalFlexible(db: pgsid.Queryable): Promise<pgsid.Result<OptionalFlexibleRow | undefined, pgsid.QueryError>> {
+export async function optionalFlexible(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<OptionalFlexibleRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, optionalFlexibleSql, [], 1);

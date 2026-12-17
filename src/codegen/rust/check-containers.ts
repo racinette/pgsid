@@ -216,7 +216,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     return valueType && prefix(valueType)
   }
   // A converter's result: the value, or how reading it failed.
-  const result = (type: RustType): RustType => rust.generic('Result', type, rust.path('Fault'))
+  const result = (type: RustType): RustType => rust.result(type, rust.path('Fault'))
   // A part from its family's value; a container's converter gives how its own parts failed it.
   const partOf = (
     valueFamily: string,
@@ -226,7 +226,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   ): RustExpression => {
     const wrapped = ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
       ? rust.method(converted, 'map', rust.ident(`array_element_from_${valueFamily}`))
-      : rust.call(rust.ident('Ok'), call(`array_element_from_${valueFamily}`, converted))
+      : rust.call(rust.stdValue('Ok'), call(`array_element_from_${valueFamily}`, converted))
     if (options.context.serverEncoding === 'LATIN1' && type && base) {
       const rustType = checkRustValueTypeOrNull(type)
       const text = rustType && latin1TextExpression(type, rustType, base)
@@ -304,7 +304,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   rust.ident('value'),
                 ),
               )
-            : rust.call(rust.expressionPath('Vec', 'new')),
+            : rust.call(rust.stdValue('Vec', 'new')),
           planned === null ? rust.expressionPath('usize', 'MAX') : rust.number(planned),
         )
       } else {

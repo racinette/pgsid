@@ -145,6 +145,78 @@ it.each([
   600_000,
 )
 
+// Generated code names the globals and prelude items it uses through `globalThis` and the crate
+// root, and declares its own helpers by names no object's type takes, so an object may take any of
+// their names. A domain's Rust newtype is a constructor as well, beside the prelude's variants.
+it('compiles TypeScript and Rust objects named as the globals and prelude items generated code uses', async () => {
+  const tables = [
+    // TypeScript's globals.
+    'error',
+    'record',
+    'extract',
+    'exclude',
+    'readonly',
+    'readonly_array',
+    'non_nullable',
+    'promise',
+    'date',
+    'map',
+    'set',
+    'array',
+    'object',
+    'symbol',
+    // The helpers a TypeScript module declares for itself.
+    'pgsid_json_value',
+    'pgsid_numeric_result',
+    'pgsid_numeric_error',
+    // Rust's prelude types and traits.
+    'result',
+    'option',
+    'string',
+    'vec',
+    'box',
+    'sync',
+    'default',
+  ]
+  const domains = [
+    ['some', 'integer CHECK (VALUE > 0)'],
+    ['none', "text CHECK (VALUE <> '')"],
+    ['ok', 'bytea'],
+    ['err', 'jsonb'],
+    ['uint8_array', 'bytea'],
+    ['pgsid_json', 'jsonb'],
+    ['pgsid_numeric', 'numeric CHECK (VALUE > 0)'],
+  ]
+  const enums = ['send', 'from']
+  const schema = [
+    ...domains.map(([name, type]) => `CREATE DOMAIN "${name}" AS ${type};`),
+    ...enums.map((name) => `CREATE TYPE "${name}" AS ENUM ('a', 'b');`),
+    ...tables.map(
+      (name) => `CREATE TABLE "${name}" (id integer PRIMARY KEY, n integer CHECK (n > 0));`,
+    ),
+    `CREATE TABLE everything (
+  id integer PRIMARY KEY,
+  n integer CHECK (n > 0),
+  b bytea,
+  j jsonb,
+  num numeric CHECK (num > 0),
+  t text,
+  texts text[],
+  ${[...domains.map(([name]) => name), ...enums].map((name) => `"${name}_value" "${name}"`).join(',\n  ')}
+);`,
+  ].join('\n')
+  const root = await project(schema, config.replace(/ {4}go:\n.*\n/u, ''))
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  const typescript = (await files(join(root, 'generated/ts'))).filter((path) => /\.ts$/u.test(path))
+  expect(typescript.length).toBeGreaterThan(0)
+  expect(strictestDiagnostics(typescript)).toEqual([])
+  expect(existsSync(join(root, 'rust/src/db'))).toBe(true)
+  await run('cargo', ['build', '--offline', '--quiet'], join(root, 'rust'), {
+    CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+  })
+}, 600_000)
+
 // Two names made from different objects that come out the same are a conflict the generator
 // reports, naming both, and the build writes nothing.
 it.each([
@@ -157,9 +229,10 @@ CREATE TABLE public_foo_check_input (id integer PRIMARY KEY);`,
   },
   {
     target: 'TypeScript',
-    schema: 'CREATE TABLE uint8_array (id integer PRIMARY KEY, b bytea);',
+    schema: 'CREATE TABLE a_b (id integer PRIMARY KEY, n integer);',
+    queries: '-- name: GlobalThis :exec\nINSERT INTO a_b (id, n) VALUES (@id, @n);\n',
     message:
-      'table public.uint8_array generates the TypeScript type Uint8Array in tables.d.ts of schema "public", which the module refers to as the global or helper type Uint8Array',
+      'Query name "GlobalThis" generates the function globalThis, which the module names the globals through',
   },
   {
     target: 'Go',
@@ -189,16 +262,12 @@ CREATE TABLE foo_check_input (id integer PRIMARY KEY);`,
     message:
       'table public.foo and table public.foo_check_input both generate the Rust type FooCheckInput in the module of schema public',
   },
-  {
-    target: 'Rust',
-    schema: 'CREATE TABLE option (id integer PRIMARY KEY, n integer);',
-    message:
-      "table public.option generates the Rust type Option in the module of schema public, which would shadow the prelude's Option that the module uses",
-  },
 ])('reports $target names that collide: $message', async ({ target, schema, queries, message }) => {
   const output =
     target === 'TypeScript'
-      ? 'typescript:\n      schema: { outDir: generated/ts }'
+      ? queries
+        ? 'typescript:\n      queries: { out: { queries: { types: generated/types, runtime: generated/runtime } } }'
+        : 'typescript:\n      schema: { outDir: generated/ts }'
       : target === 'Go'
         ? queries
           ? 'go:\n      queries: { out: { queries: generated/go } }'
@@ -215,7 +284,9 @@ ${queries ? 'sql:\n  paths: [queries/*.sql]\n' : 'sql:\n'}  codegen:
     await mkdir(join(root, 'queries'))
     await writeFile(
       join(root, 'queries/rows.sql'),
-      '-- name: AddAB :exec\nINSERT INTO a_b (id, n) VALUES (@id, @n);\n',
+      typeof queries === 'string'
+        ? queries
+        : '-- name: AddAB :exec\nINSERT INTO a_b (id, n) VALUES (@id, @n);\n',
     )
   }
   const built = await buildProject({ baseDirectory: root })
