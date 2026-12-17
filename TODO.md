@@ -1302,6 +1302,19 @@ expression handled and another not; the suites mostly take one feature at a time
       schema output's `helpers.d.ts`, which exports each once. The strictest-settings compile of
       generated code, used by the codegen goldens and the TypeScript project suites, now emits
       declarations too, and reports none.
+- [x] Left by the shared result types: each schema's `checks.ts` still declared its own copy of the
+      helpers its checks call (`checkFirstFailure`, `checkRustRead`, `CheckReadFault`, the input
+      readers), and its value readers were numbered in the order the module made them
+      (`checkRustComposite0`), so one reader took different names, and one name different bodies,
+      in different schemas. Readers are now named by a digest of what they read
+      (`checkRustCompositeH…`), and every helper that each schema declares alike, exports nowhere
+      and that names nothing of its schema's own moves into the shared module beside the result
+      types, renamed `<outDir>/pgsid/check-runtime.ts`, pruned by reach; each schema's checks call
+      them through its namespace. A reader reaching a domain's checks stays its schema's: those
+      checks are the schema's own exported API, typed by its own input type for the domain. The
+      codegen golden's two checks modules went from 58,199 to 12,374 bytes beside a 31,537-byte
+      shared module (2,382 before), and a two-schema project's schema output from 564,871 to
+      548,881 bytes.
 
 ## After the release (not planned)
 

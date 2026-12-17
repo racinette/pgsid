@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { CompositeTypeGraph } from '../../../catalog/types.js'
 import {
   compositeFieldType,
@@ -591,7 +592,11 @@ export function renderTypescriptSchemaCheckArtifacts(
   ): string => {
     const existing = converters.get(key)
     if (existing) return existing.name
-    const name = `${prefix}${converters.size}`
+    // Named by what it reads, so every module reading that type names its reader alike, and
+    // modules may share one; within a module two readers never take one name.
+    const taken = new Set([...converters.values()].map((converter) => converter.name))
+    let name = converterName(prefix, key)
+    for (let attempt = 1; taken.has(name); attempt++) name = converterName(prefix, key, attempt)
     converters.set(key, { name })
     generatedConverters.add(name)
     const body = build()
@@ -3691,6 +3696,15 @@ function checkRustEvaluation(owner: string, constraint: string, row: object, inp
   return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
 }`
 
+// A reader's name, from what it reads: a digest of its key, or of the key and the attempt where an
+// earlier name is another reader's.
+const converterName = (prefix: string, key: string, attempt = 0): string => {
+  const digest = createHash('sha256')
+    .update(JSON.stringify(attempt ? [key, attempt] : [key]), 'utf8')
+    .digest('hex')
+  return `${prefix}H${(BigInt(`0x${digest}`) % 36n ** 6n).toString(36).padStart(6, '0')}`
+}
+
 // The CHECK result types, which every module of an output may share; those a checks module
 // exports, which its importers name.
 const typescriptCheckResultTypeNames = [
@@ -3716,23 +3730,21 @@ const typescriptPublicCheckResultTypeNames = [
   'CheckValidationResult',
 ]
 
-// The module declaring the CHECK result types once, each exported.
-export const renderTypescriptCheckResultTypes = (): string =>
-  printFile(
-    synthesizedStatements(typescriptCheckEvaluationSource).flatMap((statement) =>
-      ts.isTypeAliasDeclaration(statement) &&
-      typescriptCheckResultTypeNames.includes(statement.name.text)
-        ? [
-            factory.updateTypeAliasDeclaration(
-              statement,
-              [exportModifier],
-              statement.name,
-              statement.typeParameters,
-              statement.type,
-            ),
-          ]
-        : [],
-    ),
+// The CHECK result types as a module declaring them once declares them, each exported.
+export const typescriptCheckResultTypeStatements = (): ts.Statement[] =>
+  synthesizedStatements(typescriptCheckEvaluationSource).flatMap((statement) =>
+    ts.isTypeAliasDeclaration(statement) &&
+    typescriptCheckResultTypeNames.includes(statement.name.text)
+      ? [
+          factory.updateTypeAliasDeclaration(
+            statement,
+            [exportModifier],
+            statement.name,
+            statement.typeParameters,
+            statement.type,
+          ),
+        ]
+      : [],
   )
 
 const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only

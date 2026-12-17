@@ -135,7 +135,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/domains.d.ts',
       '/generated/public/checks.ts',
       '/generated/public/index.d.ts',
-      '/generated/pgsid/check-results.ts',
+      '/generated/pgsid/check-runtime.ts',
       '/generated/pgsid/check-rust/checks.ts',
       '/generated/pgsid/check-rust/pg_catalog/operations.ts',
       '/generated/pgsid/check-rust/checkruntime/runtime.ts',
@@ -156,10 +156,13 @@ describe('renderTypescriptSchemaArtifacts', () => {
     )
     const checks = artifacts['/generated/public/checks.ts']!
     expect(checks).toContain('evaluatePublicEventIdDomainChecks')
-    expect(checks).toContain('function checkInputInt8(')
-    expect(checks).toContain('function checkInputText(')
-    expect(checks).not.toContain('function checkInputBoolean(')
-    expect(checks).not.toContain('function checkInputFloat(')
+    // The input helpers the checks read through are the support directory's, those they reach
+    // alone.
+    const helpers = artifacts['/generated/pgsid/check-runtime.ts']!
+    expect(checks).not.toContain('function checkInput')
+    expect(helpers).toContain('function checkInputInt8(')
+    expect(helpers).not.toContain('function checkInputBoolean(')
+    expect(helpers).not.toContain('function checkInputFloat(')
     const tables = artifacts['/generated/public/tables.d.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
     // The JSON helper types are the helpers module's, exported once, which the index's wholesale

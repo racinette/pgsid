@@ -190,7 +190,7 @@ it("shares one module of a table's checks between the queries that write it", as
     ]),
   )
   expect(reexports(schemaChecksPath, schemaChecksSource).get('CheckValidationResult')).toBe(
-    join(root, 'gen/schema/pgsid/check-results.ts'),
+    join(root, 'gen/schema/pgsid/check-runtime.ts'),
   )
   // A result passes between the queries' checks and the schema's, in both directions.
   await writeFile(
@@ -308,8 +308,10 @@ it("shares one evaluator between the schemas' checks", async () => {
     `CREATE SCHEMA pgsid;
 CREATE SCHEMA billing;
 CREATE TABLE pgsid.items (id integer PRIMARY KEY, n integer CHECK (n > 0), price numeric CHECK (price > 0));
-CREATE TABLE billing.invoices (id integer PRIMARY KEY, amount integer CHECK (amount > 0), payload jsonb);
-CREATE TABLE public.users (id integer PRIMARY KEY, email text CHECK (email LIKE '%@%'));
+CREATE TYPE public.pair AS (a integer, b text);
+CREATE DOMAIN public.positive AS integer CHECK (VALUE > 0);
+CREATE TABLE billing.invoices (id integer PRIMARY KEY, amount integer CHECK (amount > 0), payload jsonb, pair public.pair CHECK ((pair).a > 0), counts public.positive[] CHECK (cardinality(counts) < 4));
+CREATE TABLE public.users (id integer PRIMARY KEY, email text CHECK (email LIKE '%@%'), pair public.pair CHECK ((pair).a > 0), counts public.positive[] CHECK (cardinality(counts) < 4));
 `,
   )
   await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
@@ -353,9 +355,25 @@ ${json}`
     ).toEqual([])
     for (const name of ['CheckFailure', 'CheckEvaluations', 'CheckValidationResult'])
       expect(reexports(path, source).get(name)).toBe(
-        join(root, 'gen/schema/pgsid/check-results.ts'),
+        join(root, 'gen/schema/pgsid/check-runtime.ts'),
       )
+    // The helpers its checks call are the support directory's, readers included, which are named
+    // by what they read; a reader reaching a domain's checks, which the schema declares itself,
+    // stays its own: the domain's own, and the array reader holding it.
+    const helpers = declarations(source).declared.filter((name) => /^check/u.test(name))
+    expect(helpers.map((name) => name.replace(/H[0-9a-z]{6}$/u, '')).sort()).toEqual(
+      schema === 'pgsid' ? [] : ['checkRustArray', 'checkRustDomain'],
+    )
+    expect(imports(path, source).get('_pgsidCheck')).toBe(
+      join(root, 'gen/schema/pgsid/check-runtime.ts'),
+    )
   }
+  const sharedHelpers = declarations(
+    await readFile(join(root, 'gen/schema/pgsid/check-runtime.ts'), 'utf8'),
+  ).declared
+  expect(new Set(sharedHelpers).size).toBe(sharedHelpers.length)
+  expect(sharedHelpers.filter((name) => name.startsWith('checkRustCompositeH'))).toHaveLength(1)
+  expect(sharedHelpers).toEqual(expect.arrayContaining(['checkFirstFailure', 'checkRustRead']))
   expect(
     strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),
   ).toEqual([])
