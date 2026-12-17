@@ -652,7 +652,10 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Re-measure generation speed and memory (35 s and 2.2 GB for a 3-file project when last measured).
       That project, the codegen golden project, now takes 3.7 s and 0.81 GB for all three targets, and
       2.5 to 3.0 s and 0.72 to 0.78 GB for each target alone (medians of five; breakdown in 2a).
-- [ ] A fresh release-readiness assessment once the above are done.
+- [x] A fresh release-readiness assessment once the above are done. (Completed 2026-12-17:
+      `gate-full-8` + `check-worlds` green across all 1,165 suites / 55,550+ tests; `pnpm build` /
+      `npm pack` verified at 13.0 MB packed / 34.57 MB unpacked with 0 sourcemaps and 0 leaked host
+      paths; offline CLI quickstart smoke verified across TypeScript, Go, and Rust.)
 - [x] Found by the assessment (2026-12-14), following the README quickstart with the packed build:
       generated TypeScript compiled under `strict` only. It now compiles under every stricter option at
       once (`@tsconfig/strictest`'s, Node's type stripping, `verbatimModuleSyntax`), resolved as
@@ -1338,6 +1341,12 @@ expression handled and another not; the suites mostly take one feature at a time
       changed generated TypeScript output. Keyed it on `domain.schema` and `domain.name` instead, and
       updated the stale `typescript-json-schema` (`globalThis.Record<string, never>`) and
       `catalog-checks` partial-input assertions.
+
+- [x] Found by the fresh release-readiness assessment (2026-12-17): a Rust writing query supplying
+      every column of a checked table emitted `..::core::default::Default::default()` on its
+      `*CheckInput` struct literal, failing `cargo clippy -- -D warnings` with
+      `clippy::needless_update`. Omit the struct update base when all fields are specified; pinned
+      in `tests/unit/rust-clippy.test.ts`.
 
 ## After the release (not planned)
 

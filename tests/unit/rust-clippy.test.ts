@@ -82,6 +82,7 @@ CREATE TABLE things (
 );
 CREATE TABLE logs (id int, at date NOT NULL, note text) PARTITION BY RANGE (at);
 CREATE TABLE logs_2024 PARTITION OF logs FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+CREATE TABLE accounts (id integer PRIMARY KEY, name text NOT NULL CHECK (name <> ''));
 `,
       )
       await writeFile(
@@ -114,6 +115,9 @@ UPDATE things SET lvl = @lvl, lvl2 = @lvl2, status = @status WHERE id = @id;
 
 -- name: AddLog :exec
 INSERT INTO logs (id, at, note) VALUES (@id, @at, @note);
+
+-- name: AddAccount :exec
+INSERT INTO accounts (id, name) VALUES (@id, @name);
 
 -- name: Joined :many
 SELECT t.id, p.id AS person_id, p.email FROM things t LEFT JOIN people p ON p.id = t.id;

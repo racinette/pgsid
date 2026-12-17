@@ -749,6 +749,7 @@ function queryItems(
 // has; or none where the table has no input. `copy` says a column's type is `Copy`.
 interface CheckInput {
   path: string[]
+  fieldCount: number
   column: (name: string) => RustType | null
   copy: (name: string) => boolean
 }
@@ -815,6 +816,7 @@ const checkInputs = (
       group?.checks.length || group?.routing || domainColumns
         ? {
             path: [...declared.path.slice(0, -1), `${declared.path.at(-1)!}CheckInput`],
+            fieldCount: table.columns.length,
             column,
             copy: (name) => {
               const type = column(name)
@@ -916,7 +918,9 @@ function writeChecks(
     kind: 'struct' as const,
     path: input.path,
     fields: fields.map(({ name: column, value }) => ({ name: rustFieldName(column), value })),
-    base: rust.call(rust.stdValue('Default', 'default')),
+    ...(fields.length < input.fieldCount
+      ? { base: rust.call(rust.stdValue('Default', 'default')) }
+      : {}),
   })
   // A parameter of a domain with CHECKs, read through the domain's input, which checks it.
   const domainReads = new Map(
