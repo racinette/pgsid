@@ -1,9 +1,9 @@
 const helpers: Record<string, { dependencies: readonly string[]; source: string }> = {
   checkInputNullness: {
     dependencies: ['checkNullRaw'],
-    source: `func checkInputNullness[T any](field CheckOptional[T]) EvalValue[SqlBoolean] {
-  if !field.set { return EvalValue[SqlBoolean]{} }
-  return EvalValue[SqlBoolean]{Certain: true, Value: SqlBoolean{Value: field.null || checkNullRaw(any(field.value)), Valid: true}}
+    source: `func checkInputNullness[T any](field checkOptional[T]) evalValue[sqlBoolean] {
+  if !field.set { return evalValue[sqlBoolean]{} }
+  return evalValue[sqlBoolean]{Certain: true, Value: sqlBoolean{Value: field.null || checkNullRaw(any(field.value)), Valid: true}}
 }`,
   },
   checkNullRaw: {
@@ -53,30 +53,30 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   },
   checkTextRaw: {
     dependencies: ['checkPrimitive'],
-    source: `func checkTextRaw(raw any) (SqlText, bool) {
+    source: `func checkTextRaw(raw any) (sqlText, bool) {
   switch value := raw.(type) {
-  case nil: return SqlText{}, true
-  case SqlText: return value, true
-  case string: return SqlText{Value: value, Valid: true}, true
+  case nil: return sqlText{}, true
+  case sqlText: return value, true
+  case string: return sqlText{Value: value, Valid: true}, true
   case *string:
-    if value == nil { return SqlText{}, true }
-    return SqlText{Value: *value, Valid: true}, true
+    if value == nil { return sqlText{}, true }
+    return sqlText{Value: *value, Valid: true}, true
   case interface { SQLValid() bool; SQLValue() any }:
-    if !value.SQLValid() { return SqlText{}, true }
+    if !value.SQLValid() { return sqlText{}, true }
     return checkTextRaw(value.SQLValue())
   }
   if primitive, ok := checkPrimitive(raw); ok {
     switch value := primitive.(type) {
-    case nil: return SqlText{}, true
-    case string: return SqlText{Value: value, Valid: true}, true
+    case nil: return sqlText{}, true
+    case string: return sqlText{Value: value, Valid: true}, true
     }
   }
-  return SqlText{}, false
+  return sqlText{}, false
 }`,
   },
   checkTextKnown: {
     dependencies: ['checkTextRaw'],
-    source: `func checkTextKnown[T any](field CheckOptional[T]) bool {
+    source: `func checkTextKnown[T any](field checkOptional[T]) bool {
   if !field.set { return false }
   if field.null { return true }
   _, known := checkTextRaw(any(field.value))
@@ -85,129 +85,129 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   },
   checkTextValue: {
     dependencies: ['checkTextRaw'],
-    source: `func checkTextValue[T any](field CheckOptional[T]) SqlText {
+    source: `func checkTextValue[T any](field checkOptional[T]) sqlText {
   value, _ := checkTextRaw(any(field.value))
-  if field.null { return SqlText{} }
+  if field.null { return sqlText{} }
   return value
 }`,
   },
   checkInputText: {
     dependencies: ['checkTextKnown', 'checkTextValue'],
-    source: `func checkInputText[T any](field CheckOptional[T]) EvalValue[SqlText] {
-  if !checkTextKnown(field) { return EvalValue[SqlText]{} }
-  return EvalValue[SqlText]{Certain: true, Value: checkTextValue(field)}
+    source: `func checkInputText[T any](field checkOptional[T]) evalValue[sqlText] {
+  if !checkTextKnown(field) { return evalValue[sqlText]{} }
+  return evalValue[sqlText]{Certain: true, Value: checkTextValue(field)}
 }`,
   },
   checkIntegerRaw: {
     dependencies: ['checkPrimitive'],
-    source: `func checkIntegerRaw(raw any) (SqlInteger, bool) {
+    source: `func checkIntegerRaw(raw any) (sqlInteger, bool) {
   switch value := raw.(type) {
-  case nil: return SqlInteger{}, true
-  case SqlInteger: return value, true
-  case int: return SqlInteger{Value: int64(value), Valid: true}, true
-  case int16: return SqlInteger{Value: int64(value), Valid: true}, true
-  case int32: return SqlInteger{Value: int64(value), Valid: true}, true
-  case int64: return SqlInteger{Value: value, Valid: true}, true
+  case nil: return sqlInteger{}, true
+  case sqlInteger: return value, true
+  case int: return sqlInteger{Value: int64(value), Valid: true}, true
+  case int16: return sqlInteger{Value: int64(value), Valid: true}, true
+  case int32: return sqlInteger{Value: int64(value), Valid: true}, true
+  case int64: return sqlInteger{Value: value, Valid: true}, true
   case *int:
-    if value == nil { return SqlInteger{}, true }
+    if value == nil { return sqlInteger{}, true }
     return checkIntegerRaw(*value)
   case *int16:
-    if value == nil { return SqlInteger{}, true }
+    if value == nil { return sqlInteger{}, true }
     return checkIntegerRaw(*value)
   case *int32:
-    if value == nil { return SqlInteger{}, true }
+    if value == nil { return sqlInteger{}, true }
     return checkIntegerRaw(*value)
   case *int64:
-    if value == nil { return SqlInteger{}, true }
+    if value == nil { return sqlInteger{}, true }
     return checkIntegerRaw(*value)
   case interface { SQLValid() bool; SQLValue() any }:
-    if !value.SQLValid() { return SqlInteger{}, true }
+    if !value.SQLValid() { return sqlInteger{}, true }
     return checkIntegerRaw(value.SQLValue())
   }
   if primitive, ok := checkPrimitive(raw); ok {
     switch value := primitive.(type) {
-    case nil: return SqlInteger{}, true
-    case int64: return SqlInteger{Value: value, Valid: true}, true
+    case nil: return sqlInteger{}, true
+    case int64: return sqlInteger{Value: value, Valid: true}, true
     }
   }
-  return SqlInteger{}, false
+  return sqlInteger{}, false
 }`,
   },
   checkInputInteger: {
     dependencies: ['checkIntegerRaw'],
-    source: `func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
-  if !field.set { return EvalValue[SqlInteger]{} }
-  if field.null { return EvalValue[SqlInteger]{Certain: true} }
+    source: `func checkInputInteger[T any](field checkOptional[T]) evalValue[sqlInteger] {
+  if !field.set { return evalValue[sqlInteger]{} }
+  if field.null { return evalValue[sqlInteger]{Certain: true} }
   value, known := checkIntegerRaw(any(field.value))
-  return EvalValue[SqlInteger]{Certain: known, Value: value}
+  return evalValue[sqlInteger]{Certain: known, Value: value}
 }`,
   },
   checkBooleanRaw: {
     dependencies: ['checkPrimitive'],
-    source: `func checkBooleanRaw(raw any) (SqlBoolean, bool) {
+    source: `func checkBooleanRaw(raw any) (sqlBoolean, bool) {
   switch value := raw.(type) {
-  case nil: return SqlBoolean{}, true
-  case SqlBoolean: return value, true
-  case bool: return SqlBoolean{Value: value, Valid: true}, true
+  case nil: return sqlBoolean{}, true
+  case sqlBoolean: return value, true
+  case bool: return sqlBoolean{Value: value, Valid: true}, true
   case *bool:
-    if value == nil { return SqlBoolean{}, true }
+    if value == nil { return sqlBoolean{}, true }
     return checkBooleanRaw(*value)
   case interface { SQLValid() bool; SQLValue() any }:
-    if !value.SQLValid() { return SqlBoolean{}, true }
+    if !value.SQLValid() { return sqlBoolean{}, true }
     return checkBooleanRaw(value.SQLValue())
   }
   if primitive, ok := checkPrimitive(raw); ok {
     switch value := primitive.(type) {
-    case nil: return SqlBoolean{}, true
-    case bool: return SqlBoolean{Value: value, Valid: true}, true
+    case nil: return sqlBoolean{}, true
+    case bool: return sqlBoolean{Value: value, Valid: true}, true
     }
   }
-  return SqlBoolean{}, false
+  return sqlBoolean{}, false
 }`,
   },
   checkInputBoolean: {
     dependencies: ['checkBooleanRaw'],
-    source: `func checkInputBoolean[T any](field CheckOptional[T]) EvalValue[SqlBoolean] {
-  if !field.set { return EvalValue[SqlBoolean]{} }
-  if field.null { return EvalValue[SqlBoolean]{Certain: true} }
+    source: `func checkInputBoolean[T any](field checkOptional[T]) evalValue[sqlBoolean] {
+  if !field.set { return evalValue[sqlBoolean]{} }
+  if field.null { return evalValue[sqlBoolean]{Certain: true} }
   value, known := checkBooleanRaw(any(field.value))
-  return EvalValue[SqlBoolean]{Certain: known, Value: value}
+  return evalValue[sqlBoolean]{Certain: known, Value: value}
 }`,
   },
   checkFloatRaw: {
     dependencies: ['checkPrimitive'],
-    source: `func checkFloatRaw(raw any) (SqlFloat, bool) {
+    source: `func checkFloatRaw(raw any) (sqlFloat, bool) {
   switch value := raw.(type) {
-  case nil: return SqlFloat{}, true
-  case SqlFloat: return value, true
-  case float32: return SqlFloat{Value: float64(value), Valid: true}, true
-  case float64: return SqlFloat{Value: value, Valid: true}, true
+  case nil: return sqlFloat{}, true
+  case sqlFloat: return value, true
+  case float32: return sqlFloat{Value: float64(value), Valid: true}, true
+  case float64: return sqlFloat{Value: value, Valid: true}, true
   case *float32:
-    if value == nil { return SqlFloat{}, true }
+    if value == nil { return sqlFloat{}, true }
     return checkFloatRaw(*value)
   case *float64:
-    if value == nil { return SqlFloat{}, true }
+    if value == nil { return sqlFloat{}, true }
     return checkFloatRaw(*value)
   case interface { SQLValid() bool; SQLValue() any }:
-    if !value.SQLValid() { return SqlFloat{}, true }
+    if !value.SQLValid() { return sqlFloat{}, true }
     return checkFloatRaw(value.SQLValue())
   }
   if primitive, ok := checkPrimitive(raw); ok {
     switch value := primitive.(type) {
-    case nil: return SqlFloat{}, true
-    case float64: return SqlFloat{Value: value, Valid: true}, true
+    case nil: return sqlFloat{}, true
+    case float64: return sqlFloat{Value: value, Valid: true}, true
     }
   }
-  return SqlFloat{}, false
+  return sqlFloat{}, false
 }`,
   },
   checkInputFloat: {
     dependencies: ['checkFloatRaw'],
-    source: `func checkInputFloat[T any](field CheckOptional[T]) EvalValue[SqlFloat] {
-  if !field.set { return EvalValue[SqlFloat]{} }
-  if field.null { return EvalValue[SqlFloat]{Certain: true} }
+    source: `func checkInputFloat[T any](field checkOptional[T]) evalValue[sqlFloat] {
+  if !field.set { return evalValue[sqlFloat]{} }
+  if field.null { return evalValue[sqlFloat]{Certain: true} }
   value, known := checkFloatRaw(any(field.value))
-  return EvalValue[SqlFloat]{Certain: known, Value: value}
+  return evalValue[sqlFloat]{Certain: known, Value: value}
 }`,
   },
 }
@@ -235,13 +235,13 @@ export function goCheckInputSource(required: ReadonlySet<string>): {
     source: source.join('\n'),
     reflect: included.has('checkPrimitive') || included.has('checkNullRaw'),
     runtime: [
-      ...([...included].some((name) => name.startsWith('checkInput')) ? ['EvalValue'] : []),
-      ...(included.has('checkTextRaw') ? ['SqlText'] : []),
-      ...(included.has('checkIntegerRaw') ? ['SqlInteger'] : []),
+      ...([...included].some((name) => name.startsWith('checkInput')) ? ['evalValue'] : []),
+      ...(included.has('checkTextRaw') ? ['sqlText'] : []),
+      ...(included.has('checkIntegerRaw') ? ['sqlInteger'] : []),
       ...(included.has('checkBooleanRaw') || included.has('checkInputNullness')
-        ? ['SqlBoolean']
+        ? ['sqlBoolean']
         : []),
-      ...(included.has('checkFloatRaw') ? ['SqlFloat'] : []),
+      ...(included.has('checkFloatRaw') ? ['sqlFloat'] : []),
     ],
   }
 }

@@ -145,7 +145,7 @@ import (
 
 func main() {
 	for _, n := range []int32{${rows.join(', ')}} {
-		evaluations, err := public.EvaluatePublicWideChecks(public.PublicWideCheckInput{N: public.KnownCheckValue(&n)})
+		evaluations, err := public.EvaluatePublicWideChecks(public.PublicWideCheckInput{N: pgsid.KnownCheckValue(n)})
 		if err != nil {
 			panic(err)
 		}

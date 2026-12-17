@@ -244,18 +244,19 @@ it('exposes precise reached XPath requirements through the stable public Go and 
 import("testing";"strings";runtime "xpathreason/schema/public/checkrust/checkruntime")
 func TestXPathReasons(t *testing.T){
  path:="1 div 3"; expected:="0.3333333333333333";flag:=true;bypass:=false
- base:=publicXpathReasonPayloadsCheckInput{V:KnownCheckValue(runtime.MakeXmlValue("<r/>")),Path:KnownCheckValue(&path),Expected:KnownCheckValue(&expected),Flag:KnownCheckValue(&flag),Bypass:KnownCheckValue(&bypass)}
+ base:=publicXpathReasonPayloadsCheckInput{V:checkKnownValue(runtime.MakeXmlValue("<r/>")),Path:checkKnownValue(path),Expected:checkKnownValue(expected),Flag:checkKnownValue(flag),Bypass:checkKnownValue(bypass)}
  for _,sample:=range []string{"formatting","missing_flag","missing_expected","missing_xml","power","rendered_storage","bypass"}{
   input:=base;wanted:=map[string]string{"matches":"extraFloatDigits"};path="1 div 3";bypass=false
   switch sample{
-  case "missing_flag":input.Flag=CheckOptional[*bool]{};wanted["shape_flag"]=""
-  case "missing_expected":input.Expected=CheckOptional[*string]{};wanted["matches"]=""
-  case "missing_xml":input.V=CheckOptional[runtime.XmlValue]{};wanted=map[string]string{"matches":"","shape":"","shape_flag":"","present":""}
+  case "missing_flag":input.Flag=checkOptional[bool]{};wanted["shape_flag"]=""
+  case "missing_expected":input.Expected=checkOptional[string]{};wanted["matches"]=""
+  case "missing_xml":input.V=checkOptional[runtime.XmlValue]{};wanted=map[string]string{"matches":"","shape":"","shape_flag":"","present":""}
   case "power":path="number('1e23')";wanted=map[string]string{"matches":"xpathPowerOfTenBits","shape":"xpathPowerOfTenBits","shape_flag":"xpathPowerOfTenBits","present":"xpathPowerOfTenBits"}
-  case "rendered_storage":path="/";input.V=KnownCheckValue(runtime.XmlValue{Kind:runtime.XmlValueRenderedText,RenderedText:"<?xml version=\\"a\\"b\\"?><r/>"});wanted=map[string]string{"matches":"original XML storage","shape":"original XML storage","shape_flag":"original XML storage","present":"original XML storage"}
+  case "rendered_storage":path="/";input.V=checkKnownValue(runtime.XmlValue{Kind:runtime.XmlValueRenderedText,RenderedText:"<?xml version=\\"a\\"b\\"?><r/>"});wanted=map[string]string{"matches":"original XML storage","shape":"original XML storage","shape_flag":"original XML storage","present":"original XML storage"}
   case "bypass":bypass=true;wanted=map[string]string{}
   }
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathReasonPayloadsChecks(input); if e != nil {panic(e)}; return r}(){text,unknown:=wanted[check.Constraint()]
+  input.Path=checkKnownValue(path);input.Bypass=checkKnownValue(bypass)
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicXpathReasonPayloadsChecks(input); if e != nil {panic(e)}; return r}(){text,unknown:=wanted[check.Constraint()]
    if unknown {if resultDecided(check)||resultReason(check)==""{t.Fatal(sample,check)};if text!=""&&!strings.Contains(resultReason(check),text){t.Fatal(sample,check)};if text==""&&(strings.Contains(resultReason(check),"extraFloatDigits")||strings.Contains(resultReason(check),"xpathPowerOfTenBits")||strings.Contains(resultReason(check),"original XML storage")){t.Fatal("spurious reason",sample,check)}}else if !resultDecided(check)||!resultTrue(check)||resultReason(check)!=""{t.Fatal(sample,check)}
   }
  }
@@ -265,12 +266,12 @@ func TestPreparedXPath(t *testing.T){
  for _,sample:=range []string{"missing","bypass","reached","document","null"}{
   input:=publicXpathPreparedPayloadsCheckInput{}
   switch sample {
-  case "bypass":gate=true;input.Gate=KnownCheckValue(&gate)
-  case "reached":gate=false;input.Gate=KnownCheckValue(&gate);input.Source=KnownCheckValue(runtime.MakeXmlValue("<r/>"))
-  case "document":gate=false;input.Gate=KnownCheckValue(&gate);input.Source=KnownCheckValue(runtime.MakeXmlValue("plain"))
-  case "null":input.Gate=KnownCheckValue[*bool](nil);input.Source=KnownCheckValue(runtime.XmlNull())
+  case "bypass":gate=true;input.Gate=checkKnownValue(gate)
+  case "reached":gate=false;input.Gate=checkKnownValue(gate);input.Source=checkKnownValue(runtime.MakeXmlValue("<r/>"))
+  case "document":gate=false;input.Gate=checkKnownValue(gate);input.Source=checkKnownValue(runtime.MakeXmlValue("plain"))
+  case "null":input.Gate=checkNullValue[bool]();input.Source=checkKnownValue(runtime.XmlNull())
   }
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPreparedPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicXpathPreparedPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
    if check.Constraint()=="prepared_path" {if !resultDecided(r)||resultCode(r)!="10608"{t.Fatal(sample,check)}}else{
     switch sample{
     case "missing":if resultDecided(r) {t.Fatal(sample,check)}

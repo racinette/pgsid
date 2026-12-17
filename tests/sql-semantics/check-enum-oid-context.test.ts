@@ -153,14 +153,16 @@ sql:
         `package export
 import (
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func TestEnumCatalogUnavailable(t *testing.T) {
  stage:=schema.ExportStatus("ready");hash:=int32(${a.hash});seeded:=int64(${a.seeded})
- input:=pgsid.PublicEnumExportsCheckInput{Stage:pgsid.KnownCheckValue(&stage),Expected:pgsid.KnownCheckValue(&hash),ExpectedSeeded:pgsid.KnownCheckValue(&seeded)}
+ input:=pgsidcheck.PublicEnumExportsCheckInput{Stage:values.KnownCheckValue(stage),Expected:values.KnownCheckValue(hash),ExpectedSeeded:values.KnownCheckValue(seeded)}
  count:=0
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicEnumExportsChecks(input); if e != nil {panic(e)}; return r}() {
+ checks, e := pgsidcheck.EvaluatePublicEnumExportsChecks(input); if e != nil {panic(e)}
+ for _,check:=range checks {
  count++
  value,failure:=check.Result()
  if check.Constraint()=="label_order" {

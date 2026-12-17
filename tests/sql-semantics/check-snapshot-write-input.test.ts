@@ -55,7 +55,9 @@ import (
  "encoding/hex"
  "errors"
  "testing"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -86,29 +88,29 @@ func TestRawTextEncodingDefersToDatabase(t *testing.T){
 func TestPublicSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
  position:="1:9:3,5";domainPosition:=schema.NestedSnapshotEdge("1:9:3,3,5")
- input:=pgsid.PublicSnapshotWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err!=nil{t.Fatal(err)}
- wrong:=[]byte{0};input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("wrong snapshot bytes accepted")}
- input.Expected=pgsid.KnownCheckValue(&wire)
+ input:=pgsidcheck.PublicSnapshotWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err!=nil{t.Fatal(err)}
+ wrong:=[]byte{0};input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("wrong snapshot bytes accepted")}
+ input.Expected=values.KnownCheckValue(wire)
  for _,bad:=range []string{"1:9:5,3","1:9:9","9:1:","invalid"}{
-  input.Position=pgsid.KnownCheckValue(&bad)
-  if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
+  input.Position=values.KnownCheckValue(bad)
+  if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
  }
- input.Position=pgsid.NullCheckValue[*string]()
- if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("NULL snapshot passed required presence")}
- input.Position=pgsid.KnownCheckValue[*string](nil)
- if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("nil snapshot passed required presence")}
+ input.Position=values.NullCheckValue[string]()
+ if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("NULL snapshot passed required presence")}
+ input.Position=values.CheckValueOf[string](nil)
+ if err:=pgsidcheck.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("nil snapshot passed required presence")}
 }
 `,
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-        goCheckResultHelpers('pgsidpgx'),
+        join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+        goCheckResultHelpers('pgsidcheck'),
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/snapshot_payload_test.go'),
-        `package pgsidpgx
+        join(root, 'generated/queries/internal/pgsidcheck/snapshot_payload_test.go'),
+        `package pgsidcheck
 import (
  "encoding/hex"
  "testing"
@@ -119,32 +121,32 @@ func TestCoercedSnapshotInputs(t *testing.T){
  words:=[]checkruntime.SnapshotXid{{Bits:3},{Bits:5}}
  value:=checkruntime.MakeSnapshotValue(checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:words})
  words[0].Bits=7
- input:=publicSnapshotWritesCheckInput{Position:KnownCheckValue(value),DomainPosition:KnownCheckValue(value),Expected:KnownCheckValue(&wire)}
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal(err)}
- wrong:=[]byte{0};input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("wrong snapshot bytes accepted")}
- input.Expected=KnownCheckValue(&wire)
+ input:=publicSnapshotWritesCheckInput{Position:checkKnownValue(value),DomainPosition:checkKnownValue(value),Expected:checkKnownValue(wire)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal(err)}
+ wrong:=[]byte{0};input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("wrong snapshot bytes accepted")}
+ input.Expected=checkKnownValue(wire)
  for _,bad:=range []checkruntime.SnapshotValue{
   {},{Kind:checkruntime.SnapshotValueValue},
   {Kind:checkruntime.SnapshotValueValue,Value:checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:[]checkruntime.SnapshotXid{{Bits:5},{Bits:3}}}},
  }{
-  input.Position=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {return nil}; return r}(){if (check.Constraint()=="position_wire" || check.Constraint()=="position_present") && resultDecided(check){t.Fatal("invalid snapshot became definite",check)}}
+  input.Position=checkKnownValue(bad)
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {return nil}; return r}(){if (check.Constraint()=="position_wire" || check.Constraint()=="position_present") && resultDecided(check){t.Fatal("invalid snapshot became definite",check)}}
  }
- input.Position=NullCheckValue[checkruntime.SnapshotValue]()
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("NULL snapshot passed required presence")}
- input.Position=KnownCheckValue(checkruntime.SnapshotValue{Kind:checkruntime.SnapshotValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="position_wire" && (!resultDecided(check) || resultCode(check)!="22003"){t.Fatal("snapshot error lost",check)}}
+ input.Position=checkNullValue[checkruntime.SnapshotValue]()
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("NULL snapshot passed required presence")}
+ input.Position=checkKnownValue(checkruntime.SnapshotValue{Kind:checkruntime.SnapshotValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="position_wire" && (!resultDecided(check) || resultCode(check)!="22003"){t.Fatal("snapshot error lost",check)}}
  binaryWire,err:=hex.DecodeString("00000001000000000000000100000000000000090000000000000009");if err!=nil{t.Fatal(err)}
  binaryValue:=checkruntime.MakeSnapshotValue(checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:[]checkruntime.SnapshotXid{{Bits:9}}})
- input.Position=KnownCheckValue(binaryValue);input.DomainPosition=KnownCheckValue(binaryValue);input.Expected=KnownCheckValue(&binaryWire)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal("SQL-coerced binary endpoint snapshot rejected",err)}
+ input.Position=checkKnownValue(binaryValue);input.DomainPosition=checkKnownValue(binaryValue);input.Expected=checkKnownValue(binaryWire)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal("SQL-coerced binary endpoint snapshot rejected",err)}
 }
 `,
       )
       await writeGoEvaluatorFor(
         built,
-        join(root, 'generated/queries/pgsid/pgx/snapshot_payload_test.go'),
+        join(root, 'generated/queries/internal/pgsidcheck/snapshot_payload_test.go'),
       )
       await promisify(execFile)('go', ['test', '-mod=mod', '-p', '1', './...'], {
         cwd: root,

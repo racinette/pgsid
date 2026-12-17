@@ -101,7 +101,7 @@ func TestDomainParameters(t *testing.T) {
 			db := &counting{DBTX: conn}
 			err := send(New(db))
 			var conversion *pgsid.ConversionError
-			var refused *pgsidpgx.ParameterError
+			var refused *pgsid.ParameterError
 			var server *pgsid.SQLError
 			if c.server == "unsent" {
 				if !errors.As(err, &conversion) || !errors.As(err, &refused) || refused.Parameter != parameter || err.Error() != "Parameter "+parameter+" holds a malformed value" || db.sent != 0 {
@@ -110,7 +110,7 @@ func TestDomainParameters(t *testing.T) {
 			} else if !errors.As(err, &server) || server.SQLState()+" "+server.Message() != c.server || db.sent != 0 {
 				t.Errorf("%s as %s: %T %v, sent %d", c.name, parameter, err, err, db.sent)
 			}
-			var input *pgsidpgx.CheckInputError
+			var input *pgsid.CheckInputError
 			if errors.As(err, &input) {
 				t.Errorf("%s as %s: names the check's input %s", c.name, parameter, input.Input)
 			}

@@ -395,45 +395,43 @@ import (
 	pgsid "example.com/pgsid-check-failure-order/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func TestFailureOrder(t *testing.T) {
 	var sql *pgsid.SQLError
-	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: KnownCheckValue(pointer("a\\x00b")), D: KnownCheckValue(pointer(Dpos(-1)))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
+	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
 		t.Errorf("a reading before a domain's check: %v", failure)
 	}
-	if violation, ok := ValidatePublicR2Checks(PublicR2CheckInput{D: KnownCheckValue(pointer(Dpos(-1))), T: KnownCheckValue(pointer("a\\x00b"))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
+	if violation, ok := ValidatePublicR2Checks(PublicR2CheckInput{D: pgsid.KnownCheckValue(Dpos(-1)), T: pgsid.KnownCheckValue("a\\x00b")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "dpos_positive" {
 		t.Errorf("a domain's check before a reading: %v", violation)
 	}
-	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: KnownCheckValue(pointer(int32(0))), S: KnownCheckValue(pointer("é"))}); failure != nil {
+	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("é")}); failure != nil {
 		t.Errorf("a check before an undecided reading: %v", failure)
 	}
-	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: KnownCheckValue(pointer(int32(0))), S: KnownCheckValue(pointer("a\\x00b"))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
+	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: pgsid.KnownCheckValue(int32(0)), S: pgsid.KnownCheckValue("a\\x00b")}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
 		t.Errorf("a false check before a reading that fails: %v", failure)
 	}
-	if failure := ValidatePublicPlChecks(PublicPlCheckInput{N: KnownCheckValue(pointer(int32(0)))}); failure != nil {
+	if failure := ValidatePublicPlChecks(PublicPlCheckInput{N: pgsid.KnownCheckValue(int32(0))}); failure != nil {
 		t.Errorf("a verdict after an undecided planning: %v", failure)
 	}
-	null, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: NullCheckValue[int32](), B: NullCheckValue[int32](), K: KnownCheckValue(pointer(int32(0)))}).(*pgsid.NotNullViolation)
+	null, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: pgsid.NullCheckValue[int32](), B: pgsid.NullCheckValue[int32](), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.NotNullViolation)
 	if !ok || null.Error() != ${JSON.stringify(nullA)} || null.Column() != "a" || null.Owner() != "public.nn" || null.SQLState() != "23502" {
 		t.Errorf("a NULL in a NOT NULL column: %v", null)
 	}
-	if failure := ValidatePublicNnChecks(PublicNnCheckInput{K: KnownCheckValue(pointer(int32(0)))}); failure != nil {
+	if failure := ValidatePublicNnChecks(PublicNnCheckInput{K: pgsid.KnownCheckValue(int32(0))}); failure != nil {
 		t.Errorf("a column left to a NULL default: %v", failure)
 	}
-	if violation, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: KnownCheckValue(int32(1)), K: KnownCheckValue(pointer(int32(0)))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "k_pos" {
+	if violation, ok := ValidatePublicNnChecks(PublicNnCheckInput{A: pgsid.KnownCheckValue(int32(1)), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "k_pos" {
 		t.Errorf("a check after NOT NULL constraints that pass: %v", violation)
 	}
-	if domain, ok := ValidatePublicDnChecks(PublicDnCheckInput{X: NullCheckValue[Dnn](), K: KnownCheckValue(pointer(int32(0)))}).(*pgsid.NotNullViolation); !ok || domain.Error() != ${JSON.stringify(nullDomain)} || domain.Owner() != "public.dnn" {
+	if domain, ok := ValidatePublicDnChecks(PublicDnCheckInput{X: pgsid.NullCheckValue[Dnn](), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.NotNullViolation); !ok || domain.Error() != ${JSON.stringify(nullDomain)} || domain.Owner() != "public.dnn" {
 		t.Errorf("a NULL a domain refuses: %v", domain)
 	}
-	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: KnownCheckValue([]Dshort{"long"})}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
+	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: pgsid.KnownCheckValue([]Dshort{"long"})}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
 		t.Errorf("a domain's check false for an element: %v", element)
 	}
-	if partition, ok := ValidatePublicPnChecks(PublicPnCheckInput{K: KnownCheckValue(pointer(int32(1))), V: NullCheckValue[*int32]()}).(*pgsid.NotNullViolation); !ok || partition.Error() != ${JSON.stringify(nullV)} {
+	if partition, ok := ValidatePublicPnChecks(PublicPnCheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.NullCheckValue[int32]()}).(*pgsid.NotNullViolation); !ok || partition.Error() != ${JSON.stringify(nullV)} {
 		t.Errorf("a NULL the partition refuses: %v", partition)
 	}
-	if failure := ValidatePublicPnChecks(PublicPnCheckInput{K: KnownCheckValue(pointer(int32(2))), V: NullCheckValue[*int32]()}); failure != nil {
+	if failure := ValidatePublicPnChecks(PublicPnCheckInput{K: pgsid.KnownCheckValue(int32(2)), V: pgsid.NullCheckValue[int32]()}); failure != nil {
 		t.Errorf("a NULL the partition holds: %v", failure)
 	}
 }
@@ -450,6 +448,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	public "example.com/pgsid-check-failure-order/generated/go/schema/public"
 	pgsidpgx "example.com/pgsid-check-failure-order/generated/go/queries/pgsid/pgx"
+	pgsid "example.com/pgsid-check-failure-order/generated/go/schema/pgsid"
 )
 
 type recordingDB struct {
@@ -486,7 +485,7 @@ func TestRows(t *testing.T) {
 		t.Helper()
 		got := ""
 		if err != nil { got = err.Error() }
-		var reading *pgsidpgx.ParameterReadingError
+		var reading *pgsid.ParameterReadingError
 		if errors.As(err, &reading) { got += " @" + reading.Parameter() }
 		if got != message || db.calls != calls {
 			t.Errorf("%s: %q, sent %d", name, got, db.calls)

@@ -221,7 +221,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
       await writeFile(
         join(root, 'go', label, 'public', 'encodings_test.go'),
         `package public
-import ("encoding/json";"os";"path/filepath";"testing")
+import ("encoding/json";"os";"path/filepath";"testing";pgsid "serverenc/${label}/pgsid")
 func TestEncodings(t *testing.T) {
   inputs := map[string]string{
     "ascii": "hello",
@@ -238,9 +238,9 @@ func TestEncodings(t *testing.T) {
   for name, value := range inputs {
     v := value
     checks, err := EvaluatePublicEncNotesChecks(PublicEncNotesCheckInput{
-      T: KnownCheckValue(&v),
-      N: KnownCheckValue(&v),
-      Ts: KnownCheckValue([]string{"ok", v}),
+      T: pgsid.KnownCheckValue(v),
+      N: pgsid.KnownCheckValue(v),
+      Ts: pgsid.KnownCheckValue([]string{"ok", v}),
     })
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {

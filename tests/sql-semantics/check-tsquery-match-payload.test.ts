@@ -697,15 +697,15 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
     const goInput = (name: string, input: Input): string => {
       const vector = name === 'item',
         query = name === 'reference',
-        type = vector ? 'checkruntime.TsvectorValue' : query ? 'checkruntime.TsqueryValue' : '*bool'
-      if (input.kind === 'Null') return `NullCheckValue[${type}]()`
-      if (input.kind === 'Unknown') return `CheckOptional[${type}] {}`
+        type = vector ? 'checkruntime.TsvectorValue' : query ? 'checkruntime.TsqueryValue' : 'bool'
+      if (input.kind === 'Null') return `checkNullValue[${type}]()`
+      if (input.kind === 'Unknown') return `checkOptional[${type}] {}`
       if (input.kind === 'Error')
-        return `KnownCheckValue(checkruntime.${vector ? 'Tsvector' : 'Tsquery'}Value{Kind:checkruntime.${vector ? 'Tsvector' : 'Tsquery'}ValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
+        return `checkKnownValue(checkruntime.${vector ? 'Tsvector' : 'Tsquery'}Value{Kind:checkruntime.${vector ? 'Tsvector' : 'Tsquery'}ValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
 
       if (typeof input.value === 'object' && 'nodes' in input.value) {
         const v = input.value
-        return `KnownCheckValue(checkruntime.MakeTsqueryValue(checkruntime.TsqueryPayload{NativeBytes:${v.nativeBytes},Root:${v.root},Nodes:[]checkruntime.TsqueryNode{${v.nodes.map((n) => `{Kind:${n.kind},Text:${JSON.stringify(n.text)},Weight:${n.weight},Prefix:${n.prefix},Distance:${n.distance},Left:${n.left},Right:${n.right}}`).join(',')}}}))`
+        return `checkKnownValue(checkruntime.MakeTsqueryValue(checkruntime.TsqueryPayload{NativeBytes:${v.nativeBytes},Root:${v.root},Nodes:[]checkruntime.TsqueryNode{${v.nodes.map((n) => `{Kind:${n.kind},Text:${JSON.stringify(n.text)},Weight:${n.weight},Prefix:${n.prefix},Distance:${n.distance},Left:${n.left},Right:${n.right}}`).join(',')}}}))`
       }
       if (typeof input.value === 'object' && 'lexemes' in input.value) {
         const v = input.value
@@ -724,14 +724,14 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
           })
           .join(',')
         return (
-          'KnownCheckValue(checkruntime.MakeTsvectorValue(checkruntime.TsvectorPayload{NativeBytes:' +
+          'checkKnownValue(checkruntime.MakeTsvectorValue(checkruntime.TsvectorPayload{NativeBytes:' +
           v.nativeBytes +
           ',Lexemes:[]checkruntime.TsvectorLexeme{' +
           lexemes +
           '}}))'
         )
       }
-      return `KnownCheckValue(ptr(${type.slice(1)}(${input.value})))`
+      return `checkKnownValue(${type}(${input.value}))`
     }
     const goRows = publicCases.map(
       (c) =>
@@ -759,8 +759,7 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";checkruntime "tsvector-public/checkrust/checkruntime")
-func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 
 base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
@@ -769,7 +768,7 @@ base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:string([]byte{255})}}}},
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:"a",Positions:[]checkruntime.TsvectorPosition{{Position:-1,Weight:3}}}}}},
  {Kind:checkruntime.TsvectorValueKind(99)},
-}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed vector became certain",c)}}}
+}{base.Item=checkKnownValue(v);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed vector became certain",c)}}}
 
 }`,
     )

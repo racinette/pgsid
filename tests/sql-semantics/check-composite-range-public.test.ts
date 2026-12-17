@@ -327,10 +327,10 @@ import("testing";"reflect";checkruntime "compositerangepublic/schema/public/chec
 func TestCompositeRangeInputs(t *testing.T){
  record:=func(n int,phase int)checkruntime.ArrayElement{return checkruntime.ArrayElement{Kind:checkruntime.ArrayElementComposite,Composite:checkruntime.CompositePayload{TypeName:"public.leaf",Fields:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt2,Int2:n},{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:phase,LabelOid:987654321}}}}}}
  good:=checkruntime.RangeValue{Kind:checkruntime.RangeValueValue,Value:checkruntime.RangePayload{TypeName:"public.span",ElementType:"public.leaf",ElementKind:44,LowerInclusive:true,Bounds:[]checkruntime.ArrayElement{record(2,0),record(5,1)},EnumLabels:"caller",EnumCount:99}}
- evaluate:=func(a checkruntime.RangeValue,skip bool)[]CheckEvaluation{
+ evaluate:=func(a checkruntime.RangeValue,skip bool)[]checkEvaluation{
  m:=checkruntime.MultirangeValue{Kind:checkruntime.MultirangeValueValue,Value:checkruntime.MultirangePayload{TypeName:"public.span_multirange",RangeType:"public.span",ElementType:"public.leaf",ElementKind:44,Ranges:[]checkruntime.RangeValue{a}}}
  bag:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"public.span",ElementKind:42,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementRange,Range:a.Value}},NullBitmap:checkruntime.BoolValue{Kind:checkruntime.BoolValueValue,Value:false}}}
- return func() []CheckEvaluation {r, e := evaluatePublicGateChecks(publicGateCheckInput{A:KnownCheckValue(a),M:KnownCheckValue(m),Bag:KnownCheckValue(bag),Bypass:KnownCheckValue(skip)}); if e != nil {return nil}; return r}()}
+ return func() []checkEvaluation {r, e := evaluatePublicGateChecks(publicGateCheckInput{A:checkKnownValue(a),M:checkKnownValue(m),Bag:checkKnownValue(bag),Bypass:checkKnownValue(skip)}); if e != nil {return nil}; return r}()}
  good=checkruntime.CopyRangeValue(good)
  before:=checkruntime.CopyRangeValue(good)
  if len(evaluate(good,false))==0{t.Fatal("valid input rejected")}

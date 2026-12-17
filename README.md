@@ -222,6 +222,7 @@ import (
 
 	"example.com/myapp/gen/go/queries/users"
 	"example.com/myapp/gen/go/schema/pgsid"
+	"example.com/myapp/gen/go/schema/public"
 )
 
 q := users.New(conn) // conn is a *pgx.Conn, a pool or a transaction
@@ -235,12 +236,20 @@ var violation *pgsid.CheckViolation
 if errors.As(err, &violation) {
 	fmt.Println(violation) // new row for relation "users" violates check constraint "users_age_check"
 }
+
+// Each column given is a value or NULL; one left out is unknown.
+input := public.PublicUsersCheckInput{
+	Email: pgsid.KnownCheckValue("ada@example.com"),
+	Age:   pgsid.KnownCheckValue(int32(12)),
+}
+if failure := public.ValidatePublicUsersChecks(input); failure != nil {
+	fmt.Println(failure) // new row for relation "users" violates check constraint "users_age_check"
+}
 ```
 
 Beside the query packages, the helper package `<queries out>/pgsid/pgx`
 (package `pgsidpgx`, here `gen/go/queries/pgsid/pgx`) holds what they share:
-the `DBTX` interface `New` takes, the `*ParameterReadingError` described
-under [CHECK validation](#check-validation), and `RegisterTypes(ctx, conn)`,
+the `DBTX` interface `New` takes, and `RegisterTypes(ctx, conn)`,
 which registers the schema's own domains, enums, composite and range types on
 a connection. Call it on each connection before running queries that use such
 types; with pgxpool, set it as the pool config's `AfterConnect`.
@@ -329,9 +338,8 @@ Where validation runs:
   context, and the failure names it by the query's name for it (in TypeScript
   and Go, `$1` where it has none): a TypeScript failed result carries it as
   `parameter` beside the `sql` error; in Go the error is a
-  `*ParameterReadingError` of the query's helper package, whose `Parameter()`
-  names it and which unwraps to the SQL error, so `errors.As` finds either;
-  Rust's `QueryError::Parameter` holds it as `parameter`. A constraint's
+  `*pgsid.ParameterReadingError`, whose `Parameter()` names it and which
+  unwraps to the SQL error, so `errors.As` finds either; Rust's `QueryError::Parameter` holds it as `parameter`. A constraint's
   failure, a domain's included, names no parameter.
 - Whether text reaches the server as written depends on the session's
   encodings, which pgsid knows only from `sql.codegen.checks`. The Rust client

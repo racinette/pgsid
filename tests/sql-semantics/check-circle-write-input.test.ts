@@ -58,13 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingCircleDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -90,25 +91,25 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
  position:=values.Circle{Radius:3}
  domainPosition:=schema.NestedEdge(position)
- input:=pgsid.PublicCircleWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicCircleWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicCircleWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("public circle CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("public circle CHECK did not reject wrong wire bytes")}
  negative:=values.Circle{Radius:-1.5}
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&negative)
- if err:=pgsid.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("circle with a negative radius was accepted")}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(negative)
+ if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("circle with a negative radius was accepted")}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/circle_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/circle_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -116,25 +117,25 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
  input:=publicCircleWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeCircleBits(0,0,0x4008000000000000)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeCircleBits(0,0,0x4008000000000000)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeCircleBits(0,0,0x4008000000000000)),
+  DomainPosition:checkKnownValue(checkruntime.MakeCircleBits(0,0,0x4008000000000000)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err==nil {t.Fatal("portable circle CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err==nil {t.Fatal("portable circle CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicCircleWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicCircleWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable circle wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing circle wire constraint")}
  input.Position.value.Value.WireKnown=true
  input.Position.value.Value.Radius= -0x3ff8000000000000
  wireChecks=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicCircleWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicCircleWritesChecks(input); if e != nil {panic(e)}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultKind(check)!="value" || !resultValid(check) || resultTrue(check) {t.Fatal("stored negative-radius circle did not produce its definite wire comparison")}}
  }
  if wireChecks!=1 {t.Fatal("missing circle wire constraint")}
@@ -145,7 +146,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
     )
     await writeGoEvaluatorFor(
       built,
-      join(root, 'generated/queries/pgsid/pgx/circle_payload_test.go'),
+      join(root, 'generated/queries/internal/pgsidcheck/circle_payload_test.go'),
     )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {

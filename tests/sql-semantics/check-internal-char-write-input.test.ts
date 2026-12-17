@@ -58,12 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ pgsid "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingByteDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -89,25 +91,25 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255}
  var position string="\\\\377"
  var domainPosition schema.NestedEdge="\\\\377"
- input:=pgsid.PublicSingleByteWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicSingleByteWritesCheckInput{Position:pgsid.KnownCheckValue(position),DomainPosition:pgsid.KnownCheckValue(domainPosition),Expected:pgsid.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("public single-byte CHECK did not reject wrong wire bytes")}
+ input.Expected=pgsid.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("public single-byte CHECK did not reject wrong wire bytes")}
  var changed string="~"
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("changed single-byte value kept the old wire bytes")}
+ input.Expected=pgsid.KnownCheckValue(wire)
+ input.Position=pgsid.KnownCheckValue(changed)
+ if err:=pgsidcheck.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("changed single-byte value kept the old wire bytes")}
 }
 `,
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-        goCheckResultHelpers('pgsidpgx'),
+        join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+        goCheckResultHelpers('pgsidcheck'),
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/internal_char_payload_test.go'),
-        `package pgsidpgx
+        join(root, 'generated/queries/internal/pgsidcheck/internal_char_payload_test.go'),
+        `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -115,30 +117,30 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{255}
  input:=publicSingleByteWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeInternalCharValue(255)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeInternalCharValue(255)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeInternalCharValue(255)),
+  DomainPosition:checkKnownValue(checkruntime.MakeInternalCharValue(255)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err==nil {t.Fatal("portable single-byte CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err==nil {t.Fatal("portable single-byte CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value=checkruntime.InternalCharValue{}
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero single-byte wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing byte wire constraint")}
  
  for _,invalid:=range []int{-1,256} {
   input.Position.value=checkruntime.InternalCharValue{Kind:checkruntime.InternalCharValueValue,Value:invalid}
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
    if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid packed byte became definite",invalid)}
   }
  }
  input.Position.value=checkruntime.MakeInternalCharValue(126)
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {panic(e)}; return r}() {
   if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed byte did not reject wrong wire bytes")}
  }
 
@@ -149,7 +151,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
       )
       await writeGoEvaluatorFor(
         built,
-        join(root, 'generated/queries/pgsid/pgx/internal_char_payload_test.go'),
+        join(root, 'generated/queries/internal/pgsidcheck/internal_char_payload_test.go'),
       )
       await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
         (error: { stdout: string; stderr: string }) => {

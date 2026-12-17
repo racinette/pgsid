@@ -55,7 +55,7 @@ func TestCheckCandidateDistinguishesUnknownAndNull(t *testing.T) {
 		t.Fatalf("missing column gave %q waiting on %v", database.Reason(), database.Waits())
 	}
 	explicit, err := public.EvaluatePublicEventIdDomainChecks(public.PublicEventIdCheckInput{
-		Value: public.NullCheckValue[public.EventId](),
+		Value: pgsid.NullCheckValue[public.EventId](),
 	})
 	if err != nil {
 		t.Fatal(err)

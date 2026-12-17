@@ -57,6 +57,7 @@ import (
  "context"
  "errors"
  "testing"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
@@ -86,17 +87,17 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
  position:=values.Point{X:1,Y:2}
- input:=pgsid.PublicPointWritesCheckInput{Position:pgsid.KnownCheckValue(&position),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicPointWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicPointWritesCheckInput{Position:values.KnownCheckValue(position),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicPointWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicPointWritesChecks(input);err==nil {t.Fatal("public point CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicPointWritesChecks(input);err==nil {t.Fatal("public point CHECK did not reject wrong wire bytes")}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/point_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/point_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -104,19 +105,19 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
  input:=publicPointWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakePointBits(0x3ff0000000000000,0x4000000000000000)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakePointBits(0x3ff0000000000000,0x4000000000000000)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err==nil {t.Fatal("portable point CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err==nil {t.Fatal("portable point CHECK did not reject wrong wire bytes")}
 }
 `,
     )
     await writeGoEvaluatorFor(
       built,
-      join(root, 'generated/queries/pgsid/pgx/point_payload_test.go'),
+      join(root, 'generated/queries/internal/pgsidcheck/point_payload_test.go'),
     )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {

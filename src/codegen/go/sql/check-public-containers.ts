@@ -319,7 +319,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     // A value sent as text goes through its type's input, as array input reads each element.
     const input = textInput(type, text, steps)
     if (input) return wrap(input)
-    const known = go.call(go.index(go.ident('KnownCheckValue'), go.any()), [cell])
+    const known = go.call(go.index(go.ident('checkKnownValue'), go.any()), [cell])
     const adapter = adaptedFamilies[valueType]
     if (adapter) {
       adapters.add(adapter)
@@ -433,7 +433,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     domainCalls.push({
       name,
       domain,
-      entry: `Evaluate${goName(group.name)}DomainChecks`,
+      entry: `evaluate${goName(group.name)}DomainChecksFrom`,
       input: `${goName(group.name)}CheckInput`,
     })
     // The group lists its checks in the order the server meets them, those whose planning fails
@@ -761,7 +761,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         // The domain's checks, whether they take a public value, and false where the value is
         // malformed.
         const results = [
-          { type: go.slice(go.ident('CheckEvaluation')) },
+          { type: go.slice(go.ident('checkEvaluation')) },
           { type: go.ident('bool') },
           { type: go.ident('bool') },
         ]

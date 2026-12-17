@@ -135,7 +135,7 @@ describe('the CHECK generators', () => {
 
   it('leave a range in the runtime value a Go file without the value package cannot name, and fail on any other failure naming it', () => {
     // Without a type context the public range type names the value package.
-    expect(go('spans', false)).toContain('CheckOptional[checkruntime.RangeValue]')
+    expect(go('spans', false)).toContain('pgsid.CheckValue[checkruntime.RangeValue]')
     expect(withDefect(injected.goType, 'public.floatrange', () => go('spans', false))).toThrow(
       injected.defect,
     )

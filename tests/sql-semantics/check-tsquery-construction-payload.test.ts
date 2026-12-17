@@ -568,17 +568,17 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
     }
     const goInput = (name: string, input: Input): string => {
       const query = name === 'item' || name === 'reference',
-        type = query ? 'checkruntime.TsqueryValue' : '*bool'
-      if (input.kind === 'Null') return `NullCheckValue[${type}]()`
-      if (input.kind === 'Unknown') return `CheckOptional[${type}] {}`
+        type = query ? 'checkruntime.TsqueryValue' : 'bool'
+      if (input.kind === 'Null') return `checkNullValue[${type}]()`
+      if (input.kind === 'Unknown') return `checkOptional[${type}] {}`
       if (input.kind === 'Error')
-        return `KnownCheckValue(checkruntime.TsqueryValue{Kind:checkruntime.TsqueryValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
+        return `checkKnownValue(checkruntime.TsqueryValue{Kind:checkruntime.TsqueryValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
 
       if (typeof input.value === 'object' && 'nodes' in input.value) {
         const v = input.value
-        return `KnownCheckValue(checkruntime.MakeTsqueryValue(checkruntime.TsqueryPayload{NativeBytes:${v.nativeBytes},Root:${v.root},Nodes:[]checkruntime.TsqueryNode{${v.nodes.map((n) => `{Kind:${n.kind},Text:${JSON.stringify(n.text)},Weight:${n.weight},Prefix:${n.prefix},Distance:${n.distance},Left:${n.left},Right:${n.right}}`).join(',')}}}))`
+        return `checkKnownValue(checkruntime.MakeTsqueryValue(checkruntime.TsqueryPayload{NativeBytes:${v.nativeBytes},Root:${v.root},Nodes:[]checkruntime.TsqueryNode{${v.nodes.map((n) => `{Kind:${n.kind},Text:${JSON.stringify(n.text)},Weight:${n.weight},Prefix:${n.prefix},Distance:${n.distance},Left:${n.left},Right:${n.right}}`).join(',')}}}))`
       }
-      return `KnownCheckValue(ptr(${type.slice(1)}(${input.value})))`
+      return `checkKnownValue(${type}(${input.value}))`
     }
     const goRows = publicCases.map(
       (c) =>
@@ -606,8 +606,7 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";checkruntime "tsquery-public/checkrust/checkruntime")
-func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicQueryRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicQueryRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicQueryRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 
 base:=rows[12];for _,v:=range []checkruntime.TsqueryValue{
@@ -617,7 +616,7 @@ base:=rows[12];for _,v:=range []checkruntime.TsqueryValue{
  {Kind:checkruntime.TsqueryValueValue,Value:checkruntime.TsqueryPayload{NativeBytes:-1,Nodes:[]checkruntime.TsqueryNode{{Text:"a",Weight:16}}}},
  {Kind:checkruntime.TsqueryValueValue,Value:checkruntime.TsqueryPayload{NativeBytes:-1,Nodes:[]checkruntime.TsqueryNode{{Kind:1}}}},
  {Kind:checkruntime.TsqueryValueKind(99)},
-}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="rendered"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed query became certain",c)}}}
+}{base.Item=checkKnownValue(v);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicQueryRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="rendered"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed query became certain",c)}}}
 
 
 }`,

@@ -51,10 +51,12 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsid "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
-type recordingXmlDB struct { pgsid.DBTX; arguments []any; calls int; failure error }
+type recordingXmlDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingXmlDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawXmlAssignment(t *testing.T){
  db:=&recordingXmlDB{};queries:=New(db);raw:="<r/>";expected:="deliberately wrong"
@@ -69,8 +71,9 @@ func TestExplicitXmlTextCast(t *testing.T){
  params:=InsertXmlTextParams{Source:&source,Expected:&expected,Bypass:&bypass}
  if err:=queries.InsertXmlText(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  for _,c:=range []struct{source,state string}{{"<r>","2200N"},{"<!--bad--->","2200N"}}{
-  source=c.source;input:=pgsid.PublicXmlTextWritesCheckInput{Source:pgsid.KnownCheckValue(&source),Expected:pgsid.KnownCheckValue(&expected),Bypass:pgsid.KnownCheckValue(&bypass)}
-  _,failure:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicXmlTextWritesChecks(input); if e != nil {panic(e)}; return r}()[0].Result()
+  source=c.source;input:=pgsidcheck.PublicXmlTextWritesCheckInput{Source:pgsid.KnownCheckValue(source),Expected:pgsid.KnownCheckValue(expected),Bypass:pgsid.KnownCheckValue(bypass)}
+  results,e:=pgsidcheck.EvaluatePublicXmlTextWritesChecks(input);if e!=nil{panic(e)}
+  _,failure:=results[0].Result()
   if sql,ok:=failure.(interface{ SQLState() string });!ok||sql.SQLState()!=c.state{t.Fatal("xml cast error lost",c,failure)}
   before:=db.calls;if err:=queries.InsertXmlText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}
   bypass=true;if err:=queries.InsertXmlText(context.Background(),params);err!=nil||db.calls!=before+1{t.Fatal("skipped cast failed",err)};bypass=false

@@ -276,7 +276,7 @@ it('attaches compiled enum definitions before public range, multirange and recur
       ),
     ).rejects.toMatchObject({ code: '23514' })
     const known = (value: ReturnType<typeof go.ident>) =>
-      go.call(go.ident('KnownCheckValue'), [value])
+      go.call(go.ident('checkKnownValue'), [value])
     await writeFile(
       join(root, 'schema/public/enum_fixture_test.go'),
       printGoFile({
@@ -306,7 +306,7 @@ it('attaches compiled enum definitions before public range, multirange and recur
                     go.keyValue('M', known(multirangeGoInput(m))),
                     go.keyValue('Items', known(arrayGoInput(items))),
                     go.keyValue('Nested', known(arrayGoInput(nested))),
-                    go.keyValue('Bypass', known(go.address(go.ident('bypass')))),
+                    go.keyValue('Bypass', known(go.ident('bypass'))),
                   ]),
                 ],
               },
@@ -328,11 +328,11 @@ func forgeEnumArray(input checkruntime.ArrayValue)checkruntime.ArrayValue{for i,
 func TestEnumPayload(t *testing.T){
 row:=enumFixture();row.V.value=forgeEnumSpan(row.V.value);row.W.value=forgeEnumSpan(row.W.value);for i,span:=range row.M.value.Value.Ranges{row.M.value.Value.Ranges[i]=forgeEnumSpan(span)};row.M.value.Value.Support=checkruntime.MakeRangeSupport(99,99);row.Items.value=forgeEnumArray(row.Items.value);row.Nested.value=forgeEnumArray(row.Nested.value)
 before:=enumFixture();before.V.value=checkruntime.CopyRangeValue(row.V.value);before.W.value=checkruntime.CopyRangeValue(row.W.value);before.M.value=checkruntime.CopyMultirangeValue(row.M.value);before.Items.value=checkruntime.CopyArrayValue(row.Items.value);before.Nested.value=checkruntime.CopyArrayValue(row.Nested.value)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("compiled definition",c)}}
+for _,c:=range func() []checkEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("compiled definition",c)}}
 if !reflect.DeepEqual(row,before){t.Fatal("input mutated")}
-bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:3,LabelOid:0}};row.V=KnownCheckValue(bad)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="ordered"&&resultDecided(c){t.Fatal("invalid ordinal",c)}}
-skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy invalid bound",c)}}
+bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:3,LabelOid:0}};row.V=checkKnownValue(bad)
+for _,c:=range func() []checkEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="ordered"&&resultDecided(c){t.Fatal("invalid ordinal",c)}}
+skip:=true;row.Bypass=checkKnownValue(skip);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy invalid bound",c)}}
 }
 `,
     )

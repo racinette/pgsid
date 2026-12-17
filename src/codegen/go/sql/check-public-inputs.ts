@@ -73,29 +73,20 @@ const converters: Record<
   checkPublic: {
     dependencies: [],
     source: `// checkPublic converts an input's value, keeping an unset input unset and NULL NULL.
-func checkPublic[P, R any](field CheckOptional[P], convert func(P) R) CheckOptional[R] {
-  if !field.set { return CheckOptional[R]{} }
-  if field.null { return CheckOptional[R]{set: true, null: true} }
-  return KnownCheckValue(convert(field.value))
+func checkPublic[P, R any](field checkOptional[P], convert func(P) R) checkOptional[R] {
+  if !field.set { return checkOptional[R]{} }
+  if field.null { return checkOptional[R]{set: true, null: true} }
+  return checkKnownValue(convert(field.value))
 }`,
   },
-  checkPublicPointer: {
+  checkFrom: {
     dependencies: [],
-    source: `// A nullable column's value is a pointer, nil for NULL.
-func checkPublicPointer[P any](field CheckOptional[*P]) CheckOptional[P] {
-  if !field.set { return CheckOptional[P]{} }
-  if field.null || field.value == nil { return CheckOptional[P]{set: true, null: true} }
-  return KnownCheckValue(*field.value)
-}`,
-  },
-  checkPublicNull: {
-    values: ['Null'],
-    dependencies: [],
-    source: `// A null wrapper's value, NULL where it is not valid.
-func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P] {
-  if !field.set { return CheckOptional[P]{} }
-  if field.null || !field.value.Valid { return CheckOptional[P]{set: true, null: true} }
-  return KnownCheckValue(field.value.V)
+    source: `// checkFrom is a caller's input as the evaluator reads it.
+func checkFrom[T any](field pgsid.CheckValue[T]) checkOptional[T] {
+  if field.Omitted() { return checkOptional[T]{} }
+  if field.Null() { return checkOptional[T]{set: true, null: true} }
+  value, _ := field.Value()
+  return checkOptional[T]{value: value, set: true}
 }`,
   },
   checkPublicNilable: {
@@ -103,19 +94,19 @@ func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P]
     packages: ['reflect'],
     source: `// A nil slice, map or interface is NULL, as pgx sends it, unless the value itself declares
 // otherwise (such as pgsid.Multirange, whose nil slice is the empty multirange).
-func checkPublicNilable[P any](field CheckOptional[P]) CheckOptional[P] {
+func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
   if !field.set || field.null { return field }
   native := reflect.ValueOf(any(field.value))
-  if !native.IsValid() { return CheckOptional[P]{set: true, null: true} }
+  if !native.IsValid() { return checkOptional[P]{set: true, null: true} }
   switch native.Kind() {
   case reflect.Pointer, reflect.Interface:
-    if native.IsNil() { return CheckOptional[P]{set: true, null: true} }
+    if native.IsNil() { return checkOptional[P]{set: true, null: true} }
   case reflect.Slice, reflect.Map:
     if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
-      if nullable.IsNull() { return CheckOptional[P]{set: true, null: true} }
+      if nullable.IsNull() { return checkOptional[P]{set: true, null: true} }
       return field
     }
-    if native.IsNil() { return CheckOptional[P]{set: true, null: true} }
+    if native.IsNil() { return checkOptional[P]{set: true, null: true} }
   }
   return field
 }`,
@@ -123,11 +114,11 @@ func checkPublicNilable[P any](field CheckOptional[P]) CheckOptional[P] {
   checkPublicChecked: {
     dependencies: [],
     source: `// checkPublicChecked converts an input's value as checkPublic does, or reports it malformed.
-func checkPublicChecked[P, R any](field CheckOptional[P], convert func(P) (R, bool)) (CheckOptional[R], bool) {
-  if !field.set { return CheckOptional[R]{}, true }
-  if field.null { return CheckOptional[R]{set: true, null: true}, true }
+func checkPublicChecked[P, R any](field checkOptional[P], convert func(P) (R, bool)) (checkOptional[R], bool) {
+  if !field.set { return checkOptional[R]{}, true }
+  if field.null { return checkOptional[R]{set: true, null: true}, true }
   value, ok := convert(field.value)
-  return KnownCheckValue(value), ok
+  return checkKnownValue(value), ok
 }`,
   },
   checkPublicContainer: {
@@ -135,11 +126,11 @@ func checkPublicChecked[P, R any](field CheckOptional[P], convert func(P) (R, bo
     source: `// checkPublicContainer converts an input's value as checkPublicChecked does, with the server's
 // message and domain constraint for the error reading it raises where that names more than the
 // error does: for a container, the error a part fails it with.
-func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, checkReadNote, bool)) (CheckOptional[R], checkReadNote, bool) {
-  if !field.set { return CheckOptional[R]{}, checkReadNote{}, true }
-  if field.null { return CheckOptional[R]{set: true, null: true}, checkReadNote{}, true }
+func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, checkReadNote, bool)) (checkOptional[R], checkReadNote, bool) {
+  if !field.set { return checkOptional[R]{}, checkReadNote{}, true }
+  if field.null { return checkOptional[R]{set: true, null: true}, checkReadNote{}, true }
   value, note, ok := convert(field.value)
-  return KnownCheckValue(value), note, ok
+  return checkKnownValue(value), note, ok
 }`,
   },
   checkPublicJsonText: {
@@ -649,10 +640,10 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
 // there, come before the base type's input; the domain's NOT NULL and its other CHECKs follow it,
 // base domains first. A rejection names domain, the domain the part is read as, as the server's
 // message prints it.
-func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, checkReadNote, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, checkReadNote, bool) {
+func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, checkReadNote, bool), evaluate func(any) ([]checkEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, checkReadNote, bool) {
   element, note, ok := base(value)
   if !ok { return checkruntime.ArrayElement{}, checkReadNote{}, false }
-  var results []CheckEvaluation
+  var results []checkEvaluation
   evaluated := evaluate == nil
   // The first check in the range, which ends at the last where its end is negative, that rejects
   // the value or leaves it undecided, if any.
@@ -708,28 +699,12 @@ func checkPublicDomainCell(value any, domain string, notNull bool, base func(any
   },
   checkPublicOptional: {
     dependencies: [],
-    packages: ['reflect'],
-    source: `// A domain's own checks take its value as its input field holds it: the value, a pointer to it, or
-// a valid null wrapper around it.
-func checkPublicOptional[X any](cell any, null bool) (CheckOptional[X], bool) {
-  if null { return NullCheckValue[X](), true }
-  var field X
-  target := reflect.ValueOf(&field).Elem()
-  value := reflect.ValueOf(cell)
-  switch {
-  case value.Type().AssignableTo(target.Type()):
-    target.Set(value)
-  case target.Kind() == reflect.Pointer && value.Type().AssignableTo(target.Type().Elem()):
-    pointer := reflect.New(target.Type().Elem())
-    pointer.Elem().Set(value)
-    target.Set(pointer)
-  case target.Kind() == reflect.Struct && target.FieldByName("V").IsValid() && value.Type().AssignableTo(target.FieldByName("V").Type()):
-    target.FieldByName("V").Set(value)
-    target.FieldByName("Valid").SetBool(true)
-  default:
-    return CheckOptional[X]{}, false
-  }
-  return KnownCheckValue(field), true
+    source: `// A domain's own checks take its value as its input field holds it.
+func checkPublicOptional[X any](cell any, null bool) (pgsid.CheckValue[X], bool) {
+  if null { return pgsid.NullCheckValue[X](), true }
+  value, ok := cell.(X)
+  if !ok { return pgsid.CheckValue[X]{}, false }
+  return pgsid.KnownCheckValue(value), true
 }`,
   },
   checkPublicInternalChar: {

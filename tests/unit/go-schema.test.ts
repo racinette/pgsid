@@ -78,8 +78,8 @@ describe('renderGoSchemaArtifacts', () => {
 
     expect(result.diagnostics).toEqual([])
     // The int8 domain CHECK compiles through the shared Rust evaluator, so its translated
-    // modules ship beside the schema; its results name the value package's null wrapper and
-    // failures.
+    // modules ship beside the schema; its inputs and results name the value package's CHECK
+    // types, null wrapper and failures.
     expect(result.artifacts.map((artifact) => artifact.path)).toEqual([
       '/generated/public/schema.go',
       '/generated/public/checks.go',
@@ -91,6 +91,7 @@ describe('renderGoSchemaArtifacts', () => {
       '/generated/pgsid/null/null.go',
       '/generated/pgsid/null.go',
       '/generated/pgsid/temporal.go',
+      '/generated/pgsid/check.go',
       '/generated/pgsid/json.go',
       '/generated/pgsid/expression.go',
     ])
@@ -118,9 +119,9 @@ describe('renderGoSchemaArtifacts', () => {
     expect(source).toMatch(/Actor\s+\*pgsid\.JSON\[int64\]/u)
     expect(source).toContain('func EvaluatePublicEventIdDomainChecks(')
     expect(source).toContain('type PublicEventIdCheckInput struct')
-    expect(source).toMatch(/Value\s+CheckOptional\[EventId\]/u)
+    expect(source).toMatch(/Value\s+pgsid\.CheckValue\[EventId\]/u)
     expect(source).toMatch(
-      /type PublicDefaultEventIdCheckInput struct\s*\{\s*Value\s+CheckOptional\[DefaultEventId\]/u,
+      /type PublicDefaultEventIdCheckInput struct\s*\{\s*Value\s+pgsid\.CheckValue\[DefaultEventId\]/u,
     )
     const checks = result.artifacts.find((artifact) =>
       artifact.path.endsWith('/checks.go'),

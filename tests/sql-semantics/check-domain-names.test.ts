@@ -54,7 +54,7 @@ import (
 )
 
 // NULL as the input field given takes it.
-func null[T any](CheckOptional[T]) CheckOptional[T] { return NullCheckValue[T]() }
+func null[T any](pgsid.CheckValue[T]) pgsid.CheckValue[T] { return pgsid.NullCheckValue[T]() }
 
 func TestMessages(t *testing.T) {
 	failures := map[string]interface{ Error() string }{}
@@ -62,16 +62,16 @@ func TestMessages(t *testing.T) {
     schema === 'public'
       ? `long := Code("long")
 	none := Int4(0)
-	failures["publicCode"] = ValidatePublicCodeDomainChecks(PublicCodeCheckInput{Value: KnownCheckValue(&long)})
-	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: KnownCheckValue(&none)})
+	failures["publicCode"] = ValidatePublicCodeDomainChecks(PublicCodeCheckInput{Value: pgsid.KnownCheckValue(long)})
+	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: pgsid.KnownCheckValue(none)})
 	// The domain columns the server checks first are NULL, leaving the array's reading to decide.
-	items := PublicItemsCheckInput{Codes: KnownCheckValue([]Code{"long"})}
+	items := PublicItemsCheckInput{Codes: pgsid.KnownCheckValue([]Code{"long"})}
 	items.A, items.C, items.D = null(items.A), null(items.C), null(items.D)
 	failures["element"] = ValidatePublicItemsChecks(items)`
       : `long := Code("long")
 	zero := Level(0)
-	failures["appCode"] = ValidateAppCodeDomainChecks(AppCodeCheckInput{Value: KnownCheckValue(&long)})
-	failures["level"] = ValidateAppLevelDomainChecks(AppLevelCheckInput{Value: KnownCheckValue(&zero)})`
+	failures["appCode"] = ValidateAppCodeDomainChecks(AppCodeCheckInput{Value: pgsid.KnownCheckValue(long)})
+	failures["level"] = ValidateAppLevelDomainChecks(AppLevelCheckInput{Value: pgsid.KnownCheckValue(zero)})`
   }
 	messages := map[string]string{}
 	for name, failure := range failures {

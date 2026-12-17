@@ -58,7 +58,9 @@ import (
  "context"
  "errors"
  "testing"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -85,41 +87,49 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db.failure=errors.New("database CHECK rejection")
  if err:=queries.InsertPosition(context.Background(),params);!errors.Is(err,db.failure) {t.Fatal("database rejection was not preserved",err)}
 }
+func checksOf[C any](checks []C, err error) []C {
+ if err!=nil {return nil}
+ return checks
+}
+func mustChecks[C any](checks []C, err error) []C {
+ if err!=nil {panic(err)}
+ return checks
+}
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255}
  position:="(4294967295,65535)"
  domainPosition:=schema.NestedEdge("( 4294967295, 65535)")
- input:=pgsid.PublicHeapPointerWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicHeapPointerWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("public tuple-pointer CHECK did not reject wrong wire bytes")}
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("public tuple-pointer CHECK did not reject wrong wire bytes")}
+ for _,check:=range checksOf(pgsidcheck.EvaluatePublicHeapPointerWritesChecks(input)) {
   if _,failure:=check.Result(); check.Constraint()=="latest_pointer" {if _,sql:=failure.(interface{ SQLState() string }); failure==nil||sql {t.Fatal("heap lookup became definite without relation state")}}
  }
  changed:="(0,126)"
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&changed)
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(changed)
  // The heap lookup, named ahead of the wire check, is the server's, and it may fail there first.
- if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal("a check after the undecided heap lookup decided the row",err)}
+ if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal("a check after the undecided heap lookup decided the row",err)}
  wireChecks:=0
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicHeapPointerWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range mustChecks(pgsidcheck.EvaluatePublicHeapPointerWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if value,failure:=check.Result(); failure!=nil||!value.Valid||value.V {t.Fatal("changed tuple pointer kept the old wire bytes")}}
  }
  if wireChecks!=1 {t.Fatal("missing tuple-pointer wire constraint")}
  outOfRange:="(4294967296,1)"
- input.Position=pgsid.KnownCheckValue(&outOfRange)
- if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
+ input.Position=values.KnownCheckValue(outOfRange)
+ if err:=pgsidcheck.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
 }
 `,
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-        goCheckResultHelpers('pgsidpgx'),
+        join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+        goCheckResultHelpers('pgsidcheck'),
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/heap_pointer_payload_test.go'),
-        `package pgsidpgx
+        join(root, 'generated/queries/internal/pgsidcheck/heap_pointer_payload_test.go'),
+        `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -127,23 +137,23 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255}
  input:=publicHeapPointerWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeTidValue(281474976710655)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeTidValue(281474976710655)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeTidValue(281474976710655)),
+  DomainPosition:checkKnownValue(checkruntime.MakeTidValue(281474976710655)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err==nil {t.Fatal("portable tuple-pointer CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err==nil {t.Fatal("portable tuple-pointer CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value=checkruntime.TidValue{}
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero tuple-pointer wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
  
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="latest_pointer" && resultDecided(check) {t.Fatal("heap lookup became definite without relation state")}
  }
  if checkruntime.MakeTidParts(4294967295,65535)!=checkruntime.MakeTidValue(281474976710655) {t.Fatal("tuple pointer fields lost bits")}
@@ -152,12 +162,12 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  } {if invalid.Kind!=checkruntime.TidValueUnimplemented {t.Fatal("invalid tuple fields became definite",invalid)}}
  for _,invalid:=range []int64{-1,281474976710656} {
   input.Position.value=checkruntime.TidValue{Kind:checkruntime.TidValueValue,Value:invalid}
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
    if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid packed tuple pointer became definite",invalid)}
   }
  }
  input.Position.value=checkruntime.MakeTidValue(126)
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {panic(e)}; return r}() {
   if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed tuple pointer did not reject wrong wire bytes")}
  }
 
@@ -168,7 +178,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
       )
       await writeGoEvaluatorFor(
         built,
-        join(root, 'generated/queries/pgsid/pgx/heap_pointer_payload_test.go'),
+        join(root, 'generated/queries/internal/pgsidcheck/heap_pointer_payload_test.go'),
       )
       await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
         (error: { stdout: string; stderr: string }) => {

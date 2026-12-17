@@ -450,19 +450,19 @@ it('validates range array and domain-cell profiles before copying public inputs,
       )
       goCases.push(`{
  skip:=false;value:=rangeArraySpans${i}();domains:=rangeArrayDomains${i}();histories:=rangeArrayHistories${i}();head:=rangeArrayHead${i}()
- input:=publicRangeArrayPayload${i}CheckInput{Spans:KnownCheckValue(value),Domains:KnownCheckValue(domains),Histories:KnownCheckValue(histories),Head:KnownCheckValue(head),Bypass:KnownCheckValue(&skip)}
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("valid range array",c)}}
- skip=true;input.Bypass=KnownCheckValue(&skip)
+ input:=publicRangeArrayPayload${i}CheckInput{Spans:checkKnownValue(value),Domains:checkKnownValue(domains),Histories:checkKnownValue(histories),Head:checkKnownValue(head),Bypass:checkKnownValue(skip)}
+ for _,c:=range func() []checkEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("valid range array",c)}}
+ skip=true;input.Bypass=checkKnownValue(skip)
  for mode:=0;mode<6;mode++ {
   bad:=checkruntime.CopyArrayValue(value)
   if mode==0 {bad.Value.Elements[0].Range.TypeName="wrong"};if mode==1 {bad.Value.Elements[0].Range.ElementType="wrong"};if mode==2 {bad.Value.Elements[0].Range.ElementKind=42};if mode==3 {bad.Value.Elements[0].Range.Bounds=nil};if mode==4 {bad.Value.Elements[0].Range.Empty=true};if mode==5 {bad.Value.Elements[0].Range.Bounds[0]=checkruntime.ArrayElement{Kind:255}}
-  input.Spans=KnownCheckValue(bad)
-  for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="guarded"{if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy range array",c)}}else if c.Constraint()=="first"||c.Constraint()=="shape"||c.Constraint()=="present"{if resultDecided(c){t.Fatal("invalid range array",mode,c)}}}
+  input.Spans=checkKnownValue(bad)
+  for _,c:=range func() []checkEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="guarded"{if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy range array",c)}}else if c.Constraint()=="first"||c.Constraint()=="shape"||c.Constraint()=="present"{if resultDecided(c){t.Fatal("invalid range array",mode,c)}}}
  }
- input.Spans=KnownCheckValue(value);badDomains:=checkruntime.CopyArrayValue(domains);badDomains.Value.ElementType="wrong";input.Domains=KnownCheckValue(badDomains)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="domain_cell"&&resultDecided(c){t.Fatal("domain identity",c)}}
- input.Domains=KnownCheckValue(domains);badHistory:=checkruntime.CopyArrayValue(histories);badHistory.Value.Elements[0].Array.ElementType="wrong";input.Histories=KnownCheckValue(badHistory)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="nested_cell"&&resultDecided(c){t.Fatal("nested identity",c)}}
+ input.Spans=checkKnownValue(value);badDomains:=checkruntime.CopyArrayValue(domains);badDomains.Value.ElementType="wrong";input.Domains=checkKnownValue(badDomains)
+ for _,c:=range func() []checkEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="domain_cell"&&resultDecided(c){t.Fatal("domain identity",c)}}
+ input.Domains=checkKnownValue(domains);badHistory:=checkruntime.CopyArrayValue(histories);badHistory.Value.Elements[0].Array.ElementType="wrong";input.Histories=checkKnownValue(badHistory)
+ for _,c:=range func() []checkEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="nested_cell"&&resultDecided(c){t.Fatal("nested identity",c)}}
 }`)
     }
     await writeGoModule(root, 'rangearraypayload')

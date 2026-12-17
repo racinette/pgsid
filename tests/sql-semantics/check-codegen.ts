@@ -844,7 +844,12 @@ func setFloatFixture[T any](number float64, target *T) {
 // Each check's result is compared by its kind, as the failure's own type tells it, and then by
 // what the expected result gives.
 const checkAssertions = `
-func expectCheck(t *testing.T, check CheckEvaluation, constraint, kind string) (pgsid.Null[bool], pgsid.CheckFailure) {
+// A check's result: pgsid's, or the evaluator's own in a query output's checks.
+type checkResult interface {
+  Constraint() string
+  Result() (pgsid.Null[bool], pgsid.CheckFailure)
+}
+func expectCheck(t *testing.T, check checkResult, constraint, kind string) (pgsid.Null[bool], pgsid.CheckFailure) {
   t.Helper()
   if check.Constraint() != constraint {
     t.Fatalf("constraint: got %v, want %v", check.Constraint(), constraint)
@@ -871,21 +876,21 @@ func expectCheck(t *testing.T, check CheckEvaluation, constraint, kind string) (
   }
   return value, failure
 }
-func expectCheckValue(t *testing.T, check CheckEvaluation, constraint string, valid, want bool) {
+func expectCheckValue(t *testing.T, check checkResult, constraint string, valid, want bool) {
   t.Helper()
   value, _ := expectCheck(t, check, constraint, "value")
   if value.Valid != valid || value.V != want {
     t.Fatalf("%s value: got %+v, want valid %v and %v", constraint, value, valid, want)
   }
 }
-func expectCheckSQL(t *testing.T, check CheckEvaluation, constraint, code string) {
+func expectCheckSQL(t *testing.T, check checkResult, constraint, code string) {
   t.Helper()
   _, failure := expectCheck(t, check, constraint, "sql")
   if failure.(*pgsid.SQLError).SQLState() != code {
     t.Fatalf("%s error: got %v, want SQLSTATE %s", constraint, failure, code)
   }
 }
-func expectCheckDatabase(t *testing.T, check CheckEvaluation, constraint string, hasReason bool, reason string, hasWaits bool, waits []string) {
+func expectCheckDatabase(t *testing.T, check checkResult, constraint string, hasReason bool, reason string, hasWaits bool, waits []string) {
   t.Helper()
   _, failure := expectCheck(t, check, constraint, "database")
   database := failure.(*pgsid.UndecidedDatabase)
@@ -905,7 +910,7 @@ func expectCheckDatabase(t *testing.T, check CheckEvaluation, constraint string,
     }
   }
 }
-func expectCheckUnsupported(t *testing.T, check CheckEvaluation, constraint string, hasReason bool, reason string) {
+func expectCheckUnsupported(t *testing.T, check checkResult, constraint string, hasReason bool, reason string) {
   t.Helper()
   _, failure := expectCheck(t, check, constraint, "unsupported")
   if hasReason && failure.(*pgsid.Unsupported).Reason() != reason {

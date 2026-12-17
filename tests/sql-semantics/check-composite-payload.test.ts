@@ -561,12 +561,12 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
 import("testing";"reflect";checkruntime "compositepublic/schema/public/checkrust/checkruntime")
 func TestCompositePayloads(t *testing.T){
  cases:=[]struct{v,w checkruntime.CompositeValue;rowNull,rowNotNull,choose bool;expected map[string]int}{${cases.join(',')}}
- for i,c:=range cases{skip:=false;row:=publicRecordsCheckInput{V:KnownCheckValue(c.v),W:KnownCheckValue(c.w),ExpectedNull:KnownCheckValue(&c.rowNull),ExpectedNotNull:KnownCheckValue(&c.rowNotNull),ChooseFirst:KnownCheckValue(&c.choose),Bypass:KnownCheckValue(&skip)}
- for _,result:=range func() []CheckEvaluation {r, e := evaluatePublicRecordsChecks(row); if e != nil {panic(e)}; return r}(){want:=c.expected[result.Constraint()];got:=result;if resultKind(got)!="value"||(!resultValid(got)&&want!=2)||(resultValid(got)&&(want==2||resultTrue(got)!=(want==1))){t.Fatal(i,result.Constraint(),got,want)}}
+ for i,c:=range cases{skip:=false;row:=publicRecordsCheckInput{V:checkKnownValue(c.v),W:checkKnownValue(c.w),ExpectedNull:checkKnownValue(c.rowNull),ExpectedNotNull:checkKnownValue(c.rowNotNull),ChooseFirst:checkKnownValue(c.choose),Bypass:checkKnownValue(skip)}
+ for _,result:=range func() []checkEvaluation {r, e := evaluatePublicRecordsChecks(row); if e != nil {panic(e)}; return r}(){want:=c.expected[result.Constraint()];got:=result;if resultKind(got)!="value"||(!resultValid(got)&&want!=2)||(resultValid(got)&&(want==2||resultTrue(got)!=(want==1))){t.Fatal(i,result.Constraint(),got,want)}}
  }
  c:=cases[6];c.choose=false;skip:=false
- run:=func(v checkruntime.CompositeValue)([]CheckEvaluation,error){return evaluatePublicRecordsChecks(publicRecordsCheckInput{V:KnownCheckValue(v),W:KnownCheckValue(c.w),ExpectedNull:KnownCheckValue(&c.rowNull),ExpectedNotNull:KnownCheckValue(&c.rowNotNull),ChooseFirst:KnownCheckValue(&c.choose),Bypass:KnownCheckValue(&skip)})}
- evaluate:=func(v checkruntime.CompositeValue)[]CheckEvaluation{r,e:=run(v);if e!=nil{t.Fatal(e)};return r}
+ run:=func(v checkruntime.CompositeValue)([]checkEvaluation,error){return evaluatePublicRecordsChecks(publicRecordsCheckInput{V:checkKnownValue(v),W:checkKnownValue(c.w),ExpectedNull:checkKnownValue(c.rowNull),ExpectedNotNull:checkKnownValue(c.rowNotNull),ChooseFirst:checkKnownValue(c.choose),Bypass:checkKnownValue(skip)})}
+ evaluate:=func(v checkruntime.CompositeValue)[]checkEvaluation{r,e:=run(v);if e!=nil{t.Fatal(e)};return r}
  baseline:=evaluate(c.v)
  forged:=checkruntime.CompositeFromCoercedValue(c.v)
  field:=&forged.Value.Fields[0].Composite.Fields[3].Range

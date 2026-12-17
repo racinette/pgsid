@@ -59,8 +59,7 @@ const files = async (directory: string): Promise<string[]> =>
 
 // The modules and packages generated code brings in, and the types the CHECK runtime declares where
 // the generated code refers to it through them, are named through the module that holds them, so
-// a table may take any of their names. Go declares its CHECK runtime's own types in each schema
-// package, beside the tables' types, so a table there may not take those.
+// a table may take any of their names.
 it.each([
   {
     targets: 'TypeScript and Rust',
@@ -240,12 +239,6 @@ CREATE TABLE public_foo_check_input (id integer PRIMARY KEY);`,
 CREATE TABLE public_foo_check_input (id integer PRIMARY KEY);`,
     message:
       'table public.public_foo_check_input and table public.foo both declare PublicFooCheckInput in the Go package public',
-  },
-  {
-    target: 'Go',
-    schema: 'CREATE TABLE check_evaluation (id integer PRIMARY KEY, n integer CHECK (n > 0));',
-    message:
-      'table public.check_evaluation and the CHECK runtime both declare CheckEvaluation in the Go package public',
   },
   {
     target: 'Go',

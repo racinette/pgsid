@@ -122,8 +122,30 @@ describe('Go codegen target', () => {
     expect(target.renderSchema).toBeUndefined()
   })
 
-  it.each(['pgsid.sql', 'pgsid/pgx.sql', 'pgsid/pgx/nested.sql'])(
-    'reports SQL path %s occupying the helper namespace',
+  it.each([
+    'pgsid.sql',
+    'pgsid/pgx.sql',
+    'pgsid/pgx/nested.sql',
+    'internal/pgsidcheck.sql',
+    'internal/pgsidcheck/nested.sql',
+  ])('reports SQL path %s occupying the helper namespace', (path) => {
+    const config = parseConfigString(`
+        schema: schema.sql
+        sql:
+          codegen:
+            go:
+              queries:
+                out:
+                  queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
+      `)
+    const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
+    const result = target.renderQueries([], target.routeQuery(`queries/${path}`)!)
+    expect(result.artifacts).toEqual([])
+    expect(result.diagnostics).toMatchObject([{ code: 'reserved-output-path', severity: 'error' }])
+  })
+
+  it.each(['pgsid.sql', 'pgsid/nested.sql', 'internal/pgsidcheck.sql'])(
+    'reports expression path %s occupying a package pgsid writes beside it',
     (path) => {
       const config = parseConfigString(`
         schema: schema.sql
@@ -133,9 +155,18 @@ describe('Go codegen target', () => {
               queries:
                 out:
                   queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
+              expressions:
+                out:
+                  queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
       `)
       const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
-      const result = target.renderQueries([], target.routeQuery(`queries/${path}`)!)
+      const analysis = {
+        query: { id: `queries/${path}#0`, name: 'Value', path: `queries/${path}` },
+      } as unknown as QueryAnalysisItem
+      const result = target.renderExpressions!(
+        [analysis],
+        target.routeExpression!(`queries/${path}`)!,
+      )
       expect(result.artifacts).toEqual([])
       expect(result.diagnostics).toMatchObject([
         { code: 'reserved-output-path', severity: 'error' },

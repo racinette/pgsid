@@ -264,14 +264,14 @@ describe('floating-point SQL text input and binary output', () => {
     await writeFile(
       join(folder, 'schema/public/float_payload_test.go'),
       `package public
-import("testing"; "math")
+import("testing"; "math"; pgsid "floatpublic/schema/pgsid")
 func TestFloatPayloads(t *testing.T) {
   for _, bits := range []uint32{0,0x80000000,1,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0xff800001} {
     native := math.Float32frombits(bits)
     wire := []byte{byte(bits >> 24),byte(bits >> 16),byte(bits >> 8),byte(bits)}
-    row := PublicFloatInputChecksCheckInput{SingleValue: KnownCheckValue(&native), Expected: KnownCheckValue(&wire)}
+    row := PublicFloatInputChecksCheckInput{SingleValue: pgsid.KnownCheckValue(native), Expected: pgsid.KnownCheckValue(wire)}
     found := false
-    for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
+    for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
       if check.Constraint() != "send4" { continue }; found = true
       if !resultDecided(check) || !resultValid(check) || !resultTrue(check) || resultCode(check) != "" { t.Fatalf("float4 %08x: %+v",bits,check) }
     }
@@ -280,9 +280,9 @@ func TestFloatPayloads(t *testing.T) {
   for _, bits := range []uint64{0,0x8000000000000000,1,0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001,0x7ff0000000000001,0xfff0000000000001} {
     native := math.Float64frombits(bits)
     wire := []byte{byte(bits >> 56),byte(bits >> 48),byte(bits >> 40),byte(bits >> 32),byte(bits >> 24),byte(bits >> 16),byte(bits >> 8),byte(bits)}
-    row := PublicFloatInputChecksCheckInput{DoubleValue: KnownCheckValue(&native), Expected: KnownCheckValue(&wire)}
+    row := PublicFloatInputChecksCheckInput{DoubleValue: pgsid.KnownCheckValue(native), Expected: pgsid.KnownCheckValue(wire)}
     found := false
-    for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
+    for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
       if check.Constraint() != "send8" { continue }; found = true
       if !resultDecided(check) || !resultValid(check) || !resultTrue(check) || resultCode(check) != "" { t.Fatalf("float8 %016x: %+v",bits,check) }
     }

@@ -482,19 +482,19 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
         type = acl
           ? 'checkruntime.AclitemValue'
           : name === 'expected_hash'
-            ? '*int32'
+            ? 'int32'
             : name === 'seed' || name === 'expected_extended'
-              ? '*int64'
-              : '*bool'
-      if (input.kind === 'Null') return `NullCheckValue[${type}]()`
-      if (input.kind === 'Unknown') return `CheckOptional[${type}] {}`
+              ? 'int64'
+              : 'bool'
+      if (input.kind === 'Null') return `checkNullValue[${type}]()`
+      if (input.kind === 'Unknown') return `checkOptional[${type}] {}`
       if (input.kind === 'Error')
-        return `KnownCheckValue(checkruntime.AclitemValue{Kind:checkruntime.AclitemValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
+        return `checkKnownValue(checkruntime.AclitemValue{Kind:checkruntime.AclitemValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
       if (typeof input.value === 'object' && 'grantee' in input.value) {
         const v = input.value
-        return `KnownCheckValue(checkruntime.MakeAclitemValue(${v.grantee},${v.grantor},${v.privileges},${v.grantOptions}))`
+        return `checkKnownValue(checkruntime.MakeAclitemValue(${v.grantee},${v.grantor},${v.privileges},${v.grantOptions}))`
       }
-      return `KnownCheckValue(ptr(${type.slice(1)}(${input.value})))`
+      return `checkKnownValue(${type}(${input.value}))`
     }
     const goRows = publicCases.map(
       (c) =>
@@ -522,10 +522,9 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";checkruntime "aclitem-public/checkrust/checkruntime")
-func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicAclRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicAclRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicAclRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
-base:=rows[0];for _,v:=range []checkruntime.AclitemValue{{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantee:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantor:4294967296}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Privileges:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{GrantOptions:4294967296}},{Kind:checkruntime.AclitemValueKind(99)}}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed ACL became certain",c)}}}
+base:=rows[0];for _,v:=range []checkruntime.AclitemValue{{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantee:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantor:4294967296}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Privileges:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{GrantOptions:4294967296}},{Kind:checkruntime.AclitemValueKind(99)}}{base.Item=checkKnownValue(v);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed ACL became certain",c)}}}
 }`,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: goRoot }).catch(

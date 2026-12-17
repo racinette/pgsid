@@ -420,9 +420,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
         Object.entries(c.row).map(([name, input]) => {
           let value
           if (name === 'bypass')
-            value = go.call(go.ident('ptr'), [
-              go.ident(input.kind === 'Value' ? String(input.value) : 'false'),
-            ])
+            value = go.ident(input.kind === 'Value' ? String(input.value) : 'false')
           else if (input.kind === 'Null')
             value = go.call(runtime(name === 'needle' ? 'TsqueryNull' : 'ArrayNull'), [])
           else if (name === 'bundle' && input.kind === 'Value')
@@ -437,7 +435,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
           else throw new Error('Unsupported public case')
           return go.keyValue(
             name[0]!.toUpperCase() + name.slice(1),
-            go.call(go.ident('KnownCheckValue'), [value]),
+            go.call(go.ident('checkKnownValue'), [value]),
           )
         }),
       ),
@@ -465,10 +463,9 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";checkruntime "tsquery-owned/checkrust/checkruntime")
-func ptr(v bool)*bool{return &v}
-func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]CheckEvaluation{};for _,row:=range ownedRows{values:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
+func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]checkEvaluation{};for _,row:=range ownedRows{values:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
-for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad:=row.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsquery;payload.Nodes=append([]checkruntime.TsqueryNode(nil),payload.Nodes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Nodes[0].Text="a\\x00"};if badKind==2{payload.Root=999};bad.Value.Elements[0].Tsquery=payload;row.Items=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed tsquery cell accepted",badKind,c)}}}}
+for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad:=row.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsquery;payload.Nodes=append([]checkruntime.TsqueryNode(nil),payload.Nodes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Nodes[0].Text="a\\x00"};if badKind==2{payload.Root=999};bad.Value.Elements[0].Tsquery=payload;row.Items=checkKnownValue(bad);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed tsquery cell accepted",badKind,c)}}}}
 `,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: goRoot }).catch(

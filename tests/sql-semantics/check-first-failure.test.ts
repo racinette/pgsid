@@ -265,26 +265,24 @@ import (
 	pgsid "example.com/pgsid-check-first-failure/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func TestFirstFailure(t *testing.T) {
-	if failure := ValidatePublicWChecks(PublicWCheckInput{T: KnownCheckValue(pointer("postgres")), N: KnownCheckValue(pointer(int32(0)))}); failure != nil {
+	if failure := ValidatePublicWChecks(PublicWCheckInput{T: pgsid.KnownCheckValue("postgres"), N: pgsid.KnownCheckValue(int32(0))}); failure != nil {
 		t.Errorf("a false check after an undecided one: %v", failure)
 	}
-	if failure := ValidatePublicDwChecks(PublicDwCheckInput{D: KnownCheckValue(pointer(Dyn("postgres"))), N: KnownCheckValue(pointer(int32(0)))}); failure != nil {
+	if failure := ValidatePublicDwChecks(PublicDwCheckInput{D: pgsid.KnownCheckValue(Dyn("postgres")), N: pgsid.KnownCheckValue(int32(0))}); failure != nil {
 		t.Errorf("a table check after an undecided domain check: %v", failure)
 	}
-	if failure := ValidatePublicPChecks(PublicPCheckInput{V: KnownCheckValue(pointer(int32(-7)))}); failure != nil {
+	if failure := ValidatePublicPChecks(PublicPCheckInput{V: pgsid.KnownCheckValue(int32(-7))}); failure != nil {
 		t.Errorf("partitions failing different checks: %v", failure)
 	}
-	shared, ok := ValidatePublicPChecks(PublicPCheckInput{V: KnownCheckValue(pointer(int32(-1)))}).(*pgsid.CheckViolation)
+	shared, ok := ValidatePublicPChecks(PublicPCheckInput{V: pgsid.KnownCheckValue(int32(-1))}).(*pgsid.CheckViolation)
 	if !ok || shared.Named() || shared.Constraint() != "parent_positive" || shared.Owner() != "public.p" {
 		t.Errorf("partitions failing the shared check: %v", shared)
 	}
-	if failure := ValidatePublicXChecks(PublicXCheckInput{S: KnownCheckValue(pointer("éééé"))}); failure != nil {
+	if failure := ValidatePublicXChecks(PublicXCheckInput{S: pgsid.KnownCheckValue("éééé")}); failure != nil {
 		t.Errorf("text the server encoding decides: %v", failure)
 	}
-	checks, err := EvaluatePublicXChecks(PublicXCheckInput{S: KnownCheckValue(pointer("é"))})
+	checks, err := EvaluatePublicXChecks(PublicXCheckInput{S: pgsid.KnownCheckValue("é")})
 	if err != nil || len(checks) != 1 {
 		t.Fatalf("evaluating text the server encoding decides: %v %v", checks, err)
 	}
@@ -293,16 +291,16 @@ func TestFirstFailure(t *testing.T) {
 	if !ok || undecided.Reason() != "How the server converts the text given for s depends on the server encoding, which is not declared UTF8." || len(undecided.Waits()) != 1 || undecided.Waits()[0] != "sql.codegen.checks.serverEncoding" {
 		t.Errorf("text the server encoding decides: %v", failure)
 	}
-	if violation, ok := ValidatePublicXChecks(PublicXCheckInput{S: KnownCheckValue(pointer("abcd"))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "s_short" {
+	if violation, ok := ValidatePublicXChecks(PublicXCheckInput{S: pgsid.KnownCheckValue("abcd")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "s_short" {
 		t.Errorf("ASCII text: %v", violation)
 	}
-	refused := ValidatePublicRChecks(PublicRCheckInput{T: KnownCheckValue(pointer("postgres")), U: KnownCheckValue(pointer("a\\x00b"))})
+	refused := ValidatePublicRChecks(PublicRCheckInput{T: pgsid.KnownCheckValue("postgres"), U: pgsid.KnownCheckValue("a\\x00b")})
 	evaluation, ok := refused.(*pgsid.CheckEvaluationFailure)
 	var sql *pgsid.SQLError
 	if !ok || evaluation.Constraint() != "b_short" || !errors.As(refused, &sql) || sql.SQLState() != "22021" || sql.Message() != "invalid byte sequence for encoding \\"UTF8\\": 0x00" {
 		t.Errorf("a reading that fails past an undecided check: %v", refused)
 	}
-	if failure := ValidatePublicRChecks(PublicRCheckInput{T: KnownCheckValue(pointer("postgres")), U: KnownCheckValue(pointer("abcd"))}); failure != nil {
+	if failure := ValidatePublicRChecks(PublicRCheckInput{T: pgsid.KnownCheckValue("postgres"), U: pgsid.KnownCheckValue("abcd")}); failure != nil {
 		t.Errorf("a false check past an undecided one: %v", failure)
 	}
 }

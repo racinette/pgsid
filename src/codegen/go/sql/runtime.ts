@@ -1,24 +1,24 @@
 // The SQL value types generated CHECK input readers share, each with what it names.
 const declarations: Record<string, { dependencies: readonly string[]; source: string }> = {
-  SqlText: {
+  sqlText: {
     dependencies: [],
-    source: 'type SqlText struct {\n\tValue string\n\tValid bool\n\tError string\n}\n',
+    source: 'type sqlText struct {\n\tValue string\n\tValid bool\n\tError string\n}\n',
   },
-  SqlInteger: {
+  sqlInteger: {
     dependencies: [],
-    source: 'type SqlInteger struct {\n\tValue int64\n\tValid bool\n\tError string\n}\n',
+    source: 'type sqlInteger struct {\n\tValue int64\n\tValid bool\n\tError string\n}\n',
   },
-  SqlBoolean: {
+  sqlBoolean: {
     dependencies: [],
-    source: 'type SqlBoolean struct {\n\tValue bool\n\tValid bool\n\tError string\n}\n',
+    source: 'type sqlBoolean struct {\n\tValue bool\n\tValid bool\n\tError string\n}\n',
   },
-  SqlFloat: {
+  sqlFloat: {
     dependencies: [],
-    source: 'type SqlFloat struct {\n\tValue float64\n\tValid bool\n\tError string\n}\n',
+    source: 'type sqlFloat struct {\n\tValue float64\n\tValid bool\n\tError string\n}\n',
   },
-  EvalValue: {
+  evalValue: {
     dependencies: [],
-    source: 'type EvalValue[T any] struct {\n\tCertain bool\n\tValue   T\n}\n',
+    source: 'type evalValue[T any] struct {\n\tCertain bool\n\tValue   T\n}\n',
   },
 }
 

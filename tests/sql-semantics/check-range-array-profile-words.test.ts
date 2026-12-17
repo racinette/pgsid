@@ -288,7 +288,7 @@ it('decodes complete profile words before validating caller hints in public rang
           [array, 'empty', packText, multi],
         ),
       ).rejects.toMatchObject({ code: '23514' })
-      const known = (v: ReturnType<typeof go.ident>) => go.call(go.ident('KnownCheckValue'), [v])
+      const known = (v: ReturnType<typeof go.ident>) => go.call(go.ident('checkKnownValue'), [v])
       declarations.push({
         kind: 'function',
         name: `wordFixture${i}`,
@@ -395,7 +395,7 @@ it('decodes complete profile words before validating caller hints in public rang
                     }),
                   ),
                 ),
-                go.keyValue('Bypass', known(go.address(go.ident('skip')))),
+                go.keyValue('Bypass', known(go.ident('skip'))),
               ]),
             ],
           },
@@ -404,7 +404,7 @@ it('decodes complete profile words before validating caller hints in public rang
       assertions.push(`{
 row:=wordFixture${i}();row.Items.value=forgeProfileWords(row.Items.value);row.Packs.value=forgeProfileWords(row.Packs.value);row.Histories.value=forgeProfileWords(row.Histories.value)
 beforeItems:=checkruntime.CopyArrayValue(row.Items.value);beforePacks:=checkruntime.CopyArrayValue(row.Packs.value);beforeHistory:=checkruntime.CopyArrayValue(row.Histories.value)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicWordBatches${i}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${i},"profile",c)}}
+for _,c:=range func() []checkEvaluation {r, e := evaluatePublicWordBatches${i}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${i},"profile",c)}}
 if !reflect.DeepEqual(beforeItems,row.Items.value)||!reflect.DeepEqual(beforePacks,row.Packs.value)||!reflect.DeepEqual(beforeHistory,row.Histories.value){t.Fatal("caller mutated")}
 }`)
     }

@@ -190,13 +190,14 @@ it('decides a COALESCE of 300 arguments as the server does in Go', async () => {
 import (
 	"fmt"
 
+	"example.com/pgsid-check-long-choices-coalesce/generated/go/schema/pgsid"
 	"example.com/pgsid-check-long-choices-coalesce/generated/go/schema/public"
 )
 
 func main() {
 	for _, row := range [][2]int32{${rows.map(([n, d]) => `{${n}, ${d}}`).join(', ')}} {
 		n, d := row[0], row[1]
-		evaluations, err := public.EvaluatePublicWideChecks(public.PublicWideCheckInput{N: public.KnownCheckValue(&n), D: public.KnownCheckValue(&d)})
+		evaluations, err := public.EvaluatePublicWideChecks(public.PublicWideCheckInput{N: pgsid.KnownCheckValue(n), D: pgsid.KnownCheckValue(d)})
 		if err != nil {
 			panic(err)
 		}

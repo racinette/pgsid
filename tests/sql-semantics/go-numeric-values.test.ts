@@ -202,14 +202,14 @@ func TestQueries(t *testing.T) {
 	// scales are applied; the server's own outcome comes from the same insert sent as text.
 	for _, c := range [][2]string{{"999.9994", "1"}, {"999.9995", "1"}, {"1", "-0.004"}, {"1", "-0.005"}, {"NaN", "1"}} {
 		evaluations, err := public.EvaluatePublicAmountsChecks(public.PublicAmountsCheckInput{
-			Id: public.KnownCheckValue(int32(100)), Exact: public.NullCheckValue[*pgsid.Numeric](), Scaled: public.KnownCheckValue(pointer(numeric(t, c[0]))),
-			Cost: public.KnownCheckValue(pointer(numeric(t, c[1]))), List: public.NullCheckValue[[]pgsid.Numeric](),
+			Id: pgsid.KnownCheckValue(int32(100)), Exact: pgsid.NullCheckValue[pgsid.Numeric](), Scaled: pgsid.KnownCheckValue(numeric(t, c[0])),
+			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[[]pgsid.Numeric](),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		// The column's domain checks its own constraint, as the server does reading the value.
-		domain, err := public.EvaluatePublicPriceDomainChecks(public.PublicPriceCheckInput{Value: public.KnownCheckValue(pointer(numeric(t, c[1])))})
+		domain, err := public.EvaluatePublicPriceDomainChecks(public.PublicPriceCheckInput{Value: pgsid.KnownCheckValue(numeric(t, c[1]))})
 		if err != nil {
 			t.Fatal(err)
 		}

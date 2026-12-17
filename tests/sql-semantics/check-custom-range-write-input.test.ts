@@ -43,8 +43,8 @@ sql:
     await writeFile(
       join(root, 'generated/queries/windows/custom_test.go'),
       `package windows
-import("context";"errors";"testing";pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx";schema "example.com/pgsid-fixture/generated/schema/public";values "example.com/pgsid-fixture/generated/schema/pgsid";"github.com/jackc/pgx/v5/pgconn")
-type customDB struct{pgsid.DBTX;args []any;calls int;failure error}
+import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "example.com/pgsid-fixture/generated/schema/pgsid";"github.com/jackc/pgx/v5/pgconn")
+type customDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *customDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestCustomWrites(t *testing.T){
  db:=&customDB{};queries:=New(db);v:=values.RangeOf(values.Inclusive[int32](1),values.Exclusive[int32](10));var w schema.SavedWrite=v;m:=values.Multirange[int32]{v};expected:=false
@@ -52,9 +52,9 @@ func TestCustomWrites(t *testing.T){
  if err:=queries.InsertWindow(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1||len(db.args)!=4||db.args[0]!=params.V||db.args[1]!=params.W||db.args[2]!=params.M||db.args[3]!=params.Expected{t.Fatal("raw parameters changed")}
  db.failure=errors.New("database custom range conversion failure");if err:=queries.InsertWindow(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database error lost",err)}
- input:=pgsid.PublicCustomWritesCheckInput{V:pgsid.KnownCheckValue(&v),W:pgsid.KnownCheckValue(&w),M:pgsid.KnownCheckValue(&m),Expected:pgsid.KnownCheckValue(&expected)}
- if err:=pgsid.ValidatePublicCustomWritesChecks(input);err!=nil{t.Fatal("SQL-coerced custom values",err)}
- expected=true;if err:=pgsid.ValidatePublicCustomWritesChecks(input);err==nil{t.Fatal("wrong shape accepted")}
+ input:=pgsidcheck.PublicCustomWritesCheckInput{V:values.KnownCheckValue(v),W:values.KnownCheckValue(w),M:values.KnownCheckValue(m),Expected:values.KnownCheckValue(expected)}
+ if err:=pgsidcheck.ValidatePublicCustomWritesChecks(input);err!=nil{t.Fatal("SQL-coerced custom values",err)}
+ expected=true;input.Expected=values.KnownCheckValue(expected);if err:=pgsidcheck.ValidatePublicCustomWritesChecks(input);err==nil{t.Fatal("wrong shape accepted")}
 }
 `,
     )

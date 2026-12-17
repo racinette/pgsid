@@ -240,12 +240,12 @@ func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {
     text, one := item.text, int32(1)
-    input := PublicRefusedCheckInput{T: KnownCheckValue(&text), N: KnownCheckValue(&text), R: KnownCheckValue(&text), Ts: KnownCheckValue([]string{"ok", text}), P: KnownCheckValue(&Pair{N: &one, T: &text})}
+    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue([]string{"ok", text}), P: pgsid.KnownCheckValue(Pair{N: &one, T: &text})}
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
       document, err := pgsid.JSONText[any]("\\"" + text + "\\"")
       if err != nil { t.Fatal(item.name, err) }
-      input.J = KnownCheckValue(&document)
+      input.J = pgsid.KnownCheckValue(document)
     }
     checks, err := EvaluatePublicRefusedChecks(input)
     if err != nil { t.Fatal(item.name, err) }

@@ -428,7 +428,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       nativeInserts++
       const inputType = `publicScalarPayload${index}CheckInput`,
         known = (value: ReturnType<typeof go.ident>) =>
-          go.call(go.ident('KnownCheckValue'), [value])
+          go.call(go.ident('checkKnownValue'), [value])
       declarations.push({
         kind: 'function',
         name: `scalarFixture${index}`,
@@ -449,7 +449,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
                 go.keyValue('W', known(rangeGoInput(w!))),
                 go.keyValue('M', known(multirangeGoInput(m!))),
                 go.keyValue('Items', known(arrayGoInput(items!))),
-                go.keyValue('Bypass', known(go.address(go.ident('bypass')))),
+                go.keyValue('Bypass', known(go.ident('bypass'))),
               ]),
             ],
           },
@@ -467,18 +467,18 @@ it('validates public scalar range payloads, compiled support and snapshots indep
           body: [{ kind: 'return', expressions: [rangeGoCell(bound)] }],
         })
         checks.push(`{
-          row:=scalarFixture${index}();bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=scalarInvalid${index}_${badIndex}();row.V=KnownCheckValue(bad)
-          for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},${badIndex},"invalid bound",c)}}
-          skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},${badIndex},"skipped invalid bound",c)}}
+          row:=scalarFixture${index}();bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=scalarInvalid${index}_${badIndex}();row.V=checkKnownValue(bad)
+          for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},${badIndex},"invalid bound",c)}}
+          skip:=true;row.Bypass=checkKnownValue(skip);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},${badIndex},"skipped invalid bound",c)}}
         }`)
       }
       checks.push(`{
-        row:=scalarFixture${index}();for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"known",c)}}
-        original:=checkruntime.CopyRangeValue(row.V.value);bad:=checkruntime.CopyRangeValue(original);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:${backend.kind === 8 ? 'checkruntime.ArrayElementInt4,Int4:0' : 'checkruntime.ArrayElementText,Text:"wrong carrier"'}};row.V=KnownCheckValue(bad)
-        for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},"malformed",c)}}
-        skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"skip",c)}}
-        row=scalarFixture${index}();row.V,row.W=row.W,row.V;for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint()=="range_order"&&(resultKind(c)!="value"||!resultValid(c)||resultTrue(c)){t.Fatal(${index},"wrong order",c)}}
-        row=scalarFixture${index}();row.V=KnownCheckValue(checkruntime.RangeNull());row.W=KnownCheckValue(checkruntime.RangeNull());row.M=KnownCheckValue(checkruntime.MultirangeNull());row.Items=KnownCheckValue(checkruntime.ArrayNull());for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||resultValid(c){t.Fatal(${index},"null",c)}}
+        row:=scalarFixture${index}();for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"known",c)}}
+        original:=checkruntime.CopyRangeValue(row.V.value);bad:=checkruntime.CopyRangeValue(original);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:${backend.kind === 8 ? 'checkruntime.ArrayElementInt4,Int4:0' : 'checkruntime.ArrayElementText,Text:"wrong carrier"'}};row.V=checkKnownValue(bad)
+        for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},"malformed",c)}}
+        skip:=true;row.Bypass=checkKnownValue(skip);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"skip",c)}}
+        row=scalarFixture${index}();row.V,row.W=row.W,row.V;for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint()=="range_order"&&(resultKind(c)!="value"||!resultValid(c)||resultTrue(c)){t.Fatal(${index},"wrong order",c)}}
+        row=scalarFixture${index}();row.V=checkKnownValue(checkruntime.RangeNull());row.W=checkKnownValue(checkruntime.RangeNull());row.M=checkKnownValue(checkruntime.MultirangeNull());row.Items=checkKnownValue(checkruntime.ArrayNull());for _,c:=range func() []checkEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||resultValid(c){t.Fatal(${index},"null",c)}}
       }`)
     }
     await writeFile(

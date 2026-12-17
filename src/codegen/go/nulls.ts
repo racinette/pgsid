@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
@@ -16,6 +16,12 @@ export const usesGoNullStructs = (config: Config): boolean =>
 export const goNullsOutDir = (schemaOutDir: string): string => join(schemaOutDir, 'pgsid')
 export const goNullsImportPath = (schemaImportPath: string): string =>
   posix.join(schemaImportPath.replace(/\/$/u, ''), 'pgsid')
+// The package holding the CHECK readings a query output's statements share, beneath the output's
+// root, where Go's internal rule lets the output's own packages, and none outside it, import it.
+export const goCheckReadingImportPath = (helperImportPath: string): string =>
+  helperImportPath.replace(/\/pgsid\/pgx$/u, '/internal/pgsidcheck')
+export const goCheckReadingDirectory = (helperPath: string): string =>
+  join(dirname(dirname(dirname(helperPath))), 'internal', 'pgsidcheck')
 export const nullStruct = (
   kind: 'Null' | 'Undefined' | 'NullOrUndefined',
   type: GoExpression,
@@ -35,6 +41,7 @@ export const runtimeSource = (
     | 'geometry.go'
     | 'tsvector.go'
     | 'expression.go'
+    | 'check.go'
     | 'register.go',
 ): string => {
   // Beside the sources in a checkout; in `_go` beside the bundle, which the go tool skips.
@@ -76,8 +83,24 @@ export const goNullArtifacts = (
     }),
   },
 ]
+// The CHECK validators' inputs, results and the errors reading them reports.
+export const goCheckValueTypes = [
+  'CheckValue',
+  'KnownCheckValue',
+  'NullCheckValue',
+  'CheckValueOf',
+  'CheckValueOfNull',
+  'CheckEvaluation',
+  'NewCheckEvaluation',
+  'NewFailedCheckEvaluation',
+  'CheckInputError',
+  'ParameterError',
+  'ParameterReadingError',
+  'NewParameterReadingError',
+] as const
 const goValueFiles = [
   { name: 'temporal.go', types: ['Timestamptz', 'Timestamp', 'Date', 'Interval'] },
+  { name: 'check.go', types: goCheckValueTypes },
   { name: 'range.go', types: ['Range', 'Multirange', 'Bound'] },
   { name: 'json.go', types: ['JSON'] },
   { name: 'time.go', types: ['Time', 'Timetz'] },
@@ -147,11 +170,15 @@ export function goFailureInterfaceName(outcome: ExpressionOutcomeSummary): strin
 
 export const goValueArtifacts = (
   directory: string,
-  names: ReadonlySet<string>,
+  given: ReadonlySet<string>,
   importPath: string,
   nullWrappers = false,
   failures?: ReadonlyMap<string, readonly string[]>,
 ): { path: string; content: string }[] => {
+  // The CHECK types name a result's value and failure.
+  const names = goCheckValueTypes.some((name) => given.has(name))
+    ? new Set([...given, 'Null', 'CheckFailure'])
+    : given
   const unions = [...names].filter((name) => goArrayUnionDimensions(name) !== null).sort()
   const sqlCodes = [
     ...new Set([

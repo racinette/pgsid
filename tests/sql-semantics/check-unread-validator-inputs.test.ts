@@ -424,8 +424,6 @@ import (
 	pgsid "example.com/pgsid-unread-inputs/generated/go/schema/pgsid"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 func fmtFailure(f pgsid.CheckValidationFailure) string {
 	if f == nil { return "undecided" }
 	var sql *pgsid.SQLError
@@ -444,66 +442,66 @@ func TestUnreadValidatorInputs(t *testing.T) {
 	okJSON, err := pgsid.JSONText[any]("{\\"a\\":1}")
 	if err != nil { t.Fatal(err) }
 	check("nul", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: KnownCheckValue(ptr("a\\x00b")), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	if got := fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		V: KnownCheckValue(ptr("abc")), K: KnownCheckValue(ptr(int32(-1))),
+		V: pgsid.KnownCheckValue("abc"), K: pgsid.KnownCheckValue(int32(-1)),
 	})); !strings.HasPrefix(got, "${tooLongCode}:") {
 		t.Errorf("tooLong: got %q", got)
 	}
 	check("badLine", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		L: KnownCheckValue(&pgsid.Line{A: 0, B: 0, C: 1}), K: KnownCheckValue(ptr(int32(-1))),
+		L: pgsid.KnownCheckValue(pgsid.Line{A: 0, B: 0, C: 1}), K: pgsid.KnownCheckValue(int32(-1)),
 	})), "22P03:invalid line specification: A and B cannot both be zero")
 	check("validUnread", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: KnownCheckValue(ptr("ok")), J: KnownCheckValue(&okJSON), V: KnownCheckValue(ptr("ab")), L: KnownCheckValue(&pgsid.Line{A: 1, B: 2, C: 3}), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), L: pgsid.KnownCheckValue(pgsid.Line{A: 1, B: 2, C: 3}), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_scalars'))})
 	check("omittedUnread", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		K: KnownCheckValue(ptr(int32(-1))),
+		K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_scalars'))})
 	evals, err := EvaluatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: KnownCheckValue(ptr("ok")), J: KnownCheckValue(&okJSON), V: KnownCheckValue(ptr("ab")), L: KnownCheckValue(&pgsid.Line{A: 1, B: 2, C: 3}), K: KnownCheckValue(ptr(int32(5))),
+		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), L: pgsid.KnownCheckValue(pgsid.Line{A: 1, B: 2, C: 3}), K: pgsid.KnownCheckValue(int32(5)),
 	})
 	if err != nil || len(evals) != 1 || evals[0].Constraint() != "k_pos" {
 		t.Errorf("valid unread evals: %v %v", evals, err)
 	}
 	check("order1", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: KnownCheckValue(ptr("a\\x00b")), D: KnownCheckValue(ptr(Dpos(-1))), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	check("order2", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: KnownCheckValue(ptr("ok")), D: KnownCheckValue(ptr(Dpos(-1))), T: KnownCheckValue(ptr("a\\x00b")), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(Dpos(-1)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainPos)})
 	check("order3", fmtFailure(ValidatePublicUnreadOrderChecks(PublicUnreadOrderCheckInput{
-		S: KnownCheckValue(ptr("ok")), D: KnownCheckValue(ptr(Dpos(5))), T: KnownCheckValue(ptr("a\\x00b")), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(Dpos(5)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	check("containerFail", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: KnownCheckValue([]Dpos{1, -1}), K: KnownCheckValue(ptr(int32(-1))),
+		Xs: pgsid.KnownCheckValue([]Dpos{1, -1}), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainPos)})
 	check("containerOk", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: KnownCheckValue([]Dpos{1, 2}), K: KnownCheckValue(ptr(int32(-1))),
+		Xs: pgsid.KnownCheckValue([]Dpos{1, 2}), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_container'))})
 	check("nnDomNull", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		X: NullCheckValue[NnInt](), Y: KnownCheckValue(NnDef(1)), K: KnownCheckValue(ptr(int32(-1))),
+		X: pgsid.NullCheckValue[NnInt](), Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainNull)})
 	check("nnDomOmitted", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		Y: KnownCheckValue(NnDef(1)), K: KnownCheckValue(ptr(int32(-1))),
+		Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), "undecided")
 	check("nnDomFilled", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
-		X: KnownCheckValue(NnInt(1)), K: KnownCheckValue(ptr(int32(-1))),
+		X: pgsid.KnownCheckValue(NnInt(1)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_nn_dom'))})
 	check("partNulBeforeReject", fmtFailure(ValidatePublicUnreadPartChecks(PublicUnreadPartCheckInput{
-		K: KnownCheckValue(ptr(int32(99))), Note: KnownCheckValue(ptr("a\\x00b")), V: KnownCheckValue(ptr(int32(1))),
+		K: pgsid.KnownCheckValue(int32(99)), Note: pgsid.KnownCheckValue("a\\x00b"), V: pgsid.KnownCheckValue(int32(1)),
 	})), ${JSON.stringify(nulByte)})
 	check("partNulBeforeCheck", fmtFailure(ValidatePublicUnreadPartChecks(PublicUnreadPartCheckInput{
-		K: KnownCheckValue(ptr(int32(1))), Note: KnownCheckValue(ptr("a\\x00b")), V: KnownCheckValue(ptr(int32(-1))),
+		K: pgsid.KnownCheckValue(int32(1)), Note: pgsid.KnownCheckValue("a\\x00b"), V: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	check("partReject", fmtFailure(ValidatePublicUnreadPartChecks(PublicUnreadPartCheckInput{
-		K: KnownCheckValue(ptr(int32(99))), Note: KnownCheckValue(ptr("ok")), V: KnownCheckValue(ptr(int32(1))),
+		K: pgsid.KnownCheckValue(int32(99)), Note: pgsid.KnownCheckValue("ok"), V: pgsid.KnownCheckValue(int32(1)),
 	})), ${JSON.stringify(noPart)})
 	check("richDefaults", fmtFailure(ValidatePublicRichDefaultsChecks(PublicRichDefaultsCheckInput{
-		K: KnownCheckValue(ptr(int32(-1))),
+		K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('rich_defaults'))})
 	check("maybeNullDefault", fmtFailure(ValidatePublicMaybeNullDefaultChecks(PublicMaybeNullDefaultCheckInput{
-		K: KnownCheckValue(ptr(int32(-1))),
+		K: pgsid.KnownCheckValue(int32(-1)),
 	})), "undecided")
 }
 `,
@@ -512,13 +510,15 @@ func TestUnreadValidatorInputs(t *testing.T) {
     join(undeclaredRoot, 'generated/go/schema/public/unread_test.go'),
     `package public
 
-import "testing"
+import (
+	"testing"
 
-func ptr[T any](v T) *T { return &v }
+	pgsid "example.com/pgsid-unread-undeclared/generated/go/schema/pgsid"
+)
 
 func TestUndeclaredUnread(t *testing.T) {
 	if f := ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: KnownCheckValue(ptr("é")), K: KnownCheckValue(ptr(int32(-1))),
+		S: pgsid.KnownCheckValue("é"), K: pgsid.KnownCheckValue(int32(-1)),
 	}); f != nil {
 		t.Errorf("non-ASCII under undeclared serverEncoding: got %v, want nil", f)
 	}

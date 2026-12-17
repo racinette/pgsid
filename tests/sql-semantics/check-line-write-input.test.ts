@@ -58,13 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingLineDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -90,44 +91,46 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  position:=values.Line{A:1,B:-1}
  domainPosition:=schema.NestedAxis(position)
- input:=pgsid.PublicLineWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicLineWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicLineWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("public line CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("public line CHECK did not reject wrong wire bytes")}
  degenerate:=values.Line{C:1}
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&degenerate)
- if err:=pgsid.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("line with zero A and B was accepted")}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(degenerate)
+ if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("line with zero A and B was accepted")}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/line_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/line_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  input:=publicLineWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeLineBits(0x3ff0000000000000,-4616189618054758400,0)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeLineBits(0x3ff0000000000000,-4616189618054758400,0)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeLineBits(0x3ff0000000000000,-4616189618054758400,0)),
+  DomainPosition:checkKnownValue(checkruntime.MakeLineBits(0x3ff0000000000000,-4616189618054758400,0)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err==nil {t.Fatal("portable line CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err==nil {t.Fatal("portable line CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicLineWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicLineWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable line wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing line wire constraint")}
@@ -135,14 +138,14 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Position.value.Value.WireKnown=true
  input.Position.value.Value.A=0
  input.Position.value.Value.B=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicLineWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicLineWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("invalid line coefficient pair was treated as a known payload")}}
  }
  if wireChecks!=1 {t.Fatal("missing line wire constraint")}
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/line_payload_test.go'))
+    await writeGoEvaluatorFor(built, join(root, 'generated/queries/internal/pgsidcheck/line_payload_test.go'))
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

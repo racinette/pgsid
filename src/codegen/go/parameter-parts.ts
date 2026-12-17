@@ -56,7 +56,7 @@ const builtinReceive = (identity: string | null): string | null => {
 }
 
 const part = (name: string, args: GoExpression[] = []): GoExpression =>
-  go.call(go.selector(go.ident('pgsidpgx'), name), args)
+  go.call(go.selector(go.ident('pgsidcheck'), name), args)
 
 /**
  * How the server reads a parameter, as its receive functions read the binary form pgx sends, part

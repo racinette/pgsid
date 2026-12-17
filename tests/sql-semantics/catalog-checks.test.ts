@@ -466,35 +466,35 @@ describe('catalog CHECK lowering', () => {
 import (
   "testing"
   checkruntime "check-rust-production/checkrust/checkruntime"
+  pgsid "check-rust-production/pgsid"
 )
-func ptr[T any](value T) *T { return &value }
 func TestMixedChecks(t *testing.T) {
-  checks := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: KnownCheckValue(ptr("b")), Amount: KnownCheckValue(ptr(int32(1))), Enabled: KnownCheckValue(ptr(true))}); if e != nil {panic(e)}; return r}()
-  results := map[string]CheckEvaluation{}
+  checks := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: pgsid.KnownCheckValue("b"), Amount: pgsid.KnownCheckValue(int32(1)), Enabled: pgsid.KnownCheckValue(true)}); if e != nil {panic(e)}; return r}()
+  results := map[string]pgsid.CheckEvaluation{}
   for _, check := range checks { results[check.Constraint()] = check }
   if result := results["email_format"]; resultKind(result) != "value" || !resultValid(result) || resultTrue(result) { t.Fatalf("Rust CHECK: %+v", result) }
   if result := results["email_length"]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("length CHECK: %+v", result) }
   for _, name := range []string{"amount_plus", "amount_minus"} { if result := results[name]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("arithmetic CHECK %s: %+v", name, result) } }
-  maxRows := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647)))}); if e != nil {panic(e)}; return r}()
+  maxRows := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: pgsid.KnownCheckValue(int32(2147483647))}); if e != nil {panic(e)}; return r}()
   for _, check := range maxRows { if check.Constraint() == "amount_plus" && resultCode(check) != "22003" { t.Fatalf("addition overflow: %+v", check) } }
-  minRows := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: KnownCheckValue(ptr(int32(-2147483648)))}); if e != nil {panic(e)}; return r}()
+  minRows := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: pgsid.KnownCheckValue(int32(-2147483648))}); if e != nil {panic(e)}; return r}()
   for _, check := range minRows { if check.Constraint() == "amount_minus" && resultCode(check) != "22003" { t.Fatalf("subtraction overflow: %+v", check) } }
   for _, name := range []string{"enabled_equal", "enabled_unequal"} { if result := results[name]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("boolean CHECK %s: %+v", name, result) } }
   if result := results["enabled_less"]; resultKind(result) != "value" || !resultValid(result) || resultTrue(result) { t.Fatalf("boolean ordering CHECK: %+v", result) }
   if result := results["id_positive"]; resultKind(result) != "database" || resultReason(result) != "The check reads the omitted input id." || len(resultWaits(result)) != 0 { t.Fatalf("missing input: %+v", result) }
-  empty := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: KnownCheckValue(ptr(""))}); if e != nil {panic(e)}; return r}()
+  empty := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: pgsid.KnownCheckValue("")}); if e != nil {panic(e)}; return r}()
   for _, check := range empty { if check.Constraint() == "email_length" && (resultKind(check) != "value" || !resultValid(check) || resultTrue(check)) { t.Fatalf("empty length: %+v", check) } }
-  knownId := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1))}); if e != nil {panic(e)}; return r}()
+  knownId := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Id: pgsid.KnownCheckValue(int64(1))}); if e != nil {panic(e)}; return r}()
   for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
-  if _, ok := checkRustInt4(KnownCheckValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
-  if value, ok := checkRustInt4(KnownCheckValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
-  if value, _, _ := checkRustText(NullCheckValue[*string](), false, ""); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
-  incoming, _ := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
+  if _, ok := checkRustInt4(checkKnownValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
+  if value, ok := checkRustInt4(checkKnownValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
+  if value, _, _ := checkRustText(checkNullValue[string](), false, ""); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  incoming, _ := checkRustInt4(checkKnownValue(sqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
   if sql, ok := outgoing.(interface{ SQLState() string }); !ok || sql.SQLState() != "22003" { t.Fatalf("SQLSTATE round trip: %+v", outgoing) }
-  caseRows := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(-2))), Flag: KnownCheckValue(ptr(false)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
-  caseResults := map[string]CheckEvaluation{}
+  caseRows := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(-2)), Flag: pgsid.KnownCheckValue(false), Note: pgsid.NullCheckValue[string]()}); if e != nil {panic(e)}; return r}()
+  caseResults := map[string]pgsid.CheckEvaluation{}
   for _, check := range caseRows { caseResults[check.Constraint()] = check }
   if value := caseResults["negative_floor"]; resultKind(value) != "value" || !resultValid(value) || resultTrue(value) { t.Fatalf("negative literal: %+v", value) }
   if value := caseResults["minimum_floor"]; resultKind(value) != "value" || !resultValid(value) || !resultTrue(value) { t.Fatalf("minimum literal: %+v", value) }
@@ -502,13 +502,13 @@ func TestMixedChecks(t *testing.T) {
   for name, expected := range map[string]bool{"simple_int4": false, "simple_bool": true, "simple_text": true, "scalar_int4": false, "scalar_text": true, "scalar_bool": true, "scalar_no_else": true} {
     if value := caseResults[name]; resultKind(value) != "value" || !resultValid(value) || resultTrue(value) != expected { t.Fatalf("%s: %+v", name, value) }
   }
-  partialCases := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(1))), Flag: KnownCheckValue(ptr(true))}); if e != nil {panic(e)}; return r}()
+  partialCases := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(1)), Flag: pgsid.KnownCheckValue(true)}); if e != nil {panic(e)}; return r}()
   for _, check := range partialCases { if (check.Constraint() == "simple_int4" || check.Constraint() == "scalar_text") && resultDecided(check) { t.Fatalf("missing CASE input %s: %+v", check.Constraint(), check) } }
-  nullCases := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(0))), Flag: NullCheckValue[*bool](), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
+  nullCases := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(0)), Flag: pgsid.NullCheckValue[bool](), Note: pgsid.NullCheckValue[string]()}); if e != nil {panic(e)}; return r}()
   for _, check := range nullCases { if check.Constraint() == "simple_bool" && (resultKind(check) != "value" || resultValid(check)) { t.Fatalf("NULL simple CASE: %+v", check) } }
-  lazyCase := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647))), Flag: KnownCheckValue(ptr(false)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
+  lazyCase := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(2147483647)), Flag: pgsid.KnownCheckValue(false), Note: pgsid.NullCheckValue[string]()}); if e != nil {panic(e)}; return r}()
   for _, check := range lazyCase { if check.Constraint() == "conditional_check" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("lazy CASE: %+v", check) } }
-  selectedCase := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647))), Flag: KnownCheckValue(ptr(true)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
+  selectedCase := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(2147483647)), Flag: pgsid.KnownCheckValue(true), Note: pgsid.NullCheckValue[string]()}); if e != nil {panic(e)}; return r}()
   for _, check := range selectedCase { if check.Constraint() == "conditional_check" && resultCode(check) != "22003" { t.Fatalf("selected CASE overflow: %+v", check) } }
 }`,
       )
@@ -757,7 +757,7 @@ func TestMixedChecks(t *testing.T) {
             .map(([name, value]) => {
               const field = name[0]!.toUpperCase() + name.slice(1)
               const type = name === 'amount' ? 'int32' : name === 'flag' ? 'bool' : 'string'
-              return `${field}: ${value === null ? `NullCheckValue[*${type}]()` : `KnownCheckValue(ptr(${type}(${JSON.stringify(value)})))`}`
+              return `${field}: ${value === null ? `pgsid.NullCheckValue[${type}]()` : `pgsid.KnownCheckValue(${type}(${JSON.stringify(value)}))`}`
             })
             .join(', ') +
           '}',
@@ -772,7 +772,7 @@ func TestMixedChecks(t *testing.T) {
       await writeFile(join(goDirectory, 'check_results_test.go'), goCheckResultHelpers('cases'))
       await writeFile(
         join(goDirectory, 'checks_test.go'),
-        `package cases\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]CheckEvaluation{}\nfor _, row := range rows {values := map[string]CheckEvaluation{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
+        `package cases\nimport (\n"testing"\npgsid "case-checks/pgsid"\n)\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', '.'], {
         cwd: goDirectory,
@@ -900,13 +900,12 @@ func TestMixedChecks(t *testing.T) {
       await writeFile(
         join(goDirectory, 'main.go'),
         `package main
-import ("encoding/json"; "os")
-func ptr[T any](value T) *T { return &value }
+import ("encoding/json"; "os"; pgsid "catalog-check/pgsid")
 func main() {
   rows := []PublicRegulatedCheckInput{
-    {Email: KnownCheckValue(ptr("a"))},
-    {Email: KnownCheckValue(ptr("b"))},
-    {Email: KnownCheckValue((*string)(nil))},
+    {Email: pgsid.KnownCheckValue("a")},
+    {Email: pgsid.KnownCheckValue("b")},
+    {Email: pgsid.NullCheckValue[string]()},
   }
   results := []map[string]any{}
   for _, row := range rows {
@@ -1004,33 +1003,32 @@ func main() {
       )
       const [entityDeclarations] = await goDeclarations([go.checks])
       expect(entityDeclarations!.structs['PublicRegulatedCheckInput']).toMatchObject({
-        Id: 'CheckOptional[int64]',
-        LastName: 'CheckOptional[*string]',
+        Id: 'pgsid.CheckValue[int64]',
+        LastName: 'pgsid.CheckValue[string]',
       })
       const goSource = `package main
-import ("encoding/json"; "os")
-func ptr[T any](value T) *T { return &value }
+import ("encoding/json"; "os"; pgsid "entity-check/pgsid")
 func main() {
   rows := []PublicRegulatedCheckInput{
     {},
-    {Email: KnownCheckValue((*string)(nil))},
-    {Email: KnownCheckValue(ptr("b"))},
-    {Email: KnownCheckValue(ptr("a"))},
-    {Email: KnownCheckValue(ptr("a")), Amount: KnownCheckValue(ptr(int32(-1)))},
-    {Email: KnownCheckValue(ptr("a")), Amount: KnownCheckValue(ptr(int32(1)))},
-    {Email: KnownCheckValue(ptr(""))},
+    {Email: pgsid.NullCheckValue[string]()},
+    {Email: pgsid.KnownCheckValue("b")},
+    {Email: pgsid.KnownCheckValue("a")},
+    {Email: pgsid.KnownCheckValue("a"), Amount: pgsid.KnownCheckValue(int32(-1))},
+    {Email: pgsid.KnownCheckValue("a"), Amount: pgsid.KnownCheckValue(int32(1))},
+    {Email: pgsid.KnownCheckValue("")},
   }
   results := [][]map[string]any{}
   for _, row := range rows {
     checks := []map[string]any{}
-    for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(row); if e != nil {panic(e)}; return r}() {
+    for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(row); if e != nil {panic(e)}; return r}() {
       checks = append(checks, map[string]any{"constraint": check.Constraint(), "result": resultPlain(check)})
     }
     results = append(results, checks)
   }
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
   failures := []bool{}
-  for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}, {Id: KnownCheckValue(int64(1)), Amount: KnownCheckValue(ptr(int32(-1)))}} {
+  for _, input := range []PublicRegulatedCheckInput{{}, {Email: pgsid.KnownCheckValue("b")}, {Email: pgsid.KnownCheckValue("a")}, {Email: pgsid.NullCheckValue[string]()}, {Id: pgsid.KnownCheckValue(int64(-1))}, {Id: pgsid.KnownCheckValue(int64(1)), Amount: pgsid.KnownCheckValue(int32(-1))}} {
     failures = append(failures, ValidatePublicRegulatedChecks(input) != nil)
   }
   if err := json.NewEncoder(os.Stdout).Encode(failures); err != nil { panic(err) }
@@ -1107,14 +1105,14 @@ func main() {
     const [typedDeclarations, standaloneDeclarations, standaloneStructDeclarations] =
       await goDeclarations([checks.checks, standalone.checks, standaloneStructs.checks])
     expect(typedDeclarations!.structs['PublicRegulatedCheckInput']).toMatchObject({
-      Id: 'CheckOptional[int64]',
-      LastName: 'CheckOptional[pgsid.Null[string]]',
+      Id: 'pgsid.CheckValue[int64]',
+      LastName: 'pgsid.CheckValue[string]',
     })
     expect(standaloneDeclarations!.structs['PublicHandleCheckInput']).toEqual({
-      Value: 'CheckOptional[*string]',
+      Value: 'pgsid.CheckValue[string]',
     })
     expect(standaloneStructDeclarations!.structs['PublicHandleCheckInput']).toEqual({
-      Value: 'CheckOptional[pgsid.Null[string]]',
+      Value: 'pgsid.CheckValue[string]',
     })
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-typed-check-'))
     try {
@@ -1139,13 +1137,13 @@ import (
 func TestPartialCheckInputs(t *testing.T) {
   validate := ValidatePublicRegulatedChecks
   if err := validate(PublicRegulatedCheckInput{}); err != nil { t.Fatal(err) }
-  nullEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{})}
+  nullEmail := PublicRegulatedCheckInput{Email: pgsid.NullCheckValue[string]()}
   if err := validate(nullEmail); err != nil { t.Fatal(err) }
-  badEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{V: "b", Valid: true})}
+  badEmail := PublicRegulatedCheckInput{Email: pgsid.KnownCheckValue("b")}
   if err := validate(badEmail); err != nil { t.Fatal(err) }
   // The primary key, which has no default, is given: left out, it may be NULL, which the server
   // refuses before any check.
-  negative := PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1)), Amount: KnownCheckValue(pgsid.Null[int32]{V: -1, Valid: true})}
+  negative := PublicRegulatedCheckInput{Id: pgsid.KnownCheckValue(int64(1)), Amount: pgsid.KnownCheckValue(int32(-1))}
   if err := validate(negative); err == nil { t.Fatal("expected CHECK failure") }
 }
 `,
@@ -1361,31 +1359,33 @@ func TestPartialCheckInputs(t *testing.T) {
     })
     expect(goQuery.diagnostics).toEqual([])
     const [queryDeclarations] = await goDeclarations([goQuery.types!])
-    expect(queryDeclarations!.qualified).toContain('pgsidpgx.ReadPublicRegulatedChecks')
+    expect(queryDeclarations!.qualified).toContain('pgsidcheck.ReadPublicRegulatedChecks')
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-query-check-'))
     try {
-      const helperDir = join(directory, 'pgsid', 'pgx')
+      // The checks the output's statements read their parameters through, beside the helpers.
+      const helperDir = join(directory, 'internal', 'pgsidcheck')
       await mkdir(helperDir, { recursive: true })
       await writeGoModule(directory, 'example.com/checks')
-      // The queries' helper package, as the Go target renders it: with the parameters' reading.
+      // The queries' check package, as the Go target renders it: with the parameters' reading,
+      // and its results in the value package above the helpers.
       const goSupport = renderGoSchemaCheckArtifacts(
         [plans[0]!.table],
-        'pgsidpgx',
+        'pgsidcheck',
         [],
         [],
         catalog,
         config,
         undefined,
-        'example.com/checks/pgsid/pgx',
+        'example.com/checks/internal/pgsidcheck',
         false,
         [],
-        undefined,
+        'example.com/checks/pgsid',
         undefined,
         true,
       )
       expect(goSupport.rust).not.toBeNull()
       await writeFile(join(helperDir, 'checks.go'), goSupport.checks)
-      await writeGoCheckValues(helperDir, 'example.com/checks/pgsid/pgx', goSupport.values)
+      await writeGoCheckValues(directory, 'example.com/checks', goSupport.values)
       await mkdir(join(helperDir, 'checkrust', 'pg_catalog'), { recursive: true })
       await mkdir(join(helperDir, 'checkrust', 'regexengine'), { recursive: true })
       await mkdir(join(helperDir, 'checkrust', 'checkruntime'), { recursive: true })
@@ -1415,7 +1415,7 @@ func TestPartialCheckInputs(t *testing.T) {
 import (
   "context"
   "testing"
-  pgsid "example.com/checks/pgsid/pgx/pgsid"
+  pgsid "example.com/checks/pgsid"
 )
 type fakeDB struct { calls int }
 func (db *fakeDB) Exec(context.Context, string, ...any) (struct{}, error) {

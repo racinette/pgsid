@@ -338,8 +338,10 @@ func TestXmlContainerPayload(t *testing.T){
  payload:=runtime.ArrayPayload{ElementType:"pg_catalog.xml",ElementKind:45,Dimensions:[]runtime.ArrayDimension{{Lower:1,Length:1}},Elements:[]runtime.ArrayElement{cell},NullBitmap:runtime.MakeBoolValue(false)}
  xs:=runtime.ArrayValue{Kind:runtime.ArrayValueValue,Value:payload}
  record:=runtime.CompositeValue{Kind:runtime.CompositeValueValue,Value:runtime.CompositePayload{TypeName:"public.xml_packet",Fields:[]runtime.ArrayElement{cell,{Kind:runtime.ArrayElementArray,Array:payload}}}}
- row:=publicXmlContainerPayloadsCheckInput{Xs:KnownCheckValue(xs),R:KnownCheckValue(record),Expected:KnownCheckValue(&expected),Bypass:KnownCheckValue(&bypass)}
- evaluate:=func()map[string]CheckEvaluation {out:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicXmlContainerPayloadsChecks(row); if e != nil {panic(e)}; return r}(){out[c.Constraint()]=c};return out}
+ row:=publicXmlContainerPayloadsCheckInput{Xs:checkKnownValue(xs),R:checkKnownValue(record)}
+ // The row with expected and bypass as they are now.
+ run:=func()([]checkEvaluation,error){row.Expected=checkKnownValue(expected);row.Bypass=checkKnownValue(bypass);return evaluatePublicXmlContainerPayloadsChecks(row)}
+ evaluate:=func()map[string]checkEvaluation {out:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := run(); if e != nil {panic(e)}; return r}(){out[c.Constraint()]=c};return out}
  check:=func(names []string,want bool){t.Helper();for _,name:=range names{got:=evaluate()[name];if resultDecided(got)!=want || want&&(!resultTrue(got)||resultCode(got)!=""){t.Fatal(name,got)}}}
  check([]string{"array_storage","record_storage"},true)
  expected="<r/>";check([]string{"array_output","record_output","nested_output"},true)
@@ -348,13 +350,13 @@ func TestXmlContainerPayload(t *testing.T){
  check([]string{"array_storage","record_storage"},false);check([]string{"array_output","record_output","nested_output"},true)
  for _,bad:=range []runtime.ArrayElement{{Kind:runtime.ArrayElementXml,Xml:"a\\x00b"},{Kind:runtime.ArrayElementXml,Xml:string([]byte{255})},{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:string([]byte{255})},{Kind:runtime.ArrayElementText,Text:expected}}{
   row.Xs.value.Value.Elements=[]runtime.ArrayElement{bad};row.R.value.Value.Fields=[]runtime.ArrayElement{bad,{Kind:runtime.ArrayElementArray,Array:row.Xs.value.Value}}
-  if _,e:=evaluatePublicXmlContainerPayloadsChecks(row);e==nil{t.Fatal("bad XML container admitted",bad)}
-  bypass=true;if _,e:=evaluatePublicXmlContainerPayloadsChecks(row);e==nil{t.Fatal("bad XML container admitted under bypass",bad)};bypass=false
+  if _,e:=run();e==nil{t.Fatal("bad XML container admitted",bad)}
+  bypass=true;if _,e:=run();e==nil{t.Fatal("bad XML container admitted under bypass",bad)};bypass=false
  }
  owned:=runtime.ArrayFromCoercedValue(xs,"pg_catalog.xml",45);saved:=runtime.CompositeFromCoercedValue(record)
  payload.Elements[0]=runtime.ArrayElement{Kind:runtime.ArrayElementXml,Xml:"<changed/>"};payload.Dimensions[0].Lower=9
  if owned.Value.Elements[0].Xml!=raw||owned.Value.Dimensions[0].Lower!=1||saved.Value.Fields[0].Xml!=raw||saved.Value.Fields[1].Array.Elements[0].Xml!=raw{t.Fatal("XML ownership lost")}
- row.Xs=KnownCheckValue(runtime.ArrayValue{Kind:runtime.ArrayValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})});row.R=KnownCheckValue(runtime.CompositeValue{Kind:runtime.CompositeValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})})
+ row.Xs=checkKnownValue(runtime.ArrayValue{Kind:runtime.ArrayValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})});row.R=checkKnownValue(runtime.CompositeValue{Kind:runtime.CompositeValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})})
  for _,result:=range evaluate(){if !resultDecided(result)||resultCode(result)!="22003"{t.Fatal("error lost",result)}}
 }
 `,

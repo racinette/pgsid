@@ -568,11 +568,11 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
     }
     const goInput = (name: string, input: Input): string => {
       const vector = name === 'item' || name === 'reference',
-        type = vector ? 'checkruntime.TsvectorValue' : '*bool'
-      if (input.kind === 'Null') return `NullCheckValue[${type}]()`
-      if (input.kind === 'Unknown') return `CheckOptional[${type}] {}`
+        type = vector ? 'checkruntime.TsvectorValue' : 'bool'
+      if (input.kind === 'Null') return `pgsid.NullCheckValue[${type}]()`
+      if (input.kind === 'Unknown') return `pgsid.CheckValue[${type}] {}`
       if (input.kind === 'Error')
-        return `KnownCheckValue(checkruntime.TsvectorValue{Kind:checkruntime.TsvectorValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
+        return `pgsid.KnownCheckValue(checkruntime.TsvectorValue{Kind:checkruntime.TsvectorValueError,Error:checkruntime.SqlError{State:${input.value.state}}})`
 
       if (typeof input.value === 'object' && 'lexemes' in input.value) {
         const v = input.value
@@ -591,14 +591,14 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
           })
           .join(',')
         return (
-          'KnownCheckValue(checkruntime.MakeTsvectorValue(checkruntime.TsvectorPayload{NativeBytes:' +
+          'pgsid.KnownCheckValue(checkruntime.MakeTsvectorValue(checkruntime.TsvectorPayload{NativeBytes:' +
           v.nativeBytes +
           ',Lexemes:[]checkruntime.TsvectorLexeme{' +
           lexemes +
           '}}))'
         )
       }
-      return `KnownCheckValue(ptr(${type.slice(1)}(${input.value})))`
+      return `pgsid.KnownCheckValue(${type}(${input.value}))`
     }
     const goRows = publicCases.map(
       (c) =>
@@ -625,9 +625,8 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsvector-public/checkrust/checkruntime")
-func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]PublicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := EvaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
+import("testing";checkruntime "tsvector-public/checkrust/checkruntime";pgsid "tsvector-public/pgsid")
+func TestPayloads(t *testing.T){rows:=[]PublicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]pgsid.CheckEvaluation{};for _,row:=range rows{values:=map[string]pgsid.CheckEvaluation{};for _,check:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 
 base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
@@ -636,7 +635,7 @@ base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:string([]byte{255})}}}},
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:"a",Positions:[]checkruntime.TsvectorPosition{{Position:-1,Weight:3}}}}}},
  {Kind:checkruntime.TsvectorValueKind(99)},
-}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := EvaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed vector became certain",c)}}}
+}{base.Item=pgsid.KnownCheckValue(v);for _,c:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed vector became certain",c)}}}
 
 }`,
     )

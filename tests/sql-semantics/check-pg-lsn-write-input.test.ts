@@ -58,12 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingWalLocationDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -89,53 +91,55 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255,255,255}
  position:="FFFFFFFF/FFFFFFFF"
  domainPosition:=schema.NestedEdge("ffffffff/ffffffff")
- input:=pgsid.PublicWalLocationWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicWalLocationWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicWalLocationWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("public WAL-location CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("public WAL-location CHECK did not reject wrong wire bytes")}
  changed:="0/7E"
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("changed WAL location kept the old wire bytes")}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(changed)
+ if err:=pgsidcheck.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("changed WAL location kept the old wire bytes")}
  malformed:="FFFFFFFF"
- input.Position=pgsid.KnownCheckValue(&malformed)
- if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("malformed WAL location was accepted")}
+ input.Position=values.KnownCheckValue(malformed)
+ if err:=pgsidcheck.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("malformed WAL location was accepted")}
 }
 `,
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-        goCheckResultHelpers('pgsidpgx'),
+        join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+        goCheckResultHelpers('pgsidcheck'),
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/wal_location_payload_test.go'),
-        `package pgsidpgx
+        join(root, 'generated/queries/internal/pgsidcheck/wal_location_payload_test.go'),
+        `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255,255,255}
  input:=publicWalLocationWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakePgLsnBits(-1)),
-  DomainPosition:KnownCheckValue(checkruntime.MakePgLsnBits(-1)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakePgLsnBits(-1)),
+  DomainPosition:checkKnownValue(checkruntime.MakePgLsnBits(-1)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err==nil {t.Fatal("portable WAL-location CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err==nil {t.Fatal("portable WAL-location CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value=checkruntime.PgLsnValue{}
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicWalLocationWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicWalLocationWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero WAL-location wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
  
  input.Position.value=checkruntime.MakePgLsnBits(126)
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicWalLocationWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range checksOf(evaluatePublicWalLocationWritesChecks(input)) {
   if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed WAL location did not reject wrong wire bytes")}
  }
 
@@ -146,7 +150,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
       )
       await writeGoEvaluatorFor(
         built,
-        join(root, 'generated/queries/pgsid/pgx/wal_location_payload_test.go'),
+        join(root, 'generated/queries/internal/pgsidcheck/wal_location_payload_test.go'),
       )
       await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
         (error: { stdout: string; stderr: string }) => {

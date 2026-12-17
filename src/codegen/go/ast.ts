@@ -228,6 +228,14 @@ export const go = {
 
 // The names declarations select from the pgsid value package, which decide the package's files.
 export function goValueNames(declarations: readonly GoDeclaration[]): Set<string> {
+  return goSelectedNames(declarations, 'pgsid')
+}
+
+// The names declarations select from the package imported as `alias`.
+export function goSelectedNames(
+  declarations: readonly GoDeclaration[],
+  alias: string,
+): Set<string> {
   const names = new Set<string>()
   const visit = (node: unknown): void => {
     if (!node || typeof node !== 'object') return
@@ -236,7 +244,7 @@ export function goValueNames(declarations: readonly GoDeclaration[]): Set<string
     if (
       expression.kind === 'selector' &&
       expression.left?.kind === 'ident' &&
-      expression.left.name === 'pgsid'
+      expression.left.name === alias
     )
       names.add(expression.name!)
     Object.values(node).forEach(visit)

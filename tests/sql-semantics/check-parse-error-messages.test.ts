@@ -133,8 +133,6 @@ import (
 	pgsid "example.com/pgsid-check-parse-error-messages/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func TestParseErrorMessages(t *testing.T) {
 	expect := func(name string, failure error, code, message string) {
 		t.Helper()
@@ -144,7 +142,7 @@ func TestParseErrorMessages(t *testing.T) {
 		}
 	}
 	expect("a table's check", ValidatePublicFoldedChecks(PublicFoldedCheckInput{}), "${code}", ${JSON.stringify(failure)})
-	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: KnownCheckValue(pointer(Small(5)))}), "${code}", ${JSON.stringify(failure)})
+	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: pgsid.KnownCheckValue(Small(5))}), "${code}", ${JSON.stringify(failure)})
 }
 `
 

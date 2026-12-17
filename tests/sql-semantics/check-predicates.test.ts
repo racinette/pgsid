@@ -236,7 +236,7 @@ describe('CHECK list and range validators', () => {
             .map(([name, value]) => {
               const field = name[0]!.toUpperCase() + name.slice(1)
               const type = name === 'flag' ? 'bool' : name === 'note' ? 'string' : 'int32'
-              return `${field}: ${value === null ? `NullCheckValue[*${type}]()` : `KnownCheckValue(ptr(${type}(${JSON.stringify(value)})))`}`
+              return `${field}: ${value === null ? `pgsid.NullCheckValue[${type}]()` : `pgsid.KnownCheckValue(${type}(${JSON.stringify(value)}))`}`
             })
             .join(', ') +
           '}',
@@ -249,7 +249,7 @@ describe('CHECK list and range validators', () => {
       )
       await writeFile(
         join(directory, 'checks_test.go'),
-        `package checks\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]CheckEvaluation{}\nfor _, row := range rows {values := map[string]CheckEvaluation{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
+        `package checks\nimport (\n"testing"\npgsid "predicate-production/pgsid"\n)\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', './...'], {
         cwd: directory,

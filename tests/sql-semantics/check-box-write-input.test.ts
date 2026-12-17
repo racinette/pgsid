@@ -58,13 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingBoxDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -90,25 +91,25 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  position:=values.Box{High:values.Point{X:3,Y:4}}
  domainPosition:=schema.NestedEdge(position)
- input:=pgsid.PublicBoxWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicBoxWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicBoxWritesChecks(input);err==nil {t.Fatal("public box CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err==nil {t.Fatal("public box CHECK did not reject wrong wire bytes")}
  swapped:=values.Box{Low:values.Point{X:3,Y:4}}
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&swapped)
- if err:=pgsid.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal("box with swapped corners lost its canonical wire form",err)}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(swapped)
+ if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal("box with swapped corners lost its canonical wire form",err)}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/box_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/box_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -116,18 +117,18 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  input:=publicBoxWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeBoxBits(0x4008000000000000,0x4010000000000000,0,0)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeBoxBits(0x4008000000000000,0x4010000000000000,0,0)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeBoxBits(0x4008000000000000,0x4010000000000000,0,0)),
+  DomainPosition:checkKnownValue(checkruntime.MakeBoxBits(0x4008000000000000,0x4010000000000000,0,0)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err==nil {t.Fatal("portable box CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err==nil {t.Fatal("portable box CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicBoxWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicBoxWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable box wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing box wire constraint")}
@@ -135,7 +136,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Position.value.Value.HighX=0
  input.Position.value.Value.LowX=0x4008000000000000
  wireChecks=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicBoxWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicBoxWritesChecks(input); if e != nil {panic(e)}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultKind(check)!="value" || !resultValid(check) || resultTrue(check) {t.Fatal("stored noncanonical box did not produce its definite wire comparison")}}
  }
  if wireChecks!=1 {t.Fatal("missing box wire constraint")}
@@ -144,7 +145,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/box_payload_test.go'))
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/internal/pgsidcheck/box_payload_test.go'),
+    )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

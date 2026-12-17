@@ -58,13 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingLsegDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -90,40 +91,42 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  position:=values.Lseg{End:values.Point{X:3,Y:4}}
  domainPosition:=schema.NestedEdge(position)
- input:=pgsid.PublicLsegWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicLsegWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicLsegWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicLsegWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicLsegWritesChecks(input);err==nil {t.Fatal("public lseg CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicLsegWritesChecks(input);err==nil {t.Fatal("public lseg CHECK did not reject wrong wire bytes")}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/lseg_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/lseg_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  input:=publicLsegWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeLsegBits(0,0,0x4008000000000000,0x4010000000000000)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeLsegBits(0,0,0x4008000000000000,0x4010000000000000)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeLsegBits(0,0,0x4008000000000000,0x4010000000000000)),
+  DomainPosition:checkKnownValue(checkruntime.MakeLsegBits(0,0,0x4008000000000000,0x4010000000000000)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLsegWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicLsegWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLsegWritesChecks(input) }});err==nil {t.Fatal("portable lseg CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicLsegWritesChecks(input) }});err==nil {t.Fatal("portable lseg CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicLsegWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicLsegWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable lseg wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing lseg wire constraint")}
@@ -131,7 +134,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/lseg_payload_test.go'))
+    await writeGoEvaluatorFor(built, join(root, 'generated/queries/internal/pgsidcheck/lseg_payload_test.go'))
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

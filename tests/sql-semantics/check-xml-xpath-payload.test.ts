@@ -286,17 +286,19 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
       join(root, 'schema/public/xpath_payload_test.go'),
       `package public
 import("testing";"encoding/json";runtime "xpathpayload/schema/public/checkrust/checkruntime")
+// A case's value, a nil one NULL.
+func given[T any](value *T)checkOptional[T]{if value==nil{return checkNullValue[T]()};return checkKnownValue(*value)}
 func TestXPathPayload(t *testing.T){
  var cases []struct{Storage,Rendered,Path string;Expected *string;Found *bool;Amount *int32;Error string;RenderedUnknown bool}
  if err:=json.Unmarshal([]byte(${JSON.stringify(JSON.stringify(cases))}),&cases);err!=nil{t.Fatal(err)}
  bypass:=false
  for _,c:=range cases{for _,rendered:=range []bool{false,true}{
   path:=c.Path;value:=runtime.MakeXmlValue(c.Storage);if rendered{value=runtime.XmlValue{Kind:runtime.XmlValueRenderedText,RenderedText:c.Rendered}}
-  input:=publicXpathPayloadsCheckInput{V:KnownCheckValue(value),Path:KnownCheckValue(&path),Expected:KnownCheckValue(c.Expected),Found:KnownCheckValue(c.Found),Amount:KnownCheckValue(c.Amount),Bypass:KnownCheckValue(&bypass)}
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
+  input:=publicXpathPayloadsCheckInput{V:checkKnownValue(value),Path:checkKnownValue(path),Expected:given(c.Expected),Found:given(c.Found),Amount:given(c.Amount),Bypass:checkKnownValue(bypass)}
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
    if rendered&&c.RenderedUnknown{if resultDecided(r){t.Fatal("rendered source guessed",c,check)}}else if c.Error!=""{if !resultDecided(r)||resultCode(r)!=c.Error{t.Fatal("error lost",c,check)}}else{if !resultDecided(r)||!resultTrue(r){t.Fatal("query result lost",c,check)}}
   }
-  bypass=true;for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||!resultTrue(check){t.Fatal("lazy query reached",c,check)}};bypass=false
+  bypass=true;input.Bypass=checkKnownValue(bypass);for _,check:=range func() []checkEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||!resultTrue(check){t.Fatal("lazy query reached",c,check)}};bypass=false
  }}
 }
 `,

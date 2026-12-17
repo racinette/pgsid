@@ -105,32 +105,32 @@ func result(t *testing.T, input PublicMappedCheckInput, constraint string) strin
 	return ""
 }
 
-func text(value string) *string { return &value }
-func bytes(value string) *[]byte { b := []byte(value); return &b }
+func text(value string) pgsid.CheckValue[string] { return pgsid.KnownCheckValue(value) }
+func bytes(value string) pgsid.CheckValue[[]byte] { return pgsid.KnownCheckValue([]byte(value)) }
 
 func TestMapped(t *testing.T) {
-	id := KnownCheckValue(int32(1))
+	id := pgsid.KnownCheckValue(int32(1))
 	price := Pos("-1")
 	day := "2001-01-01"
 	tx, item := int64(1), int64(1)
 	results := map[string]string{
-		"total 5":    result(t, PublicMappedCheckInput{Id: id, Total: KnownCheckValue(text("5"))}, "mapped_total_check"),
-		"total -1":   result(t, PublicMappedCheckInput{Id: id, Total: KnownCheckValue(text("-1"))}, "mapped_total_check"),
-		"total abc":  result(t, PublicMappedCheckInput{Id: id, Total: KnownCheckValue(text("abc"))}, "mapped_total_check"),
-		"total NULL": result(t, PublicMappedCheckInput{Id: id, Total: KnownCheckValue[*string](nil)}, "mapped_total_check"),
-		"raw":        result(t, PublicMappedCheckInput{Id: id, Raw: KnownCheckValue(bytes("5"))}, "mapped_raw_check"),
-		"totals":     result(t, PublicMappedCheckInput{Id: id, Totals: KnownCheckValue([]string{"1"})}, "mapped_totals_check"),
-		"day":        result(t, PublicMappedCheckInput{Id: id, Day: KnownCheckValue(&day)}, "mapped_day_check"),
-		"spot (1,2)": result(t, PublicMappedCheckInput{Id: id, Spot: KnownCheckValue(text("(1,2)"))}, "mapped_spot_check"),
-		"spot (0,0)": result(t, PublicMappedCheckInput{Id: id, Spot: KnownCheckValue(text(" ( 0 , 0 ) "))}, "mapped_spot_check"),
-		"spot (0":    result(t, PublicMappedCheckInput{Id: id, Spot: KnownCheckValue(text("(0"))}, "mapped_spot_check"),
-		"ring":       result(t, PublicMappedCheckInput{Id: id, Ring: KnownCheckValue(bytes("<(0,0),1>"))}, "mapped_ring_check"),
-		"tx":         result(t, PublicMappedCheckInput{Id: id, Tx: KnownCheckValue(&tx)}, "mapped_tx_check"),
-		"item":       result(t, PublicMappedCheckInput{Id: id, Item: KnownCheckValue(&item)}, "mapped_item_check"),
-		"flag":       result(t, PublicMappedCheckInput{Id: id, Flag: KnownCheckValue(bytes("x"))}, "mapped_flag_check"),
+		"total 5":    result(t, PublicMappedCheckInput{Id: id, Total: text("5")}, "mapped_total_check"),
+		"total -1":   result(t, PublicMappedCheckInput{Id: id, Total: text("-1")}, "mapped_total_check"),
+		"total abc":  result(t, PublicMappedCheckInput{Id: id, Total: text("abc")}, "mapped_total_check"),
+		"total NULL": result(t, PublicMappedCheckInput{Id: id, Total: pgsid.NullCheckValue[string]()}, "mapped_total_check"),
+		"raw":        result(t, PublicMappedCheckInput{Id: id, Raw: bytes("5")}, "mapped_raw_check"),
+		"totals":     result(t, PublicMappedCheckInput{Id: id, Totals: pgsid.KnownCheckValue([]string{"1"})}, "mapped_totals_check"),
+		"day":        result(t, PublicMappedCheckInput{Id: id, Day: pgsid.KnownCheckValue(day)}, "mapped_day_check"),
+		"spot (1,2)": result(t, PublicMappedCheckInput{Id: id, Spot: text("(1,2)")}, "mapped_spot_check"),
+		"spot (0,0)": result(t, PublicMappedCheckInput{Id: id, Spot: text(" ( 0 , 0 ) ")}, "mapped_spot_check"),
+		"spot (0":    result(t, PublicMappedCheckInput{Id: id, Spot: text("(0")}, "mapped_spot_check"),
+		"ring":       result(t, PublicMappedCheckInput{Id: id, Ring: bytes("<(0,0),1>")}, "mapped_ring_check"),
+		"tx":         result(t, PublicMappedCheckInput{Id: id, Tx: pgsid.KnownCheckValue(tx)}, "mapped_tx_check"),
+		"item":       result(t, PublicMappedCheckInput{Id: id, Item: pgsid.KnownCheckValue(item)}, "mapped_item_check"),
+		"flag":       result(t, PublicMappedCheckInput{Id: id, Flag: bytes("x")}, "mapped_flag_check"),
 	}
 	// A domain column's value goes to its domain's checks in the domain's type.
-	if failure := ValidatePublicMappedChecks(PublicMappedCheckInput{Id: id, Price: KnownCheckValue(&price)}); failure != nil {
+	if failure := ValidatePublicMappedChecks(PublicMappedCheckInput{Id: id, Price: pgsid.KnownCheckValue(price)}); failure != nil {
 		results["price"] = failure.Error()
 	}
 	document, err := json.Marshal(results)

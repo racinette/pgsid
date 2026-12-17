@@ -159,9 +159,14 @@ does not change once made.
 
 ## CHECK results
 
-A CHECK input holds one value per column or domain value, each a value, SQL
-NULL, or omitted; it is made only as a value or as NULL, and its zero value is
-omitted. Each check's result names the table or domain that owns it and its
+The types a CHECK validator takes and returns live in the value package, so a
+schema package declares only its own objects' types and validators, and a
+table may take any name. A CHECK input holds one value per column or domain
+value, each a value, SQL NULL, or omitted; it is made only as a value or as
+NULL, and its zero value is omitted. It takes the column's Go type, not the
+nullable form a row holds it in, so each state has one spelling: a nil slice,
+map, pointer or interface given as a value is NULL, as pgx sends it, and a
+nullable value converts from its pointer or null wrapper. Each check's result names the table or domain that owns it and its
 constraint, and is either its value, true, false or NULL in the null wrapper,
 with a failure that is nil and compares equal to nil, or no value and one
 failure of the first three expression failure kinds: the SQL error the server
@@ -197,14 +202,18 @@ Query prevalidation that finds the server would fail reading a parameter, as
 its type's input or its encoding conversion refuses the value, returns an error
 naming the parameter as the query names it, or `$1` where it has no name. It
 carries the SQL error's message and SQLSTATE and unwraps to it, so unwrapping
-finds either; its fields are unexported, and only the generated helpers make
-one. A constraint's failure, a domain's check or NOT NULL included, names no
-parameter.
+finds either; its fields are unexported, and its constructor panics on a
+missing error. A constraint's failure, a domain's check or NOT NULL included,
+names no parameter.
 
-A NOT NULL column of a nullable domain gives its value to the domain's checks
-in the domain's nullable type. A column mapped to a Go type that is neither its
-domain's nor that type's non-null form meets only the table's checks, and its
-parameter only the row's.
+The checks a query output's statements read their parameters and rows through
+are not part of the generated API: they live in an internal package beneath the
+output's root, which Go lets only that output's packages import.
+
+A domain column gives its value to the domain's checks in the domain's Go type,
+which its input takes as the column's does. A column mapped to another Go type
+than its domain's meets only the table's checks, and its parameter only the
+row's.
 
 ## Null wrappers
 

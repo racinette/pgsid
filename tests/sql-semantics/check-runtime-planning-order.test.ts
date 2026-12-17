@@ -239,7 +239,7 @@ import (
   "testing"
   pgsid "example.com/runtime-planning-order/generated/go/schema/pgsid"
 )
-func describe(evals []CheckEvaluation) []string {
+func describe(evals []pgsid.CheckEvaluation) []string {
   out := make([]string, 0, len(evals))
   for _, e := range evals {
     _, failure := e.Result()
@@ -266,38 +266,38 @@ func TestRuntimePlan(t *testing.T) {
   dEmpty := DPlan(empty)
   res := map[string]any{}
 
-  e1, err := EvaluatePublicTDbChecks(PublicTDbCheckInput{N: KnownCheckValue(&neg), T: KnownCheckValue(&ok)})
+  e1, err := EvaluatePublicTDbChecks(PublicTDbCheckInput{N: pgsid.KnownCheckValue(neg), T: pgsid.KnownCheckValue(ok)})
   if err != nil { t.Fatal(err) }
   res["t_db_ok"] = describe(e1)
-  res["t_db_ok_valid"] = ValidatePublicTDbChecks(PublicTDbCheckInput{N: KnownCheckValue(&neg), T: KnownCheckValue(&ok)}) == nil
+  res["t_db_ok_valid"] = ValidatePublicTDbChecks(PublicTDbCheckInput{N: pgsid.KnownCheckValue(neg), T: pgsid.KnownCheckValue(ok)}) == nil
 
-  e2, err := EvaluatePublicTDbChecks(PublicTDbCheckInput{N: KnownCheckValue(&neg), T: KnownCheckValue(&nul)})
+  e2, err := EvaluatePublicTDbChecks(PublicTDbCheckInput{N: pgsid.KnownCheckValue(neg), T: pgsid.KnownCheckValue(nul)})
   if err != nil { t.Fatal(err) }
   res["t_db_nul"] = describe(e2)
-  v2 := ValidatePublicTDbChecks(PublicTDbCheckInput{N: KnownCheckValue(&neg), T: KnownCheckValue(&nul)})
+  v2 := ValidatePublicTDbChecks(PublicTDbCheckInput{N: pgsid.KnownCheckValue(neg), T: pgsid.KnownCheckValue(nul)})
   res["t_db_nul_code"] = v2.(*pgsid.CheckEvaluationFailure).Unwrap().(*pgsid.SQLError).SQLState()
 
-  e3, err := EvaluatePublicTOrderChecks(PublicTOrderCheckInput{N: KnownCheckValue(&neg)})
+  e3, err := EvaluatePublicTOrderChecks(PublicTOrderCheckInput{N: pgsid.KnownCheckValue(neg)})
   if err != nil { t.Fatal(err) }
   res["t_order"] = describe(e3)
-  res["t_order_valid"] = ValidatePublicTOrderChecks(PublicTOrderCheckInput{N: KnownCheckValue(&neg)}) == nil
+  res["t_order_valid"] = ValidatePublicTOrderChecks(PublicTOrderCheckInput{N: pgsid.KnownCheckValue(neg)}) == nil
 
-  edNull, err := EvaluatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: NullCheckValue[DPlan]()})
+  edNull, err := EvaluatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.NullCheckValue[DPlan]()})
   if err != nil { t.Fatal(err) }
   res["d_null_first"] = describe(edNull)[0]
-  res["d_null_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: NullCheckValue[DPlan]()}) == nil
+  res["d_null_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.NullCheckValue[DPlan]()}) == nil
 
-  edNul, err := EvaluatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: KnownCheckValue(dNul)})
+  edNul, err := EvaluatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.KnownCheckValue(dNul)})
   if err != nil { t.Fatal(err) }
   res["d_nul_first"] = describe(edNul)[0]
-  res["d_empty_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: KnownCheckValue(dEmpty)}) == nil
+  res["d_empty_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.KnownCheckValue(dEmpty)}) == nil
 
-  res["arr_nul_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: KnownCheckValue([]DPlan{dNul})}) == nil
+  res["arr_nul_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: pgsid.KnownCheckValue([]DPlan{dNul})}) == nil
 
-  ep, err := EvaluatePublicPRootChecks(PublicPRootCheckInput{K: KnownCheckValue(&one), N: KnownCheckValue(&neg)})
+  ep, err := EvaluatePublicPRootChecks(PublicPRootCheckInput{K: pgsid.KnownCheckValue(one), N: pgsid.KnownCheckValue(neg)})
   if err != nil { t.Fatal(err) }
   res["p_one"] = describe(ep)
-  res["p_one_valid"] = ValidatePublicPRootChecks(PublicPRootCheckInput{K: KnownCheckValue(&one), N: KnownCheckValue(&neg)}) == nil
+  res["p_one_valid"] = ValidatePublicPRootChecks(PublicPRootCheckInput{K: pgsid.KnownCheckValue(one), N: pgsid.KnownCheckValue(neg)}) == nil
 
   encoded, _ := json.Marshal(res)
   if err := os.WriteFile(os.Getenv("PLAN_OUT"), encoded, 0o644); err != nil { t.Fatal(err) }

@@ -46,7 +46,9 @@ import (
  "errors"
  "strings"
  "testing"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -66,25 +68,29 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db.failure=errors.New("database cursor encoding rejection")
  if err:=queries.InsertCursor(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2 {t.Fatal("database rejection lost",err)}
 }
-func resultDecided(check pgsid.CheckEvaluation) bool {
+func checksOf[C any](checks []C, err error) []C {
+ if err!=nil {return nil}
+ return checks
+}
+func resultDecided(check interface{ Result() (values.Null[bool], values.CheckFailure) }) bool {
  _,failure:=check.Result();_,sql:=failure.(interface{SQLState() string})
  return failure==nil || sql
 }
 func TestCoercedCursorInputs(t *testing.T) {
  position:="ascii_name";domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
- input:=pgsid.PublicCursorWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicCursorWritesChecks(input);err!=nil {t.Fatal(err)}
- wrong:=[]byte("wrong");input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicCursorWritesChecks(input);err==nil {t.Fatal("wrong cursor bytes accepted")}
- input.Expected=pgsid.KnownCheckValue(&wire)
- position="é😀"
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("session-dependent cursor wire became definite")}}
+ input:=pgsidcheck.PublicCursorWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicCursorWritesChecks(input);err!=nil {t.Fatal(err)}
+ wrong:=[]byte("wrong");input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicCursorWritesChecks(input);err==nil {t.Fatal("wrong cursor bytes accepted")}
+ input.Expected=values.KnownCheckValue(wire)
+ position="é😀";input.Position=values.KnownCheckValue(position)
+ for _,check:=range checksOf(pgsidcheck.EvaluatePublicCursorWritesChecks(input)) {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("session-dependent cursor wire became definite")}}
  for _,invalid:=range []string{string([]byte{0}),string([]byte{255})} {
-  input.Position=pgsid.KnownCheckValue(&invalid)
-  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid cursor encoding became definite")}}
+  input.Position=values.KnownCheckValue(invalid)
+  for _,check:=range checksOf(pgsidcheck.EvaluatePublicCursorWritesChecks(input)) {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid cursor encoding became definite")}}
  }
- var omitted pgsid.PublicCursorWritesCheckInput;input.Position=omitted.Position
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("missing cursor input became definite")}}
+ var omitted pgsidcheck.PublicCursorWritesCheckInput;input.Position=omitted.Position
+ for _,check:=range checksOf(pgsidcheck.EvaluatePublicCursorWritesChecks(input)) {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("missing cursor input became definite")}}
 }
 `,
     )

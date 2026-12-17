@@ -39,13 +39,15 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	pgsid "example.com/pgsid-check-violation-messages/generated/go/schema/pgsid"
 )
 
 func TestMessages(t *testing.T) {
 	zero := int32(0)
 	document, err := json.Marshal(map[string]string{
-		"plain": ValidatePublicPlainChecks(PublicPlainCheckInput{N: KnownCheckValue(&zero)}).Error(),
-		"odd":   ValidatePublicOddRowsChecks(PublicOddRowsCheckInput{N: KnownCheckValue(&zero)}).Error(),
+		"plain": ValidatePublicPlainChecks(PublicPlainCheckInput{N: pgsid.KnownCheckValue(zero)}).Error(),
+		"odd":   ValidatePublicOddRowsChecks(PublicOddRowsCheckInput{N: pgsid.KnownCheckValue(zero)}).Error(),
 	})
 	if err != nil {
 		t.Fatal(err)

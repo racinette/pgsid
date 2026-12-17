@@ -528,8 +528,8 @@ const goHarness = (): string => {
       const type = keyType(name, item.statement).go
       const given =
         value === null
-          ? `KnownCheckValue[*${type}](nil)`
-          : `KnownCheckValue(pointer(${type}(${JSON.stringify(value)})))`
+          ? `pgsid.NullCheckValue[${type}]()`
+          : `pgsid.KnownCheckValue(${type}(${JSON.stringify(value)}))`
       return `${pascal(name)}: ${given}`
     })
     return `\t\tresults[${JSON.stringify(String(cases.indexOf(item)))}] = message(ValidatePublic${table}Checks(Public${table}CheckInput{${fields.join(', ')}}))`
@@ -544,8 +544,6 @@ import (
 	pgsid "example.com/pgsid-check-partition-relations/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func message(failure error) string {
 	if failure == nil {
 		return "accepted"
@@ -558,11 +556,11 @@ func message(failure error) string {
 
 func TestValidators(t *testing.T) {
 	// A key left out leaves the partition undecided, and a violation names no relation.
-	unnamed, ok := ValidatePublicRChecks(PublicRCheckInput{V: KnownCheckValue(pointer(int32(0)))}).(*pgsid.CheckViolation)
+	unnamed, ok := ValidatePublicRChecks(PublicRCheckInput{V: pgsid.KnownCheckValue(int32(0))}).(*pgsid.CheckViolation)
 	if !ok || unnamed.Named() || unnamed.Constraint() != "parent_ok" {
 		t.Fatalf("an undecided partition's violation: %v", unnamed)
 	}
-	if _, ok := ValidatePublicNChecks(PublicNCheckInput{K: KnownCheckValue(pointer(int32(2))), V: KnownCheckValue(pointer(int32(1)))}).(*pgsid.CheckPartitionFailure); !ok {
+	if _, ok := ValidatePublicNChecks(PublicNCheckInput{K: pgsid.KnownCheckValue(int32(2)), V: pgsid.KnownCheckValue(int32(1))}).(*pgsid.CheckPartitionFailure); !ok {
 		t.Fatal("a row no partition takes")
 	}
 	results := map[string]string{}

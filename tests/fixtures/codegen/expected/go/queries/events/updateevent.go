@@ -4,7 +4,7 @@ package events
 
 import (
 	"context"
-	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
+	pgsidcheck "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
@@ -25,17 +25,17 @@ type UpdateEventRow struct {
 }
 
 func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (UpdateEventRow, error) {
-	var reading pgsidpgx.ParameterReading
-	if err := reading.Check(pgsidpgx.CheckParameterParts("payload", params.Payload, pgsidpgx.ParameterJson(true), true, false, "")); err != nil {
+	var reading pgsidcheck.ParameterReading
+	if err := reading.Check(pgsidcheck.CheckParameterParts("payload", params.Payload, pgsidcheck.ParameterJson(true), true, false, "")); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidpgx.CheckParameterParts("note", params.Note, pgsidpgx.ParameterText(-1), true, false, "")); err != nil {
+	if err := reading.Check(pgsidcheck.CheckParameterParts("note", params.Note, pgsidcheck.ParameterText(-1), true, false, "")); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidpgx.CheckParameterParts("id", params.Id, pgsidpgx.ParameterFixed(), true, false, "")); err != nil {
+	if err := reading.Check(pgsidcheck.CheckParameterParts("id", params.Id, pgsidcheck.ParameterFixed(), true, false, "")); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidpgx.ReadPublicEventsChecks(pgsidpgx.PublicEventsCheckInput{Payload: pgsidpgx.NullCheckValueWhen(params.Payload, pgsidpgx.PublicEventsCheckInput{}.Payload)}, pgsidpgx.CheckFilledWhen([]string{"id", "state", "created_at"}, "payload", params.Payload), "id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at")); err != nil {
+	if err := reading.Check(pgsidcheck.ReadPublicEventsChecks(pgsidcheck.PublicEventsCheckInput{Payload: pgsidcheck.NullCheckValueWhen(params.Payload, pgsidcheck.PublicEventsCheckInput{}.Payload)}, pgsidcheck.CheckFilledWhen([]string{"id", "state", "created_at"}, "payload", params.Payload), "id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at")); err != nil {
 		return UpdateEventRow{}, err
 	}
 	var row UpdateEventRow

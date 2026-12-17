@@ -206,8 +206,8 @@ func describe(err error, names []string) string {
 	var evaluation *pgsid.CheckEvaluationFailure
 	var violation *pgsid.CheckViolation
 	var refused *pgsid.SQLError
-	var parameter *pgsidpgx.ParameterError
-	var reading *pgsidpgx.ParameterReadingError
+	var parameter *pgsid.ParameterError
+	var reading *pgsid.ParameterReadingError
 	named := ""
 	if errors.As(err, &reading) {
 		named = " @" + reading.Parameter()

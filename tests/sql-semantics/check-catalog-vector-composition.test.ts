@@ -382,7 +382,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     for (const sample of samples) {
       const scalar = (name: string) => JSON.stringify(unwrap(sample.row[name]!))
       goCases.push(
-        `{input:=publicVectorContextCheckInput{Value:KnownCheckValue(${goArray(sample.row.value!)}),Other:KnownCheckValue(${goArray(sample.row.other!)}),RecordValue:KnownCheckValue(${goRecord(sample.row.record_value!)}),Fallback:KnownCheckValue(${goRecord(sample.row.fallback!)}),InputText:KnownCheckValue(${scalar('input_text')}),ArrayText:KnownCheckValue(${scalar('array_text')}),RecordText:KnownCheckValue(${scalar('record_text')}),Mode:KnownCheckValue(int32(${scalar('mode')})),ExpectedText:KnownCheckValue(${scalar('expected_text')}),ExpectedInt:KnownCheckValue(int32(${scalar('expected_int')})),ExpectedBool:KnownCheckValue(${scalar('expected_bool')})};before,_:=json.Marshal(input);for _,e:=range func() []CheckEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){want:="True";if e.Constraint()==${JSON.stringify(sample.name)}{want=${JSON.stringify(state(sample.expected))}};got:="Unknown";if resultDecided(e){if resultCode(e)!=""{got=resultCode(e)}else if !resultValid(e){got="Null"}else if resultTrue(e){got="True"}else{got="False"}};if got!=want{t.Fatal(${JSON.stringify(sample.name)},e.Constraint(),got,want)}};after,_:=json.Marshal(input);if string(before)!=string(after){t.Fatal("mutated public inputs")}}`,
+        `{input:=publicVectorContextCheckInput{Value:checkKnownValue(${goArray(sample.row.value!)}),Other:checkKnownValue(${goArray(sample.row.other!)}),RecordValue:checkKnownValue(${goRecord(sample.row.record_value!)}),Fallback:checkKnownValue(${goRecord(sample.row.fallback!)}),InputText:checkKnownValue(${scalar('input_text')}),ArrayText:checkKnownValue(${scalar('array_text')}),RecordText:checkKnownValue(${scalar('record_text')}),Mode:checkKnownValue(int32(${scalar('mode')})),ExpectedText:checkKnownValue(${scalar('expected_text')}),ExpectedInt:checkKnownValue(int32(${scalar('expected_int')})),ExpectedBool:checkKnownValue(${scalar('expected_bool')})};before,_:=json.Marshal(input);for _,e:=range func() []checkEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){want:="True";if e.Constraint()==${JSON.stringify(sample.name)}{want=${JSON.stringify(state(sample.expected))}};got:="Unknown";if resultDecided(e){if resultCode(e)!=""{got=resultCode(e)}else if !resultValid(e){got="Null"}else if resultTrue(e){got="True"}else{got="False"}};if got!=want{t.Fatal(${JSON.stringify(sample.name)},e.Constraint(),got,want)}};after,_:=json.Marshal(input);if string(before)!=string(after){t.Fatal("mutated public inputs")}}`,
       )
     }
     // Catalog vectors are public text read through their input functions, and a record of them is
@@ -561,7 +561,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
       'value.Value.NullBitmap=checkruntime.BoolUnknown()',
     ])
       goCases.push(
-        `{value:=${goArray(nativeVector)};${mutation};input:=publicVectorContextCheckInput{Value:KnownCheckValue(value),Mode:KnownCheckValue(int32(${[...calls.keys()].indexOf('text_alias')})),ExpectedText:KnownCheckValue("1 2")};for _,e:=range func() []CheckEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){if e.Constraint()=="text_alias"&&resultDecided(e){t.Fatal("malformed vector became definite",e)}}}`,
+        `{value:=${goArray(nativeVector)};${mutation};input:=publicVectorContextCheckInput{Value:checkKnownValue(value),Mode:checkKnownValue(int32(${[...calls.keys()].indexOf('text_alias')})),ExpectedText:checkKnownValue("1 2")};for _,e:=range func() []checkEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){if e.Constraint()=="text_alias"&&resultDecided(e){t.Fatal("malformed vector became definite",e)}}}`,
       )
     const nativeRecord = records[2]!
     if (
@@ -598,7 +598,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
       'value.Value.Fields[0].Array.ElementType="other.positions"',
     ])
       goCases.push(
-        `{value:=${goRecord(nativeRecord)};${mutation};input:=publicVectorContextCheckInput{RecordValue:KnownCheckValue(value),Mode:KnownCheckValue(int32(${[...calls.keys()].indexOf('record_text')})),ExpectedText:KnownCheckValue("")};for _,e:=range func() []CheckEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){if e.Constraint()=="record_text"&&resultDecided(e){t.Fatal("malformed nested vector became definite",e)}}}`,
+        `{value:=${goRecord(nativeRecord)};${mutation};input:=publicVectorContextCheckInput{RecordValue:checkKnownValue(value),Mode:checkKnownValue(int32(${[...calls.keys()].indexOf('record_text')})),ExpectedText:checkKnownValue("")};for _,e:=range func() []checkEvaluation {r, e := evaluatePublicVectorContextChecks(input); if e != nil {return nil}; return r}(){if e.Constraint()=="record_text"&&resultDecided(e){t.Fatal("malformed nested vector became definite",e)}}}`,
       )
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
@@ -606,7 +606,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     )
     await writeFile(
       join(root, 'schema/public/vector_test.go'),
-      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/checkrust/checkruntime")\nfunc (o CheckOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
+      `package public\nimport("testing";"encoding/json";checkruntime "vectorpublic/schema/public/checkrust/checkruntime")\nfunc (o checkOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}\nfunc TestVectorPublicInputs(t *testing.T){${goCases.join('\n')}}\n`,
     )
     await writeFile(join(root, 'go.mod'), 'module vectorpublic\n\ngo 1.25\n')
     await run('go', ['test', '-p', '1', './...'], {

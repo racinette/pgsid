@@ -44,6 +44,7 @@ import {
 } from '../shared/array-dimensions.js'
 import {
   go,
+  goSelectedNames,
   goValueNames,
   printGoFile,
   type GoDeclaration,
@@ -53,16 +54,14 @@ import {
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
+import { goCheckReadingImportPath } from './nulls.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   addGoNullImport,
   nullableGoType,
-  nullableGoValue,
   resolveGoPgType,
   resolveGoValueType,
-  storedGoColumnNotNull,
-  storedGoDomainNotNull,
 } from './type-mapping.js'
 
 export interface GoQueryArtifacts {
@@ -165,7 +164,12 @@ export function renderGoQueryArtifacts(
     return {
       types: printGoFile({
         package: packageName,
-        imports: normalizeGoImports(imports),
+        // The helper package, for what struct nulls scan through, where a query reads any.
+        imports: normalizeGoImports(
+          imports.filter(
+            (item) => item.as !== 'pgsidpgx' || goSelectedNames(declarations, 'pgsidpgx').size > 0,
+          ),
+        ),
         declarations,
       }),
       values: goValueNames(declarations),
@@ -492,28 +496,21 @@ const renderQuery = (
         const column = plan.table.columns.find((item) => item.name === name)
         const target = parameterField(parameter)
         if (!column || !target) return []
-        const inputType = nullableGoType(
-          goCheckColumnType(plan.table, column, checkCatalog, config, checkContext).type,
-          storedGoColumnNotNull(column, checkCatalog),
+        // The input takes the column's value in its Go type; a parameter holds it so, or as the
+        // nullable form of it, which the input reads as NULL or the value.
+        const inputType = goCheckColumnType(
+          plan.table,
+          column,
+          checkCatalog,
           config,
-        )
+          checkContext,
+        ).type
         const parameterValue = go.selector(go.ident('params'), target.name)
         const parameterName = named.get(parameter) ?? `$${parameter}`
-        if (JSON.stringify(inputType) === JSON.stringify(target.type))
-          return [{ name, parameter, parameterName, value: parameterValue }]
-        if (
-          JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(inputType)
-        )
-          return []
-        addGoNullImport(imports, config, context, inputType)
-        return [
-          {
-            name,
-            parameter,
-            parameterName,
-            value: nullableGoValue(parameterValue, target.type, config),
-          },
-        ]
+        return JSON.stringify(inputType) === JSON.stringify(target.type) ||
+          JSON.stringify(nullableGoType(inputType, false, config)) === JSON.stringify(target.type)
+          ? [{ name, parameter, parameterName, value: parameterValue }]
+          : []
       })
     const columns = tableInputs(plan.columns)
     // A domain column's parameter, which the row's checks meet first, as the table's checks take it.
@@ -522,28 +519,20 @@ const renderQuery = (
         (column) => !plan.columns.some((item) => item.name === column.name),
       ),
     )
-    // Each parameter of a column whose domain has CHECKs, as the domain's checks take it: the
-    // parameter's own type, or that made nullable where only the column is NOT NULL.
+    // Each parameter of a column whose domain has CHECKs, which the domain's checks take in the
+    // domain's Go type, the parameter holding it so or as its nullable form.
     const domains = plan.domainColumns.flatMap(({ name: columnName, parameter }) => {
       const column = plan.table.columns.find((item) => item.name === columnName)
       const domain = checkCatalog.domains.find((item) => item.oid === column?.typeOid)
       const target = parameterField(parameter)
       if (!target || !domain) return []
-      const domainType = nullableGoType(
-        goCheckDomainType(domain, checkCatalog, config, checkContext).type,
-        storedGoDomainNotNull(domain, checkCatalog),
-        config,
-      )
+      const domainType = goCheckDomainType(domain, checkCatalog, config, checkContext).type
       const parameterValue = go.selector(go.ident('params'), target.name)
       const name = named.get(parameter) ?? `$${parameter}`
-      if (JSON.stringify(domainType) === JSON.stringify(target.type))
-        return [{ domain, parameter, name, value: parameterValue }]
-      if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(domainType))
-        return []
-      addGoNullImport(imports, config, context, domainType)
-      return [
-        { domain, parameter, name, value: nullableGoValue(parameterValue, target.type, config) },
-      ]
+      return JSON.stringify(domainType) === JSON.stringify(target.type) ||
+        JSON.stringify(nullableGoType(domainType, false, config)) === JSON.stringify(target.type)
+        ? [{ domain, parameter, name, value: parameterValue }]
+        : []
     })
     return columns.length || domains.length || plan.notNullColumns.length || plan.nulls.length
       ? [{ ...plan, columns, domains, rowDomains }]
@@ -573,7 +562,7 @@ const renderQuery = (
   ) {
     if (!helperImportPath)
       throw new Error('Go CHECK input validation requires a helper import path')
-    imports.push({ path: helperImportPath, as: 'pgsidpgx' })
+    imports.push({ path: goCheckReadingImportPath(helperImportPath), as: 'pgsidcheck' })
   }
   if (parameterFields.some((field) => field.jsonValidation || field.arrayValidation)) {
     if (!helperImportPath) throw new Error('Go input validation requires a helper import path')

@@ -475,26 +475,36 @@ describe('generated CHECK validators', () => {
 })
 
 // A ledger row as a Go literal of the type given, each column a value or NULL: a check input's
-// fields wrap theirs in KnownCheckValue, the table struct's hold them.
+// fields hold theirs as a pgsid.CheckValue of the column's base type, the table struct's hold them
+// in its nullable field type.
 const goLedger = (row: Record<string, unknown>, input: boolean): string => {
-  const types: Record<string, { type: string; value: (value: unknown) => string }> = {
-    id: { type: 'int32', value: (value) => `int32(${String(value)})` },
-    amount: { type: '*Negative', value: (value) => `ptr(Negative(${String(value)}))` },
-    label: { type: '*string', value: (value) => `ptr(${JSON.stringify(value)})` },
-    divisor: { type: '*int32', value: (value) => `ptr(int32(${String(value)}))` },
+  // Each column's base type, whether the table struct holds it through a pointer, and its value.
+  const types: Record<
+    string,
+    { base: string; pointer: boolean; value: (value: unknown) => string }
+  > = {
+    id: { base: 'int32', pointer: false, value: (value) => `int32(${String(value)})` },
+    amount: { base: 'Negative', pointer: true, value: (value) => `Negative(${String(value)})` },
+    label: { base: 'string', pointer: true, value: (value) => JSON.stringify(value) },
+    divisor: { base: 'int32', pointer: true, value: (value) => `int32(${String(value)})` },
     codes: {
-      type: '[]Code',
+      base: '[]Code',
+      pointer: false,
       value: (value) =>
         `[]Code{${(value as string[]).map((code) => JSON.stringify(code)).join(', ')}}`,
     },
-    n: { type: '*int32', value: (value) => `ptr(int32(${String(value)}))` },
-    tiny: { type: '*other.Tiny', value: (value) => `ptr(other.Tiny(${String(value)}))` },
+    n: { base: 'int32', pointer: true, value: (value) => `int32(${String(value)})` },
+    tiny: { base: 'other.Tiny', pointer: true, value: (value) => `other.Tiny(${String(value)})` },
   }
   const fields = Object.entries(row).map(([name, value]) => {
-    const { type, value: literal } = types[name]!
-    const given = value === null ? `(${type})(nil)` : literal(value)
+    const { base, pointer, value: literal } = types[name]!
     const field = `${name[0]!.toUpperCase()}${name.slice(1)}`
-    return `${field}: ${input ? `KnownCheckValue(${given})` : given}`
+    if (input)
+      return `${field}: ${value === null ? `pgsid.NullCheckValue[${base}]()` : `pgsid.KnownCheckValue(${literal(value)})`}`
+    const type = pointer ? `*${base}` : base
+    const given =
+      value === null ? `(${type})(nil)` : pointer ? `ptr(${literal(value)})` : literal(value)
+    return `${field}: ${given}`
   })
   return `${input ? 'PublicLedgerCheckInput' : 'Ledger'}{${fields.join(', ')}}`
 }
@@ -556,7 +566,7 @@ func TestValidators(t *testing.T) {
 	}
 	// Database and Unsupported checks pass on to a later SQL error.
 	divided := rows[0]
-	divided.Divisor = KnownCheckValue(ptr(int32(0)))
+	divided.Divisor = pgsid.KnownCheckValue(int32(0))
 	evaluations, err := EvaluatePublicLedgerChecks(divided)
 	if err != nil {
 		t.Fatal(err)
@@ -569,11 +579,11 @@ func TestValidators(t *testing.T) {
 	}
 	domain := map[string]any{}
 	for name, value := range map[string]*Negative{"0": ptr(Negative(0)), "5": ptr(Negative(5)), "-1": ptr(Negative(-1)), "null": nil} {
-		domain[name] = plain(ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: KnownCheckValue(value)}))
+		domain[name] = plain(ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: pgsid.CheckValueOf(value)}))
 	}
 	debts := map[string]any{}
 	for name, value := range map[string]Negative{"0": 0, "5": 5, "-3": -3, "-200": -200} {
-		debts[name] = plain(ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: KnownCheckValue(value)}))
+		debts[name] = plain(ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: pgsid.KnownCheckValue(value)}))
 		if row := plain(ValidatePublicDebtsRow(Debts{Amount: value})); !reflect.DeepEqual(row, debts[name]) {
 			t.Fatalf("debts row %s: %v, %v", name, row, debts[name])
 		}
@@ -584,19 +594,19 @@ func TestValidators(t *testing.T) {
 		"undecided": undecided,
 		"divided":   plain(ValidatePublicLedgerChecks(divided)),
 		"omitted":   plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{})),
-		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: KnownCheckValue(int32(1)), Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()})),
-		"unread":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: KnownCheckValue(ptr(""))})),
-		"untiny":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr(""))})),
+		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Amount: pgsid.KnownCheckValue(Negative(-10)), Label: pgsid.KnownCheckValue(""), Tiny: pgsid.NullCheckValue[other.Tiny]()})),
+		"unread":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: pgsid.KnownCheckValue("")})),
+		"untiny":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: pgsid.KnownCheckValue(Negative(-10)), Label: pgsid.KnownCheckValue("")})),
 		"domain":    domain,
 		"debts":     debts,
 		// A violation's text names the domain a value is read as, or is the row's.
 		"messages": map[string]string{
-			"ledger amount": ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(0)))}).Error(),
-			"ledger tiny":   ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: NullCheckValue[*Negative](), Tiny: KnownCheckValue(ptr(other.Tiny(20)))}).Error(),
-			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: KnownCheckValue(int32(1)), Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()}).Error(),
-			"nonzero":       ValidatePublicNonzeroDomainChecks(PublicNonzeroCheckInput{Value: KnownCheckValue(ptr(Nonzero(0)))}).Error(),
-			"negative":      ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: KnownCheckValue(ptr(Negative(0)))}).Error(),
-			"debts":         ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: KnownCheckValue(Negative(0))}).Error(),
+			"ledger amount": ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: pgsid.KnownCheckValue(Negative(0))}).Error(),
+			"ledger tiny":   ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: pgsid.NullCheckValue[Negative](), Tiny: pgsid.KnownCheckValue(other.Tiny(20))}).Error(),
+			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Amount: pgsid.KnownCheckValue(Negative(-10)), Label: pgsid.KnownCheckValue(""), Tiny: pgsid.NullCheckValue[other.Tiny]()}).Error(),
+			"nonzero":       ValidatePublicNonzeroDomainChecks(PublicNonzeroCheckInput{Value: pgsid.KnownCheckValue(Nonzero(0))}).Error(),
+			"negative":      ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: pgsid.KnownCheckValue(Negative(0))}).Error(),
+			"debts":         ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: pgsid.KnownCheckValue(Negative(0))}).Error(),
 		},
 	})
 	if err != nil {
@@ -614,7 +624,7 @@ func TestSuccessIsNil(t *testing.T) {
 	if failure != nil || err != nil {
 		t.Fatalf("success: %#v", failure)
 	}
-	err = ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: KnownCheckValue(ptr(Negative(-1)))})
+	err = ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: pgsid.KnownCheckValue(Negative(-1))})
 	if err != nil {
 		t.Fatalf("domain success: %#v", err)
 	}
@@ -623,12 +633,12 @@ func TestSuccessIsNil(t *testing.T) {
 // A value its Go type holds but the server cannot read fails with the error the server's input
 // raises reading it as pgx sends it: poly_recv refuses a polygon without points.
 func TestConversionFailure(t *testing.T) {
-	failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
+	failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.KnownCheckValue(pgsid.Polygon{})})
 	var sql *pgsid.SQLError
 	if !errors.As(failure, &sql) || sql.SQLState() != "22P03" || sql.Message() != \`invalid number of points in external "polygon" value\` {
 		t.Fatalf("empty polygon: %#v", failure)
 	}
-	if failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue[*pgsid.Polygon](nil)}); plain(failure)["ok"] != false {
+	if failure := ValidatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.NullCheckValue[pgsid.Polygon]()}); plain(failure)["ok"] != false {
 		t.Fatalf("NULL polygon: %#v", failure)
 	}
 }

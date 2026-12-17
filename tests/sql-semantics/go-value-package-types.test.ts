@@ -104,7 +104,7 @@ sql:
         )
       ).flat(),
       checkInput: /^type PublicFeelingsCheckInput struct \{\n([^}]*)\}/mu
-        .exec(await readFile(join(generated, 'pgsid/pgx/checks.go'), 'utf8'))![1]!
+        .exec(await readFile(join(generated, 'internal/pgsidcheck/checks.go'), 'utf8'))![1]!
         .split('\n')
         .map((line) => line.replace(/\s+/gu, ' ').trim())
         .filter(Boolean),
@@ -136,9 +136,9 @@ sql:
         'func Bumped(params BumpedParams) (value pgsid.Pair, err BumpedFailure) {',
       ],
       checkInput: [
-        'Id CheckOptional[int32]',
-        'Feeling CheckOptional[pgsid.Mood]',
-        'BothSides CheckOptional[*pgsid.Pair]',
+        'Id pgsid.CheckValue[int32]',
+        'Feeling pgsid.CheckValue[pgsid.Mood]',
+        'BothSides pgsid.CheckValue[pgsid.Pair]',
         'filled []string',
         'kept []string',
       ],
@@ -166,10 +166,11 @@ type Pair struct {
     )
 
     // A query's row gives its values to the query's parameters, the table's CHECK input and the
-    // expressions as they are.
-    await mkdir(join(root, 'cmd/probe'), { recursive: true })
+    // expressions as they are. The CHECK helpers are internal to the queries' directory, so the
+    // probe is beneath it.
+    await mkdir(join(root, 'generated/cmd/probe'), { recursive: true })
     await writeFile(
-      join(root, 'cmd/probe/main.go'),
+      join(root, 'generated/cmd/probe/main.go'),
       `package main
 
 import (
@@ -178,7 +179,7 @@ import (
 
 	"example.com/shared/generated/feelings"
 	"example.com/shared/generated/pgsid"
-	pgsidpgx "example.com/shared/generated/pgsid/pgx"
+	"example.com/shared/generated/internal/pgsidcheck"
 	"example.com/shared/generated/values"
 )
 
@@ -199,17 +200,17 @@ func main() {
 	}
 	_ = feelings.EchoParams{F: row.Feeling, Fs: row.Feelings, P: row.BothSides}
 	_ = feelings.AddFeelingParams{Id: one, Feeling: *row.Feeling, BothSides: row.BothSides}
-	input := pgsidpgx.PublicFeelingsCheckInput{
-		Id:        pgsidpgx.KnownCheckValue(one),
-		Feeling:   pgsidpgx.KnownCheckValue(*row.Feeling),
-		BothSides: pgsidpgx.KnownCheckValue(row.BothSides),
+	input := pgsidcheck.PublicFeelingsCheckInput{
+		Id:        pgsid.KnownCheckValue(one),
+		Feeling:   pgsid.KnownCheckValue(*row.Feeling),
+		BothSides: pgsid.CheckValueOf(row.BothSides),
 	}
-	fmt.Println(pgsidpgx.ValidatePublicFeelingsChecks(input) == nil)
-	input.Feeling = pgsidpgx.KnownCheckValue(row.Feelings[0])
-	fmt.Println(code(pgsidpgx.ValidatePublicFeelingsChecks(input)))
-	input.Feeling = pgsidpgx.KnownCheckValue(*row.Feeling)
-	input.BothSides = pgsidpgx.KnownCheckValue(&pgsid.Pair{LeftSide: &zero, RightSide: row.Feeling})
-	fmt.Println(code(pgsidpgx.ValidatePublicFeelingsChecks(input)))
+	fmt.Println(pgsidcheck.ValidatePublicFeelingsChecks(input) == nil)
+	input.Feeling = pgsid.KnownCheckValue(row.Feelings[0])
+	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
+	input.Feeling = pgsid.KnownCheckValue(*row.Feeling)
+	input.BothSides = pgsid.KnownCheckValue(pgsid.Pair{LeftSide: &zero, RightSide: row.Feeling})
+	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
 	if calmer, err := values.Calmer(values.CalmerParams{M: row.Feeling}); err == nil {
 		fmt.Println(*calmer)
 	}
@@ -225,7 +226,7 @@ func main() {
 }
 `,
     )
-    expect(await run('go', ['run', './cmd/probe'], root)).toBe(
+    expect(await run('go', ['run', './generated/cmd/probe'], root)).toBe(
       'true\n23514\n23514\ntrue\nloud\n1\n2 loud\n',
     )
   }, 300_000)

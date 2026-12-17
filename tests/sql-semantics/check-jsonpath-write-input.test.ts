@@ -51,10 +51,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
-type recordingPathDB struct { pgsid.DBTX; arguments []any; calls int; failure error }
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
+type recordingPathDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingPathDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawPathAssignment(t *testing.T){
  db:=&recordingPathDB{};queries:=New(db);raw:="$.a";expected:="deliberately wrong"
@@ -69,8 +73,8 @@ func TestExplicitPathTextCast(t *testing.T){
  params:=InsertPathTextParams{Source:&source,Expected:&expected,Bypass:&bypass}
  if err:=queries.InsertPathText(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  for _,c:=range []struct{source,state string}{{"(","42601"},{"1e131072","22003"}}{
-  source=c.source;input:=pgsid.PublicPathTextWritesCheckInput{Source:pgsid.KnownCheckValue(&source),Expected:pgsid.KnownCheckValue(&expected),Bypass:pgsid.KnownCheckValue(&bypass)}
-  result:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicPathTextWritesChecks(input); if e != nil {panic(e)}; return r}()[0]
+  source=c.source;input:=pgsidcheck.PublicPathTextWritesCheckInput{Source:values.KnownCheckValue(source),Expected:values.KnownCheckValue(expected),Bypass:values.KnownCheckValue(bypass)}
+  result:=checksOf(pgsidcheck.EvaluatePublicPathTextWritesChecks(input))[0]
   _,failure:=result.Result();sql,_:=failure.(interface{SQLState() string})
   if sql==nil||sql.SQLState()!=c.state{t.Fatal("path cast error lost",c,result)}
   before:=db.calls;if err:=queries.InsertPathText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}

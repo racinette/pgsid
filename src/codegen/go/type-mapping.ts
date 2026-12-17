@@ -628,6 +628,7 @@ export const createGoTypeContext = (
     'pgtype',
     'pgsid',
     'pgsidpgx',
+    'pgsidcheck',
     ...customImports.map((item) => item.as ?? item.path.split('/').at(-1)!),
   ])
   const names = [

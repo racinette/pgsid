@@ -13,65 +13,66 @@ import (
 	"unicode/utf8"
 )
 
-type EvalValue[T any] struct {
+type evalValue[T any] struct {
 	Certain bool
 	Value   T
 }
-type SqlText struct {
+type sqlText struct {
 	Value string
 	Valid bool
 	Error string
 }
-type SqlInteger struct {
+type sqlInteger struct {
 	Value int64
 	Valid bool
 	Error string
 }
 
-func checkPublicPointer[P any](field CheckOptional[*P]) CheckOptional[P] {
-	if !field.set {
-		return CheckOptional[P]{}
+func checkFrom[T any](field pgsid.CheckValue[T]) checkOptional[T] {
+	if field.Omitted() {
+		return checkOptional[T]{}
 	}
-	if field.null || field.value == nil {
-		return CheckOptional[P]{set: true, null: true}
+	if field.Null() {
+		return checkOptional[T]{set: true, null: true}
 	}
-	return KnownCheckValue(*field.value)
+	value, _ := field.Value()
+	return checkOptional[T]{value: value, set: true}
 }
-func checkPublicNilable[P any](field CheckOptional[P]) CheckOptional[P] {
+func checkPublicNilable[P any](field checkOptional[P]) checkOptional[P] {
 	if !field.set || field.null {
 		return field
 	}
 	native := reflect.ValueOf(any(field.value))
 	if !native.IsValid() {
-		return CheckOptional[P]{set: true, null: true}
+		return checkOptional[P]{set: true, null: true}
 	}
 	switch native.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if native.IsNil() {
-			return CheckOptional[P]{set: true, null: true}
+			return checkOptional[P]{set: true, null: true}
 		}
 	case reflect.Slice, reflect.Map:
 		if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
 			if nullable.IsNull() {
-				return CheckOptional[P]{set: true, null: true}
+				return checkOptional[P]{set: true, null: true}
 			}
 			return field
 		}
 		if native.IsNil() {
-			return CheckOptional[P]{set: true, null: true}
+			return checkOptional[P]{set: true, null: true}
 		}
 	}
 	return field
 }
-func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, checkReadNote, bool)) (CheckOptional[R], checkReadNote, bool) {
+func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, checkReadNote, bool)) (checkOptional[R], checkReadNote, bool) {
 	if !field.set {
-		return CheckOptional[R]{}, checkReadNote{}, true
+		return checkOptional[R]{}, checkReadNote{}, true
 	}
 	if field.null {
-		return CheckOptional[R]{set: true, null: true}, checkReadNote{}, true
+		return checkOptional[R]{set: true, null: true}, checkReadNote{}, true
 	}
 	value, note, ok := convert(field.value)
-	return KnownCheckValue(value), note, ok
+	return checkKnownValue(value), note, ok
 }
 func checkPublicCell(value any) (any, bool) {
 	for {
@@ -185,12 +186,12 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
 	}
 	return composite, checkReadNote{}, true
 }
-func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, checkReadNote, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, checkReadNote, bool) {
+func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, checkReadNote, bool), evaluate func(any) ([]checkEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, checkReadNote, bool) {
 	element, note, ok := base(value)
 	if !ok {
 		return checkruntime.ArrayElement{}, checkReadNote{}, false
 	}
-	var results []CheckEvaluation
+	var results []checkEvaluation
 	evaluated := evaluate == nil
 	first := func(from, to int) (checkruntime.ArrayElement, checkReadNote, bool, bool) {
 		if !evaluated {
@@ -264,27 +265,15 @@ func checkPublicDomainCell(value any, domain string, notNull bool, base func(any
 	}
 	return element, checkReadNote{}, true
 }
-func checkPublicOptional[X any](cell any, null bool) (CheckOptional[X], bool) {
+func checkPublicOptional[X any](cell any, null bool) (pgsid.CheckValue[X], bool) {
 	if null {
-		return NullCheckValue[X](), true
+		return pgsid.NullCheckValue[X](), true
 	}
-	var field X
-	target := reflect.ValueOf(&field).Elem()
-	value := reflect.ValueOf(cell)
-	switch {
-	case value.Type().AssignableTo(target.Type()):
-		target.Set(value)
-	case target.Kind() == reflect.Pointer && value.Type().AssignableTo(target.Type().Elem()):
-		pointer := reflect.New(target.Type().Elem())
-		pointer.Elem().Set(value)
-		target.Set(pointer)
-	case target.Kind() == reflect.Struct && target.FieldByName("V").IsValid() && value.Type().AssignableTo(target.FieldByName("V").Type()):
-		target.FieldByName("V").Set(value)
-		target.FieldByName("Valid").SetBool(true)
-	default:
-		return CheckOptional[X]{}, false
+	value, ok := cell.(X)
+	if !ok {
+		return pgsid.CheckValue[X]{}, false
 	}
-	return KnownCheckValue(field), true
+	return pgsid.KnownCheckValue(value), true
 }
 func checkPrimitive(raw any) (any, bool) {
 	if raw == nil {
@@ -313,39 +302,39 @@ func checkPrimitive(raw any) (any, bool) {
 	}
 	return nil, false
 }
-func checkTextRaw(raw any) (SqlText, bool) {
+func checkTextRaw(raw any) (sqlText, bool) {
 	switch value := raw.(type) {
 	case nil:
-		return SqlText{}, true
-	case SqlText:
+		return sqlText{}, true
+	case sqlText:
 		return value, true
 	case string:
-		return SqlText{Value: value, Valid: true}, true
+		return sqlText{Value: value, Valid: true}, true
 	case *string:
 		if value == nil {
-			return SqlText{}, true
+			return sqlText{}, true
 		}
-		return SqlText{Value: *value, Valid: true}, true
+		return sqlText{Value: *value, Valid: true}, true
 	case interface {
 		SQLValid() bool
 		SQLValue() any
 	}:
 		if !value.SQLValid() {
-			return SqlText{}, true
+			return sqlText{}, true
 		}
 		return checkTextRaw(value.SQLValue())
 	}
 	if primitive, ok := checkPrimitive(raw); ok {
 		switch value := primitive.(type) {
 		case nil:
-			return SqlText{}, true
+			return sqlText{}, true
 		case string:
-			return SqlText{Value: value, Valid: true}, true
+			return sqlText{Value: value, Valid: true}, true
 		}
 	}
-	return SqlText{}, false
+	return sqlText{}, false
 }
-func checkTextKnown[T any](field CheckOptional[T]) bool {
+func checkTextKnown[T any](field checkOptional[T]) bool {
 	if !field.set {
 		return false
 	}
@@ -355,51 +344,51 @@ func checkTextKnown[T any](field CheckOptional[T]) bool {
 	_, known := checkTextRaw(any(field.value))
 	return known
 }
-func checkTextValue[T any](field CheckOptional[T]) SqlText {
+func checkTextValue[T any](field checkOptional[T]) sqlText {
 	value, _ := checkTextRaw(any(field.value))
 	if field.null {
-		return SqlText{}
+		return sqlText{}
 	}
 	return value
 }
-func checkInputText[T any](field CheckOptional[T]) EvalValue[SqlText] {
+func checkInputText[T any](field checkOptional[T]) evalValue[sqlText] {
 	if !checkTextKnown(field) {
-		return EvalValue[SqlText]{}
+		return evalValue[sqlText]{}
 	}
-	return EvalValue[SqlText]{Certain: true, Value: checkTextValue(field)}
+	return evalValue[sqlText]{Certain: true, Value: checkTextValue(field)}
 }
-func checkIntegerRaw(raw any) (SqlInteger, bool) {
+func checkIntegerRaw(raw any) (sqlInteger, bool) {
 	switch value := raw.(type) {
 	case nil:
-		return SqlInteger{}, true
-	case SqlInteger:
+		return sqlInteger{}, true
+	case sqlInteger:
 		return value, true
 	case int:
-		return SqlInteger{Value: int64(value), Valid: true}, true
+		return sqlInteger{Value: int64(value), Valid: true}, true
 	case int16:
-		return SqlInteger{Value: int64(value), Valid: true}, true
+		return sqlInteger{Value: int64(value), Valid: true}, true
 	case int32:
-		return SqlInteger{Value: int64(value), Valid: true}, true
+		return sqlInteger{Value: int64(value), Valid: true}, true
 	case int64:
-		return SqlInteger{Value: value, Valid: true}, true
+		return sqlInteger{Value: value, Valid: true}, true
 	case *int:
 		if value == nil {
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		}
 		return checkIntegerRaw(*value)
 	case *int16:
 		if value == nil {
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		}
 		return checkIntegerRaw(*value)
 	case *int32:
 		if value == nil {
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		}
 		return checkIntegerRaw(*value)
 	case *int64:
 		if value == nil {
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		}
 		return checkIntegerRaw(*value)
 	case interface {
@@ -407,29 +396,29 @@ func checkIntegerRaw(raw any) (SqlInteger, bool) {
 		SQLValue() any
 	}:
 		if !value.SQLValid() {
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		}
 		return checkIntegerRaw(value.SQLValue())
 	}
 	if primitive, ok := checkPrimitive(raw); ok {
 		switch value := primitive.(type) {
 		case nil:
-			return SqlInteger{}, true
+			return sqlInteger{}, true
 		case int64:
-			return SqlInteger{Value: value, Valid: true}, true
+			return sqlInteger{Value: value, Valid: true}, true
 		}
 	}
-	return SqlInteger{}, false
+	return sqlInteger{}, false
 }
-func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
+func checkInputInteger[T any](field checkOptional[T]) evalValue[sqlInteger] {
 	if !field.set {
-		return EvalValue[SqlInteger]{}
+		return evalValue[sqlInteger]{}
 	}
 	if field.null {
-		return EvalValue[SqlInteger]{Certain: true}
+		return evalValue[sqlInteger]{Certain: true}
 	}
 	value, known := checkIntegerRaw(any(field.value))
-	return EvalValue[SqlInteger]{Certain: known, Value: value}
+	return evalValue[sqlInteger]{Certain: known, Value: value}
 }
 func checkNullRaw(raw any) bool {
 	if raw == nil {
@@ -466,11 +455,11 @@ type checkReadFault struct {
 	database, unsupported, malformed bool
 }
 
-func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEvaluation, error) {
+func checkReadDecided(owner, constraint string, fault *checkReadFault) (checkEvaluation, error) {
 	if fault.malformed {
-		return CheckEvaluation{}, checkMalformed(fault.input)
+		return checkEvaluation{}, checkMalformed(fault.input)
 	}
-	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input, readOwner: fault.owner, readConstraint: fault.constraint}, nil
+	return checkEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input, readOwner: fault.owner, readConstraint: fault.constraint}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.database && read.message != "" {
@@ -547,7 +536,7 @@ func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint
 	}
 	panic("invalid Rust CHECK outcome")
 }
-func checkRustConverted[T any](eager bool, field CheckOptional[T], unknown, null func() T, adapt func() (T, bool)) (T, bool) {
+func checkRustConverted[T any](eager bool, field checkOptional[T], unknown, null func() T, adapt func() (T, bool)) (T, bool) {
 	if !eager {
 		return adapt()
 	}
@@ -566,7 +555,7 @@ func checkRustArrayProfileWord(input string) int {
 	}
 	return int(word)
 }
-func checkRustArray[T any](field CheckOptional[T], elementType string, elementKind int, boundProfile checkruntime.RangeBoundContext, tree ...string) (checkruntime.ArrayValue, bool) {
+func checkRustArray[T any](field checkOptional[T], elementType string, elementKind int, boundProfile checkruntime.RangeBoundContext, tree ...string) (checkruntime.ArrayValue, bool) {
 	if !field.set {
 		return checkruntime.ArrayUnknown(), true
 	}
@@ -679,7 +668,7 @@ func checkRustArrayTypedMetadata(input checkruntime.ArrayValue, boundProfile che
 	payload.Elements = elements
 	return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueValue, Value: payload}
 }
-func checkRustComposite(input CheckOptional[checkruntime.CompositeValue], plan checkruntime.CompositeTypePlan) (checkruntime.CompositeValue, bool) {
+func checkRustComposite(input checkOptional[checkruntime.CompositeValue], plan checkruntime.CompositeTypePlan) (checkruntime.CompositeValue, bool) {
 	if !input.set {
 		return checkruntime.CompositeUnknown(), true
 	}
@@ -1285,7 +1274,7 @@ func checkRustArrayElement(input checkruntime.ArrayElement, family int, depth in
 	actual := checkruntime.ArrayElementFamily(input)
 	return actual != 0 && actual == family
 }
-func checkRustEnum[T any](field CheckOptional[T], clientUtf8 bool, labels []string) checkruntime.EnumValue {
+func checkRustEnum[T any](field checkOptional[T], clientUtf8 bool, labels []string) checkruntime.EnumValue {
 	if !field.set {
 		return checkruntime.EnumUnknown()
 	}
@@ -1308,7 +1297,7 @@ func checkRustEnum[T any](field CheckOptional[T], clientUtf8 bool, labels []stri
 	}
 	return checkruntime.EnumUnknown()
 }
-func checkRustInt8[T any](field CheckOptional[T]) (checkruntime.Int8Value, bool) {
+func checkRustInt8[T any](field checkOptional[T]) (checkruntime.Int8Value, bool) {
 	if !field.set {
 		return checkruntime.Int8Unknown(), true
 	}
@@ -1337,39 +1326,30 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
 	}
 	return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (CheckEvaluation, error) {
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (checkEvaluation, error) {
 	outcome, fault := evaluate()
 	if fault != nil {
 		return checkReadDecided(owner, constraint, fault)
 	}
 	value, failure := checkRustOutcome(outcome, inputs, hint, "", false, nil)
-	return CheckEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}, nil
-}
-
-type CheckInputError struct{ Input string }
-
-func (e *CheckInputError) Error() string {
-	if e.Input == "" {
-		return "CHECK input holds a malformed value"
-	}
-	return "CHECK input " + e.Input + " holds a malformed value"
+	return checkEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}, nil
 }
 func checkMalformed(input string) error {
-	return pgsid.NewConversionError(&CheckInputError{Input: input})
+	return pgsid.NewConversionError(&pgsid.CheckInputError{Input: input})
 }
 
 type checkStage struct {
 	domain   string
 	column   string
-	evaluate func() ([]CheckEvaluation, error)
+	evaluate func() ([]checkEvaluation, error)
 }
 type checkMet struct {
-	CheckEvaluation
+	checkEvaluation
 	domain string
 }
 
 func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
-	results := make([][]CheckEvaluation, len(stages))
+	results := make([][]checkEvaluation, len(stages))
 	var rejected error
 	for index, stage := range stages {
 		checks, err := stage.evaluate()
@@ -1381,7 +1361,7 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 		}
 		results[index] = checks
 	}
-	readOf := func(stage checkStage, check CheckEvaluation) string {
+	readOf := func(stage checkStage, check checkEvaluation) string {
 		if check.read == "" || check.failure == nil {
 			return ""
 		}
@@ -1440,7 +1420,7 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 
 type checkColumns []string
 
-func (columns checkColumns) readFirst(checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
+func (columns checkColumns) readFirst(checks []checkEvaluation, err error) ([]checkEvaluation, error) {
 	if err != nil {
 		return checks, err
 	}
@@ -1448,10 +1428,10 @@ func (columns checkColumns) readFirst(checks []CheckEvaluation, err error) ([]Ch
 	for _, column := range columns {
 		listed[column] = true
 	}
-	reading := func(check CheckEvaluation) bool {
+	reading := func(check checkEvaluation) bool {
 		return check.read != "" && check.failure != nil && listed[check.read]
 	}
-	var met []CheckEvaluation
+	var met []checkEvaluation
 	for _, column := range columns {
 		for _, failed := range []bool{false, true} {
 			for _, check := range checks {
@@ -1501,24 +1481,24 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 	}
 	return nil, true
 }
-func checkPlanPassed(check CheckEvaluation) bool {
+func checkPlanPassed(check checkEvaluation) bool {
 	return check.failure == nil && (!check.value.Valid || check.value.V)
 }
-func checkJoin(parts ...[]CheckEvaluation) []CheckEvaluation {
-	var out []CheckEvaluation
+func checkJoin(parts ...[]checkEvaluation) []checkEvaluation {
+	var out []checkEvaluation
 	for _, part := range parts {
 		out = append(out, part...)
 	}
 	return out
 }
-func checkDomainOrder(planning, rest []CheckEvaluation) []CheckEvaluation {
-	var met, undecided, failed []CheckEvaluation
+func checkDomainOrder(planning, rest []checkEvaluation) []checkEvaluation {
+	var met, undecided, failed []checkEvaluation
 	for _, check := range planning {
 		if check.read == "" || check.failure == nil {
 			met = append(met, check)
 		}
 	}
-	for _, check := range append(append([]CheckEvaluation{}, planning...), rest...) {
+	for _, check := range append(append([]checkEvaluation{}, planning...), rest...) {
 		if check.read == "" || check.failure == nil {
 			continue
 		}
@@ -1536,7 +1516,7 @@ func checkDomainOrder(planning, rest []CheckEvaluation) []CheckEvaluation {
 	}
 	return met
 }
-func checkReadingFirst(found *checkMet, check CheckEvaluation) bool {
+func checkReadingFirst(found *checkMet, check checkEvaluation) bool {
 	if found == nil {
 		return true
 	}
@@ -1544,8 +1524,8 @@ func checkReadingFirst(found *checkMet, check CheckEvaluation) bool {
 	_, sql := check.failure.(*pgsid.SQLError)
 	return foundSQL && !sql
 }
-func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, column, message string) CheckEvaluation {
-	evaluation := CheckEvaluation{owner: owner, constraint: constraint, column: column}
+func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, column, message string) checkEvaluation {
+	evaluation := checkEvaluation{owner: owner, constraint: constraint, column: column}
 	null, given := nulls[column]
 	if given && null {
 		evaluation.failure = pgsid.NewSQLError("23502", message)
@@ -1561,20 +1541,20 @@ func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, col
 	evaluation.value = pgsid.Null[bool]{V: true, Valid: true}
 	return evaluation
 }
-func checkDomainNotNullOnly(nulls map[string]bool, filled []string, owner, column, message string) (CheckEvaluation, bool) {
+func checkDomainNotNullOnly(nulls map[string]bool, filled []string, owner, column, message string) (checkEvaluation, bool) {
 	null, given := nulls[column]
 	if given && null {
-		return CheckEvaluation{owner: owner, constraint: "NOT NULL", column: "value", read: column, failure: pgsid.NewSQLError("23502", message)}, true
+		return checkEvaluation{owner: owner, constraint: "NOT NULL", column: "value", read: column, failure: pgsid.NewSQLError("23502", message)}, true
 	}
 	for _, name := range filled {
 		given = given || name == column
 	}
 	if !given {
-		return CheckEvaluation{owner: owner, constraint: "NOT NULL", column: "value", read: column, failure: pgsid.NewUndecidedDatabase("The value of "+column+" is left to the database, which may hold NULL.", nil)}, true
+		return checkEvaluation{owner: owner, constraint: "NOT NULL", column: "value", read: column, failure: pgsid.NewUndecidedDatabase("The value of "+column+" is left to the database, which may hold NULL.", nil)}, true
 	}
-	return CheckEvaluation{}, false
+	return checkEvaluation{}, false
 }
-func checkUnreadMerge(unread []CheckEvaluation, checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
+func checkUnreadMerge(unread []checkEvaluation, checks []checkEvaluation, err error) ([]checkEvaluation, error) {
 	if _, conversion := err.(*pgsid.ConversionError); conversion {
 		return nil, err
 	}
@@ -1589,8 +1569,8 @@ func checkUnreadMerge(unread []CheckEvaluation, checks []CheckEvaluation, err er
 	}
 	return append(unread, checks...), nil
 }
-func checkChecksAlone(checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
-	var alone []CheckEvaluation
+func checkChecksAlone(checks []checkEvaluation, err error) ([]checkEvaluation, error) {
+	var alone []checkEvaluation
 	for _, check := range checks {
 		if check.column == "" {
 			alone = append(alone, check)
@@ -1614,137 +1594,38 @@ func checkRowFailure(columns []string, stages ...checkStage) pgsid.CheckValidati
 	failure, _ := checkWalk(columns, stages...)
 	return failure
 }
-func checkRelation(relation string, named bool, checks []CheckEvaluation) []CheckEvaluation {
+func checkRelation(relation string, named bool, checks []checkEvaluation) []checkEvaluation {
 	for index := range checks {
 		checks[index].relation, checks[index].named = relation, named
 	}
 	return checks
 }
-func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
-	return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
+func checkUnsupported(owner, constraint, reason string) checkEvaluation {
+	return checkEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
-
-type ParameterError struct{ Parameter string }
-
-func (e *ParameterError) Error() string {
-	return "Parameter " + e.Parameter + " holds a malformed value"
-}
-
-type ParameterReadingError struct {
-	parameter string
-	err       *pgsid.SQLError
-}
-
-func (e *ParameterReadingError) Error() string {
-	return e.err.Error()
-}
-func (e *ParameterReadingError) SQLState() string {
-	return e.err.SQLState()
-}
-func (e *ParameterReadingError) Parameter() string {
-	return e.parameter
-}
-func (e *ParameterReadingError) Unwrap() error {
-	return e.err
-}
-func parameterReadingFailure(parameter string, err *pgsid.SQLError) error {
-	if err.SQLState()[:2] == "23" {
-		return err
+func checkPublicEvaluations(checks []checkEvaluation, err error) ([]pgsid.CheckEvaluation, error) {
+	if checks == nil {
+		return nil, err
 	}
-	return &ParameterReadingError{parameter: parameter, err: err}
-}
-func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
-	if _, ok := failure.(*pgsid.ConversionError); ok {
-		return pgsid.NewConversionError(&ParameterError{Parameter: parameter})
-	}
-	return failure
-}
-
-type CheckReading struct {
-	parameter string
-	checks    []CheckEvaluation
-	err       error
-}
-
-func ReadCheckParameter[I any](parameter string, evaluate func(I) ([]CheckEvaluation, error), input I) CheckReading {
-	checks, err := evaluate(input)
-	return CheckReading{parameter: parameter, checks: checks, err: err}
-}
-func CheckUnsent(readings ...CheckReading) error {
-	for _, reading := range readings {
-		if _, ok := reading.err.(*pgsid.ConversionError); ok {
-			return pgsid.NewConversionError(&ParameterError{Parameter: reading.parameter})
+	public := make([]pgsid.CheckEvaluation, 0, len(checks))
+	for _, check := range checks {
+		evaluation := pgsid.NewCheckEvaluation(check.owner, check.constraint, check.value)
+		if check.failure != nil {
+			evaluation = pgsid.NewFailedCheckEvaluation(check.owner, check.constraint, check.failure)
 		}
+		if check.named {
+			evaluation = evaluation.InRelation(check.relation)
+		}
+		public = append(public, evaluation)
 	}
-	return nil
+	return public, err
 }
-func (r CheckReading) Failure() error {
-	if r.err != nil {
-		return nil
-	}
-	var failed error
-	evaluated, unsupported := false, false
-	for _, check := range r.checks {
-		if check.read == "" {
-			if check.failure == nil {
-				evaluated = true
-			}
-			if _, ok := check.failure.(*pgsid.Unsupported); ok {
-				unsupported = true
-			}
-			continue
-		}
-		if check.failure == nil {
-			continue
-		}
-		sql, ok := check.failure.(*pgsid.SQLError)
-		if !ok {
-			return errParameterUndecided
-		}
-		if failed == nil {
-			if check.readConstraint != "" {
-				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
-			} else {
-				failed = parameterReadingFailure(r.parameter, sql)
-			}
-		}
-	}
-	if failed != nil {
-		return failed
-	}
-	if !evaluated && unsupported {
-		return errParameterUndecided
-	}
-	return nil
-}
-func (r CheckReading) DomainFailure(domain string) error {
-	for _, check := range r.checks {
-		value, failure := check.Result()
-		if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V {
-			break
-		}
-		if failure != nil {
-			return errParameterUndecided
-		}
-	}
-	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) {
-		return r.checks, r.err
-	}}))
-}
-
-var errParameterUndecided error = &parameterUndecided{}
-
-type parameterUndecided struct{}
-
-func (*parameterUndecided) Error() string {
-	return "the server's reading of the parameter is undecided"
-}
-func checkGiven[T any](nulls map[string]bool, column string, field CheckOptional[T]) {
+func checkGiven[T any](nulls map[string]bool, column string, field checkOptional[T]) {
 	if field.set {
 		nulls[column] = field.null || checkNullRaw(any(field.value))
 	}
 }
-func checkGivenNonNull[T any](present map[string]bool, column string, field CheckOptional[T]) {
+func checkGivenNonNull[T any](present map[string]bool, column string, field checkOptional[T]) {
 	if field.set && !field.null && !checkNullRaw(any(field.value)) {
 		present[column] = true
 	}
@@ -1772,7 +1653,7 @@ func checkPublicElement1(value any) (checkruntime.ArrayElement, checkReadNote, b
 	if null {
 		return checkPublicNullElement(), checkReadNote{}, true
 	}
-	part0, ok := checkRustInt8(KnownCheckValue[any](cell))
+	part0, ok := checkRustInt8(checkKnownValue[any](cell))
 	if !ok {
 		return checkruntime.ArrayElement{}, checkReadNote{}, false
 	}
@@ -1788,13 +1669,13 @@ func checkPublicComposite0(value any) (checkruntime.CompositeValue, checkReadNot
 	}
 	return checkruntime.CompositeFromCoercedPlan(part0, checkruntime.CompositeTypePlan{Kind: checkruntime.CompositeTypePlanValue, Value: checkruntime.CompositeTypeContext{Nodes: []checkruntime.CompositeTypeNode{checkruntime.CompositeTypeNode{TypeName: "billing.event_metadata", Kind: 44, ElementType: "", Child: 0, Fields: []int{1}, BoundProfile: checkruntime.RangeBoundContext{Nodes: []checkruntime.RangeBoundProfile{}}}, checkruntime.CompositeTypeNode{TypeName: "pg_catalog.int8", Kind: 3, ElementType: "", Child: 0, Fields: []int{}, BoundProfile: checkruntime.RangeBoundContext{Nodes: []checkruntime.RangeBoundProfile{checkruntime.RangeBoundProfile{TypeName: "pg_catalog.int8", Kind: 3, Comparison: 0, Canonical: 1, MissingComparison: true, ElementType: "", Child: 0, EnumLabels: "", EnumCount: -1, Fields: []checkruntime.RangeBoundField{}}}}}}}}), message0, true
 }
-func checkPublicDomainChecks0(value any) ([]CheckEvaluation, bool, bool) {
+func checkPublicDomainChecks0(value any) ([]checkEvaluation, bool, bool) {
 	cell, null := checkPublicCell(value)
 	given, ok := checkPublicOptional[public.EventId](cell, null)
 	if !ok {
 		return nil, false, false
 	}
-	results, err := EvaluatePublicEventIdDomainChecks(PublicEventIdCheckInput{Value: given})
+	results, err := evaluatePublicEventIdDomainChecksFrom(PublicEventIdCheckInput{Value: given})
 	if err != nil {
 		return nil, false, false
 	}
@@ -1838,45 +1719,45 @@ func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8
 }
 
 type billingEventsCheckInput struct {
-	Id       CheckOptional[EventId]
-	SourceId CheckOptional[public.EventId]
-	State    CheckOptional[EventState]
-	Metadata CheckOptional[checkruntime.CompositeValue]
+	Id       checkOptional[EventId]
+	SourceId checkOptional[public.EventId]
+	State    checkOptional[EventState]
+	Metadata checkOptional[checkruntime.CompositeValue]
 	eager    bool
 	messages map[string]checkReadNote
 	nulls    map[string]bool
 	filled   []string
 }
 type BillingEventsCheckInput struct {
-	Id       CheckOptional[EventId]
-	SourceId CheckOptional[public.EventId]
-	State    CheckOptional[EventState]
-	Metadata CheckOptional[*EventMetadata]
+	Id       pgsid.CheckValue[EventId]
+	SourceId pgsid.CheckValue[public.EventId]
+	State    pgsid.CheckValue[EventState]
+	Metadata pgsid.CheckValue[EventMetadata]
 	filled   []string
 }
 type publicEventIdCheckInput struct {
-	Value  CheckOptional[public.EventId]
+	Value  checkOptional[public.EventId]
 	eager  bool
 	nulls  map[string]bool
 	filled []string
 }
 type PublicEventIdCheckInput struct {
-	Value CheckOptional[public.EventId]
+	Value pgsid.CheckValue[public.EventId]
 }
-type CheckOptional[T any] struct {
+type checkOptional[T any] struct {
 	value T
 	set   bool
 	null  bool
 }
 
-func KnownCheckValue[T any](value T) CheckOptional[T] {
-	return CheckOptional[T]{value: value, set: true}
+func checkKnownValue[T any](value T) checkOptional[T] {
+	return checkOptional[T]{value: value, set: true}
 }
-func NullCheckValue[T any]() CheckOptional[T] {
-	return CheckOptional[T]{set: true, null: true}
+func checkNullValue[T any]() checkOptional[T] {
+	return checkOptional[T]{set: true, null: true}
 }
 
-type CheckEvaluation struct {
+type checkEvaluation struct {
 	owner, constraint         string
 	value                     pgsid.Null[bool]
 	failure                   pgsid.CheckFailure
@@ -1888,44 +1769,56 @@ type CheckEvaluation struct {
 	planned                   bool
 }
 
-func (e CheckEvaluation) Owner() string {
+func (e checkEvaluation) Owner() string {
 	return e.owner
 }
-func (e CheckEvaluation) Constraint() string {
+func (e checkEvaluation) Constraint() string {
 	return e.constraint
 }
-func (e CheckEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
+func (e checkEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
 	return e.value, e.failure
 }
-func (e CheckEvaluation) Relation() (string, bool) {
+func (e checkEvaluation) Relation() (string, bool) {
 	return e.relation, e.named
 }
-func EvaluateBillingEventsConstraints(input BillingEventsCheckInput) ([]CheckEvaluation, error) {
+func evaluateBillingEventsConstraintsFrom(input BillingEventsCheckInput) ([]checkEvaluation, error) {
 	nulls := map[string]bool{}
-	checkGiven(nulls, "id", input.Id)
-	checkGiven(nulls, "source_id", input.SourceId)
-	checkGiven(nulls, "state", input.State)
-	field0, message0, ok := checkPublicContainer(checkPublicPointer(input.Metadata), func(value EventMetadata) (checkruntime.CompositeValue, checkReadNote, bool) {
+	checkGiven(nulls, "id", checkFrom(input.Id))
+	checkGiven(nulls, "source_id", checkFrom(input.SourceId))
+	checkGiven(nulls, "state", checkFrom(input.State))
+	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.Metadata)), func(value EventMetadata) (checkruntime.CompositeValue, checkReadNote, bool) {
 		return checkPublicComposite0(value)
 	})
 	if !ok {
 		return nil, checkMalformed("metadata")
 	}
-	return evaluateBillingEventsConstraints(billingEventsCheckInput{Id: input.Id, SourceId: input.SourceId, State: input.State, Metadata: field0, eager: true, messages: map[string]checkReadNote{"metadata": message0}, nulls: nulls, filled: checkFilled(input.filled, []string{})})
+	return evaluateBillingEventsConstraints(billingEventsCheckInput{Id: checkFrom(input.Id), SourceId: checkFrom(input.SourceId), State: checkFrom(input.State), Metadata: field0, eager: true, messages: map[string]checkReadNote{"metadata": message0}, nulls: nulls, filled: checkFilled(input.filled, []string{})})
 }
-func EvaluateBillingEventsChecks(input BillingEventsCheckInput) ([]CheckEvaluation, error) {
-	return checkChecksAlone(EvaluateBillingEventsConstraints(input))
+func evaluateBillingEventsChecksFrom(input BillingEventsCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluateBillingEventsConstraintsFrom(input))
 }
-func EvaluatePublicEventIdDomainConstraints(input PublicEventIdCheckInput) ([]CheckEvaluation, error) {
+func EvaluateBillingEventsConstraints(input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluateBillingEventsConstraintsFrom(input))
+}
+func EvaluateBillingEventsChecks(input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluateBillingEventsChecksFrom(input))
+}
+func evaluatePublicEventIdDomainConstraintsFrom(input PublicEventIdCheckInput) ([]checkEvaluation, error) {
 	nulls := map[string]bool{}
-	checkGiven(nulls, "value", input.Value)
-	return evaluatePublicEventIdDomainConstraints(publicEventIdCheckInput{Value: input.Value, eager: true, nulls: nulls})
+	checkGiven(nulls, "value", checkFrom(input.Value))
+	return evaluatePublicEventIdDomainConstraints(publicEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
 }
-func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) ([]CheckEvaluation, error) {
-	return checkChecksAlone(EvaluatePublicEventIdDomainConstraints(input))
+func evaluatePublicEventIdDomainChecksFrom(input PublicEventIdCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluatePublicEventIdDomainConstraintsFrom(input))
 }
-func evaluateBillingEventsConstraints(row billingEventsCheckInput) ([]CheckEvaluation, error) {
-	var unreadChecks []CheckEvaluation
+func EvaluatePublicEventIdDomainConstraints(input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluatePublicEventIdDomainConstraintsFrom(input))
+}
+func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluatePublicEventIdDomainChecksFrom(input))
+}
+func evaluateBillingEventsConstraints(row billingEventsCheckInput) ([]checkEvaluation, error) {
+	var unreadChecks []checkEvaluation
 	if row.State.set {
 		fault := func() *checkReadFault {
 			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, false, []string{"pending", "paid"}))
@@ -1958,15 +1851,15 @@ func evaluateBillingEventsConstraints(row billingEventsCheckInput) ([]CheckEvalu
 			unreadChecks = append(unreadChecks, ev)
 		}
 	}
-	bodyRes, bodyErr := func() ([]CheckEvaluation, error) {
-		return checkColumns{"id", "source_id", "state", "metadata"}.readFirst(checkRelation("events", true, []CheckEvaluation{checkNotNull(row.nulls, row.filled, "billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint")}), nil)
+	bodyRes, bodyErr := func() ([]checkEvaluation, error) {
+		return checkColumns{"id", "source_id", "state", "metadata"}.readFirst(checkRelation("events", true, []checkEvaluation{checkNotNull(row.nulls, row.filled, "billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint")}), nil)
 	}()
 	return checkColumns{"id", "source_id", "state", "metadata"}.readFirst(checkUnreadMerge(unreadChecks, bodyRes, bodyErr))
 }
-func evaluateBillingEventsChecks(row billingEventsCheckInput) ([]CheckEvaluation, error) {
+func evaluateBillingEventsChecks(row billingEventsCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluateBillingEventsConstraints(row))
 }
-func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]CheckEvaluation, error) {
+func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]checkEvaluation, error) {
 	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
@@ -1981,23 +1874,23 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]Chec
 	if err != nil {
 		return nil, err
 	}
-	return checkDomainOrder([]CheckEvaluation{}, []CheckEvaluation{checkNotNull(row.nulls, nil, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values"), check0}), nil
+	return checkDomainOrder([]checkEvaluation{}, []checkEvaluation{checkNotNull(row.nulls, nil, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values"), check0}), nil
 }
-func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]CheckEvaluation, error) {
+func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]checkEvaluation, error) {
 	return checkChecksAlone(evaluatePublicEventIdDomainConstraints(row))
 }
 func ValidateBillingEventsChecks(input BillingEventsCheckInput) pgsid.CheckValidationFailure {
-	return checkRowFailure([]string{"id", "source_id", "state", "metadata"}, checkStage{domain: "event_id", column: "source_id", evaluate: func() ([]CheckEvaluation, error) {
-		return EvaluatePublicEventIdDomainConstraints(PublicEventIdCheckInput{Value: input.SourceId})
-	}}, checkStage{evaluate: func() ([]CheckEvaluation, error) {
-		return EvaluateBillingEventsConstraints(input)
+	return checkRowFailure([]string{"id", "source_id", "state", "metadata"}, checkStage{domain: "event_id", column: "source_id", evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventIdDomainConstraintsFrom(PublicEventIdCheckInput{Value: input.SourceId})
+	}}, checkStage{evaluate: func() ([]checkEvaluation, error) {
+		return evaluateBillingEventsConstraintsFrom(input)
 	}})
 }
 func ValidateBillingEventsRow(row Events) pgsid.CheckValidationFailure {
-	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: KnownCheckValue(row.Id), SourceId: KnownCheckValue(row.SourceId), State: KnownCheckValue(row.State), Metadata: KnownCheckValue(row.Metadata)})
+	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOf(row.Metadata)})
 }
 func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]CheckEvaluation, error) {
-		return EvaluatePublicEventIdDomainConstraints(input)
+	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventIdDomainConstraintsFrom(input)
 	}})
 }

@@ -645,65 +645,70 @@ it('validates public tsquery range, array, record and nested range inputs with n
         .filter((c) => c.family === family)
         .map((c) =>
           go.composite(
-            go.ident(`PublicOwnedRange${family}CheckInput`),
-            Object.entries(c.row).map(([name, input]) => {
-              let value: GoExpression
-              if (['v', 'w', 'm', 'items', 'bundle'].includes(name)) {
-                if (input.kind === 'Null')
-                  value = go.call(
-                    runtime(
+            go.ident(`publicOwnedRange${family}CheckInput`),
+            Object.entries(c.row)
+              .map(([name, input]) => {
+                let value: GoExpression
+                if (['v', 'w', 'm', 'items', 'bundle'].includes(name)) {
+                  if (input.kind === 'Null')
+                    value = go.call(
+                      runtime(
+                        name === 'v' || name === 'w'
+                          ? 'RangeNull'
+                          : name === 'm'
+                            ? 'MultirangeNull'
+                            : name === 'items'
+                              ? 'ArrayNull'
+                              : 'CompositeNull',
+                      ),
+                      [],
+                    )
+                  else if (input.kind === 'Value')
+                    value =
                       name === 'v' || name === 'w'
-                        ? 'RangeNull'
+                        ? rangeGoInput(input.value as RangeInputPayload)
                         : name === 'm'
-                          ? 'MultirangeNull'
+                          ? multirangeGoInput(input.value as MultirangeInputPayload)
                           : name === 'items'
-                            ? 'ArrayNull'
-                            : 'CompositeNull',
+                            ? arrayGoInput(input.value as OwnedArrayInputPayload)
+                            : compositeGoInput(input.value as CompositeInputPayload)
+                  else throw new Error('Unsupported public range state')
+                } else if (input.kind === 'Null')
+                  value = go.call(
+                    go.ident(
+                      name === 'seed' ? 'nullInt' : name === 'bypass' ? 'nullBool' : 'nullStr',
                     ),
                     [],
                   )
                 else if (input.kind === 'Value')
                   value =
-                    name === 'v' || name === 'w'
-                      ? rangeGoInput(input.value as RangeInputPayload)
-                      : name === 'm'
-                        ? multirangeGoInput(input.value as MultirangeInputPayload)
-                        : name === 'items'
-                          ? arrayGoInput(input.value as OwnedArrayInputPayload)
-                          : compositeGoInput(input.value as CompositeInputPayload)
-                else throw new Error('Unsupported public range state')
-              } else if (input.kind === 'Null')
-                value = go.call(go.ident(name === 'seed' ? 'nullInt' : 'nullStr'), [])
-              else if (input.kind === 'Value')
-                value = go.call(
-                  go.ident(name === 'seed' ? 'intPtr' : name === 'bypass' ? 'boolPtr' : 'strPtr'),
-                  [
                     name === 'seed'
-                      ? go.number(input.value as bigint)
+                      ? go.call(go.ident('int64'), [go.number(input.value as bigint)])
                       : name === 'bypass'
                         ? go.ident(String(input.value))
-                        : go.string(String(input.value)),
-                  ],
+                        : go.string(String(input.value))
+                else throw new Error('Unsupported primitive state')
+                return go.keyValue(
+                  name
+                    .split('_')
+                    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+                    .join(''),
+                  input.kind === 'Null' && !['v', 'w', 'm', 'items', 'bundle'].includes(name)
+                    ? value
+                    : go.call(go.ident('checkKnownValue'), [value]),
                 )
-              else throw new Error('Unsupported primitive state')
-              return go.keyValue(
-                name
-                  .split('_')
-                  .map((part) => part[0]!.toUpperCase() + part.slice(1))
-                  .join(''),
-                go.call(go.ident('KnownCheckValue'), [value]),
-              )
-            }),
+              })
+              .concat([go.keyValue('eager', go.ident('true'))]),
           ),
         )
       const binding = goFixtureBinding(
-        go.composite(go.slice(go.ident(`PublicOwnedRange${family}CheckInput`)), rows),
+        go.composite(go.slice(go.ident(`publicOwnedRange${family}CheckInput`)), rows),
         'row',
       )
       return go.function(
         `getRows${family}`,
         [],
-        [{ type: go.slice(go.ident(`PublicOwnedRange${family}CheckInput`)) }],
+        [{ type: go.slice(go.ident(`publicOwnedRange${family}CheckInput`)) }],
         [...binding.statements, go.return(binding.expression)],
       )
     })
@@ -727,22 +732,20 @@ it('validates public tsquery range, array, record and nested range inputs with n
           .map((part) => part[0]!.toUpperCase() + part.slice(1))
           .join(''),
       )
-      return `{snapshot:=func(row PublicOwnedRange${family}CheckInput)[]byte{encoded,_:=json.Marshal([]any{${fields.map((field) => `row.${field}.value,row.${field}.set,row.${field}.null`).join(',')}});return encoded}
-      rows:=getRows${family}();results:=[]map[string]CheckEvaluation{};for _,row:=range rows{before:=snapshot(row);values:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := EvaluatePublicOwnedRange${family}Checks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};after:=snapshot(row);if !bytes.Equal(before,after){t.Fatal("mutated public row",${family})};results=append(results,values)}
+      return `{snapshot:=func(row publicOwnedRange${family}CheckInput)[]byte{encoded,_:=json.Marshal([]any{${fields.map((field) => `row.${field}.value,row.${field}.set,row.${field}.null`).join(',')}});return encoded}
+      rows:=getRows${family}();results:=[]map[string]checkEvaluation{};for _,row:=range rows{before:=snapshot(row);values:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedRange${family}Checks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};after:=snapshot(row);if !bytes.Equal(before,after){t.Fatal("mutated public row",${family})};results=append(results,values)}
       ${familyCases.flatMap((c, index) => Object.entries(c.expected).map(([name, outcome]) => `if r${outcome.kind === 'Null' ? ',ok' : ''}:=results[${index}]["${name}"];${outcome.kind === 'Unknown' ? 'resultDecided(r)' : outcome.kind === 'Error' ? `!resultDecided(r)||resultCode(r)!="${outcome.value.state.toString(36).toUpperCase().padStart(5, '0')}"` : outcome.kind === 'Null' ? '!ok||resultKind(r)!="value"||resultValid(r)' : `resultKind(r)!="value"||!resultValid(r)||resultTrue(r)!=${outcome.kind === 'True'}`}{t.Fatalf("${family}/${index}/${name}: %+v",r)}`)).join('\n')}
-      row:=getRows${family}()[0];v:=row.V.value;v.Value.Support=checkruntime.RangeSupport{Comparison:1,Canonical:2};row.V=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := EvaluatePublicOwnedRange${family}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint()=="ordered"&&(!resultDecided(c)||!resultValid(c)||!resultTrue(c)){t.Fatal("caller support overrode compiled range",${family},c)}}
-      for field:=0;field<4;field++{for defect:=0;defect<3;defect++{row:=getRows${family}()[0];var element checkruntime.ArrayElement;name:="";switch field{case 0:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementRange,Range:row.V.value.Value};name="ordered";case 1:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementMultirange,Multirange:row.M.value.Value};name="contained";case 2:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementArray,Array:row.Items.value.Value};name="located";case 3:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementComposite,Composite:row.Bundle.value.Value};name="projected"};if !corruptQuery(&element,defect){t.Fatal("no document in public fixture",${family},field)};switch field{case 0:value:=row.V.value;value.Value=element.Range;row.V=KnownCheckValue(value);case 1:value:=row.M.value;value.Value=element.Multirange;row.M=KnownCheckValue(value);case 2:value:=row.Items.value;value.Value=element.Array;row.Items=KnownCheckValue(value);case 3:value:=row.Bundle.value;value.Value=element.Composite;row.Bundle=KnownCheckValue(value)};before:=snapshot(row);for _,c:=range func() []CheckEvaluation {r, e := EvaluatePublicOwnedRange${family}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()==name&&resultDecided(c){t.Fatal("invalid nested document accepted",${family},field,defect,c)}};after:=snapshot(row);if !bytes.Equal(before,after){t.Fatal("mutated invalid public row",${family},field,defect)};row.Bypass=KnownCheckValue(boolPtr(true));for _,c:=range func() []CheckEvaluation {r, e := EvaluatePublicOwnedRange${family}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()==name&&resultDecided(c){t.Fatal("guard decided around an unread document",${family},field,defect,c)};if resultDecided(c)&&(!resultValid(c)||!resultTrue(c)){t.Fatal("bypassed row refused",${family},field,defect,c)}}}}
+      row:=getRows${family}()[0];v:=row.V.value;v.Value.Support=checkruntime.RangeSupport{Comparison:1,Canonical:2};row.V=checkKnownValue(v);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedRange${family}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint()=="ordered"&&(!resultDecided(c)||!resultValid(c)||!resultTrue(c)){t.Fatal("caller support overrode compiled range",${family},c)}}
+      for field:=0;field<4;field++{for defect:=0;defect<3;defect++{row:=getRows${family}()[0];var element checkruntime.ArrayElement;name:="";switch field{case 0:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementRange,Range:row.V.value.Value};name="ordered";case 1:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementMultirange,Multirange:row.M.value.Value};name="contained";case 2:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementArray,Array:row.Items.value.Value};name="located";case 3:element=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementComposite,Composite:row.Bundle.value.Value};name="projected"};if !corruptQuery(&element,defect){t.Fatal("no document in public fixture",${family},field)};switch field{case 0:value:=row.V.value;value.Value=element.Range;row.V=checkKnownValue(value);case 1:value:=row.M.value;value.Value=element.Multirange;row.M=checkKnownValue(value);case 2:value:=row.Items.value;value.Value=element.Array;row.Items=checkKnownValue(value);case 3:value:=row.Bundle.value;value.Value=element.Composite;row.Bundle=checkKnownValue(value)};before:=snapshot(row);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedRange${family}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()==name&&resultDecided(c){t.Fatal("invalid nested document accepted",${family},field,defect,c)}};after:=snapshot(row);if !bytes.Equal(before,after){t.Fatal("mutated invalid public row",${family},field,defect)};row.Bypass=checkKnownValue(true);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedRange${family}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()==name&&resultDecided(c){t.Fatal("guard decided around an unread document",${family},field,defect,c)};if resultDecided(c)&&(!resultValid(c)||!resultTrue(c)){t.Fatal("bypassed row refused",${family},field,defect,c)}}}}
       }`
     })
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";"bytes";"encoding/json";checkruntime "tsquery-ranges/checkrust/checkruntime")
-func boolPtr(v bool)*bool{return &v}
-func strPtr(v string)*string{return &v}
-func intPtr(v int64)*int64{return &v}
-func nullInt()*int64{return nil}
-func nullStr()*string{return nil}
+func nullInt()checkOptional[int64]{return checkNullValue[int64]()}
+func nullStr()checkOptional[string]{return checkNullValue[string]()}
+func nullBool()checkOptional[bool]{return checkNullValue[bool]()}
 func corruptQuery(value *checkruntime.ArrayElement,defect int)bool{
 switch value.Kind{
 case checkruntime.ArrayElementTsquery:switch defect{case 0:value.Tsquery.NativeBytes=-2;case 1:value.Tsquery.Nodes[0].Text="a\\x00";case 2:value.Tsquery.Root=999};return true

@@ -213,7 +213,7 @@ it('shares one evaluator among packages whose checks use different parts of it',
   expect(evaluators).toEqual(['generated/schema/pgsid/checkrust'])
   expect(checks).toEqual([
     'generated/expressions/names',
-    'generated/queries/pgsid/pgx',
+    'generated/queries/internal/pgsidcheck',
     'generated/schema/docs',
     'generated/schema/public',
     'generated/schema/times',
@@ -232,7 +232,7 @@ it('shares one evaluator among packages whose checks use different parts of it',
     expect(built.state.artifacts[path]?.content, path).toBe(content)
 
   // Each check's answer for each value is the server's, from the schema's package and from the
-  // query helpers.
+  // query helpers, which only a package beneath the queries' directory may import.
   const db = await PGlite.create()
   const cases: { name: string; go: string; accepted: boolean }[] = []
   try {
@@ -255,7 +255,7 @@ it('shares one evaluator among packages whose checks use different parts of it',
         const field = column[0]!.toUpperCase() + column.slice(1)
         cases.push({
           name: `${table} ${text}`,
-          go: `answer(PACKAGE.Evaluate${name}Checks(PACKAGE.${name}CheckInput{${field}: PACKAGE.KnownCheckValue(${go.replace('TEXT', JSON.stringify(text))})}))`,
+          go: `answer(PACKAGE.Evaluate${name}Checks(PACKAGE.${name}CheckInput{${field}: pgsid.KnownCheckValue(${go.replace('TEXT', JSON.stringify(text))})}))`,
           accepted,
         })
       }
@@ -270,9 +270,9 @@ it('shares one evaluator among packages whose checks use different parts of it',
         `{${JSON.stringify(`${owner}: ${name}`)}, ${go.replaceAll('PACKAGE', owner)}, ${JSON.stringify(String(accepted))}},`,
     ),
   )
-  await mkdir(join(project, 'answers'))
+  await mkdir(join(project, 'generated/queries/answers'))
   await writeFile(
-    join(project, 'answers/answers_test.go'),
+    join(project, 'generated/queries/answers/answers_test.go'),
     `package answers
 
 import (
@@ -283,7 +283,7 @@ import (
 
 	expressions "example.com/app/generated/expressions/names"
 	"example.com/app/generated/schema/pgsid"
-	helpers "example.com/app/generated/queries/pgsid/pgx"
+	helpers "example.com/app/generated/queries/internal/pgsidcheck"
 	"example.com/app/generated/schema/docs"
 	"example.com/app/generated/schema/public"
 	"example.com/app/generated/schema/times"
@@ -341,7 +341,7 @@ ${answers.join('\n')}
 }
 `,
   )
-  await run('go', ['test', '-mod=mod', '-count=1', './answers'], project)
+  await run('go', ['test', '-mod=mod', '-count=1', './generated/queries/answers'], project)
 
   // Each part is there because a check uses it.
   const packages = await goPackages(join(project, 'generated/schema/pgsid/checkrust'))
@@ -383,7 +383,7 @@ describe('places the evaluator in every output layout', () => {
       name: 'queries alone',
       go: '      queries: { out: { queries: generated/queries } }\n',
       evaluators: ['generated/queries/pgsid/checkrust'],
-      checks: ['generated/queries/pgsid/pgx'],
+      checks: ['generated/queries/internal/pgsidcheck'],
     },
     {
       name: 'expressions alone',
@@ -397,7 +397,7 @@ describe('places the evaluator in every output layout', () => {
       queries: { out: { queries: app/queries } }
 `,
       evaluators: ['db/schema/pgsid/checkrust'],
-      checks: ['app/queries/pgsid/pgx', 'db/schema/public'],
+      checks: ['app/queries/internal/pgsidcheck', 'db/schema/public'],
     },
     {
       name: 'a schema and queries in modules of their own',
@@ -409,7 +409,11 @@ describe('places the evaluator in every output layout', () => {
         'example.com/app': { directory: 'app', requires: ['example.com/db'] },
       },
       evaluators: ['db/schema/pgsid/checkrust'],
-      checks: ['app/more/pgsid/pgx', 'app/queries/pgsid/pgx', 'db/schema/public'],
+      checks: [
+        'app/more/internal/pgsidcheck',
+        'app/queries/internal/pgsidcheck',
+        'db/schema/public',
+      ],
     },
     {
       name: 'queries and expressions in one directory',
@@ -417,7 +421,7 @@ describe('places the evaluator in every output layout', () => {
       expressions: { out: { expressions: generated } }
 `,
       evaluators: ['generated/pgsid/checkrust'],
-      checks: ['generated/names', 'generated/pgsid/pgx'],
+      checks: ['generated/internal/pgsidcheck', 'generated/names'],
     },
     {
       name: 'queries and expressions in directories of one module',
@@ -427,8 +431,8 @@ describe('places the evaluator in every output layout', () => {
       evaluators: ['generated/expressions/pgsid/checkrust'],
       checks: [
         'generated/expressions/names',
-        'generated/more/pgsid/pgx',
-        'generated/queries/pgsid/pgx',
+        'generated/more/internal/pgsidcheck',
+        'generated/queries/internal/pgsidcheck',
       ],
     },
     {
@@ -441,14 +445,18 @@ describe('places the evaluator in every output layout', () => {
         'example.com/lib': { directory: 'lib' },
       },
       evaluators: ['app/more/pgsid/checkrust', 'lib/expressions/pgsid/checkrust'],
-      checks: ['app/more/pgsid/pgx', 'app/queries/pgsid/pgx', 'lib/expressions/names'],
+      checks: [
+        'app/more/internal/pgsidcheck',
+        'app/queries/internal/pgsidcheck',
+        'lib/expressions/names',
+      ],
     },
     {
       name: 'queries hidden in internal directories',
       go: `      queries: { out: { queries: a/internal/queries, more: b/internal/more } }
 `,
       evaluators: ['a/internal/queries/pgsid/checkrust', 'b/internal/more/pgsid/checkrust'],
-      checks: ['a/internal/queries/pgsid/pgx', 'b/internal/more/pgsid/pgx'],
+      checks: ['a/internal/queries/internal/pgsidcheck', 'b/internal/more/internal/pgsidcheck'],
     },
     {
       name: 'queries hidden in an internal directory beside expressions that are not',
@@ -456,7 +464,7 @@ describe('places the evaluator in every output layout', () => {
       expressions: { out: { expressions: b/expressions } }
 `,
       evaluators: ['b/expressions/pgsid/checkrust'],
-      checks: ['a/internal/queries/pgsid/pgx', 'b/expressions/names'],
+      checks: ['a/internal/queries/internal/pgsidcheck', 'b/expressions/names'],
     },
   ]
   it.each(cases)(

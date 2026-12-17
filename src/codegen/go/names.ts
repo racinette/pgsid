@@ -64,8 +64,8 @@ export const assertUniqueGoNames = (
 
 export class GeneratedGoNameCollisionError extends Error {}
 
-// The names a Go package's generated files declare, each object's distinct from every other's and
-// from the names the CHECK runtime declares beside them: a package declares a name once.
+// The names a Go package's generated files make from user objects, each distinct from every
+// other's: a package declares a name once.
 export const assertUniqueGoPackageNames = (
   names: readonly { source: string; generated: string }[],
   directory: string,

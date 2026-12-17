@@ -60,7 +60,9 @@ import (
  "context"
  "errors"
  "testing"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -91,25 +93,25 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
  var position ${type === 'xid8' ? 'uint64' : 'uint32'}=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
  var domainPosition schema.NestedEdge=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
- input:=pgsid.PublicIdentifierWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicIdentifierWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("public identifier CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("public identifier CHECK did not reject wrong wire bytes")}
  var changed ${type === 'xid8' ? 'uint64' : 'uint32'}=126
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("changed identifier kept the old wire bytes")}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(changed)
+ if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("changed identifier kept the old wire bytes")}
 }
 `,
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-        goCheckResultHelpers('pgsidpgx'),
+        join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+        goCheckResultHelpers('pgsidcheck'),
       )
       await writeFile(
-        join(root, 'generated/queries/pgsid/pgx/identifier_payload_test.go'),
-        `package pgsidpgx
+        join(root, 'generated/queries/internal/pgsidcheck/identifier_payload_test.go'),
+        `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
@@ -117,18 +119,18 @@ import (
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
  input:=publicIdentifierWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.${type === 'xid8' ? 'MakeXid8Bits(-1)' : type === 'xid' ? 'MakeXidValue(4294967295)' : 'MakeCidValue(4294967295)'}),
-  DomainPosition:KnownCheckValue(checkruntime.${type === 'xid8' ? 'MakeXid8Bits(-1)' : type === 'xid' ? 'MakeXidValue(4294967295)' : 'MakeCidValue(4294967295)'}),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.${type === 'xid8' ? 'MakeXid8Bits(-1)' : type === 'xid' ? 'MakeXidValue(4294967295)' : 'MakeCidValue(4294967295)'}),
+  DomainPosition:checkKnownValue(checkruntime.${type === 'xid8' ? 'MakeXid8Bits(-1)' : type === 'xid' ? 'MakeXidValue(4294967295)' : 'MakeCidValue(4294967295)'}),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value=checkruntime.${type === 'xid8' ? 'Xid8' : type === 'xid' ? 'Xid' : 'Cid'}Value{}
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero oid wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
@@ -137,13 +139,13 @@ func TestStoredPayloadStillValidates(t *testing.T) {
      ? ''
      : `for _,invalid:=range []int64{-1,4294967296} {
   input.Position.value=checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}Value{Kind:checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}ValueValue,Value:invalid}
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
+  for _,check:=range func() []checkEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
    if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid identifier carrier became definite",invalid)}
   }
  }`
  }
  input.Position.value=checkruntime.${type === 'xid8' ? 'MakeXid8Bits(126)' : type === 'xid' ? 'MakeXidValue(126)' : 'MakeCidValue(126)'}
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range func() []checkEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {panic(e)}; return r}() {
   if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed oid units did not reject wrong wire bytes")}
  }
 
@@ -154,7 +156,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
       )
       await writeGoEvaluatorFor(
         built,
-        join(root, 'generated/queries/pgsid/pgx/identifier_payload_test.go'),
+        join(root, 'generated/queries/internal/pgsidcheck/identifier_payload_test.go'),
       )
       await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
         (error: { stdout: string; stderr: string }) => {

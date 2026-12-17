@@ -58,13 +58,14 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingPathDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -90,51 +91,53 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  position:=values.Path{Points:[]values.Point{{},{X:3,Y:4}}}
  domainPosition:=schema.NestedEdge(position)
- input:=pgsid.PublicPathWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicPathWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicPathWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicPathWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicPathWritesChecks(input);err==nil {t.Fatal("public path CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicPathWritesChecks(input);err==nil {t.Fatal("public path CHECK did not reject wrong wire bytes")}
  moved:=values.Path{Points:[]values.Point{{X:1},{X:3,Y:4}}}
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&moved)
- if err:=pgsid.ValidatePublicPathWritesChecks(input);err==nil {t.Fatal("changed path coordinate kept the old wire bytes")}
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(moved)
+ if err:=pgsidcheck.ValidatePublicPathWritesChecks(input);err==nil {t.Fatal("changed path coordinate kept the old wire bytes")}
 }
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/path_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/path_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  input:=publicPathWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakePathValue(checkruntime.PathPayload{Closed:false,Points:[]checkruntime.PointPayload{{X:0,Y:0,WireKnown:true},{X:0x4008000000000000,Y:0x4010000000000000,WireKnown:true}}})),
-  DomainPosition:KnownCheckValue(checkruntime.MakePathValue(checkruntime.PathPayload{Closed:false,Points:[]checkruntime.PointPayload{{X:0,Y:0,WireKnown:true},{X:0x4008000000000000,Y:0x4010000000000000,WireKnown:true}}})),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakePathValue(checkruntime.PathPayload{Closed:false,Points:[]checkruntime.PointPayload{{X:0,Y:0,WireKnown:true},{X:0x4008000000000000,Y:0x4010000000000000,WireKnown:true}}})),
+  DomainPosition:checkKnownValue(checkruntime.MakePathValue(checkruntime.PathPayload{Closed:false,Points:[]checkruntime.PointPayload{{X:0,Y:0,WireKnown:true},{X:0x4008000000000000,Y:0x4010000000000000,WireKnown:true}}})),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPathWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicPathWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPathWritesChecks(input) }});err==nil {t.Fatal("portable path CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicPathWritesChecks(input) }});err==nil {t.Fatal("portable path CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value.Value.Points[0].WireKnown=false
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPathWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicPathWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable path wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing path wire constraint")}
  input.Position.value.Value.Points[0].WireKnown=true
  input.Position.value.Value.Points[0].X=0x3ff0000000000000
  wireChecks=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPathWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range checksOf(evaluatePublicPathWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultKind(check)!="value" || !resultValid(check) || resultTrue(check) {t.Fatal("changed path coordinate did not produce its definite wire comparison")}}
  }
  if wireChecks!=1 {t.Fatal("missing path wire constraint")}
@@ -143,7 +146,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/path_payload_test.go'))
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/internal/pgsidcheck/path_payload_test.go'),
+    )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

@@ -226,7 +226,7 @@ it('preserves exact int8 values through table and domain validators', async () =
         Object.entries(row)
           .map(([name, value]) => {
             const type = name === 'small' ? 'int32' : name === 'flag' ? 'bool' : 'int64'
-            return `${name[0]!.toUpperCase() + name.slice(1)}: ${value === null ? `NullCheckValue[*${type}]()` : `KnownCheckValue(ptr(${type}(${value})))`}`
+            return `${name[0]!.toUpperCase() + name.slice(1)}: ${value === null ? `pgsid.NullCheckValue[${type}]()` : `pgsid.KnownCheckValue(${type}(${value}))`}`
           })
           .join(', ') +
         '}',
@@ -240,7 +240,7 @@ it('preserves exact int8 values through table and domain validators', async () =
     const domainRows = rows.map((row) =>
       row.amount === undefined
         ? 'PublicPositiveBigintCheckInput{}'
-        : `PublicPositiveBigintCheckInput{Value: ${row.amount === null ? 'NullCheckValue[*int64]()' : `KnownCheckValue(ptr(int64(${row.amount})))`}}`,
+        : `PublicPositiveBigintCheckInput{Value: ${row.amount === null ? 'pgsid.NullCheckValue[int64]()' : `pgsid.KnownCheckValue(int64(${row.amount}))`}}`,
     )
     const domainAssertions = rows.map(
       (row, index) =>
@@ -249,16 +249,15 @@ it('preserves exact int8 values through table and domain validators', async () =
     await writeFile(
       join(directory, 'checks_test.go'),
       `package checks
-import "testing"
-func ptr[T any](value T)*T{return &value}
+import ("testing";pgsid "int8-production/pgsid")
 func TestInt8(t *testing.T){
 rows:=[]PublicInt8ChecksCheckInput{${goRows.join(', ')}}
-results:=[]map[string]CheckEvaluation{}
-for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := EvaluatePublicInt8ChecksChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
+results:=[]map[string]pgsid.CheckEvaluation{}
+for _,row:=range rows{values:=map[string]pgsid.CheckEvaluation{};for _,check:=range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicInt8ChecksChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 domainRows:=[]PublicPositiveBigintCheckInput{${domainRows.join(', ')}}
-domainResults:=[]CheckEvaluation{}
-for _,row:=range domainRows{domainResults=append(domainResults,func() []CheckEvaluation {r, e := EvaluatePublicPositiveBigintDomainChecks(row); if e != nil {panic(e)}; return r}()[0])}
+domainResults:=[]pgsid.CheckEvaluation{}
+for _,row:=range domainRows{domainResults=append(domainResults,func() []pgsid.CheckEvaluation {r, e := EvaluatePublicPositiveBigintDomainChecks(row); if e != nil {panic(e)}; return r}()[0])}
 ${domainAssertions.join('\n')}
 }`,
     )

@@ -1209,6 +1209,24 @@ expression handled and another not; the suites mostly take one feature at a time
       `pgsid_numeric_result`, `pgsid_numeric_error`, `result`, `option`, `string`, `vec`, `box`,
       `sync` and `default`, enums `send` and `from`, and domains `some`, `none`, `ok`, `err`,
       `uint8_array`, `pgsid_json` and `pgsid_numeric` used by a table's columns.
+- [x] Found by the release walk-through: each Go schema package declared the CHECK runtime beside the
+      tables' types (`CheckEvaluation`, `CheckOptional`, `KnownCheckValue`, `NullCheckValue`,
+      `CheckInputError`, `EvalValue`, `SqlText`, the parameter readings and the rest), so a table
+      could not take those names, and the query plumbing was exported from the user's package. The
+      CHECK API is now the value package's: `pgsid.CheckValue[T]` with `KnownCheckValue`,
+      `NullCheckValue`, `CheckValueOf` and `CheckValueOfNull`, `pgsid.CheckEvaluation` (made only
+      by its constructors), `pgsid.CheckInputError`, `pgsid.ParameterError` and
+      `pgsid.ParameterReadingError`. A schema package declares only its objects' types and
+      validators, and its evaluator internals unexported. The checks a query output's statements
+      read through live in `<queries out>/internal/pgsidcheck`, which Go lets only that output's
+      packages import; a query or expression path landing on it, or on `pgsid/`, is reported as
+      `reserved-output-path` and nothing is written. A CHECK input takes the column's Go type, not
+      its nullable form, so it is left out, NULL or a value, each one way, as Rust's `CheckValue`
+      is; a nil slice, map, pointer or interface is NULL, as pgx sends it. The Go collision check
+      keeps only clashes between names made from user objects. Tables named as every former
+      runtime name generate, vet and validate; every Go suite moved to the new API. Still open:
+      a CHECK on an `oidvector` or `int2vector` column exposes the evaluator's
+      `checkruntime.ArrayValue` in the exported input.
 
 ## After the release (not planned)
 

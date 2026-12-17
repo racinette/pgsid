@@ -58,12 +58,16 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
+ values "example.com/pgsid-fixture/generated/schema/pgsid"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 type recordingMoneyDB struct {
- pgsid.DBTX
+ pgsidpgx.DBTX
  arguments []any
  calls int
  failure error
@@ -89,15 +93,15 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0}
  var position string=" 00 "
  var domainPosition schema.NestedEdge="0"
- input:=pgsid.PublicMoneyWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidatePublicMoneyWritesChecks(input);err!=nil {t.Fatal(err)}
+ input:=pgsidcheck.PublicMoneyWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
+ if err:=pgsidcheck.ValidatePublicMoneyWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidatePublicMoneyWritesChecks(input);err==nil {t.Fatal("public money CHECK did not reject wrong wire bytes")}
+ input.Expected=values.KnownCheckValue(wrong)
+ if err:=pgsidcheck.ValidatePublicMoneyWritesChecks(input);err==nil {t.Fatal("public money CHECK did not reject wrong wire bytes")}
  var amount string="1.25"
- input.Expected=pgsid.KnownCheckValue(&wire)
- input.Position=pgsid.KnownCheckValue(&amount)
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicMoneyWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ input.Expected=values.KnownCheckValue(wire)
+ input.Position=values.KnownCheckValue(amount)
+ for _,check:=range checksOf(pgsidcheck.EvaluatePublicMoneyWritesChecks(input)) {
   _,failure:=check.Result();_,sql:=failure.(interface{SQLState() string})
   if check.Constraint()=="position_wire" && (failure==nil || sql) {t.Fatal("nonzero money text was read without the session's monetary locale")}
  }
@@ -105,36 +109,38 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/money_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/money_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,125}
  input:=publicMoneyWritesCheckInput{
-  Position:KnownCheckValue(checkruntime.MakeMoneyValue(125)),
-  DomainPosition:KnownCheckValue(checkruntime.MakeMoneyValue(125)),
-  Expected:KnownCheckValue(&wire),
+  Position:checkKnownValue(checkruntime.MakeMoneyValue(125)),
+  DomainPosition:checkKnownValue(checkruntime.MakeMoneyValue(125)),
+  Expected:checkKnownValue(wire),
  }
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
- input.Expected=KnownCheckValue(&wrong)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err==nil {t.Fatal("portable money CHECK did not reject wrong wire bytes")}
- input.Expected=KnownCheckValue(&wire)
+ input.Expected=checkKnownValue(wrong)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err==nil {t.Fatal("portable money CHECK did not reject wrong wire bytes")}
+ input.Expected=checkKnownValue(wire)
  input.Position.value=checkruntime.MoneyValue{}
  wireChecks:=0
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicMoneyWritesChecks(input); if e != nil {return nil}; return r}() {
+ for _,check:=range checksOrNil(evaluatePublicMoneyWritesChecks(input)) {
   if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero money wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing money wire constraint")}
  input.Position.value=checkruntime.MakeMoneyValue(126)
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicMoneyWritesChecks(input); if e != nil {panic(e)}; return r}() {
+ for _,check:=range checksOf(evaluatePublicMoneyWritesChecks(input)) {
   if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed money units did not reject wrong wire bytes")}
  }
 
@@ -145,7 +151,7 @@ func TestStoredPayloadStillValidates(t *testing.T) {
     )
     await writeGoEvaluatorFor(
       built,
-      join(root, 'generated/queries/pgsid/pgx/money_payload_test.go'),
+      join(root, 'generated/queries/internal/pgsidcheck/money_payload_test.go'),
     )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {

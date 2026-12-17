@@ -236,8 +236,6 @@ import (
 	pgsid "example.com/pgsid-check-execute-privilege/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func refused(t *testing.T, name string, failure error, constraint string) {
 	t.Helper()
 	if constraint == "" {
@@ -252,18 +250,18 @@ func refused(t *testing.T, name string, failure error, constraint string) {
 }
 
 func TestExecuteAssumed(t *testing.T) {
-	refused(t, "inherited 500", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
-	refused(t, "inherited 0", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
-	refused(t, "inherited 5", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(5)))}), "")
-	refused(t, "restricted 500", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
-	refused(t, "restricted 0", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
-	refused(t, "restricted -5", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(-5)))}), "")
-	refused(t, "own 500", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
-	refused(t, "own 0", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
-	refused(t, "own 5", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(5)))}), "")
-	refused(t, "domained 0 500", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(Small(500)))}), "small_abs")
-	refused(t, "domained 0 5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(Small(5)))}), "a_rejects")
-	refused(t, "domained 1 -5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(1))), D: KnownCheckValue(pointer(Small(-5)))}), "")
+	refused(t, "inherited 500", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: pgsid.KnownCheckValue(int32(500))}), "b_small")
+	refused(t, "inherited 0", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: pgsid.KnownCheckValue(int32(0))}), "a_rejects")
+	refused(t, "inherited 5", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: pgsid.KnownCheckValue(int32(5))}), "")
+	refused(t, "restricted 500", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: pgsid.KnownCheckValue(int32(500))}), "b_small")
+	refused(t, "restricted 0", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: pgsid.KnownCheckValue(int32(0))}), "a_rejects")
+	refused(t, "restricted -5", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: pgsid.KnownCheckValue(int32(-5))}), "")
+	refused(t, "own 500", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(500))}), "b_small")
+	refused(t, "own 0", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(0))}), "a_rejects")
+	refused(t, "own 5", ValidatePublicOwnChecks(PublicOwnCheckInput{N: pgsid.KnownCheckValue(int32(5))}), "")
+	refused(t, "domained 0 500", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(Small(500))}), "small_abs")
+	refused(t, "domained 0 5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(0)), D: pgsid.KnownCheckValue(Small(5))}), "a_rejects")
+	refused(t, "domained 1 -5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: pgsid.KnownCheckValue(int32(1)), D: pgsid.KnownCheckValue(Small(-5))}), "")
 }
 `
 

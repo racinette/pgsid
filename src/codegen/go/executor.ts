@@ -416,10 +416,10 @@ export function goExecutorDeclaration(
       go.assign(
         [read],
         [
-          go.call(member('pgsidpgx', 'ReadCheckParameter'), [
+          go.call(member('pgsidcheck', 'ReadCheckParameter'), [
             go.string(parameterName),
-            member('pgsidpgx', `Evaluate${group}${suffix}`),
-            go.composite(member('pgsidpgx', `${group}CheckInput`), fields),
+            member('pgsidcheck', `Evaluate${group}${suffix}`),
+            go.composite(member('pgsidcheck', `${group}CheckInput`), fields),
           ]),
         ],
       ),
@@ -428,6 +428,12 @@ export function goExecutorDeclaration(
       reading(parameter, checked(go.call(go.selector(read, 'Failure'), [])))
     return read
   }
+  // A parameter's value as a check input's field takes it.
+  const checkInputOf = (value: GoExpression, input: string, field: string): GoExpression =>
+    go.call(member('pgsidcheck', 'CheckInputOf'), [
+      value,
+      go.selector(go.composite(member('pgsidcheck', input), []), field),
+    ])
   const tableRead = new Set(tablePlans.flatMap((plan) => plan.columns.map((c) => c.parameter)))
   const domainRead = new Set(domainParameters.map((item) => item.parameter))
   // A parameter carries no type modifier: the server reads it by its type, and applies a written
@@ -477,7 +483,7 @@ export function goExecutorDeclaration(
       parameter,
       parts
         ? checked(
-            go.call(member('pgsidpgx', 'CheckParameterParts'), [
+            go.call(member('pgsidcheck', 'CheckParameterParts'), [
               parameterName,
               value,
               parts.part,
@@ -489,7 +495,7 @@ export function goExecutorDeclaration(
         : untouched
           ? go.expression(go.call(go.selector(readingState, 'Given'), [value]))
           : checked(
-              go.call(member('pgsidpgx', 'CheckParameterText'), [
+              go.call(member('pgsidcheck', 'CheckParameterText'), [
                 parameterName,
                 value,
                 id(encodings.clientUtf8 ? 'true' : 'false'),
@@ -506,7 +512,7 @@ export function goExecutorDeclaration(
       reading(
         parameter,
         checked(
-          go.call(member('pgsidpgx', 'CheckDomainNull'), [
+          go.call(member('pgsidcheck', 'CheckDomainNull'), [
             value,
             go.string(`${domain.schema}.${domain.name}`),
             go.string(domainMessageName(domain, encodings.quoteAllIdentifiers)),
@@ -525,7 +531,16 @@ export function goExecutorDeclaration(
         parameterName,
         goName(`${plan.table.schema}_${plan.table.name}`),
         'Checks',
-        [go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value]))],
+        [
+          go.keyValue(
+            goName(column),
+            checkInputOf(
+              value,
+              `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`,
+              goName(column),
+            ),
+          ),
+        ],
       )
   // A domain parameter meets its domain's checks as the server reads it through the domain's
   // input; the domain's validation reports a violation naming that domain. A check undecided here
@@ -536,7 +551,12 @@ export function goExecutorDeclaration(
       parameterName,
       goName(`${domain.schema}_${domain.name}`),
       'DomainConstraints',
-      [go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value]))],
+      [
+        go.keyValue(
+          'Value',
+          checkInputOf(value, `${goName(`${domain.schema}_${domain.name}`)}CheckInput`, 'Value'),
+        ),
+      ],
     )
     reading(
       parameter,
@@ -565,7 +585,7 @@ export function goExecutorDeclaration(
   // data decides, as the server names that relation in a violation and runs its checks.
   const tableStatements: GoStatement[] = (stopped ? [] : tablePlans).map((plan) => {
     const input = member(
-      'pgsidpgx',
+      'pgsidcheck',
       `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`,
     )
     // A column the statement writes as NULL takes NULL as its input field's type does. A NOT
@@ -581,12 +601,18 @@ export function goExecutorDeclaration(
     })
     const values = go.composite(input, [
       ...given.map(({ name: column, value }) =>
-        go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
+        go.keyValue(
+          goName(column),
+          go.call(member('pgsidcheck', 'CheckInputOf'), [
+            value,
+            go.selector(go.composite(input, []), goName(column)),
+          ]),
+        ),
       ),
       ...plan.nulls.map((column) =>
         go.keyValue(
           goName(column),
-          go.call(member('pgsidpgx', 'NullCheckValueOf'), [
+          go.call(member('pgsidcheck', 'NullCheckValueOf'), [
             go.selector(go.composite(input, []), goName(column)),
           ]),
         ),
@@ -594,7 +620,7 @@ export function goExecutorDeclaration(
       ...nullOnly.map(({ column, value }) =>
         go.keyValue(
           goName(column),
-          go.call(member('pgsidpgx', 'NullCheckValueWhen'), [
+          go.call(member('pgsidcheck', 'NullCheckValueWhen'), [
             value,
             go.selector(go.composite(input, []), goName(column)),
           ]),
@@ -603,7 +629,7 @@ export function goExecutorDeclaration(
     ])
     const filled = nullOnly.reduce<GoExpression>(
       (list, { column, value }) =>
-        go.call(member('pgsidpgx', 'CheckFilledWhen'), [list, go.string(column), value]),
+        go.call(member('pgsidcheck', 'CheckFilledWhen'), [list, go.string(column), value]),
       go.composite(
         go.slice(id('string')),
         plan.filled.map((column) => go.string(column)),
@@ -611,16 +637,16 @@ export function goExecutorDeclaration(
     )
     return checked(
       go.call(
-        member('pgsidpgx', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
+        member('pgsidcheck', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
         [values, filled, ...plan.kept.map((column) => go.string(column))],
       ),
     )
   })
   const readStatements: GoStatement[] = [
     ...readings,
-    ...(reads.length ? [rejected(go.call(member('pgsidpgx', 'CheckUnsent'), reads))] : []),
+    ...(reads.length ? [rejected(go.call(member('pgsidcheck', 'CheckUnsent'), reads))] : []),
     ...(ordered.length || tableStatements.length
-      ? [go.variable('reading', member('pgsidpgx', 'ParameterReading'))]
+      ? [go.variable('reading', member('pgsidcheck', 'ParameterReading'))]
       : []),
     ...ordered,
   ]

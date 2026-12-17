@@ -100,7 +100,7 @@ const cases: Case[] = [
     table: 'planned_arrays',
     text: { arr: '{-1}' },
     row: { arr: [-1] },
-    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: KnownCheckValue([]OuterD{-1})})',
+    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue([]OuterD{-1})})',
     rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![Some(OuterD(BaseD(-1)))]) }.validate()',
   },
   {
@@ -108,7 +108,7 @@ const cases: Case[] = [
     table: 'planned_arrays',
     text: { arr: '{}' },
     row: { arr: [] },
-    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: KnownCheckValue([]OuterD{})})',
+    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue([]OuterD{})})',
     rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![]) }.validate()',
   },
   {
@@ -116,7 +116,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: KnownCheckValue(&Pair{X: ptr(OuterD(-1)), Y: ptr(int32(1))})})',
+    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{X: ptr(OuterD(-1)), Y: ptr(int32(1))})})',
     rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: Some(OuterD(BaseD(-1))), y: Some(1) }) }.validate()',
   },
   {
@@ -124,7 +124,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: KnownCheckValue(&Pair{Y: ptr(int32(1))})})',
+    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{Y: ptr(int32(1))})})',
     rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: None, y: Some(1) }) }.validate()',
   },
   // A slice of values holds no NULL element.
@@ -140,7 +140,7 @@ const cases: Case[] = [
     table: 'planned_strict',
     text: { arr: '{1}' },
     row: { arr: [1] },
-    go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: KnownCheckValue([]StrictD{1})})',
+    go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue([]StrictD{1})})',
     rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(vec![Some(StrictD(1))]) }.validate()',
   },
   {
@@ -148,7 +148,7 @@ const cases: Case[] = [
     table: 'planned_text',
     text: { t: '{-1}', r: null },
     row: { t: '{-1}', r: null },
-    go: 'ValidatePublicPlannedTextChecks(PublicPlannedTextCheckInput{T: KnownCheckValue(ptr("{-1}")), R: NullCheckValue[*string]()})',
+    go: 'ValidatePublicPlannedTextChecks(PublicPlannedTextCheckInput{T: pgsid.KnownCheckValue("{-1}"), R: pgsid.NullCheckValue[string]()})',
     rust: 'PlannedTextCheckInput { t: CheckValue::Value("{-1}".to_owned()), r: CheckValue::Null }.validate()',
   },
   {
@@ -156,7 +156,7 @@ const cases: Case[] = [
     table: 'planned_text',
     text: { t: null, r: '(-1,1)' },
     row: { t: null, r: '(-1,1)' },
-    go: 'ValidatePublicPlannedTextChecks(PublicPlannedTextCheckInput{T: NullCheckValue[*string](), R: KnownCheckValue(ptr("(-1,1)"))})',
+    go: 'ValidatePublicPlannedTextChecks(PublicPlannedTextCheckInput{T: pgsid.NullCheckValue[string](), R: pgsid.KnownCheckValue("(-1,1)")})',
     rust: 'PlannedTextCheckInput { t: CheckValue::Null, r: CheckValue::Value("(-1,1)".to_owned()) }.validate()',
   },
   {
@@ -164,7 +164,7 @@ const cases: Case[] = [
     table: 'built_array',
     text: { n: '-1' },
     row: { n: -1 },
-    go: 'ValidatePublicBuiltArrayChecks(PublicBuiltArrayCheckInput{N: KnownCheckValue(ptr(int32(-1)))})',
+    go: 'ValidatePublicBuiltArrayChecks(PublicBuiltArrayCheckInput{N: pgsid.KnownCheckValue(int32(-1))})',
     rust: 'BuiltArrayCheckInput { n: CheckValue::Value(-1) }.validate()',
   },
   {
@@ -172,7 +172,7 @@ const cases: Case[] = [
     table: 'built_record',
     text: { n: '-1' },
     row: { n: -1 },
-    go: 'ValidatePublicBuiltRecordChecks(PublicBuiltRecordCheckInput{N: KnownCheckValue(ptr(int32(-1)))})',
+    go: 'ValidatePublicBuiltRecordChecks(PublicBuiltRecordCheckInput{N: pgsid.KnownCheckValue(int32(-1))})',
     rust: 'BuiltRecordCheckInput { n: CheckValue::Value(-1) }.validate()',
   },
   {
@@ -180,7 +180,7 @@ const cases: Case[] = [
     table: 'read_array',
     text: { n: '-1', t: '{1}' },
     row: { n: -1, t: '{1}' },
-    go: 'ValidatePublicReadArrayChecks(PublicReadArrayCheckInput{N: KnownCheckValue(ptr(int32(-1))), T: KnownCheckValue(ptr("{1}"))})',
+    go: 'ValidatePublicReadArrayChecks(PublicReadArrayCheckInput{N: pgsid.KnownCheckValue(int32(-1)), T: pgsid.KnownCheckValue("{1}")})',
     rust: 'ReadArrayCheckInput { n: CheckValue::Value(-1), t: CheckValue::Value("{1}".to_owned()) }.validate()',
   },
   {
@@ -188,7 +188,7 @@ const cases: Case[] = [
     table: 'read_record',
     text: { n: '-1', t: '(1,1)' },
     row: { n: -1, t: '(1,1)' },
-    go: 'ValidatePublicReadRecordChecks(PublicReadRecordCheckInput{N: KnownCheckValue(ptr(int32(-1))), T: KnownCheckValue(ptr("(1,1)"))})',
+    go: 'ValidatePublicReadRecordChecks(PublicReadRecordCheckInput{N: pgsid.KnownCheckValue(int32(-1)), T: pgsid.KnownCheckValue("(1,1)")})',
     rust: 'ReadRecordCheckInput { n: CheckValue::Value(-1), t: CheckValue::Value("(1,1)".to_owned()) }.validate()',
   },
   // A row of odd_values gives its domain column, which the server checks first: one left out would
@@ -198,7 +198,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '0' },
     row: { id: 1, odd: 0 },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(0)))})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(0))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(0)), ..Default::default() }.validate()',
   },
   {
@@ -206,7 +206,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', odds: '{0}' },
     row: { id: 1, odd: 1, odds: [0] },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(1))), Odds: KnownCheckValue([]OddDom{0})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue([]OddDom{0})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), odds: CheckValue::Value(vec![Some(OddDom(0))]), ..Default::default() }.validate()',
   },
   {
@@ -214,7 +214,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(1))), Op: KnownCheckValue(&OddPair{X: ptr(OddDom(0)), Y: ptr(int32(1))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(OddPair{X: ptr(OddDom(0)), Y: ptr(int32(1))})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair { x: Some(OddDom(0)), y: Some(1) }), ..Default::default() }.validate()',
   },
   {
@@ -229,7 +229,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(1))), Pick: KnownCheckValue(&Picked{Y: ptr(int32(1))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Pick: pgsid.KnownCheckValue(Picked{Y: ptr(int32(1))})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), pick: CheckValue::Value(Picked { x: None, y: Some(1) }), ..Default::default() }.validate()',
   },
   {
@@ -245,7 +245,7 @@ const cases: Case[] = [
         upper: { value: 3, inclusive: false },
       },
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(1))), Span: KnownCheckValue(ptr(pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))))})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Span: pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3))))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), span: CheckValue::Value(Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }), ..Default::default() }.validate()',
   },
   {
@@ -263,7 +263,7 @@ const cases: Case[] = [
         },
       ],
     },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(1))), Spans: KnownCheckValue(&pgsid.Multirange[OddDom]{pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Spans: pgsid.KnownCheckValue(pgsid.Multirange[OddDom]{pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), spans: CheckValue::Value(Multirange(vec![Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }])), ..Default::default() }.validate()',
   },
   {
@@ -487,7 +487,7 @@ func show(label, table string, failure pgsid.CheckValidationFailure) {
 
 func TestContainers(t *testing.T) {
 ${lines.join('\n')}
-	show("domain column", "public.odd_values", ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(0)))}))
+	show("domain column", "public.odd_values", ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(0))}))
 }
 `,
     )

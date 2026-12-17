@@ -57,13 +57,16 @@ import (
  "context"
  "errors"
  "testing"
- pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
+ pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/schema/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
-type recordingJSONDB struct {pgsid.DBTX;arguments []any;calls int;failure error}
+type recordingJSONDB struct {pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingJSONDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawJSONReachesDatabase(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db)
@@ -78,18 +81,18 @@ func TestRawJSONReachesDatabase(t *testing.T){
 }
 func TestPublicJSONInputs(t *testing.T){
  source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";document:=documentText(t,source);domainDocument:=schema.NestedDocument(document)
- input:=pgsid.PublicJsonWritesCheckInput{Document:pgsid.KnownCheckValue(&document),DomainDocument:pgsid.KnownCheckValue(&domainDocument),ExpectedKind:pgsid.KnownCheckValue(&kind),ExpectedSource:pgsid.KnownCheckValue(&source)}
- if err:=pgsid.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal(err)}
- kind="array"
- if err:=pgsid.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("wrong JSON shape accepted")}
- kind="object"
- input.Document=pgsid.NullCheckValue[*values.JSON[any]]()
- if err:=pgsid.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("SQL NULL passed required presence")}
- input.Document=pgsid.KnownCheckValue[*values.JSON[any]](nil)
- if err:=pgsid.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("nil document passed required presence")}
- var null values.JSON[any];domainNull:=schema.NestedDocument(null);kind="null";source="null"
- input.Document=pgsid.KnownCheckValue(&null);input.DomainDocument=pgsid.KnownCheckValue(&domainNull)
- if err:=pgsid.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal("JSON null document was treated as SQL NULL",err)}
+ input:=pgsidcheck.PublicJsonWritesCheckInput{Document:values.KnownCheckValue(document),DomainDocument:values.KnownCheckValue(domainDocument),ExpectedKind:values.KnownCheckValue(kind),ExpectedSource:values.KnownCheckValue(source)}
+ if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal(err)}
+ kind="array";input.ExpectedKind=values.KnownCheckValue(kind)
+ if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("wrong JSON shape accepted")}
+ kind="object";input.ExpectedKind=values.KnownCheckValue(kind)
+ input.Document=values.NullCheckValue[values.JSON[any]]()
+ if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("SQL NULL passed required presence")}
+ input.Document=values.CheckValueOf[values.JSON[any]](nil)
+ if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err==nil{t.Fatal("nil document passed required presence")}
+ var null values.JSON[any];domainNull:=schema.NestedDocument(null);kind="null";source="null";input.ExpectedKind=values.KnownCheckValue(kind);input.ExpectedSource=values.KnownCheckValue(source)
+ input.Document=values.KnownCheckValue(null);input.DomainDocument=values.KnownCheckValue(domainNull)
+ if err:=pgsidcheck.ValidatePublicJsonWritesChecks(input);err!=nil{t.Fatal("JSON null document was treated as SQL NULL",err)}
 }
 func TestJSONTextCastsBeforeWrites(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db);source:="[1, 2]";expected:=source;bypass:=false
@@ -108,22 +111,22 @@ func TestJSONTextCastsBeforeWrites(t *testing.T){
 func TestJSONFieldValues(t *testing.T){
  key:="a";expected:="last";bypass:=false;source:=${JSON.stringify('{"a":"first","a":"last"}')}
  document:=documentText(t,source)
- input:=pgsid.PublicJsonFieldWritesCheckInput{Document:pgsid.KnownCheckValue(&document),FieldName:pgsid.KnownCheckValue(&key),ExpectedText:pgsid.KnownCheckValue(&expected),Bypass:pgsid.KnownCheckValue(&bypass)}
- if err:=pgsid.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal(err)}
- expected="wrong"
- if err:=pgsid.ValidatePublicJsonFieldWritesChecks(input);err==nil{t.Fatal("wrong JSON field accepted")}
+ input:=pgsidcheck.PublicJsonFieldWritesCheckInput{Document:values.KnownCheckValue(document),FieldName:values.KnownCheckValue(key),ExpectedText:values.KnownCheckValue(expected),Bypass:values.KnownCheckValue(bypass)}
+ if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal(err)}
+ expected="wrong";input.ExpectedText=values.KnownCheckValue(expected)
+ if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err==nil{t.Fatal("wrong JSON field accepted")}
  for _,c:=range []struct{source,state string}{
   {${JSON.stringify('{"a":1,"bad":"\\u0000"}')},"22P05"},
   {${JSON.stringify('{"a":1,"bad":"\\ud800"}')},"22P02"},
   {${JSON.stringify('{"a":1,"bad":"\\u00e9"}')},""},
  }{
-  document=documentText(t,c.source)
-  _,failure:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonFieldWritesChecks(input); if e != nil {panic(e)}; return r}()[0].Result()
+  document=documentText(t,c.source);input.Document=values.KnownCheckValue(document)
+  _,failure:=checksOf(pgsidcheck.EvaluatePublicJsonFieldWritesChecks(input))[0].Result()
   sql,isSQL:=failure.(interface{ SQLState() string })
   if c.state=="" {if failure==nil||isSQL{t.Fatal("missing encoding context became definite",failure)}} else if !isSQL||sql.SQLState()!=c.state{t.Fatal("JSON decoding error lost",failure)}
  }
- bypass=true
- if err:=pgsid.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
+ bypass=true;input.Bypass=values.KnownCheckValue(bypass)
+ if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
  db:=&recordingJSONDB{};queries:=New(db);raw:=schema.NestedDocument(documentText(t,source));bypass=false
  params:=InsertDocumentFieldParams{Document:&raw,FieldName:&key,ExpectedText:&expected,Bypass:&bypass}
  if err:=queries.InsertDocumentField(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSON field reached database",err)}
@@ -134,36 +137,38 @@ func TestJSONFieldValues(t *testing.T){
 `,
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
-      goCheckResultHelpers('pgsidpgx'),
+      join(root, 'generated/queries/internal/pgsidcheck/check_results_test.go'),
+      goCheckResultHelpers('pgsidcheck'),
     )
     await writeFile(
-      join(root, 'generated/queries/pgsid/pgx/json_payload_test.go'),
-      `package pgsidpgx
+      join(root, 'generated/queries/internal/pgsidcheck/json_payload_test.go'),
+      `package pgsidcheck
 import (
  "testing"
  checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/checkrust/checkruntime"
 )
+func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
+func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func TestCoercedJSONInputs(t *testing.T){
  source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";value:=checkruntime.MakeJsonValue(source)
- input:=publicJsonWritesCheckInput{Document:KnownCheckValue(value),DomainDocument:KnownCheckValue(value),ExpectedKind:KnownCheckValue(&kind),ExpectedSource:KnownCheckValue(&source)}
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err!=nil{t.Fatal(err)}
- kind="array"
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err==nil{t.Fatal("wrong JSON shape accepted")}
- kind="object";value.Value.Kind=3;value.Value.Depth=10000;input.Document=KnownCheckValue(value)
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err!=nil{t.Fatal("cached metadata was trusted",err)}
+ input:=publicJsonWritesCheckInput{Document:checkKnownValue(value),DomainDocument:checkKnownValue(value),ExpectedKind:checkKnownValue(kind),ExpectedSource:checkKnownValue(source)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err!=nil{t.Fatal(err)}
+ kind="array";input.ExpectedKind=checkKnownValue(kind)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err==nil{t.Fatal("wrong JSON shape accepted")}
+ kind="object";input.ExpectedKind=checkKnownValue(kind);value.Value.Kind=3;value.Value.Depth=10000;input.Document=checkKnownValue(value)
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err!=nil{t.Fatal("cached metadata was trusted",err)}
  for _,bad:=range []checkruntime.JsonValue{{},{Kind:checkruntime.JsonValueValue},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:"[1,]"}},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:string([]byte{255})}},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:string([]byte{0})}}}{
-  input.Document=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint()!="domain_shape" && resultDecided(check){t.Fatal("invalid JSON became definite",check)}}
+  input.Document=checkKnownValue(bad)
+  for _,check:=range checksOrNil(evaluatePublicJsonWritesChecks(input)){if check.Constraint()!="domain_shape" && resultDecided(check){t.Fatal("invalid JSON became definite",check)}}
  }
- input.Document=NullCheckValue[checkruntime.JsonValue]()
- if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err==nil{t.Fatal("SQL NULL passed required presence")}
- input.Document=KnownCheckValue(checkruntime.JsonValue{Kind:checkruntime.JsonValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()!="domain_shape" && resultCode(check)!="22003"{t.Fatal("JSON error lost",check)}}
+ input.Document=checkNullValue[checkruntime.JsonValue]()
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicJsonWritesChecks(input) }});err==nil{t.Fatal("SQL NULL passed required presence")}
+ input.Document=checkKnownValue(checkruntime.JsonValue{Kind:checkruntime.JsonValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
+ for _,check:=range checksOf(evaluatePublicJsonWritesChecks(input)){if check.Constraint()!="domain_shape" && resultCode(check)!="22003"{t.Fatal("JSON error lost",check)}}
 }
 `,
     )
-    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/json_payload_test.go'))
+    await writeGoEvaluatorFor(built, join(root, 'generated/queries/internal/pgsidcheck/json_payload_test.go'))
     await promisify(execFile)('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

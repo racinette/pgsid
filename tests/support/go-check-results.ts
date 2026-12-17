@@ -15,13 +15,25 @@ export async function writeGoCheckValues(
   }
 }
 
-// Go helpers that read a generated check's result for a test in the check file's package. The
-// failure's kind is told by the methods only its own type has, so the helpers need no import.
+// Go helpers that read a generated check's result for a test in the check file's package: pgsid's
+// result, which the package's exported evaluations give, or the evaluator's own, which a query
+// output's checks give. Both have the methods read here, so the helpers need no import of pgsid;
+// the failure's kind is told by the methods only its own type has.
 export const goCheckResultHelpers = (packageName: string): string => `package ${packageName}
 
+import "reflect"
+
+// The check's value, whether it is not NULL, and its failure.
+func resultOf(check any) (valid, value bool, failure error) {
+	results := reflect.ValueOf(check).MethodByName("Result").Call(nil)
+	valid, value = results[0].FieldByName("Valid").Bool(), results[0].FieldByName("V").Bool()
+	failure, _ = results[1].Interface().(error)
+	return valid, value, failure
+}
+
 // The result's kind: "value", or the failure's, "sql", "database" or "unsupported".
-func resultKind(check CheckEvaluation) string {
-	_, failure := check.Result()
+func resultKind(check any) string {
+	_, _, failure := resultOf(check)
 	switch failure.(type) {
 	case nil:
 		return "value"
@@ -36,26 +48,26 @@ func resultKind(check CheckEvaluation) string {
 }
 
 // Whether the check is decided: a value, or the error the server raises.
-func resultDecided(check CheckEvaluation) bool {
+func resultDecided(check any) bool {
 	kind := resultKind(check)
 	return kind == "value" || kind == "sql"
 }
 
 // Whether the check's value is not NULL.
-func resultValid(check CheckEvaluation) bool {
-	value, _ := check.Result()
-	return value.Valid
+func resultValid(check any) bool {
+	valid, _, _ := resultOf(check)
+	return valid
 }
 
 // Whether the check's value is true.
-func resultTrue(check CheckEvaluation) bool {
-	value, _ := check.Result()
-	return value.Valid && value.V
+func resultTrue(check any) bool {
+	valid, value, _ := resultOf(check)
+	return valid && value
 }
 
 // The SQLSTATE of the error the server raises, or empty.
-func resultCode(check CheckEvaluation) string {
-	_, failure := check.Result()
+func resultCode(check any) string {
+	_, _, failure := resultOf(check)
 	if sql, ok := failure.(interface{ SQLState() string }); ok {
 		return sql.SQLState()
 	}
@@ -63,8 +75,8 @@ func resultCode(check CheckEvaluation) string {
 }
 
 // The error's message, or why the check is undecided; empty for a value.
-func resultReason(check CheckEvaluation) string {
-	_, failure := check.Result()
+func resultReason(check any) string {
+	_, _, failure := resultOf(check)
 	switch failure := failure.(type) {
 	case interface{ Message() string }:
 		return failure.Message()
@@ -75,14 +87,14 @@ func resultReason(check CheckEvaluation) string {
 }
 
 // The result as a generated TypeScript check gives it, to compare the two as JSON.
-func resultPlain(check CheckEvaluation) map[string]any {
-	value, _ := check.Result()
+func resultPlain(check any) map[string]any {
+	valid, value, _ := resultOf(check)
 	switch resultKind(check) {
 	case "value":
-		if !value.Valid {
+		if !valid {
 			return map[string]any{"ok": true, "value": nil}
 		}
-		return map[string]any{"ok": true, "value": value.V}
+		return map[string]any{"ok": true, "value": value}
 	case "sql":
 		return map[string]any{"ok": false, "error": map[string]any{"kind": "sql", "code": resultCode(check), "message": resultReason(check)}}
 	case "database":
@@ -92,8 +104,8 @@ func resultPlain(check CheckEvaluation) map[string]any {
 }
 
 // The settings an undecided check waits on.
-func resultWaits(check CheckEvaluation) []string {
-	_, failure := check.Result()
+func resultWaits(check any) []string {
+	_, _, failure := resultOf(check)
 	if database, ok := failure.(interface{ Waits() []string }); ok {
 		return database.Waits()
 	}

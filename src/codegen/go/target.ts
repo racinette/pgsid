@@ -40,6 +40,8 @@ import {
   goValueArtifacts,
   goJsonNulls,
   goArrayRuntimeFile,
+  goCheckReadingDirectory,
+  goCheckReadingImportPath,
 } from './nulls.js'
 import {
   goJsonSchemasOutDir,
@@ -249,6 +251,26 @@ export function createGoCodegenTarget(
         // Without a schema output the value package sits under the expressions' own root, as a
         // query root's does.
         const valueDirectory = schemaOutDir ? goNullsOutDir(schemaOutDir) : join(root, 'pgsid')
+        // An expression package may not lie in a package pgsid writes beside it.
+        const reserved = [
+          valueDirectory,
+          ...[...helpers.values()].flatMap((helper) => [
+            dirname(dirname(helper.path)),
+            goCheckReadingDirectory(helper.path),
+          ]),
+        ].find((namespace) => within(namespace, directory))
+        if (reserved)
+          return {
+            artifacts: [],
+            diagnostics: [
+              {
+                code: 'reserved-output-path',
+                severity: 'error',
+                queryId,
+                message: `Go expression output ${directory} occupies the reserved generated namespace ${reserved}`,
+              },
+            ],
+          }
         const valueImportPath = schemaImportPath
           ? goNullsImportPath(schemaImportPath)
           : `${rootImportPath}/pgsid`
@@ -360,16 +382,20 @@ export function createGoCodegenTarget(
                     ? goNullsImportPath(schemaImportPath)
                     : helper.importPath.replace(/\/pgx$/u, '')
                   const evaluator = goEvaluatorLocation(valueDirectory, valuePackages)
+                  // The checks the output's statements read their parameters and rows through,
+                  // which only the output's own packages import.
+                  const checkDirectory = goCheckReadingDirectory(helper.path)
+                  const checkImportPath = goCheckReadingImportPath(helper.importPath)
                   const checkSupport = options.catalog
                     ? renderGoSchemaCheckArtifacts(
                         options.catalog.tables,
-                        'pgsidpgx',
+                        'pgsidcheck',
                         options.catalog.domains,
                         options.catalog.domains,
                         options.catalog,
                         config,
                         checkContext,
-                        helper.importPath,
+                        checkImportPath,
                         false,
                         [],
                         valueImportPath,
@@ -379,7 +405,7 @@ export function createGoCodegenTarget(
                     : { checks: '', parts: null, values: new Set<string>(), names: [] }
                   assertUniqueGoPackageNames(
                     checkSupport.names,
-                    displayPath(baseDirectory, dirname(helper.path)),
+                    displayPath(baseDirectory, checkDirectory),
                   )
                   const values = goValueArtifacts(
                     valueDirectory,
@@ -394,7 +420,7 @@ export function createGoCodegenTarget(
                       kind: 'evaluator',
                       location: evaluator,
                       checks: {
-                        path: join(dirname(helper.path), 'checkrust', 'checks.go'),
+                        path: join(checkDirectory, 'checkrust', 'checks.go'),
                         parts: checkSupport.parts,
                       },
                       sources: [checkSupport.checks],
@@ -421,7 +447,7 @@ export function createGoCodegenTarget(
                       ? [
                           {
                             kind: 'helpers' as const,
-                            path: join(dirname(helper.path), 'checks.go'),
+                            path: join(checkDirectory, 'checks.go'),
                             content: checkSupport.checks,
                           },
                         ]
@@ -508,7 +534,7 @@ export function createGoCodegenTarget(
     renderQueries(analyses, route) {
       const directory = outputPath(route.outputs)
       const reserved = [...helpers.values()]
-        .map((helper) => dirname(dirname(helper.path)))
+        .flatMap((helper) => [dirname(dirname(helper.path)), goCheckReadingDirectory(helper.path)])
         .concat(jsonOutDir ? [jsonOutDir] : [])
         .concat(schemaOutDir ? [goNullsOutDir(schemaOutDir)] : [])
         .concat(
@@ -518,10 +544,7 @@ export function createGoCodegenTarget(
               )
             : [],
         )
-        .find((namespace) => {
-          const tail = relative(namespace, directory)
-          return tail === '' || (tail !== '..' && !tail.startsWith(`..${sep}`) && !isAbsolute(tail))
-        })
+        .find((namespace) => within(namespace, directory))
       if (reserved) {
         return {
           artifacts: [],
@@ -715,6 +738,12 @@ export function createGoCodegenTarget(
         }
       : {}),
   }
+}
+
+// Whether a directory is the namespace or lies beneath it.
+const within = (namespace: string, directory: string): boolean => {
+  const tail = relative(namespace, directory)
+  return tail === '' || (tail !== '..' && !tail.startsWith(`..${sep}`) && !isAbsolute(tail))
 }
 
 const outputRoutes = (config: Config): OutputRoute[] =>

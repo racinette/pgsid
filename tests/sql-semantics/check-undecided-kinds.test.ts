@@ -300,11 +300,11 @@ func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 
 func TestKinds(t *testing.T) {
 	one := int32(1)
-	given := kinds(t, PublicKindsCheckInput{Codes: KnownCheckValue([]Code{"ab"}), Moods: KnownCheckValue([]Mood{"calm"}), N: KnownCheckValue(&one)})
+	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue([]Code{"ab"}), Moods: pgsid.KnownCheckValue([]Mood{"calm"}), N: pgsid.KnownCheckValue(one)})
 	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
 		t.Errorf("given: %v", given)
 	}
-	unlisted := kinds(t, PublicKindsCheckInput{Moods: KnownCheckValue([]Mood{"calm", "sad"})})
+	unlisted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue([]Mood{"calm", "sad"})})
 	if unlisted["moods_present"] != "database" || unlisted["n_positive"] != "database" {
 		t.Errorf("unlisted label and omitted column: %v", unlisted)
 	}
@@ -313,7 +313,7 @@ func TestKinds(t *testing.T) {
 // A decided check's failure is an untyped nil, so it compares equal to nil as an error too.
 func TestDecidedFailureIsNil(t *testing.T) {
 	one := int32(1)
-	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: KnownCheckValue(&one)})
+	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: pgsid.KnownCheckValue(one)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestDecidedFailureIsNil(t *testing.T) {
 
 // The zero value of an input is an omitted one.
 func TestZeroInputIsOmitted(t *testing.T) {
-	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: CheckOptional[*int32]{}})
+	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: pgsid.CheckValue[int32]{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,9 +350,9 @@ func TestZeroInputIsOmitted(t *testing.T) {
 // PostgreSQL rejects with 22P03) reports that SQL error on the check.
 func TestMalformedInput(t *testing.T) {
 	span := pgsid.IntervalOf(2147483647, 2147483647, 9223372036854775807)
-	results, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{Span: KnownCheckValue(&span)})
+	results, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{Span: pgsid.KnownCheckValue(span)})
 	var conversion *pgsid.ConversionError
-	var input *CheckInputError
+	var input *pgsid.CheckInputError
 	if results != nil || !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "span" {
 		t.Fatalf("extreme finite interval: %v %#v", results, err)
 	}
@@ -362,7 +362,7 @@ func TestMalformedInput(t *testing.T) {
 	if _, err := EvaluatePublicSpansChecks(PublicSpansCheckInput{}); err != nil {
 		t.Fatalf("an omitted interval: %v", err)
 	}
-	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
+	polygonResults, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: pgsid.KnownCheckValue(pgsid.Polygon{})})
 	if err != nil || len(polygonResults) != 1 {
 		t.Fatalf("empty polygon: %v %#v", polygonResults, err)
 	}
@@ -389,7 +389,7 @@ import (
 	pgsid "kinds/utf8/schema/pgsid"
 )
 
-func reasons(t *testing.T, evaluate func() ([]CheckEvaluation, error)) map[string][2]any {
+func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map[string][2]any {
 	t.Helper()
 	results, err := evaluate()
 	if err != nil {
@@ -406,13 +406,13 @@ func reasons(t *testing.T, evaluate func() ([]CheckEvaluation, error)) map[strin
 }
 
 func TestReasons(t *testing.T) {
-	calm := KnownCheckValue([]Mood{"calm"})
-	omitted := func() ([]CheckEvaluation, error) { return EvaluatePublicKindsChecks(PublicKindsCheckInput{Moods: calm}) }
+	calm := pgsid.KnownCheckValue([]Mood{"calm"})
+	omitted := func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicKindsChecks(PublicKindsCheckInput{Moods: calm}) }
 	if got := reasons(t, omitted)["n_positive"]; got[0] != ${JSON.stringify(omitted.message)} || len(got[1].([]string)) != 0 {
 		t.Errorf("omitted n: %v", got)
 	}
 	three := int32(3)
-	got := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicThirdsChecks(PublicThirdsCheckInput{N: KnownCheckValue(&three)}) })
+	got := reasons(t, func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicThirdsChecks(PublicThirdsCheckInput{N: pgsid.KnownCheckValue(three)}) })
 	want := [2]any{${JSON.stringify(thirdDigits.message)}, []string{${thirdDigits.waits.map((wait) => JSON.stringify(wait)).join(', ')}}}
 	for _, name := range []string{"planned_third", "row_third"} {
 		if !reflect.DeepEqual(got[name], want) {
@@ -424,14 +424,14 @@ func TestReasons(t *testing.T) {
 func TestGrantReasons(t *testing.T) {
 	grantee, grantor := uint32(0), uint32(4294967295)
 	listing, keying := ${JSON.stringify(JSON.stringify(['=r/4294967295']))}, ${JSON.stringify(JSON.stringify({ entry: '=r/4294967295' }))}
-	input := PublicGrantsCheckInput{Grantee: KnownCheckValue(&grantee), Grantor: KnownCheckValue(&grantor), Listing: KnownCheckValue(&listing), Keying: KnownCheckValue(&keying)}
-	given := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
+	input := PublicGrantsCheckInput{Grantee: pgsid.KnownCheckValue(grantee), Grantor: pgsid.KnownCheckValue(grantor), Listing: pgsid.KnownCheckValue(listing), Keying: pgsid.KnownCheckValue(keying)}
+	given := reasons(t, func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
 	want := map[string][2]any{"listed": {${JSON.stringify(grantReasons.listed)}, []string(nil)}, "keyed": {${JSON.stringify(grantReasons.keyed)}, []string(nil)}}
 	if !reflect.DeepEqual(given, want) {
 		t.Errorf("given: %v", given)
 	}
-	input.Grantor = CheckOptional[*uint32]{}
-	omitted := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
+	input.Grantor = pgsid.CheckValue[uint32]{}
+	omitted := reasons(t, func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
 	want = map[string][2]any{"listed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}, "keyed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}}
 	if !reflect.DeepEqual(omitted, want) {
 		t.Errorf("omitted grantor: %v", omitted)

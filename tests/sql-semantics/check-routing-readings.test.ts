@@ -185,8 +185,6 @@ import (
 	pgsid "example.com/pgsid-check-routing-readings/generated/go/schema/pgsid"
 )
 
-func pointer[T any](value T) *T { return &value }
-
 func TestRoutingReadings(t *testing.T) {
 	read := func(name string, failure pgsid.CheckValidationFailure) {
 		t.Helper()
@@ -195,25 +193,25 @@ func TestRoutingReadings(t *testing.T) {
 			t.Errorf("%s: %v", name, failure)
 		}
 	}
-	read("no partition", ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(5))), T: KnownCheckValue(pointer("a\\x00b"))}))
-	read("a partition not reading the value", ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(2))), T: KnownCheckValue(pointer("a\\x00b"))}))
-	read("a key failing", ValidatePublicRkChecks(PublicRkCheckInput{K: KnownCheckValue(pointer(int32(0))), T: KnownCheckValue(pointer("a\\x00b"))}))
-	if failure, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(5))), T: KnownCheckValue(pointer("ab"))}).(*pgsid.CheckPartitionFailure); !ok || failure.Error() != ${JSON.stringify(noPartition)} {
+	read("no partition", ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("a\\x00b")}))
+	read("a partition not reading the value", ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(2)), T: pgsid.KnownCheckValue("a\\x00b")}))
+	read("a key failing", ValidatePublicRkChecks(PublicRkCheckInput{K: pgsid.KnownCheckValue(int32(0)), T: pgsid.KnownCheckValue("a\\x00b")}))
+	if failure, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("ab")}).(*pgsid.CheckPartitionFailure); !ok || failure.Error() != ${JSON.stringify(noPartition)} {
 		t.Errorf("no partition: %v", failure)
 	}
-	if failure := ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(5))), T: KnownCheckValue(pointer("é"))}); failure != nil {
+	if failure := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(5)), T: pgsid.KnownCheckValue("é")}); failure != nil {
 		t.Errorf("an undecided reading before no partition: %v", failure)
 	}
-	if failure, ok := ValidatePublicRkChecks(PublicRkCheckInput{K: KnownCheckValue(pointer(int32(0))), T: KnownCheckValue(pointer("ab"))}).(*pgsid.CheckPartitionKeyFailure); !ok || failure.SQLState() != "22012" {
+	if failure, ok := ValidatePublicRkChecks(PublicRkCheckInput{K: pgsid.KnownCheckValue(int32(0)), T: pgsid.KnownCheckValue("ab")}).(*pgsid.CheckPartitionKeyFailure); !ok || failure.SQLState() != "22012" {
 		t.Errorf("a key failing: %v", failure)
 	}
-	if failure := ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(2))), T: KnownCheckValue(pointer("abc"))}); failure != nil {
+	if failure := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(2)), T: pgsid.KnownCheckValue("abc")}); failure != nil {
 		t.Errorf("a partition not reading the value: %v", failure)
 	}
-	if violation, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(1))), T: KnownCheckValue(pointer("abc"))}).(*pgsid.CheckViolation); !ok || violation.Error() != ${JSON.stringify(tShort)} {
+	if violation, ok := ValidatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(1)), T: pgsid.KnownCheckValue("abc")}).(*pgsid.CheckViolation); !ok || violation.Error() != ${JSON.stringify(tShort)} {
 		t.Errorf("the partition's check: %v", violation)
 	}
-	checks, err := EvaluatePublicRrChecks(PublicRrCheckInput{K: KnownCheckValue(pointer(int32(2))), T: KnownCheckValue(pointer("a\\x00b"))})
+	checks, err := EvaluatePublicRrChecks(PublicRrCheckInput{K: pgsid.KnownCheckValue(int32(2)), T: pgsid.KnownCheckValue("a\\x00b")})
 	if err != nil || len(checks) != 1 || checks[0].Owner() != "public.rr1" || checks[0].Constraint() != "t_short" {
 		t.Errorf("the evaluations meet the reading: %v %v", checks, err)
 	}
