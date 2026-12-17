@@ -191,6 +191,8 @@ export function typescriptParameterParts(
   types: readonly DescribedType[],
   catalog: CatalogSnapshot,
   config: Config,
+  // A function of the checks, as the module reaches it.
+  checkFunction: (name: string) => ts.Expression = (name) => factory.createIdentifier(name),
 ): TypescriptParameterParts | null {
   const described = new Map(types.map((type) => [type.oid, type]))
   if (oid === undefined || !described.has(oid)) return null
@@ -350,16 +352,12 @@ export function typescriptParameterParts(
                 ],
                 undefined,
                 undefined,
-                factory.createCallExpression(
-                  factory.createIdentifier('checkParameterDomain'),
-                  undefined,
-                  [
-                    factory.createIdentifier(
-                      `evaluate${typeName(`${top.schema}_${top.name}`)}DomainConstraints`,
-                    ),
-                    item,
-                  ],
-                ),
+                factory.createCallExpression(checkFunction('checkParameterDomain'), undefined, [
+                  checkFunction(
+                    `evaluate${typeName(`${top.schema}_${top.name}`)}DomainConstraints`,
+                  ),
+                  item,
+                ]),
               ),
             ),
           )

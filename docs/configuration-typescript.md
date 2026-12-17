@@ -35,6 +35,11 @@ nothing for this target. A query file `queries/admin/users.sql` under the key
 The support code those modules import, `fromPg`, `fromPglite`, `numeric` and
 the CHECK evaluator among it, is written once per runtime directory, under
 `<runtime>/pgsid/`, and shared by every query and expression file routed there.
+So are the CHECK validators of the tables and domains the queries write, with
+the CHECK result types, in `<runtime>/pgsid/checks.ts`, which holds only what
+some query calls. A query module imports them from there and exports none of
+them. The schema output has validators of its own, and a queries output needs
+no schema output.
 
 ## Keys
 

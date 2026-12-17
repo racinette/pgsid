@@ -170,7 +170,9 @@ that stops being an output directory are left for you to remove.
 
 TypeScript writes `gen/ts/schema/public/{tables.d.ts,checks.ts}`, the types
 `gen/ts/types/users/CreateUser.d.ts`, and the function
-`gen/ts/queries/users/CreateUser.ts`:
+`gen/ts/queries/users/CreateUser.ts`. What the query modules share, such as
+`queryable.ts` and the checks of the tables they write (`checks.ts`), is
+written once beside them, in `gen/ts/queries/pgsid/`:
 
 ```ts
 export type CreateUserParams = {

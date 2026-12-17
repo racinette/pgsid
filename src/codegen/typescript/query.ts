@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
@@ -52,10 +52,12 @@ import {
   factory,
   globalType,
   importDeclarations,
+  inlinedStatements,
   intersectionType,
   nullableType,
   parseType,
   printFile,
+  printSharedFile,
   printUsedFile,
   propertyName,
   unionType,
@@ -112,6 +114,9 @@ export interface RenderTypescriptQueryArtifactsOptions {
   checkRustModuleSpecifier?: string
   // The CHECK evaluator is translated by the caller, with other queries' checks.
   deferCheckRust?: boolean
+  // The module holding the checks of the tables and domains the runtime checks, which the caller
+  // writes from checkModule with every other query's; without it, the runtime holds them itself.
+  checksModuleSpecifier?: string
   // Where the runtime finds the numeric module (pgsid/numeric.ts), which the caller writes when
   // usesNumeric is set; by default beside the runtime's support module.
   numericModuleSpecifier?: string
@@ -129,11 +134,140 @@ export interface TypescriptQueryArtifacts {
     checks: string
   } | null
   checkRustParts?: CheckRustParts | null
+  // What the runtime calls of the module checksModuleSpecifier names, with the tables, by schema
+  // and name, and the domains, by OID, whose checks the module renders it from; null where the
+  // runtime calls none of it or holds its checks itself.
+  checkModule?: TypescriptCheckModuleUse | null
   // The runtime reads or sends numerics: the numeric module must be written where
   // numericModuleSpecifier points, for the runtime to read them and its caller to make them.
   usesNumeric?: boolean
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
+
+export interface TypescriptCheckModuleUse {
+  readonly tables: readonly { readonly schema: string; readonly name: string }[]
+  readonly domains: readonly number[]
+  // What the runtime calls of the module.
+  readonly names: readonly string[]
+}
+
+// The namespace a query module reaches the shared checks module through.
+const typescriptChecksNamespace = '_pgsidChecks'
+
+// The names a query module's printed runtime reaches through the checks module's namespace.
+const checksModuleNames = (runtime: string): string[] => {
+  const names = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === typescriptChecksNamespace
+    )
+      names.add(node.name.text)
+    else if (
+      ts.isQualifiedName(node) &&
+      ts.isIdentifier(node.left) &&
+      node.left.text === typescriptChecksNamespace
+    )
+      names.add(node.right.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('query.ts', runtime, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS))
+  return [...names].sort()
+}
+
+// The checks of the tables a module's statements write and of the domains its container
+// parameters hold, which those statements read their parameters and rows through.
+const queryCheckRuntime = (
+  config: Config,
+  catalog: CatalogSnapshot | undefined,
+  tables: readonly TableInfo[],
+  containerDomains: readonly DomainInfo[],
+  rustModuleSpecifier: string | undefined,
+  deferRust: boolean,
+): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> =>
+  renderTypescriptSchemaCheckArtifacts(tables, catalog?.domains ?? [], containerDomains, {
+    rustModuleSpecifier,
+    executionContext: config.sql.codegen?.checks,
+    enums: catalog?.enums,
+    rangeTypes: catalog?.rangeTypes,
+    compositeTypeGraph: catalog?.compositeTypeGraph,
+    functions: catalog?.functions,
+    ...(catalog ? { catalogTables: catalog.tables } : {}),
+    parameterReads: tables.length > 0 || containerDomains.length > 0,
+    parameterDomainReads: containerDomains.length > 0,
+    columnMappings: config.sql.codegen?.typescript?.mappings.column,
+    embedded: true,
+    ...(deferRust ? { deferRust: true } : {}),
+  })
+
+// The module every query module of an output imports the checks of what it writes from, once for
+// all of them: each table's and domain's checks that any of them calls, with the CHECK result types,
+// keeping what they reach. Two tables or domains whose checks come out under one name cannot share
+// the module, which is reported.
+export function renderTypescriptQueryChecksModule(
+  config: Config,
+  catalog: CatalogSnapshot,
+  uses: readonly TypescriptCheckModuleUse[],
+):
+  | {
+      readonly kind: 'rendered'
+      readonly source: string
+      readonly rustParts: CheckRustParts | null
+    }
+  | {
+      readonly kind: 'collision'
+      readonly sources: readonly [string, string]
+      readonly name: string
+    } {
+  const key = (schema: string, name: string) => JSON.stringify([schema, name])
+  const tableKeys = new Set(
+    uses.flatMap((use) => use.tables.map((table) => key(table.schema, table.name))),
+  )
+  const domainOids = new Set(uses.flatMap((use) => use.domains))
+  const byName = <T extends { schema: string; name: string }>(left: T, right: T): number =>
+    compareCodeUnits(left.schema, right.schema) || compareCodeUnits(left.name, right.name)
+  const tables = catalog.tables
+    .filter((table) => tableKeys.has(key(table.schema, table.name)))
+    .sort(byName)
+  const domains = catalog.domains.filter((domain) => domainOids.has(domain.oid)).sort(byName)
+  if (tables.length !== tableKeys.size || domains.length !== domainOids.size)
+    throw new Error('A query checks a table or domain the catalog does not hold')
+  const rendered = queryCheckRuntime(
+    config,
+    catalog,
+    tables,
+    domains,
+    './check-rust/checks.js',
+    true,
+  )
+  const statements = synthesizedStatements(rendered.checks)
+  const declared = new Set(
+    statements.flatMap((statement) =>
+      (ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+      statement.name
+        ? [statement.name.text]
+        : [],
+    ),
+  )
+  const sources = new Map<string, string[]>()
+  for (const { source, generated } of rendered.generated ?? [])
+    if (declared.has(generated) && !sources.get(generated)?.includes(source))
+      sources.set(generated, [...(sources.get(generated) ?? []), source])
+  for (const [generated, owners] of [...sources].sort(([left], [right]) =>
+    compareCodeUnits(left, right),
+  ))
+    if (owners.length > 1)
+      return { kind: 'collision', sources: [owners[0]!, owners[1]!], name: generated }
+  return {
+    kind: 'rendered',
+    source: printSharedFile(statements, new Set(uses.flatMap((use) => use.names))),
+    rustParts: rendered.rustParts ?? null,
+  }
+}
+
+const compareCodeUnits = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0
 
 interface RenderedQuery {
   typeDeclarations: ts.Statement[]
@@ -319,27 +453,18 @@ export function renderTypescriptQueryArtifacts(
     ).values(),
   ]
   const hasParameterParts = rendered.some((query) => query.hasParameterParts)
-  const checkRuntime = renderTypescriptSchemaCheckArtifacts(
-    checkTables,
-    options.catalog?.domains ?? [],
-    containerDomains,
-    {
-      rustModuleSpecifier: options.checkRustModuleSpecifier,
-      executionContext: config.sql.codegen?.checks,
-      enums: options.catalog?.enums,
-      rangeTypes: options.catalog?.rangeTypes,
-      compositeTypeGraph: options.catalog?.compositeTypeGraph,
-      functions: options.catalog?.functions,
-      ...(options.catalog ? { catalogTables: options.catalog.tables } : {}),
-      parameterReads: rendered.some(
-        (query) => query.checkInputs.length > 0 || query.containerDomains.length > 0,
-      ),
-      parameterDomainReads: containerDomains.length > 0,
-      columnMappings: config.sql.codegen?.typescript?.mappings.column,
-      embedded: true,
-      ...(options.deferCheckRust ? { deferRust: true } : {}),
-    },
-  )
+  // Checks held by a shared module are rendered there, with every other query's.
+  const sharedChecks = options.checksModuleSpecifier !== undefined
+  const checkRuntime = sharedChecks
+    ? { checks: '', rust: null, rustFiles: null, rustParts: null }
+    : queryCheckRuntime(
+        config,
+        options.catalog,
+        checkTables,
+        containerDomains,
+        options.checkRustModuleSpecifier,
+        options.deferCheckRust ?? false,
+      )
   const codecs = codecStatements(new Set(rendered.flatMap((query) => [...query.codecNames])))
   const emitsCodec = (name: string): boolean =>
     codecs.some((statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name)
@@ -441,7 +566,21 @@ export function renderTypescriptQueryArtifacts(
             ),
           ]
         : []),
-      ...synthesizedStatements(checkRuntime.checks),
+      ...(sharedChecks && (checkTables.length || containerDomains.length)
+        ? [
+            factory.createImportDeclaration(
+              undefined,
+              factory.createImportClause(
+                false,
+                undefined,
+                factory.createNamespaceImport(factory.createIdentifier(typescriptChecksNamespace)),
+              ),
+              factory.createStringLiteral(options.checksModuleSpecifier!),
+            ),
+          ]
+        : []),
+      // Inlined checks export nothing, so the runtime keeps only what it calls of them.
+      ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
       ...(hasParameterParts ? synthesizedStatements(typescriptParameterPartsSource) : []),
       ...codecs,
       ...zodHelpers,
@@ -449,12 +588,22 @@ export function renderTypescriptQueryArtifacts(
       ...rendered.map((query) => query.wrapper),
     ]),
   )
+  // What the runtime calls of the shared checks module, and what the module renders it from.
+  const checkNames = sharedChecks ? checksModuleNames(runtime) : []
+  const checkModule = checkNames.length
+    ? {
+        tables: checkTables.map((table) => ({ schema: table.schema, name: table.name })),
+        domains: containerDomains.map((domain) => domain.oid),
+        names: checkNames,
+      }
+    : null
   return {
     types,
     runtime: options.emitRuntime === false ? null : runtime,
     checkRust: options.emitRuntime === false ? null : checkRuntime.rust,
     checkRustFiles: options.emitRuntime === false ? null : checkRuntime.rustFiles,
     checkRustParts: options.emitRuntime === false ? null : (checkRuntime.rustParts ?? null),
+    checkModule: options.emitRuntime === false || !sharedChecks ? null : checkModule,
     usesNumeric: options.emitRuntime !== false && usesNumeric,
     diagnostics,
   }
@@ -990,6 +1139,7 @@ const renderQuery = (
     parameterCodecs,
     outputCodecs,
     options.queryableModuleSpecifier !== undefined,
+    options.checksModuleSpecifier !== undefined,
     options.catalog,
     config,
     {
@@ -1156,6 +1306,7 @@ const renderWrapper = (
   parameterCodecs: readonly TypescriptCodec[],
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
   importsRuntime: boolean,
+  importsChecks: boolean,
   catalog: CatalogSnapshot | undefined,
   config: Config,
   // Whether the session's client encoding is declared UTF8, and its server encoding.
@@ -1180,6 +1331,14 @@ const renderWrapper = (
       importsRuntime ? factory.createQualifiedName(factory.createIdentifier('pgsid'), name) : name,
       types,
     )
+  // A function of the checks, from the shared module where the runtime imports them.
+  const checkFunction = (name: string): ts.Expression =>
+    importsChecks
+      ? factory.createPropertyAccessExpression(
+          factory.createIdentifier(typescriptChecksNamespace),
+          name,
+        )
+      : factory.createIdentifier(name)
   const validationError = runtime('QueryValidationError')
   const named = analysis.query.definition.parameters
   const parameters = [
@@ -1535,6 +1694,7 @@ const renderWrapper = (
         analysis.description?.types ?? [],
         catalog,
         config,
+        checkFunction,
       )
       if (!parts?.container) continue
       parameterParts.set(parameter, parts)
@@ -1565,6 +1725,7 @@ const renderWrapper = (
         analysis.description?.types ?? [],
         catalog,
         config,
+        checkFunction,
       )
       // A scalar is read by its parts where its type's input reading leaves it undecided, as that
       // of a domain whose chain applies a type modifier does.
@@ -1967,9 +2128,7 @@ const renderWrapper = (
     unsentReads.push(
       ...found(
         unsent,
-        factory.createCallExpression(factory.createIdentifier('checkUnsent'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkUnsent'), undefined, [evaluated]),
         undefinedValue,
         factory.createNewExpression(runtime('ConversionError'), undefined, [
           factory.createStringLiteral(
@@ -1985,9 +2144,7 @@ const renderWrapper = (
       parameter,
       constant(
         failed,
-        factory.createCallExpression(factory.createIdentifier('checkReading'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkReading'), undefined, [evaluated]),
       ),
       leaves(
         factory.createIfStatement(
@@ -2028,7 +2185,7 @@ const renderWrapper = (
     return evaluated
   }
   const checksOf = (schema: string, name: string, suffix: string) =>
-    factory.createIdentifier(`evaluate${typeName(`${schema}_${name}`)}${suffix}`)
+    checkFunction(`evaluate${typeName(`${schema}_${name}`)}${suffix}`)
   for (const { parameter, table, name } of checkedTables
     .flatMap((plan) => plan.columns.map((column) => ({ ...column, table: plan.table })))
     .sort((left, right) => left.parameter - right.parameter))
@@ -2061,14 +2218,10 @@ const renderWrapper = (
     reading(
       parameter,
       undecidedWhen(
-        factory.createCallExpression(factory.createIdentifier('checkUndecided'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkUndecided'), undefined, [evaluated]),
       ),
       rejection(
-        factory.createCallExpression(factory.createIdentifier('checkFirstFailure'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkFirstFailure'), undefined, [evaluated]),
         parameterName(parameter),
       ),
     )
@@ -2159,14 +2312,10 @@ const renderWrapper = (
         ),
       ),
       undecidedWhen(
-        factory.createCallExpression(factory.createIdentifier('checkUndecided'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkUndecided'), undefined, [evaluated]),
       ),
       rejection(
-        factory.createCallExpression(factory.createIdentifier('checkFirstFailure'), undefined, [
-          evaluated,
-        ]),
+        factory.createCallExpression(checkFunction('checkFirstFailure'), undefined, [evaluated]),
       ),
     )
   })

@@ -234,6 +234,17 @@ CREATE TABLE public_foo_check_input (id integer PRIMARY KEY);`,
       'Query name "GlobalThis" generates the function globalThis, which the module names the globals through',
   },
   {
+    // The queries of an output share one module of the checks of what they write.
+    target: 'TypeScript',
+    schema: `CREATE TABLE a_b (id integer PRIMARY KEY, n integer CHECK (n > 0));
+CREATE SCHEMA public_a;
+CREATE TABLE public_a.b (id integer PRIMARY KEY, n integer CHECK (n > 0));`,
+    queries:
+      '-- name: AddAB :exec\nINSERT INTO a_b (id, n) VALUES (@id, @n);\n\n-- name: AddB :exec\nINSERT INTO public_a.b (id, n) VALUES (@id, @n);\n',
+    message:
+      'table public.a_b and table public_a.b both generate the TypeScript name evaluatePublicABChecks in generated/runtime/pgsid/checks.ts, the checks module of the queries',
+  },
+  {
     target: 'Go',
     schema: `CREATE TABLE foo (id integer PRIMARY KEY, n integer CHECK (n > 0));
 CREATE TABLE public_foo_check_input (id integer PRIMARY KEY);`,

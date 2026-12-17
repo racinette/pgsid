@@ -1254,6 +1254,17 @@ expression handled and another not; the suites mostly take one feature at a time
       evaluator, and a schema, query or expression path landing on one is reported. TypeScript
       (a string) and Rust (`Vec<u32>`, `Vec<i16>`) exposed no evaluator type. Tested by validating
       rows against PGlite's verdicts and round-tripping them through pgx.
+- [x] Found in the README quickstart's output: every TypeScript query module writing a table held
+      its own copy of the table's CHECK validator and of the CHECK result types, and exported them
+      (`evaluatePublicUsersConstraints`, `validatePublicUsersChecks`, `CheckFailure` and the rest),
+      so `CreateUser.ts` and `SetAge.ts` were about 28 KB each and the output grew with queries
+      times tables. Each runtime output root now holds `pgsid/checks.ts` beside `queryable.ts`: the
+      checks of every table and domain its queries write, with the CHECK result types, declared
+      once and pruned to what some query calls, as Go's query helpers already were. Query modules
+      import it as a namespace (`_pgsidChecks`), export none of it, and need no schema output; the
+      schema output keeps its own validators. Two tables or domains whose checks come out under one
+      name in that module are reported. The quickstart's queries output went from 131 KB to 111 KB,
+      with `CreateUser.ts` at 8.5 KB and `SetAge.ts` at 7.4 KB beside a 20 KB `checks.ts`.
 
 ## After the release (not planned)
 

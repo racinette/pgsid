@@ -1,11 +1,12 @@
 import { renderTypescriptEvaluator } from './evaluator.js'
 import picomatch from 'picomatch'
 import ts from 'typescript'
-import { isAbsolute, posix, resolve, sep, join } from 'node:path'
+import { isAbsolute, posix, relative, resolve, sep, join } from 'node:path'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import type {
+  CodegenDiagnostic,
   CodegenOutput,
   CodegenRenderResult,
   CodegenRouteOutput,
@@ -14,7 +15,12 @@ import type {
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import type { CheckTypescriptConsumer } from '../../../tools/check-transpiler/typescript/prune.js'
 import type { JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
-import { renderTypescriptQueryArtifacts, renderTypescriptQueryHelpers } from './query.js'
+import {
+  renderTypescriptQueryArtifacts,
+  renderTypescriptQueryChecksModule,
+  renderTypescriptQueryHelpers,
+  type TypescriptCheckModuleUse,
+} from './query.js'
 import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
@@ -41,18 +47,21 @@ interface OutputRoute {
 }
 // What a render of a query or expression file needs of the support directory of its runtime output
 // root, which every file routed to that root shares: the query support module, the validation
-// errors it re-exports, the numeric module, and the CHECK evaluator with every check the files
-// call and what each file imports of it.
+// errors it re-exports, the numeric module, the checks module with the checks of what the files
+// write, and the CHECK evaluator with every check the files call and what each file imports of it.
 interface TypescriptSupportUse {
   root: string
   validation: boolean
   numeric: boolean
+  checkModule: TypescriptCheckModuleUse[]
   checks: { parts: CheckRustParts[]; consumers: CheckTypescriptConsumer[] } | null
 }
 // The support directory of a runtime output root.
 const supportDirectory = (root: string): string => join(root, 'pgsid')
 const checkRustEntry = (root: string): string =>
   join(supportDirectory(root), 'check-rust', 'checks.ts')
+// The checks of the tables and domains the root's queries write, which they import.
+const checksModule = (root: string): string => join(supportDirectory(root), 'checks.ts')
 
 export function createTypescriptCodegenTarget(
   config: Config,
@@ -188,6 +197,7 @@ export function createTypescriptCodegenTarget(
                   },
                 }
               : null,
+            checkModule: null,
             usesNumeric: rendered.usesNumeric,
             diagnostics: rendered.diagnostics,
           }
@@ -318,6 +328,7 @@ export function createTypescriptCodegenTarget(
                     runtime,
                     join(supportDirectory(root), 'numeric.ts'),
                   ),
+                  checksModuleSpecifier: typescriptModuleSpecifier(runtime, checksModule(root)),
                 }
               : {}),
             deferCheckRust: true,
@@ -361,6 +372,7 @@ export function createTypescriptCodegenTarget(
                     },
                   }
                 : null,
+            checkModule: rendered.checkModule ?? null,
             usesNumeric: Boolean(runtime && rendered.usesNumeric),
             diagnostics: rendered.diagnostics,
           }
@@ -390,30 +402,59 @@ export function createTypescriptCodegenTarget(
     renderShared(uses) {
       const roots = new Map<string, TypescriptSupportUse[]>()
       for (const use of uses) roots.set(use.root, [...(roots.get(use.root) ?? []), use])
-      return {
-        artifacts: [...roots].flatMap(([root, used]) => {
-          const support = supportDirectory(root)
-          const helper = join(support, 'queryable.ts')
-          const checks = used.flatMap((use) => (use.checks ? [use.checks] : []))
-          const numeric = used.some((use) => use.numeric)
-          // One evaluator for the root's checks, pruned to what its files and the numeric module
-          // call.
-          const evaluator = checks.length
-            ? renderTypescriptEvaluator(
-                checks.flatMap((item) => item.parts),
-                [
-                  ...checks.flatMap((item) => item.consumers),
-                  ...(numeric
-                    ? [{ source: typescriptNumericModule, prefix: './check-rust/' }]
-                    : []),
-                ],
-              ).map((artifact) => ({
-                kind: 'runtime',
-                path: join(support, 'check-rust', artifact.path),
-                content: artifact.content,
-              }))
-            : []
-          return [
+      const rendered = [...roots].map(([root, used]) => {
+        const support = supportDirectory(root)
+        const helper = join(support, 'queryable.ts')
+        const numeric = used.some((use) => use.numeric)
+        // The checks of what the root's queries write, once for all of them.
+        const checkUses = used.flatMap((use) => use.checkModule)
+        let shared: ReturnType<typeof renderTypescriptQueryChecksModule> | null = null
+        try {
+          shared =
+            checkUses.length && options.catalog
+              ? renderTypescriptQueryChecksModule(config, options.catalog, checkUses)
+              : null
+        } catch (error) {
+          if (!(error instanceof InvalidTypeMappingError)) throw error
+          return { artifacts: [], diagnostics: failure(error.message).diagnostics }
+        }
+        if (shared?.kind === 'collision')
+          return {
+            artifacts: [],
+            diagnostics: [
+              collision(
+                `${shared.sources[0]} and ${shared.sources[1]} both generate the TypeScript name ${shared.name} in ${normalizePath(relative(baseDirectory, checksModule(root)))}, the checks module of the queries`,
+              ),
+            ],
+          }
+        const checks = [
+          ...(shared?.rustParts
+            ? [
+                {
+                  parts: [shared.rustParts],
+                  consumers: [{ source: shared.source, prefix: './check-rust/' }],
+                },
+              ]
+            : []),
+          ...used.flatMap((use) => (use.checks ? [use.checks] : [])),
+        ]
+        // One evaluator for the root's checks, pruned to what its files and the numeric module
+        // call.
+        const evaluator = checks.length
+          ? renderTypescriptEvaluator(
+              checks.flatMap((item) => item.parts),
+              [
+                ...checks.flatMap((item) => item.consumers),
+                ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
+              ],
+            ).map((artifact) => ({
+              kind: 'runtime',
+              path: join(support, 'check-rust', artifact.path),
+              content: artifact.content,
+            }))
+          : []
+        return {
+          artifacts: [
             {
               kind: 'runtime',
               path: helper,
@@ -423,6 +464,9 @@ export function createTypescriptCodegenTarget(
                   : undefined,
               ),
             },
+            ...(shared
+              ? [{ kind: 'runtime', path: checksModule(root), content: shared.source }]
+              : []),
             ...evaluator,
             // The numeric module, once a file of the root reads a numeric, with an evaluator of
             // its own only where no check needs one.
@@ -433,9 +477,13 @@ export function createTypescriptCodegenTarget(
                   content: artifact.content,
                 }))
               : []),
-          ]
-        }),
-        diagnostics: [],
+          ],
+          diagnostics: [],
+        }
+      })
+      return {
+        artifacts: rendered.flatMap((item) => item.artifacts),
+        diagnostics: rendered.flatMap((item) => item.diagnostics),
       }
     },
     ...(schemaOutDir
@@ -479,6 +527,7 @@ const supportUse = (
   validation: boolean,
   results: readonly {
     checkRust: { parts: CheckRustParts; consumer: CheckTypescriptConsumer } | null
+    checkModule: TypescriptCheckModuleUse | null
     usesNumeric: boolean
   }[],
 ): TypescriptSupportUse => {
@@ -487,6 +536,7 @@ const supportUse = (
     root,
     validation,
     numeric: results.some((result) => result.usesNumeric),
+    checkModule: results.flatMap((result) => (result.checkModule ? [result.checkModule] : [])),
     checks: checks.length
       ? {
           parts: checks.map((item) => item.parts),
@@ -495,6 +545,12 @@ const supportUse = (
       : null,
   }
 }
+const collision = (message: string): CodegenDiagnostic => ({
+  code: 'generated-name-collision',
+  severity: 'error',
+  queryId: '<typescript>',
+  message,
+})
 const failure = (message: string): CodegenRenderResult<TypescriptSupportUse> => ({
   artifacts: [],
   diagnostics: [

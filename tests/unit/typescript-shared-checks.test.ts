@@ -1,0 +1,198 @@
+import { afterAll, expect, it } from 'vitest'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import ts from 'typescript'
+import { buildProject } from '../../src/project-runtime.js'
+import { strictestDiagnostics } from '../support/strictest-typescript.js'
+
+const roots: string[] = []
+afterAll(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+const schema = `CREATE TABLE users (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email text NOT NULL CHECK (email LIKE '%@%'),
+  age integer CHECK (age >= 18)
+);
+`
+
+// The quickstart's queries, with as many more statements writing the table as asked.
+const queries = (writers: number) =>
+  [
+    '-- name: CreateUser :one\nINSERT INTO users (email, age) VALUES (@email, @age)\nRETURNING id, email, age;',
+    '-- name: GetUser :one\nSELECT id, email, age FROM users WHERE id = @id;',
+    '-- name: SetAge :exec\nUPDATE users SET age = @age WHERE id = @id;',
+    ...Array.from(
+      { length: writers },
+      (_, index) =>
+        `-- name: SetAge${index + 1} :exec\nUPDATE users SET age = @age WHERE id = @id;`,
+    ),
+  ].join('\n\n') + '\n'
+
+// A project of the quickstart's TypeScript output: its schema, query and runtime directories.
+const project = async (writers: number): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), 'pgsid-shared-checks-'))
+  roots.push(root)
+  await mkdir(join(root, 'queries'))
+  await writeFile(join(root, 'schema.sql'), schema)
+  await writeFile(join(root, 'queries/users.sql'), queries(writers))
+  await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  codegen:
+    typescript:
+      schema: { outDir: gen/schema }
+      queries:
+        out:
+          queries: { types: gen/types, runtime: gen/queries }
+`,
+  )
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  return root
+}
+
+const files = async (directory: string): Promise<string[]> =>
+  (await readdir(directory, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort()
+
+const size = async (directory: string): Promise<number> =>
+  (await Promise.all((await files(directory)).map(async (path) => (await stat(path)).size))).reduce(
+    (total, item) => total + item,
+    0,
+  )
+
+// The module each of a module's imports names, resolved from the module.
+const imports = (path: string, source: string): Map<string, string> => {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
+  return new Map(
+    file.statements.flatMap((statement) =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.importClause?.namedBindings &&
+      ts.isNamespaceImport(statement.importClause.namedBindings)
+        ? [
+            [
+              statement.importClause.namedBindings.name.text,
+              resolve(dirname(path), statement.moduleSpecifier.text.replace(/\.js$/u, '.ts')),
+            ] as const,
+          ]
+        : [],
+    ),
+  )
+}
+
+// The names a module declares at its top level, and those it exports.
+const declarations = (source: string) => {
+  const file = ts.createSourceFile('m.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
+  const named = file.statements.flatMap((statement) =>
+    (ts.isFunctionDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isClassDeclaration(statement)) &&
+    statement.name
+      ? [
+          {
+            name: statement.name.text,
+            exported: (ts.getModifiers(statement) ?? []).some(
+              (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+            ),
+          },
+        ]
+      : [],
+  )
+  return {
+    declared: named.map((item) => item.name),
+    exported: named.filter((item) => item.exported).map((item) => item.name),
+  }
+}
+
+// The queries writing a table share one module holding its checks: each imports the same module,
+// declares and exports nothing of it, and the output grows by a query's own code per query.
+it("shares one module of a table's checks between the queries that write it", async () => {
+  const root = await project(0)
+  const queriesDirectory = join(root, 'gen/queries')
+  const checks = join(queriesDirectory, 'pgsid/checks.ts')
+  const writers = ['CreateUser', 'SetAge'].map((name) => join(queriesDirectory, `users/${name}.ts`))
+  for (const path of writers) {
+    const source = await readFile(path, 'utf8')
+    expect(imports(path, source).get('_pgsidChecks')).toBe(checks)
+    const { declared, exported } = declarations(source)
+    expect(declared.filter((name) => /^(?:evaluate|validate|check)|^Check/u.test(name))).toEqual([])
+    expect(exported.filter((name) => !/^(?:createUser|setAge)/u.test(name))).toEqual([])
+  }
+  const reader = join(queriesDirectory, 'users/GetUser.ts')
+  expect(imports(reader, await readFile(reader, 'utf8')).has('_pgsidChecks')).toBe(false)
+  // The module declares the table's checks and the CHECK result types once, exporting what the
+  // queries call and the types; the public validators the queries do not call are left out.
+  const shared = declarations(await readFile(checks, 'utf8'))
+  expect(shared.declared).toContain('evaluatePublicUsersChecksFilled')
+  expect(shared.exported).toEqual(
+    expect.arrayContaining([
+      'CheckFailure',
+      'CheckEvaluations',
+      'CheckValidationResult',
+      'checkFirstFailure',
+      'evaluatePublicUsersChecksFilled',
+    ]),
+  )
+  expect(new Set(shared.declared).size).toBe(shared.declared.length)
+  expect(shared.declared).not.toContain('validatePublicUsersChecks')
+  // The schema output keeps its own public validators.
+  const schemaChecks = declarations(
+    await readFile(join(root, 'gen/schema/public/checks.ts'), 'utf8'),
+  )
+  expect(schemaChecks.exported).toEqual(
+    expect.arrayContaining([
+      'evaluatePublicUsersConstraints',
+      'evaluatePublicUsersChecks',
+      'validatePublicUsersChecks',
+      'CheckValidationResult',
+    ]),
+  )
+  expect(
+    strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),
+  ).toEqual([])
+
+  // Each query reads its parameters through the shared checks, refusing a row they reject unsent.
+  const { createUser } = (await import(writers[0]!)) as {
+    createUser(db: unknown, params: object): Promise<{ ok: boolean; error?: { message: string } }>
+  }
+  const { setAge } = (await import(writers[1]!)) as {
+    setAge(db: unknown, params: object): Promise<{ ok: boolean; error?: { message: string } }>
+  }
+  let sent = 0
+  const db = {
+    queryText: () => {
+      sent++
+      return Promise.resolve({ rows: [], fields: [] })
+    },
+  }
+  expect(await createUser(db, { email: 'ada', age: 36 })).toMatchObject({
+    ok: false,
+    error: {
+      message: 'new row for relation "users" violates check constraint "users_email_check"',
+    },
+  })
+  expect(await setAge(db, { id: 1n, age: 12 })).toMatchObject({
+    ok: false,
+    error: { message: 'new row for relation "users" violates check constraint "users_age_check"' },
+  })
+  expect(sent).toBe(0)
+
+  // Three more queries writing the table leave the shared module as it was and add their own code
+  // alone, which is smaller than the checks.
+  const more = await project(3)
+  const moreChecks = join(more, 'gen/queries/pgsid/checks.ts')
+  expect(await readFile(moreChecks, 'utf8')).toBe(await readFile(checks, 'utf8'))
+  const added = (await size(join(more, 'gen/queries'))) - (await size(queriesDirectory))
+  const writer = (await stat(writers[1]!)).size
+  expect(added).toBeLessThanOrEqual(3 * writer + 3 * 64)
+  expect(writer).toBeLessThan((await stat(checks)).size)
+}, 300_000)

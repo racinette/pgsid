@@ -218,8 +218,12 @@ const privateNames = (statement: ts.Statement): string[] => {
 }
 
 // A module's statements without the private declarations and imported names nothing it exports or
-// runs reaches, so a module assembled from shared parts declares only what it uses.
-const usedStatements = (statements: readonly ts.Statement[]): ts.Statement[] => {
+// runs reaches, nor the names its importers use, so a module assembled from shared parts declares
+// only what it uses.
+const usedStatements = (
+  statements: readonly ts.Statement[],
+  imported: ReadonlySet<string> = new Set(),
+): ts.Statement[] => {
   const declaring = new Map<string, ts.Statement[]>()
   for (const statement of statements)
     for (const name of privateNames(statement))
@@ -233,7 +237,12 @@ const usedStatements = (statements: readonly ts.Statement[]): ts.Statement[] => 
     pending.push(statement)
   }
   for (const statement of statements)
-    if (!ts.isImportDeclaration(statement) && privateNames(statement).length === 0) keep(statement)
+    if (
+      !ts.isImportDeclaration(statement) &&
+      (privateNames(statement).length === 0 ||
+        privateNames(statement).some((name) => imported.has(name)))
+    )
+      keep(statement)
   while (pending.length)
     mentionedNames(pending.pop()!, (name) => {
       mentioned.add(name)
@@ -273,3 +282,50 @@ const usedStatements = (statements: readonly ts.Statement[]): ts.Statement[] => 
 // A generated module, as `printFile` prints it, declaring only what it uses.
 export const printUsedFile = (statements: readonly ts.Statement[]): string =>
   printFile(usedStatements(statements))
+
+// A statement with or without the export modifier.
+const exportedAs = (statement: ts.Statement, exporting: boolean): ts.Statement => {
+  if (!ts.canHaveModifiers(statement) || exported(statement) === exporting) return statement
+  const others = (ts.getModifiers(statement) ?? []).filter(
+    (modifier) => modifier.kind !== ts.SyntaxKind.ExportKeyword,
+  )
+  return factory.replaceModifiers(
+    statement as ts.Statement & ts.HasModifiers,
+    exporting ? [exportModifier, ...others] : others,
+  )
+}
+
+// A module of shared parts that other modules import as a namespace: what they name of it, and
+// what that reaches. It exports the names they use and every type it keeps, which the signatures
+// of what it exports may name; nothing else of the parts is exported or kept. A name the importers
+// use that no part declares is a generator defect.
+export const printSharedFile = (
+  statements: readonly ts.Statement[],
+  imported: ReadonlySet<string>,
+): string => {
+  const declared = new Set(statements.flatMap((statement) => declaredNames(statement)))
+  const missing = [...imported].filter((name) => !declared.has(name))
+  if (missing.length)
+    throw new Error(`A shared module declares no ${missing.sort().join(', ')} its importers use`)
+  return printFile(
+    usedStatements(
+      statements.map((statement) => exportedAs(statement, false)),
+      imported,
+    ).map((statement) =>
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isInterfaceDeclaration(statement) ||
+      declaredNames(statement).some((name) => imported.has(name))
+        ? exportedAs(statement, true)
+        : statement,
+    ),
+  )
+}
+
+// The names a declaration declares, exported or not.
+const declaredNames = (statement: ts.Statement): string[] =>
+  ts.isImportDeclaration(statement) ? [] : privateNames(exportedAs(statement, false))
+
+// The statements a module keeps of shared parts it inlines: none of them is exported, so only what
+// the module uses of them is kept.
+export const inlinedStatements = (statements: readonly ts.Statement[]): ts.Statement[] =>
+  statements.map((statement) => exportedAs(statement, false))
