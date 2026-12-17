@@ -1156,8 +1156,8 @@ expression handled and another not; the suites mostly take one feature at a time
       `NULL::text`, was claimed NOT NULL while the server returns NULL. The walk now reads every
       type name as the snapshot prints it, an unqualified one pg_catalog's: the catalog qualifies
       the names the server printed by pg_catalog, a statement's own names and a SQL function's
-      body as written are qualified by the schema the path finds (the function's own `SET
-  search_path` where it has one), and the described parameter and delegated result types are
+      body as written are qualified by the schema the path finds (the function's own
+      `SET search_path` where it has one), and the described parameter and delegated result types are
       reprinted so. `$user` in a search path names the connecting role's schema, the session's: it
       adds nothing to a type lookup, and a project whose type names it would change (a schema that
       could be a role's, so not `public`, `none` or `pg_*`, holding a type the path would then
