@@ -1,11 +1,14 @@
 import ts from 'typescript'
 
-// Every check a project may turn on beyond `strict`, with the module settings Node's type stripping
-// and bundlers each need. Generated code compiles under all of them at once, so a project's own
+// Every check a project may turn on beyond `strict`, declaration output among them, with the module
+// settings Node's type stripping and bundlers each need. Generated code compiles under all of them at once, so a project's own
 // settings never reject it.
 const strictestOptions: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022,
   noEmit: true,
+  // A library build writes declarations, which must name every type an export's inferred type
+  // uses.
+  declaration: true,
   skipLibCheck: false,
   types: [],
   strict: true,

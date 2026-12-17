@@ -12,7 +12,11 @@ import {
   renderTypescriptCheckResultTypes,
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
-import { withTypescriptJsonValue } from './sql/codecs.js'
+import {
+  typescriptHelperTypeDeclarations,
+  typescriptHelperTypesUsed,
+  withTypescriptJsonValue,
+} from './sql/codecs.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import type { CheckTypescriptConsumer } from '../../../tools/check-transpiler/typescript/prune.js'
@@ -122,8 +126,9 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
+  const helpers = join(outDir, 'helpers.d.ts')
   const artifacts: TypescriptSchemaArtifact[] = [
-    { path: join(outDir, 'helpers.d.ts'), content: printFile(helperDeclarations()) },
+    { path: helpers, content: printFile(helperDeclarations()) },
   ]
   const jsonSchemasDirectory = options.jsonSchemasDirectory ?? join(outDir, 'jsonschemas')
   let context: TypescriptTypeContext
@@ -189,6 +194,8 @@ export function renderTypescriptSchemaArtifacts(
   // The CHECK result types, which every schema's checks name and re-export.
   const resultTypesModule = join(support, 'check-results.ts')
   let checksWritten = false
+  // The JSON and numeric helper types any schema's types name.
+  const used = { value: false, container: false, numeric: false }
   const runtimeHelpers = new Set<string>()
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
@@ -282,10 +289,16 @@ export function renderTypescriptSchemaArtifacts(
           })
         : ''
       for (const name of runtimeHelpersUsed(zodFile)) runtimeHelpers.add(name)
+      for (const source of [tableFile, domainFile]) {
+        const types = typescriptHelperTypesUsed(source)
+        used.value ||= types.value
+        used.container ||= types.container
+        used.numeric ||= types.numeric
+      }
       const files: [string, string][] = [
-        ['tables.d.ts', withTypescriptJsonValue(tableFile, true)],
+        ['tables.d.ts', withTypescriptJsonValue(tableFile, true, '../helpers.js')],
         ['enums.d.ts', enumFile],
-        ['domains.d.ts', withTypescriptJsonValue(domainFile, true)],
+        ['domains.d.ts', withTypescriptJsonValue(domainFile, true, '../helpers.js')],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
@@ -356,6 +369,12 @@ export function renderTypescriptSchemaArtifacts(
       })
     }
   }
+  // The JSON and numeric helper types the schemas' types import, exported once beside the helpers.
+  if (used.value || used.numeric)
+    artifacts[0] = {
+      path: helpers,
+      content: `${artifacts[0]!.content}${typescriptHelperTypeDeclarations(used, true)}`,
+    }
   if (checksWritten)
     artifacts.push({ path: resultTypesModule, content: renderTypescriptCheckResultTypes() })
   // The codecs and zod helpers the schemas' zod modules call, written once beside the schemas.

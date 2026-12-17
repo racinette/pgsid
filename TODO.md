@@ -1293,6 +1293,15 @@ expression handled and another not; the suites mostly take one feature at a time
       type. The queries output's `pgsid/checks.ts` declares them from the same source, and a result
       passes between the two in both directions. A schema's validators, input types and the
       helpers its checks call stay its own.
+- [x] Found while sharing the TypeScript helpers: a declaration build (`declaration: true`) of the
+      generated TypeScript failed with TS4023 wherever a zod schema's inferred type named the JSON
+      or numeric helper types (`_PgsidJson`, `_PgsidJsonValue`, `_PgsidNumeric`), which each
+      declaration file declared without exporting: ten errors in the codegen golden, nine in a
+      two-schema project. A query's or expression's declaration file now exports them; a schema's
+      `tables.d.ts` and `domains.d.ts`, which its index re-exports wholesale, import them from the
+      schema output's `helpers.d.ts`, which exports each once. The strictest-settings compile of
+      generated code, used by the codegen goldens and the TypeScript project suites, now emits
+      declarations too, and reports none.
 
 ## After the release (not planned)
 

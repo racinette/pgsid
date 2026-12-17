@@ -7,3 +7,30 @@ export interface TableTypes<Select, Insert, Update> {
 export type InferSelect<Table extends TableTypes<unknown, unknown, unknown>> = Table["select"];
 export type InferInsert<Table extends TableTypes<unknown, unknown, unknown>> = Table["insert"];
 export type InferUpdate<Table extends TableTypes<unknown, unknown, unknown>> = Table["update"];
+export type _PgsidJsonValue = null | boolean | number | string | _PgsidJsonValue[] | { [key: string]: _PgsidJsonValue };
+export interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }
+export interface _PgsidNumeric {
+  readonly [Symbol.toStringTag]: 'PgsidNumeric'
+  toString(): string
+  toJSON(): string
+  toNumber(): number
+  add(other: _PgsidNumeric): _PgsidNumericResult
+  sub(other: _PgsidNumeric): _PgsidNumericResult
+  mul(other: _PgsidNumeric): _PgsidNumericResult
+  div(other: _PgsidNumeric): _PgsidNumericResult
+  mod(other: _PgsidNumeric): _PgsidNumericResult
+  neg(): _PgsidNumeric
+  abs(): _PgsidNumeric
+  round(scale?: number): _PgsidNumericResult
+  trunc(scale?: number): _PgsidNumeric
+  compare(other: _PgsidNumeric): -1 | 0 | 1
+  equals(other: _PgsidNumeric): boolean
+  isNaN(): boolean
+  isInfinite(): boolean
+  sign(): number
+}
+export type _PgsidNumericResult = { readonly ok: true; readonly value: _PgsidNumeric } | { readonly ok: false; readonly error: _PgsidNumericError }
+export interface _PgsidNumericError extends globalThis.Error {
+  readonly kind: 'sql'
+  readonly code: string
+}

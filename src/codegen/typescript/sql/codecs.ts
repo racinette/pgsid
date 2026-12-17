@@ -1,4 +1,5 @@
 import { typescriptNumericDeclaration } from '../numeric-module.js'
+import { factory, printNode } from '../ast.js'
 import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
 import type { DescribedType } from '../../../contract-gate.js'
@@ -86,17 +87,60 @@ export const typescriptJsonValueDeclaration =
 export const typescriptJsonDeclaration =
   'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }'
 
-// The declarations go after the header a printed module opens with, which stays its first line,
-// or first in fixed source without one. A declaration file exports every declaration it holds
-// unless it says `export {}`, so one that is given these says it, and a module that re-exports two
-// of them is not given the same name twice.
-export const withTypescriptJsonValue = (source: string, declarationFile = false): string => {
-  // A numeric is declared where it is used, as a JSON value is; the numeric module exports it.
-  const numeric = /\b_PgsidNumeric\b/u.test(source) ? `${typescriptNumericDeclaration}\n` : ''
+// The helper types a module names: the JSON value and container, and the numeric.
+export const typescriptHelperTypesUsed = (source: string) => {
   const container = /\b_PgsidJson\b/u.test(source)
-  const value = container || /\b_PgsidJsonValue\b/u.test(source)
-  const helpers = `${value ? `${typescriptJsonValueDeclaration};\n` : ''}${container ? `${typescriptJsonDeclaration}\n` : ''}${numeric}`
-  if (!helpers) return source
+  return {
+    value: container || /\b_PgsidJsonValue\b/u.test(source),
+    container,
+    numeric: /\b_PgsidNumeric\b/u.test(source),
+  }
+}
+
+// The helper types' declarations, each exported where a declaration file holds them: a type an
+// exported declaration names must be nameable from another module, as a declaration build of a
+// module inferring a type from it writes that name.
+export const typescriptHelperTypeDeclarations = (
+  used: { readonly value: boolean; readonly container: boolean; readonly numeric: boolean },
+  exported: boolean,
+): string => {
+  const helpers = `${used.value ? `${typescriptJsonValueDeclaration};\n` : ''}${used.container ? `${typescriptJsonDeclaration}\n` : ''}${used.numeric ? `${typescriptNumericDeclaration}\n` : ''}`
+  return exported ? helpers.replace(/^(interface|type) /gmu, 'export $1 ') : helpers
+}
+
+// The declarations go after the header a printed module opens with, which stays its first line,
+// or first in fixed source without one. A declaration file exports them, and says `export {}` so
+// nothing else it holds is exported unless it says so. A declaration file that a module re-exports
+// wholesale beside another imports them instead from `helpersModule`, which exports them once, so
+// the two never export one name twice.
+export const withTypescriptJsonValue = (
+  source: string,
+  declarationFile = false,
+  helpersModule?: string,
+): string => {
+  const used = typescriptHelperTypesUsed(source)
+  if (!used.value && !used.numeric) return source
+  const helpers = helpersModule
+    ? `${printNode(
+        factory.createImportDeclaration(
+          undefined,
+          factory.createImportClause(
+            true,
+            undefined,
+            factory.createNamedImports(
+              [
+                ...(used.value ? ['_PgsidJsonValue'] : []),
+                ...(used.container ? ['_PgsidJson'] : []),
+                ...(used.numeric ? ['_PgsidNumeric'] : []),
+              ].map((name) =>
+                factory.createImportSpecifier(false, undefined, factory.createIdentifier(name)),
+              ),
+            ),
+          ),
+          factory.createStringLiteral(helpersModule),
+        ),
+      )}\n`
+    : typescriptHelperTypeDeclarations(used, declarationFile)
   const declarations = declarationFile ? `${helpers}export {};\n` : helpers
   const header = `${generatedHeaderLine('typescript')}\n`
   return source.startsWith(header)

@@ -162,8 +162,12 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(checks).not.toContain('function checkInputFloat(')
     const tables = artifacts['/generated/public/tables.d.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
-    expect(tables).toContain(
-      'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
+    // The JSON helper types are the helpers module's, exported once, which the index's wholesale
+    // re-exports of the schema's types modules then never export twice.
+    expect(tables).toContain('import type { _PgsidJsonValue, _PgsidJson } from "../helpers.js";')
+    expect(tables).not.toContain('interface _PgsidJson')
+    expect(artifacts['/generated/helpers.d.ts']).toContain(
+      'export interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
     )
     expect(tables).toContain(
       '"payload"?: _PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
