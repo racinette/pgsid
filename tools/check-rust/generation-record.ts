@@ -122,6 +122,41 @@ export function treeHashes(root: string, fs: Fs = nodeFs): Record<string, string
   return hashes
 }
 
+// Like `treeHashes`, reusing the hash of each module whose identity, size and times have not
+// changed since a settled read (see `pathObserver`), for repeated checks in one process.
+export function treeHasher(
+  root: string,
+  fs: Fs = nodeFs,
+  clock: () => number = Date.now,
+  files: (directory: string) => string[] = moduleFiles,
+): () => Record<string, string> {
+  const observed = new Map<string, { signature: string; digest: string }>()
+  const settled = 1_000_000_000n
+  return () => {
+    const now = BigInt(clock()) * 1_000_000n
+    const hashes: Record<string, string> = {}
+    const present = new Set<string>()
+    for (const path of files(root)) {
+      present.add(path)
+      const full = join(root, path)
+      const stat = fs.statSync(full, { bigint: true })
+      const signature = `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+      const known = observed.get(path)
+      if (known?.signature === signature) {
+        hashes[path] = known.digest
+        continue
+      }
+      const digest = hash(fs.readFileSync(full))
+      if (stat.ctimeNs + settled <= now && stat.mtimeNs + settled <= now)
+        observed.set(path, { signature, digest })
+      else observed.delete(path)
+      hashes[path] = digest
+    }
+    for (const path of observed.keys()) if (!present.has(path)) observed.delete(path)
+    return hashes
+  }
+}
+
 // Under this key a run's reporter hands its suites the id of the tree the run started with.
 export const treeContextKey = 'pgsidGenerationTree'
 

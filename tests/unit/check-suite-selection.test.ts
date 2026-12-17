@@ -22,9 +22,11 @@ import {
   pathObserver,
   storeBlob,
   storeEncoded,
+  treeHasher,
   type RecordedCall,
   type SuiteRecord,
 } from '../../tools/check-rust/generation-record.js'
+import { evictDeletedTempModules } from '../../tools/check-rust/generation-reporter.js'
 import { generationReplayer } from '../../tools/check-rust/generation-replay.js'
 import {
   candidatePaths,
@@ -990,6 +992,174 @@ describe('paths a run reads', () => {
       expect(observePath('a'), step).toBe(content === undefined ? 'missing' : hashOf(content))
       expect(reads, step).toBe(hashed)
     }
+  })
+
+  it('reuses settled module hashes across tree checks and re-reads modified or new files', () => {
+    let now = 10_000
+    let reads = 0
+    const files = new Map<string, { content: string; changed: number }>([
+      ['a.ts', { content: 'one', changed: 1_000 }],
+      ['b.ts', { content: 'two', changed: 1_000 }],
+    ])
+    const entry = (full: string) => {
+      const name = full.slice('/tree/'.length)
+      const data = files.get(name)
+      if (!data) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return data
+    }
+    const fs = {
+      statSync: (full: string) => {
+        const { content, changed } = entry(full)
+        const time = BigInt(changed) * 1_000_000n
+        return {
+          dev: 1n,
+          ino: 1n,
+          mode: 0o100644n,
+          size: BigInt(content.length),
+          mtimeNs: time,
+          ctimeNs: time,
+        }
+      },
+      readFileSync: (full: string) => {
+        reads++
+        return Buffer.from(entry(full).content)
+      },
+      readdirSync: () => [],
+      lstatSync: () => {
+        throw new Error('not a tree')
+      },
+    } as unknown as Parameters<typeof treeHasher>[1]
+    const hashTree = treeHasher(
+      '/tree',
+      fs,
+      () => now,
+      () => [...files.keys()].sort(),
+    )
+    const first = hashTree()
+    expect(reads).toBe(2)
+    expect(hashTree()).toEqual(first)
+    expect(reads).toBe(2)
+    files.set('a.ts', { content: 'updated', changed: 10_000 })
+    const second = hashTree()
+    expect(second['a.ts']).not.toBe(first['a.ts'])
+    expect(second['b.ts']).toBe(first['b.ts'])
+    expect(reads).toBe(3)
+    now = 10_500
+    expect(hashTree()).toEqual(second)
+    expect(reads).toBe(4)
+    now = 11_000
+    expect(hashTree()).toEqual(second)
+    expect(reads).toBe(5)
+    expect(hashTree()).toEqual(second)
+    expect(reads).toBe(5)
+    files.delete('b.ts')
+    expect(Object.keys(hashTree())).toEqual(['a.ts'])
+    expect(reads).toBe(5)
+  })
+
+  it('evicts deleted temporary modules from Vite and vite-node caches while keeping live and repo modules', () => {
+    const vanishedFile = '/tmp/pgsid-test-runs/42/suite-a/checks.ts'
+    const liveTempFile = '/tmp/pgsid-test-runs/42/suite-b/checks.ts'
+    const repoFile = '/repo/src/index.ts'
+    type ModuleNode = {
+      id: string | null
+      url: string
+      transformResult: { etag: string } | null
+      importedModules: Set<ModuleNode>
+      importers: Set<ModuleNode>
+    }
+    const sharedMod: ModuleNode = {
+      id: repoFile,
+      url: repoFile,
+      transformResult: { etag: 'e-repo' },
+      importedModules: new Set(),
+      importers: new Set(),
+    }
+    const vanishedMod: ModuleNode = {
+      id: vanishedFile,
+      url: `/@fs${vanishedFile}`,
+      transformResult: { etag: 'e-vanished' },
+      importedModules: new Set([sharedMod]),
+      importers: new Set(),
+    }
+    const liveMod: ModuleNode = {
+      id: liveTempFile,
+      url: `/@fs${liveTempFile}`,
+      transformResult: { etag: 'e-live' },
+      importedModules: new Set([sharedMod]),
+      importers: new Set(),
+    }
+    sharedMod.importers.add(vanishedMod)
+    sharedMod.importers.add(liveMod)
+    const graph = {
+      fileToModulesMap: new Map([
+        [vanishedFile, new Set([vanishedMod])],
+        [liveTempFile, new Set([liveMod])],
+        [repoFile, new Set([sharedMod])],
+      ]),
+      idToModuleMap: new Map([
+        [vanishedFile, vanishedMod],
+        [liveTempFile, liveMod],
+        [repoFile, sharedMod],
+      ]),
+      urlToModuleMap: new Map([
+        [vanishedMod.url, vanishedMod],
+        [liveMod.url, liveMod],
+        [sharedMod.url, sharedMod],
+      ]),
+      etagToModuleMap: new Map([
+        ['e-vanished', vanishedMod],
+        ['e-live', liveMod],
+        ['e-repo', sharedMod],
+      ]),
+      _unresolvedUrlToModuleMap: new Map([
+        [vanishedMod.url, vanishedMod],
+        [liveMod.url, liveMod],
+      ]),
+      _hasResolveFailedErrorModules: new Set([vanishedMod, liveMod]),
+    }
+    const ssrCache = new Map([
+      [vanishedFile, { code: 'x' }],
+      [liveTempFile, { code: 'y' }],
+      [repoFile, { code: 'z' }],
+    ])
+    const fetchCache = new Map(ssrCache)
+    const externalizeCache = new Map([
+      [vanishedFile, false],
+      [liveTempFile, false],
+    ])
+    const durations = {
+      ssr: new Map([
+        [vanishedFile, [10]],
+        [liveTempFile, [20]],
+      ]),
+    }
+    const existing = new Set([liveTempFile, repoFile])
+    evictDeletedTempModules(
+      {
+        vite: { environments: { ssr: { moduleGraph: graph } } },
+        vitenode: { fetchCache, fetchCaches: { ssr: ssrCache }, externalizeCache, durations },
+      },
+      '/tmp/pgsid-test-runs/42',
+      (path) => existing.has(path),
+    )
+    expect(graph.fileToModulesMap.has(vanishedFile)).toBe(false)
+    expect(graph.idToModuleMap.has(vanishedFile)).toBe(false)
+    expect(graph.urlToModuleMap.has(vanishedMod.url)).toBe(false)
+    expect(graph.etagToModuleMap.has('e-vanished')).toBe(false)
+    expect(graph._unresolvedUrlToModuleMap.has(vanishedMod.url)).toBe(false)
+    expect(graph._hasResolveFailedErrorModules.has(vanishedMod)).toBe(false)
+    expect(vanishedMod.transformResult).toBeNull()
+    expect(sharedMod.importers.has(vanishedMod)).toBe(false)
+    expect(sharedMod.importers.has(liveMod)).toBe(true)
+    expect(graph.fileToModulesMap.has(liveTempFile)).toBe(true)
+    expect(graph.fileToModulesMap.has(repoFile)).toBe(true)
+    expect(fetchCache.has(vanishedFile)).toBe(false)
+    expect(ssrCache.has(vanishedFile)).toBe(false)
+    expect(externalizeCache.has(vanishedFile)).toBe(false)
+    expect(durations.ssr.has(vanishedFile)).toBe(false)
+    expect(fetchCache.has(liveTempFile)).toBe(true)
+    expect(fetchCache.has(repoFile)).toBe(true)
   })
 })
 

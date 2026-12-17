@@ -4,7 +4,13 @@ import { useTestRunDirectory } from './tools/test-run-temp.js'
 
 // Before Vitest creates its own temporary directory, so a killed run leaves nothing outside the
 // directory a later run removes.
-useTestRunDirectory()
+const testRunDirectory = useTestRunDirectory()
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+const tempJavascriptModule = new RegExp(
+  `^${escapeRegExp(testRunDirectory.replace(/\/+$/u, ''))}/.*\\.[mc]?js$`,
+  'u',
+)
 
 // Suites that run `go test` without naming a cache would otherwise build into the user's
 // ~/.cache/go-build, which nothing trims; it reached 54 GB and filled the disk. Workers inherit
@@ -30,6 +36,14 @@ export default defineConfig({
     // what each CHECK suite's run depended on, for selecting the suites a change can affect.
     setupFiles: ['tools/pglite-yield.ts', 'tools/check-rust/generation-recorder.ts'],
     reporters: ['default', './tools/check-rust/generation-reporter.ts'],
+    // Generated JavaScript modules tests compile into this run's temporary directory are pure ESM
+    // with no repo mocks. Letting Node import them directly avoids Vite SSR-transforming and
+    // base64-sourcemapping multi-megabyte generated runtimes in the main process.
+    server: {
+      deps: {
+        external: [tempJavascriptModule],
+      },
+    },
     // Coverage is a DORMANCY map, not a quality score. The question it
     // answers is "which conservative guards has the corpus never made fire",
     // and an unfired guard is a case nobody has invented yet rather than a
