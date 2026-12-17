@@ -16,6 +16,15 @@ export type CheckEntryCall = {
   args: ts.Expression[]
 }
 
+const helperCallName = (expression: ts.Expression): string | undefined =>
+  ts.isIdentifier(expression)
+    ? expression.text
+    : ts.isPropertyAccessExpression(expression) &&
+        ts.isIdentifier(expression.expression) &&
+        expression.expression.text === '_pgsidCheck'
+      ? expression.name.text
+      : undefined
+
 // The evaluations of a generated checks source that call an evaluator entry, and how many
 // evaluations it holds in all, counting those the evaluator does not support (checkUnsupported).
 export function checkEntryCalls(source: string | ts.SourceFile): {
@@ -30,12 +39,11 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
   const calls: CheckEntryCall[] = []
   let count = 0
   const visit = (node: ts.Node): void => {
+    const adapter = ts.isCallExpression(node) ? helperCallName(node.expression) : undefined
     if (
       ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      ['checkRustEvaluate', 'checkRustEvaluation', 'checkUnsupported'].includes(
-        node.expression.text,
-      ) &&
+      adapter !== undefined &&
+      ['checkRustEvaluate', 'checkRustEvaluation', 'checkUnsupported'].includes(adapter) &&
       // The helpers' own calls pass names through; a constraint's evaluation names its owner.
       node.arguments[0] &&
       ts.isStringLiteral(node.arguments[0])
@@ -52,7 +60,7 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
         entry
       )
         calls.push({
-          adapter: node.expression.text as CheckEntryCall['adapter'],
+          adapter: adapter as CheckEntryCall['adapter'],
           owner: owner.text,
           constraint: constraint.text,
           row,
@@ -104,10 +112,10 @@ export function entryArgumentInput(
     ts.isIdentifier(node.arguments[0]!) &&
     node.arguments[0].text === 'row' &&
     ts.isStringLiteral(node.arguments[1]!)
+  const nullnessName = rowRead(arg) ? helperCallName(arg.expression) : undefined
   if (
     rowRead(arg) &&
-    ts.isIdentifier(arg.expression) &&
-    (arg.expression.text === 'checkRustNullness' || arg.expression.text === 'checkRustNullnessOf')
+    (nullnessName === 'checkRustNullness' || nullnessName === 'checkRustNullnessOf')
   )
     return { column: (arg.arguments[1] as ts.StringLiteral).text, nullness: true }
   let found: ts.CallExpression | undefined

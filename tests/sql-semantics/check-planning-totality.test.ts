@@ -126,8 +126,11 @@ it('validates rows in that order in generated TypeScript', async () => {
         const first = evaluations[0]!.result
         expect(first.ok, name).toBe(false)
         expect(['database', 'unsupported'], name).toContain(!first.ok && first.error.kind)
-        // Undecided before the verdict: the row is sent.
-        expect(validate(row), name).toEqual({ ok: true, value: undefined })
+        // Undecided planning check is skipped so the definite verdict a_rejects is still reported.
+        expect(validate(row), name).toMatchObject({
+          ok: false,
+          error: { kind: 'violation', constraint: 'a_rejects' },
+        })
       } else {
         expect(
           evaluations.map((item) => item.constraint),

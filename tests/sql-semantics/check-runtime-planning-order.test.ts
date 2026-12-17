@@ -145,12 +145,12 @@ sql:
       )
     }
 
-    // Table t_db: z_plan's undecided planning precedes a_pos (23514).
+    // Table t_db: z_plan's undecided planning precedes a_pos in evaluations, and is skipped in validate.
     const tDbValid = tsChecks.evaluatePublicTDbChecks!({ n: -1, t: 'ok' }) as never
     expect(evalNames(tDbValid)).toEqual(['z_plan:database', 'a_pos:ok'])
-    expect(tsChecks.validatePublicTDbChecks!({ n: -1, t: 'ok' })).toEqual({
-      ok: true,
-      value: undefined,
+    expect(tsChecks.validatePublicTDbChecks!({ n: -1, t: 'ok' })).toMatchObject({
+      ok: false,
+      error: { kind: 'violation', constraint: 'a_pos' },
     })
 
     // Table t_db with bad input t: reading t (22021) precedes planning z_plan.
@@ -173,19 +173,25 @@ sql:
     expect(tDbOmitted.value[0]!.result.error.kind).toBe('database')
     expect(tDbOmitted.value[0]!.result.error.message).not.toContain('omitted')
 
-    // Table t_order: b_plan ('b_plan' < 'c_fail') precedes static failing c_fail (22012).
+    // Table t_order: b_plan ('b_plan' < 'c_fail') precedes static failing c_fail (22012) in
+    // evaluations, and is skipped in validate so c_fail (22012) is reported.
     const tOrder = tsChecks.evaluatePublicTOrderChecks!({ n: -1 }) as never
     expect(evalNames(tOrder)).toEqual(['b_plan:database', 'c_fail:sql:22012', 'a_pos:ok'])
-    expect(tsChecks.validatePublicTOrderChecks!({ n: -1 })).toEqual({ ok: true, value: undefined })
+    expect(tsChecks.validatePublicTOrderChecks!({ n: -1 })).toMatchObject({
+      ok: false,
+      error: { kind: 'evaluation', constraint: 'c_fail', error: { code: '22012' } },
+    })
 
-    // Domain d_plan: z_plan precedes reading VALUE ('a\0b'), NOT NULL (null), and a_len ('').
-    for (const val of [null, 'a\x00b', '']) {
+    // Domain d_plan: z_plan precedes reading VALUE ('a\0b'), NOT NULL (null), and a_len ('') in
+    // evaluations, and is skipped in validate so each definite failure is reported.
+    for (const [val, expected] of [
+      [null, { ok: false, error: { kind: 'evaluation', error: { code: '23502' } } }],
+      ['a\x00b', { ok: false, error: { kind: 'evaluation', error: { code: '22021' } } }],
+      ['', { ok: false, error: { kind: 'violation', constraint: 'a_len' } }],
+    ] as const) {
       const dom = tsChecks.evaluatePublicDPlanDomainChecks!({ value: val }) as never
       expect(evalNames(dom)[0]).toBe('z_plan:database')
-      expect(tsChecks.validatePublicDPlanDomainChecks!({ value: val })).toEqual({
-        ok: true,
-        value: undefined,
-      })
+      expect(tsChecks.validatePublicDPlanDomainChecks!({ value: val })).toMatchObject(expected)
     }
 
     // Array of domain d_plan: z_plan precedes NOT NULL on [null] and reading on ['a\0b'].
@@ -198,20 +204,21 @@ sql:
       value: undefined,
     })
 
-    // Partitioned table p_root -> p_one: z_plan precedes a_pos.
+    // Partitioned table p_root -> p_one: z_plan precedes a_pos in evaluations, skipped in validate.
     const pOne = tsChecks.evaluatePublicPRootChecks!({ k: 1, n: -1 }) as never
     expect(evalNames(pOne)).toEqual(['z_plan:database', 'a_pos:ok'])
-    expect(tsChecks.validatePublicPRootChecks!({ k: 1, n: -1 })).toEqual({
-      ok: true,
-      value: undefined,
+    expect(tsChecks.validatePublicPRootChecks!({ k: 1, n: -1 })).toMatchObject({
+      ok: false,
+      error: { kind: 'violation', constraint: 'a_pos' },
     })
 
-    // TS Query: InsertTDb with (-1, 'ok') MUST be sent (not falsely rejected unsent with a_pos!).
+    // TS Query: InsertTDb with (-1, 'ok') skips undecided z_plan and rejects unsent with a_pos;
+    // with (1, 'ok') there is no definite failure so it is sent.
     const { insertTDb } = (await import(join(root, 'generated/ts/runtime/ops/InsertTDb.ts'))) as {
       insertTDb: (
         db: unknown,
         params: Record<string, unknown>,
-      ) => Promise<{ ok: boolean; error?: { code?: string } }>
+      ) => Promise<{ ok: boolean; error?: { code?: string; constraint?: string } }>
     }
     let sent = 0
     const mockDb = {
@@ -221,7 +228,11 @@ sql:
       },
     }
     const q1 = await insertTDb(mockDb, { n: -1, t: 'ok' })
-    expect(q1.ok).toBe(true)
+    expect(q1.ok).toBe(false)
+    expect(q1.error?.constraint).toBe('a_pos')
+    expect(sent).toBe(0)
+    const qOk = await insertTDb(mockDb, { n: 1, t: 'ok' })
+    expect(qOk.ok).toBe(true)
     expect(sent).toBe(1)
     const q2 = await insertTDb(mockDb, { n: -1, t: 'a\x00b' })
     expect(q2.ok).toBe(false)
@@ -312,18 +323,18 @@ func TestRuntimePlan(t *testing.T) {
     })
     expect(JSON.parse(await readFile(goOut, 'utf8'))).toEqual({
       t_db_ok: ['z_plan:database', 'a_pos:ok'],
-      t_db_ok_valid: true,
+      t_db_ok_valid: false,
       t_db_nul: ['z_plan:sql:22021', 'a_pos:ok'],
       t_db_nul_code: '22021',
       t_order: ['b_plan:database', 'c_fail:sql:22012', 'a_pos:ok'],
-      t_order_valid: true,
+      t_order_valid: false,
       d_null_first: 'z_plan:database',
-      d_null_valid: true,
+      d_null_valid: false,
       d_nul_first: 'z_plan:database',
-      d_empty_valid: true,
+      d_empty_valid: false,
       arr_nul_valid: true,
       p_one: ['z_plan:database', 'a_pos:ok'],
-      p_one_valid: true,
+      p_one_valid: false,
     })
 
     // 3. Rust validators.
@@ -392,17 +403,17 @@ fn main() {
       })
       expect(rustOut.stdout.trim().split('\n')).toEqual([
         't_db_ok z_plan:database,a_pos:ok',
-        't_db_ok_valid true',
+        't_db_ok_valid false',
         't_db_nul z_plan:sql:22021,a_pos:ok',
         't_db_nul_err 22021',
         't_order b_plan:database,c_fail:sql:22012,a_pos:ok',
-        't_order_valid true',
+        't_order_valid false',
         'd_null_first z_plan:database',
         'd_nul_first z_plan:database',
-        'd_nul_valid true',
+        'd_nul_valid false',
         'arr_null_valid true',
         'p_one z_plan:database,a_pos:ok',
-        'p_one_valid true',
+        'p_one_valid false',
       ])
     }
   } finally {

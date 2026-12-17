@@ -35,14 +35,15 @@ const long = 'far too long text'
 const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
 
 // Each call: the column given, its value as the generated query takes it and as the server is sent
-// it, the domain parameter after it, what the server answers, and whether the generated query
-// sends it.
+// it, the domain parameter after it, what the server answers, what the generated query reports
+// locally (if skipping an earlier undecided parameter), and whether the generated query sends it.
 type Case = {
   column: Column
   value: unknown
   sent?: unknown
   a?: string
   server: string
+  local?: string
   sends: boolean
 }
 const both: Case[] = [
@@ -81,7 +82,8 @@ const both: Case[] = [
     server: '22003 value "5000000000" is out of range for type oid []',
     sends: false,
   },
-  { column: 'o', value: -3000000000, server: tagShort, sends: true },
+  { column: 'o', value: -3000000000, server: tagShort, sends: false },
+  { column: 'o', value: -3000000000, a: 'ok', server: 'stored', sends: true },
   { column: 'o', value: -1, server: tagShort, sends: false },
   // A float4 that rounds to infinity or to zero, and one that does not.
   {
@@ -113,10 +115,19 @@ const both: Case[] = [
   },
   { column: 'u', value: '{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}', server: tagShort, sends: false },
   { column: 'u', value: 'a0eebc999c0b4ef8bb6d6bb9bd380a11', server: tagShort, sends: false },
-  // A label the type may have been given since, and a captured one.
+  // A label the type may have been given since is undecided and skipped when a later parameter fails,
+  // and sent when nothing else fails.
   {
     column: 'm',
     value: 'nope',
+    server: '22P02 invalid input value for enum mood: "nope" []',
+    local: tagShort,
+    sends: false,
+  },
+  {
+    column: 'm',
+    value: 'nope',
+    a: 'ok',
     server: '22P02 invalid input value for enum mood: "nope" []',
     sends: true,
   },
@@ -130,8 +141,10 @@ const both: Case[] = [
     sends: false,
   },
   { column: 'ts', value: null, server: tagShort, sends: false },
-  // A type whose reading the generated code does not port, given a value and NULL.
-  { column: 'l', value: '0/16', server: tagShort, sends: true },
+  // A type whose reading the generated code does not port is skipped when a later parameter fails,
+  // and sent when nothing else fails.
+  { column: 'l', value: '0/16', server: tagShort, sends: false },
+  { column: 'l', value: '0/16', a: 'ok', server: 'stored', sends: true },
   { column: 'l', value: null, server: tagShort, sends: false },
 ]
 // Under declared UTF8 client and server encodings, text beyond ASCII converts.
@@ -140,15 +153,18 @@ const declaredCases: Case[] = [
   { column: 't', value: 'é', server: tagShort, sends: false },
   { column: 't', value: 'ok', a: 'éééééééééé', server: tagShort, sends: false },
 ]
-// Under a declared UTF8 client encoding alone, the server encoding may lack such a character.
+// Under a declared UTF8 client encoding alone, undecided non-ASCII text on t is skipped when a fails,
+// while non-ASCII text on a itself leaves a's check undecided and sends the statement.
 const clientCases: Case[] = [
-  { column: 't', value: 'é', server: tagShort, sends: true },
+  { column: 't', value: 'é', server: tagShort, sends: false },
+  { column: 't', value: 'é', a: 'ok', server: 'stored', sends: true },
   { column: 't', value: 'ok', a: 'éééééééééé', server: tagShort, sends: true },
   { column: 't', value: 'ok', server: tagShort, sends: false },
 ]
-// With no encoding declared, text beyond ASCII is other characters under another client encoding.
+// With no encoding declared, undecided non-ASCII text on t is skipped when a fails, and sent otherwise.
 const undeclaredCases: Case[] = [
-  { column: 't', value: 'é', server: tagShort, sends: true },
+  { column: 't', value: 'é', server: tagShort, sends: false },
+  { column: 't', value: 'é', a: 'ok', server: 'stored', sends: true },
   { column: 't', value: 'ok', server: tagShort, sends: false },
 ]
 
@@ -222,15 +238,20 @@ func TestParameterInputReading(t *testing.T) {
 		args      []any
 		generated func(q *Queries) error
 		sends     bool
+		local     string
 	}{
 ${cases}
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.args...)
 		server := describe(err)
+		want := server
+		if c.local != "" {
+			want = c.local
+		}
 		db := &counting{DBTX: conn}
 		got := describe(c.generated(New(db)))
-		if got != server {
-			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, server)
+		if got != want {
+			t.Errorf("%s: the generated query gives %q, want %q (server %q)", c.name, got, want, server)
 		}
 		if c.sends != (db.sent == 1) || db.sent > 1 {
 			t.Errorf("%s: sent %d", c.name, db.sent)
@@ -245,10 +266,11 @@ const goCase = (
   value: string,
   sends: boolean,
   a = 'tag(long)',
+  local = '',
 ): string => {
   const query = `Insert${pascal(column)}`
   return `		{${JSON.stringify(name)}, "INSERT INTO r (${column}, a) VALUES ($1, $2)", []any{${value}, ${a}},
-			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: ${value}, A: ${a}}) }, ${sends}},`
+			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: ${value}, A: ${a}}) }, ${sends}, ${JSON.stringify(local)}},`
 }
 // pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
 // enum's label and text as text; a time as microseconds, which the server checks against its range;
@@ -257,22 +279,32 @@ const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
   goCase('an identifier', 'o', 'pointer(uint32(4000000000))', false),
   goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
-  goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', true),
+  goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', false, 'tag(long)', tagShort),
+  goCase(
+    'a label added since, passing second',
+    'm',
+    'pointer(public.Mood("nope"))',
+    true,
+    'tag("ok")',
+  ),
   goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
   goCase('a time', 'ts', 'pointer(pgsid.TimestampOf(time.Unix(0, 0).UTC()))', false),
   goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
-  goCase('an LSN', 'l', 'pointer("0/16")', true),
+  goCase('an LSN', 'l', 'pointer("0/16")', false),
+  goCase('an LSN, passing second', 'l', 'pointer("0/16")', true, 'tag("ok")'),
   goCase('no LSN', 'l', '(*string)(nil)', false),
   goCase('text beyond ASCII', 't', 'pointer("é")', false),
   goCase('a domain beyond ASCII', 't', 'pointer("ok")', false, 'tag("éééééééééé")'),
 ].join('\n')
 const goClientCases = [
-  goCase('text beyond ASCII', 't', 'pointer("é")', true),
+  goCase('text beyond ASCII', 't', 'pointer("é")', false),
+  goCase('text beyond ASCII, passing second', 't', 'pointer("é")', true, 'tag("ok")'),
   goCase('a domain beyond ASCII', 't', 'pointer("ok")', true, 'tag("éééééééééé")'),
   goCase('ASCII text', 't', 'pointer("ok")', false),
 ].join('\n')
 const goUndeclaredCases = [
-  goCase('text beyond ASCII', 't', 'pointer("é")', true),
+  goCase('text beyond ASCII', 't', 'pointer("é")', false),
+  goCase('text beyond ASCII, passing second', 't', 'pointer("é")', true, 'tag("ok")'),
   goCase('ASCII text', 't', 'pointer("ok")', false),
 ].join('\n')
 
@@ -342,7 +374,15 @@ ${checks}    typescript:
   }
   const describe = (error: { code?: string; message: string; constraint?: string }): string =>
     `${error.code} ${error.message} [${error.constraint ?? ''}]`
-  for (const { column, value, sent: sentValue, a = long, server: expected, sends } of cases) {
+  for (const {
+    column,
+    value,
+    sent: sentValue,
+    a = long,
+    server: expected,
+    local,
+    sends,
+  } of cases) {
     const answer = await db
       .query(`INSERT INTO r (${column}, a) VALUES ($1, $2)`, [
         sentValue === undefined ? value : sentValue,
@@ -360,7 +400,7 @@ ${checks}    typescript:
     expect(
       [label, result.ok ? 'stored' : describe(result.error), sent],
       'the generated query',
-    ).toEqual([label, expected, sends ? 1 : 0])
+    ).toEqual([label, local ?? expected, sends ? 1 : 0])
   }
   await db.exec('DELETE FROM r')
   await writeFile(join(root, 'generated/go/queries/rows/parameter_input_test.go'), goTest(goCases))

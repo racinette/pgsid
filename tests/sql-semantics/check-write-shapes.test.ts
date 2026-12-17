@@ -121,7 +121,7 @@ const cases: {
     query: 'InsertSelected',
     params: { amount: 0 },
     values: [0],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
   { query: 'InsertSelected', params: { amount: 3 }, values: [3], local: null, server: null },
@@ -199,14 +199,14 @@ const cases: {
     query: 'MergeIncoming',
     params: { matched_amount: 1, inserted_amount: 0, label: 'm' },
     values: [1, 0, 'm'],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
   {
     query: 'MergeIncoming',
     params: { matched_amount: 1, inserted_amount: 1, label: '' },
     values: [1, 1, ''],
-    local: null,
+    local: 'filled_label',
     server: 'filled_label',
   },
   {
@@ -227,14 +227,14 @@ const cases: {
     query: 'UpdateUnvalidatedLedgerAmount',
     params: { amount: 0, id: 1 },
     values: [0, 1],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
   {
     query: 'UpdateSessionLedgerAmount',
     params: { amount: 0, id: 1 },
     values: [0, 1],
-    local: null,
+    local: 'positive_amount',
     server: 'positive_amount',
   },
 ]
@@ -390,7 +390,7 @@ func TestWriteShapes(t *testing.T) {
  expectRejected(t, "second VALUES row", "positive_amount", func(q *Queries) error {
   return q.InsertMany(ctx, InsertManyParams{FirstId: 10, FirstAmount: 1, FirstLabel: &label, SecondId: 11, SecondAmount: -1, SecondLabel: &label})
  })
- expectSent(t, "INSERT SELECT", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 0}) })
+ expectRejected(t, "INSERT SELECT", "positive_amount", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 0}) })
  expectRejected(t, "conflict update", "filled_label", func(q *Queries) error {
   return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: &label, Replacement: &empty})
  })
@@ -404,18 +404,19 @@ func TestWriteShapes(t *testing.T) {
  expectRejected(t, "omitted domain column update", "positive_amount", func(q *Queries) error {
   return q.UpdateDomainLedgerAmount(ctx, UpdateDomainLedgerAmountParams{Amount: &zero, Id: &missing})
  })
- expectSent(t, "unvalidated unchanged check update", func(q *Queries) error {
+ expectRejected(t, "unvalidated unchanged check update", "positive_amount", func(q *Queries) error {
   return q.UpdateUnvalidatedLedgerAmount(ctx, UpdateUnvalidatedLedgerAmountParams{Amount: &zero, Id: &missing})
  })
- expectSent(t, "session-dependent unchanged check update", func(q *Queries) error {
+ expectRejected(t, "session-dependent unchanged check update", "positive_amount", func(q *Queries) error {
   return q.UpdateSessionLedgerAmount(ctx, UpdateSessionLedgerAmountParams{Amount: &zero, Id: &missing})
  })
  expectRejected(t, "merge update", "positive_amount", func(q *Queries) error {
   return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: -1, InsertedAmount: 1, Label: &label})
  })
- expectSent(t, "merge insert", func(q *Queries) error {
+ expectRejected(t, "merge insert", "positive_amount", func(q *Queries) error {
   return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: 1, InsertedAmount: 0, Label: &label})
  })
+ expectSent(t, "valid INSERT SELECT", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 3}) })
  db := &recordingDB{}
  if err := New(db).AddAmount(ctx, AddAmountParams{Delta: -100, Id: &missing}); err != nil || db.calls != 1 {
   t.Fatalf("an expression over the previous row must reach the database: %v after %d calls", err, db.calls)

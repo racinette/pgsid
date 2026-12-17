@@ -65,7 +65,7 @@ it('preserves catalog array modifiers, scalar input errors, narrowing, lazy bran
     const catalog = await snapshotCatalog(pg)
     const plans = forms.flatMap((form) => {
       const table = catalog.tables.find((item) => item.name === 'checked_' + form.name)!
-      return (['source', 'stored'] as const).map((origin) => {
+      return (['source', 'stored'] as const).flatMap((origin) => {
         const plan = lowerTableCheck(
           table,
           origin === 'source'
@@ -75,16 +75,24 @@ it('preserves catalog array modifiers, scalar input errors, narrowing, lazy bran
           catalog.domains,
           origin,
         )!
-        expect(hasUncertain(plan.expression), form.name + '_' + origin).toBe(false)
-        return {
-          identity: {
-            schema: table.schema,
-            kind: 'table' as const,
-            owner: table.name,
-            constraint: form.name + '_' + origin,
-          },
-          expression: portableCheckAtoms(plan.expression),
+        // Without search_path, an unqualified source cast to `_int4` (a pg_catalog built-in name)
+        // must not guess `catalog_names._int4`; the stored constraint is already schema-qualified.
+        if (form.name === 'unqualified_enum' && origin === 'source') {
+          expect(hasUncertain(plan.expression), form.name + '_' + origin).toBe(true)
+          return []
         }
+        expect(hasUncertain(plan.expression), form.name + '_' + origin).toBe(false)
+        return [
+          {
+            identity: {
+              schema: table.schema,
+              kind: 'table' as const,
+              owner: table.name,
+              constraint: form.name + '_' + origin,
+            },
+            expression: portableCheckAtoms(plan.expression),
+          },
+        ]
       })
     })
     const group = prepareCheckRustGroup(plans, {
@@ -102,7 +110,7 @@ it('preserves catalog array modifiers, scalar input errors, narrowing, lazy bran
     const references: unknown[] = []
     let inserts = 0
     const add = (name: string, row: Row, expected: Outcome) => {
-      for (const origin of ['source', 'stored'])
+      for (const origin of name === 'unqualified_enum' ? ['stored'] : ['source', 'stored'])
         fixtures.push({ name: name + '_' + origin, row, expected })
     }
     for (const form of forms) {

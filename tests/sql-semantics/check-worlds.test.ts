@@ -1026,7 +1026,12 @@ describe('world CHECK INSERT parity', () => {
     let goTarget: CodegenTarget<GoEvaluatorUse>
     let goUses: readonly GoEvaluatorUse[] | undefined
     {
-      const typescript = renderSchema('typescript').rendered.artifacts
+      const tsSchema = renderSchema('typescript')
+      const tsShared = tsSchema.rendered.shared?.length
+        ? tsSchema.target.renderShared!(tsSchema.rendered.shared)
+        : undefined
+      if (tsShared) expect(tsShared.diagnostics).toEqual([])
+      const typescript = [...tsSchema.rendered.artifacts, ...(tsShared?.artifacts ?? [])]
       await progress('go-generation')
       const go = renderSchema('go')
       goTarget = go.target
