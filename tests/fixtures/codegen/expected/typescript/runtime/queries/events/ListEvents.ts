@@ -7,90 +7,10 @@ export type { ListEventsParams, ListEventsRow } from "../../../types/queries/eve
 import * as pgsid from "../pgsid/queryable.js";
 export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function jsonContainer(text: string, validate?: (value: unknown) => Error | null): _PgsidJson<unknown> {
-    let read: {
-        value: unknown;
-    } | {
-        error: Error;
-    } | undefined;
-    const parsed = () => {
-        if (!read)
-            try {
-                const value: unknown = JSON.parse(text);
-                const error = validate?.(value) ?? null;
-                read = error ? { error } : { value };
-            }
-            catch (error) {
-                read = { error: error instanceof Error ? error : new Error(String(error)) };
-            }
-        return read;
-    };
-    return Object.assign(Object.create(null), {
-        [Symbol.for("pgsid.json")]: true,
-        text,
-        value() {
-            const result = parsed();
-            return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
-        },
-    }) as _PgsidJson<unknown>;
-}
-function isJson(value: unknown): value is _PgsidJson<unknown> {
-    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
-        text?: unknown;
-    }).text === "string";
-}
-function decodeJson(value: string | null): unknown {
-    return value === null ? null : jsonContainer(value);
-}
-function encodeJson(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (!isJson(value))
-        return encodeInvalid(name, "JSON");
-    if (/[\uD800-\uDFFF]/u.test(value.text))
-        return encodeRefused(name, "JSON");
-    return value.text;
-}
-function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
-    return isJson(value) ? jsonContainer(value.text, validate) : value;
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const listEventsRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "payload": z.custom<globalThis.NonNullable<ListEventsRow["payload"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "payload": z.custom<globalThis.NonNullable<ListEventsRow["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
 export const listEventsSql = "WITH selected AS (SELECT id, payload, note FROM public.events)\nSELECT id, payload, note FROM selected ORDER BY id;";
@@ -119,8 +39,8 @@ export async function listEvents(db: pgsid.Queryable): globalThis.Promise<pgsid.
         return result;
     const rows: ListEventsRow[] = [];
     for (const values of result.value) {
-        const row = { "id": decodeBigint(values[0]), "payload": decodeJson(values[1]), "note": decodeText(values[2]) };
-        row["payload"] = checkedJson(row["payload"], (value: unknown) => isListEventsPayload(value) ? null : new pgsid.QueryValidationError("ListEvents", "payload", validateListEventsPayload(value).issues));
+        const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "payload": _pgsidRuntime.decodeJson(values[1]), "note": _pgsidRuntime.decodeText(values[2]) };
+        row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isListEventsPayload(value) ? null : new pgsid.QueryValidationError("ListEvents", "payload", validateListEventsPayload(value).issues));
         rows.push(row as ListEventsRow);
     }
     return { ok: true, value: rows };

@@ -2,33 +2,13 @@
 import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" })
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" })
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" }).optional()
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" }).optional()
 });

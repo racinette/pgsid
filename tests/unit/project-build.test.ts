@@ -81,6 +81,7 @@ describe('reconcileProjectBuild', () => {
       'artifact-added',
       'artifact-added',
       'artifact-added',
+      'artifact-added',
     ])
     expect(initial.state.artifacts['/generated/events/GetEvent.d.ts']?.content).toContain(
       '"id": bigint;',
@@ -128,6 +129,7 @@ describe('reconcileProjectBuild', () => {
       'artifact-removed',
       'artifact-removed',
       'artifact-removed',
+      'artifact-removed',
     ])
     expect(removed.state.artifacts).toEqual({})
     expect(removed.state.blocked).toBe(false)
@@ -172,6 +174,7 @@ describe('reconcileProjectBuild', () => {
     expect(Object.keys(update.state.artifacts).sort()).toEqual([
       '/app/events/GetEvent.ts',
       '/app/pgsid/queryable.ts',
+      '/app/pgsid/runtime.ts',
       '/generated/events/GetEvent.d.ts',
     ])
   })

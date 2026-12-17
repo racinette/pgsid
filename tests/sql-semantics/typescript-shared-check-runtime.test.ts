@@ -215,6 +215,7 @@ it('removes what no file of the root uses any more, and the numeric module keeps
   expect(runtime.filter((path) => !path.startsWith('pgsid/check-rust/'))).toEqual([
     'pgsid/numeric.ts',
     'pgsid/queryable.ts',
+    'pgsid/runtime.ts',
     'prices/GetPrice.ts',
   ])
   expect(runtime).not.toContain('pgsid/check-rust/checks.ts')

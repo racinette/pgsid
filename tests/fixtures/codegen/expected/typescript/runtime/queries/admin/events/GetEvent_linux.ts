@@ -3,9 +3,7 @@ import { z } from "zod/v4";
 import type { GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
 export type { GetEventLinuxParams, GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
 import * as pgsid from "../../pgsid/queryable.js";
-function decodeInt(value: string | null): number | null {
-    return value === null ? null : Number(value);
-}
+import * as _pgsidRuntime from "../../pgsid/runtime.js";
 export const getEventLinuxRowSchema = z.object({
     "value": z.int()
 });
@@ -19,6 +17,6 @@ export async function getEventLinux(db: pgsid.Queryable): globalThis.Promise<pgs
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "value": decodeInt(values[0]) };
+    const row = { "value": _pgsidRuntime.decodeInt(values[0]) };
     return { ok: true, value: row as GetEventLinuxRow };
 }

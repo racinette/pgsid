@@ -3,34 +3,11 @@ import { z } from "zod/v4";
 import type { GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
 export type { GetAliasesParams, GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
 import * as pgsid from "../../pgsid/queryable.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../../pgsid/runtime.js";
 export const getAliasesRowSchema = z.object({
-    "public_id": z.custom<globalThis.NonNullable<GetAliasesRow["public_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "public_id")), { error: "Expected a value for public_id" }),
-    "dotted_id": z.custom<globalThis.NonNullable<GetAliasesRow["dotted_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "dotted_id")), { error: "Expected a value for dotted_id" }),
-    "underscored_id": z.custom<globalThis.NonNullable<GetAliasesRow["underscored_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "underscored_id")), { error: "Expected a value for underscored_id" })
+    "public_id": z.custom<globalThis.NonNullable<GetAliasesRow["public_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "public_id")), { error: "Expected a value for public_id" }),
+    "dotted_id": z.custom<globalThis.NonNullable<GetAliasesRow["dotted_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "dotted_id")), { error: "Expected a value for dotted_id" }),
+    "underscored_id": z.custom<globalThis.NonNullable<GetAliasesRow["underscored_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "underscored_id")), { error: "Expected a value for underscored_id" })
 });
 export const getAliasesSql = "SELECT p.id AS public_id, q.id AS dotted_id, r.id AS underscored_id\nFROM public.events p, \"billing.extra\".events q, billing_extra.events r;";
 export async function getAliases(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetAliasesRow | undefined, pgsid.QueryError>> {
@@ -44,6 +21,6 @@ export async function getAliases(db: pgsid.Queryable): globalThis.Promise<pgsid.
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "public_id": decodeBigint(values[0]), "dotted_id": decodeBigint(values[1]), "underscored_id": decodeBigint(values[2]) };
+    const row = { "public_id": _pgsidRuntime.decodeBigint(values[0]), "dotted_id": _pgsidRuntime.decodeBigint(values[1]), "underscored_id": _pgsidRuntime.decodeBigint(values[2]) };
     return { ok: true, value: row as GetAliasesRow };
 }

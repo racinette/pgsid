@@ -6,63 +6,7 @@ export type { SelectActorFromCteParams, SelectActorFromCteRow } from "../../../t
 import * as pgsid from "../pgsid/queryable.js";
 export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function encodeInt(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "number")
-        return encodeInvalid(name, "integer");
-    if (!Number.isSafeInteger(value))
-        return encodeRefused(name, "integer");
-    return String(value);
-}
-function jsonContainer(text: string, validate?: (value: unknown) => Error | null): _PgsidJson<unknown> {
-    let read: {
-        value: unknown;
-    } | {
-        error: Error;
-    } | undefined;
-    const parsed = () => {
-        if (!read)
-            try {
-                const value: unknown = JSON.parse(text);
-                const error = validate?.(value) ?? null;
-                read = error ? { error } : { value };
-            }
-            catch (error) {
-                read = { error: error instanceof Error ? error : new Error(String(error)) };
-            }
-        return read;
-    };
-    return Object.assign(Object.create(null), {
-        [Symbol.for("pgsid.json")]: true,
-        text,
-        value() {
-            const result = parsed();
-            return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
-        },
-    }) as _PgsidJson<unknown>;
-}
-function isJson(value: unknown): value is _PgsidJson<unknown> {
-    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
-        text?: unknown;
-    }).text === "string";
-}
-function decodeJson(value: string | null): unknown {
-    return value === null ? null : jsonContainer(value);
-}
-function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
-    return isJson(value) ? jsonContainer(value.text, validate) : value;
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const selectActorFromCteSql = "WITH source AS (SELECT payload FROM items WHERE id = $1),\nprojected AS (SELECT payload -> 'actor' AS actor FROM source)\nSELECT actor FROM projected;";
 export function isSelectActorFromCteActor(value: unknown): value is globalThis.NonNullable<SelectActorFromCteRow["actor"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].is(value);
@@ -80,7 +24,7 @@ export function validateSelectActorFromCteActor(value: unknown): {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].validate(value);
 }
 export async function selectActorFromCte(db: pgsid.Queryable, params: SelectActorFromCteParams): globalThis.Promise<pgsid.Result<SelectActorFromCteRow | undefined, pgsid.QueryError>> {
-    const input1 = encodeInt(params["id"], "id");
+    const input1 = _pgsidRuntime.encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryRows<readonly [
@@ -91,7 +35,7 @@ export async function selectActorFromCte(db: pgsid.Queryable, params: SelectActo
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "actor": decodeJson(values[0]) };
-    row["actor"] = checkedJson(row["actor"], (value: unknown) => isSelectActorFromCteActor(value) ? null : new pgsid.QueryValidationError("SelectActorFromCte", "actor", validateSelectActorFromCteActor(value).issues));
+    const row = { "actor": _pgsidRuntime.decodeJson(values[0]) };
+    row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isSelectActorFromCteActor(value) ? null : new pgsid.QueryValidationError("SelectActorFromCte", "actor", validateSelectActorFromCteActor(value).issues));
     return { ok: true, value: row as SelectActorFromCteRow };
 }

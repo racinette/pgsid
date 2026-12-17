@@ -3,105 +3,15 @@ import { z } from "zod/v4";
 import type { GetEventParams, GetEventRow } from "../../../../types/queries/admin/events/GetEvent.js";
 export type { GetEventParams, GetEventRow } from "../../../../types/queries/admin/events/GetEvent.js";
 import * as pgsid from "../../pgsid/queryable.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function decodeComposite(value: string | null, fields: readonly (readonly [
-    string,
-    (item: string | null) => unknown
-])[]): unknown {
-    if (value === null)
-        return null;
-    const row: Record<string, unknown> = {};
-    let index = 1;
-    for (const [name, element] of fields) {
-        if (value[index] === "," || value[index] === ")")
-            row[name] = element(null);
-        else {
-            let text = "";
-            let quoted = false;
-            while (index < value.length) {
-                const character = value[index]!;
-                if (character === "\"") {
-                    if (quoted && value[index + 1] === "\"") {
-                        text += "\"";
-                        index += 2;
-                    }
-                    else {
-                        quoted = !quoted;
-                        index++;
-                    }
-                }
-                else if (character === "\\") {
-                    text += value[index + 1];
-                    index += 2;
-                }
-                else if (!quoted && (character === "," || character === ")"))
-                    break;
-                else {
-                    text += character;
-                    index++;
-                }
-            }
-            row[name] = element(text);
-        }
-        index++;
-    }
-    return row;
-}
-function encodeComposite(value: unknown, fields: readonly (readonly [
-    string,
-    (item: unknown, name: string) => string | null | {
-        readonly refused: string;
-    }
-])[], name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "object" || Array.isArray(value))
-        return encodeInvalid(name, "composite");
-    const parts: string[] = [];
-    for (const [field, element] of fields) {
-        const text = element((value as Record<string, unknown>)[field], name);
-        if (text !== null && typeof text !== "string")
-            return text;
-        parts.push(text === null ? "" : "\"" + text.replace(/["\\]/gu, "\\$&") + "\"");
-    }
-    return "(" + parts.join(",") + ")";
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../../pgsid/runtime.js";
 export const getEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<globalThis.NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a value for metadata" }).nullable()
+    "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a value for metadata" }).nullable()
 });
 export const getEventSql = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
 export async function getEvent(db: pgsid.Queryable, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
@@ -110,12 +20,12 @@ export async function getEvent(db: pgsid.Queryable, params: GetEventParams): glo
         string | null,
         string | null,
         string | null
-    ]>(db, getEventSql, [encodeBigint(params["id"], "id")], 4);
+    ]>(db, getEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 4);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": decodeBigint(values[0]), "source_id": decodeBigint(values[1]), "state": decodeText(values[2]), "metadata": decodeComposite(values[3], [["event", decodeBigint]]) };
+    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "source_id": _pgsidRuntime.decodeBigint(values[1]), "state": _pgsidRuntime.decodeText(values[2]), "metadata": _pgsidRuntime.decodeComposite(values[3], [["event", _pgsidRuntime.decodeBigint]]) };
     return { ok: true, value: row as GetEventRow };
 }

@@ -25,6 +25,7 @@ import type { OutputCheckCases } from '../../query/check-cases.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptZodSchemas } from './zod.js'
+import { renderTypescriptRuntimeHelpers, runtimeHelpersUsed } from './runtime-helpers.js'
 import {
   resolveTypescriptColumnType,
   resolveTypescriptDomainBase,
@@ -155,6 +156,8 @@ export function renderTypescriptSchemaArtifacts(
             },
           ],
         }
+  const runtimeHelpersModule = join(outDir, 'pgsid', 'runtime.ts')
+  const runtimeHelpers = new Set<string>()
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
       const tables = catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S')
@@ -232,8 +235,13 @@ export function renderTypescriptSchemaArtifacts(
             evaluated: checks.evaluated ?? [],
             domains: options.domains ?? {},
             storedSemantics: (column) => storedColumnSemantics(column, catalog),
+            runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
+              join(outDir, schemaDirectory(schema), 'zod.ts'),
+              runtimeHelpersModule,
+            ),
           })
         : ''
+      for (const name of runtimeHelpersUsed(zodFile)) runtimeHelpers.add(name)
       const files: [string, string][] = [
         ['tables.d.ts', withTypescriptJsonValue(tableFile, true)],
         ['enums.d.ts', enumFile],
@@ -306,6 +314,12 @@ export function renderTypescriptSchemaArtifacts(
       })
     }
   }
+  // The codecs and zod helpers the schemas' zod modules call, written once beside the schemas.
+  if (runtimeHelpers.size)
+    artifacts.push({
+      path: runtimeHelpersModule,
+      content: renderTypescriptRuntimeHelpers(runtimeHelpers),
+    })
   // Numerics are made and computed with the numeric module, written once beside the schemas.
   if (artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content)))
     for (const artifact of typescriptNumericArtifacts())

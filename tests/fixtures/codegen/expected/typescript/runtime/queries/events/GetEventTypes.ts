@@ -3,158 +3,16 @@ import { z } from "zod/v4";
 import type { GetEventTypesParams, GetEventTypesRow } from "../../../types/queries/events/GetEventTypes.js";
 export type { GetEventTypesParams, GetEventTypesRow } from "../../../types/queries/events/GetEventTypes.js";
 import * as pgsid from "../pgsid/queryable.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function decodeInt(value: string | null): number | null {
-    return value === null ? null : Number(value);
-}
-function encodeInt(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "number")
-        return encodeInvalid(name, "integer");
-    if (!Number.isSafeInteger(value))
-        return encodeRefused(name, "integer");
-    return String(value);
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function encodeText(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "string")
-        return encodeInvalid(name, "text");
-    if (/[\uD800-\uDFFF]/u.test(value))
-        return encodeRefused(name, "text");
-    return value;
-}
-function arrayDimensionError(depth: number, dimensions: readonly number[], setting: string): never {
-    throw new Error("The server returned an array of " + depth + " dimensions where " + setting + " allows " + dimensions.join(" or "));
-}
-function decodeArray(value: string | null, element: (item: string | null) => unknown, delimiter: string, dimensions: readonly number[], setting: string): unknown {
-    if (value === null)
-        return null;
-    const malformed = (): never => {
-        throw new TypeError("Malformed array text: " + JSON.stringify(value));
-    };
-    let index = value.startsWith("[") ? value.indexOf("=") + 1 : 0;
-    if (value[index] !== "{")
-        malformed();
-    let depth = 0;
-    while (value[index + depth] === "{")
-        depth++;
-    if (value[index + depth] === "}" && depth === 1)
-        depth = 0;
-    if (depth && !dimensions.includes(depth))
-        arrayDimensionError(depth, dimensions, setting);
-    const list = (): unknown[] => {
-        index++;
-        const items: unknown[] = [];
-        if (value[index] === "}") {
-            index++;
-            return items;
-        }
-        for (;;) {
-            if (value[index] === "{")
-                items.push(list());
-            else if (value[index] === "\"") {
-                let text = "";
-                for (index++; value[index] !== "\""; index++) {
-                    if (index >= value.length)
-                        malformed();
-                    text += value[index] === "\\" ? value[++index] : value[index];
-                }
-                index++;
-                items.push(element(text));
-            }
-            else {
-                const start = index;
-                while (value[index] !== delimiter && value[index] !== "}")
-                    if (++index > value.length)
-                        malformed();
-                const text = value.slice(start, index);
-                items.push(element(text === "NULL" ? null : text));
-            }
-            if (value[index] !== delimiter && value[index] !== "}")
-                malformed();
-            if (value[index++] === "}")
-                return items;
-        }
-    };
-    const elements = list();
-    return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
-}
-function encodeArray(value: unknown, element: (item: unknown, name: string) => string | null | {
-    readonly refused: string;
-}, delimiter: string, dimensions: readonly number[], name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    let depth = dimensions[0]!;
-    if (dimensions.length > 1) {
-        if (!value || typeof value !== "object" || !("dimensions" in value) || !("elements" in value) || typeof value.dimensions !== "number" || !dimensions.includes(value.dimensions))
-            return encodeInvalid(name, "array");
-        depth = value.dimensions;
-        value = value.elements;
-    }
-    const list = (items: unknown, level: number): string | {
-        readonly refused: string;
-    } => {
-        if (!Array.isArray(items))
-            return encodeInvalid(name, "array");
-        const parts: string[] = [];
-        for (const item of items) {
-            const text = level > 1 ? list(item, level - 1) : item === null ? null : element(item, name);
-            if (text !== null && typeof text !== "string")
-                return text;
-            parts.push(level > 1 ? text! : text === null ? "NULL" : "\"" + text.replace(/[\\"]/gu, "\\$&") + "\"");
-        }
-        return "{" + parts.join(delimiter) + "}";
-    };
-    return list(value, depth);
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const getEventTypesParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventTypesRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
+    "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
-    "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
-    "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeArray(value, encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
+    "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeArray(value, _pgsidRuntime.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
+    "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeArray(value, _pgsidRuntime.encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
 });
 export const getEventTypesSql = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
 export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesParams): globalThis.Promise<pgsid.Result<GetEventTypesRow | undefined, pgsid.QueryError>> {
@@ -164,12 +22,12 @@ export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesPa
         string | null,
         string | null,
         string | null
-    ]>(db, getEventTypesSql, [encodeBigint(params["id"], "id")], 5);
+    ]>(db, getEventTypesSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 5);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": decodeBigint(values[0]), "default_id": decodeBigint(values[1]), "state": decodeText(values[2]), "states": decodeArray(values[3], decodeText, ",", [1], "the default of one array dimension"), "numbers": decodeArray(values[4], decodeInt, ",", [1], "the default of one array dimension") };
+    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "default_id": _pgsidRuntime.decodeBigint(values[1]), "state": _pgsidRuntime.decodeText(values[2]), "states": _pgsidRuntime.decodeArray(values[3], _pgsidRuntime.decodeText, ",", [1], "the default of one array dimension"), "numbers": _pgsidRuntime.decodeArray(values[4], _pgsidRuntime.decodeInt, ",", [1], "the default of one array dimension") };
     return { ok: true, value: row as GetEventTypesRow };
 }

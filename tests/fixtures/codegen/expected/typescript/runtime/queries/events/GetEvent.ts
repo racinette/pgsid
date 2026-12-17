@@ -7,166 +7,16 @@ export type { GetEventParams, GetEventRow } from "../../../types/queries/events/
 import * as pgsid from "../pgsid/queryable.js";
 export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function jsonContainer(text: string, validate?: (value: unknown) => Error | null): _PgsidJson<unknown> {
-    let read: {
-        value: unknown;
-    } | {
-        error: Error;
-    } | undefined;
-    const parsed = () => {
-        if (!read)
-            try {
-                const value: unknown = JSON.parse(text);
-                const error = validate?.(value) ?? null;
-                read = error ? { error } : { value };
-            }
-            catch (error) {
-                read = { error: error instanceof Error ? error : new Error(String(error)) };
-            }
-        return read;
-    };
-    return Object.assign(Object.create(null), {
-        [Symbol.for("pgsid.json")]: true,
-        text,
-        value() {
-            const result = parsed();
-            return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
-        },
-    }) as _PgsidJson<unknown>;
-}
-function isJson(value: unknown): value is _PgsidJson<unknown> {
-    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
-        text?: unknown;
-    }).text === "string";
-}
-function decodeJson(value: string | null): unknown {
-    return value === null ? null : jsonContainer(value);
-}
-function encodeJson(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (!isJson(value))
-        return encodeInvalid(name, "JSON");
-    if (/[\uD800-\uDFFF]/u.test(value.text))
-        return encodeRefused(name, "JSON");
-    return value.text;
-}
-function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
-    return isJson(value) ? jsonContainer(value.text, validate) : value;
-}
-function temporalOutput(type: string, value: string): never {
-    throw new TypeError("Unexpected " + type + " output " + JSON.stringify(value) + "; generated code reads the ISO DateStyle and the postgres or iso_8601 IntervalStyle");
-}
-function civilDays(year: number, month: number, day: number): number {
-    const shifted = month <= 2 ? year - 1 : year;
-    const era = Math.floor(shifted / 400);
-    const yearOfEra = shifted - era * 400;
-    const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
-    return era * 146097 + yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear - 719468;
-}
-function civilDate(days: number): [
-    number,
-    number,
-    number
-] {
-    const shifted = days + 719468;
-    const era = Math.floor(shifted / 146097);
-    const dayOfEra = shifted - era * 146097;
-    const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365);
-    const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
-    const shiftedMonth = Math.floor((5 * dayOfYear + 2) / 153);
-    const month = shiftedMonth + (shiftedMonth < 10 ? 3 : -9);
-    return [yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, dayOfYear - Math.floor((153 * shiftedMonth + 2) / 5) + 1];
-}
-function serverDate(year: number, month: number, day: number): string {
-    const pad = (part: number) => String(part).padStart(2, "0");
-    return String(year <= 0 ? 1 - year : year).padStart(4, "0") + "-" + pad(month) + "-" + pad(day);
-}
-function serverClock(microseconds: bigint): string {
-    const pad = (part: bigint) => String(part).padStart(2, "0");
-    return pad(microseconds / 3600000000n) + ":" + pad((microseconds / 60000000n) % 60n) + ":" + pad((microseconds / 1000000n) % 60n) + "." + String(microseconds % 1000000n).padStart(6, "0");
-}
-function serverTimestamp(value: unknown, field: string, name: string, type: string, zone: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (value && typeof value === "object" && "infinity" in value && (value.infinity === 1 || value.infinity === -1))
-        return value.infinity === 1 ? "infinity" : "-infinity";
-    if (!value || typeof value !== "object" || !(field in value) || typeof (value as Record<string, unknown>)[field] !== "bigint")
-        return encodeInvalid(name, type);
-    const microseconds = (value as Record<string, bigint>)[field]!;
-    let days = microseconds / 86400000000n;
-    if (days * 86400000000n > microseconds)
-        days -= 1n;
-    const [year, month, day] = civilDate(Number(days));
-    return serverDate(year, month, day) + " " + serverClock(microseconds - days * 86400000000n) + zone + (year <= 0 ? " BC" : "");
-}
-function readTimestamp(value: string, type: string, zoned: boolean): bigint | {
-    infinity: 1 | -1;
-} {
-    if (value === "infinity")
-        return { infinity: 1 };
-    if (value === "-infinity")
-        return { infinity: -1 };
-    const match = /^([0-9]{4,})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?(?:([+-])([0-9]{2})(?::([0-9]{2}))?(?::([0-9]{2}))?)?( BC)?$/u.exec(value);
-    if (!match || Boolean(match[8]) !== zoned)
-        return temporalOutput(type, value);
-    const year = match[12] ? 1 - Number(match[1]) : Number(match[1]);
-    const seconds = Number(match[4]) * 3600 + Number(match[5]) * 60 + Number(match[6]);
-    const offset = match[8] ? (match[8] === "-" ? -1 : 1) * (Number(match[9]) * 3600 + Number(match[10] ?? 0) * 60 + Number(match[11] ?? 0)) : 0;
-    return BigInt(civilDays(year, Number(match[2]), Number(match[3]))) * 86400000000n + BigInt(seconds - offset) * 1000000n + BigInt((match[7] ?? "").padEnd(6, "0"));
-}
-function decodeTimestamptz(value: string | null): unknown {
-    if (value === null)
-        return null;
-    const read = readTimestamp(value, "timestamptz", true);
-    return typeof read === "bigint" ? { epochMicroseconds: read } : read;
-}
-function encodeTimestamptz(value: unknown, name: string): string | null {
-    return serverTimestamp(value, "epochMicroseconds", name, "timestamptz", "+00");
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const getEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "payload": z.custom<globalThis.NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "payload")), { error: "Expected a value for payload" }),
-    "actor": z.custom<globalThis.NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "actor")), { error: "Expected a value for actor" }).nullable(),
+    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "payload": z.custom<globalThis.NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "actor": z.custom<globalThis.NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "actor")), { error: "Expected a value for actor" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
-    "created_at": z.custom<globalThis.NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
+    "created_at": z.custom<globalThis.NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
     "joined_account_id": z.bigint().nullable(),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
@@ -210,14 +60,14 @@ export async function getEvent(db: pgsid.Queryable, params: GetEventParams): glo
         string | null,
         string | null,
         string | null
-    ]>(db, getEventSql, [encodeBigint(params["id"], "id")], 7);
+    ]>(db, getEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 7);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": decodeBigint(values[0]), "payload": decodeJson(values[1]), "actor": decodeJson(values[2]), "state": decodeText(values[3]), "created_at": decodeTimestamptz(values[4]), "joined_account_id": decodeBigint(values[5]), "display_name": decodeText(values[6]) };
-    row["payload"] = checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
-    row["actor"] = checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
+    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "payload": _pgsidRuntime.decodeJson(values[1]), "actor": _pgsidRuntime.decodeJson(values[2]), "state": _pgsidRuntime.decodeText(values[3]), "created_at": _pgsidRuntime.decodeTimestamptz(values[4]), "joined_account_id": _pgsidRuntime.decodeBigint(values[5]), "display_name": _pgsidRuntime.decodeText(values[6]) };
+    row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
+    row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
     return { ok: true, value: row as GetEventRow };
 }

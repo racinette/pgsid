@@ -36,10 +36,13 @@ The support code those modules import, `fromPg`, `fromPglite`, `numeric` and
 the CHECK evaluator among it, is written once per runtime directory, under
 `<runtime>/pgsid/`, and shared by every query and expression file routed there.
 So are the CHECK validators of the tables and domains the queries write, with
-the CHECK result types, in `<runtime>/pgsid/checks.ts`, which holds only what
-some query calls. A query module imports them from there and exports none of
-them. The schema output has validators of its own, and a queries output needs
-no schema output.
+the CHECK result types, in `<runtime>/pgsid/checks.ts`, and the codecs that
+send parameters and read rows, with the readers of parameters, in
+`<runtime>/pgsid/runtime.ts`. Each holds only what some module calls. A query
+or expression module imports them from there and exports none of them. The
+schema output has validators of its own, and a queries output needs no schema
+output. The schema output's zod modules share their codecs the same way, in
+`<outDir>/pgsid/runtime.ts`.
 
 ## Keys
 

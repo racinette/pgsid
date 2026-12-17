@@ -329,3 +329,143 @@ const declaredNames = (statement: ts.Statement): string[] =>
 // the module uses of them is kept.
 export const inlinedStatements = (statements: readonly ts.Statement[]): ts.Statement[] =>
   statements.map((statement) => exportedAs(statement, false))
+
+// The names a printed module reaches through one of its namespace imports.
+export const namespaceMembers = (source: string, namespace: string): string[] => {
+  const names = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === namespace
+    )
+      names.add(node.name.text)
+    else if (ts.isQualifiedName(node) && ts.isIdentifier(node.left) && node.left.text === namespace)
+      names.add(node.right.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('module.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS))
+  return [...names].sort()
+}
+
+// A module's statements naming each of the given names through a namespace, where another module
+// declares them once: a value as a member of the namespace, a type as a name qualified by it. A
+// name the statements declare at the top level keeps its declaration, which is the module's own,
+// and nothing of the module names it; a name they bind within a declaration would hide the shared
+// one, which is a generator defect.
+export const qualifiedThrough = (
+  statements: readonly ts.Statement[],
+  names: ReadonlySet<string>,
+  namespace: string,
+): ts.Statement[] => {
+  const shadow = (node: ts.Node, topLevel: boolean): void => {
+    const name =
+      ts.isVariableDeclaration(node) ||
+      ts.isParameter(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isClassDeclaration(node) ||
+      ts.isBindingElement(node) ||
+      ts.isTypeParameterDeclaration(node)
+        ? node.name
+        : undefined
+    if (name && ts.isIdentifier(name) && names.has(name.text) && !topLevel)
+      throw new Error(`A generated module binds ${name.text}, which it names through ${namespace}`)
+    // A top-level variable statement declares top-level names.
+    const passes = topLevel && (ts.isVariableStatement(node) || ts.isVariableDeclarationList(node))
+    ts.forEachChild(node, (child) => shadow(child, passes))
+  }
+  const member = (name: ts.Identifier) =>
+    factory.createPropertyAccessExpression(factory.createIdentifier(namespace), name.text)
+  let context!: ts.TransformationContext
+  const visit = (node: ts.Node): ts.Node => {
+    if (ts.isIdentifier(node)) return names.has(node.text) ? member(node) : node
+    if (ts.isPropertyAccessExpression(node))
+      return factory.updatePropertyAccessExpression(
+        node,
+        ts.visitNode(node.expression, visit, ts.isExpression),
+        node.name,
+      )
+    if (ts.isQualifiedName(node))
+      return factory.updateQualifiedName(
+        node,
+        ts.visitNode(node.left, visit, ts.isEntityName),
+        node.right,
+      )
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName))
+      return factory.updateTypeReferenceNode(
+        node,
+        names.has(node.typeName.text)
+          ? factory.createQualifiedName(factory.createIdentifier(namespace), node.typeName.text)
+          : node.typeName,
+        node.typeArguments && ts.visitNodes(node.typeArguments, visit, ts.isTypeNode),
+      )
+    if (ts.isTypeQueryNode(node) && ts.isIdentifier(node.exprName))
+      return names.has(node.exprName.text)
+        ? factory.updateTypeQueryNode(
+            node,
+            factory.createQualifiedName(factory.createIdentifier(namespace), node.exprName.text),
+            node.typeArguments,
+          )
+        : node
+    if (ts.isShorthandPropertyAssignment(node) && names.has(node.name.text))
+      return factory.createPropertyAssignment(node.name.text, member(node.name))
+    // Names of properties, labels and declarations are not references.
+    if (
+      ts.isPropertyAssignment(node) ||
+      ts.isPropertySignature(node) ||
+      ts.isPropertyDeclaration(node) ||
+      ts.isMethodDeclaration(node) ||
+      ts.isMethodSignature(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node) ||
+      ts.isEnumMember(node) ||
+      ts.isVariableDeclaration(node) ||
+      ts.isParameter(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isClassDeclaration(node) ||
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isBindingElement(node) ||
+      ts.isTypeParameterDeclaration(node) ||
+      ts.isLabeledStatement(node) ||
+      ts.isBreakOrContinueStatement(node) ||
+      ts.isTypePredicateNode(node)
+    ) {
+      const name = (node as { readonly name?: ts.Node }).name
+      const label =
+        ts.isLabeledStatement(node) || ts.isBreakOrContinueStatement(node) ? node.label : undefined
+      const parameterName = ts.isTypePredicateNode(node)
+        ? node.parameterName
+        : ts.isBindingElement(node)
+          ? node.propertyName
+          : undefined
+      return ts.visitEachChild(
+        node,
+        (child) =>
+          child === label ||
+          child === parameterName ||
+          (child === name && !ts.isComputedPropertyName(child))
+            ? child
+            : visit(child),
+        context,
+      )
+    }
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node
+    return ts.visitEachChild(node, visit, context)
+  }
+  for (const statement of statements) shadow(statement, true)
+  const result = ts.transform(
+    [...statements],
+    [
+      (transformation) => {
+        context = transformation
+        return (statement) => visit(statement) as ts.Statement
+      },
+    ],
+  )
+  const transformed = [...result.transformed]
+  result.dispose()
+  return transformed
+}

@@ -6,30 +6,7 @@ export type { MultipleSchemasParams } from "../../../types/queries/items/Multipl
 import * as pgsid from "../pgsid/queryable.js";
 export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function isJson(value: unknown): value is _PgsidJson<unknown> {
-    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
-        text?: unknown;
-    }).text === "string";
-}
-function encodeJson(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (!isJson(value))
-        return encodeInvalid(name, "JSON");
-    if (/[\uD800-\uDFFF]/u.test(value.text))
-        return encodeRefused(name, "JSON");
-    return value.text;
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const multipleSchemasSql = "INSERT INTO items (payload, audit) VALUES ($1, $1);";
 export function isMultipleSchemasParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<MultipleSchemasParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -62,7 +39,7 @@ export function validateMultipleSchemasParamsPayloadPublicItemsAudit(value: unkn
     return _jsonSchemas.validateAudit(value);
 }
 export async function multipleSchemas(db: pgsid.Queryable, params: MultipleSchemasParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

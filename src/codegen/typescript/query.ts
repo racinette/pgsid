@@ -32,8 +32,8 @@ import {
 } from './parameter-parts.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import { queryZodSchema } from './query-zod.js'
+import { parsedHelpers, runtimeHelpersUsed, withSharedRuntimeHelpers } from './runtime-helpers.js'
 import type { OutputLiterals } from '../../query/check-cases.js'
-import { parsedHelpers } from './zod.js'
 import {
   parameterInputReading,
   typescriptDomainBase,
@@ -54,6 +54,7 @@ import {
   importDeclarations,
   inlinedStatements,
   intersectionType,
+  namespaceMembers,
   nullableType,
   parseType,
   printFile,
@@ -117,6 +118,9 @@ export interface RenderTypescriptQueryArtifactsOptions {
   // The module holding the checks of the tables and domains the runtime checks, which the caller
   // writes from checkModule with every other query's; without it, the runtime holds them itself.
   checksModuleSpecifier?: string
+  // The module holding the codecs, parameter readers and zod helpers, which the caller writes from
+  // runtimeHelpers with every other module's; without it, the runtime holds those it uses itself.
+  runtimeHelpersModuleSpecifier?: string
   // Where the runtime finds the numeric module (pgsid/numeric.ts), which the caller writes when
   // usesNumeric is set; by default beside the runtime's support module.
   numericModuleSpecifier?: string
@@ -138,6 +142,8 @@ export interface TypescriptQueryArtifacts {
   // and name, and the domains, by OID, whose checks the module renders it from; null where the
   // runtime calls none of it or holds its checks itself.
   checkModule?: TypescriptCheckModuleUse | null
+  // What the runtime calls of the module runtimeHelpersModuleSpecifier names.
+  runtimeHelpers?: readonly string[]
   // The runtime reads or sends numerics: the numeric module must be written where
   // numericModuleSpecifier points, for the runtime to read them and its caller to make them.
   usesNumeric?: boolean
@@ -153,28 +159,6 @@ export interface TypescriptCheckModuleUse {
 
 // The namespace a query module reaches the shared checks module through.
 const typescriptChecksNamespace = '_pgsidChecks'
-
-// The names a query module's printed runtime reaches through the checks module's namespace.
-const checksModuleNames = (runtime: string): string[] => {
-  const names = new Set<string>()
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === typescriptChecksNamespace
-    )
-      names.add(node.name.text)
-    else if (
-      ts.isQualifiedName(node) &&
-      ts.isIdentifier(node.left) &&
-      node.left.text === typescriptChecksNamespace
-    )
-      names.add(node.right.text)
-    ts.forEachChild(node, visit)
-  }
-  visit(ts.createSourceFile('query.ts', runtime, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS))
-  return [...names].sort()
-}
 
 // The checks of the tables a module's statements write and of the domains its container
 // parameters hold, which those statements read their parameters and rows through.
@@ -579,17 +563,28 @@ export function renderTypescriptQueryArtifacts(
             ),
           ]
         : []),
-      // Inlined checks export nothing, so the runtime keeps only what it calls of them.
-      ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
-      ...(hasParameterParts ? synthesizedStatements(typescriptParameterPartsSource) : []),
-      ...codecs,
-      ...zodHelpers,
-      ...rendered.flatMap((query) => query.runtimeDeclarations),
-      ...rendered.map((query) => query.wrapper),
+      ...(options.runtimeHelpersModuleSpecifier
+        ? withSharedRuntimeHelpers(
+            [
+              ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
+              ...rendered.flatMap((query) => query.runtimeDeclarations),
+              ...rendered.map((query) => query.wrapper),
+            ],
+            options.runtimeHelpersModuleSpecifier,
+          )
+        : [
+            // Inlined checks export nothing, so the runtime keeps only what it calls of them.
+            ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
+            ...(hasParameterParts ? synthesizedStatements(typescriptParameterPartsSource) : []),
+            ...codecs,
+            ...zodHelpers,
+            ...rendered.flatMap((query) => query.runtimeDeclarations),
+            ...rendered.map((query) => query.wrapper),
+          ]),
     ]),
   )
   // What the runtime calls of the shared checks module, and what the module renders it from.
-  const checkNames = sharedChecks ? checksModuleNames(runtime) : []
+  const checkNames = sharedChecks ? namespaceMembers(runtime, typescriptChecksNamespace) : []
   const checkModule = checkNames.length
     ? {
         tables: checkTables.map((table) => ({ schema: table.schema, name: table.name })),
@@ -604,6 +599,10 @@ export function renderTypescriptQueryArtifacts(
     checkRustFiles: options.emitRuntime === false ? null : checkRuntime.rustFiles,
     checkRustParts: options.emitRuntime === false ? null : (checkRuntime.rustParts ?? null),
     checkModule: options.emitRuntime === false || !sharedChecks ? null : checkModule,
+    runtimeHelpers:
+      options.emitRuntime === false || !options.runtimeHelpersModuleSpecifier
+        ? []
+        : runtimeHelpersUsed(runtime),
     usesNumeric: options.emitRuntime !== false && usesNumeric,
     diagnostics,
   }

@@ -1,7 +1,7 @@
 import { afterAll, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
 import { buildProject } from '../../src/project-runtime.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
@@ -32,12 +32,12 @@ const queries = (writers: number) =>
   ].join('\n\n') + '\n'
 
 // A project of the quickstart's TypeScript output: its schema, query and runtime directories.
-const project = async (writers: number): Promise<string> => {
+const project = async (writers: number, statements = queries(writers)): Promise<string> => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-shared-checks-'))
   roots.push(root)
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
-  await writeFile(join(root, 'queries/users.sql'), queries(writers))
+  await writeFile(join(root, 'queries/users.sql'), statements)
   await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
   await writeFile(
     join(root, 'pgsid.yaml'),
@@ -113,27 +113,36 @@ const declarations = (source: string) => {
   }
 }
 
-// The queries writing a table share one module holding its checks: each imports the same module,
-// declares and exports nothing of it, and the output grows by a query's own code per query.
+// The queries writing a table share one module holding its checks, and every query one module
+// holding the codecs and parameter readers: each imports the same modules, declares and exports
+// nothing of them, and the output grows by a query's own code per query.
 it("shares one module of a table's checks between the queries that write it", async () => {
   const root = await project(0)
   const queriesDirectory = join(root, 'gen/queries')
   const checks = join(queriesDirectory, 'pgsid/checks.ts')
+  const helpers = join(queriesDirectory, 'pgsid/runtime.ts')
   const writers = ['CreateUser', 'SetAge'].map((name) => join(queriesDirectory, `users/${name}.ts`))
-  for (const path of writers) {
-    const source = await readFile(path, 'utf8')
-    expect(imports(path, source).get('_pgsidChecks')).toBe(checks)
-    const { declared, exported } = declarations(source)
-    expect(declared.filter((name) => /^(?:evaluate|validate|check)|^Check/u.test(name))).toEqual([])
-    expect(exported.filter((name) => !/^(?:createUser|setAge)/u.test(name))).toEqual([])
-  }
   const reader = join(queriesDirectory, 'users/GetUser.ts')
-  expect(imports(reader, await readFile(reader, 'utf8')).has('_pgsidChecks')).toBe(false)
+  for (const path of [...writers, reader]) {
+    const source = await readFile(path, 'utf8')
+    expect(imports(path, source).get('_pgsidChecks')).toBe(path === reader ? undefined : checks)
+    expect(imports(path, source).get('_pgsidRuntime')).toBe(helpers)
+    // The module declares only its own query's function, which it exports.
+    const { declared, exported } = declarations(source)
+    expect(declared).toEqual(exported)
+    expect(exported.filter((name) => !/^(?:createUser|setAge|getUser)/u.test(name))).toEqual([])
+  }
+  // The shared helpers hold each codec and reader once, exporting those the queries call.
+  const shared = declarations(await readFile(helpers, 'utf8'))
+  expect(new Set(shared.declared).size).toBe(shared.declared.length)
+  expect(shared.exported).toEqual(
+    expect.arrayContaining(['encodeInt', 'encodeBigint', 'decodeText', 'encodedBytesRefusal']),
+  )
   // The module declares the table's checks and the CHECK result types once, exporting what the
   // queries call and the types; the public validators the queries do not call are left out.
-  const shared = declarations(await readFile(checks, 'utf8'))
-  expect(shared.declared).toContain('evaluatePublicUsersChecksFilled')
-  expect(shared.exported).toEqual(
+  const sharedChecks = declarations(await readFile(checks, 'utf8'))
+  expect(sharedChecks.declared).toContain('evaluatePublicUsersChecksFilled')
+  expect(sharedChecks.exported).toEqual(
     expect.arrayContaining([
       'CheckFailure',
       'CheckEvaluations',
@@ -142,8 +151,8 @@ it("shares one module of a table's checks between the queries that write it", as
       'evaluatePublicUsersChecksFilled',
     ]),
   )
-  expect(new Set(shared.declared).size).toBe(shared.declared.length)
-  expect(shared.declared).not.toContain('validatePublicUsersChecks')
+  expect(new Set(sharedChecks.declared).size).toBe(sharedChecks.declared.length)
+  expect(sharedChecks.declared).not.toContain('validatePublicUsersChecks')
   // The schema output keeps its own public validators.
   const schemaChecks = declarations(
     await readFile(join(root, 'gen/schema/public/checks.ts'), 'utf8'),
@@ -186,13 +195,63 @@ it("shares one module of a table's checks between the queries that write it", as
   })
   expect(sent).toBe(0)
 
-  // Three more queries writing the table leave the shared module as it was and add their own code
-  // alone, which is smaller than the checks.
+  // Three more queries writing the table leave the shared modules as they were and add their own
+  // code alone, which is smaller than the checks.
   const more = await project(3)
-  const moreChecks = join(more, 'gen/queries/pgsid/checks.ts')
-  expect(await readFile(moreChecks, 'utf8')).toBe(await readFile(checks, 'utf8'))
+  for (const path of [checks, helpers])
+    expect(await readFile(join(more, 'gen/queries/pgsid', basename(path)), 'utf8')).toBe(
+      await readFile(path, 'utf8'),
+    )
   const added = (await size(join(more, 'gen/queries'))) - (await size(queriesDirectory))
   const writer = (await stat(writers[1]!)).size
   expect(added).toBeLessThanOrEqual(3 * writer + 3 * 64)
   expect(writer).toBeLessThan((await stat(checks)).size)
+}, 300_000)
+
+// A query may take the name of a shared helper, which its module names through the helpers'
+// namespace: its own function is declared beside it and the helper is still the one called.
+it('generates queries named as the shared helpers', async () => {
+  const root = await project(
+    0,
+    [
+      '-- name: DecodeText :one\nSELECT email FROM users WHERE id = @id;',
+      '-- name: EncodeBigint :exec\nUPDATE users SET age = @age WHERE id = @id;',
+      '-- name: CheckFirstFailure :exec\nINSERT INTO users (email, age) VALUES (@email, @age);',
+    ].join('\n\n') + '\n',
+  )
+  const queriesDirectory = join(root, 'gen/queries/users')
+  expect(
+    strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),
+  ).toEqual([])
+  const { decodeText } = (await import(join(queriesDirectory, 'DecodeText.ts'))) as {
+    decodeText(db: unknown, params: object): Promise<unknown>
+  }
+  const { encodeBigint } = (await import(join(queriesDirectory, 'EncodeBigint.ts'))) as {
+    encodeBigint(db: unknown, params: object): Promise<unknown>
+  }
+  const { checkFirstFailure } = (await import(join(queriesDirectory, 'CheckFirstFailure.ts'))) as {
+    checkFirstFailure(db: unknown, params: object): Promise<unknown>
+  }
+  const sent: unknown[] = []
+  const db = {
+    queryText: (_sql: string, values: readonly unknown[]) => {
+      sent.push(values)
+      return Promise.resolve({ rows: [['ada@example.com']], rowCount: 1 })
+    },
+  }
+  expect(await decodeText(db, { id: 7n })).toEqual({
+    ok: true,
+    value: { email: 'ada@example.com' },
+  })
+  expect(await encodeBigint(db, { id: 7n, age: 12 })).toMatchObject({
+    ok: false,
+    error: { message: 'new row for relation "users" violates check constraint "users_age_check"' },
+  })
+  expect(await checkFirstFailure(db, { email: 'ada', age: 36 })).toMatchObject({
+    ok: false,
+    error: {
+      message: 'new row for relation "users" violates check constraint "users_email_check"',
+    },
+  })
+  expect(sent).toEqual([['7']])
 }, 300_000)

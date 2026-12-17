@@ -1265,6 +1265,18 @@ expression handled and another not; the suites mostly take one feature at a time
       schema output keeps its own validators. Two tables or domains whose checks come out under one
       name in that module are reported. The quickstart's queries output went from 131 KB to 111 KB,
       with `CreateUser.ts` at 8.5 KB and `SetAge.ts` at 7.4 KB beside a 20 KB `checks.ts`.
+- [x] Left by the shared CHECK module: every TypeScript query and expression module still held its
+      own copy of the codecs it called (`encodeInt`, `decodeText`, the parameter readers such as
+      `encodedBytesRefusal`, the container parameter walk, zod's `pgsidAccepts`, an expression's
+      conversions through the evaluator), and every schema's zod module its own codecs and zod
+      helpers. Each runtime output root now holds `pgsid/runtime.ts`, and the schema output
+      `pgsid/runtime.ts` beside its schemas, with each of them once, pruned to what some module
+      calls; the modules import it as a namespace (`_pgsidRuntime`) and declare and export none of
+      it. A query or expression may now take a helper's name (`DecodeText`, `CheckFirstFailure`),
+      which made two declarations of one name before. The schema output's per-schema CHECK
+      evaluators (`<schema>/checks-rust/`) and per-schema CHECK helpers are still one copy per
+      schema. The quickstart's queries output went from 110,729 to 108,039 bytes, with
+      `CreateUser.ts` at 5,519 bytes, `SetAge.ts` at 4,478 and a 3,842-byte `runtime.ts`.
 
 ## After the release (not planned)
 

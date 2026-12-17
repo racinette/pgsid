@@ -3,39 +3,13 @@ import { z } from "zod/v4";
 import type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
 export type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
 import * as pgsid from "../pgsid/queryable.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const getBillingEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getBillingEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"])
 });
 export const getBillingEventSql = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
@@ -44,12 +18,12 @@ export async function getBillingEvent(db: pgsid.Queryable, params: GetBillingEve
         string | null,
         string | null,
         string | null
-    ]>(db, getBillingEventSql, [encodeBigint(params["id"], "id")], 3);
+    ]>(db, getBillingEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 3);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": decodeBigint(values[0]), "source_id": decodeBigint(values[1]), "state": decodeText(values[2]) };
+    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "source_id": _pgsidRuntime.decodeBigint(values[1]), "state": _pgsidRuntime.decodeText(values[2]) };
     return { ok: true, value: row as GetBillingEventRow };
 }

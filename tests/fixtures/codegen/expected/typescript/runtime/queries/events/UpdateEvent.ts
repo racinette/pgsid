@@ -8,238 +8,15 @@ import * as pgsid from "../pgsid/queryable.js";
 export { QueryValidationError } from "../pgsid/queryable.js";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
 import * as _pgsidChecks from "../pgsid/checks.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverEncoding: boolean | "SQL_ASCII" | "LATIN1"): string | {
-    readonly code: string;
-    readonly message: string;
-} | null | undefined {
-    if (text === null)
-        return null;
-    if (serverEncoding === "SQL_ASCII" || serverEncoding === "LATIN1") {
-        const nul = text.indexOf(String.fromCharCode(0));
-        if (!clientUtf8)
-            return nul >= 0 || /[^\u0000-\u007f]/u.test(text) ? undefined : null;
-        if (serverEncoding === "SQL_ASCII")
-            return nul < 0 ? null : "invalid byte sequence for encoding \"UTF8\": 0x00";
-        for (let i = 0; i < text.length; i++) {
-            const cp = text.codePointAt(i)!;
-            if (cp === 0)
-                return "invalid byte sequence for encoding \"UTF8\": 0x00";
-            if (cp > 255) {
-                const bytes = cp <= 2047 ? [192 | (cp >> 6), 128 | (cp & 63)] : cp <= 65535 ? [224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63)] : [240 | (cp >> 18), 128 | ((cp >> 12) & 63), 128 | ((cp >> 6) & 63), 128 | (cp & 63)];
-                return {
-                    code: "22P05",
-                    message: "character with byte sequence " + bytes.map(b => "0x" + b.toString(16).padStart(2, "0")).join(" ") + " in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"",
-                };
-            }
-            if (cp > 65535)
-                i++;
-        }
-        return null;
-    }
-    const nul = text.indexOf(String.fromCharCode(0));
-    if (!(clientUtf8 && serverEncoding) && /[^\u0000-\u007f]/u.test(nul < 0 ? text : text.slice(0, nul)))
-        return undefined;
-    if (nul < 0)
-        return null;
-    return clientUtf8 ? "invalid byte sequence for encoding \"UTF8\": 0x00" : undefined;
-}
-function encodedIntegerRefusal(text: string | null, low: bigint, high: bigint, type: string): string | null | undefined {
-    if (text === null)
-        return null;
-    if (!/^-?[0-9]+$/u.test(text))
-        return undefined;
-    const value = BigInt(text);
-    return value < low || value > high ? "value \"" + text + "\" is out of range for type " + type : null;
-}
-function jsonNestingDepth(text: string): number {
-    let depth = 0, max = 0, inString = false;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i]!;
-        if (inString) {
-            if (ch === "\\")
-                i++;
-            else if (ch === "\"")
-                inString = false;
-        }
-        else if (ch === "\"")
-            inString = true;
-        else if (ch === "[" || ch === "{") {
-            if (++depth > max)
-                max = depth;
-        }
-        else if (ch === "]" || ch === "}")
-            depth--;
-    }
-    return max;
-}
-function encodedJsonbRefusal(text: string | null, serverUtf8: boolean): {
-    readonly code: string;
-    readonly message: string;
-} | null | undefined {
-    if (text === null)
-        return null;
-    if (jsonNestingDepth(text) > 1000)
-        return undefined;
-    try {
-        JSON.parse(text);
-    }
-    catch {
-        return /\\u0000/iu.test(text) ? undefined : { code: "22P02", message: "invalid input syntax for type json" };
-    }
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i]!;
-        if (ch === "\"") {
-            for (i++; i < text.length && text[i] !== "\""; i++) {
-                if (text[i] === "\\") {
-                    i++;
-                    if (text[i] === "u") {
-                        const code = parseInt(text.slice(i + 1, i + 5), 16);
-                        i += 4;
-                        if (code === 0)
-                            return { code: "22P05", message: "unsupported Unicode escape sequence" };
-                        if (code >= 55296 && code <= 56319) {
-                            if (text[i + 1] !== "\\" || text[i + 2] !== "u")
-                                return { code: "22P02", message: "invalid input syntax for type json" };
-                            const low = parseInt(text.slice(i + 3, i + 7), 16);
-                            if (low < 56320 || low > 57343)
-                                return { code: "22P02", message: "invalid input syntax for type json" };
-                            i += 6;
-                            if (!serverUtf8)
-                                return undefined;
-                        }
-                        else if (code >= 56320 && code <= 57343) {
-                            return { code: "22P02", message: "invalid input syntax for type json" };
-                        }
-                        else if (code >= 128 && !serverUtf8) {
-                            return undefined;
-                        }
-                    }
-                }
-            }
-        }
-        else if (ch === "-" || (ch >= "0" && ch <= "9")) {
-            const start = i;
-            while (i < text.length && /[0-9eE.+-]/u.test(text[i]!))
-                i++;
-            const token = text.slice(start, i);
-            i--;
-            const parts = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u.exec(token);
-            if (!parts)
-                return undefined;
-            const intPart = parts[1]!.replace(/^0+/u, ""), fracPart = parts[2] ?? "";
-            const exp = parts[3] ? Number(parts[3]) : 0;
-            if (!Number.isSafeInteger(exp) || Math.abs(exp) > 16000 || intPart.length > 131072 || fracPart.length > 16383) {
-                const nonzero = intPart.length > 0 || /[1-9]/u.test(fracPart);
-                if (!nonzero && Math.abs(exp) <= 16383)
-                    continue;
-                if (nonzero && (intPart.length > 0 ? intPart.length - 1 + exp : -(fracPart.search(/[1-9]/u) + 1) + exp) >= 131072)
-                    return { code: "22003", message: "value overflows numeric format" };
-                return undefined;
-            }
-        }
-    }
-    return null;
-}
-function decodeBigint(value: string | null): bigint | null {
-    return value === null ? null : BigInt(value);
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function encodeText(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "string")
-        return encodeInvalid(name, "text");
-    if (/[\uD800-\uDFFF]/u.test(value))
-        return encodeRefused(name, "text");
-    return value;
-}
-function jsonContainer(text: string, validate?: (value: unknown) => Error | null): _PgsidJson<unknown> {
-    let read: {
-        value: unknown;
-    } | {
-        error: Error;
-    } | undefined;
-    const parsed = () => {
-        if (!read)
-            try {
-                const value: unknown = JSON.parse(text);
-                const error = validate?.(value) ?? null;
-                read = error ? { error } : { value };
-            }
-            catch (error) {
-                read = { error: error instanceof Error ? error : new Error(String(error)) };
-            }
-        return read;
-    };
-    return Object.assign(Object.create(null), {
-        [Symbol.for("pgsid.json")]: true,
-        text,
-        value() {
-            const result = parsed();
-            return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
-        },
-    }) as _PgsidJson<unknown>;
-}
-function isJson(value: unknown): value is _PgsidJson<unknown> {
-    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
-        text?: unknown;
-    }).text === "string";
-}
-function decodeJson(value: string | null): unknown {
-    return value === null ? null : jsonContainer(value);
-}
-function encodeJson(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (!isJson(value))
-        return encodeInvalid(name, "JSON");
-    if (/[\uD800-\uDFFF]/u.test(value.text))
-        return encodeRefused(name, "JSON");
-    return value.text;
-}
-function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
-    return isJson(value) ? jsonContainer(value.text, validate) : value;
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const updateEventParamsSchema = z.object({
-    "payload": z.custom<globalThis.NonNullable<UpdateEventParams["payload"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "payload": z.custom<globalThis.NonNullable<UpdateEventParams["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
     "id": z.bigint().nullable()
 });
 export const updateEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<UpdateEventRow["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "payload": z.custom<globalThis.NonNullable<UpdateEventRow["payload"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "id": z.custom<globalThis.NonNullable<UpdateEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "payload": z.custom<globalThis.NonNullable<UpdateEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "score": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
@@ -298,36 +75,36 @@ export function validateUpdateEventParamsPayloadPublicEventsPayload(value: unkno
     return _jsonSchemas.validateEventPayload(value);
 }
 export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): globalThis.Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError> | pgsid.ParameterReadingFailure> {
-    const jsonInput1 = encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
-    const input2 = encodeText(params["note"], "note");
+    const input2 = _pgsidRuntime.encodeText(params["note"], "note");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
-    const input3 = encodeBigint(params["id"], "id");
+    const input3 = _pgsidRuntime.encodeBigint(params["id"], "id");
     reading: {
-        const refused1 = encodedBytesRefusal(jsonInput1, false, false);
+        const refused1 = _pgsidRuntime.encodedBytesRefusal(jsonInput1, false, false);
         if (refused1 === undefined)
             break reading;
         if (refused1 !== null)
             return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
-        const input1Refused = encodedJsonbRefusal(jsonInput1, false);
+        const input1Refused = _pgsidRuntime.encodedJsonbRefusal(jsonInput1, false);
         if (input1Refused === undefined)
             break reading;
         if (input1Refused !== null)
             return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message), parameter: "payload" };
-        const refused2 = encodedBytesRefusal(input2, false, false);
+        const refused2 = _pgsidRuntime.encodedBytesRefusal(input2, false, false);
         if (refused2 === undefined)
             break reading;
         if (refused2 !== null)
             return { ok: false, error: new pgsid.SqlError("22021", refused2 as string), parameter: "note" };
-        const refused3 = encodedBytesRefusal(input3, false, false);
+        const refused3 = _pgsidRuntime.encodedBytesRefusal(input3, false, false);
         if (refused3 === undefined)
             break reading;
         if (refused3 !== null)
             return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
-        const input3Refused = encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
+        const input3Refused = _pgsidRuntime.encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
         if (input3Refused === undefined)
             break reading;
         if (input3Refused !== null)
@@ -370,8 +147,8 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": decodeBigint(values[0]), "payload": decodeJson(values[1]), "score": decodeText(values[2]), "note": decodeText(values[3]) };
-    row["payload"] = checkedJson(row["payload"], (value: unknown) => isUpdateEventPayload(value) ? null : new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventPayload(value).issues));
+    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "payload": _pgsidRuntime.decodeJson(values[1]), "score": _pgsidRuntime.decodeText(values[2]), "note": _pgsidRuntime.decodeText(values[3]) };
+    row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isUpdateEventPayload(value) ? null : new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventPayload(value).issues));
     if (!isUpdateEventScore(row["score"]))
         return { ok: false, error: new pgsid.QueryValidationError("UpdateEvent", "score", validateUpdateEventScore(row["score"]).issues) };
     return { ok: true, value: row as UpdateEventRow };

@@ -9,6 +9,7 @@ import { exportModifier, factory, globalType, identifier, printUsedFile } from '
 import { codecStatements, encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
+import { parsedHelpers, withSharedRuntimeHelpers } from './runtime-helpers.js'
 
 // zod v4 schemas for each table's select, insert and update shapes. Fields take exactly the values
 // the generated queries send: booleans, safe integers, bigints, text without a lone surrogate,
@@ -19,101 +20,6 @@ import { typeName } from './type-mapping.js'
 // only what every relation of the tree shares; ONLY, a conflict's update and a partitioned table's
 // routing store the row where an INSERT would, except a row a foreign partition stores, which an
 // UPDATE leaves there.
-
-const helpers = `// A value is accepted where its encoder sends it: one of the wrong shape throws, and one its type
-// allows that no driver sends is refused.
-function pgsidAccepts(encode: () => unknown): boolean {
-  try {
-    const encoded = encode()
-    return encoded === null || typeof encoded === 'string'
-  } catch (error) {
-    if (error instanceof TypeError) return false
-    throw error
-  }
-}
-function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unknown): boolean {
-  try {
-    const evaluated = evaluate({ value } as never)
-    if (!evaluated.ok) return false
-    // A check undecided here leaves the rest to the server, which may fail there first.
-    for (const { result } of evaluated.value) {
-      if (result.ok ? result.value === false : result.error.kind === 'sql') return false
-      if (!result.ok) return true
-    }
-    return true
-  } catch (error) {
-    if (error instanceof TypeError) return false
-    throw error
-  }
-}
-type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
-type PgsidCheckEvaluations =
-  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult; read?: string; readCheck?: { readonly constraint: string }; column?: string } & ({ domain: string } | { relation: string | null }))[] }
-  | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } | { readonly kind: 'partition-key'; readonly error: { readonly code: string; readonly message: string } } }
-// A violation's message names the relation the row is checked in, which for a row written through
-// a partitioned table is the partition it lands in; where that is undecided the issue names none,
-// and its relation parameter is null.
-function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => PgsidCheckEvaluations): S {
-  return schema.superRefine((row, context) => {
-    const evaluated = evaluate(row as never)
-    if (!evaluated.ok) {
-      if (evaluated.error.kind === 'partition') context.addIssue({ code: 'custom', message: evaluated.error.message, params: { code: '23514' } })
-      else if (evaluated.error.kind === 'partition-key') context.addIssue({ code: 'custom', message: evaluated.error.error.message, params: { code: evaluated.error.error.code } })
-      else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
-      return
-    }
-    // The results come in the order the server meets them, the values' readings first; one undecided
-    // here leaves the rest to the server, which may fail there first.
-    for (const check of evaluated.value) {
-      if (!check.result.ok && check.result.error.kind !== 'sql') break
-      // A NOT NULL constraint's refusal is the column's, and names no constraint.
-      if (!check.result.ok && check.result.error.kind === 'sql' && check.column !== undefined && !('domain' in check))
-        context.addIssue({ code: 'custom', message: check.result.error.message, path: [check.column], params: { code: check.result.error.code } })
-      // A domain's check false for a part of a value read is that check's violation.
-      else if (!check.result.ok && check.result.error.kind === 'sql' && check.readCheck !== undefined)
-        context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.readCheck.constraint } })
-      else if (!check.result.ok && check.result.error.kind === 'sql')
-        context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
-      else if (check.result.ok && check.result.value === false) {
-        const subject = 'domain' in check ? 'value for domain ' + check.domain : check.relation === null ? 'new row' : 'new row for relation "' + check.relation + '"'
-        context.addIssue({ code: 'custom', message: subject + ' violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint, ...('domain' in check ? {} : { relation: check.relation }) } })
-      }
-    }
-  })
-}
-// A row an UPDATE through a table with inheritance children changes is checked in the relation that
-// stores it, which only the stored rows decide: a constraint of the table some relation of the
-// tree does not apply binds no row, and a violation names no relation. A NULL given is refused in
-// that relation, whose name the refusal names, so that is undecided here; a column the UPDATE
-// keeps holds no NULL where the table's constraint is validated, as the \`kept\` columns' are.
-function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly string[], kept: readonly string[]): PgsidCheckEvaluations {
-  if (!evaluated.ok) return evaluated
-  const shared: (typeof evaluated.value)[number][] = []
-  for (const check of evaluated.value)
-    if ('domain' in check) shared.push(check)
-    else if (unshared.includes(check.constraint)) continue
-    else if (check.column === undefined) shared.push({ ...check, relation: null })
-    else if (check.result.ok) shared.push({ ...check, relation: null })
-    else if (check.result.error.kind === 'sql') shared.push({ ...check, relation: null, result: { ok: false, error: { kind: 'database', message: 'The relation storing the row decides how the NULL given for ' + check.column + ' is refused.' } } })
-    else shared.push({ ...check, relation: null, ...(kept.includes(check.column) ? { result: { ok: true, value: true } } : {}) })
-  return { ok: true, value: shared }
-}
-// A row an UPDATE may change in a foreign table is handed to its wrapper, which the server neither
-// checks nor routes: only the domains' checks, applied as each value is coerced, bind it.
-function pgsidDomainsOnly(evaluated: PgsidCheckEvaluations): PgsidCheckEvaluations {
-  if (!evaluated.ok) return evaluated.error.kind === 'conversion' ? evaluated : { ok: true, value: [] }
-  return { ok: true, value: evaluated.value.filter((check) => 'domain' in check) }
-}`
-
-export const parsedHelpers = (): ts.Statement[] => {
-  const parsed = ts.createSourceFile('zod.ts', helpers, ts.ScriptTarget.ES2022, true)
-  const synthesize = (node: ts.Node): void => {
-    ts.forEachChild(node, synthesize)
-    ts.setTextRange(node, { pos: -1, end: -1 })
-  }
-  for (const statement of parsed.statements) synthesize(statement)
-  return [...parsed.statements]
-}
 
 export const z = (member: string, args: ts.Expression[] = []): ts.Expression =>
   factory.createCallExpression(
@@ -186,6 +92,9 @@ export function renderTypescriptZodSchemas(input: {
   // The literals each domain's CHECKs admit, keyed `schema.name`.
   domains: SchemaDomainLiterals
   storedSemantics: (column: ColumnInfo) => { notNull: boolean; hasDefault: boolean }
+  // The module holding the codecs and zod helpers the output's modules share; without it, the
+  // module holds those it uses itself.
+  runtimeHelpersModuleSpecifier?: string
 }): string {
   if (input.tables.length === 0) return ''
   const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
@@ -578,7 +487,11 @@ export function renderTypescriptZodSchemas(input: {
           (statement.name?.text === 'pgsidInherited' && refinesInherited) ||
           (statement.name?.text === 'pgsidDomainsOnly' && refinesForeign))),
   )
-  return printUsedFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
+  return printUsedFile(
+    input.runtimeHelpersModuleSpecifier
+      ? [...imports, ...withSharedRuntimeHelpers(declarations, input.runtimeHelpersModuleSpecifier)]
+      : [...imports, ...codecStatements(encoders), ...runtime, ...declarations],
+  )
 }
 
 const lowerFirst = (value: string): string => value.charAt(0).toLowerCase() + value.slice(1)

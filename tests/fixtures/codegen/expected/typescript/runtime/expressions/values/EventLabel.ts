@@ -4,99 +4,26 @@ export type { EventLabelParams, EventLabelValue, EventLabelError } from "../../.
 import * as pgsid from "../pgsid/queryable.js";
 import * as _checkRust from "../pgsid/check-rust/checks.js";
 import * as _checkRustOperations from "../pgsid/check-rust/pg_catalog/operations.js";
-function expressionInput(text: string | null | {
-    readonly refused: string;
-}): pgsid.Result<_checkRust.ByteaValue, pgsid.ExpressionError> {
-    if (text === null)
-        return { ok: true, value: _checkRust.byteaNull() };
-    if (typeof text !== "string")
-        return { ok: false, error: new pgsid.ConversionError(text.refused) };
-    const bytes = new TextEncoder().encode(text);
-    const blocks: string[] = [];
-    for (let start = 0; start < bytes.length; start += 65536) {
-        let block = "";
-        for (const byte of bytes.subarray(start, start + 65536))
-            block += byte.toString(16).padStart(2, "0");
-        blocks.push(block);
-    }
-    let hex: string;
-    try {
-        hex = blocks.join("");
-    }
-    catch (error) {
-        if (!(error instanceof RangeError))
-            throw error;
-        return { ok: false, error: new pgsid.UnsupportedError("A parameter's text is longer as hex digits than the longest string the JavaScript engine holds.") };
-    }
-    return { ok: true, value: _checkRust.makeByteaValue(hex) };
-}
-function expressionText(value: _checkRust.TextValue, requirement?: () => number): pgsid.Result<string | null, pgsid.ExpressionError> {
-    switch (value.kind) {
-        case "Value": return { ok: true, value: value.value };
-        case "Null": return { ok: true, value: null };
-        case "Error": return { ok: false, error: new pgsid.SqlError(value.value.state.toString(36).toUpperCase().padStart(5, "0"), _checkRust.sqlErrorMessage(value.value).message) };
-        case "Unimplemented": return { ok: false, error: new pgsid.UnsupportedError("The evaluator does not implement the behaviour the value needs.") };
-    }
-    const reason = requirement === undefined ? -1 : requirement();
-    const description = _checkRust.checkRequirementMessage(reason);
-    const waits = _checkRust.checkRequirementWaits(reason).flatMap(wait => (wait.kind === "Value" ? [wait.value] : []));
-    return { ok: false, error: new pgsid.UndecidedDatabaseError(description.kind === "Value" ? description.value.trimEnd() : "The value depends on the database or the session.", waits) };
-}
-function expressionValue<T>(text: string | null, decode: (text: string | null) => unknown, nullness: "value" | "nullable" | "null"): pgsid.Result<T, pgsid.ExpressionError> {
-    let value: unknown;
-    try {
-        value = decode(text);
-    }
-    catch (error) {
-        return { ok: false, error: new pgsid.ConversionError(error instanceof Error ? error.message : String(error), error) };
-    }
-    if (value === null && nullness === "value")
-        return { ok: false, error: new pgsid.ConversionError("The value is NULL, which its type cannot hold") };
-    if (value !== null && nullness === "null")
-        return { ok: false, error: new pgsid.ConversionError("The value is not NULL, which its type cannot hold") };
-    return { ok: true, value: value as T };
-}
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeRefused(name: string, type: string): {
-    readonly refused: string;
-} {
-    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
-}
-function decodeText(value: string | null): string | null {
-    return value;
-}
-function encodeText(value: unknown, name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "string")
-        return encodeInvalid(name, "text");
-    if (/[\uD800-\uDFFF]/u.test(value))
-        return encodeRefused(name, "text");
-    return value;
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelValue, EventLabelError> {
-    const input1 = expressionInput(encodeText(params["state"], "state"));
+    const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeText(params["state"], "state"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const input2 = expressionInput(encodeText(params["note"], "note"));
+    const input2 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeText(params["note"], "note"));
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
     const received2 = _checkRustOperations.textrecvDf5v(input2.value, false, false);
-    const read1 = expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
+    const read1 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const read2 = expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
+    const read2 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
+    const text = _pgsidRuntime.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = expressionValue<EventLabelValue>(text.value, value => decodeText(value), "nullable");
+    const result = _pgsidRuntime.expressionValue<EventLabelValue>(text.value, value => _pgsidRuntime.decodeText(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

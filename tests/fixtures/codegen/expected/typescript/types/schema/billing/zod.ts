@@ -3,154 +3,23 @@ import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
 import { evaluateBillingEventsConstraints, evaluatePublicEventIdDomainConstraints } from "./checks.js";
-function encodeInvalid(name: string, type: string): never {
-    throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
-}
-function encodeBigint(value: unknown, name: string): string | null {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "bigint")
-        return encodeInvalid(name, "bigint");
-    return String(value);
-}
-function encodeComposite(value: unknown, fields: readonly (readonly [
-    string,
-    (item: unknown, name: string) => string | null | {
-        readonly refused: string;
-    }
-])[], name: string): string | null | {
-    readonly refused: string;
-} {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value !== "object" || Array.isArray(value))
-        return encodeInvalid(name, "composite");
-    const parts: string[] = [];
-    for (const [field, element] of fields) {
-        const text = element((value as Record<string, unknown>)[field], name);
-        if (text !== null && typeof text !== "string")
-            return text;
-        parts.push(text === null ? "" : "\"" + text.replace(/["\\]/gu, "\\$&") + "\"");
-    }
-    return "(" + parts.join(",") + ")";
-}
-function pgsidAccepts(encode: () => unknown): boolean {
-    try {
-        const encoded = encode();
-        return encoded === null || typeof encoded === "string";
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
-function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unknown): boolean {
-    try {
-        const evaluated = evaluate({ value } as never);
-        if (!evaluated.ok)
-            return false;
-        for (const { result } of evaluated.value) {
-            if (result.ok ? result.value === false : result.error.kind === "sql")
-                return false;
-            if (!result.ok)
-                return true;
-        }
-        return true;
-    }
-    catch (error) {
-        if (error instanceof TypeError)
-            return false;
-        throw error;
-    }
-}
-type PgsidCheckResult = {
-    readonly ok: true;
-    readonly value: boolean | null;
-} | {
-    readonly ok: false;
-    readonly error: {
-        readonly kind: string;
-        readonly code?: string;
-        readonly message: string;
-    };
-};
-type PgsidCheckEvaluations = {
-    readonly ok: true;
-    readonly value: readonly ({
-        constraint: string;
-        result: PgsidCheckResult;
-        read?: string;
-        readCheck?: {
-            readonly constraint: string;
-        };
-        column?: string;
-    } & ({
-        domain: string;
-    } | {
-        relation: string | null;
-    }))[];
-} | {
-    readonly ok: false;
-    readonly error: {
-        readonly kind: "conversion";
-        readonly input: string;
-        readonly message: string;
-    } | {
-        readonly kind: "partition";
-        readonly message: string;
-    } | {
-        readonly kind: "partition-key";
-        readonly error: {
-            readonly code: string;
-            readonly message: string;
-        };
-    };
-};
-function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => PgsidCheckEvaluations): S {
-    return schema.superRefine((row, context) => {
-        const evaluated = evaluate(row as never);
-        if (!evaluated.ok) {
-            if (evaluated.error.kind === "partition")
-                context.addIssue({ code: "custom", message: evaluated.error.message, params: { code: "23514" } });
-            else if (evaluated.error.kind === "partition-key")
-                context.addIssue({ code: "custom", message: evaluated.error.error.message, params: { code: evaluated.error.error.code } });
-            else
-                context.addIssue({ code: "custom", message: evaluated.error.message, path: [evaluated.error.input] });
-            return;
-        }
-        for (const check of evaluated.value) {
-            if (!check.result.ok && check.result.error.kind !== "sql")
-                break;
-            if (!check.result.ok && check.result.error.kind === "sql" && check.column !== undefined && !("domain" in check))
-                context.addIssue({ code: "custom", message: check.result.error.message, path: [check.column], params: { code: check.result.error.code } });
-            else if (!check.result.ok && check.result.error.kind === "sql" && check.readCheck !== undefined)
-                context.addIssue({ code: "custom", message: check.result.error.message, params: { code: check.result.error.code, constraint: check.readCheck.constraint } });
-            else if (!check.result.ok && check.result.error.kind === "sql")
-                context.addIssue({ code: "custom", message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } });
-            else if (check.result.ok && check.result.value === false) {
-                const subject = "domain" in check ? "value for domain " + check.domain : check.relation === null ? "new row" : "new row for relation \"" + check.relation + "\"";
-                context.addIssue({ code: "custom", message: subject + " violates check constraint \"" + check.constraint + "\"", params: { code: "23514", constraint: check.constraint, ...("domain" in check ? {} : { relation: check.relation }) } });
-            }
-        }
-    });
-}
+import * as _pgsidRuntime from "../pgsid/runtime.js";
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
-    "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (pgsidAccepts(() => encodeBigint(value, "source_id")) && pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
+    "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable()
+    "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable()
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
-    "source_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (pgsidAccepts(() => encodeBigint(value, "source_id")) && pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
+    "source_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
+    "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }).optional(),
-    "source_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (pgsidAccepts(() => encodeBigint(value, "source_id")) && pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }).optional(),
+    "source_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
     "state": z.enum(["pending", "paid"]).optional(),
-    "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && pgsidAccepts(() => encodeComposite(value, [["event", encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
+    "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
-export function withEventsChecks<S extends z.ZodType<object>>(schema: S): S { return pgsidChecked(schema, evaluateBillingEventsConstraints); }
+export function withEventsChecks<S extends z.ZodType<object>>(schema: S): S { return _pgsidRuntime.pgsidChecked(schema, evaluateBillingEventsConstraints); }

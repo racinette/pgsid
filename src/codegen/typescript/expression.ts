@@ -51,6 +51,11 @@ import {
   type TypescriptQueryDiagnostic,
 } from './query.js'
 import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
+import {
+  evaluatorTextSource,
+  runtimeHelpersUsed,
+  withSharedRuntimeHelpers,
+} from './runtime-helpers.js'
 
 export interface RenderTypescriptExpressionOptions {
   catalog?: CatalogSnapshot
@@ -60,6 +65,10 @@ export interface RenderTypescriptExpressionOptions {
   queryableModuleSpecifier: string
   numericModuleSpecifier: string
   checkRustModuleSpecifier: string
+  // The module holding the codecs and the conversions through the evaluator, which the caller
+  // writes from runtimeHelpers with every other module's; without it, the runtime holds those it
+  // uses itself.
+  runtimeHelpersModuleSpecifier?: string
   // The expression's file, which its evaluator entries are named by where one evaluator holds the
   // entries of several files.
   module?: string
@@ -69,65 +78,11 @@ export interface TypescriptExpressionArtifacts {
   types: string | null
   runtime: string | null
   checkRustParts: CheckRustParts | null
+  // What the runtime calls of the module runtimeHelpersModuleSpecifier names.
+  runtimeHelpers: readonly string[]
   usesNumeric: boolean
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
-
-// The evaluator reads each parameter as the text a query would send for it and answers with the
-// text the server would send back, so an expression converts through the codecs its queries use.
-const evaluatorTextSource = `// A parameter as the bytes of the text a query sends for it, which a driver writes as UTF-8, or why
-// no driver sends its value, which fails as a query sending it would.
-function expressionInput(text: string | null | { readonly refused: string }): pgsid.Result<_checkRust.ByteaValue, pgsid.ExpressionError> {
-  if (text === null) return { ok: true, value: _checkRust.byteaNull() }
-  if (typeof text !== 'string') return { ok: false, error: new pgsid.ConversionError(text.refused) }
-  const bytes = new TextEncoder().encode(text)
-  const blocks: string[] = []
-  for (let start = 0; start < bytes.length; start += 65536) {
-    let block = ''
-    for (const byte of bytes.subarray(start, start + 65536)) block += byte.toString(16).padStart(2, '0')
-    blocks.push(block)
-  }
-  let hex: string
-  try {
-    hex = blocks.join('')
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error
-    return { ok: false, error: new pgsid.UnsupportedError("A parameter's text is longer as hex digits than the longest string the JavaScript engine holds.") }
-  }
-  return { ok: true, value: _checkRust.makeByteaValue(hex) }
-}
-// A value only the database decides says why and names the declarable settings it waits on, as a
-// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
-function expressionText(value: _checkRust.TextValue, requirement?: () => number): pgsid.Result<string | null, pgsid.ExpressionError> {
-  switch (value.kind) {
-    case 'Value': return { ok: true, value: value.value }
-    case 'Null': return { ok: true, value: null }
-    case 'Error': return { ok: false, error: new pgsid.SqlError(value.value.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(value.value).message) }
-    case 'Unimplemented': return { ok: false, error: new pgsid.UnsupportedError('The evaluator does not implement the behaviour the value needs.') }
-  }
-  const reason = requirement === undefined ? -1 : requirement()
-  const description = _checkRust.checkRequirementMessage(reason)
-  const waits = _checkRust.checkRequirementWaits(reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
-  return { ok: false, error: new pgsid.UndecidedDatabaseError(description.kind === 'Value' ? description.value.trimEnd() : 'The value depends on the database or the session.', waits) }
-}
-// The value read from the text the server would send, by the value's codec, as a query reads a
-// column: a text the codec cannot read, or a NULL the value's type cannot hold, fails as reading the
-// server's value into that type would.
-function expressionValue<T>(text: string | null, decode: (text: string | null) => unknown, nullness: 'value' | 'nullable' | 'null'): pgsid.Result<T, pgsid.ExpressionError> {
-  let value: unknown
-  try {
-    value = decode(text)
-  } catch (error) {
-    return { ok: false, error: new pgsid.ConversionError(error instanceof Error ? error.message : String(error), error) }
-  }
-  if (value === null && nullness === 'value') return { ok: false, error: new pgsid.ConversionError('The value is NULL, which its type cannot hold') }
-  if (value !== null && nullness === 'null') return { ok: false, error: new pgsid.ConversionError('The value is not NULL, which its type cannot hold') }
-  return { ok: true, value: value as T }
-}
-function expectOk<T>(result: pgsid.Result<T, pgsid.ExpressionError>): T {
-  if (!result.ok) throw result.error
-  return result.value
-}`
 
 function typescriptParameterInputFact(
   codec: TypescriptCodec,
@@ -299,6 +254,7 @@ export function renderTypescriptExpressionArtifacts(
     types: null,
     runtime: null,
     checkRustParts: null,
+    runtimeHelpers: [],
     usesNumeric: false,
     diagnostics: [{ code: 'expression-unsupported', severity: 'error', queryId, message }],
   })
@@ -316,6 +272,7 @@ export function renderTypescriptExpressionArtifacts(
       types: null,
       runtime: null,
       checkRustParts: null,
+      runtimeHelpers: [],
       usesNumeric: false,
       diagnostics: [
         {
@@ -748,16 +705,24 @@ export function renderTypescriptExpressionArtifacts(
           ]
         : []),
       ...(readsNumeric ? [namespaceImport('_numeric', options.numericModuleSpecifier)] : []),
-      ...synthesizedStatements(evaluatorTextSource),
-      ...codecs,
-      wrapper,
-      ...(narrowedFailure ? [narrowedFailure] : []),
+      ...(options.runtimeHelpersModuleSpecifier
+        ? withSharedRuntimeHelpers(
+            [wrapper, ...(narrowedFailure ? [narrowedFailure] : [])],
+            options.runtimeHelpersModuleSpecifier,
+          )
+        : [
+            ...synthesizedStatements(evaluatorTextSource),
+            ...codecs,
+            wrapper,
+            ...(narrowedFailure ? [narrowedFailure] : []),
+          ]),
     ]),
   )
   return {
     types,
     runtime,
     checkRustParts: group.parts,
+    runtimeHelpers: options.runtimeHelpersModuleSpecifier ? runtimeHelpersUsed(runtime) : [],
     usesNumeric: readsNumeric || emits('encodeNumeric'),
     diagnostics: [],
   }

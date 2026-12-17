@@ -22,6 +22,7 @@ import {
   type TypescriptCheckModuleUse,
 } from './query.js'
 import { renderTypescriptExpressionArtifacts } from './expression.js'
+import { renderTypescriptRuntimeHelpers } from './runtime-helpers.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
@@ -54,6 +55,8 @@ interface TypescriptSupportUse {
   validation: boolean
   numeric: boolean
   checkModule: TypescriptCheckModuleUse[]
+  // What the files call of the shared runtime helpers.
+  runtimeHelpers: string[]
   checks: { parts: CheckRustParts[]; consumers: CheckTypescriptConsumer[] } | null
 }
 // The support directory of a runtime output root.
@@ -62,6 +65,8 @@ const checkRustEntry = (root: string): string =>
   join(supportDirectory(root), 'check-rust', 'checks.ts')
 // The checks of the tables and domains the root's queries write, which they import.
 const checksModule = (root: string): string => join(supportDirectory(root), 'checks.ts')
+// The codecs, parameter readers and other helpers the root's files share.
+const runtimeHelpersModule = (root: string): string => join(supportDirectory(root), 'runtime.ts')
 
 export function createTypescriptCodegenTarget(
   config: Config,
@@ -176,6 +181,10 @@ export function createTypescriptCodegenTarget(
               join(supportDirectory(root), 'numeric.ts'),
             ),
             checkRustModuleSpecifier: typescriptModuleSpecifier(runtime, checkRustEntry(root)),
+            runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
+              runtime,
+              runtimeHelpersModule(root),
+            ),
             // The root's evaluator holds every file's expressions, so an entry names its file.
             module: analysis.query.path.replace(/\.sql$/u, ''),
           })
@@ -198,6 +207,7 @@ export function createTypescriptCodegenTarget(
                 }
               : null,
             checkModule: null,
+            runtimeHelpers: rendered.runtimeHelpers,
             usesNumeric: rendered.usesNumeric,
             diagnostics: rendered.diagnostics,
           }
@@ -329,6 +339,10 @@ export function createTypescriptCodegenTarget(
                     join(supportDirectory(root), 'numeric.ts'),
                   ),
                   checksModuleSpecifier: typescriptModuleSpecifier(runtime, checksModule(root)),
+                  runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
+                    runtime,
+                    runtimeHelpersModule(root),
+                  ),
                 }
               : {}),
             deferCheckRust: true,
@@ -373,6 +387,7 @@ export function createTypescriptCodegenTarget(
                   }
                 : null,
             checkModule: rendered.checkModule ?? null,
+            runtimeHelpers: rendered.runtimeHelpers ?? [],
             usesNumeric: Boolean(runtime && rendered.usesNumeric),
             diagnostics: rendered.diagnostics,
           }
@@ -418,6 +433,9 @@ export function createTypescriptCodegenTarget(
           if (!(error instanceof InvalidTypeMappingError)) throw error
           return { artifacts: [], diagnostics: failure(error.message).diagnostics }
         }
+        // The helpers the root's files call, once for all of them.
+        const helperNames = new Set(used.flatMap((use) => use.runtimeHelpers))
+        const helpers = helperNames.size ? renderTypescriptRuntimeHelpers(helperNames) : null
         if (shared?.kind === 'collision')
           return {
             artifacts: [],
@@ -438,15 +456,16 @@ export function createTypescriptCodegenTarget(
             : []),
           ...used.flatMap((use) => (use.checks ? [use.checks] : [])),
         ]
+        const consumers = [
+          ...(helpers ? [{ source: helpers, prefix: './check-rust/' }] : []),
+          ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
+        ]
         // One evaluator for the root's checks, pruned to what its files and the numeric module
         // call.
         const evaluator = checks.length
           ? renderTypescriptEvaluator(
               checks.flatMap((item) => item.parts),
-              [
-                ...checks.flatMap((item) => item.consumers),
-                ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
-              ],
+              [...checks.flatMap((item) => item.consumers), ...consumers],
             ).map((artifact) => ({
               kind: 'runtime',
               path: join(support, 'check-rust', artifact.path),
@@ -466,6 +485,9 @@ export function createTypescriptCodegenTarget(
             },
             ...(shared
               ? [{ kind: 'runtime', path: checksModule(root), content: shared.source }]
+              : []),
+            ...(helpers
+              ? [{ kind: 'runtime', path: runtimeHelpersModule(root), content: helpers }]
               : []),
             ...evaluator,
             // The numeric module, once a file of the root reads a numeric, with an evaluator of
@@ -528,6 +550,7 @@ const supportUse = (
   results: readonly {
     checkRust: { parts: CheckRustParts; consumer: CheckTypescriptConsumer } | null
     checkModule: TypescriptCheckModuleUse | null
+    runtimeHelpers: readonly string[]
     usesNumeric: boolean
   }[],
 ): TypescriptSupportUse => {
@@ -537,6 +560,7 @@ const supportUse = (
     validation,
     numeric: results.some((result) => result.usesNumeric),
     checkModule: results.flatMap((result) => (result.checkModule ? [result.checkModule] : [])),
+    runtimeHelpers: [...new Set(results.flatMap((result) => result.runtimeHelpers))].sort(),
     checks: checks.length
       ? {
           parts: checks.map((item) => item.parts),
