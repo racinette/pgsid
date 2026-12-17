@@ -20,7 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: node node_modules/typescript/bin/tsc --noEmit -p .
+      - env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node node_modules/typescript/bin/tsc --noEmit -p .
       - run: node node_modules/eslint/bin/eslint.js .
       # The report is written synchronously and is large enough to fail with EAGAIN on the runner's non-blocking stdout.
       - run: |
@@ -54,6 +56,7 @@ jobs:
           restore-keys: check-records-
       - name: Fast tier
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
           PGSID_CHECK_ASSETS: prebuilt
           PGSID_CHECK_WORKERS: '2'
         run: bash tools/check-rust/check-fast.sh

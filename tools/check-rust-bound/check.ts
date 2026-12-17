@@ -223,7 +223,7 @@ const rustGroupChecks = cases.flatMap(([amount, flag, note], index) => {
 })
 rustGroupChecks.push(
   '    assert!(evaluate_check_public_table_check_rust_bound_conditional_check_hcion(make_bool_value(false), make_int4_value(2147483647), text_null()) == CheckOutcome::True);',
-  '    assert!(evaluate_check_public_table_check_rust_bound_conditional_check_hcion(make_bool_value(true), make_int4_value(2147483647), text_null()) == CheckOutcome::Error(make_sql_error(3452547)));',
+  '    assert!(evaluate_check_public_table_check_rust_bound_conditional_check_hcion(make_bool_value(true), make_int4_value(2147483647), text_null()) == CheckOutcome::Error(make_sql_error_message(3452547, "integer out of range")));',
   '    assert!(evaluate_check_public_table_check_rust_bound_conditional_check_hcion(bool_unknown(), make_int4_value(1), text_null()) == CheckOutcome::Unknown);',
   '    assert!(evaluate_check_public_table_check_rust_bound_conditional_check_hcion(BoolValue::Error(make_sql_error(3452547)), make_int4_value(1), text_null()) == CheckOutcome::Error(make_sql_error(3452547)));',
   '    assert!(evaluate_check_public_table_check_rust_bound_prefix_guard_hmvou(text_unknown()) == CheckOutcome::Unknown);',
@@ -304,7 +304,7 @@ assert.ok(
 assert.ok(!split.typescript.checks.includes('function find('))
 assert.ok(split.go.regex.includes('func Find('))
 assert.ok(split.go.operations.includes('regexengine.Find('))
-assert.ok(split.go.regex.startsWith('package regexengine'))
+assert.match(split.go.regex, /^package regexengine$/mu)
 assert.ok(split.go.checks.includes('pg_catalog.Int4gt5vlv('))
 assert.ok(split.go.operations.includes('func Int4gt5vlv('))
 assert.ok(!split.go.operations.includes('sqlPgCatalog'))
@@ -506,7 +506,7 @@ assert.deepEqual(
     tsGroup.makeInt4Value(2147483647),
     tsGroup.textNull(),
   ),
-  { kind: 'Error', value: { state: 3452547, message: '' } },
+  { kind: 'Error', value: { state: 3452547, message: 'integer out of range' } },
 )
 assert.equal(
   tsGroup.evaluateCheckPublicTableCheckRustBoundConditionalCheckHcion(

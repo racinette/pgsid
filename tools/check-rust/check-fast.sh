@@ -24,13 +24,16 @@ if ((${#suites[@]} == 0)); then
   echo "No suites are affected."
   exit 0
 fi
-# The generated-tree goldens run alone, because their fixed time limit is not meant for a loaded
-# machine.
+# The generated-tree goldens and regex-replace suite run alone, because their limits are not meant
+# for a loaded machine.
 parallel=()
 alone=()
+regex_replace=()
 for suite in "${suites[@]}"; do
   if [[ "$suite" == tests/unit/codegen-goldens.test.ts ]]; then
     alone+=("$suite")
+  elif [[ "$suite" == tests/sql-semantics/check-regex-replace.test.ts ]]; then
+    regex_replace+=("$suite")
   else
     parallel+=("$suite")
   fi
@@ -41,4 +44,7 @@ if ((${#parallel[@]})); then
 fi
 if ((${#alone[@]})); then
   node node_modules/vitest/vitest.mjs run "${alone[@]}" --maxWorkers=1
+fi
+if ((${#regex_replace[@]})); then
+  GOMAXPROCS=1 GOGC=25 node node_modules/vitest/vitest.mjs run "${regex_replace[@]}" --maxWorkers=1
 fi

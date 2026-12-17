@@ -27,6 +27,8 @@ jobs:
             src/codegen/go/assets/check-go-transpiler.wasm
             src/codegen/go/assets/check-rust-sources.json
             src/codegen/go/assets/check-ts-prelude.ts
+            src/codegen/go/assets/check-evaluation
+            src/codegen/go/assets/fresh-database
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-tables
@@ -35,7 +37,7 @@ jobs:
           path: |
             /tmp/pgsid-check-timezone-data/tables.rs
             /tmp/pgsid-check-unicode-data/tables.rs
-      # Only this job saves the Cargo cache, so parallel jobs never race to write it.
+      # Only this job saves the Cargo and Go module caches, so parallel jobs never race to write them.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -45,3 +47,7 @@ jobs:
             crates/*/target
             /tmp/pgsid-check-rust-transpiler-target
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'tools/**/*.rs', 'crates/**/*.rs') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('**/go.mod', '**/go.sum') }}

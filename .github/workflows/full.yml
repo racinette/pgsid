@@ -66,11 +66,15 @@ jobs:
       - uses: ./.github/actions/setup
       # The generated-tree goldens have a fixed time limit that is not meant for a loaded machine.
       - run: node node_modules/vitest/vitest.mjs run tests/unit/codegen-goldens.test.ts --maxWorkers=1
+        env:
+          GOFLAGS: -trimpath
+          NODE_OPTIONS: --max-old-space-size=6144
       - run: node node_modules/vitest/vitest.mjs run tests/sql-semantics/check-regex-replace.test.ts --maxWorkers=1
         env:
           GOFLAGS: -trimpath
           GOMAXPROCS: '1'
           GOGC: '25'
+          NODE_OPTIONS: --max-old-space-size=6144
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-records-serial
