@@ -476,9 +476,9 @@ export type PlanningCatalog = {
   readonly compositeGraph?: CompositeTypeGraph
   // The deployment's routines, which a call names by identity.
   readonly functions?: readonly FunctionInfo[]
-  // Whether a role holds EXECUTE on a routine PUBLIC may not execute: the given one, or the
-  // session's current user for null; undefined where that is not told.
-  readonly executable?: (identity: string, user: string | null) => boolean | undefined
+  // Whether whoever runs the expression may execute every routine it calls, as pgsid assumes of a
+  // CHECK's: no row is meant to be written as a role that may not execute its CHECKs' functions.
+  readonly executesAll?: true
 }
 
 export type SimplificationFacts = {
@@ -494,8 +494,8 @@ export type SimplificationFacts = {
     columns: readonly CheckColumn[],
     context?: BodyContext,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
-  // Whether a role holds EXECUTE on a routine PUBLIC may not execute, as the catalog tells it.
-  readonly executable?: PlanningCatalog['executable']
+  // Whether whoever runs the expression may execute every routine it calls.
+  readonly executesAll?: true
 }
 
 // Where a SQL function body is bound.
@@ -519,7 +519,7 @@ export function catalogSimplificationFacts(
   catalog: PlanningCatalog & { readonly resolve?: RoutineResolver } = {},
 ): SimplificationFacts {
   return {
-    ...(catalog.executable ? { executable: catalog.executable } : {}),
+    ...(catalog.executesAll ? { executesAll: catalog.executesAll } : {}),
     support(identity) {
       const routine = routines.get(identity)
       if (routine) return routine.support
@@ -1352,17 +1352,6 @@ function keptCall(outcome: CallOutcome, call: Simplified): Simplified {
 
 // The function a call executes: an operator's implementation, or the function itself, a builtin
 // or a routine of the catalog the facts hold.
-function functionIdentityName(identity: string): string | null {
-  const match = /^function:(\["(?:\\.|[^"\\])*","(?:\\.|[^"\\])*"\])\(/u.exec(identity)
-  if (!match) return null
-  try {
-    const parsed = JSON.parse(match[1]!) as unknown
-    return Array.isArray(parsed) && typeof parsed[1] === 'string' ? parsed[1] : null
-  } catch {
-    return null
-  }
-}
-
 function routineOf(signature: string, facts: SimplificationFacts): Routine | null {
   let identity = signature
   // A signature no builtin has is a routine of the catalog.
@@ -3531,7 +3520,6 @@ class Simplifier {
     origins: Origins,
   ): CallOutcome {
     const evaluated = this.evaluateFunction(
-      routine.identity,
       routine.metadata,
       operands,
       type,
@@ -3614,18 +3602,12 @@ class Simplifier {
     const user = this.runningUser(sql)
     const scope = this.bodyScope(settings)
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
-    // Where the declared role is refused, keep the call in the planned tree so later planning
-    // (short-circuiting, failing arguments) finishes and ExecInitExpr catches the refusal.
-    if (!executableByEveryone(sql.acl)) {
-      const executable = this.facts.executable?.(identity, this.user)
-      if (executable === false) return { kind: 'kept' }
-      if (executable !== true)
-        return {
-          kind: 'undecided',
-          reason: 'execute-privilege',
-          detail: `whether the session may execute ${identity}`,
-        }
-    }
+    if (!this.facts.executesAll && !executableByEveryone(sql.acl))
+      return {
+        kind: 'undecided',
+        reason: 'execute-privilege',
+        detail: `whether the session may execute ${identity}`,
+      }
     if (metadata.args.length !== args.length)
       return refused(`a call of ${identity} with arguments its parameters do not match`)
     if (type === null)
@@ -3793,12 +3775,8 @@ class Simplifier {
       return kept
     if (this.active.includes(identity)) return kept
     // inline_function expands only a function the current user may execute.
-    if (!executableByEveryone(sql.acl)) {
-      const executable = this.facts.executable?.(identity, this.user)
-      if (executable === false) return kept
-      if (executable === undefined)
-        return undecided('execute-privilege', `whether the session may execute ${identity}`)
-    }
+    if (!this.facts.executesAll && !executableByEveryone(sql.acl))
+      return undecided('execute-privilege', `whether the session may execute ${identity}`)
     if (type === null) return undecided('catalog-fact', 'the type of a SQL function call')
     const bound = this.boundBody(metadata, sql, args, type, facts)
     if (!('body' in bound)) return bound
@@ -4383,7 +4361,6 @@ class Simplifier {
   // A strict function with a NULL constant argument is never called, whatever its volatility and
   // its other arguments; otherwise only an immutable one over constants alone is executed.
   private evaluateFunction(
-    identity: string,
     metadata: RoutineFacts,
     operands: readonly Simplified[],
     type: string | null,
@@ -4409,14 +4386,7 @@ class Simplifier {
     if (metadata.strict && nullArgument === 'maybe') {
       // Either branch gives a constant only when the call would otherwise be executed.
       if (executes === 'yes') {
-        const restricted =
-          this.facts.executable !== undefined
-            ? this.facts.executable(identity, this.user) !== true
-            : user !== undefined &&
-              metadata.sql !== undefined &&
-              metadata.sql !== null &&
-              !executableByEveryone(metadata.sql.acl)
-        if (restricted) {
+        if (this.restricted(metadata, user)) {
           const call = build(operands)
           this.evaluations.push(
             this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
@@ -4450,47 +4420,7 @@ class Simplifier {
       }
     if (executes === 'yes') {
       // evaluate_expr runs ExecInitExpr -> ExecInitFunc, which checks EXECUTE before running.
-      const executable = this.facts.executable?.(identity, this.user)
-      if (executable === false) {
-        const name = functionIdentityName(identity)
-        const call = build(operands)
-        if (name !== null) {
-          const error: PlanningError = {
-            code: '42501',
-            message: `permission denied for function ${name}`,
-          }
-          if (this.reached === 'certain') throw new PlanningFailed(error)
-          const failing: Simplified = {
-            kind: 'constant',
-            type,
-            value: {
-              kind: 'literal',
-              literal: { kind: 'parse-error', state: error.code, message: error.message },
-              isNull: null,
-            },
-            origins,
-            facts,
-          }
-          this.evaluations.push(this.reachedEvaluation(failing, { kind: 'raises', error }))
-          return {
-            kind: 'replaced',
-            node: this.pending(type, 'database', origins, facts, failing, this.throughFailures),
-          }
-        }
-        this.evaluations.push(
-          this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
-        )
-        this.reached = 'maybe'
-        return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
-      }
-      if (
-        executable === undefined &&
-        (this.facts.executable !== undefined ||
-          (user !== undefined &&
-            metadata.sql !== undefined &&
-            metadata.sql !== null &&
-            !executableByEveryone(metadata.sql.acl)))
-      ) {
+      if (this.restricted(metadata, user)) {
         const call = build(operands)
         this.evaluations.push(
           this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
@@ -4503,6 +4433,19 @@ class Simplifier {
       return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
     }
     return { kind: 'kept' }
+  }
+
+  // Whether running a routine of the deployment's turns on the session's user holding EXECUTE on
+  // it: one PUBLIC may not execute, where the expression is not one whoever runs it may execute
+  // all of.
+  private restricted(metadata: RoutineFacts, user: string | undefined): boolean {
+    return (
+      !this.facts.executesAll &&
+      user !== undefined &&
+      metadata.sql !== undefined &&
+      metadata.sql !== null &&
+      !executableByEveryone(metadata.sql.acl)
+    )
   }
 
   private undecidedReason(operands: readonly Simplified[]): UnknownReason {
@@ -5847,9 +5790,7 @@ class Simplifier {
         const type = parameter === undefined ? null : catalogScalarType(parameter)
         return this.coercedOperand(operand, type)
       })
-    const outcome = this.evaluateFunction(signature, metadata, args, node.type, facts, build, [
-      node,
-    ])
+    const outcome = this.evaluateFunction(metadata, args, node.type, facts, build, [node])
     if (outcome.kind === 'undecided')
       return this.unknown(node.type, outcome.reason, outcome.detail, [node], outcome.named)
     return outcome.kind === 'replaced' ? outcome.node : keptCall(outcome, build(args))

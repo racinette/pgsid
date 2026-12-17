@@ -14,8 +14,9 @@ import { plannedFirst, serverCheckGroups } from '../../src/codegen/shared/check-
 // whose body is not strict, is not), and where the body comes to a constant, what is computed over
 // that constant is computed too. pg_current_logfile is neither strict nor
 // immutable, so none of these CHECKs is computed here; each table's a_rejects refuses n = 0. A
-// condition's coercion to boolean is not printed in the CHECK's definition.
-const superuser = { role: 'postgres' }
+// condition's coercion to boolean is not printed in the CHECK's definition. The server runs as
+// postgres, a superuser, which may execute pg_current_logfile, revoked from PUBLIC, as pgsid
+// assumes the writing role may.
 const schema = `CREATE TYPE public.flag AS ENUM ('yes', 'no');
 CREATE FUNCTION public.flag_bool(public.flag) RETURNS boolean LANGUAGE plpgsql IMMUTABLE
   AS $$ BEGIN IF $1::text = 'no' THEN RAISE EXCEPTION 'no flag'; END IF; RETURN true; END $$;
@@ -92,7 +93,7 @@ const server = async (table: string): Promise<string> => {
 }
 
 it("reads the deployment's casts, routines and domains as the server plans a CHECK", async () => {
-  expect((await pg.query('SELECT current_user AS role')).rows).toEqual([superuser])
+  expect((await pg.query('SELECT current_user AS role')).rows).toEqual([{ role: 'postgres' }])
   const relations = catalog.tables.filter((table) => table.schema === 'public')
   const groups = serverCheckGroups(
     relations,
@@ -101,7 +102,7 @@ it("reads the deployment's casts, routines and domains as the server plans a CHE
     [],
     [],
     undefined,
-    superuser,
+    {},
     catalog.functions,
   )
   for (const name of Object.keys(tables)) {
@@ -244,7 +245,7 @@ it('proves planning totality across constant-call folding, support functions, op
       snap.enums,
       snap.rangeTypes,
       snap.compositeTypeGraph,
-      superuser,
+      {},
       snap.functions,
     )
     for (const name of Object.keys(extra)) {

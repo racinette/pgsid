@@ -15,6 +15,9 @@ Rust, the TypeScript and Go query wrappers that run them, and expression
 functions. Declare only
 what is true of every server the code will talk to.
 
+pgsid assumes the role a write runs as may execute every function the CHECKs
+call, so no key names that role.
+
 ```yaml
 sql:
   codegen:
@@ -250,12 +253,3 @@ Values: `UTF8`. Optional.
 The session's `client_encoding`. With `serverEncoding: UTF8` it decides text
 beyond ASCII; alone it decides text holding a NUL byte after only ASCII.
 Example: `clientEncoding: UTF8`.
-
-### `sql.codegen.checks.role`
-
-Type: role name. Optional.
-
-The role writes run as. A CHECK that calls a function revoked from `PUBLIC` is
-undecided until it is set; then the catalog's grants decide whether the role
-may execute it, and a role refused fails every row with the server's
-permission error. Example: `role: app_writer`.

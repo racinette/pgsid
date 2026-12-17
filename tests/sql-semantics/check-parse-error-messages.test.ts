@@ -11,17 +11,14 @@ import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // An error the server raises while it prepares a CHECK, before it computes any part of it, comes
-// with the server's message in every target: preparing a call the role may not execute (42501),
+// with the server's message in every target: planning computes a constant that fails (22012),
 // for a table's check and a domain's.
-const schema = `CREATE ROLE writer;
-REVOKE EXECUTE ON FUNCTION pg_catalog.abs(bigint) FROM PUBLIC;
-CREATE DOMAIN small AS integer CONSTRAINT small_abs CHECK (abs(VALUE::bigint) < 100);
-CREATE TABLE refused (n integer, CONSTRAINT b_small CHECK (abs(n::bigint) < 100));
+const schema = `CREATE DOMAIN small AS integer CONSTRAINT small_folded CHECK (VALUE < 1 / 0);
+CREATE TABLE folded (n integer, CONSTRAINT b_folded CHECK (n < 1 / 0));
 CREATE TABLE domained (d small, CONSTRAINT a_rejects CHECK (d <> 0));
-GRANT INSERT ON refused, domained TO writer;
 `
-const queries = `-- name: InsertRefused :exec
-INSERT INTO refused (n) VALUES (@n);
+const queries = `-- name: InsertFolded :exec
+INSERT INTO folded (n) VALUES (@n);
 
 -- name: InsertDomained :exec
 INSERT INTO domained (d) VALUES (@d);
@@ -43,7 +40,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { role: writer }
     typescript:
       schema: { outDir: generated/schema }
       queries:
@@ -72,9 +68,9 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-// What the server answers a write made as writer: 'accepted', or its error's SQLSTATE and message.
+// What the server answers a write: 'accepted', or its error's SQLSTATE and message.
 const server = async (sql: string, params: readonly unknown[]): Promise<string> => {
-  await db.exec('BEGIN; SET LOCAL ROLE writer')
+  await db.exec('BEGIN')
   try {
     return await db.query(sql, [...params]).then(
       () => 'accepted',
@@ -85,11 +81,12 @@ const server = async (sql: string, params: readonly unknown[]): Promise<string> 
   }
 }
 
-const denied = 'permission denied for function abs'
+const code = '22012'
+const failure = 'division by zero'
 
 it('the server fails these writes while it prepares the checks', async () => {
-  expect(await server('INSERT INTO refused VALUES ($1)', [5])).toBe(`42501 ${denied}`)
-  expect(await server('INSERT INTO domained VALUES ($1)', [5])).toBe(`42501 ${denied}`)
+  expect(await server('INSERT INTO folded VALUES ($1)', [5])).toBe(`${code} ${failure}`)
+  expect(await server('INSERT INTO domained VALUES ($1)', [5])).toBe(`${code} ${failure}`)
 })
 
 type Validation = { ok: boolean; error?: { error?: { code?: string; message?: string } } }
@@ -101,8 +98,8 @@ it("gives the server's message in TypeScript validators and queries", async () =
   >
   const failed = (result: Validation) =>
     `${result.error?.error?.code} ${result.error?.error?.message}`
-  expect(failed(checks['validatePublicRefusedChecks']!({ n: 5 }))).toBe(`42501 ${denied}`)
-  expect(failed(checks['validatePublicDomainedChecks']!({ d: 5 }))).toBe(`42501 ${denied}`)
+  expect(failed(checks['validatePublicFoldedChecks']!({ n: 5 }))).toBe(`${code} ${failure}`)
+  expect(failed(checks['validatePublicDomainedChecks']!({ d: 5 }))).toBe(`${code} ${failure}`)
   type Query = (
     db: unknown,
     params: object,
@@ -123,8 +120,8 @@ it("gives the server's message in TypeScript validators and queries", async () =
     )
     return [result.ok ? 'accepted' : `${result.error!.code} ${result.error!.message}`, calls]
   }
-  expect(await run('InsertRefused', { n: 5 })).toEqual([`42501 ${denied}`, 0])
-  expect(await run('InsertDomained', { d: 5 })).toEqual([`42501 ${denied}`, 0])
+  expect(await run('InsertFolded', { n: 5 })).toEqual([`${code} ${failure}`, 0])
+  expect(await run('InsertDomained', { d: 5 })).toEqual([`${code} ${failure}`, 0])
 })
 
 const goValidators = `package public
@@ -146,8 +143,8 @@ func TestParseErrorMessages(t *testing.T) {
 			t.Errorf("%s: %v", name, failure)
 		}
 	}
-	expect("a table's check", ValidatePublicRefusedChecks(PublicRefusedCheckInput{}), "42501", ${JSON.stringify(denied)})
-	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: KnownCheckValue(pointer(Small(5)))}), "42501", ${JSON.stringify(denied)})
+	expect("a table's check", ValidatePublicFoldedChecks(PublicFoldedCheckInput{}), "${code}", ${JSON.stringify(failure)})
+	expect("a domain's check", ValidatePublicDomainedChecks(PublicDomainedCheckInput{D: KnownCheckValue(pointer(Small(5)))}), "${code}", ${JSON.stringify(failure)})
 }
 `
 
@@ -187,9 +184,9 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a table's check", New(db).InsertRefused(context.Background(), InsertRefusedParams{N: pointer(int32(5))}), db, "42501", ${JSON.stringify(denied)})
+	expect("a table's check", New(db).InsertFolded(context.Background(), InsertFoldedParams{N: pointer(int32(5))}), db, "${code}", ${JSON.stringify(failure)})
 	db = &recordingDB{}
-	expect("a domain's check", New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pointer(public.Small(5))}), db, "42501", ${JSON.stringify(denied)})
+	expect("a domain's check", New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pointer(public.Small(5))}), db, "${code}", ${JSON.stringify(failure)})
 }
 `
 
@@ -223,8 +220,8 @@ fn main() {
             "{result:?}"
         );
     };
-    expect(RefusedCheckInput::default().validate(), "42501", ${JSON.stringify(denied)});
-    expect(DomainedCheckInput { d: CheckValue::Value(Small(5)) }.validate(), "42501", ${JSON.stringify(denied)});
+    expect(FoldedCheckInput::default().validate(), "${code}", ${JSON.stringify(failure)});
+    expect(DomainedCheckInput { d: CheckValue::Value(Small(5)) }.validate(), "${code}", ${JSON.stringify(failure)});
     println!("ok");
 }
 `,

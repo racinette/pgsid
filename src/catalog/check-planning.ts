@@ -3,7 +3,9 @@ import { PG18_BUILTIN_CASTS } from '../postgres/builtins/casts.generated.js'
 import { scalar, treeOrNull, type Tree, type Value } from './expression-tree.js'
 import { catalogIdentifierSql as identifier } from '../postgres/catalog-identities.js'
 import type { CheckPlanningFacts } from './types.js'
-import type { StoredCheck } from './check-execution.js'
+
+// A CHECK's stored tree, and the relation whose columns its Vars read; null for a domain's.
+export type StoredCheck = { readonly tree: string | null; readonly relation: number | null }
 
 const oid = (node: Tree, name: string): number | null => {
   const text = scalar(node, name)

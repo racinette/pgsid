@@ -1120,6 +1120,19 @@ expression handled and another not; the suites mostly take one feature at a time
       (`CheckEvaluation`, `CheckOptional`, `KnownCheckValue` and the rest, read from the generated
       file); the build then writes nothing. Tested by compiling tables named as those helpers and
       runtime types in each target and by the diagnostics of each kind of collision.
+- [x] User decision (2026-12-17): pgsid assumes the role writing a row may execute every function the
+      row's CHECKs, partition keys and partition bounds call. The server checks EXECUTE as it prepares
+      a CHECK (ExecInitFunc) and fails every row with 42501 where the role lacks it, but no write is
+      meant to run as a role that cannot execute its table's own CHECKs. `sql.codegen.checks.role` is
+      gone, and a config naming it gets the unrecognized-key error; so are the snapshot's EXECUTE
+      requirements per CHECK, partition key and bound (pg_roles against has_function_privilege), the
+      `execute-privilege` session-state wait and the 42501 plans made from them. CHECK planning
+      expands, inlines and computes a function revoked from PUBLIC as any other; queries keep their
+      own `execute-privilege` reason. `current_user` and the other session names a CHECK reads stay
+      undecided. Tested against the server as a role holding EXECUTE: tables and a domain calling
+      builtins and a SQL function revoked from PUBLIC, decided alike in TypeScript, Go and Rust; and
+      inlined, folded and negated calls, expression partition keys and a sub-partitioned table's
+      bound in TypeScript.
 
 ## After the release (not planned)
 

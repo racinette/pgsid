@@ -870,8 +870,6 @@ export type CheckExecutionContext = {
   xpathRecursionLimit?: number
   xpathPowerOfTenBits?: readonly string[]
   clientEncoding?: 'UTF8'
-  // The session's current user, whose privileges decide whether a CHECK may call a function.
-  role?: string
 }
 
 const similarSubstringSignature =

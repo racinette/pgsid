@@ -8,33 +8,41 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { plannedFirst, serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
-import { checkDatabaseHints } from '../../src/codegen/shared/check-diagnostics.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { importTypescriptChecks } from './check-production.js'
+import { serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
-// Preparing a CHECK checks EXECUTE on every function it calls as the session's current user,
-// before any CHECK's verdict; a domain's checks are prepared as a value is read. writer holds
-// EXECUTE on abs(integer) through trusted, whose privileges it inherits, and not on abs(bigint),
-// which only superusers may execute; each table's a_rejects refuses n = 0.
+// Preparing a CHECK checks EXECUTE on every function it calls as the session's current user
+// (ExecInitFunc), and fails every row with 42501 where the user lacks it. pgsid assumes the role
+// writing a row may execute every function the row's CHECKs call, so a CHECK calling a function
+// revoked from PUBLIC is decided here as the server decides it for writer, which holds EXECUTE on
+// each: on abs(integer) through trusted, whose privileges it inherits, on abs(bigint) and on
+// below_hundred directly. Each table's a_rejects refuses n = 0.
 const schema = `CREATE ROLE trusted;
 CREATE ROLE writer;
 GRANT trusted TO writer;
 REVOKE EXECUTE ON FUNCTION pg_catalog.abs(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pg_catalog.abs(integer) TO trusted;
 REVOKE EXECUTE ON FUNCTION pg_catalog.abs(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pg_catalog.abs(bigint) TO writer;
+CREATE FUNCTION public.below_hundred(integer) RETURNS boolean LANGUAGE sql IMMUTABLE
+  RETURN $1 < 100;
+REVOKE EXECUTE ON FUNCTION public.below_hundred(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.below_hundred(integer) TO writer;
 CREATE DOMAIN small AS integer CONSTRAINT small_abs CHECK (abs(VALUE::bigint) < 100);
-CREATE DOMAIN small_ok AS integer CONSTRAINT small_ok_abs CHECK (abs(VALUE) < 100);
-CREATE TABLE granted (n integer, CONSTRAINT a_rejects CHECK (n <> 0),
+CREATE TABLE inherited (n integer, CONSTRAINT a_rejects CHECK (n <> 0),
   CONSTRAINT b_small CHECK (abs(n) < 100));
-CREATE TABLE refused (n integer, CONSTRAINT a_rejects CHECK (n <> 0),
+CREATE TABLE restricted (n integer, CONSTRAINT a_rejects CHECK (n <> 0),
   CONSTRAINT b_small CHECK (abs(n::bigint) < 100));
+CREATE TABLE own (n integer, CONSTRAINT a_rejects CHECK (n <> 0),
+  CONSTRAINT b_small CHECK (public.below_hundred(n)));
 CREATE TABLE domained (n integer, d small, CONSTRAINT a_rejects CHECK (n <> 0));
-CREATE TABLE domained_ok (n integer, d small_ok, CONSTRAINT a_rejects CHECK (n <> 0));
-GRANT INSERT ON granted, refused, domained, domained_ok TO writer;
+CREATE TABLE session (n integer, CONSTRAINT a_current_user CHECK (current_user <> 'nobody'),
+  CONSTRAINT b_session_user CHECK (session_user <> 'nobody'),
+  CONSTRAINT c_current_role CHECK (current_role <> 'nobody'),
+  CONSTRAINT d_user CHECK (user <> 'nobody'));
+GRANT INSERT ON inherited, restricted, own, domained, session TO writer;
 `
 
 let root: string
@@ -51,7 +59,7 @@ beforeAll(async () => {
     `schema: schema.sql
 sql:
   codegen:
-    checks: { clientEncoding: UTF8, role: writer }
+    checks: { clientEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
     go:
@@ -73,9 +81,9 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-// What the server answers a write made as the role: 'accepted', or its error's message.
-const server = async (role: string, sql: string, params: readonly unknown[]): Promise<string> => {
-  await db.exec(`BEGIN; SET LOCAL ROLE ${role}`)
+// What the server answers a write made as writer: 'accepted', or its error's code and message.
+const server = async (sql: string, params: readonly unknown[]): Promise<string> => {
+  await db.exec('BEGIN; SET LOCAL ROLE writer')
   try {
     return await db.query(sql, [...params]).then(
       () => 'accepted',
@@ -86,133 +94,120 @@ const server = async (role: string, sql: string, params: readonly unknown[]): Pr
   }
 }
 
-const deniedSmall = '42501 permission denied for function abs'
-const violation = (relation: string, constraint: string) =>
-  `23514 new row for relation "${relation}" violates check constraint "${constraint}"`
+// Each table's rows, with the constraint the server refuses each with as writer, null where it
+// accepts it.
+const rows: readonly {
+  table: string
+  row: { n: number; d?: number }
+  refused: string | null
+}[] = [
+  { table: 'inherited', row: { n: 500 }, refused: 'b_small' },
+  { table: 'inherited', row: { n: 0 }, refused: 'a_rejects' },
+  { table: 'inherited', row: { n: 5 }, refused: null },
+  { table: 'restricted', row: { n: 500 }, refused: 'b_small' },
+  { table: 'restricted', row: { n: 0 }, refused: 'a_rejects' },
+  { table: 'restricted', row: { n: -5 }, refused: null },
+  { table: 'own', row: { n: 500 }, refused: 'b_small' },
+  { table: 'own', row: { n: 0 }, refused: 'a_rejects' },
+  { table: 'own', row: { n: 5 }, refused: null },
+  // A domain's checks run as its value is read, before the row's.
+  { table: 'domained', row: { n: 0, d: 500 }, refused: 'small_abs' },
+  { table: 'domained', row: { n: 0, d: 5 }, refused: 'a_rejects' },
+  { table: 'domained', row: { n: 1, d: -5 }, refused: null },
+]
 
-it('checks EXECUTE on the calls of every CHECK before any verdict, as the writing role', async () => {
-  expect(await server('writer', 'INSERT INTO granted VALUES ($1)', [500])).toBe(
-    violation('granted', 'b_small'),
-  )
-  expect(await server('writer', 'INSERT INTO granted VALUES ($1)', [0])).toBe(
-    violation('granted', 'a_rejects'),
-  )
-  // a_rejects' verdict comes after b_small is prepared.
-  expect(await server('writer', 'INSERT INTO refused VALUES ($1)', [0])).toBe(deniedSmall)
-  expect(await server('postgres', 'INSERT INTO refused VALUES ($1)', [0])).toBe(
-    violation('refused', 'a_rejects'),
-  )
-  // A domain's checks are prepared as its value is read, before the row's checks.
-  expect(await server('writer', 'INSERT INTO domained VALUES ($1, $2)', [0, 5])).toBe(deniedSmall)
-  expect(await server('writer', 'INSERT INTO domained_ok VALUES ($1, $2)', [0, 500])).toBe(
-    '23514 value for domain small_ok violates check constraint "small_ok_abs"',
-  )
+it('gives the verdicts the server gives as a role that may execute every function called', async () => {
+  for (const { table, row, refused } of rows) {
+    const values = row.d === undefined ? [row.n] : [row.n, row.d]
+    const placeholders = values.map((_, index) => `$${index + 1}`).join(', ')
+    const message = await server(`INSERT INTO ${table} VALUES (${placeholders})`, values)
+    expect(message, `${table} ${JSON.stringify(row)}`).toBe(
+      refused === null
+        ? 'accepted'
+        : refused === 'small_abs'
+          ? '23514 value for domain small violates check constraint "small_abs"'
+          : `23514 new row for relation "${table}" violates check constraint "${refused}"`,
+    )
+  }
 })
 
-it('plans the checks as the declared role may execute their calls', () => {
-  const tables = catalog.tables.filter((table) => table.schema === 'public')
-  const plans = (context: { role?: string }) =>
-    new Map(
-      serverCheckGroups(tables, catalog.domains, catalog.domains, [], [], undefined, context).map(
-        (group) => [group.source.name, group.checks.map(({ plan }) => plan)],
-      ),
-    )
-  const privilege = { kind: 'session-state', state: 'execute-privilege' }
-  const undecided = {
-    kind: 'uncertain',
-    reason: 'context',
-    waits: [privilege],
-  }
-  const denied = {
-    kind: 'parse-error',
-    state: '42501',
-    message: 'permission denied for function abs',
-  }
-  // Undeclared, or declared and not among the catalog's roles: undecided before every verdict.
-  for (const context of [{}, { role: 'nobody' }]) {
-    const planned = plans(context)
-    for (const name of ['granted', 'refused', 'small', 'small_ok']) {
-      const first = planned.get(name)![0]!
-      expect(first.expression, name).toEqual(undecided)
-      expect(plannedFirst(first), name).toBe(true)
-    }
-    expect(planned.get('granted')!.map((plan) => plan.name)).toEqual(['b_small', 'a_rejects'])
-  }
-  const writer = plans({ role: 'writer' })
-  // Held through trusted: the checks keep their order by name and their verdicts.
-  expect(writer.get('granted')!.map((plan) => [plan.name, plan.expression.kind])).toEqual([
-    ['a_rejects', 'eval-scalar'],
-    ['b_small', 'eval-scalar'],
-  ])
-  expect(writer.get('small_ok')![0]!.expression.kind).toBe('eval-scalar')
-  expect(writer.get('refused')!.map((plan) => [plan.name, plan.expression])).toEqual([
-    ['b_small', denied],
-    ['a_rejects', expect.objectContaining({ kind: 'eval-scalar' })],
-  ])
-  expect(writer.get('refused')![0]!.planning).toBe('fails')
-  expect(writer.get('small')![0]!).toMatchObject({ expression: denied, planning: 'fails' })
-  // A superuser holds every privilege.
-  const superuser = plans({ role: 'postgres' })
-  expect(superuser.get('refused')!.map((plan) => plan.expression.kind)).toEqual([
-    'eval-scalar',
-    'eval-scalar',
-  ])
-  // The reason names the setting that declares the role.
-  expect(checkDatabaseHints(plans({}).get('refused')![0]!.expression)).toContain(
-    'sql.codegen.checks.role',
+it('decides every check that calls a function revoked from PUBLIC', () => {
+  const groups = serverCheckGroups(
+    catalog.tables.filter((table) => table.schema === 'public'),
+    catalog.domains,
+    catalog.domains,
+    [],
+    [],
+    undefined,
+    {},
+    catalog.functions,
   )
+  const plans = (name: string) =>
+    groups.find((group) => group.source.name === name)!.checks.map(({ plan }) => plan)
+  for (const name of ['inherited', 'restricted', 'own', 'small']) {
+    expect(JSON.stringify(plans(name)), name).not.toContain('"uncertain"')
+    expect(
+      plans(name).every((plan) => plan.planning !== 'fails'),
+      name,
+    ).toBe(true)
+  }
+  // The checks keep their order by name: none is prepared before another's verdict.
+  for (const name of ['inherited', 'restricted', 'own'])
+    expect(
+      plans(name).map((plan) => plan.name),
+      name,
+    ).toEqual(['a_rejects', 'b_small'])
+})
+
+it("leaves the session's user and role names, read in a CHECK, to the database", () => {
+  const [group] = serverCheckGroups(
+    catalog.tables.filter((table) => table.name === 'session'),
+    catalog.domains,
+    [],
+  )
+  expect(
+    group!.checks.map(({ plan }) => {
+      const reads = JSON.stringify(plan.expression).match(/"operation":"(\w+)"/gu) ?? []
+      return [plan.name, plan.expression.kind, reads]
+    }),
+  ).toEqual([
+    ['a_current_user', 'uncertain', ['"operation":"current_user"']],
+    ['b_session_user', 'uncertain', ['"operation":"session_user"']],
+    ['c_current_role', 'uncertain', ['"operation":"current_role"']],
+    ['d_user', 'uncertain', ['"operation":"user"']],
+  ])
 })
 
 type Validation = {
   ok: boolean
-  error?: { kind: string; constraint?: string; error?: { code?: string; message?: string } }
+  error?: { kind: string; constraint?: string }
 }
 
-it('validates rows in TypeScript as the declared role, and sends them undeclared', async () => {
+it('validates rows in TypeScript as the server does', async () => {
   const checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as Record<
     string,
     (row: object) => Validation
   >
-  expect(checks['validatePublicGrantedChecks']!({ n: 500 })).toMatchObject({
-    ok: false,
-    error: { kind: 'violation', constraint: 'b_small' },
-  })
-  expect(checks['validatePublicRefusedChecks']!({ n: 0 })).toMatchObject({
-    ok: false,
-    error: { kind: 'evaluation', constraint: 'b_small', error: { code: '42501' } },
-  })
-  expect(checks['validatePublicDomainedChecks']!({ n: 0, d: 5 })).toMatchObject({
-    ok: false,
-    error: { kind: 'evaluation', constraint: 'small_abs', error: { code: '42501' } },
-  })
-  expect(checks['validatePublicDomainedOkChecks']!({ n: 0, d: 500 })).toMatchObject({
-    ok: false,
-    error: { kind: 'violation', constraint: 'small_ok_abs' },
-  })
-  const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-execute-privilege-undeclared-'))
-  try {
-    const undeclared = (await importTypescriptChecks(
-      directory,
-      renderTypescriptSchemaCheckArtifacts(
-        catalog.tables.filter((table) => table.schema === 'public'),
-        catalog.domains,
-      ),
-    )) as Record<string, (row: object) => Validation>
-    for (const [name, row] of [
-      ['validatePublicGrantedChecks', { n: 500 }],
-      ['validatePublicRefusedChecks', { n: 0 }],
-      ['validatePublicDomainedOkChecks', { n: 0, d: 500 }],
-    ] as const)
-      expect(undeclared[name]!(row), name).toEqual({ ok: true, value: undefined })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  const title = (table: string) => table[0]!.toUpperCase() + table.slice(1)
+  for (const { table, row, refused } of rows)
+    expect(
+      checks[`validatePublic${title(table)}Checks`]!(row),
+      `${table} ${JSON.stringify(row)}`,
+    ).toEqual(
+      refused === null
+        ? { ok: true, value: undefined }
+        : expect.objectContaining({
+            ok: false,
+            error: expect.objectContaining({ kind: 'violation', constraint: refused }),
+          }),
+    )
+  // A check reading the session's user is sent to the database.
+  expect(checks['validatePublicSessionChecks']!({ n: 1 })).toEqual({ ok: true, value: undefined })
 }, 300_000)
 
 const goValidators = `package public
 
 import (
-	"errors"
 	"testing"
 
 	pgsid "example.com/pgsid-check-execute-privilege/generated/go/schema/pgsid"
@@ -220,25 +215,37 @@ import (
 
 func pointer[T any](value T) *T { return &value }
 
-func TestExecutePrivilege(t *testing.T) {
-	if violation, ok := ValidatePublicGrantedChecks(PublicGrantedCheckInput{N: KnownCheckValue(pointer(int32(500)))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "b_small" {
-		t.Errorf("a function the role may execute: %v", violation)
+func refused(t *testing.T, name string, failure error, constraint string) {
+	t.Helper()
+	if constraint == "" {
+		if failure != nil {
+			t.Errorf("%s: %v", name, failure)
+		}
+		return
 	}
-	var sql *pgsid.SQLError
-	if failure := ValidatePublicRefusedChecks(PublicRefusedCheckInput{N: KnownCheckValue(pointer(int32(0)))}); !errors.As(failure, &sql) || sql.SQLState() != "42501" {
-		t.Errorf("a function the role may not execute: %v", failure)
+	if violation, ok := failure.(*pgsid.CheckViolation); !ok || violation.Constraint() != constraint {
+		t.Errorf("%s: %v", name, failure)
 	}
-	if failure := ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(Small(5)))}); !errors.As(failure, &sql) || sql.SQLState() != "42501" {
-		t.Errorf("a domain's function the role may not execute: %v", failure)
-	}
-	if violation, ok := ValidatePublicDomainedOkChecks(PublicDomainedOkCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(SmallOk(500)))}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "small_ok_abs" {
-		t.Errorf("a domain's function the role may execute: %v", violation)
-	}
+}
+
+func TestExecuteAssumed(t *testing.T) {
+	refused(t, "inherited 500", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
+	refused(t, "inherited 0", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
+	refused(t, "inherited 5", ValidatePublicInheritedChecks(PublicInheritedCheckInput{N: KnownCheckValue(pointer(int32(5)))}), "")
+	refused(t, "restricted 500", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
+	refused(t, "restricted 0", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
+	refused(t, "restricted -5", ValidatePublicRestrictedChecks(PublicRestrictedCheckInput{N: KnownCheckValue(pointer(int32(-5)))}), "")
+	refused(t, "own 500", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(500)))}), "b_small")
+	refused(t, "own 0", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(0)))}), "a_rejects")
+	refused(t, "own 5", ValidatePublicOwnChecks(PublicOwnCheckInput{N: KnownCheckValue(pointer(int32(5)))}), "")
+	refused(t, "domained 0 500", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(Small(500)))}), "small_abs")
+	refused(t, "domained 0 5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(0))), D: KnownCheckValue(pointer(Small(5)))}), "a_rejects")
+	refused(t, "domained 1 -5", ValidatePublicDomainedChecks(PublicDomainedCheckInput{N: KnownCheckValue(pointer(int32(1))), D: KnownCheckValue(pointer(Small(-5)))}), "")
 }
 `
 
-it('validates rows in Go as the declared role', async () => {
-  await writeFile(join(root, 'generated/go/schema/public/execute_privilege_test.go'), goValidators)
+it('validates rows in Go as the server does', async () => {
+  await writeFile(join(root, 'generated/go/schema/public/execute_assumed_test.go'), goValidators)
   await promisify(execFile)(
     process.env.PGSID_GO_BINARY ?? 'go',
     ['test', '-count=1', './generated/go/schema/public/'],
@@ -250,7 +257,7 @@ it('validates rows in Go as the declared role', async () => {
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
-  'validates rows in Rust as the declared role',
+  'validates rows in Rust as the server does',
   async () => {
     await writeFile(
       join(root, 'rust/src/main.rs'),
@@ -260,26 +267,26 @@ use db::pgsid::*;
 use db::public::*;
 
 fn main() {
-    let granted = GrantedCheckInput { n: CheckValue::Value(500) }.validate();
+    let inherited = |n| InheritedCheckInput { n: CheckValue::Value(n) }.validate();
+    assert!(matches!(inherited(500), Err(CheckError::Violation { constraint: "b_small", .. })));
+    assert!(matches!(inherited(0), Err(CheckError::Violation { constraint: "a_rejects", .. })));
+    assert!(inherited(5).is_ok());
+    let restricted = |n| RestrictedCheckInput { n: CheckValue::Value(n) }.validate();
+    assert!(matches!(restricted(500), Err(CheckError::Violation { constraint: "b_small", .. })));
+    assert!(matches!(restricted(0), Err(CheckError::Violation { constraint: "a_rejects", .. })));
+    assert!(restricted(-5).is_ok());
+    let own = |n| OwnCheckInput { n: CheckValue::Value(n) }.validate();
+    assert!(matches!(own(500), Err(CheckError::Violation { constraint: "b_small", .. })));
+    assert!(matches!(own(0), Err(CheckError::Violation { constraint: "a_rejects", .. })));
+    assert!(own(5).is_ok());
+    let domained = |n, d| DomainedCheckInput { n: CheckValue::Value(n), d: CheckValue::Value(Small(d)) }.validate();
+    let domain = domained(0, 500);
     assert!(
-        matches!(granted, Err(CheckError::Violation { constraint: "b_small", .. })),
-        "a function the role may execute: {granted:?}"
+        matches!(domain, Err(CheckError::DomainViolation { constraint: "small_abs", .. })),
+        "{domain:?}"
     );
-    let refused = RefusedCheckInput { n: CheckValue::Value(0) }.validate();
-    assert!(
-        matches!(&refused, Err(CheckError::Evaluation { error, .. }) if error.code() == "42501"),
-        "a function the role may not execute: {refused:?}"
-    );
-    let domain = DomainedCheckInput { n: CheckValue::Value(0), d: CheckValue::Value(Small(5)) }.validate();
-    assert!(
-        matches!(&domain, Err(CheckError::Evaluation { error, .. }) if error.code() == "42501"),
-        "a domain's function the role may not execute: {domain:?}"
-    );
-    let held = DomainedOkCheckInput { n: CheckValue::Value(0), d: CheckValue::Value(SmallOk(500)) }.validate();
-    assert!(
-        matches!(held, Err(CheckError::DomainViolation { constraint: "small_ok_abs", .. })),
-        "a domain's function the role may execute: {held:?}"
-    );
+    assert!(matches!(domained(0, 5), Err(CheckError::Violation { constraint: "a_rejects", .. })));
+    assert!(domained(1, -5).is_ok());
     println!("ok");
 }
 `,

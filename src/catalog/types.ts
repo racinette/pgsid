@@ -183,33 +183,6 @@ export interface StoredArrayConstructorContext {
   }[]
 }
 
-// EXECUTE on a function PUBLIC may not execute, which preparing a CHECK asks of the role that runs
-// the call: the session's current user, or the owner of the SECURITY DEFINER function whose body
-// makes it. `granted` and `refused` are the catalog's roles has_function_privilege answers for,
-// superusers and inherited memberships included; `databaseOwner` is whether pg_database_owner
-// holds it, which a role owning the database inherits.
-export interface ExecuteRequirement {
-  /** The function's name as the server's permission error prints it. */
-  function: string
-  /** The function's catalog identity (`function:["schema","name"](args)`), matching FunctionInfo.identity. */
-  identity?: string
-  granted: readonly string[]
-  refused: readonly string[]
-  databaseOwner: boolean
-  /** The role the call runs as; null for the session's current user. */
-  runsAs: string | null
-}
-
-export interface CheckExecution {
-  /**
-   * Whether planning leaves the stored tree as it is, so that `functions` lists its calls in the
-   * order the server checks them, each before its arguments; otherwise they are every call the
-   * CHECK may make, in no told order.
-   */
-  ordered: boolean
-  functions: readonly ExecuteRequirement[]
-}
-
 // What planning a CHECK reads of the deployment's own objects, from the tree the catalog stores
 // for it.
 export interface CheckPlanningFacts {
@@ -248,8 +221,6 @@ export interface CheckPlanningFacts {
 }
 
 export interface ConstraintInfo {
-  /** For a CHECK that may call a function PUBLIC may not execute: what preparing it asks. */
-  execution?: CheckExecution
   /** For a CHECK read from the catalog: what planning it reads of the deployment's objects. */
   planningFacts?: CheckPlanningFacts
   arrayConstants?: StoredArrayConstantContext
@@ -411,16 +382,6 @@ export interface PartitionKeyInfo {
    * outside the captured namespaces leaves routing to the database.
    */
   partitionCount: number
-  /**
-   * For expression partition keys that may call a function PUBLIC may not execute: what preparing
-   * `partexprs` (FormPartitionKeyDatum / ExecPartitionCheck) asks.
-   */
-  execution?: CheckExecution
-  /**
-   * For a partition's bound check (ExecPartitionCheck on a direct write to a child partition):
-   * any restricted comparison operator or `satisfies_hash_partition` it may call.
-   */
-  boundExecution?: CheckExecution
 }
 
 export interface TableInfo {
@@ -833,7 +794,6 @@ export interface DomainInfo {
     arrayConstants?: StoredArrayConstantContext
     name: string
     definition: string
-    execution?: CheckExecution
     planningFacts?: CheckPlanningFacts
     tsqueryConstants?: StoredTsqueryConstantContext
     tsvectorConstants?: StoredTsvectorConstantContext

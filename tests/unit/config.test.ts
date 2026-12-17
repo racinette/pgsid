@@ -473,6 +473,19 @@ describe('config schema', () => {
     ).toThrow(`at ${path}: Unrecognized key(s) in object: '${key}'`)
   })
 
+  // pgsid assumes the role writing a row may execute every function its CHECKs call, so no
+  // setting names that role.
+  it('rejects checks.role', () => {
+    expect(() =>
+      parseConfigString(`
+        schema: schema.sql
+        sql:
+          codegen:
+            checks: { clientEncoding: UTF8, role: writer }
+      `),
+    ).toThrow("at sql.codegen.checks: Unrecognized key(s) in object: 'role'")
+  })
+
   it('rejects obsolete and unknown options instead of silently stripping them', () => {
     expect(() =>
       parseConfigString(`
