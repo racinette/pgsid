@@ -7,12 +7,12 @@ import type { CheckEvaluations, CheckValidationResult } from "../pgsid/check-run
 import * as _pgsidCheck from "../pgsid/check-runtime.js";
 export type { CheckFailure, CheckEvaluation, CheckInputError, CheckPartitionFailure, CheckPartitionKeyFailure, CheckEvaluations, CheckValidationFailure, CheckValidationResult } from "../pgsid/check-runtime.js";
 function checkRustCompositeHdtg9ry(value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
-    const read0 = _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", ["event"], [checkRustDomainHnf0gmm]);
+    const read0 = _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", ["event"], [checkRustDomainHx31bef]);
     if (read0 instanceof _pgsidCheck.CheckReadFault)
         return read0;
     return _checkRust.compositeFromCoercedPlan(read0, { kind: "Value", value: { nodes: [{ typeName: "billing.event_metadata", kind: 44, elementType: "", child: 0, fields: [1], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.int8", kind: 3, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.int8", kind: 3, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } });
 }
-function checkRustDomainHnf0gmm(value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
+function checkRustDomainHx31bef(value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
     return _pgsidCheck.checkRustDomainCell(value, name, "event_id", true, _pgsidCheck.checkRustElementH2ie180, () => evaluatePublicEventIdDomainChecks({ value } as never), 0);
 }
 export type BillingEventsCheckInput = {

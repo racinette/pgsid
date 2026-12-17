@@ -1333,6 +1333,11 @@ expression handled and another not; the suites mostly take one feature at a time
       session-dependent check sort earlier no longer hides definite failures on later checks,
       parameters or rows; when no check definitely fails, undecided checks still pass locally and
       queries are sent to PostgreSQL.
+- [x] Found by the full test gate: TypeScript's domain element converter hashed the catalog's volatile
+      `domain.oid` into its helper name (`checkRustDomainH…`), so shifting OIDs between catalogs
+      changed generated TypeScript output. Keyed it on `domain.schema` and `domain.name` instead, and
+      updated the stale `typescript-json-schema` (`globalThis.Record<string, never>`) and
+      `catalog-checks` partial-input assertions.
 
 ## After the release (not planned)
 

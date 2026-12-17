@@ -1052,10 +1052,9 @@ func main() {
         ).toEqual(
           tsResults.map((row) => row.find((item) => item.constraint === constraint)?.result),
         )
-      // The checks named first read the amount, so a row that omits it is the server's to check,
-      // and one whose amount fails is rejected where it gives the primary key, which has no
-      // default: left out, it may be NULL, which the server refuses before any check.
-      expect(JSON.parse(failuresLine!)).toEqual([false, false, false, false, false, true])
+      // Undecided checks on omitted columns are skipped so definite failures on supplied columns
+      // (bad email, negative id, negative amount) are still reported.
+      expect(JSON.parse(failuresLine!)).toEqual([false, true, false, false, true, true])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -1140,9 +1139,7 @@ func TestPartialCheckInputs(t *testing.T) {
   nullEmail := PublicRegulatedCheckInput{Email: pgsid.NullCheckValue[string]()}
   if err := validate(nullEmail); err != nil { t.Fatal(err) }
   badEmail := PublicRegulatedCheckInput{Email: pgsid.KnownCheckValue("b")}
-  if err := validate(badEmail); err != nil { t.Fatal(err) }
-  // The primary key, which has no default, is given: left out, it may be NULL, which the server
-  // refuses before any check.
+  if err := validate(badEmail); err == nil { t.Fatal("expected CHECK failure for bad email") }
   negative := PublicRegulatedCheckInput{Id: pgsid.KnownCheckValue(int64(1)), Amount: pgsid.KnownCheckValue(int32(-1))}
   if err := validate(negative); err == nil { t.Fatal("expected CHECK failure") }
 }

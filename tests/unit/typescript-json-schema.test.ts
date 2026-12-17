@@ -39,7 +39,7 @@ describe('TypeScript JSON Schema rendering', () => {
       (source: string) => compact(source) === '{ "id"?: number; [key: string]: unknown; }',
     )
     expect(renderTypescriptJsonSchema({ type: 'object', additionalProperties: false })).toBe(
-      'Record<string, never>',
+      'globalThis.Record<string, never>',
     )
   })
 

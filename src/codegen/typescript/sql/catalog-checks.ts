@@ -841,71 +841,80 @@ export function renderTypescriptSchemaCheckArtifacts(
     )
   }
   const domainConverter = (domain: DomainInfo, base: string): string =>
-    defineConverter(`domain\0${domain.oid}\0${base}`, 'checkRustDomain', 'ArrayElement', () => {
-      const chain = domainChain(domain)
-      const group = groups.find(
-        (item) =>
-          item.kind === 'domain' &&
-          item.source.schema === domain.schema &&
-          item.source.name === domain.name,
-      )
-      // A domain reached only inside a value gets its checks generated too, on a second pass.
-      if (!group && chain.some((layer) => layer.checks.length) && !selectedDomains.includes(domain))
-        reachedDomains.add(domain)
-      const layers = (group?.checks ?? []).map((check) =>
-        chain.findIndex((layer) => `${layer.schema}.${layer.name}` === check.owner),
-      )
-      // A constraint without a generated check is not decided here.
-      if (
-        undecided(base) ||
-        layers.includes(-1) ||
-        layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
-      )
-        return 'checkRustUnsupportedElement'
-      // The group lists its checks in the order the server meets them, those it plans first
-      // leading.
-      const hasDynamicPlan = (group?.checks ?? []).some((check) => hasRuntimePlanning(check.plan))
-      const planned = (group?.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
-      return helperCall('checkRustDomainCell', [
-        identifier('value'),
-        identifier('name'),
-        factory.createStringLiteral(
-          domainMessageName(domain, options.executionContext?.quoteAllIdentifiers),
-        ),
-        chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
-        identifier(base),
-        group
-          ? factory.createArrowFunction(
-              undefined,
-              undefined,
-              [],
-              undefined,
-              undefined,
-              helperCall(`evaluate${typeName(group.name)}DomainChecks`, [
-                factory.createAsExpression(
-                  factory.createObjectLiteralExpression([
-                    factory.createShorthandPropertyAssignment('value'),
-                  ]),
-                  factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
-                ),
-              ]),
-            )
-          : factory.createNull(),
-        numberLiteral(planned < 0 ? (group?.checks.length ?? 0) : planned),
-        ...(group && hasDynamicPlan
-          ? [
-              factory.createArrowFunction(
+    defineConverter(
+      `domain\0${domain.schema}\0${domain.name}\0${base}`,
+      'checkRustDomain',
+      'ArrayElement',
+      () => {
+        const chain = domainChain(domain)
+        const group = groups.find(
+          (item) =>
+            item.kind === 'domain' &&
+            item.source.schema === domain.schema &&
+            item.source.name === domain.name,
+        )
+        // A domain reached only inside a value gets its checks generated too, on a second pass.
+        if (
+          !group &&
+          chain.some((layer) => layer.checks.length) &&
+          !selectedDomains.includes(domain)
+        )
+          reachedDomains.add(domain)
+        const layers = (group?.checks ?? []).map((check) =>
+          chain.findIndex((layer) => `${layer.schema}.${layer.name}` === check.owner),
+        )
+        // A constraint without a generated check is not decided here.
+        if (
+          undecided(base) ||
+          layers.includes(-1) ||
+          layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
+        )
+          return 'checkRustUnsupportedElement'
+        // The group lists its checks in the order the server meets them, those it plans first
+        // leading.
+        const hasDynamicPlan = (group?.checks ?? []).some((check) => hasRuntimePlanning(check.plan))
+        const planned = (group?.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
+        return helperCall('checkRustDomainCell', [
+          identifier('value'),
+          identifier('name'),
+          factory.createStringLiteral(
+            domainMessageName(domain, options.executionContext?.quoteAllIdentifiers),
+          ),
+          chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
+          identifier(base),
+          group
+            ? factory.createArrowFunction(
                 undefined,
                 undefined,
                 [],
                 undefined,
                 undefined,
-                helperCall(`evaluate${typeName(group.name)}DomainPlan`, []),
-              ),
-            ]
-          : []),
-      ])
-    })
+                helperCall(`evaluate${typeName(group.name)}DomainChecks`, [
+                  factory.createAsExpression(
+                    factory.createObjectLiteralExpression([
+                      factory.createShorthandPropertyAssignment('value'),
+                    ]),
+                    factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
+                  ),
+                ]),
+              )
+            : factory.createNull(),
+          numberLiteral(planned < 0 ? (group?.checks.length ?? 0) : planned),
+          ...(group && hasDynamicPlan
+            ? [
+                factory.createArrowFunction(
+                  undefined,
+                  undefined,
+                  [],
+                  undefined,
+                  undefined,
+                  helperCall(`evaluate${typeName(group.name)}DomainPlan`, []),
+                ),
+              ]
+            : []),
+        ])
+      },
+    )
   const elementConverter = (type: string, typeMod = -1): string => {
     const definition = domainElementDefinition(type)
     if (!definition) return plainElementConverter(type, typeMod)
