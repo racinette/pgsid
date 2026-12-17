@@ -122,8 +122,8 @@ describe('renderTypescriptSchemaArtifacts', () => {
     const artifacts = Object.fromEntries(
       result.artifacts.map((artifact) => [artifact.path, artifact.content]),
     )
-    // The int8 domain CHECK compiles through the shared Rust evaluator, so its translated
-    // modules ship beside the schema.
+    // The int8 domain CHECK compiles through the Rust evaluator every schema shares, so its
+    // translated modules ship once, in the support directory.
     expect(Object.keys(artifacts)).toEqual([
       '/generated/helpers.d.ts',
       '/generated/jsonschemas/EventPayload.d.ts',
@@ -134,11 +134,11 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/enums.d.ts',
       '/generated/public/domains.d.ts',
       '/generated/public/checks.ts',
-      '/generated/public/checks-rust/checks.ts',
-      '/generated/public/checks-rust/pg_catalog/operations.ts',
-      '/generated/public/checks-rust/checkruntime/runtime.ts',
-      '/generated/public/checks-rust/langruntime/runtime.ts',
       '/generated/public/index.d.ts',
+      '/generated/pgsid/check-rust/checks.ts',
+      '/generated/pgsid/check-rust/pg_catalog/operations.ts',
+      '/generated/pgsid/check-rust/checkruntime/runtime.ts',
+      '/generated/pgsid/check-rust/langruntime/runtime.ts',
     ])
     expect(artifacts['/generated/helpers.d.ts']).toContain('export type InferInsert')
     expect(artifacts['/generated/public/enums.d.ts']).toContain(

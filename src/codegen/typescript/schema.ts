@@ -10,7 +10,9 @@ import { renderTypescriptEvaluator } from './evaluator.js'
 import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { withTypescriptJsonValue } from './sql/codecs.js'
-import { typescriptNumericArtifacts } from './numeric-module.js'
+import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
+import type { CheckRustParts } from '../shared/check-rust-source.js'
+import type { CheckTypescriptConsumer } from '../../../tools/check-transpiler/typescript/prune.js'
 import {
   exportModifier,
   factory,
@@ -69,6 +71,9 @@ export function renderTypescriptSchemaChecks(
   schema: string,
   catalog: CatalogSnapshot,
   config: Config,
+  // Where the module finds the evaluator: by default beside it, in the schema output in the
+  // directory every schema shares.
+  rustModuleSpecifier = './checks-rust/checks.js',
 ): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> {
   return renderTypescriptSchemaCheckArtifacts(
     catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S'),
@@ -77,6 +82,7 @@ export function renderTypescriptSchemaChecks(
     {
       typedInputs: true,
       deferRust: true,
+      rustModuleSpecifier,
       executionContext: config.sql.codegen?.checks,
       enums: catalog.enums,
       rangeTypes: catalog.rangeTypes,
@@ -156,7 +162,23 @@ export function renderTypescriptSchemaArtifacts(
             },
           ],
         }
-  const runtimeHelpersModule = join(outDir, 'pgsid', 'runtime.ts')
+  // The directory every schema shares, with the evaluator their checks call.
+  const support = join(outDir, 'pgsid')
+  if (context.jsonSchemaTypes?.size && resolve(support) === resolve(jsonSchemasDirectory))
+    return {
+      artifacts: [],
+      diagnostics: [
+        ...diagnostics,
+        {
+          code: 'generated-name-collision',
+          severity: 'error',
+          message: `The schema output's support directory and the JSON Schema types both generate ${jsonSchemasDirectory}; set sql.codegen.typescript.jsonSchemas.types`,
+        },
+      ],
+    }
+  const evaluatorEntry = join(support, 'check-rust', 'checks.ts')
+  const evaluated: { parts: CheckRustParts; consumer: CheckTypescriptConsumer }[] = []
+  const runtimeHelpersModule = join(support, 'runtime.ts')
   const runtimeHelpers = new Set<string>()
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
@@ -224,7 +246,15 @@ export function renderTypescriptSchemaArtifacts(
         ...importDeclarations(domainImports),
         ...domainDeclarations,
       ])
-      const checks = renderTypescriptSchemaChecks(schema, catalog, config)
+      const checks = renderTypescriptSchemaChecks(
+        schema,
+        catalog,
+        config,
+        typescriptModuleSpecifier(
+          join(outDir, schemaDirectory(schema), 'checks.ts'),
+          evaluatorEntry,
+        ),
+      )
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
         ? renderTypescriptZodSchemas({
             schema,
@@ -264,16 +294,18 @@ export function renderTypescriptSchemaArtifacts(
       for (const [name, content] of exported) {
         artifacts.push({ path: join(outDir, schemaDirectory(schema), name), content })
       }
+      // The schema's checks call the evaluator every schema shares.
       if (checks.rustParts)
-        for (const artifact of renderTypescriptEvaluator(
-          [checks.rustParts],
-          [{ source: checks.checks, prefix: './checks-rust/' }],
-          checkRustParses(catalog),
-        ))
-          artifacts.push({
-            ...artifact,
-            path: join(outDir, schemaDirectory(schema), 'checks-rust', artifact.path),
-          })
+        evaluated.push({
+          parts: checks.rustParts,
+          consumer: {
+            source: checks.checks,
+            prefix: typescriptModuleSpecifier(
+              join(outDir, schemaDirectory(schema), 'checks.ts'),
+              evaluatorEntry,
+            ).replace(/checks\.js$/u, ''),
+          },
+        })
       artifacts.push({
         path: join(outDir, schemaDirectory(schema), 'index.d.ts'),
         content: printFile([
@@ -321,9 +353,34 @@ export function renderTypescriptSchemaArtifacts(
       content: renderTypescriptRuntimeHelpers(runtimeHelpers),
     })
   // Numerics are made and computed with the numeric module, written once beside the schemas.
-  if (artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content)))
-    for (const artifact of typescriptNumericArtifacts())
-      artifacts.push({ path: join(outDir, 'pgsid', artifact.path), content: artifact.content })
+  const numeric = artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content))
+  // One evaluator for every schema's checks and the numeric module, pruned to what they call.
+  const evaluator = evaluated.length
+    ? renderTypescriptEvaluator(
+        evaluated.map((item) => item.parts),
+        [
+          ...evaluated.map((item) => item.consumer),
+          ...(numeric ? [{ source: typescriptNumericModule, prefix: './check-rust/' }] : []),
+        ],
+        checkRustParses(catalog),
+      )
+    : []
+  for (const artifact of evaluator)
+    artifacts.push({ path: join(support, 'check-rust', artifact.path), content: artifact.content })
+  if (numeric)
+    for (const artifact of typescriptNumericArtifacts(!evaluator.length))
+      artifacts.push({ path: join(support, artifact.path), content: artifact.content })
+  // A schema's directory may be the support directory, whose files no schema's may take.
+  const paths = new Set<string>()
+  for (const { path } of artifacts) {
+    if (paths.has(path))
+      diagnostics.push({
+        code: 'generated-name-collision',
+        severity: 'error',
+        message: `Two generated files take ${path}; a schema's directory holds a file of the support directory ${support}`,
+      })
+    paths.add(path)
+  }
   return diagnostics.some((item) => item.severity === 'error')
     ? { artifacts: [], diagnostics }
     : { artifacts, diagnostics }

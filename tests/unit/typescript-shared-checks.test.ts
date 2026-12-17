@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from 'vitest'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -254,4 +254,72 @@ it('generates queries named as the shared helpers', async () => {
     },
   })
   expect(sent).toEqual([['7']])
+}, 300_000)
+
+// Every schema's checks call one evaluator in the schema output's support directory, which a
+// schema named pgsid shares with its own modules; JSON Schema types may not take it.
+it("shares one evaluator between the schemas' checks", async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pgsid-shared-evaluator-'))
+  roots.push(root)
+  await writeFile(
+    join(root, 'schema.sql'),
+    `CREATE SCHEMA pgsid;
+CREATE SCHEMA billing;
+CREATE TABLE pgsid.items (id integer PRIMARY KEY, n integer CHECK (n > 0), price numeric CHECK (price > 0));
+CREATE TABLE billing.invoices (id integer PRIMARY KEY, amount integer CHECK (amount > 0), payload jsonb);
+CREATE TABLE public.users (id integer PRIMARY KEY, email text CHECK (email LIKE '%@%'));
+`,
+  )
+  await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
+  await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
+  const config = (json: string) => `schema: schema.sql
+types:
+  jsonSchemas:
+    Payload: {schema: {type: object}}
+sql:
+  codegen:
+    typescript:
+      schema: { outDir: gen/schema, zod: true }
+      mappings:
+        column:
+          billing.invoices.payload: { jsonSchema: Payload }
+${json}`
+  await writeFile(join(root, 'pgsid.yaml'), config(''))
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  const generated = (await files(join(root, 'gen/schema'))).map((path) =>
+    path.slice(join(root, 'gen/schema').length + 1),
+  )
+  expect(generated.filter((path) => path.includes('check-rust/checks.ts'))).toEqual([
+    'pgsid/check-rust/checks.ts',
+  ])
+  expect(generated.filter((path) => path.includes('checks-rust'))).toEqual([])
+  for (const schema of ['pgsid', 'billing', 'public']) {
+    const path = join(root, 'gen/schema', schema, 'checks.ts')
+    expect(imports(path, await readFile(path, 'utf8')).get('_checkRust')).toBe(
+      join(root, 'gen/schema/pgsid/check-rust/checks.ts'),
+    )
+  }
+  expect(
+    strictestDiagnostics((await files(join(root, 'gen'))).filter((path) => /\.ts$/u.test(path))),
+  ).toEqual([])
+
+  // Without a schema of that name, the support directory is the schema output's alone.
+  await writeFile(
+    join(root, 'schema.sql'),
+    (await readFile(join(root, 'schema.sql'), 'utf8')).replace(/^.*pgsid.*\n/gmu, ''),
+  )
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    config('      jsonSchemas: { types: gen/schema/pgsid }\n'),
+  )
+  const refused = await buildProject({ baseDirectory: root })
+  expect(refused.state.diagnostics).toEqual([
+    expect.objectContaining({
+      diagnostic: expect.objectContaining({
+        code: 'generated-name-collision',
+        message: expect.stringContaining("The schema output's support directory"),
+      }),
+    }),
+  ])
 }, 300_000)

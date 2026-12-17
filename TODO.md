@@ -1277,6 +1277,14 @@ expression handled and another not; the suites mostly take one feature at a time
       evaluators (`<schema>/checks-rust/`) and per-schema CHECK helpers are still one copy per
       schema. The quickstart's queries output went from 110,729 to 108,039 bytes, with
       `CreateUser.ts` at 5,519 bytes, `SetAge.ts` at 4,478 and a 3,842-byte `runtime.ts`.
+- [x] Left by the shared runtime helpers: the TypeScript schema output wrote one CHECK evaluator per
+      schema (`<schema>/checks-rust/`, its runtime alone about 320 KB) beside a third for the
+      numeric module. Every schema's checks and the numeric module now call one evaluator in the
+      support directory, `<outDir>/pgsid/check-rust/`, pruned by reach to what all of them call, as
+      a queries output's root already did. A schema named `pgsid` shares that directory with its
+      own modules; two generated files on one path, or JSON Schema types placed in the support
+      directory, are reported. A two-schema project's schema output went from 956,483 to 567,121
+      bytes.
 
 ## After the release (not planned)
 
