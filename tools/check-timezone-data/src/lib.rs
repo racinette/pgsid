@@ -814,5 +814,12 @@ mod tests {
         assert!(adak.types.iter().any(|(label, offset, daylight, visible)| {
             label == "HST" && *offset == -36000 && *daylight == 0 && !visible
         }));
+
+        // Final-stanza `usestart` boundary must not be merged away before the POSIX TZ footer
+        // (America/Ojinaga switched to CST on 2022-10-30, stayed CST through 2022-11-30 before
+        // adopting US Central DST rules).
+        let ojinaga = decode(&compiled["America/Ojinaga"]);
+        assert_eq!(ojinaga.times.len(), 61);
+        assert_eq!(ojinaga.future, "CST6CDT,M3.2.0,M11.1.0");
     }
 }

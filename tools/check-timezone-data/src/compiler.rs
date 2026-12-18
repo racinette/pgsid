@@ -1008,6 +1008,12 @@ fn compile_zone(stanzas: &mut [ZoneLine]) -> Vec<u8> {
             if defaulttype.is_none() && !isdst {
                 defaulttype = Some(ty);
             }
+            if !useuntil
+                && !do_extend
+                && !lastatmax.is_some_and(|idx| starttime < builder.attypes[idx].at)
+            {
+                lastatmax = Some(builder.attypes.len());
+            }
             builder.addtt(starttime, ty);
         }
 
