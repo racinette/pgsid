@@ -14,12 +14,7 @@ const run = promisify(execFile)
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const directory = join(root, 'artifacts/check-rust-timezones')
 await rm(directory, { recursive: true, force: true })
-await mkdir(join(directory, 'tzif'), { recursive: true })
-await run(process.env['ZIC'] ?? 'zic', [
-  '-d',
-  join(directory, 'tzif'),
-  join(root, 'vendor/postgresql-timezone/tzdata.zi'),
-])
+await mkdir(directory, { recursive: true })
 await run('cargo', [
   'run',
   '--quiet',
@@ -28,7 +23,7 @@ await run('cargo', [
   '--manifest-path',
   join(root, 'tools/check-timezone-data/Cargo.toml'),
   '--',
-  join(directory, 'tzif'),
+  join(root, 'vendor/postgresql-timezone/tzdata.zi'),
   join(directory, 'tables.rs'),
 ])
 const tables = await readFile(join(directory, 'tables.rs'), 'utf8')

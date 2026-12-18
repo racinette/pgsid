@@ -5,7 +5,7 @@ fn main() {
     assert_eq!(
         arguments.len(),
         3,
-        "usage: check-timezone-data COMPILED_TZ_DIRECTORY OUTPUT_RS"
+        "usage: check-timezone-data TZDATA_ZI OUTPUT_RS"
     );
     pgsid_check_timezone_data::generate(Path::new(&arguments[1]), Path::new(&arguments[2]));
 }

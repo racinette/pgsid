@@ -26,6 +26,7 @@ import {
   type RecordedCall,
   type SuiteRecord,
 } from '../../tools/check-rust/generation-record.js'
+import { planAffectedShards } from '../../tools/check-rust/ci-shards.js'
 import { evictDeletedTempModules } from '../../tools/check-rust/generation-reporter.js'
 import { generationReplayer } from '../../tools/check-rust/generation-replay.js'
 import {
@@ -1271,5 +1272,36 @@ describe('processes a run starts', () => {
       rmSync(tree, { recursive: true, force: true })
       rmSync(traces, { recursive: true, force: true })
     }
+  })
+})
+
+describe('CI affected shard planning', () => {
+  it('separates serial suites and scales shards up to the runner cap', () => {
+    expect(planAffectedShards([])).toEqual({
+      shards: [],
+      hasCodegenGoldens: false,
+      hasRegexReplace: false,
+    })
+
+    const small = planAffectedShards([
+      'tests/unit/a.test.ts',
+      'tests/unit/codegen-goldens.test.ts',
+      'tests/sql-semantics/check-regex-replace.test.ts',
+      'tests/unit/b.test.ts',
+    ])
+    expect(small.hasCodegenGoldens).toBe(true)
+    expect(small.hasRegexReplace).toBe(true)
+    expect(small.shards).toHaveLength(1)
+    expect([...small.shards[0]!].sort()).toEqual(['tests/unit/a.test.ts', 'tests/unit/b.test.ts'])
+
+    const many = Array.from({ length: 150 }, (_, index) => `tests/sql-semantics/s-${index}.test.ts`)
+    const planned = planAffectedShards(many, { suitesPerShard: 60, maxShards: 20 })
+    expect(planned.shards).toHaveLength(3)
+    expect(planned.shards.map((shard) => shard.length)).toEqual([50, 50, 50])
+    expect(planned.shards.flat().sort()).toEqual([...many].sort())
+
+    const capped = planAffectedShards(many, { suitesPerShard: 5, maxShards: 4 })
+    expect(capped.shards).toHaveLength(4)
+    expect(capped.shards.flat().sort()).toEqual([...many].sort())
   })
 })

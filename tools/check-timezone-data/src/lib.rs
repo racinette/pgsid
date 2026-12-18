@@ -1,3 +1,7 @@
+mod compiler;
+
+pub use compiler::compile_tzdata;
+
 use quote::ToTokens;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -286,24 +290,6 @@ fn footer_types(source: &str) -> Vec<(String, i32, i32)> {
     types
 }
 
-fn collect(directory: &Path, root: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect(&path, root, files);
-        } else {
-            files.insert(
-                path.strip_prefix(root)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-                fs::read(path).unwrap(),
-            );
-        }
-    }
-}
-
 fn integer(value: i64, wide: bool) -> Expr {
     let digits: LitInt = syn::parse_str(&format!(
         "{}{}",
@@ -345,9 +331,8 @@ fn parse_default_abbreviations(source: &str) -> BTreeMap<String, (i32, String, b
     entries
 }
 
-pub fn generate(root: &Path, output: &Path) {
-    let mut files = BTreeMap::new();
-    collect(root, root, &mut files);
+pub fn generate(source: &Path, output: &Path) {
+    let files = compile_tzdata(&fs::read_to_string(source).unwrap());
     let mut unique = BTreeMap::<Vec<u8>, usize>::new();
     let mut zones = Vec::new();
     let mut names = Vec::new();
@@ -711,13 +696,6 @@ pub fn generate(root: &Path, output: &Path) {
 mod tests {
     use super::*;
 
-    struct Scratch(std::path::PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn preserves_unused_type_records_and_native_abbreviation_string_slots() {
         let mut header = vec![0u8; 44];
@@ -805,35 +783,36 @@ mod tests {
 
     #[test]
     fn retains_abbreviation_changes_without_offset_changes() {
-        let scratch = Scratch(std::env::temp_dir().join(format!(
-            "pgsid-timezone-labels-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        )));
-        fs::create_dir(&scratch.0).unwrap();
-        let source = scratch.0.join("labels.zi");
-        fs::write(
-            &source,
-            "Zone Test/Labels 0 - OLD 2000 Jan 1 0:00u\n\t0 - NEW\n",
-        )
-        .unwrap();
-        let compiled = scratch.0.join("tzif");
-        fs::create_dir(&compiled).unwrap();
-        assert!(
-            Command::new(std::env::var_os("ZIC").unwrap_or_else(|| "zic".into()))
-                .arg("-d")
-                .arg(&compiled)
-                .arg(&source)
-                .status()
-                .unwrap()
-                .success()
-        );
-        let zone = decode(&fs::read(compiled.join("Test/Labels")).unwrap());
+        let compiled = compile_tzdata("Zone Test/Labels 0 - OLD 2000 Jan 1 0:00u\n\t0 - NEW\n");
+        let zone = decode(&compiled["Test/Labels"]);
         assert_eq!(zone.initial, 0);
         assert_eq!(zone.initial_abbreviation, "OLD");
         assert_eq!(zone.times, vec![0]);
         assert_eq!(zone.offsets, vec![0]);
         assert_eq!(zone.abbreviations, vec!["NEW"]);
         assert_eq!(zone.future, "NEW0");
+    }
+
+    #[test]
+    fn compiles_vendored_tzdata_with_ramadan_negative_dst_and_suffix_visibility() {
+        let compiled = compile_tzdata(include_str!(
+            "../../../vendor/postgresql-timezone/tzdata.zi"
+        ));
+        assert_eq!(compiled.len(), 598);
+
+        let gaza = decode(&compiled["Asia/Gaza"]);
+        assert_eq!(gaza.times.len(), 308);
+        assert_eq!(gaza.future, "EET-2EEST,M3.4.4/50,M10.4.4/50");
+
+        let hebron = decode(&compiled["Asia/Hebron"]);
+        assert_eq!(hebron.times.len(), 310);
+
+        let dublin = decode(&compiled["Europe/Dublin"]);
+        assert_eq!(dublin.future, "IST-1GMT0,M10.5.0,M3.5.0/1");
+
+        let adak = decode(&compiled["America/Adak"]);
+        assert!(adak.types.iter().any(|(label, offset, daylight, visible)| {
+            label == "HST" && *offset == -36000 && *daylight == 0 && !visible
+        }));
     }
 }

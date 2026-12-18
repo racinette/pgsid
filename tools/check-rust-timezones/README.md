@@ -1,6 +1,5 @@
 # Named timezone CHECK parity
 
-Requires the IANA timezone compiler `zic` on PATH, or its path in `ZIC`.
 Run from the repository root:
 
 ```sh
@@ -17,7 +16,7 @@ Source and producers:
 
 - `vendor/postgresql-timezone/tzdata.zi`: copied from the local PostgreSQL
   checkout's `src/timezone/data/tzdata.zi`; preserve its public-domain header.
-- `tools/check-timezone-data/src/lib.rs`: TZif reader and Rust AST generator.
+- `tools/check-timezone-data/src/`: pure-Rust `tzdata.zi` compiler, TZif reader and Rust AST generator.
 - `crates/check-evaluator/src/operations/pg_catalog/timezone_named.rs`: named lookup.
 - `crates/check-evaluator/src/operations/pg_catalog/timezone_recurring.rs`: footer parsing and
   future transition calculation.

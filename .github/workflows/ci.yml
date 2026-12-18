@@ -40,10 +40,15 @@ jobs:
           node node_modules/prettier/bin/prettier.cjs --check . --ignore-path .gitignore
           --ignore-path .prettierignore --ignore-path tests/unit/query/.prettierignore
           --ignore-path tests/unit/query/sqlc-corpus/cases/.prettierignore
-  affected:
+  affected-plan:
     needs: assets
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      has_parallel: ${{ steps.plan.outputs.has_parallel }}
+      has_codegen_goldens: ${{ steps.plan.outputs.has_codegen_goldens }}
+      has_regex_replace: ${{ steps.plan.outputs.has_regex_replace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,9 +59,76 @@ jobs:
           path: artifacts/check-gate
           key: check-records-${{ github.sha }}
           restore-keys: check-records-
-      - name: Fast tier
+      - name: Crate and transpiler tests
+        env:
+          GOFLAGS: -trimpath
+          GOCACHE: /tmp/pgsid-check-rust-go-cache
+        run: |
+          cargo test --quiet --locked --manifest-path crates/check-evaluator/Cargo.toml
+          go -C tools/check-transpiler/go test ./...
+      - id: plan
+        name: Select affected suites
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-          PGSID_CHECK_ASSETS: prebuilt
-          PGSID_CHECK_WORKERS: '2'
-        run: bash tools/check-rust/check-fast.sh
+        run: |
+          mkdir -p artifacts/affected-suites
+          node --import tsx tools/check-rust/affected.ts > artifacts/affected-suites/all.txt
+          node --import tsx tools/check-rust/ci-shards.ts \
+            artifacts/affected-suites/all.txt artifacts/affected-suites
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.has_parallel == 'true'
+        with:
+          name: affected-suites
+          retention-days: 1
+          path: artifacts/affected-suites
+  affected:
+    needs: [assets, affected-plan]
+    if: needs.affected-plan.outputs.has_parallel == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.affected-plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: affected-suites
+          path: artifacts/affected-suites
+      - name: Suites
+        env:
+          GOFLAGS: -trimpath
+          GOCACHE: /tmp/pgsid-check-rust-go-cache
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          mapfile -t suites < "artifacts/affected-suites/shard-${{ matrix.shard }}.txt"
+          echo "Running ${#suites[@]} affected suites (shard ${{ matrix.shard }})."
+          node node_modules/vitest/vitest.mjs run "${suites[@]}" --maxWorkers=2
+  affected-serial:
+    needs: [assets, affected-plan]
+    if: >-
+      needs.affected-plan.outputs.has_codegen_goldens == 'true' ||
+      needs.affected-plan.outputs.has_regex_replace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Codegen goldens
+        if: needs.affected-plan.outputs.has_codegen_goldens == 'true'
+        env:
+          GOFLAGS: -trimpath
+          GOCACHE: /tmp/pgsid-check-rust-go-cache
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node node_modules/vitest/vitest.mjs run tests/unit/codegen-goldens.test.ts --maxWorkers=1
+      - name: Regex replace
+        if: needs.affected-plan.outputs.has_regex_replace == 'true'
+        env:
+          GOFLAGS: -trimpath
+          GOCACHE: /tmp/pgsid-check-rust-go-cache
+          GOMAXPROCS: '1'
+          GOGC: '25'
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: node node_modules/vitest/vitest.mjs run tests/sql-semantics/check-regex-replace.test.ts --maxWorkers=1
