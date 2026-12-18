@@ -809,7 +809,13 @@ const entryOf = (sql: string) => {
   const bound = bindCatalogValue(expressionOf(sql))
   return { expression: bound.expression, type: bound.type! }
 }
-const answered = () => new Promise((resolve) => setTimeout(resolve, 0))
+// Let @vitest/runner's 100 ms throttled onTaskUpdate flush and receive its IPC reply before a
+// >60 s synchronous evaluation blocks the worker past birpc's 60 s RPC timeout.
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const answered = async () => {
+  await delay(150)
+  await delay(150)
+}
 for (const [sql, expected] of longTexts)
   it(`computes ${sql} in TypeScript`, async () => {
     await answered()
