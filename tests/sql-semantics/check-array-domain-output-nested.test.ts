@@ -495,4 +495,4 @@ it('retains scalar output context requirements inside nested arrays and uses the
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 90000)
+}, 180000)

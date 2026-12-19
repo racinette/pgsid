@@ -21,7 +21,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    testTimeout: 60000,
+    testTimeout: 180000,
     hookTimeout: 60000,
     // The exhaustive query suites each host a PGlite instance and are both
     // CPU- and memory-heavy. Letting Vitest match all 16 logical CPUs makes

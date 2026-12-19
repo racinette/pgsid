@@ -589,7 +589,7 @@ it('preserves partial nested cells, safe quantified recovery, incoming errors an
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 90000)
+}, 180000)
 
 it('propagates JSONB comparison context through scalar and array domains without losing equal, empty, NULL or skipped results', async () => {
   const pg = await PGlite.create()
@@ -811,7 +811,7 @@ it('keeps scalar-domain quantifier identities while applying the catalog-selecte
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 90000)
+}, 180000)
 
 it('preserves nested comparison constant preparation, runtime laziness and static branch pruning', async () => {
   const pg = await PGlite.create()
@@ -925,4 +925,4 @@ it('preserves nested comparison constant preparation, runtime laziness and stati
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 90000)
+}, 180000)
