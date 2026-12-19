@@ -177,7 +177,7 @@ interface Scope {
   bindings: Map<string, RelationBinding>
   visible: BoundColumn[]
   star?: BoundColumn[]
-  ctes: Map<string, BoundColumn[]>
+  ctes: Map<string, BoundColumn[] | UnsupportedValueLineageError>
   outer: Scope | null
 }
 
@@ -885,8 +885,11 @@ class ValueLineageAnalyzer {
     const left = select['larg'] as Record<string, unknown> | undefined
     const right = select['rarg'] as Record<string, unknown> | undefined
     if (operation && operation !== 'SETOP_NONE' && left && right) {
-      const leftOutputs = this.analyzeSelect(left, outer)
-      const rightOutputs = this.analyzeSelect(right, outer)
+      // A WITH clause written before a set operation hangs on the set operation, not on an arm.
+      const scope = this.emptyScope(outer)
+      this.registerCtes(select['withClause'], scope)
+      const leftOutputs = this.analyzeSelect(left, scope)
+      const rightOutputs = this.analyzeSelect(right, scope)
       if (leftOutputs.length !== rightOutputs.length) {
         throw new UnsupportedValueLineageError('set-operation-column-count')
       }
@@ -933,7 +936,9 @@ class ValueLineageAnalyzer {
   }
 
   private registerCtes(withNode: unknown, scope: Scope): void {
-    const wrapper = withNode as { WithClause?: { ctes?: Node[] }; ctes?: Node[] } | undefined
+    const wrapper = withNode as
+      | { WithClause?: { ctes?: Node[]; recursive?: boolean }; ctes?: Node[]; recursive?: boolean }
+      | undefined
     const withClause = wrapper?.WithClause ?? wrapper
     for (const node of withClause?.ctes ?? []) {
       const cte = (
@@ -942,16 +947,73 @@ class ValueLineageAnalyzer {
         }
       ).CommonTableExpr
       if (!cte?.ctename || !cte.ctequery) continue
-      const outputs = this.analyzeStatement(cte.ctequery, scope)
       const aliases = (cte.aliascolnames ?? []).map(stringNode)
-      scope.ctes.set(
-        cte.ctename,
+      const named = (outputs: OutputValueLineage[]): BoundColumn[] =>
         outputs.map((output, index) => ({
           name: aliases[index] ?? output.name,
           value: output.value,
-        })),
-      )
+        }))
+      const select = (
+        cte.ctequery as unknown as Record<string, Record<string, unknown> | undefined>
+      )['SelectStmt']
+      if (!select) {
+        // A data-modifying CTE runs whether or not it is read, so its writes are always traced.
+        scope.ctes.set(cte.ctename, named(this.analyzeStatement(cte.ctequery, scope)))
+        continue
+      }
+      try {
+        scope.ctes.set(
+          cte.ctename,
+          named(
+            withClause?.recursive
+              ? this.analyzeRecursiveCte(cte.ctename, select, named, scope)
+              : this.analyzeSelect(select, scope),
+          ),
+        )
+      } catch (error) {
+        // A CTE no output reads cannot change an output's lineage; one that is read raises this.
+        if (!(error instanceof UnsupportedValueLineageError)) throw error
+        scope.ctes.set(cte.ctename, error)
+      }
     }
+  }
+
+  // PostgreSQL types a recursive CTE by its non-recursive term, and a row the recursive term reads
+  // back may come from any earlier iteration, so the self-reference carries no provenance.
+  private analyzeRecursiveCte(
+    name: string,
+    select: Record<string, unknown>,
+    named: (outputs: OutputValueLineage[]) => BoundColumn[],
+    scope: Scope,
+  ): OutputValueLineage[] {
+    const left = select['larg'] as Record<string, unknown> | undefined
+    const right = select['rarg'] as Record<string, unknown> | undefined
+    if (select['op'] !== 'SETOP_UNION' || !left || !right) return this.analyzeSelect(select, scope)
+    const anchor = this.analyzeSelect(left, scope)
+    const recursive = this.emptyScope(scope)
+    recursive.ctes.set(
+      name,
+      named(anchor).map((column) => ({
+        name: column.name,
+        value: { kind: 'unknown', resolvedType: column.value.resolvedType },
+      })),
+    )
+    const iterated = this.analyzeSelect(right, recursive)
+    if (iterated.length !== anchor.length) {
+      throw new UnsupportedValueLineageError('set-operation-column-count')
+    }
+    return anchor.map((output, index) => {
+      const inputs = [output.value, iterated[index]!.value]
+      return {
+        name: output.name,
+        value: {
+          kind: 'transform',
+          operation: { kind: 'choice', form: 'union' },
+          inputs,
+          resolvedType: commonType(inputs),
+        },
+      }
+    })
   }
 
   private bindFromItem(node: Node, scope: Scope): BoundColumn[] {
@@ -1426,6 +1488,7 @@ class ValueLineageAnalyzer {
   private resolveCte(scope: Scope, name: string): BoundColumn[] | undefined {
     for (let current: Scope | null = scope; current; current = current.outer) {
       const columns = current.ctes.get(name)
+      if (columns instanceof UnsupportedValueLineageError) throw columns
       if (columns) return columns
     }
     return undefined

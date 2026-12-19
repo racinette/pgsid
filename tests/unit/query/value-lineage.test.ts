@@ -386,6 +386,37 @@ const expected: Record<string, OutputValueLineage[]> = {
       ),
     },
   ],
+  'set-operation-with': [
+    {
+      name: 'document',
+      value: {
+        kind: 'transform',
+        operation: { kind: 'choice', form: 'union' },
+        inputs: [column('payload', 'jsonb'), column('archived_payload', 'jsonb')],
+        resolvedType: 'jsonb',
+      },
+    },
+  ],
+  'recursive-cte': [
+    {
+      name: 'document',
+      value: {
+        kind: 'transform',
+        operation: { kind: 'choice', form: 'union' },
+        inputs: [
+          column('payload', 'jsonb'),
+          jsonAccess(
+            ['parent'],
+            'json',
+            'operator',
+            { kind: 'unknown', resolvedType: 'jsonb' },
+            identity('->', 'jsonb', 'text', 'jsonb'),
+          ),
+        ],
+        resolvedType: 'jsonb',
+      },
+    },
+  ],
   'lateral-correlated': [
     {
       name: 'actor_id',
@@ -529,6 +560,22 @@ describe('value lineage', () => {
       claims.push(claimed)
     }
     expect(claims).toEqual([null, null, null, null, null, 'bigint', 'text'])
+  })
+
+  it('traces a statement past a CTE it cannot trace only while no output reads the CTE', async () => {
+    const cte =
+      "WITH rows AS (SELECT j.v FROM JSON_TABLE('[1]'::jsonb, '$[*]' COLUMNS (v int PATH '$')) AS j)"
+    const unread = `${cte} SELECT payload FROM public.events`
+    const read = `${cte} SELECT v FROM rows`
+    await pg.describeQuery(unread)
+    await pg.describeQuery(read)
+    expect(analyzeValueLineage((await parseSql(unread)).stmts![0]!.stmt!, catalog)).toEqual([
+      { name: 'payload', value: column('payload', 'jsonb') },
+    ])
+    const reading = (await parseSql(read)).stmts![0]!.stmt!
+    expect(() => analyzeValueLineage(reading, catalog)).toThrow(
+      'Unsupported value-lineage shape: JsonTable',
+    )
   })
 
   it('does not call a same-spelled user operator JSON access', async () => {
