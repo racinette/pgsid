@@ -506,6 +506,31 @@ describe('value lineage', () => {
     })
   })
 
+  it('claims no type for a choice that PostgreSQL types otherwise', async () => {
+    // `numeric * integer` resolves only through an implicit cast, so its arm has no claimed type.
+    const queries = [
+      'SELECT coalesce(1.5 * 1000, 0) AS chosen',
+      'SELECT coalesce(1.5 * 1000, 0) + 0 AS chosen',
+      'SELECT CASE WHEN archived THEN 1.5 * 1000 ELSE 0 END AS chosen FROM public.events',
+      'SELECT 1.5 * 1000 AS chosen UNION ALL SELECT 0',
+      'SELECT column1 AS chosen FROM (VALUES (1.5 * 1000), (0)) v',
+      'SELECT coalesce(id, NULL) AS chosen FROM public.events',
+      "SELECT coalesce(key, 'none') AS chosen FROM public.events",
+    ]
+    const claims: (string | null)[] = []
+    for (const sql of queries) {
+      const statement = (await parseSql(sql)).stmts![0]!.stmt!
+      const claimed = analyzeValueLineage(statement, catalog)[0]!.value.resolvedType
+      const oid = (await pg.describeQuery(sql)).resultFields[0]!.dataTypeID
+      const { rows } = await pg.query<{ type: string }>('SELECT format_type($1, NULL) AS type', [
+        oid,
+      ])
+      expect([sql, claimed ?? rows[0]!.type]).toEqual([sql, rows[0]!.type])
+      claims.push(claimed)
+    }
+    expect(claims).toEqual([null, null, null, null, null, 'bigint', 'text'])
+  })
+
   it('does not call a same-spelled user operator JSON access', async () => {
     const sql = readFileSync(join(fixtureDir, 'nested-json-access.sql'), 'utf8')
     const statement = (await parseSql(sql)).stmts![0]!.stmt!

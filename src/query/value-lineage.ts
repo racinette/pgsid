@@ -221,8 +221,12 @@ const qualifiedName = (nodes: unknown[] | undefined): QualifiedName => {
   }
 }
 
+// PostgreSQL skips only unknown-typed literals when it picks a common type. An input this analysis
+// could not type may be what decides the type, so it leaves the common type unclaimed.
 const commonType = (values: readonly ValueLineage[]): string | null => {
-  const types = [...new Set(values.map((value) => value.resolvedType).filter(Boolean))]
+  const typed = values.filter((value) => value.resolvedType !== null || value.kind !== 'literal')
+  if (typed.some((value) => value.resolvedType === null)) return null
+  const types = [...new Set(typed.map((value) => value.resolvedType))]
   return types.length === 1 ? types[0]! : null
 }
 
