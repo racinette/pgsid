@@ -30,6 +30,14 @@ pub fn empty() -> String { let mut value = String::new(); value.push('é'); valu
 pub fn owned(value: &str) -> String { value.to_owned() }
 `
 
+// Let @vitest/runner's 100 ms throttled onTaskUpdate flush and receive its IPC reply before
+// long synchronous character scans block the worker past birpc's 60 s RPC timeout.
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const answered = async () => {
+  await delay(150)
+  await delay(150)
+}
+
 describe('CHECK owned text dialect', () => {
   it('builds Unicode text without copying public immutable wrappers', async () => {
     const generated = transpileCheckRust(source)
@@ -162,7 +170,8 @@ func TestTextBuffer(t *testing.T) {
   // Characters read only by their count and by position are read from the text itself, so a text
   // with more characters than the engine's longest array is read whole; characters that go
   // anywhere else stay an array. A text appended a character at a time holds a string a block.
-  it('reads a text’s characters by position from the text and builds text a block at a time', () => {
+  it('reads a text’s characters by position from the text and builds text a block at a time', async () => {
+    await answered()
     const source = `
 pub fn evaluate_check_octets(value: &str) -> i64 {
     let characters: Vec<char> = value.chars().collect();
@@ -222,7 +231,8 @@ pub fn evaluate_check_passed(value: &str) -> i64 {
   // view where every place they reach reads them only by their count and by position; such a
   // place takes an array as well. Characters handed to a local pushed to become a vector of its
   // own, and characters that reach a place written at a position stay an array.
-  it('reads characters handed to places that read them by position from the text', () => {
+  it('reads characters handed to places that read them by position from the text', async () => {
+    await answered()
     const source = `
 #[derive(Clone)]
 struct Scan { chars: Vec<char>, start: usize }
@@ -404,6 +414,7 @@ func TestArena(t *testing.T) {
       await rm(directory, { recursive: true, force: true })
     }
     // A few hundred million characters pushed one at a time, one code unit each and astral.
+    await answered()
     const spaced = 'é '.repeat(75_000_000)
     expect(() => Array.from(spaced)).toThrow(RangeError)
     expect(functions.evaluateCheckArena(spaced, 75_000_000n, 150_000_000)).toBe(4_000_233n)
