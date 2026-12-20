@@ -223,10 +223,7 @@ sql:
   infallibleExpressions = new Set()
   queriesModule = {}
   for (const name of Object.keys(expressions)) {
-    const dts = await readFile(
-      join(root, `generated/expressions/types/values/${name}.d.ts`),
-      'utf8',
-    )
+    const dts = await readFile(join(root, `generated/expressions/types/values/${name}.ts`), 'utf8')
     if (!dts.includes(`export type ${name}Error`)) infallibleExpressions.add(name)
     Object.assign(
       expressionsModule,
