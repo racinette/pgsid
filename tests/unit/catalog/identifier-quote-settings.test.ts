@@ -32,3 +32,19 @@ it('captures identical logical identities with minimal quoting and restores the 
     await pg.close()
   }
 }, 30000)
+
+it('reads the catalog with standard-conforming strings off and gives the setting back', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec(`CREATE TABLE notes(body text CHECK (body NOT LIKE 'x\\_%'))`)
+    const ordinary = await snapshotCatalog(pg)
+    await pg.exec('SET standard_conforming_strings = off')
+    expect(await snapshotCatalog(pg)).toEqual(ordinary)
+    expect(
+      (await pg.query<{ standard_conforming_strings: string }>('SHOW standard_conforming_strings'))
+        .rows[0]!.standard_conforming_strings,
+    ).toBe('off')
+  } finally {
+    await pg.close()
+  }
+}, 30000)
