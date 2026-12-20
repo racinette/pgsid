@@ -6,4 +6,4 @@ export type InsertManyParams = {
     "first": _PgsidJson<import("../../jsonschemas/index.js").Event>;
     "second": _PgsidJson<import("../../jsonschemas/index.js").Event>;
 };
-export type InsertManyRow = {};
+export type InsertManyRow = Record<string, never>;

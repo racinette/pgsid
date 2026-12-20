@@ -5,4 +5,4 @@ export {};
 export type MultipleSchemasParams = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Event> & _PgsidJson<import("../../jsonschemas/index.js").Audit>;
 };
-export type MultipleSchemasRow = {};
+export type MultipleSchemasRow = Record<string, never>;

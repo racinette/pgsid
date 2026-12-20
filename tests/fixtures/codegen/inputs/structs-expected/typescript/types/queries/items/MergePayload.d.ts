@@ -6,4 +6,4 @@ export type MergePayloadParams = {
     "id": number;
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Event>;
 };
-export type MergePayloadRow = {};
+export type MergePayloadRow = Record<string, never>;

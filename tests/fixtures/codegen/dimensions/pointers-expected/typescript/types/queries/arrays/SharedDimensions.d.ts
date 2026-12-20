@@ -8,4 +8,4 @@ export type SharedDimensionsParams = {
         readonly elements: (number | null)[][];
     });
 };
-export type SharedDimensionsRow = {};
+export type SharedDimensionsRow = Record<string, never>;

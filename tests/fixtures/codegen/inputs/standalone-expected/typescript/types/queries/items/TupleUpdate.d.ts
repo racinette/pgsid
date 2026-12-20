@@ -6,4 +6,4 @@ export type TupleUpdateParams = {
     "first": _PgsidJson<import("../../jsonschemas/index.js").Event>;
     "second": _PgsidJson<import("../../jsonschemas/index.js").Event> | null;
 };
-export type TupleUpdateRow = {};
+export type TupleUpdateRow = Record<string, never>;

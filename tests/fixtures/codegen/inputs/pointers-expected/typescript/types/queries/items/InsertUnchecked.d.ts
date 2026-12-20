@@ -5,4 +5,4 @@ export {};
 export type InsertUncheckedParams = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Event> | null;
 };
-export type InsertUncheckedRow = {};
+export type InsertUncheckedRow = Record<string, never>;

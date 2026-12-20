@@ -6,4 +6,4 @@ export type UpdatePayloadParams = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Event>;
     "id": number | null;
 };
-export type UpdatePayloadRow = {};
+export type UpdatePayloadRow = Record<string, never>;

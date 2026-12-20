@@ -7,4 +7,4 @@ export type UpsertParams = {
     "first": _PgsidJson<import("../../jsonschemas/index.js").Event>;
     "second": _PgsidJson<import("../../jsonschemas/index.js").Event>;
 };
-export type UpsertRow = {};
+export type UpsertRow = Record<string, never>;

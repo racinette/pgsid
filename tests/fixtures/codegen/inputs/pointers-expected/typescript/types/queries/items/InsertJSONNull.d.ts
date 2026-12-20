@@ -5,4 +5,4 @@ export {};
 export type InsertJSONNullParams = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Maybe>;
 };
-export type InsertJSONNullRow = {};
+export type InsertJSONNullRow = Record<string, never>;

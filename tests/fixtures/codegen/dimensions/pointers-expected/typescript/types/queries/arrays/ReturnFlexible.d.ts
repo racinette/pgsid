@@ -2,10 +2,10 @@
 export type ReturnFlexibleParams = {
     "flexible": {
         readonly dimensions: 1;
-        readonly elements: (number | null)[];
+        readonly elements: readonly (number | null)[];
     } | {
         readonly dimensions: 2;
-        readonly elements: (number | null)[][];
+        readonly elements: readonly (readonly (number | null)[])[];
     };
     "id": number | null;
 };

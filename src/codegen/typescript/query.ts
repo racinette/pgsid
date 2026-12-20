@@ -1213,13 +1213,40 @@ const positionalTypes = (
   return Array.from({ length }, () => 'unknown')
 }
 
+// A query only reads the arrays it is given, so a parameter accepts a readonly one.
+const readonlyArrays = (type: ts.TypeNode): ts.TypeNode => {
+  if (ts.isArrayTypeNode(type))
+    return factory.createTypeOperatorNode(
+      ts.SyntaxKind.ReadonlyKeyword,
+      factory.createArrayTypeNode(readonlyArrays(type.elementType)),
+    )
+  if (ts.isParenthesizedTypeNode(type))
+    return factory.createParenthesizedType(readonlyArrays(type.type))
+  if (ts.isUnionTypeNode(type)) return factory.createUnionTypeNode(type.types.map(readonlyArrays))
+  if (ts.isTypeLiteralNode(type))
+    return factory.createTypeLiteralNode(
+      type.members.map((member) =>
+        ts.isPropertySignature(member) && member.type
+          ? factory.createPropertySignature(
+              member.modifiers,
+              member.name,
+              member.questionToken,
+              readonlyArrays(member.type),
+            )
+          : member,
+      ),
+    )
+  return type
+}
+
 const renderParams = (
   queryName: string,
   analysis: QueryAnalysisItem,
-  types: readonly ts.TypeNode[],
+  written: readonly ts.TypeNode[],
   bases: readonly ts.TypeNode[],
   caseGroups: NonNullable<QueryAnalysisItem['contract']['outputCases']>['groups'],
 ): ts.TypeAliasDeclaration => {
+  const types = written.map(readonlyArrays)
   const named = analysis.query.definition.parameters
   let flat: ts.TypeNode
   let groups: ts.TypeNode[]
@@ -1290,7 +1317,13 @@ const renderRow = (
     [exportModifier],
     `${queryName}Row`,
     undefined,
-    intersectionType([flat, ...refinements, ...caseRefinements]),
+    // `{}` would admit any value but null and undefined.
+    names.length
+      ? intersectionType([flat, ...refinements, ...caseRefinements])
+      : factory.createTypeReferenceNode('Record', [
+          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+          factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
+        ]),
   )
 }
 

@@ -117,6 +117,31 @@ const column = (name: string, type: string) => ({
 })
 
 describe('renderTypescriptQueryArtifacts', () => {
+  it('takes readonly array parameters and types a row without columns as an empty record', () => {
+    const rendered = renderTypescriptQueryArtifacts(
+      [
+        analysis({
+          name: 'Touch',
+          command: 'exec',
+          sql: 'UPDATE events SET id = id WHERE id = any($1)',
+          columns: [],
+          columnTypes: [],
+          parameterTypes: ['bigint[]'],
+          parameters: [parameter('ids', 1)],
+        }),
+      ],
+      config,
+      {},
+      { typesModuleSpecifier: './queries.js' },
+    )
+    expect(rendered.diagnostics).toEqual([])
+    const types = compact(rendered.types!)
+    expect(types).toContain(
+      'export type TouchParams = { "ids": readonly (bigint | null)[] | null; };',
+    )
+    expect(types).toContain('export type TouchRow = Record<string, never>;')
+  })
+
   it('renders mappings, JSON Schema paths, validators, named parameters, and a one-row wrapper', () => {
     const payload = column('payload', 'jsonb')
     const lineage: OutputValueLineage[] = [

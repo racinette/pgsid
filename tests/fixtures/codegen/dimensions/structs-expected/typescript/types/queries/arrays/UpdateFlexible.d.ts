@@ -2,18 +2,18 @@
 export type UpdateFlexibleParams = {
     "flexible": {
         readonly dimensions: 1;
-        readonly elements: (number | null)[];
+        readonly elements: readonly (number | null)[];
     } | {
         readonly dimensions: 2;
-        readonly elements: (number | null)[][];
+        readonly elements: readonly (readonly (number | null)[])[];
     };
     "optional": {
         readonly dimensions: 1;
-        readonly elements: (number | null)[];
+        readonly elements: readonly (number | null)[];
     } | {
         readonly dimensions: 2;
-        readonly elements: (number | null)[][];
+        readonly elements: readonly (readonly (number | null)[])[];
     } | null;
     "id": number | null;
 };
-export type UpdateFlexibleRow = {};
+export type UpdateFlexibleRow = Record<string, never>;

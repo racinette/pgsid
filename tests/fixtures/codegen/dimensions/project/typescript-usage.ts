@@ -27,8 +27,15 @@ expectType<(number | null)[][] | null>(access.sliced)
 declare const choice: GetChoiceRow
 expectType<Flexible>(choice.mixed)
 declare const input: InsertFromCteParams
-expectType<(number | null)[][] | null>(input.matrix)
-expectType<Flexible | null>(input.flexible)
+expectType<readonly (readonly (number | null)[])[] | null>(input.matrix)
+type FlexibleInput =
+  | { readonly dimensions: 1; readonly elements: readonly (number | null)[] }
+  | { readonly dimensions: 2; readonly elements: readonly (readonly (number | null)[])[] }
+expectType<FlexibleInput | null>(input.flexible)
+// A parameter only reads its array, so a frozen one is accepted.
+const frozen: readonly (readonly number[])[] = Object.freeze([Object.freeze([1])])
+const accepted: InsertFromCteParams['matrix'] = frozen
+void accepted
 
 // Several declared dimension counts are told apart by the count, never by nesting.
 const vector: GetArraysRow['flexible'] = { dimensions: 1, elements: [1, null] }

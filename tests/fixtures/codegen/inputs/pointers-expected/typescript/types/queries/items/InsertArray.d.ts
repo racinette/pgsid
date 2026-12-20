@@ -5,4 +5,4 @@ export {};
 export type InsertArrayParams = {
     "payload": _PgsidJson<import("../../jsonschemas/index.js").Numbers> | null;
 };
-export type InsertArrayRow = {};
+export type InsertArrayRow = Record<string, never>;
