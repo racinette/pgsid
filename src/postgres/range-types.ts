@@ -17,7 +17,7 @@ import {
 } from '../catalog/container-constant-storage.js'
 import { tsvectorConstantTypes } from '../catalog/tsvector-container-constants.js'
 import type { PGlite } from '@electric-sql/pglite'
-import { withRolledBackProbe } from './rolled-back-probe.js'
+import { readDefaultComparisons } from './default-comparisons.js'
 
 import type {
   RangeTypeMetadata,
@@ -47,70 +47,29 @@ type TypeSupport = {
   extended: string | null
   hashEqualityCompatible: boolean
 }
-const operatorIdentity = (oid: string): string =>
-  `(SELECT json_build_object('schema',n.nspname,'name',o.oprname,'args',ARRAY[(${typeIdentity} o.oprleft),(${typeIdentity} o.oprright)]) FROM pg_operator o JOIN pg_namespace n ON n.oid=o.oprnamespace WHERE o.oid=${oid})`
 async function readTypeSupports(
   pg: PGlite,
   types: readonly string[],
 ): Promise<Map<string, TypeSupport>> {
-  const supports = new Map<string, TypeSupport>()
-  for (const type of new Set(types)) {
-    const support: TypeSupport = {
-      equality: null,
-      comparator: null,
-      hash: null,
-      extended: null,
-      hashEqualityCompatible: true,
-    }
-    let hashEquality: string | null = null
-    for (const method of ['btree', 'hash'])
-      try {
-        await withRolledBackProbe(pg, async (tx) => {
-          await tx.exec(`CREATE TEMP TABLE _pgsid_range_hash_probe(value ${type})`)
-          await tx.exec(
-            `CREATE INDEX _pgsid_range_hash_index ON _pgsid_range_hash_probe USING ${method}(value)`,
-          )
-          const rows = (
-            await tx.query<{
-              equality: SelectedFunction
-              first: SelectedFunction
-              extended: SelectedFunction
-            }>(`SELECT
-      ${operatorIdentity('e.amopopr')} AS equality,${functionIdentity('hp.amproc')} AS first,${functionIdentity('xp.amproc')} AS extended
-      FROM pg_index i JOIN pg_opclass c ON c.oid=i.indclass[0]
-      LEFT JOIN pg_amop e ON e.amopfamily=c.opcfamily AND e.amoplefttype=c.opcintype AND e.amoprighttype=c.opcintype AND e.amoppurpose='s' AND e.amopstrategy=${method === 'btree' ? 3 : 1}
-      LEFT JOIN pg_amproc hp ON hp.amprocfamily=c.opcfamily AND hp.amproclefttype=c.opcintype AND hp.amprocrighttype=c.opcintype AND hp.amprocnum=1
-      LEFT JOIN pg_amproc xp ON xp.amprocfamily=c.opcfamily AND xp.amproclefttype=c.opcintype AND xp.amprocrighttype=c.opcintype AND xp.amprocnum=2 AND ${method === 'hash'}
-      WHERE i.indrelid='pg_temp._pgsid_range_hash_probe'::regclass`)
-          ).rows
-          if (rows.length !== 1)
-            throw new Error(
-              'Range support index did not select one operator class: ' + type + '/' + method,
-            )
-          const row = rows[0]!,
-            equality = row.equality
-              ? `operator:${JSON.stringify([row.equality.schema, row.equality.name])}(${row.equality.args.join(',')})`
-              : null
-          if (method === 'btree') {
-            support.equality = equality
-            support.comparator = signature(row.first)
-          } else {
-            hashEquality = equality
-            support.hash = signature(row.first)
-            support.extended = signature(row.extended)
-          }
-        })
-      } catch (error) {
-        if (!error || typeof error !== 'object' || !('code' in error) || error.code !== '42704')
-          throw error
-      }
-    if (support.equality && hashEquality && support.equality !== hashEquality) {
-      support.hashEqualityCompatible = false
-    }
-    if (!support.equality) support.equality = hashEquality
-    supports.set(type, support)
-  }
-  return supports
+  const unique = [...new Set(types)]
+  const comparisons = await readDefaultComparisons(pg, unique)
+  return new Map(
+    unique.map((type, i) => {
+      const { btree, hash } = comparisons[i]!
+      const equality = btree?.equality ?? null,
+        hashEquality = hash?.equality ?? null
+      return [
+        type,
+        {
+          equality: equality ?? hashEquality,
+          comparator: btree?.procedure ?? null,
+          hash: hash?.procedure ?? null,
+          extended: hash?.extended ?? null,
+          hashEqualityCompatible: !(equality && hashEquality && equality !== hashEquality),
+        },
+      ]
+    }),
+  )
 }
 
 async function readRangeCallables(

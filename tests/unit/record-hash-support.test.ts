@@ -65,6 +65,8 @@ CREATE OPERATOR CLASS custom_hash DEFAULT FOR TYPE custom USING hash AS OPERATOR
       type = catalogCompositeType('public.custom', graph)!
     expect(support.hashAvailable).toBe(false)
     expect(support.hash).not.toBeNull()
+    // Once the session has looked up the type's equality, the hash class no longer matches it.
+    await pg.query('SELECT record_eq(ROW(NULL::custom), ROW(NULL::custom))')
     await expect(pg.query('SELECT hash_record(ROW(NULL::custom))')).rejects.toMatchObject({
       code: '42883',
     })
