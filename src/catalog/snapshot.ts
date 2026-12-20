@@ -1930,7 +1930,9 @@ async function queryConstraints(pg: PGlite): Promise<ConstraintRow[]> {
      JOIN pg_namespace n ON n.oid = c.relnamespace
      LEFT JOIN pg_class tc ON tc.oid = con.confrelid
      LEFT JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-     WHERE ${USER_NS};`,
+     WHERE ${USER_NS}
+       -- A constraint trigger's row names a trigger and states no condition on rows.
+       AND con.contype <> 't';`,
   )
   return res.rows
 }
