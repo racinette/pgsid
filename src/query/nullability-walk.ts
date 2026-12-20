@@ -2,6 +2,7 @@ import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
+import { callShape, returnTypeColumns, rowTypeColumns } from './function-columns.js'
 import {
   checkConstraintsProveNotNull,
   checkConstraintsProveNull,
@@ -4530,57 +4531,6 @@ class NullabilityEngine {
     return entry.functionColumns!.map((c) => ({ name: c.name, entry, merged: null }))
   }
 
-  /**
-   * Flatten a JSON_TABLE COLUMNS list. NESTED PATH columns are spliced into
-   * the same output row, so they contribute alongside their siblings.
-   *
-   * Two column kinds are GENERATED rather than extracted, and only those two
-   * are non-null — and only OUTSIDE a NESTED PATH. A regular column is NULL
-   * when its path matches nothing.
-   *
-   * FOR ORDINALITY is a counter. An EXISTS column answers a *predicate*, and
-   * a predicate has no room for "absent": a missing member is `false`, not
-   * NULL (measured). Its one NULL is `UNKNOWN ON ERROR`, which is what the
-   * error behaviour is FOR — `strict $.b[*]` over a document without `b`
-   * raises, and the clause says what to return instead. Every other behaviour
-   * (the default, FALSE, TRUE, ERROR) answers with a boolean or not at all,
-   * so the `on_error` btype is the whole test and the AST carries it verbatim.
-   *
-   * **A NESTED PATH is an OUTER JOIN against the level above it** (sweep-4
-   * finding 5), which is what an ordinality counter inside one cannot survive:
-   * the counter is generated for every row of its OWN path, and PostgreSQL
-   * emits rows that path did not produce. Four ways in, all measured:
-   *
-   *   - a SIBLING nested path — the two are unioned, so a row from `$.a[*]`
-   *     carries NULL in every column of `$.b[*]`, ordinality included;
-   *   - the path matching NOTHING (an empty array, or a key absent from the
-   *     document) — the parent row still comes back, with the counter NULL,
-   *     and this needs no sibling at all;
-   *   - the same one level down: a nested path INSIDE another whose inner
-   *     array is empty for one outer element;
-   *   - either of the above beside an ordinary root column.
-   *
-   * So the boundary is "inside a NESTED PATH", not "has a sibling" — the
-   * sibling reading was the shape the sweep happened to falsify first, and it
-   * is sound only over paths that always match. A ROOT-level counter is not
-   * affected however many NESTED siblings it has: it counts the root's rows
-   * and is present on every one of them (measured).
-   */
-  /**
-   * pg_catalog's record-populating functions: FROM-position calls whose
-   * output shape IS the first argument's composite type. A curated name set
-   * because the property is the anyelement-in/anyelement-out signature
-   * pattern, which no catalog flag isolates; the pg-regress replay is the
-   * census that catches a family member going missing (a new one shows up
-   * as a shape mismatch).
-   */
-  private static readonly POPULATE_RECORD_NAMES = new Set([
-    'json_populate_record',
-    'jsonb_populate_record',
-    'json_populate_recordset',
-    'jsonb_populate_recordset',
-  ])
-
   private collectJsonTableColumns(
     columns: Node[] | undefined,
     out: { name: string; notNull: boolean }[],
@@ -5952,7 +5902,7 @@ class NullabilityEngine {
         const name = this.funcName(fc)
         const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
         if (meta) {
-          const declared = this.columnsForReturnType(meta.returnType, name).map((c) => ({
+          const declared = returnTypeColumns(this.catalog, meta.returnType, name).map((c) => ({
             name: c.name,
             notNull: false,
           }))
@@ -6597,8 +6547,14 @@ class NullabilityEngine {
       // names it after the relation alias when there is one. Composite results
       // keep their own column names, so the alias applies only to the relation.
       const scalarName = loneArm && entry.alias ? entry.alias : name
-      const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
-      if (!meta) {
+      const shape = callShape(
+        this.catalog,
+        this.funcSchema(fc),
+        name,
+        (fc.args ?? []).length,
+        scalarName,
+      )
+      if (shape.kind !== 'function') {
         // `unnest` is a special form twice over. Per ARGUMENT (sweep-1
         // finding 12): one column each, zip-style with NULL padding, named
         // "unnest" in the multi-argument spelling. Per ELEMENT
@@ -6608,7 +6564,7 @@ class NullabilityEngine {
         // five spellings, ROWS FROM and MERGE-source included). A
         // user-defined unnest arrives with metadata and takes the
         // declared-return-type path below instead.
-        if (name === 'unnest' && (fc.args?.length ?? 0) >= 1) {
+        if (shape.kind === 'unnest') {
           const multi = fc.args!.length > 1
           // The single-argument spelling dispatches over THREE pg_catalog
           // rows, and one of them changes the SHAPE: unnest(tsvector) is
@@ -6676,7 +6632,7 @@ class NullabilityEngine {
         // dispatch reads it; a call whose record argument nothing can type
         // REFUSES, because for THESE names the one-column guess is wrong on
         // every valid call — PostgreSQL requires a composite-typed argument.
-        if (NullabilityEngine.POPULATE_RECORD_NAMES.has(name) && (fc.args?.length ?? 0) >= 1) {
+        if (shape.kind === 'populate-record') {
           const types = this.operandTypeSet(fc.args![0]!, scope, depth)
           const single = types?.length === 1 ? splitQualifiedName(types[0]!) : null
           const composite =
@@ -6693,79 +6649,31 @@ class NullabilityEngine {
           )
         }
         // No single candidate means the name is OVERLOADED, and PostgreSQL
-        // picks by argument types the walk cannot compute. The candidates'
-        // SHAPES decide what is safe: when every arity-compatible candidate
-        // yields the same column list, that list holds whichever one runs —
-        // the consensus quantifier the flag rules already use. When they
-        // disagree the shape is unknowable here, and a FROM item that
-        // contributes the WRONG columns is worse than one that refuses
-        // (the dispatch-site rule). Measured: `ov(text) RETURNS SETOF
-        // sku_pair` beside `ov(integer) RETURNS TABLE(a,b,c)` had the
-        // engine emitting ONE column named `ov` against PostgreSQL's three
-        // — and that shape needs no search path, it is two overloads in one
-        // schema.
-        // The shape question is answerable WITHOUT resolving the overload
-        // whenever every candidate agrees — whichever one PostgreSQL picks,
-        // the column list is the same — so ask the full candidate set
-        // first. Arity filtering can only narrow that set, so it is worth
-        // trying only when the full set disagrees; asking it first would
-        // let `resolveFunctionCandidates`' variadic refusal block a shape
-        // that needed no narrowing at all (measured: `vp(VARIADIC text[])`
-        // beside `vp(integer)`, both `SETOF sku_pair`, gave one column
-        // named `vp` against PostgreSQL's two).
-        const shapeOf = (candidate: FunctionInfo) =>
-          this.functionOutputColumns(candidate, scalarName)
-        const agree = (shapes: { name: string; notNull: boolean }[][]): boolean => {
-          const first = shapes[0]!
-          return shapes.every(
-            (s) =>
-              s.length === first.length &&
-              s.every((c, i) => c.name === first[i]!.name && c.notNull === first[i]!.notNull),
-          )
+        // picks by argument types the walk cannot compute. When every
+        // candidate's shape agrees, that list holds whichever one runs — the
+        // consensus quantifier the flag rules already use. Measured: `ov(text)
+        // RETURNS SETOF sku_pair` beside `ov(integer) RETURNS TABLE(a,b,c)`
+        // had the engine emitting ONE column named `ov` against PostgreSQL's
+        // three, and `vp(VARIADIC text[])` beside `vp(integer)`, both `SETOF
+        // sku_pair`, one column against two.
+        if (shape.kind === 'overloads') {
+          push(shape.columns)
+          continue
         }
-        const allCandidates = this.catalog.resolveFunctionShapes(this.funcSchema(fc), name)
-        if (allCandidates.length > 0) {
-          const shapes = allCandidates.map(shapeOf)
-          if (agree(shapes)) {
-            push(shapes[0]!)
-            continue
-          }
-          // Disagreement: narrow to the candidates that accept this
-          // argument count, which is the one resolution step the engine
-          // performs (no type simulation). Null means the narrowing itself
-          // is unsound — a variadic candidate absorbs any count — so there
-          // is nothing left to prove agreement with.
-          const candidates = this.catalog.resolveFunctionCandidates(
-            this.funcSchema(fc),
-            name,
-            (fc.args ?? []).length,
-          )
-          if (candidates && candidates.length > 0) {
-            const narrowed = candidates.map(shapeOf)
-            if (agree(narrowed)) {
-              push(narrowed[0]!)
-              continue
-            }
-          }
-          // A FROM item that contributes the WRONG columns is worse than
-          // one that refuses — the dispatch-site rule.
-          throw new UnsupportedNodeError(
-            'from-item',
-            `overloaded function ${name} whose candidates return different shapes`,
-          )
-        }
+        // A FROM item that contributes the WRONG columns is worse than one
+        // that refuses — the dispatch-site rule.
+        if (shape.kind === 'refused') throw new UnsupportedNodeError('from-item', shape.reason)
         // Unknown to the USER catalog — a pg_catalog function. Those with
         // named output columns are captured by the snapshot (their
         // `pg_get_function_result` says only `SETOF record`), so the shape
         // is known after all: json_each contributes `key` and `value`, not
         // one column called `json_each`.
-        const builtinShape = this.catalog.resolveBuiltinFunctionShape(this.funcSchema(fc), name)
-        if (builtinShape) {
+        if (shape.kind === 'builtin') {
           // The shape is environment, captured; which of its columns can be
           // SQL NULL is not — no catalog flag says so, and it is curated
           // (NON_NULL_BUILTIN_TABLE_COLUMNS), each entry measured.
           const nonNull = NON_NULL_BUILTIN_TABLE_COLUMNS.get(name)
-          const shaped = this.columnsForReturnType(builtinShape, scalarName)
+          const shaped = shape.columns
           push(
             nonNull
               ? shaped.map((c) => ({ ...c, notNull: c.notNull || nonNull.has(c.name) }))
@@ -6809,10 +6717,15 @@ class NullabilityEngine {
       // individually READABLE now — the map is keyed by signature — which is
       // what lets the padding bound ask them ALL and take the weakest answer.
       // A flag is not a question consensus can answer that way.)
-      const declared = this.functionOutputColumns(meta, scalarName)
+      const declared = shape.columns
       push(
         loneArm
-          ? this.refineColumnsFromBody(declared, meta, 0, this.literalArgumentResults(fc, meta))
+          ? this.refineColumnsFromBody(
+              declared,
+              shape.meta,
+              0,
+              this.literalArgumentResults(fc, shape.meta),
+            )
           : declared,
       )
     }
@@ -8114,135 +8027,6 @@ class NullabilityEngine {
   }
 
   /**
-   * Expand a `pg_get_function_result` string into output columns.
-   *
-   * Handles `SETOF x`, `TABLE(a t1, b t2)`, a bare composite/table name, and
-   * a bare scalar type. Anything unrecognised yields a single nullable column
-   * named after the function.
-   */
-  private columnsForReturnType(
-    returnType: string,
-    fnName: string,
-  ): { name: string; notNull: boolean }[] {
-    const type = returnType.replace(/^setof\s+/i, '').trim()
-
-    // RETURNS TABLE(a integer, b text)
-    const tableMatch = /^table\s*\((.*)\)$/is.exec(type)
-    if (tableMatch) {
-      return splitTopLevel(tableMatch[1]!).flatMap((part) => {
-        const def = splitColumnDefinition(part)
-        if (!def) return []
-        // A domain's NOT NULL is part of the type, so it IS enforced here.
-        return [{ name: def.name, notNull: this.isNotNullDomainType(def.type) }]
-      })
-    }
-
-    // RETURNS SETOF <table> / <composite>: the ROW type's columns.
-    const row = this.rowTypeColumns(type)
-    if (row) return row
-
-    // A scalar return type: one column named after the function.
-    return [{ name: fnName, notNull: this.isNotNullDomainType(type) }]
-  }
-
-  /**
-   * The columns of a rendered ROW type — a relation's or a composite's — or
-   * null when the name is neither.
-   *
-   * Constraints do not travel with a row type: a `SETOF order_items` result
-   * carries the column TYPES and none of the table's NOT NULLs. Only a
-   * domain's NOT NULL survives, because that is part of the type.
-   *
-   * An ARRAY of either is not a row type — one column, not N.
-   */
-  private rowTypeColumns(rendered: string): { name: string; notNull: boolean }[] | null {
-    const type = rendered.trim()
-    if (type.endsWith('[]')) return null
-    // The snapshot is taken with an empty search_path, so anything outside
-    // pg_catalog arrives schema-qualified: `SETOF public.order_items`, not
-    // `SETOF order_items`. Resolve against the schema PostgreSQL named rather
-    // than re-deriving it from a search path this code cannot see.
-    // An unqualified name is therefore pg_catalog's, never a relation or a composite of the
-    // deployment's of the same name.
-    const { schema: typeSchema, name: typeBase } = splitQualifiedName(type)
-    if (typeSchema === undefined) return null
-
-    const table = this.catalog.resolveTable(typeSchema, typeBase)
-    if (table) {
-      return table.columns.map((col) => {
-        const oid = this.catalog.resolveColumnTypeOid(table.schema, table.name, col)
-        return { name: col, notNull: oid != null && this.catalog.isNotNullDomain(oid) }
-      })
-    }
-
-    const composite = this.catalog.resolveCompositeType(typeSchema, typeBase)
-    return composite
-      ? composite.fields.map((f) => ({
-          name: f.name,
-          notNull: this.catalog.isNotNullDomain(f.typeOid),
-        }))
-      : null
-  }
-
-  /**
-   * A function's FROM-position column list, read from its declared OUTPUT
-   * PARAMETERS where it has them and from the rendered return type where it
-   * does not.
-   *
-   * `pg_get_function_result` is a lossy rendering of what a function emits,
-   * and the losses are not exotic:
-   *
-   *   - a function declared with OUT parameters renders `SETOF record` (or
-   *     just the type, or nothing at all when there is no RETURNS clause),
-   *     so `f(OUT a int, OUT b text)` looked like one column named `f`
-   *     against PostgreSQL's `a, b` — measured, and the same defect
-   *     `queryBuiltinTableFunctions` was built to fix for BUILTINS, left
-   *     standing for user functions;
-   *   - `RETURNS TABLE(x <composite>)` with ONE column is a function whose
-   *     row type IS that composite, so PostgreSQL emits the composite's
-   *     FIELDS where the rendering says one column named `x`.
-   *
-   * `proargmodes`/`proargnames`/`proallargtypes` say all of it, and the
-   * snapshot has captured them all along. A single output column carries the
-   * function's whole row type, which is why it expands rather than standing
-   * on its own; two or more are the column list directly.
-   *
-   * A bare table alias does NOT rename a named output column (measured:
-   * `SELECT * FROM f() z` keeps `a`) — only an explicit column alias list
-   * does, which the caller applies positionally afterwards. `scalarName` is
-   * therefore consulted only where the function has no named outputs at all.
-   */
-  private functionOutputColumns(
-    meta: FunctionInfo,
-    scalarName: string,
-  ): { name: string; notNull: boolean }[] {
-    const outs = meta.args.filter(
-      (a) => a.mode === 'out' || a.mode === 'table' || a.mode === 'inout',
-    )
-    if (outs.length === 0 || (outs.length === 1 && !outs[0]!.name)) {
-      return this.columnsForReturnType(meta.returnType, scalarName)
-    }
-    if (outs.length === 1) {
-      const only = outs[0]!
-      return (
-        this.rowTypeColumns(only.typeName) ?? [
-          { name: only.name, notNull: this.catalog.isNotNullDomain(only.typeOid) },
-        ]
-      )
-    }
-    // Two or more OUT positions are two or more COLUMNS whether or not the
-    // author named them — `f(out int, out int)` is PostgreSQL's column1,
-    // column2, and collapsing to the declared `record` emitted ONE column
-    // (the pg-regress replay's plpgsql ret_query1 crop: engine 1, PostgreSQL
-    // 2). An unnamed position keeps the engine's empty-name convention; the
-    // consumer's RowDescription names it, per position, as everywhere else.
-    return outs.map((a) => ({
-      name: a.name ?? '',
-      notNull: this.catalog.isNotNullDomain(a.typeOid),
-    }))
-  }
-
-  /**
    * A FROM item's column list with every flag cleared when the call behind it
    * can SHORT-CIRCUIT — see `callCanShortCircuit`. The row such a call emits
    * is all NULLs, whatever the declaration or the body says.
@@ -8265,12 +8049,6 @@ class NullabilityEngine {
     )
     if (!shortCircuits) return cols
     return cols.map((c) => ({ name: c.name, notNull: false }))
-  }
-
-  /** Whether a type name as printed by PostgreSQL is a NOT NULL domain. */
-  private isNotNullDomainType(typeName: string): boolean {
-    const { schema, name } = splitQualifiedName(typeName.replace(/\[\]$/, '').trim())
-    return this.catalog.isNotNullDomainByName(schema, name)
   }
 
   /**
@@ -14265,9 +14043,9 @@ class NullabilityEngine {
     if (outs.length === 0 || outs.some((a) => !a.name)) {
       const type = meta.returnType.replace(/^setof\s+/i, '').trim()
       if (/^table\s*\(/is.test(type)) return false
-      return this.rowTypeColumns(type) !== null
+      return rowTypeColumns(this.catalog, type) !== null
     }
-    if (outs.length === 1) return this.rowTypeColumns(outs[0]!.typeName) !== null
+    if (outs.length === 1) return rowTypeColumns(this.catalog, outs[0]!.typeName) !== null
     return false
   }
 
@@ -15156,74 +14934,6 @@ function combineSetOpColumn(left: boolean, right: boolean, op: string | undefine
  */
 function sameNullability(a: OutputNullability[], b: OutputNullability[]): boolean {
   return a.length === b.length && a.every((c, i) => c.notNull === b[i]!.notNull)
-}
-
-/**
- * Split a comma-separated type list on top-level commas only, so that
- * `numeric(10,2)` inside `TABLE(a numeric(10,2), b text)` stays intact —
- * and so that a QUOTED identifier does too. PostgreSQL renders these names
- * with `quote_ident`, and a quoted one may contain anything: `TABLE("a,b"
- * integer, "c)d" text, "e""f" text)` is a faithful rendering (measured), so
- * commas and brackets inside quotes are text, not structure.
- */
-function splitTopLevel(input: string): string[] {
-  const out: string[] = []
-  let depth = 0
-  let start = 0
-  let quoted = false
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]
-    if (ch === '"') {
-      // `""` is an escaped quote inside a quoted identifier; skipping the
-      // pair leaves the state unchanged either way.
-      if (quoted && input[i + 1] === '"') i++
-      else quoted = !quoted
-    } else if (quoted) continue
-    else if (ch === '(' || ch === '[') depth++
-    else if (ch === ')' || ch === ']') depth--
-    else if (ch === ',' && depth === 0) {
-      out.push(input.slice(start, i))
-      start = i + 1
-    }
-  }
-  out.push(input.slice(start))
-  return out
-}
-
-/**
- * Split one `TABLE(…)` part into its column NAME and its type text.
- *
- * The name is an identifier, not "everything up to the first space"
- * (adversarial-3 finding 7): `pg_get_function_result` quotes any name that
- * needs it, so `"my col" integer` split at the first space yielded `"my`,
- * and `"Upper" text` — quoted for its case, with no space inside — kept its
- * quote characters. Both are arity-preserving, which is why only an ordered
- * NAME comparison could see them. Returns null for a part with no type
- * text, which the caller drops as it always has.
- */
-function splitColumnDefinition(part: string): { name: string; type: string } | null {
-  const s = part.trim()
-  if (!s.startsWith('"')) {
-    const gap = s.indexOf(' ')
-    return gap < 0 ? null : { name: s.slice(0, gap), type: s.slice(gap + 1).trim() }
-  }
-  let name = ''
-  let i = 1
-  for (; i < s.length; i++) {
-    if (s[i] !== '"') {
-      name += s[i]
-      continue
-    }
-    if (s[i + 1] === '"') {
-      name += '"'
-      i++
-      continue
-    }
-    i++
-    break
-  }
-  const type = s.slice(i).trim()
-  return type ? { name, type } : null
 }
 
 /** Shared empty set — most scopes have no grouping-set columns. */

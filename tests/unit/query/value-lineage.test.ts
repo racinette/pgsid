@@ -600,25 +600,83 @@ describe('value lineage', () => {
     )
   })
 
-  it('binds a function in FROM only by the column names the query gives it', async () => {
-    const trace = async (sql: string) => {
-      await pg.describeQuery(sql)
-      return analyzeValueLineage((await parseSql(sql)).stmts![0]!.stmt!, catalog)
-    }
-    // jsonb_each declares a column `key`, which events also has.
-    expect(
-      await trace(
+  it('binds a function in FROM by the columns PostgreSQL gives it', async () => {
+    const db = await PGlite.create()
+    try {
+      await db.exec(readFileSync(join(fixtureDir, 'schema.sql'), 'utf8'))
+      await db.exec(`
+        CREATE TYPE public.pair AS (a integer, b text);
+        CREATE FUNCTION public.pairs_of(n integer) RETURNS SETOF public.pair
+          LANGUAGE sql AS $$ SELECT n, 'x' $$;
+        CREATE FUNCTION public.counted(n integer) RETURNS TABLE(n integer, label text)
+          LANGUAGE sql AS $$ SELECT n, 'x' $$;
+        CREATE FUNCTION public.ov(t text) RETURNS SETOF public.pair
+          LANGUAGE sql AS $$ SELECT 1, t $$;
+        CREATE FUNCTION public.ov(i integer) RETURNS TABLE(a integer, b integer, c integer)
+          LANGUAGE sql AS $$ SELECT i, i, i $$;
+        CREATE FUNCTION public.anon(OUT integer, OUT text) LANGUAGE sql AS $$ SELECT 1, 'x' $$;
+      `)
+      const functionCatalog = await buildNullabilityCatalog(await snapshotCatalog(db), {
+        searchPath: ['public'],
+      })
+      const trace = async (sql: string) => {
+        const described = (await db.describeQuery(sql)).resultFields.map((field) => field.name)
+        const statement = (await parseSql(sql)).stmts![0]!.stmt!
+        try {
+          return [sql, described, analyzeValueLineage(statement, functionCatalog)] as const
+        } catch (error) {
+          return [sql, described, (error as Error).message] as const
+        }
+      }
+      const traced = [
+        "SELECT * FROM jsonb_each('{}'::jsonb)",
+        'SELECT * FROM generate_series(1, 2)',
+        'SELECT * FROM generate_series(1, 2) AS g',
+        'SELECT * FROM generate_series(1, 2) AS g(n)',
+        "SELECT * FROM unnest('{1}'::integer[], '{a}'::text[])",
+        "SELECT * FROM unnest('{1}'::integer[], '{a}'::text[]) AS u",
+        "SELECT * FROM unnest('{1}'::integer[]) WITH ORDINALITY AS u",
+        'SELECT * FROM unnest(\'{"(1,a)"}\'::public.pair[])',
+        "SELECT * FROM unnest('a b'::tsvector)",
+        'SELECT * FROM public.pairs_of(1)',
+        'SELECT * FROM public.counted(1) AS c(x)',
+        "SELECT * FROM ROWS FROM (generate_series(1, 2), jsonb_each('{}'::jsonb))",
+        "SELECT * FROM jsonb_populate_record(NULL::public.pair, '{}')",
+        "SELECT * FROM jsonb_to_record('{}') AS r(x integer, y text)",
+        'SELECT * FROM public.counted(1) NATURAL JOIN public.counted(2) AS d',
+        'SELECT e.id, k.* FROM public.events AS e, jsonb_each(e.payload) AS k',
+      ]
+      const claimed: unknown[] = []
+      const expectedNames: unknown[] = []
+      for (const sql of traced) {
+        const [, described, outputs] = await trace(sql)
+        claimed.push([sql, typeof outputs === 'string' ? outputs : outputs.map((o) => o.name)])
+        expectedNames.push([sql, described])
+      }
+      expect(claimed).toEqual(expectedNames)
+      // jsonb_each declares a column `key`, which events also has.
+      const [, , shadowed] = await trace(
         'SELECT (SELECT key FROM jsonb_each(payload) LIMIT 1) AS member FROM public.events',
-      ),
-    ).toEqual([{ name: 'member', value: { kind: 'unknown', resolvedType: null } }])
-    expect(
-      (
-        await trace('SELECT r.* FROM public.events, jsonb_to_record(payload) AS r(actor jsonb)')
-      ).map((output) => [output.name, output.value.kind]),
-    ).toEqual([['actor', 'transform']])
-    await expect(trace("SELECT * FROM jsonb_each('{}'::jsonb)")).rejects.toThrow(
-      'Unsupported value-lineage shape: star-over-partial-relation',
-    )
+      )
+      expect(shadowed).toMatchObject([
+        { name: 'member', value: { kind: 'transform', operation: { nodeType: 'RangeFunction' } } },
+      ])
+      // Overloads that disagree, OUT parameters PostgreSQL numbers, and an operand that is no
+      // array leave the columns to the query's own names.
+      for (const sql of [
+        'SELECT * FROM public.ov(1)',
+        'SELECT * FROM public.anon()',
+        "SELECT * FROM unnest('{[1,2]}'::int4multirange)",
+      ]) {
+        expect((await trace(sql))[2]).toBe(
+          'Unsupported value-lineage shape: star-over-partial-relation',
+        )
+      }
+      const [, , named] = await trace('SELECT x FROM public.ov(1) AS o(x)')
+      expect(typeof named === 'string' ? named : named.map((output) => output.name)).toEqual(['x'])
+    } finally {
+      await db.close()
+    }
   })
 
   it('does not call a same-spelled user operator JSON access', async () => {

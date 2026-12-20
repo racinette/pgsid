@@ -1,6 +1,7 @@
 import { quotedIdentifier } from '../catalog/type-lookup.js'
 import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
+import { callShape, rowTypeColumns, type FunctionColumnsCatalog } from './function-columns.js'
 import type { ResolvedTable } from './types.js'
 
 export interface DatabaseColumn {
@@ -122,7 +123,7 @@ export interface WriteValueLineage {
   partial: boolean
 }
 
-export interface ValueLineageCatalog {
+export interface ValueLineageCatalog extends FunctionColumnsCatalog {
   resolveTable(schema: string | undefined, name: string): ResolvedTable | null
   viewAsts: ReadonlyMap<string, Node>
   resolveColumnTypeName(schema: string, table: string, column: string): string | null
@@ -225,6 +226,16 @@ const qualifiedName = (nodes: unknown[] | undefined): QualifiedName => {
 
 const partialScope = (scope: Scope): boolean =>
   [...scope.bindings.values()].some((binding) => binding.partial)
+
+interface FuncCallNode {
+  funcname?: Node[]
+  args?: Node[]
+}
+
+const columnDefinitionNames = (definitions: readonly Node[]): (string | null)[] =>
+  definitions.map(
+    (definition) => (definition as { ColumnDef?: { colname?: string } }).ColumnDef?.colname ?? null,
+  )
 
 interface RangeFunctionNode {
   functions?: Node[]
@@ -1149,12 +1160,14 @@ class ValueLineageAnalyzer {
     throw new UnsupportedValueLineageError(nodeTag(node))
   }
 
-  // A function in FROM is bound by the column names the query gives it. Its other columns, named by
-  // its declaration, stay unnamed here: a reference to one is unknown, and so is `*` over it.
+  // A function in FROM is bound by the columns its declaration gives it, renamed by the alias's
+  // column list. A call whose columns the declaration does not settle is bound only by the names
+  // the query gives it: a reference to any other column is unknown, and so is `*` over it.
   private bindRangeFunction(range: RangeFunctionNode, scope: Scope): BoundColumn[] {
-    const calls = (range.functions ?? []).map(
-      (item) => ((item as { List?: { items?: Node[] } }).List?.items ?? [])[0],
+    const arms = (range.functions ?? []).map(
+      (item) => (item as { List?: { items?: Node[] } }).List?.items ?? [],
     )
+    const calls = arms.map((items) => items[0])
     const inputs = calls.flatMap((call) =>
       call ? [this.analyzeExpression(call, scope).value] : [],
     )
@@ -1164,21 +1177,91 @@ class ValueLineageAnalyzer {
       inputs,
       resolvedType: null,
     }
-    const definitions = (range.coldeflist ?? []).map(
-      (definition) => (definition as { ColumnDef?: { colname?: string } }).ColumnDef?.colname,
-    )
-    const defined = range.coldeflist !== undefined && !range.ordinality
-    const names = defined ? definitions : (range.alias?.colnames ?? []).map(stringNode)
-    const columns = names.flatMap((name) => (name ? [{ name, value }] : []))
     const call = calls.length === 1 ? (calls[0] as { FuncCall?: { funcname?: Node[] } }) : null
     const alias = range.alias?.aliasname ?? qualifiedName(call?.FuncCall?.funcname).name
+    const declared = this.rangeFunctionColumns(range, arms, scope)
+    const aliases = (range.alias?.colnames ?? []).map(stringNode)
+    const names = declared
+      ? declared.map((name, index) => aliases[index] ?? name)
+      : range.coldeflist !== undefined && !range.ordinality
+        ? columnDefinitionNames(range.coldeflist)
+        : aliases
+    const columns = names.flatMap((name) => (name ? [{ name, value }] : []))
     scope.bindings.set(alias, {
       alias,
       explicitAlias: range.alias !== undefined,
       columns,
-      ...(defined && columns.length === names.length ? {} : { partial: true }),
+      ...(declared ||
+      (range.coldeflist !== undefined && !range.ordinality && columns.length === names.length)
+        ? {}
+        : { partial: true }),
     })
     return columns
+  }
+
+  // The column names of a function in FROM, or null when they depend on something unknown here.
+  private rangeFunctionColumns(
+    range: RangeFunctionNode,
+    arms: readonly (readonly Node[])[],
+    scope: Scope,
+  ): string[] | null {
+    // A lone function returning a scalar takes the relation's alias as its column name. Two or more
+    // in one ROWS FROM take their function names.
+    const lone = arms.length === 1
+    const names: string[] = []
+    for (const items of arms) {
+      const definitions =
+        (items[1] as { List?: { items?: Node[] } } | undefined)?.List?.items ??
+        (lone ? range.coldeflist : undefined)
+      if (definitions) {
+        const defined = columnDefinitionNames(definitions)
+        if (defined.some((name) => name === null)) return null
+        names.push(...(defined as string[]))
+        continue
+      }
+      const call = (items[0] as { FuncCall?: FuncCallNode } | undefined)?.FuncCall
+      if (!call) return null
+      const { schema, name } = qualifiedName(call.funcname)
+      const args = call.args ?? []
+      const scalarName = lone && range.alias?.aliasname ? range.alias.aliasname : name
+      const shape = callShape(this.catalog, schema, name, args.length, scalarName)
+      if (shape.kind === 'scalar') names.push(scalarName)
+      else if (shape.kind === 'unnest') {
+        const columns = this.unnestColumns(args, scope, scalarName)
+        if (!columns) return null
+        names.push(...columns)
+      } else if (shape.kind === 'populate-record') {
+        const type = this.analyzeExpression(args[0]!, scope).value.resolvedType
+        const fields = type === null ? null : rowTypeColumns(this.catalog, type)
+        if (!fields) return null
+        names.push(...fields.map((field) => field.name))
+      } else if (shape.kind === 'refused') return null
+      else {
+        // An unnamed OUT parameter is named by PostgreSQL's own numbering, which this does not model.
+        if (shape.columns.some((column) => column.name === '')) return null
+        names.push(...shape.columns.map((column) => column.name))
+      }
+    }
+    if (range.ordinality) names.push('ordinality')
+    return names
+  }
+
+  // `unnest` gives one column per array argument, named `unnest` beside another argument and by
+  // the scalar name alone, and a composite element expands to its fields. A lone tsvector gives
+  // the lexeme row. Any other argument type, or one this analysis cannot type, leaves the columns
+  // unknown.
+  private unnestColumns(args: readonly Node[], scope: Scope, scalarName: string): string[] | null {
+    const names: string[] = []
+    for (const arg of args) {
+      const type = this.analyzeExpression(arg, scope).value.resolvedType
+      if (type === 'tsvector' && args.length === 1) return ['lexeme', 'positions', 'weights']
+      if (type === null || !type.endsWith('[]')) return null
+      const fields = rowTypeColumns(this.catalog, type.slice(0, -2))
+      names.push(
+        ...(fields ? fields.map((field) => field.name) : [args.length > 1 ? 'unnest' : scalarName]),
+      )
+    }
+    return names
   }
 
   private relationColumns(relation: ResolvedTable): BoundColumn[] {
