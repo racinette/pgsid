@@ -37,6 +37,6 @@ process.on('message', async ({ id, sql, params, op }) => {
       rows: result.rows,
     })
   } catch (e) {
-    process.send({ id, ok: false, error: e?.message ?? String(e) })
+    process.send({ id, ok: false, error: e?.message ?? String(e), code: e?.code })
   }
 })

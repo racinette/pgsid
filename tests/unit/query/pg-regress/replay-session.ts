@@ -17,15 +17,17 @@ import type { PGlite } from '@electric-sql/pglite'
 // DATABASE; the replay counts it, reboots, and abandons the file rather than
 // pretending the accumulated state survived.
 //
-// `asPGlite()` is the piece the snapshot needs: `snapshotCatalog(pg)` only
-// ever calls `pg.query(sql)`, so a duck-typed shim that forwards queries over
-// the channel lets the capture run on the MAIN process against the child's
-// database, under the same watchdog as every other call.
+// `asPGlite()` is the piece the snapshot needs: a duck-typed shim that forwards
+// `query`, `exec` and a transaction over the channel lets the capture run on
+// the MAIN process against the child's database, under the same watchdog as
+// every other call. A failure keeps PostgreSQL's SQLSTATE, which the capture
+// reads to tell whether a transaction is open.
 // ---------------------------------------------------------------------------
 
 export interface ReplayResult {
   ok: boolean
   error?: string
+  code?: string
   fields?: string[]
   rows?: unknown[]
 }
@@ -150,19 +152,41 @@ export async function createReplaySession(): Promise<ReplaySession> {
       return killedSql
     },
     asPGlite(): PGlite {
-      const shim = {
-        query: async (sql: string, params?: unknown[]) => {
-          const r = await call(sql, 'query', DEFAULT_TIMEOUT_MS, params)
-          if (!r.ok) throw new Error(r.error ?? 'replay query failed')
-          return { rows: r.rows ?? [], fields: (r.fields ?? []).map((name) => ({ name })) }
-        },
-        exec: async (sql: string) => {
-          const r = await call(sql, 'exec', DEFAULT_TIMEOUT_MS)
-          if (!r.ok) throw new Error(r.error ?? 'replay exec failed')
-          return []
-        },
+      const failure = (r: ReplayResult, fallback: string): Error =>
+        Object.assign(new Error(r.error ?? fallback), r.code ? { code: r.code } : {})
+      const query = async (sql: string, params?: unknown[]) => {
+        const r = await call(sql, 'query', DEFAULT_TIMEOUT_MS, params)
+        if (!r.ok) throw failure(r, 'replay query failed')
+        return { rows: r.rows ?? [], fields: (r.fields ?? []).map((name) => ({ name })) }
       }
-      return shim as unknown as PGlite
+      const exec = async (sql: string) => {
+        const r = await call(sql, 'exec', DEFAULT_TIMEOUT_MS)
+        if (!r.ok) throw failure(r, 'replay exec failed')
+        return []
+      }
+      const transaction = async <T>(
+        body: (tx: {
+          query: typeof query
+          exec: typeof exec
+          rollback(): Promise<void>
+        }) => Promise<T>,
+      ): Promise<T> => {
+        let ended = false
+        const rollback = async () => {
+          ended = true
+          await exec('ROLLBACK')
+        }
+        await exec('BEGIN')
+        try {
+          const result = await body({ query, exec, rollback })
+          if (!ended) await exec('COMMIT')
+          return result
+        } catch (error) {
+          if (!ended) await exec('ROLLBACK')
+          throw error
+        }
+      }
+      return { query, exec, transaction } as unknown as PGlite
     },
     async close() {
       closed = true
