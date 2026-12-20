@@ -353,6 +353,10 @@ Where validation runs:
   the NUL byte needs `serverEncoding` declared too, in every target. Otherwise
   the statement is sent, and the server's error comes back as an SQL error
   naming no parameter.
+- Parameters are read before sending only by a query that runs a check, since
+  the server reads every parameter before it evaluates any constraint. A query
+  that runs none is sent as it is, whatever is declared, and a parameter the
+  server cannot read comes back as an SQL error naming no parameter.
 - The schema output's validators can be called directly in every target.
 
 Limits:
