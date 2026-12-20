@@ -133,6 +133,29 @@ describe('parseQueryFile', () => {
     expect(parsed.queries.map((query) => query.name)).toEqual(['Literal'])
   })
 
+  it('ends a statement at its last token, leaving comments after it to no query', async () => {
+    const parsed = await parsedFile(
+      [
+        '-- name: First :many',
+        'SELECT 1 -- kept, the statement goes on',
+        '  AS one;',
+        '',
+        '-- About Second.',
+        '/* Also about Second. */',
+        '-- name: Second :many',
+        'SELECT 2',
+        '-- After Second.',
+      ].join('\n'),
+    )
+    expect(parsed.queries.map((query) => query.sql)).toEqual([
+      'SELECT 1 -- kept, the statement goes on\n  AS one;',
+      'SELECT 2',
+    ])
+    expect(await parseFailure('-- name: Comment :one\n-- Only a comment.\n')).toMatchObject({
+      code: 'empty-query',
+    })
+  })
+
   it('rejects duplicate names, empty blocks, multiple statements, and bare SQL', async () => {
     const cases = [
       {

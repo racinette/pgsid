@@ -269,8 +269,9 @@ export async function parseQueryFile(
     names.set(normalizedName, annotation)
 
     const next = annotations[index + 1]
-    const range = trimSqlRange(
+    const range = statementRange(
       source,
+      tokens,
       lineEnd(source, annotation.end),
       next?.start ?? source.length,
     )
@@ -536,6 +537,22 @@ const lineEnd = (source: Buffer, start: number): number => {
   if (source[cursor] === 0x0d) cursor++
   if (source[cursor] === 0x0a) cursor++
   return cursor
+}
+
+// Comments after a statement's last token are about whatever follows, such as the next query.
+const statementRange = (
+  source: Buffer,
+  tokens: readonly ScanToken[],
+  start: number,
+  end: number,
+): { start: number; end: number } => {
+  let last = start
+  for (const token of tokens) {
+    if (token.start < start || token.end > end) continue
+    if (token.tokenName === 'SQL_COMMENT' || token.tokenName === 'C_COMMENT') continue
+    last = Math.max(last, token.end)
+  }
+  return trimSqlRange(source, start, last)
 }
 
 const trimSqlRange = (
