@@ -121,10 +121,17 @@ appear anywhere, any number of times. One rejecting site makes it not-null: a
 single domain-typed use decides the parameter's type for every use, and no
 other site can un-raise a raise.
 
-**There is no guard analysis on the input side at all.** Bind-time rejection
-was measured guard-immune, and execution-time sites are write targets, which
-cannot be guarded. This makes the input fold strictly simpler than the output
-walk's expression analysis.
+**A write's row filter is the one guard on the input side.** An
+execution-time site in a SET runs only for a row the filter keeps: an
+UPDATE's WHERE, a MERGE arm's condition, an ON CONFLICT arm's WHERE. A set of
+parameters whose NULLs keep that filter from being true writes no row, so it
+rejects nothing there. Bind-time rejection stays guard-immune, and parse order
+decides which of the two an assignment into a domain column is. PostgreSQL
+types a parameter at its first use, and it analyses an UPDATE's WHERE and a
+MERGE arm's condition before the SET, so a parameter the filter reads is
+already typed and is coerced to the domain per row written. ON CONFLICT DO
+UPDATE analyses its SET first: the domain types the parameter, and Bind
+rejects NULL whatever the filter would do.
 
 **Arguments are computed first**, because the dependency runs one way: no
 argument fact depends on output nullability, but output claims can consume

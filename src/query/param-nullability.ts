@@ -813,6 +813,16 @@ function aliasContextOf(
   return ctx.size ? ctx : undefined
 }
 
+/** Whether binding NULL to every parameter of an implicant writes no row. */
+type Unwritten = (implicant: readonly number[]) => boolean
+
+/** A row filter that cannot be true with every member of one of these sets NULL writes no row
+ *  then, so a rejection needing all of them NULL never runs. */
+function unwrittenBy(filtered: Implicants): Unwritten {
+  return (implicant) =>
+    filtered.some((set) => set.length > 0 && set.every((number) => implicant.includes(number)))
+}
+
 /** Value-flow (mechanism C) into a rejecting site: everything but a direct
  *  ParamRef, which its caller has already handled as A or B. */
 function rejectFlow(
@@ -820,7 +830,7 @@ function rejectFlow(
   expr: Node | undefined,
   ctx?: AliasContext,
   target?: WriteTarget,
-  deadParams?: ReadonlySet<number>,
+  unwritten?: Unwritten,
 ): void {
   // Value flow is evaluated, so a never-executed subtree flows nothing.
   if (c.bindOnly) return
@@ -830,7 +840,7 @@ function rejectFlow(
     // static always-raise, not a parameter fact: no binding avoids it, so
     // there is nothing to claim about any parameter.
     if (implicant.length === 0) continue
-    if (implicant.some((number) => deadParams?.has(number))) continue
+    if (unwritten?.(implicant)) continue
     if (implicant.length === 1) reject(c, implicant[0]!, 'flow')
     else c.jointRejected.push(implicant)
   }
@@ -1355,7 +1365,14 @@ function checkSetClause(
   ctx?: AliasContext,
   target?: WriteTarget,
   rowQual?: Node,
+  // Whether PostgreSQL analyses the filter before the SET, so the filter's use of a parameter types
+  // it rather than the target column's domain.
+  rowQualFirst = true,
 ): void {
+  // A SET runs only for a row the filter passes.
+  const unwritten = unwrittenBy(
+    rowQual ? predicateCannotBeTrueBy(rowQual, c.catalog, ctx, target) : [],
+  )
   for (const item of targetList ?? []) {
     const rt = (item as { ResTarget?: { name?: string; val?: Node } }).ResTarget
     if (!rt?.name || !rt.val) continue
@@ -1374,13 +1391,18 @@ function checkSetClause(
       // NULL to a claimed-nullable parameter raised.
       const m = mechanism === 'domain' ? 'constraint' : mechanism
       const num = paramNumberOf(def)
-      if (num !== null) reject(c, num, m)
-      else rejectFlow(c, def, ctx, target)
+      if (num !== null) {
+        if (!unwritten([num])) reject(c, num, m)
+      } else rejectFlow(c, def, ctx, target, unwritten)
       continue
     }
     const num = paramNumberOf(selected)
-    if (num !== null) reject(c, num, mechanism)
-    else rejectFlow(c, selected, ctx, target)
+    if (num !== null) {
+      // A parameter the SET types as a domain rejects NULL at Bind, before any row is filtered.
+      if ((mechanism === 'domain' && !rowQualFirst) || !unwritten([num])) {
+        reject(c, num, mechanism)
+      }
+    } else rejectFlow(c, selected, ctx, target, unwritten)
   }
 }
 
@@ -1440,7 +1462,9 @@ function checkInsert(
     select?.['fromClause'] as Node[] | undefined,
     modifyingCteColumns(stmt.withClause),
   )
-  const deadParams = insertSelectDeadParams(c, stmt.withClause, select)
+  const unwritten = unwrittenBy(
+    [...insertSelectDeadParams(c, stmt.withClause, select)].map((number) => [number]),
+  )
 
   const rejectAt = (position: number, val: Node | undefined): void => {
     const column = target.columns[position]
@@ -1449,8 +1473,8 @@ function checkInsert(
     if (!mechanism) return
     const num = paramNumberOf(val)
     if (num !== null) {
-      if (!deadParams.has(num)) reject(c, num, mechanism)
-    } else rejectFlow(c, val, sourceCtx, undefined, deadParams)
+      if (!unwritten([num])) reject(c, num, mechanism)
+    } else rejectFlow(c, val, sourceCtx, undefined, unwritten)
   }
 
   if (select) {
@@ -1486,6 +1510,7 @@ function checkInsert(
         alias: stmt.relation?.alias?.aliasname ?? stmt.relation?.relname ?? target.table,
       },
       stmt.onConflictClause.whereClause,
+      false,
     )
   }
 }
