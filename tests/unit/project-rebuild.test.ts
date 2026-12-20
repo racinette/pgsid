@@ -19,7 +19,7 @@ SELECT amount, state, size, area FROM items;`
 
 const initial: Inputs = {
   config: `
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [queries/*.sql]
         typecheck: { plpgsql: false }

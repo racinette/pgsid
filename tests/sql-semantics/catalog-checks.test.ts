@@ -154,7 +154,9 @@ describe('catalog CHECK lowering', () => {
       [],
       [],
       catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+      ),
       undefined,
       'check-rust-production',
     )
@@ -744,7 +746,9 @@ func TestMixedChecks(t *testing.T) {
         [],
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'case-checks',
       )
@@ -842,7 +846,9 @@ func TestMixedChecks(t *testing.T) {
         [],
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'unsupported-checks',
       ).checks
@@ -889,7 +895,9 @@ func TestMixedChecks(t *testing.T) {
         [],
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'catalog-check',
       )
@@ -997,7 +1005,9 @@ func main() {
         [],
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'entity-check',
       )
@@ -1064,7 +1074,7 @@ func main() {
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'regulated')!
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    go:\n      nulls: structs\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      nulls: structs\n',
     )
     const context = createGoTypeContext('example.com/typed', config, catalog, 'public')
     const checks = renderGoSchemaCheckArtifacts(
@@ -1084,7 +1094,9 @@ func main() {
       catalog.domains,
       [handle],
       catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+      ),
       undefined,
       'example.com/typed/standalone',
     )
@@ -1231,7 +1243,7 @@ func TestPartialCheckInputs(t *testing.T) {
       resultHash: 'insert',
     } as QueryAnalysisItem
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    typescript: {}\n    go: {}\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript: {}\n    go: {}\n',
     )
     const typescript = renderTypescriptQueryArtifacts([item], config, {}, { catalog })
     expect(typescript.diagnostics).toEqual([])

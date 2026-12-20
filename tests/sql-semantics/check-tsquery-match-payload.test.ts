@@ -666,7 +666,7 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
         [],
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n',
         ),
         undefined,
         'tsvector-public',

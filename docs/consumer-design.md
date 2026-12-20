@@ -30,17 +30,22 @@ Multi-schema is reached through the search path and qualification rather than
 through config structure. Running without an external database server is a
 constraint, not a default posture.
 
-**Migration ordering and identity.** The schema entry is an ORDERED LIST of
-single-directory entries, each a literal path or a literal directory with a
-filename glob — no glob characters in the directory part, no separators in the
-glob part. Entries apply in written order, files within an entry sort
-lexicographically, and a file matched twice is a config error.
+**Migration ordering and identity.** The migrations are an ORDERED LIST of
+sources, each naming the tool that runs its files. The tool, not pgsid, owns
+which files are migrations, their order, and which part of a file sets the
+schema up, so a source reproduces that tool's reading and refuses what the
+tool would refuse; a generic reading guesses, and a wrong guess applies a
+rollback or misorders a schema silently. Only tools whose files are PostgreSQL
+SQL are supported: a file a tool rewrites before running it, through a template
+or a substitution, has no text pgsid can apply. One tool, plain SQL, applies
+whole files in path order, for layouts no migrator owns.
 
-This keeps the one genuinely ambiguous case — ordering ACROSS sources —
-explicit in the file, and covers both the baseline-dump-then-migrations and
-extensions-preamble layouts. Any migration change, including editing an old
-file, means rebuild: schema is a FOLD over the ordered list, so there is no
-such thing as a partial reapply. Down-migrations are simply never matched.
+Sources apply in written order, which keeps the one genuinely ambiguous case —
+ordering ACROSS sources — explicit in the file, and covers both the
+baseline-dump-then-migrations and extensions-preamble layouts. Any migration
+change, including editing an old file, means rebuild: schema is a FOLD over the
+ordered list, so there is no such thing as a partial reapply. A file in two
+sources is a config error.
 
 Cross-directory timestamp interleaving is out of scope: if the services'
 schemas are independent any order works, and if they are not, no config syntax
@@ -240,10 +245,6 @@ clause is fragile and silent.
 **A macro namespace of our own.** The dialect needs annotations and named
 parameters, nothing else. Adopting the macro SHAPE without its reasons would
 be cargo cult.
-
-**Negation in schema entries.** The filename glob already selects; negation
-was carrying multi-migrator generality the single-directory grammar
-deliberately dropped.
 
 **A config file that executes code.** Config is an input to a pure graph, and
 executing user code to obtain it punctures hashing, invalidation and watch.

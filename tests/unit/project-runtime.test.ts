@@ -35,7 +35,9 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-const project = async (options: { jsonSchema?: boolean; schemaCodegen?: boolean } = {}) => {
+const project = async (
+  options: { jsonSchema?: boolean; schemaCodegen?: boolean; migrations?: string } = {},
+) => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-'))
   roots.push(root)
   await Promise.all([
@@ -46,7 +48,7 @@ const project = async (options: { jsonSchema?: boolean; schemaCodegen?: boolean 
   await writeFile(
     join(root, 'pgsid.yaml'),
     `
-      schema: migrations/*.sql
+      migrations: ${options.migrations ?? '[{ tool: sql, paths: [migrations/*.sql] }]'}
       ${
         options.jsonSchema
           ? `types:
@@ -351,7 +353,7 @@ describe('ProjectRuntime', () => {
       ),
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   typecheck: { plpgsql: false }
   codegen:
@@ -393,27 +395,39 @@ sql:
     await expect(failure).rejects.toBeInstanceOf(ConfigError)
   })
 
-  it('applies numbered migrations by number, without their rollbacks', async () => {
-    const root = await project()
+  it("applies each tool's migrations in its order, without their rollbacks", async () => {
+    const root = await project({
+      migrations:
+        '[{ tool: goose, dir: goose }, { tool: dbmate, dir: dbmate }, { tool: golang-migrate, dir: migrate }]',
+    })
+    await Promise.all(['goose', 'dbmate', 'migrate'].map((dir) => mkdir(join(root, dir))))
     await Promise.all([
       writeFile(
-        join(root, 'migrations/2_events.sql'),
+        join(root, 'goose/10_note.sql'),
+        '-- +goose Up\nALTER TABLE events ADD note text;\n-- +goose Down\nALTER TABLE events DROP note;\n',
+      ),
+      writeFile(
+        join(root, 'goose/2_events.sql'),
         '-- +goose Up\nCREATE TABLE events (id bigint);\n-- +goose Down\nDROP TABLE events;\n',
       ),
       writeFile(
-        join(root, 'migrations/10_note.sql'),
-        '-- migrate:up\nALTER TABLE events ADD note text;\n-- migrate:down\nALTER TABLE events DROP note;\n',
+        join(root, 'dbmate/1_tag.sql'),
+        '-- migrate:up\nALTER TABLE events ADD tag text;\n-- migrate:down\nALTER TABLE events DROP note;\n',
       ),
-      writeFile(join(root, 'migrations/10_note.down.sql'), 'DROP TABLE events;'),
-      writeFile(join(root, 'queries/events.sql'), '-- name: Notes :many\nSELECT note FROM events;'),
+      writeFile(join(root, 'migrate/1_flag.up.sql'), 'ALTER TABLE events ADD flag boolean;'),
+      writeFile(join(root, 'migrate/1_flag.down.sql'), 'DROP TABLE events;'),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        '-- name: Notes :many\nSELECT note, tag, flag FROM events;',
+      ),
     ])
 
     const update = await buildProject({ baseDirectory: root })
 
     expect(update.state.diagnostics).toEqual([])
-    await expect(
-      readFile(join(root, 'generated/types/events/Notes.ts'), 'utf8'),
-    ).resolves.toContain('"note": string | null;')
+    await expect(readFile(join(root, 'generated/types/events/Notes.ts'), 'utf8')).resolves.toMatch(
+      /"note": string \| null;[\s\S]*"tag": string \| null;[\s\S]*"flag": boolean \| null;/u,
+    )
   })
 
   it('reports deferred schema diagnostics with their migration path', async () => {
@@ -653,7 +667,7 @@ sql:
     const outer = await mkdtemp(join(tmpdir(), 'pgsid-runtime-globs-'))
     roots.push(outer)
     const root = join(outer, 'project')
-    const config = (paths: string) => `schema: migrations/*.sql
+    const config = (paths: string) => `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [${paths}]
   typecheck: { plpgsql: false }
@@ -723,6 +737,41 @@ sql:
     }
   })
 
+  it("watches a tool's migration directory one level deep", async () => {
+    const root = await project({ migrations: '[{ tool: goose, dir: db }]' })
+    await mkdir(join(root, 'db/nested'), { recursive: true })
+    await Promise.all([
+      writeFile(join(root, 'db/1_events.sql'), '-- +goose Up\nCREATE TABLE events (id bigint);\n'),
+      writeFile(join(root, 'queries/events.sql'), '-- name: Events :many\nSELECT * FROM events;'),
+    ])
+    const built: string[] = []
+    const runtime = new ProjectRuntime({ baseDirectory: root })
+    try {
+      const watcher = await runtime.watch({
+        debounceMs: 10,
+        onUpdate: () => built.push('update'),
+      })
+      expect(watcher.watchedPaths()[join(root, 'db')]).toEqual(['1_events.sql', 'nested'])
+      expect(watcher.watchedPaths()[join(root, 'db/nested')]).toEqual([])
+      const types = join(root, 'generated/types/events/Events.ts')
+      await vi.waitFor(async () => expect(await readFile(types, 'utf8')).toContain('"id"'), {
+        timeout: 10_000,
+        interval: 20,
+      })
+
+      await writeFile(
+        join(root, 'db/2_note.sql'),
+        '-- +goose Up\nALTER TABLE events ADD note text;\n',
+      )
+      await vi.waitFor(async () => expect(await readFile(types, 'utf8')).toContain('"note"'), {
+        timeout: 10_000,
+        interval: 20,
+      })
+    } finally {
+      await runtime.close()
+    }
+  })
+
   it('rebuilds when a go.mod appears above a Go output, outside the project directory', async () => {
     const outer = await mkdtemp(join(tmpdir(), 'pgsid-runtime-module-'))
     roots.push(outer)
@@ -732,7 +781,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -845,7 +894,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]

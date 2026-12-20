@@ -288,7 +288,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
       generatedGo = renderGoSchemaArtifacts(
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
         ),
         {},
         join(root, 'schema'),

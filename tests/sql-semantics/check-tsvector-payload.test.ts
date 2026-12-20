@@ -538,7 +538,7 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
         [],
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      clientEncoding: UTF8\n      defaultCollation: C\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      clientEncoding: UTF8\n      defaultCollation: C\n',
         ),
         undefined,
         'tsvector-public',

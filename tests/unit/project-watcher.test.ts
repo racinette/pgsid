@@ -29,7 +29,7 @@ describe('ProjectBuildWatcher', () => {
     pg = await PGlite.create()
     const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg))
     const config = parseConfigString(`
-        schema: migrations/*.sql
+        migrations: [{ tool: sql, paths: [migrations/*.sql] }]
         sql:
           codegen:
             typescript: {}
@@ -78,7 +78,7 @@ describe('ProjectBuildWatcher', () => {
     // A second file, so that the glob still matches one when the other is removed.
     await writeFile(join(sqlDirectory, 'other.sql'), '-- name: ReadOther :one\nSELECT 2 AS other;')
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [sql/*.sql]
         codegen:

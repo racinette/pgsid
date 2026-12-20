@@ -179,7 +179,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     const generatedGo = renderGoSchemaArtifacts(
       catalog,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

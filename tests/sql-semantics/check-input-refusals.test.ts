@@ -100,7 +100,7 @@ it('refuses text holding a NUL byte as the server does in every target, where th
       const go = renderGoSchemaArtifacts(
         { ...catalog, tables: nulTable },
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
         ),
         {},
         join(root, 'go', label),

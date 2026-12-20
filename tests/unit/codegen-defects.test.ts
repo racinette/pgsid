@@ -233,7 +233,7 @@ const withDefect =
   }
 
 const typescriptConfig = (mappings = '') =>
-  parseConfigString(`schema: schema.sql
+  parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: object}}
@@ -252,7 +252,7 @@ const typescript = (snapshot: CatalogSnapshot, mappings = '') =>
   )
 
 const goConfig = (mappings = '') =>
-  parseConfigString(`schema: schema.sql
+  parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     go:
@@ -269,7 +269,7 @@ const go = (snapshot: CatalogSnapshot, mappings = '') =>
 
 const rust = (snapshot: CatalogSnapshot) =>
   createRustCodegenTarget(
-    parseConfigString(`schema: schema.sql
+    parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     rust:
@@ -389,7 +389,7 @@ describe('the Rust schema generator', () => {
     ['billing', ', names: {billing: pgsid}'],
   ])('reports a schema %s whose module would be the values module', (schema, names) => {
     const target = createRustCodegenTarget(
-      parseConfigString(`schema: schema.sql
+      parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     rust:
@@ -425,7 +425,7 @@ sql:
 
   it('reports a schema tree in no crate it can find, without a module path', () => {
     const target = createRustCodegenTarget(
-      parseConfigString(`schema: schema.sql
+      parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     rust:
@@ -449,7 +449,7 @@ sql:
 describe('the Rust expression generator', () => {
   let root: string
   let analyses: QueryAnalysisItem[]
-  const config = parseConfigString(`schema: schema.sql
+  const config = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
   codegen:
@@ -476,7 +476,7 @@ sql:
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
@@ -548,7 +548,7 @@ describe('the query and expression generators and their targets', () => {
   let queries: QueryAnalysisItem[]
   let expressions: QueryAnalysisItem[]
   const schemas = { Payload: { type: 'object' as const } }
-  const config = parseConfigString(`schema: schema.sql
+  const config = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: object}}
@@ -591,7 +591,7 @@ sql:
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
@@ -654,7 +654,7 @@ sql:
         numericModuleSpecifier: './numeric.js',
         checkRustModuleSpecifier: './evaluator/checks.js',
       })
-    const shared = parseConfigString(`schema: schema.sql
+    const shared = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: object}}
@@ -827,7 +827,7 @@ sql:
 
     it('reports an expression output in no module it can find', () => {
       const result = renderExpressions(
-        parseConfigString(`schema: schema.sql
+        parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
   codegen:

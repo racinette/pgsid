@@ -176,7 +176,7 @@ describe('named TypeScript JSON Schema types', () => {
         properties: { actor_id: { type: 'object' }, actorId: { type: 'object' } },
       }),
     ).toThrow('collide')
-    const config = parseConfigString(`schema: schema.sql
+    const config = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: string}}

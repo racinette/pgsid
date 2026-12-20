@@ -75,7 +75,7 @@ afterAll(async () => {
 
 const table = (name: string): TableInfo => catalog.tables.find((item) => item.name === name)!
 const config = parseConfigString(
-  'schema: schema.sql\nsql:\n  codegen:\n    go: { schema: { outDir: go } }\n    rust: { schema: { outDir: src/db } }\n',
+  'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: { schema: { outDir: go } }\n    rust: { schema: { outDir: src/db } }\n',
 )
 const typescript = (name: string) =>
   renderTypescriptSchemaCheckArtifacts([table(name)], catalog.domains, catalog.domains, {

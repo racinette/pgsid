@@ -31,7 +31,7 @@ describe('ProjectBuildCoordinator', () => {
     pg = await PGlite.create()
     const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg))
     const config = parseConfigString(`
-        schema: migrations/*.sql
+        migrations: [{ tool: sql, paths: [migrations/*.sql] }]
         sql:
           codegen:
             typescript: {}

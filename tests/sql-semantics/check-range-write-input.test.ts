@@ -22,7 +22,7 @@ it('preserves raw range query arguments and database rejection while exposing ty
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: {plpgsql: false}

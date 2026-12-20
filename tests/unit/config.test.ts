@@ -5,97 +5,102 @@ import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 describe('config schema', () => {
   it('requires an explicit supported CHECK execution contract without assuming database defaults', () => {
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n',
     )
     expect(config.sql.codegen?.checks).toEqual({ defaultCollation: 'C', serverEncoding: 'UTF8' })
     expect(
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { trigonometry: fdlibm }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { trigonometry: fdlibm }\n',
       ).sql.codegen?.checks,
     ).toEqual({ trigonometry: 'fdlibm' })
     expect(
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    checks: { timeLocale: C }\n').sql
-        .codegen?.checks,
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeLocale: C }\n',
+      ).sql.codegen?.checks,
     ).toEqual({ timeLocale: 'C' })
     for (const checks of ['{ moneyLocale: C }', '{ moneyLocale: C, moneyFractionDigits: 2 }'])
       expect(
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    checks: ' + checks + '\n').sql
-          .codegen?.checks?.moneyLocale,
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
+            checks +
+            '\n',
+        ).sql.codegen?.checks?.moneyLocale,
       ).toBe('C')
     for (const moneyFractionDigits of [0, 1, 2, 10])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ${moneyFractionDigits} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ${moneyFractionDigits} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ moneyFractionDigits })
     for (const format of ['ISO', 'SQL', 'Postgres', 'German'])
       for (const order of ['MDY', 'DMY', 'YMD'])
         expect(
           parseConfigString(
-            `schema: schema.sql\nsql:\n  codegen:\n    checks: { dateStyle: { format: ${format}, order: ${order} } }\n`,
+            `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { dateStyle: { format: ${format}, order: ${order} } }\n`,
           ).sql.codegen?.checks,
         ).toEqual({ dateStyle: { format, order } })
     for (const intervalStyle of ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { intervalStyle: ${intervalStyle} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { intervalStyle: ${intervalStyle} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ intervalStyle })
     for (const timeZone of ['UTC', 'America/New_York', '<+02>-02'])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { timeZone: '${timeZone}' }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: '${timeZone}' }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ timeZone })
     expect(
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { timeZoneAbbreviations: Default }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZoneAbbreviations: Default }\n',
       ).sql.codegen?.checks,
     ).toEqual({ timeZoneAbbreviations: 'Default' })
     for (const byteaOutput of ['hex', 'escape'])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { byteaOutput: ${byteaOutput} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { byteaOutput: ${byteaOutput} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ byteaOutput })
     for (const quoteAllIdentifiers of [false, true])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { quoteAllIdentifiers: ${quoteAllIdentifiers} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { quoteAllIdentifiers: ${quoteAllIdentifiers} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ quoteAllIdentifiers })
     for (const extraFloatDigits of [-15, -1, 0, 1, 3])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { extraFloatDigits: ${extraFloatDigits}, xpathRecursionLimit: 5000 }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { extraFloatDigits: ${extraFloatDigits}, xpathRecursionLimit: 5000 }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ extraFloatDigits, xpathRecursionLimit: 5000 })
     for (const nativeByteOrder of ['little', 'big'])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { nativeByteOrder: ${nativeByteOrder} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { nativeByteOrder: ${nativeByteOrder} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ nativeByteOrder })
     for (const maxIdentifierBytes of [0, 1, 63, 2147483647])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: ${maxIdentifierBytes} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: ${maxIdentifierBytes} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ maxIdentifierBytes })
     for (const arrayNulls of [true, false])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { arrayNulls: ${arrayNulls} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { arrayNulls: ${arrayNulls} }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ arrayNulls })
     for (const defaultCtype of ['C', 'C.UTF-8'])
       expect(
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, defaultCtype: ${defaultCtype}, serverEncoding: UTF8 }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, defaultCtype: ${defaultCtype}, serverEncoding: UTF8 }\n`,
         ).sql.codegen?.checks,
       ).toEqual({ defaultCollation: 'C', defaultCtype, serverEncoding: 'UTF8' })
     expect(
-      parseConfigString('schema: schema.sql\nsql:\n  codegen: {}\n').sql.codegen?.checks,
+      parseConfigString('migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen: {}\n')
+        .sql.codegen?.checks,
     ).toBeUndefined()
     for (const checks of [
       '{ defaultCollation: default }',
@@ -146,14 +151,18 @@ describe('config schema', () => {
       '{ xpathRecursionLimit: 2147483648 }',
     ])
       expect(() =>
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    checks: ' + checks + '\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
+            checks +
+            '\n',
+        ),
       ).toThrow()
   })
 
   it('validates explicit character profiles without supplying default Unicode facts', () => {
     const parse = (profile: unknown) =>
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: ' +
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
           JSON.stringify({ regexCharacterProfile: profile }) +
           '\n',
       ).sql.codegen!.checks!
@@ -179,9 +188,9 @@ describe('config schema', () => {
 
   it('parses a minimal config with defaults', () => {
     const cfg = parseConfigString(`
-      schema: migrations/*.up.sql
+      migrations: [{ tool: sql, paths: [migrations/*.up.sql] }]
     `)
-    expect(cfg.schema).toEqual(['migrations/*.up.sql'])
+    expect(cfg.migrations).toEqual([{ tool: 'sql', paths: ['migrations/*.up.sql'] }])
     expect(cfg.types.jsonSchemas).toEqual({})
     expect(cfg.sql.searchPath).toEqual(['public'])
     expect(cfg.sql.typecheck.plpgsql).toBe(true)
@@ -193,9 +202,7 @@ describe('config schema', () => {
 
   it('parses every supported config section', () => {
     const cfg = parseConfigString(`
-      schema:
-        - migrations/*.up.sql
-        - "!migrations/*_test.up.sql"
+      migrations: [{ tool: sql, paths: [migrations/*.up.sql, "!migrations/*_test.up.sql"] }]
 
       types:
         jsonSchemas:
@@ -270,7 +277,9 @@ describe('config schema', () => {
               out:
                 sql/queries: internal/db
     `)
-    expect(cfg.schema).toEqual(['migrations/*.up.sql', '!migrations/*_test.up.sql'])
+    expect(cfg.migrations).toEqual([
+      { tool: 'sql', paths: ['migrations/*.up.sql', '!migrations/*_test.up.sql'] },
+    ])
     expect(cfg.types.jsonSchemas.EventPayload).toEqual({
       file: 'schemas/event-payload.schema.json',
     })
@@ -319,23 +328,43 @@ describe('config schema', () => {
     })
   })
 
-  it('accepts string schema (single file)', () => {
-    const cfg = parseConfigString(`schema: schema.sql`)
-    expect(cfg.schema).toEqual(['schema.sql'])
-  })
-
-  it('accepts array schema', () => {
+  it('takes migration sources by the tool that runs them', () => {
     const cfg = parseConfigString(`
-      schema:
-        - a.sql
-        - b.sql
+      migrations:
+        - { tool: sql, paths: [a.sql, b.sql] }
+        - { tool: golang-migrate, dir: migrate }
+        - { tool: goose, dir: goose }
+        - { tool: dbmate, dir: dbmate }
+        - { tool: dbmate, dir: [one, two] }
+        - { tool: sql-migrate, dir: sql-migrate }
+        - { tool: tern, dir: tern }
     `)
-    expect(cfg.schema).toEqual(['a.sql', 'b.sql'])
+    expect(cfg.migrations).toEqual([
+      { tool: 'sql', paths: ['a.sql', 'b.sql'] },
+      { tool: 'golang-migrate', dir: 'migrate' },
+      { tool: 'goose', dir: 'goose' },
+      { tool: 'dbmate', dir: ['dbmate'] },
+      { tool: 'dbmate', dir: ['one', 'two'] },
+      { tool: 'sql-migrate', dir: 'sql-migrate' },
+      { tool: 'tern', dir: 'tern' },
+    ])
+    for (const invalid of [
+      'schema: schema.sql',
+      'migrations: []',
+      'migrations: [{ paths: [schema.sql] }]',
+      'migrations: [{ tool: flyway, dir: db }]',
+      'migrations: [{ tool: sql, paths: [] }]',
+      'migrations: [{ tool: sql, dir: db }]',
+      'migrations: [{ tool: goose, dir: [a, b] }]',
+      'migrations: [{ tool: goose, paths: [a.sql] }]',
+    ]) {
+      expect(() => parseConfigString(invalid), invalid).toThrow()
+    }
   })
 
   it('uses default codegen typescript config', () => {
     const cfg = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         paths: [queries/*.sql]
         codegen:
@@ -353,7 +382,7 @@ describe('config schema', () => {
   ])('rejects a TypeScript mapping that replaces %s', (_name, mapping) => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             typescript:
@@ -365,7 +394,7 @@ describe('config schema', () => {
 
   it('enables native Go domain types by default', () => {
     const cfg = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go: {}
@@ -387,7 +416,7 @@ describe('config schema', () => {
     ['structs', 'pointers', 'pointers'],
   ] as const)('inherits Go nulls %s with JSON override %s', (nulls, override, expected) => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -402,7 +431,7 @@ describe('config schema', () => {
     (option) => {
       expect(() =>
         parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -417,7 +446,7 @@ describe('config schema', () => {
     (option) => {
       expect(() =>
         parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -432,7 +461,7 @@ describe('config schema', () => {
     (name) => {
       expect(() =>
         parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -447,7 +476,7 @@ describe('config schema', () => {
   it('rejects Go keywords as package names', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -464,7 +493,7 @@ describe('config schema', () => {
   ])('rejects the %s key %s, which nothing reads', (target, option, path, key) => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             ${target}:
@@ -478,7 +507,7 @@ describe('config schema', () => {
   it('rejects checks.role', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             checks: { clientEncoding: UTF8, role: writer }
@@ -489,7 +518,7 @@ describe('config schema', () => {
   it('rejects obsolete and unknown options instead of silently stripping them', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             typescript:
@@ -502,7 +531,7 @@ describe('config schema', () => {
   it('rejects references to undefined JSON Schemas', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             typescript:
@@ -517,7 +546,7 @@ describe('config schema', () => {
   it('validates Go JSON Schema references', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -532,7 +561,7 @@ describe('config schema', () => {
   it('only accepts runtime validation on JSON Schema column mappings', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             typescript:
@@ -550,7 +579,7 @@ describe('config schema', () => {
     (out) => {
       expect(() =>
         parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             typescript:
@@ -564,7 +593,7 @@ describe('config schema', () => {
 
   it('accepts query zod schemas when a route has a runtime', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           typescript:
@@ -580,7 +609,7 @@ describe('config schema', () => {
   it('rejects column validation without validators, whatever the routes', () => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
             Payload: {schema: true}
@@ -628,7 +657,7 @@ describe('config schema', () => {
   ])('rejects a %s output path naming the project directory: %s', (target, option, path) => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             ${target}:
@@ -642,7 +671,7 @@ describe('config schema', () => {
   it.each(['self', 'super', 'crate', '_'])('rejects the Rust schema module name %s', (name) => {
     expect(() =>
       parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             rust:
@@ -653,33 +682,39 @@ describe('config schema', () => {
     )
   })
 
-  it('rejects missing schema', () => {
+  it('rejects missing migrations', () => {
     expect(() => parseConfigString(`sql: { paths: [] }`)).toThrow(
-      'at schema: Required, but missing',
+      'at migrations: Required, but missing',
     )
   })
 
   it('says a required key is missing beside the misspelling that stands for it', () => {
     let message = ''
     try {
-      parseConfigString('schemas: migrations/*.sql\n', 'pgsid.yaml')
+      parseConfigString('migration: [{ tool: sql, paths: [migrations/*.sql] }]\n', 'pgsid.yaml')
     } catch (error) {
       message = (error as Error).message
     }
     expect(message).toBe(
       [
         'Invalid config in pgsid.yaml:',
-        '  at schema: Required, but missing',
-        "  at the top level: Unrecognized key(s) in object: 'schemas'",
+        '  at migrations: Required, but missing',
+        "  at the top level: Unrecognized key(s) in object: 'migration'",
       ].join('\n'),
     )
     expect(() =>
-      parseConfigString('schema: s.sql\nsql:\n  codegen:\n    go:\n      schema: {}\n'),
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [s.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {}\n',
+      ),
     ).toThrow('at sql.codegen.go.schema.outDir: Required, but missing')
   })
 
   it('says how to write an empty object for a key without a value', () => {
-    expect(() => parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    rust:\n')).toThrow(
+    expect(() =>
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n',
+      ),
+    ).toThrow(
       'at sql.codegen.rust: Expected an object, but the key has no value; an empty object is written `rust: {}`',
     )
   })
@@ -687,7 +722,10 @@ describe('config schema', () => {
   it('words an issue with the whole document without an empty key path', () => {
     let message = ''
     try {
-      parseConfigString('schema: schema.sql\nsql: { paths: [q.sql] }\nwat: 1\n', 'pgsid.yaml')
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: { paths: [q.sql] }\nwat: 1\n',
+        'pgsid.yaml',
+      )
     } catch (error) {
       message = (error as Error).message
     }

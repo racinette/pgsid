@@ -165,7 +165,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/values.sql'), source(' :one'))
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/**/*.sql]
   expressions: [expressions/**/*.sql]
@@ -1277,7 +1277,7 @@ describe('expression functions in Go with null wrappers', () => {
         )
         await writeFile(
           join(directory, 'pgsid.yaml'),
-          `schema: schema.sql
+          `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/**/*.sql]
   codegen:
@@ -1353,7 +1353,7 @@ const project = async (
   const queries = Object.keys(files).some((path) => path.startsWith('queries/'))
   await writeFile(
     join(directory, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
 ${queries ? '  paths: [queries/**/*.sql]\n' : ''}  expressions: [${expressionsGlob}]
   codegen:

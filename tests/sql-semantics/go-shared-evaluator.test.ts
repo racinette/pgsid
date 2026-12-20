@@ -147,7 +147,7 @@ async function generate({ schema = integerSchema, go, modules }: Project) {
     'queries/counts.sql': addCount,
     'more/counts.sql': addCount,
     'expressions/names.sql': isShort,
-    'pgsid.yaml': `schema: schema.sql
+    'pgsid.yaml': `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql, more/*.sql]
   expressions: [expressions/*.sql]

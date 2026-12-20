@@ -30,7 +30,7 @@ describe('JSON Schema document loading', () => {
       }),
     )
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           Anything:
@@ -51,7 +51,7 @@ describe('JSON Schema document loading', () => {
   it('reports the schema variable and resolved path for unreadable files', async () => {
     const baseDirectory = directory()
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           EventPayload:
@@ -66,7 +66,7 @@ describe('JSON Schema document loading', () => {
     const baseDirectory = directory()
     writeFileSync(join(baseDirectory, 'invalid.schema.json'), '["not", "a", "schema"]')
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Invalid:
@@ -81,7 +81,7 @@ describe('JSON Schema document loading', () => {
     const baseDirectory = directory()
     writeFileSync(join(baseDirectory, 'broken.schema.json'), '{')
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Broken:

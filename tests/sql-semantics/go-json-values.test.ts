@@ -180,7 +180,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/documents.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Doc:

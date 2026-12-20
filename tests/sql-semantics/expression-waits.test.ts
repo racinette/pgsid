@@ -54,7 +54,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'expressions/thirds.sql'), expressions)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }

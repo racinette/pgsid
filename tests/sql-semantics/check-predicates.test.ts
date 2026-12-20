@@ -153,7 +153,7 @@ describe('CHECK list and range validators', () => {
       [],
       catalog,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go: {}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go: {}\n',
       ),
       undefined,
       'predicate-production',

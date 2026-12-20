@@ -235,7 +235,7 @@ describe('floating-point SQL text input and binary output', () => {
     const folder = join(directory, 'public-go')
     await mkdir(folder)
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
     )
     const output = renderGoSchemaArtifacts(
       catalog,

@@ -121,7 +121,7 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     rust:

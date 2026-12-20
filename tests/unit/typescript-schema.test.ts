@@ -42,7 +42,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
 
   it('reports a PostgreSQL schema whose directory is the JSON Schema types directory', async () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           EventPayload: { schema: { type: object } }
@@ -83,7 +83,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
 
   it('emits helpers, relation operations, enums, domains, and barrels from the catalog', async () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           EventPayload:

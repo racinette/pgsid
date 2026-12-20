@@ -50,7 +50,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       { executionContext: options, compositeTypeGraph: catalog.compositeTypeGraph },
     )
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, xmlOption: content }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, xmlOption: content }\n    go:\n      schema: { outDir: schema }\n',
     )
     const go = renderGoSchemaArtifacts(catalog, config, {}, join(root, 'schema'), 'xmlnull/schema')
     expect(go.diagnostics).toEqual([])

@@ -505,7 +505,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
     const generated = renderGoSchemaArtifacts(
       { ...catalog, tables },
       parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    checks: ${JSON.stringify(context)}\n    go:\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ${JSON.stringify(context)}\n    go:\n      schema: { outDir: schema }\n`,
       ),
       {},
       join(goRoot, 'schema'),

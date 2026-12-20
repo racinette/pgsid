@@ -59,7 +59,7 @@ const project = async (
   await writeFile(join(root, 'expressions/values.sql'), files.expressions)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/*.sql]
   codegen:

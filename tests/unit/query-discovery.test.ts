@@ -33,7 +33,7 @@ describe('discoverQueryFiles', () => {
   it('discovers deterministically, excludes generation, and uses the longest output root', async () => {
     const root = await fixture()
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [sql/**/*.sql]
         codegen:
@@ -75,7 +75,7 @@ describe('discoverQueryFiles', () => {
   it('honors negative discovery globs and leaves unmapped files available for checking', async () => {
     const root = await fixture()
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [sql/**/*.sql, "!sql/accounts/**"]
         codegen:
@@ -96,7 +96,7 @@ describe('discoverQueryFiles', () => {
     const root = await fixture()
     await writeFile(join(root, 'sql/reporting/list.sql'), 'SELECT 1')
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [sql/**/*.sql]
         codegen:
@@ -120,7 +120,7 @@ describe('discoverQueryFiles', () => {
   ])('rejects a %s glob %s that matches no file', async (key, globs, entry) => {
     const root = await fixture()
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         ${key}: ${globs}
     `)
@@ -131,7 +131,7 @@ describe('discoverQueryFiles', () => {
 
   it('returns no files for an empty path set', async () => {
     const root = await fixture()
-    const config = parseConfigString(`schema: migrations/*.sql`)
+    const config = parseConfigString(`migrations: [{ tool: sql, paths: [migrations/*.sql] }]`)
     await expect(discoverQueryFiles(config, { baseDirectory: root })).resolves.toEqual([])
   })
 })

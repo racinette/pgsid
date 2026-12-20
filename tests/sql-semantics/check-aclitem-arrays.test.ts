@@ -581,7 +581,9 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
         catalog.domains,
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'acl-owned',
       )

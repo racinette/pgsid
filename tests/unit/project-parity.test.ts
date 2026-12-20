@@ -99,7 +99,7 @@ describe('project build parity', () => {
 
   const options = (payload: JsonSchemaDocument): ReconcileProjectBuildOptions => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           Payload:

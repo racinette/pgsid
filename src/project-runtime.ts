@@ -22,6 +22,7 @@ import type { Config } from './config/schema.js'
 import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import {
   discoverMigrationFiles,
+  migrationDirectories,
   migrationUpSection,
   type DiscoveredMigrationFile,
 } from './migration-discovery.js'
@@ -516,10 +517,18 @@ const discoveredFiles = async (config: Config, baseDirectory: string): Promise<s
   )
 }
 
-// The directories the schema, query and expression globs can match in, each watched as deep as its
-// pattern reaches below the static base fast-glob starts its walk from.
-const globTrees = (config: Config, baseDirectory: string): WatchTree[] =>
-  [...config.schema, ...config.sql.paths, ...config.sql.expressions]
+// The directories the migration sources read, and those the migration, query and expression globs
+// can match in, each glob's watched as deep as its pattern reaches below the static base fast-glob
+// starts its walk from.
+const globTrees = (config: Config, baseDirectory: string): WatchTree[] => [
+  ...config.migrations.flatMap((source) =>
+    migrationDirectories(source, baseDirectory).map((directory) => ({ directory, depth: 0 })),
+  ),
+  ...[
+    ...config.migrations.flatMap((source) => (source.tool === 'sql' ? source.paths : [])),
+    ...config.sql.paths,
+    ...config.sql.expressions,
+  ]
     .filter((entry) => !entry.startsWith('!'))
     .flatMap((entry) =>
       fg.generateTasks([entry]).flatMap((task) =>
@@ -538,7 +547,8 @@ const globTrees = (config: Config, baseDirectory: string): WatchTree[] =>
             : { directory }
         }),
       ),
-    )
+    ),
+]
 
 const loadMigrations = async (
   config: Config,
@@ -548,7 +558,11 @@ const loadMigrations = async (
   const discovered = await discoverMigrationFiles(config, { baseDirectory })
   return Promise.all(
     discovered.map(async (migration) => {
-      const content = migrationUpSection(await read(migration.absolutePath))
+      const content = migrationUpSection(
+        migration.tool,
+        await read(migration.absolutePath),
+        migration.path,
+      )
       return { ...migration, content, hash: hash(content) }
     }),
   )

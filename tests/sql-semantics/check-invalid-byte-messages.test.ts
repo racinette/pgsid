@@ -205,7 +205,7 @@ it('gives the server message for refused bytes in Go', async () => {
   const go = renderGoSchemaArtifacts(
     { ...catalog, tables },
     parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: refused }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: refused }\n',
     ),
     {},
     join(directory, 'refused'),
@@ -291,7 +291,7 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(crate, 'schema.sql'), schema)
     await writeFile(
       join(crate, 'pgsid.yaml'),
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: crate })
     expect(built.state.diagnostics).toEqual([])

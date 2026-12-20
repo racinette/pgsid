@@ -27,7 +27,7 @@ CREATE TYPE beta.pair AS (left_side integer, right_side text);
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   typecheck: { plpgsql: false }
   codegen:

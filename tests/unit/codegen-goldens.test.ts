@@ -410,7 +410,7 @@ fn main() {}
           )
         }
         const config = parseConfigString(`
-          schema: schema.sql
+          migrations: [{ tool: sql, paths: [schema.sql] }]
           sql:
             codegen:
               go:

@@ -219,7 +219,7 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
       generatedGo = renderGoSchemaArtifacts(
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
         ),
         {},
         join(root, 'schema'),

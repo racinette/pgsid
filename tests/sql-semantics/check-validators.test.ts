@@ -117,7 +117,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/ledger.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -1078,7 +1078,7 @@ describe('generated Go CHECK validators with null structs', () => {
       await writeFile(join(structs, 'queries/ledger.sql'), queries)
       await writeFile(
         join(structs, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -1238,7 +1238,7 @@ describe('generated Go domain parameter checks', () => {
       await writeFile(join(project, 'queries/ledger.sql'), queries)
       await writeFile(
         join(project, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

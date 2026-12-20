@@ -450,7 +450,9 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
         catalog.domains,
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'aclitem-public',
       )

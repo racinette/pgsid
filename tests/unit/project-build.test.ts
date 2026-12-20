@@ -23,7 +23,7 @@ describe('reconcileProjectBuild', () => {
     await pg.exec('CREATE TABLE events (id bigint PRIMARY KEY, note text)')
     const catalog = await buildNullabilityCatalog(await snapshotCatalog(pg))
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         codegen:
           typescript:
@@ -137,7 +137,7 @@ describe('reconcileProjectBuild', () => {
 
   it('builds query and expression files without entries under runtime routes', async () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         expressions: [expressions/*.sql]
         codegen:
@@ -201,7 +201,7 @@ describe('reconcileProjectBuild', () => {
 
   it('splits bundles for both targets and removes renamed queries without affecting another bundle', async () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           typescript:
@@ -282,7 +282,7 @@ describe('reconcileProjectBuild', () => {
     const targets = () =>
       createCodegenTargets(
         parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:

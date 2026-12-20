@@ -96,7 +96,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/rows.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   codegen:
@@ -130,7 +130,7 @@ sql:
   )
   await writeFile(
     join(undeclaredRoot, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     checks: { clientEncoding: UTF8 }

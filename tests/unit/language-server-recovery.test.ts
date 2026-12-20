@@ -29,7 +29,7 @@ describe('language-server project recovery', () => {
     const configUri = pathToFileURL(configPath).href
     const queryUri = pathToFileURL(queryPath).href
     const validConfig = `
-schema: migrations/*.sql
+migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -59,7 +59,7 @@ sql:
     )
     await expectHover(languageServer, queryUri, 'value: integer — not null')
 
-    await writeFile(configPath, 'schema: [')
+    await writeFile(configPath, 'migrations: [')
     await languageServer.client.waitForDiagnostics(
       configUri,
       ({ diagnostics }) => diagnostics.length > 0,

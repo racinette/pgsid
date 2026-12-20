@@ -31,7 +31,7 @@ const build = async (directory: string, queries: string) => {
   await writeFile(join(directory, 'queries/acl.sql'), queries)
   await writeFile(
     join(directory, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

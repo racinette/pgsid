@@ -41,7 +41,7 @@ it('validates partial text cells in public arrays and nested records', async () 
       { executionContext: options, compositeTypeGraph: catalog.compositeTypeGraph },
     )
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n',
     )
     const go = renderGoSchemaArtifacts(
       catalog,

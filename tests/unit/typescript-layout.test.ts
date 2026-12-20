@@ -4,7 +4,7 @@ import { createTypescriptCodegenTarget } from '../../src/codegen/typescript/targ
 
 const parse = (runtime: string) =>
   parseConfigString(`
-schema: schema.sql
+migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: object}}
@@ -81,16 +81,16 @@ describe('TypeScript declaration and runtime configuration', () => {
   it('rejects obsolete config keys and checking without a validator destination', () => {
     expect(() =>
       parseConfigString(
-        'schema: schema.sql\nsql: {codegen: {typescript: {queries: {out: {queries: {types: types, wrappers: runtime}}}}}}',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: {codegen: {typescript: {queries: {out: {queries: {types: types, wrappers: runtime}}}}}}',
       ),
     ).toThrow('wrappers')
     expect(() =>
       parseConfigString(
-        'schema: schema.sql\nsql: {codegen: {typescript: {jsonSchemas: {runtimeValidation: true}}}}',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: {codegen: {typescript: {jsonSchemas: {runtimeValidation: true}}}}',
       ),
     ).toThrow('runtimeValidation')
     expect(() =>
-      parseConfigString(`schema: schema.sql
+      parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: true}

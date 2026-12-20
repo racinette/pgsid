@@ -19,7 +19,7 @@ const cases = JSON.parse(await readFile(new URL('cases.json', fixture), 'utf8'))
   invalid: { value: unknown; issues: { path: (string | number)[]; keyword: string }[] }[]
 }
 const config = parseConfigString(
-  `schema: schema.sql\ntypes: {jsonSchemas: {Graph: {schema: ${JSON.stringify(document)}}}}\nsql: {codegen: {typescript: {mappings: {column: {public.events.payload: {jsonSchema: Graph}}}}}}`,
+  `migrations: [{ tool: sql, paths: [schema.sql] }]\ntypes: {jsonSchemas: {Graph: {schema: ${JSON.stringify(document)}}}}\nsql: {codegen: {typescript: {mappings: {column: {public.events.payload: {jsonSchema: Graph}}}}}}`,
 )
 const schemas = { Graph: document }
 const artifacts = renderTypescriptJsonSchemaRuntimeArtifacts(config, schemas, '/types', '/runtime')

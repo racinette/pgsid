@@ -134,7 +134,7 @@ SELECT @at::timestamptz::text;
 
 const initial: Inputs = {
   config: {
-    schema: 'migrations/*.sql',
+    migrations: [{ tool: 'sql', paths: ['migrations/*.sql'] }],
     types: { jsonSchemas: { Payload: { file: 'schemas/payload.json' } } },
     sql: {
       paths: ['queries/*.sql'],
@@ -406,7 +406,7 @@ const named = (changes: readonly Change[], name: string): Change =>
   changes.find((change) => change.name === name)!
 
 const settings: Change[] = [
-  setting(['schema'], 'migrations/001.sql'),
+  setting(['migrations'], [{ tool: 'sql', paths: ['migrations/001.sql'] }]),
   setting(['types', 'jsonSchemas', 'Payload'], {
     schema: { type: 'object', properties: { label: { type: 'integer' } } },
   }),
@@ -509,7 +509,7 @@ const steps: Step[] = [
     ),
     named(files, 'an expression file removed'),
     together(...['a JSON Schema file', 'the Go module path'].map((name) => named(files, name))),
-    fields('schema'),
+    fields('migrations'),
     fields('types.jsonSchemas.Payload'),
     fields('sql.paths', 'sql.expressions'),
     fields('sql.searchPath'),

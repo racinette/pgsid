@@ -40,7 +40,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     const go = renderGoSchemaArtifacts(
       catalog,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(root, 'schema'),

@@ -486,7 +486,7 @@ const start = async (root: string): Promise<TestLanguageServer> => {
 }
 
 const config = (paths: string): string => `
-schema: migrations/*.sql
+migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [${paths}]
   typecheck: { plpgsql: false }

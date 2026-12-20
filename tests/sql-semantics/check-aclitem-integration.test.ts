@@ -589,7 +589,9 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
         catalog.domains,
         [],
         catalog,
-        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        parseConfigString(
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+        ),
         undefined,
         'acl-nested',
       )
@@ -697,7 +699,7 @@ it('preserves raw ACL query parameters and database rejections while validating 
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
  paths: [queries/*.sql]
  typecheck: {plpgsql: false}

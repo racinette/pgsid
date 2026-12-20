@@ -37,7 +37,7 @@ describe('renderGoSchemaArtifacts', () => {
 
   it('emits domains, enums, JSON Schema types, relations, and imports', async () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           EventPayload:
@@ -144,7 +144,7 @@ describe('renderGoSchemaArtifacts', () => {
         CREATE TYPE second.link AS (id first.id);
       `)
       const config = parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -168,7 +168,7 @@ describe('renderGoSchemaArtifacts', () => {
 
   it('flattens domains when native domain types are disabled', async () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         codegen:
           go:

@@ -612,7 +612,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
         [],
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      clientEncoding: UTF8\n      defaultCollation: C\n      arrayNulls: true\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      clientEncoding: UTF8\n      defaultCollation: C\n      arrayNulls: true\n',
         ),
         undefined,
         'tsquery-ranges',

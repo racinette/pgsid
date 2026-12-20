@@ -493,7 +493,7 @@ describe('portable Rust CHECK timestamptz', () => {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,
@@ -534,7 +534,7 @@ describe('portable Rust CHECK timestamptz', () => {
   it('types date and timestamptz wrappers separately in generated schema APIs', async () => {
     const root = join(directory, 'typed')
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    typescript:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      schema: { outDir: schema }\n',
     )
     const generated = renderTypescriptSchemaArtifacts(catalog, config, {}, join(root, 'schema'))
     expect(generated.diagnostics).toEqual([])

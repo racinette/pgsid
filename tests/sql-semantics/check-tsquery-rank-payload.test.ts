@@ -986,7 +986,7 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
         [],
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n      mathLibrary: musl\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n      mathLibrary: musl\n',
         ),
         undefined,
         'tsvector-public',

@@ -87,7 +87,9 @@ it('preserves exact int8 values through table and domain validators', async () =
       domains,
       domains,
       catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+      ),
       undefined,
       'int8-production',
     )

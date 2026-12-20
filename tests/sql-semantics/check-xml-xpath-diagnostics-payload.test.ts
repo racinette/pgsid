@@ -48,7 +48,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       { executionContext: options },
     )
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, xpathRecursionLimit: 5000 }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, xpathRecursionLimit: 5000 }\n    go:\n      schema: { outDir: schema }\n',
     )
     const go = renderGoSchemaArtifacts(
       catalog,

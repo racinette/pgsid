@@ -990,7 +990,7 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
         [],
         catalog,
         parseConfigString(
-          'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n      mathLibrary: musl\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n      mathLibrary: musl\n',
         ),
         undefined,
         'tsvector-public',

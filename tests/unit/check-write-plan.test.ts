@@ -229,7 +229,7 @@ describe('CHECK write boundary', () => {
     expect(checkTriggerWarning(table, 'insert')).toContain('BEFORE INSERT')
     expect(checkTriggerWarning(table, 'update')).toBeNull()
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         codegen:
           typescript:

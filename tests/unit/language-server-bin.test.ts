@@ -24,7 +24,7 @@ describe('pgsid-language-server executable', () => {
     roots.push(root)
     await writeProject(root, {
       'pgsid.yaml': `
-schema: migrations/*.sql
+migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

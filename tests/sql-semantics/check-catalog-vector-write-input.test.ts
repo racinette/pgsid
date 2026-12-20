@@ -22,7 +22,7 @@ CONSTRAINT position_text CHECK(positions::text=expected),CONSTRAINT type_text CH
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

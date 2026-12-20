@@ -313,7 +313,7 @@ describe('JSON Schema lineage', () => {
 
   it('applies the target runtime-validation default and column override', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           EventPayload:

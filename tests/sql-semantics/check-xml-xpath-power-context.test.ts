@@ -36,7 +36,7 @@ it('admits captured native XPath decimal powers through settings without assumin
     ).toBe('-7')
     const config = (bits: unknown) =>
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks:\n      defaultCollation: C\n      serverEncoding: UTF8\n      extraFloatDigits: 1\n      xpathRecursionLimit: 5000\n      xpathPowerOfTenBits: ' +
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      defaultCollation: C\n      serverEncoding: UTF8\n      extraFloatDigits: 1\n      xpathRecursionLimit: 5000\n      xpathPowerOfTenBits: ' +
           JSON.stringify(bits) +
           '\n',
       ).sql.codegen!.checks!

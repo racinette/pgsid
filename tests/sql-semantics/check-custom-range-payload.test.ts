@@ -145,7 +145,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     const go = renderGoSchemaArtifacts(
       catalog,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: {defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

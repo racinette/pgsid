@@ -500,7 +500,7 @@ const run = async (checks: string, cases: readonly Case[], goCases: string) => {
   await writeFile(join(root, 'queries/notes.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

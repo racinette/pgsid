@@ -156,7 +156,7 @@ it('compiles and reads mapped values in Go CHECK validators and queries', async 
   await writeFile(join(root, 'queries/mapped.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   codegen:

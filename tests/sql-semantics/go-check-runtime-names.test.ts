@@ -94,7 +94,7 @@ it('generates and runs Go for tables named as the former runtime names', async (
   await writeFile(join(root, 'queries/evaluations.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   codegen:

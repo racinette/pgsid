@@ -62,7 +62,7 @@ async function reads(target: keyof typeof outputs, check: string): Promise<strin
   await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.24\n')
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql\nsql:\n  paths: [queries/*.sql]\n  codegen:\n    ${outputs[target]}\n`,
+    `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  paths: [queries/*.sql]\n  codegen:\n    ${outputs[target]}\n`,
   )
   const { buildProject: build } = await import('../../src/project-runtime.js')
   const built = await (build as typeof buildProject)({ baseDirectory: root })

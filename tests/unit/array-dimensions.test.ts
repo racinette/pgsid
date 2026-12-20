@@ -15,7 +15,7 @@ import { parseQueryFile } from '../../src/query-file.js'
 import type { ValueLineage } from '../../src/query/value-lineage.js'
 
 const config = parseConfigString(
-  'schema: schema.sql\nsql:\n  codegen:\n    go: {}\n    typescript: {}',
+  'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    typescript: {}',
 )
 const column: ValueLineage = {
   kind: 'column',
@@ -29,7 +29,7 @@ describe('array dimensions', () => {
     for (const target of ['typescript', 'go'])
       expect(() =>
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: ${JSON.stringify(dimensions)} }`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: ${JSON.stringify(dimensions)} }`,
         ),
       ).toThrow()
   })
@@ -37,7 +37,7 @@ describe('array dimensions', () => {
   it.each(['typescript', 'go'])(
     'accepts dimensions-only mappings for %s and rejects conflicting overrides',
     (target) => {
-      const yaml = `schema: schema.sql\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: [1, 2] }`
+      const yaml = `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    ${target}:\n      mappings:\n        column:\n          public.arrays.matrix: { dimensions: [1, 2] }`
       expect(
         parseConfigString(yaml).sql.codegen?.[target as 'go' | 'typescript']?.mappings.column[
           'public.arrays.matrix'
@@ -73,7 +73,7 @@ describe('array dimensions', () => {
     // TypeScript owns every value representation, so an element can no longer be remapped.
     expect(() =>
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          pg_catalog.int4: bigint',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          pg_catalog.int4: bigint',
       ),
     ).toThrow("Unrecognized key(s) in object: 'pgType'")
   })
@@ -100,14 +100,14 @@ describe('array dimensions', () => {
 
   it('rejects dimension annotations combined with complete PostgreSQL array type overrides', () => {
     const overridden = parseConfigString(
-      `schema: schema.sql\nsql:\n  codegen:\n    go:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
+      `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
     )
     expect(() =>
       resolveGoPgType('integer[]', overridden, undefined, undefined, undefined, 2),
     ).toThrow('map the element type instead')
     expect(() =>
       parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      mappings:\n        pgType:\n          integer[]: CustomArray`,
       ),
     ).toThrow("Unrecognized key(s) in object: 'pgType'")
   })

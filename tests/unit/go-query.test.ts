@@ -91,7 +91,7 @@ describe('renderGoQueryArtifacts', () => {
       properties: { actor: { type: 'integer' } },
     }
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       types:
         jsonSchemas:
           EventPayload:
@@ -178,7 +178,7 @@ describe('renderGoQueryArtifacts', () => {
     'reuses named JSON schemas through direct columns, row absence, casts, and choices: %s',
     (nulls) => {
       const config = parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
             Payload: {schema: {type: object, properties: {name: {type: string}}}}
@@ -274,7 +274,7 @@ describe('renderGoQueryArtifacts', () => {
         $defs: { Node: { type: 'object', properties: { next: { $ref: '#/$defs/Node' } } } },
       }
       const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Payload: {schema: ${JSON.stringify(schema)}}
@@ -352,7 +352,9 @@ describe('renderGoQueryArtifacts', () => {
   )
 
   it('rejects duplicate output fields after Go name conversion', () => {
-    const config = parseConfigString('schema: migrations/*.sql\nsql:\n  codegen:\n    go: {}')
+    const config = parseConfigString(
+      'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  codegen:\n    go: {}',
+    )
     const result = renderGoQueryArtifacts(
       [analysis({ columns: ['user_id', 'user-id'], columnTypes: ['int8', 'int8'] })],
       config,

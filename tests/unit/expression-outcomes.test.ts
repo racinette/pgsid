@@ -243,7 +243,7 @@ describe('expression outcome analysis', () => {
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/**/*.sql]
   codegen:

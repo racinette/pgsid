@@ -30,7 +30,9 @@ const goValuePackageTypes = async (): Promise<string[]> => {
          AND typisdefined AND NOT (typelem <> 0 AND typsubscript = 'array_subscript_handler'::regproc)
        ORDER BY 1`,
     )
-    const config = parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n')
+    const config = parseConfigString(
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+    )
     return rows
       .map((row) => row.name)
       .filter((name) => {
@@ -129,7 +131,11 @@ SELECT @v::d${index};
   }
 }
 
-const config = (input: Project, target: string, codegen: string): string => `schema: schema.sql
+const config = (
+  input: Project,
+  target: string,
+  codegen: string,
+): string => `migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Doc:

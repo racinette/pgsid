@@ -26,7 +26,7 @@ describe('generated TypeScript project', () => {
       writeFile(
         join(root, 'pgsid.yaml'),
         `
-          schema: migrations/*.sql
+          migrations: [{ tool: sql, paths: [migrations/*.sql] }]
           types:
             jsonSchemas:
               EventPayload:
@@ -151,7 +151,7 @@ describe('generated TypeScript project', () => {
       writeFile(
         join(root, 'pgsid.yaml'),
         `
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
             Document: {schema: {type: object, properties: {id: {type: integer}}}}
@@ -234,7 +234,7 @@ describe('generated TypeScript project', () => {
       writeFile(
         join(root, 'pgsid.yaml'),
         `
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
             Document:
@@ -335,7 +335,7 @@ describe('generated TypeScript project', () => {
       writeFile(
         configPath,
         `
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Document:

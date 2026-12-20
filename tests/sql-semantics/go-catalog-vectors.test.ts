@@ -137,7 +137,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/vectors.sql'), queries)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   codegen:

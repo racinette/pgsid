@@ -81,7 +81,7 @@ beforeAll(async () => {
   await writeFile(join(root, 'queries/q.sql'), '-- name: One :one\nSELECT 1 AS one;\n')
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

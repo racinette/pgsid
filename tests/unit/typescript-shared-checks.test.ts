@@ -41,7 +41,7 @@ const project = async (writers: number, statements = queries(writers)): Promise<
   await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   codegen:
@@ -321,7 +321,7 @@ CREATE TABLE public.users (id integer PRIMARY KEY, email text CHECK (email LIKE 
   )
   await writeFile(join(root, 'package.json'), '{ "type": "module" }\n')
   await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'))
-  const config = (json: string) => `schema: schema.sql
+  const config = (json: string) => `migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Payload: {schema: {type: object}}

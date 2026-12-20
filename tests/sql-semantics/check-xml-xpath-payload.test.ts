@@ -51,7 +51,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
       { executionContext: options },
     )
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, clientEncoding: UTF8, extraFloatDigits: 1, xpathRecursionLimit: 5000, xpathPowerOfTenBits: ' +
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, clientEncoding: UTF8, extraFloatDigits: 1, xpathRecursionLimit: 5000, xpathPowerOfTenBits: ' +
         JSON.stringify(xpathPowerOfTenBits) +
         ' }\n    go:\n      schema: { outDir: schema }\n',
     )

@@ -100,7 +100,8 @@ Keep only the targets you need:
 
 ```yaml
 # pgsid.yaml
-schema: migrations/*.sql
+migrations:
+  - { tool: sql, paths: [migrations/*.sql] } # or goose, dbmate, golang-migrate, sql-migrate, tern
 sql:
   paths: [queries/*.sql]
   codegen:

@@ -78,7 +78,7 @@ describe('Go enums and composites without a schema output', () => {
       'schema.sql': schema,
       'queries/feelings.sql': queries,
       'expressions/values.sql': expressions,
-      'pgsid.yaml': `schema: schema.sql
+      'pgsid.yaml': `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]
@@ -238,7 +238,7 @@ CREATE TABLE stamps (s stamped CHECK ((s).at IS NOT NULL));
 `,
       'queries/stamps.sql': '-- name: Stamp :one\nSELECT @s::stamped AS s;\n',
       'expressions/values.sql': "-- name: Calmer\nSELECT @m::mood < 'loud' AS value;\n",
-      'pgsid.yaml': `schema: schema.sql
+      'pgsid.yaml': `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   expressions: [expressions/*.sql]

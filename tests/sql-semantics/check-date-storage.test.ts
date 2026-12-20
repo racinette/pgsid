@@ -324,7 +324,7 @@ it('admits projected dates through generated public row adapters and checked rec
     const generated = renderGoSchemaArtifacts(
       c,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, dateStyle: { format: ISO, order: MDY }, timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, dateStyle: { format: ISO, order: MDY }, timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(goRoot, 'schema'),

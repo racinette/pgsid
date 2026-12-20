@@ -183,7 +183,7 @@ it.each(paths.map((path) => [path.join(', '), path] as const))(
     await writeFile(join(project, 'queries/items.sql'), queries)
     await writeFile(
       join(project, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   searchPath: [${path.join(', ')}]
@@ -356,7 +356,7 @@ INSERT INTO public.bags (req, items) VALUES (@req, @items);
   await writeFile(join(project, 'queries/items.sql'), quotedQueries)
   await writeFile(
     join(project, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   searchPath: [public]

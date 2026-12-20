@@ -21,7 +21,7 @@ const run = (command: string, args: string[], cwd: string, env: NodeJS.ProcessEn
     throw new Error(error.stdout + error.stderr, { cause: error })
   })
 
-const config = `schema: schema.sql
+const config = `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     typescript:
@@ -84,7 +84,7 @@ it.each([
     // The value package's types, which a schema package names as pgsid.X.
     names: ['numeric', 'null', 'pgsid', 'check_failure', 'check_validation_failure', 'sql_error'],
     config:
-      'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: generated/go }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: generated/go }\n',
   },
   {
     targets: 'TypeScript, Go and Rust',
@@ -279,7 +279,7 @@ CREATE TABLE foo_check_input (id integer PRIMARY KEY);`,
         : 'rust:\n      schema: { outDir: rust/src/db }'
   const root = await project(
     schema,
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 ${queries ? 'sql:\n  paths: [queries/*.sql]\n' : 'sql:\n'}  codegen:
     ${output}
 `,

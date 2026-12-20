@@ -63,7 +63,7 @@ it('validates multirange array and domain-cell profiles before copying public in
     const goFiles = renderGoSchemaArtifacts(
       catalog,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

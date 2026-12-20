@@ -472,11 +472,31 @@ export const sqlSchema = z
   })
   .strict()
 
+const migrationDirectorySchema = z.string().min(1)
+
+// Each source names the tool that runs its files, since the tool decides which files are
+// migrations, their order, and which part of each one sets the schema up.
+export const migrationSourceSchema = z.discriminatedUnion('tool', [
+  z.object({ tool: z.literal('sql'), paths: z.array(z.string().min(1)).min(1) }).strict(),
+  z.object({ tool: z.literal('golang-migrate'), dir: migrationDirectorySchema }).strict(),
+  z.object({ tool: z.literal('goose'), dir: migrationDirectorySchema }).strict(),
+  z
+    .object({
+      tool: z.literal('dbmate'),
+      dir: z
+        .union([migrationDirectorySchema, z.array(migrationDirectorySchema).min(1)])
+        .transform((dir) => (Array.isArray(dir) ? dir : [dir])),
+    })
+    .strict(),
+  z.object({ tool: z.literal('sql-migrate'), dir: migrationDirectorySchema }).strict(),
+  z.object({ tool: z.literal('tern'), dir: migrationDirectorySchema }).strict(),
+])
+
+export type MigrationSource = z.infer<typeof migrationSourceSchema>
+
 export const configSchema = z
   .object({
-    schema: z
-      .union([z.string(), z.array(z.string())])
-      .transform((v) => (Array.isArray(v) ? v : [v])),
+    migrations: z.array(migrationSourceSchema).min(1),
     types: typesSchema,
     sql: sqlSchema.default({}),
   })

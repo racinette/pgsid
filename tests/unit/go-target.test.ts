@@ -30,7 +30,7 @@ afterEach(async () => {
 describe('Go codegen target', () => {
   it('routes SQL files to package directories while preserving nested paths', () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         codegen:
           go:
@@ -62,7 +62,7 @@ describe('Go codegen target', () => {
     ['rust', 'rust: {queries: {out: {queries: /workspace/..}}}', '/'],
   ])('rejects a %s output directory that is or holds the project directory', (id, target, root) => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql: {codegen: {${target}}}
     `)
     expect(() => createCodegenTargets(config, {}, { baseDirectory: '/workspace' })).toThrow(
@@ -72,7 +72,7 @@ describe('Go codegen target', () => {
 
   it('accepts an output directory beside the project directory', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql: {codegen: {rust: {queries: {out: {queries: ../web/src/queries}}}}}
     `)
     expect(
@@ -82,7 +82,7 @@ describe('Go codegen target', () => {
 
   it('allows separate schema and query roots with an explicit schema import path', () => {
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         codegen:
           go:
@@ -99,7 +99,7 @@ describe('Go codegen target', () => {
 
   it('routes executable queries and emits shared helpers with explicit query import paths', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -130,7 +130,7 @@ describe('Go codegen target', () => {
     'internal/pgsidcheck/nested.sql',
   ])('reports SQL path %s occupying the helper namespace', (path) => {
     const config = parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -148,7 +148,7 @@ describe('Go codegen target', () => {
     'reports expression path %s occupying a package pgsid writes beside it',
     (path) => {
       const config = parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         sql:
           codegen:
             go:
@@ -176,7 +176,7 @@ describe('Go codegen target', () => {
 
   it('writes the value and JSON Schema packages inside the schema output, and reserves them', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Payload: {schema: {type: object}}
@@ -218,7 +218,7 @@ describe('Go codegen target', () => {
     'reports a PostgreSQL schema %s whose directory is a generated package %s',
     (schema, names, directory) => {
       const config = parseConfigString(`
-        schema: schema.sql
+        migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
             Payload: {schema: {type: object}}
@@ -253,7 +253,7 @@ describe('Go codegen target', () => {
 
   it('emits null and JSON helpers without schema output and reserves their namespaces', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Payload: {schema: {type: object, properties: {name: {type: string}}}}
@@ -297,7 +297,7 @@ describe('Go codegen target', () => {
 
   it('emits named JSON schemas for query-only output with the default pointer policy', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           Payload: {schema: {type: object, properties: {name: {type: string}}}}
@@ -332,7 +332,7 @@ describe('Go codegen target', () => {
 
   it('reports colliding JSON names in query-only support without partial artifacts', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
           PayloadA: {schema: {type: object}}
@@ -369,7 +369,7 @@ describe('Go codegen target', () => {
     roots.push(root)
     await mkdir(join(root, 'internal'), { recursive: true })
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -393,7 +393,7 @@ describe('Go codegen target', () => {
       writeFile(join(root, 'Cargo.toml'), '[package]\nname = "app"\n'),
     ])
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -418,7 +418,7 @@ describe('Go codegen target', () => {
 
   it('reports a query output in no module it can find', async () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -466,7 +466,7 @@ describe('Go codegen target', () => {
 
   it('reports query outputs sharing a directory under conflicting import paths', () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
@@ -494,7 +494,7 @@ describe('Go codegen target', () => {
 
   it('reports missing Go module information for schema imports', async () => {
     const config = parseConfigString(`
-      schema: schema.sql
+      migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         expressions: [expressions/*.sql]
         codegen:

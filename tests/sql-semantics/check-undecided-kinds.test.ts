@@ -251,7 +251,7 @@ it('tells an unsupported read from one the database decides in Go', async () => 
     const go = renderGoSchemaArtifacts(
       catalog,
       parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:${checks}\n    go:\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:${checks}\n    go:\n      schema: { outDir: schema }\n`,
       ),
       {},
       join(root, directory!),
@@ -523,7 +523,7 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])

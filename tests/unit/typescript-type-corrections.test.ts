@@ -10,7 +10,9 @@ import {
   resolveTypescriptPgType,
 } from '../../src/codegen/typescript/type-mapping.js'
 
-const config = parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    typescript: {}')
+const config = parseConfigString(
+  'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript: {}',
+)
 
 const errors = (source: string) => {
   const path = '/tmp/pgsid-typescript-type-corrections.ts'

@@ -30,7 +30,7 @@ it('matches captured money scale casts, rounding, storage bounds, containers and
     ).flatMap((r) => r.rows)[0]!
     expect(captured['moneyFractionDigits']).toBe(2)
     const config = parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ' +
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ' +
         captured['moneyFractionDigits'] +
         ' }\n',
     ).sql.codegen!.checks!

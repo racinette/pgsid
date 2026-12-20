@@ -335,7 +335,7 @@ describe('catalog enum CHECKs', () => {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,

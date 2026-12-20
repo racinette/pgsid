@@ -119,7 +119,9 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
       [],
       [],
       catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+      parseConfigString(
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
+      ),
       undefined,
       'defects',
     )

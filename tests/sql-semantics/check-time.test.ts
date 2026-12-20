@@ -524,7 +524,7 @@ describe('time, timetz and interval CHECK values', () => {
     const generated = renderGoSchemaArtifacts(
       { ...catalog, tables: [table] },
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(folder, 'schema'),

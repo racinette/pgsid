@@ -24,7 +24,7 @@ CREATE TABLE custom_writes(v write_span,w saved_write,m write_span_multirange,ex
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: {plpgsql: false}

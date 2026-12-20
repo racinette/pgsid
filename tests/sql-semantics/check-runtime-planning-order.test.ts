@@ -92,7 +92,7 @@ it('evaluates runtime planning-time constants at the planning position in TypeSc
     await writeFile(join(root, 'queries', 'ops.sql'), queries)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -441,7 +441,7 @@ CREATE TABLE t_huge_fail (
       await writeFile(join(root, 'schema.sql'), hugeSchema)
       await writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
     checks:

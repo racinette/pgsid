@@ -28,7 +28,7 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }

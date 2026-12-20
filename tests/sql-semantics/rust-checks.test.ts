@@ -269,7 +269,7 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'schema: schema.sql\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n      mappings:\n        column:\n          public.boxes.grid: { dimensions: 2 }\n          public.boxes.either: { dimensions: [1, 2] }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n      mappings:\n        column:\n          public.boxes.grid: { dimensions: 2 }\n          public.boxes.either: { dimensions: [1, 2] }\n',
     )
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])

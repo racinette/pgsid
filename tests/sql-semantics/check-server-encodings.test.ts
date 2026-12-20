@@ -55,13 +55,13 @@ type Evaluation = {
 it('accepts UTF8, SQL_ASCII and LATIN1 in config and rejects unknown server encodings', () => {
   for (const encoding of ['UTF8', 'SQL_ASCII', 'LATIN1'] as const) {
     const config = parseConfigString(
-      `schema: schema.sql\nsql:\n  codegen:\n    checks:\n      serverEncoding: ${encoding}\n`,
+      `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      serverEncoding: ${encoding}\n`,
     )
     expect(config.sql.codegen?.checks?.serverEncoding).toBe(encoding)
   }
   expect(() =>
     parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    checks:\n      serverEncoding: WIN1252\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      serverEncoding: WIN1252\n',
     ),
   ).toThrow()
 })
@@ -115,7 +115,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
       const go = renderGoSchemaArtifacts(
         { ...catalog, tables },
         parseConfigString(
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
         ),
         {},
         join(root, 'go', label),
@@ -303,7 +303,7 @@ it('handles SQL_ASCII and LATIN1 unread query parameters in TypeScript and Go', 
       )
       await writeFile(
         join(proj, 'pgsid.yaml'),
-        `schema: schema.sql
+        `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -488,7 +488,7 @@ it.skipIf(!cargoAvailable)(
         await writeFile(join(root, 'schema.sql'), validatorSchema)
         await writeFile(
           join(root, 'pgsid.yaml'),
-          `schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: ${encoding} }\n    rust:\n      schema: { outDir: src/db }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: ${encoding} }\n    rust:\n      schema: { outDir: src/db }\n`,
         )
         const built = await buildProject({ baseDirectory: root })
         expect(built.state.diagnostics).toEqual([])

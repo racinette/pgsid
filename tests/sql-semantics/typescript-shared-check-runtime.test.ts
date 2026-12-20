@@ -56,7 +56,7 @@ SELECT @value::text || '${file}';
     )
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `schema: schema.sql
+    `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql, admin/*.sql]
   expressions: [expressions/*.sql]

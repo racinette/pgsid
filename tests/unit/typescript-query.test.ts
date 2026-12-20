@@ -82,7 +82,7 @@ const analysis = (options: {
 }
 
 const config = parseConfigString(`
-  schema: migrations/*.sql
+  migrations: [{ tool: sql, paths: [migrations/*.sql] }]
   types:
     jsonSchemas:
       EventPayload:

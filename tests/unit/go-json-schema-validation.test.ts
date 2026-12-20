@@ -32,7 +32,7 @@ describe('Go JSON Schema validation', () => {
     [undefined, true, true],
   ])('resolves global %s and column %s as %s', (global, override, expected) => {
     const config = parseConfigString(`
-schema: schema.sql
+migrations: [{ tool: sql, paths: [schema.sql] }]
 types:
   jsonSchemas:
     Document: {schema: {type: object}}
@@ -55,7 +55,7 @@ sql:
 
   it('enables validation when the runtime object is requested', () => {
     const config = parseConfigString(
-      'schema: schema.sql\nsql: {codegen: {go: {jsonSchemas: {runtime: {}}}}}',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql: {codegen: {go: {jsonSchemas: {runtime: {}}}}}',
     )
     expect(config.sql.codegen?.go?.jsonSchemas.runtime?.validate).toBe(true)
   })
@@ -66,7 +66,9 @@ sql:
     'jsonSchemas: {runtime: {unknown: true}}',
   ])('rejects invalid runtime config %s', (option) => {
     expect(() =>
-      parseConfigString(`schema: schema.sql\nsql:\n  codegen:\n    go:\n      ${option}`),
+      parseConfigString(
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      ${option}`,
+      ),
     ).toThrow()
   })
 

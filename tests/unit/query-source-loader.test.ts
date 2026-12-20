@@ -21,7 +21,7 @@ describe('loadQuerySources', () => {
       writeFile(join(root, 'sql/check.sql'), '-- name: Check :one\nSELECT 2;'),
     ])
     const config = parseConfigString(`
-      schema: migrations/*.sql
+      migrations: [{ tool: sql, paths: [migrations/*.sql] }]
       sql:
         paths: [sql/*.sql]
         codegen:

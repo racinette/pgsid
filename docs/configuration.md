@@ -12,7 +12,8 @@ These are the keys that describe the project, and `sql.codegen`, which holds
 the generated targets and the settings CHECK evaluation assumes.
 
 ```yaml
-schema: migrations/*.sql
+migrations:
+  - { tool: goose, dir: db/migrations }
 types:
   jsonSchemas:
     Payload: { file: schemas/payload.json }
@@ -32,25 +33,78 @@ sql:
 
 ## Keys
 
-### `schema`
+### `migrations`
 
-Type: glob, or list of globs. Required.
+Type: list of migration sources. Required, at least one.
 
 The migrations. pgsid applies them in order to an embedded PostgreSQL 18.6 and
-reads the resulting catalog. Globs apply in the order listed. The files one
-glob matches apply in path order, directory by directory, where a run of digits
-compares by its value: `2_x.sql` before `10_x.sql`, version prefixes of any
-width and timestamps in order, and `V1.9__x.sql` before `V1.10__x.sql`. Names
-equal but for leading zeros, such as `1_x.sql` and `01_x.sql`, follow byte
-order. Each file runs in a transaction of its own.
+reads the resulting catalog. Sources apply in the order listed, and each file
+runs in a transaction of its own. No file may belong to two sources.
 
-Rollbacks are not applied. A file named `*.down.sql` is skipped, and a file
-stops at the line that starts its rollback: `-- +goose Down`,
-`-- +migrate Down`, `-- migrate:down` or `---- create above / drop below ----`.
+A source names the tool that runs its files, under `tool`, because the tool
+decides which files are migrations, the order they apply in, and which part of
+each file sets the schema up. pgsid follows that tool's rules and refuses a
+file the tool would refuse. Rollbacks are never applied. Only tools whose files
+are PostgreSQL SQL are supported; a file that a tool would turn into other text
+before running it is refused.
 
-An entry starting with `!` excludes its matches from every glob. Every other
-entry must match at least one file that is not a `*.down.sql`, and no file may
-be matched twice. Example: `schema: [db/base.sql, db/migrations/*.sql]`.
+Example:
+
+```yaml
+migrations:
+  - { tool: sql, paths: [db/base.sql] }
+  - { tool: dbmate, dir: [db/migrations, db/seeds] }
+```
+
+### `migrations[].tool: sql`
+
+Keys: `paths`, a list of globs, at least one. Every file a glob matches applies
+whole, so a rollback kept in the same file or beside it is applied too.
+
+Globs apply in the order listed. The files one glob matches apply in path
+order, directory by directory, where a run of digits compares by its value:
+`2_x.sql` before `10_x.sql`, version prefixes of any width and timestamps in
+order, and `V1.9__x.sql` before `V1.10__x.sql`. Names equal but for leading
+zeros, such as `1_x.sql` and `01_x.sql`, follow byte order. An entry starting
+with `!` excludes its matches from the source's other globs. Every other entry
+must match at least one file, and no file may be matched twice.
+
+### `migrations[].tool: golang-migrate`
+
+Keys: `dir`, a directory. The files named `<version>_<title>.up.<ext>` apply,
+by version; the `.down.` files and files named otherwise are skipped. Two up
+files of one version are refused.
+
+### `migrations[].tool: goose`
+
+Keys: `dir`, a directory. Every `*.sql` file applies, by the version its name
+starts with: a positive number and an underscore. A SQL file named otherwise
+is refused, and so is a migration written in Go; other Go files are skipped.
+A file applies from `-- +goose Up` to `-- +goose Down`. A file that substitutes
+environment variables into its up part (`-- +goose ENVSUB ON`) is refused.
+
+### `migrations[].tool: dbmate`
+
+Keys: `dir`, a directory or a list of them. Every file named `<digits>….sql`
+applies, in byte order of the file names across all the directories, so
+`10_x.sql` precedes `2_x.sql`, as dbmate orders them. A file may hold several
+blocks; each applies from `-- migrate:up` to its `-- migrate:down`, and every up
+block needs one.
+
+### `migrations[].tool: sql-migrate`
+
+Keys: `dir`, a directory. Every `*.sql` file applies: those whose name starts
+with a number first, by that number, then the rest by name. A file applies the
+lines after each `-- +migrate Up` up to the next `-- +migrate Down`, and
+nothing before the first of them. The annotations are case-sensitive, as
+sql-migrate reads them.
+
+### `migrations[].tool: tern`
+
+Keys: `dir`, a directory. The files named `<number>_<title>.sql` apply, by
+number, which must run from 1 without a gap. A file applies up to
+`---- create above / drop below ----`. tern evaluates the up part as a Go
+template, so one holding `{{` is refused.
 
 ### `types`
 
@@ -90,7 +144,7 @@ The schema written inline. Example: `schema: { type: object, required: [id] }`.
 
 Type: object. Optional.
 
-Queries, their analysis and code generation. With `schema` alone, pgsid applies
+Queries, their analysis and code generation. With `migrations` alone, pgsid applies
 the migrations, checks PL/pgSQL functions and reports what it finds.
 
 ### `sql.paths`

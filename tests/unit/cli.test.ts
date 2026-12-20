@@ -334,7 +334,7 @@ describe('runCli', () => {
       mkdir(join(root, 'queries')),
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -383,7 +383,7 @@ sql:
       mkdir(join(root, 'queries')),
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -437,7 +437,7 @@ sql:
       mkdir(join(root, 'queries')),
       writeFile(
         join(root, 'pgsid.yaml'),
-        `schema: migrations/*.sql
+        `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
@@ -506,7 +506,7 @@ sql:
       await Promise.all([
         writeFile(
           join(root, 'pgsid.yaml'),
-          `schema: migrations/*.sql
+          `migrations: [{ tool: sql, paths: [migrations/*.sql] }]
 sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
@@ -551,7 +551,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+        'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
       ),
       writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE account (id bigint);'),
       // Not at the start of its file, with a parameter rewritten to a shorter `$1` and characters
@@ -600,7 +600,7 @@ sql:
       await Promise.all([
         writeFile(
           join(root, 'pgsid.yaml'),
-          'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+          'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
         ),
         writeFile(join(root, 'migrations/001.sql'), migration),
         writeFile(join(root, 'queries/account.sql'), '-- name: One :one\nSELECT 1 AS one;\n'),
@@ -630,7 +630,7 @@ sql:
       await Promise.all([
         writeFile(
           join(root, 'pgsid.yaml'),
-          'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+          'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
         ),
         writeFile(join(root, 'migrations/001.sql'), migration),
         writeFile(join(root, 'queries/account.sql'), query),
@@ -683,7 +683,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
+        'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n  typecheck: { plpgsql: false }\n',
       ),
       writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE account (id bigint);'),
       writeFile(
@@ -758,7 +758,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n',
+        'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n',
       ),
       writeFile(join(root, 'migrations/001.sql'), `CREATE TABLE t (id int, v int);\n${body}`),
       writeFile(join(root, 'queries/account.sql'), '-- name: One :one\nSELECT 1 AS one;\n'),
@@ -780,7 +780,7 @@ sql:
     await Promise.all([
       writeFile(
         join(root, 'pgsid.yaml'),
-        'schema: migrations/*.sql\nsql:\n  paths: [queries/*.sql]\n  expressions: [expressions/*.sql]\n',
+        'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql:\n  paths: [queries/*.sql]\n  expressions: [expressions/*.sql]\n',
       ),
       writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE t (id int);\n'),
       writeFile(join(root, 'queries/empty.sql'), ''),
@@ -893,7 +893,10 @@ sql:
   it('prints a config it cannot load to standard error, with no diagnostic', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
     roots.push(root)
-    await writeFile(join(root, 'pgsid.yaml'), 'schema: migrations/*.sql\nsql: { paths: 3 }\n')
+    await writeFile(
+      join(root, 'pgsid.yaml'),
+      'migrations: [{ tool: sql, paths: [migrations/*.sql] }]\nsql: { paths: 3 }\n',
+    )
     const io = output(root)
 
     expect(await runCli(['check'], io.environment)).toBe(1)

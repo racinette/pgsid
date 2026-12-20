@@ -301,7 +301,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     const rendered = renderGoSchemaArtifacts(
       { ...catalog, tables: [table] },
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, arrayNulls: true}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, arrayNulls: true}\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

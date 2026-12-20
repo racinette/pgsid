@@ -267,7 +267,7 @@ describe('generated types for relations named after built-in types', () => {
     await writeFile(join(root, 'go.mod'), 'module example.com/names\n\ngo 1.22\n')
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   searchPath: ${searchPath}
   paths: [queries/*.sql]
@@ -539,14 +539,14 @@ describe('$user in the search path', () => {
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        "schema: schema.sql\nsql:\n  searchPath: ['$user', public]\n",
+        "migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  searchPath: ['$user', public]\n",
       )
       await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
         'type "mood"; name the schemas in sql.searchPath instead',
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        "schema: schema.sql\nsql:\n  searchPath: ['$user', public, app]\n",
+        "migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  searchPath: ['$user', public, app]\n",
       )
       expect((await buildProject({ baseDirectory: root })).state.diagnostics).toEqual([])
     } finally {
@@ -687,7 +687,7 @@ CREATE TABLE public.thing (id int);`)
       )
       await writeFile(
         join(root, 'pgsid.yaml'),
-        "schema: schema.sql\nsql:\n  searchPath: ['$user', public]\n",
+        "migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  searchPath: ['$user', public]\n",
       )
       await expect(buildProject({ baseDirectory: root })).rejects.toThrow(
         'relation "counter"; name the schemas in sql.searchPath instead',

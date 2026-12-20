@@ -83,7 +83,7 @@ it('validates SQL-coerced Go JSONB graphs and checks JSONB query parameters befo
     )
     await writeFile(
       join(root, 'pgsid.yaml'),
-      `schema: schema.sql
+      `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
