@@ -417,6 +417,28 @@ const expected: Record<string, OutputValueLineage[]> = {
       },
     },
   ],
+  'function-in-from': [
+    {
+      name: 'document',
+      value: {
+        kind: 'transform',
+        operation: { kind: 'opaque', nodeType: 'RangeFunction' },
+        inputs: [
+          {
+            kind: 'transform',
+            operation: {
+              kind: 'function',
+              function: { name: 'jsonb_array_elements' },
+              resolution: null,
+            },
+            inputs: [column('payload', 'jsonb')],
+            resolvedType: null,
+          },
+        ],
+        resolvedType: null,
+      },
+    },
+  ],
   'lateral-correlated': [
     {
       name: 'actor_id',
@@ -575,6 +597,27 @@ describe('value lineage', () => {
     const reading = (await parseSql(read)).stmts![0]!.stmt!
     expect(() => analyzeValueLineage(reading, catalog)).toThrow(
       'Unsupported value-lineage shape: JsonTable',
+    )
+  })
+
+  it('binds a function in FROM only by the column names the query gives it', async () => {
+    const trace = async (sql: string) => {
+      await pg.describeQuery(sql)
+      return analyzeValueLineage((await parseSql(sql)).stmts![0]!.stmt!, catalog)
+    }
+    // jsonb_each declares a column `key`, which events also has.
+    expect(
+      await trace(
+        'SELECT (SELECT key FROM jsonb_each(payload) LIMIT 1) AS member FROM public.events',
+      ),
+    ).toEqual([{ name: 'member', value: { kind: 'unknown', resolvedType: null } }])
+    expect(
+      (
+        await trace('SELECT r.* FROM public.events, jsonb_to_record(payload) AS r(actor jsonb)')
+      ).map((output) => [output.name, output.value.kind]),
+    ).toEqual([['actor', 'transform']])
+    await expect(trace("SELECT * FROM jsonb_each('{}'::jsonb)")).rejects.toThrow(
+      'Unsupported value-lineage shape: star-over-partial-relation',
     )
   })
 

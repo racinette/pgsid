@@ -171,6 +171,8 @@ interface RelationBinding {
   explicitAlias: boolean
   relation?: ResolvedTable
   columns: BoundColumn[]
+  /** The relation has columns beyond `columns`, whose names are not known here. */
+  partial?: boolean
 }
 
 interface Scope {
@@ -219,6 +221,16 @@ const qualifiedName = (nodes: unknown[] | undefined): QualifiedName => {
     ...(parts.length > 1 ? { schema: parts.at(-2) } : {}),
     name: parts.at(-1) ?? '',
   }
+}
+
+const partialScope = (scope: Scope): boolean =>
+  [...scope.bindings.values()].some((binding) => binding.partial)
+
+interface RangeFunctionNode {
+  functions?: Node[]
+  ordinality?: boolean
+  alias?: { aliasname?: string; colnames?: Node[] }
+  coldeflist?: Node[]
 }
 
 // PostgreSQL skips only unknown-typed literals when it picks a common type. An input this analysis
@@ -360,13 +372,19 @@ class ValueLineageAnalyzer {
     scope: Scope,
     alias: string,
     columns: BoundColumn[],
-    options?: { relation?: ResolvedTable; explicitAlias?: boolean; visible?: boolean },
+    options?: {
+      relation?: ResolvedTable
+      explicitAlias?: boolean
+      visible?: boolean
+      partial?: boolean
+    },
   ): void {
     scope.bindings.set(alias, {
       alias,
       explicitAlias: options?.explicitAlias ?? true,
       ...(options?.relation ? { relation: options.relation } : {}),
       columns,
+      ...(options?.partial ? { partial: true } : {}),
     })
     if (options?.visible) scope.visible.push(...columns)
   }
@@ -869,7 +887,11 @@ class ValueLineageAnalyzer {
             ),
           ),
         })),
-        { relation: binding.relation, explicitAlias: binding.explicitAlias },
+        {
+          relation: binding.relation,
+          explicitAlias: binding.explicitAlias,
+          partial: binding.partial,
+        },
       )
     }
     return this.analyzeReturning(insert['returningClause'], returningScope, target, combined, {
@@ -1077,6 +1099,9 @@ class ValueLineageAnalyzer {
     if (join?.larg && join.rarg) {
       const left = this.bindFromItem(join.larg, scope)
       const right = this.bindFromItem(join.rarg, scope)
+      if (join.isNatural && partialScope(scope)) {
+        throw new UnsupportedValueLineageError('natural-join-partial-relation')
+      }
       const using = new Set<string>(
         (join.usingClause ?? []).map(stringNode).filter((name): name is string => name !== null),
       )
@@ -1118,7 +1143,42 @@ class ValueLineageAnalyzer {
 
     const sample = record['RangeTableSample'] as { relation?: Node } | undefined
     if (sample?.relation) return this.bindFromItem(sample.relation, scope)
+
+    const rangeFunction = record['RangeFunction'] as RangeFunctionNode | undefined
+    if (rangeFunction) return this.bindRangeFunction(rangeFunction, scope)
     throw new UnsupportedValueLineageError(nodeTag(node))
+  }
+
+  // A function in FROM is bound by the column names the query gives it. Its other columns, named by
+  // its declaration, stay unnamed here: a reference to one is unknown, and so is `*` over it.
+  private bindRangeFunction(range: RangeFunctionNode, scope: Scope): BoundColumn[] {
+    const calls = (range.functions ?? []).map(
+      (item) => ((item as { List?: { items?: Node[] } }).List?.items ?? [])[0],
+    )
+    const inputs = calls.flatMap((call) =>
+      call ? [this.analyzeExpression(call, scope).value] : [],
+    )
+    const value: ValueLineage = {
+      kind: 'transform',
+      operation: { kind: 'opaque', nodeType: 'RangeFunction' },
+      inputs,
+      resolvedType: null,
+    }
+    const definitions = (range.coldeflist ?? []).map(
+      (definition) => (definition as { ColumnDef?: { colname?: string } }).ColumnDef?.colname,
+    )
+    const defined = range.coldeflist !== undefined && !range.ordinality
+    const names = defined ? definitions : (range.alias?.colnames ?? []).map(stringNode)
+    const columns = names.flatMap((name) => (name ? [{ name, value }] : []))
+    const call = calls.length === 1 ? (calls[0] as { FuncCall?: { funcname?: Node[] } }) : null
+    const alias = range.alias?.aliasname ?? qualifiedName(call?.FuncCall?.funcname).name
+    scope.bindings.set(alias, {
+      alias,
+      explicitAlias: range.alias !== undefined,
+      columns,
+      ...(defined && columns.length === names.length ? {} : { partial: true }),
+    })
+    return columns
   }
 
   private relationColumns(relation: ResolvedTable): BoundColumn[] {
@@ -1151,6 +1211,9 @@ class ValueLineageAnalyzer {
     if (!target?.val) return []
     const star = this.starQualifier(target.val)
     if (star !== null) {
+      if (star === '' ? partialScope(scope) : scope.bindings.get(star)?.partial) {
+        throw new UnsupportedValueLineageError('star-over-partial-relation')
+      }
       const columns =
         star === '' ? (scope.star ?? scope.visible) : (scope.bindings.get(star)?.columns ?? [])
       return columns.map((column) => ({ name: column.name, value: column.value }))
@@ -1455,6 +1518,8 @@ class ValueLineageAnalyzer {
         const matches = current.visible.filter((column) => column.name === fields[0])
         if (matches.length === 1) return matches[0]!.value
         if (matches.length > 1) return unknown()
+        // The name may be a column this scope's partial relation does not name.
+        if (partialScope(current)) return unknown()
       }
       return unknown()
     }
@@ -1463,6 +1528,7 @@ class ValueLineageAnalyzer {
         const binding = current.bindings.get(fields[0]!)
         const column = binding?.columns.find((candidate) => candidate.name === fields[1])
         if (column) return column.value
+        if (binding?.partial) return unknown()
       }
       return unknown()
     }
