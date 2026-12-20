@@ -207,7 +207,8 @@ value. Example: `queries: { types: src/db/types, runtime: src/db/queries }`.
 
 Type: path. Required in this form.
 
-The directory of the `.d.ts` type modules. Example: `types: src/db/types`.
+The directory of the type modules: TypeScript modules that declare only types, so
+a library build emits them beside its runtime. Example: `types: src/db/types`.
 
 ### `sql.codegen.typescript.queries.out.<path>.runtime`
 

@@ -174,7 +174,7 @@ export function createTypescriptCodegenTarget(
       const helper = join(supportDirectory(root), 'queryable.ts')
       try {
         const results = analyses.map((analysis) => {
-          const types = join(typesDirectory, `${analysis.query.name}.d.ts`)
+          const types = join(typesDirectory, `${analysis.query.name}.ts`)
           const runtime = join(runtimeDirectory, `${analysis.query.name}.ts`)
           const rendered = renderTypescriptExpressionArtifacts(analysis, config, {
             catalog: options.catalog,
@@ -185,7 +185,7 @@ export function createTypescriptCodegenTarget(
                     join(
                       schemaOutDir,
                       typescriptSchemaDirectory(schema),
-                      `${kind === 'domain' ? 'domains' : 'enums'}.d.ts`,
+                      `${kind === 'domain' ? 'domains' : 'enums'}.ts`,
                     ),
                   )
               : undefined,
@@ -315,7 +315,7 @@ export function createTypescriptCodegenTarget(
           )?.name
         }
         const results = analyses.map((analysis) => {
-          const types = join(typesDirectory, `${analysis.query.name}.d.ts`)
+          const types = join(typesDirectory, `${analysis.query.name}.ts`)
           const runtime = runtimeDirectory
             ? join(runtimeDirectory, `${analysis.query.name}.ts`)
             : undefined
@@ -330,13 +330,13 @@ export function createTypescriptCodegenTarget(
                     join(
                       schemaOutDir,
                       typescriptSchemaDirectory(schema),
-                      `${kind === 'domain' ? 'domains' : 'enums'}.d.ts`,
+                      `${kind === 'domain' ? 'domains' : 'enums'}.ts`,
                     ),
                   )
               : undefined,
             jsonSchemasModuleSpecifier: typescriptModuleSpecifier(
               types,
-              join(jsonTypesDirectory, 'index.d.ts'),
+              join(jsonTypesDirectory, 'index.ts'),
             ),
             typesModuleSpecifier: runtime ? typescriptModuleSpecifier(runtime, types) : undefined,
             // Every query shares one evaluator: the schema output's where configured, else the

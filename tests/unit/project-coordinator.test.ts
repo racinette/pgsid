@@ -78,7 +78,7 @@ describe('ProjectBuildCoordinator', () => {
     const update = await submitted
 
     expect(coordinator.state).toBe(update.state)
-    expect(Object.keys(coordinator.state.artifacts)).toEqual(['/virtual/query/Value.d.ts'])
+    expect(Object.keys(coordinator.state.artifacts)).toEqual(['/virtual/query/Value.ts'])
   })
 
   it('coalesces queued snapshots and converges with a one-shot build', async () => {
@@ -143,7 +143,7 @@ describe('ProjectBuildCoordinator', () => {
       },
     })
     const first = await coordinator.submit({ sources: [source(1)], options })
-    expect(Object.keys(first.state.artifacts)).toEqual(['/virtual/query/Value.d.ts'])
+    expect(Object.keys(first.state.artifacts)).toEqual(['/virtual/query/Value.ts'])
 
     // A write that fails part way may have written some files, so the next build writes every
     // file, also one the failed build would have changed back to what it was.

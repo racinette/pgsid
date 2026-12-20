@@ -168,8 +168,8 @@ that stops being an output directory are left for you to remove.
   NULL is not nullable, and a column read straight from a table keeps its
   domain or enum type.
 
-TypeScript writes `gen/ts/schema/public/{tables.d.ts,checks.ts}`, the types
-`gen/ts/types/users/CreateUser.d.ts`, and the function
+TypeScript writes `gen/ts/schema/public/{tables.ts,checks.ts}`, the types
+`gen/ts/types/users/CreateUser.ts`, and the function
 `gen/ts/queries/users/CreateUser.ts`. What the query modules share, such as
 `queryable.ts`, the checks of the tables they write (`checks.ts`) and the
 codecs that send parameters and read rows (`runtime.ts`), is written once

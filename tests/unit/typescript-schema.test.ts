@@ -125,33 +125,33 @@ describe('renderTypescriptSchemaArtifacts', () => {
     // The int8 domain CHECK compiles through the Rust evaluator every schema shares, so its
     // translated modules ship once, in the support directory.
     expect(Object.keys(artifacts)).toEqual([
-      '/generated/helpers.d.ts',
-      '/generated/jsonschemas/EventPayload.d.ts',
-      '/generated/jsonschemas/index.d.ts',
-      '/generated/billing/domains.d.ts',
-      '/generated/billing/index.d.ts',
-      '/generated/public/tables.d.ts',
-      '/generated/public/enums.d.ts',
-      '/generated/public/domains.d.ts',
+      '/generated/helpers.ts',
+      '/generated/jsonschemas/EventPayload.ts',
+      '/generated/jsonschemas/index.ts',
+      '/generated/billing/domains.ts',
+      '/generated/billing/index.ts',
+      '/generated/public/tables.ts',
+      '/generated/public/enums.ts',
+      '/generated/public/domains.ts',
       '/generated/public/checks.ts',
-      '/generated/public/index.d.ts',
+      '/generated/public/index.ts',
       '/generated/pgsid/check-runtime.ts',
       '/generated/pgsid/evaluator/checks.ts',
       '/generated/pgsid/evaluator/pg_catalog/operations.ts',
       '/generated/pgsid/evaluator/checkruntime/runtime.ts',
       '/generated/pgsid/evaluator/langruntime/runtime.ts',
     ])
-    expect(artifacts['/generated/helpers.d.ts']).toContain('export type InferInsert')
-    expect(artifacts['/generated/public/enums.d.ts']).toContain(
+    expect(artifacts['/generated/helpers.ts']).toContain('export type InferInsert')
+    expect(artifacts['/generated/public/enums.ts']).toContain(
       'export type EventState = "ready" | "in-progress";',
     )
-    expect(artifacts['/generated/public/domains.d.ts']).toContain(
+    expect(artifacts['/generated/public/domains.ts']).toContain(
       'readonly "__brand": "public.event_id";',
     )
-    expect(artifacts['/generated/public/domains.d.ts']).toContain(
+    expect(artifacts['/generated/public/domains.ts']).toContain(
       'readonly "__pgType": "public.event_id";',
     )
-    expect(artifacts['/generated/public/domains.d.ts']).toContain(
+    expect(artifacts['/generated/public/domains.ts']).toContain(
       'export type DefaultEventId = bigint &',
     )
     const checks = artifacts['/generated/public/checks.ts']!
@@ -163,13 +163,13 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(helpers).toContain('function checkInputInt8(')
     expect(helpers).not.toContain('function checkInputBoolean(')
     expect(helpers).not.toContain('function checkInputFloat(')
-    const tables = artifacts['/generated/public/tables.d.ts']!
+    const tables = artifacts['/generated/public/tables.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
     // The JSON helper types are the helpers module's, exported once, which the index's wholesale
     // re-exports of the schema's types modules then never export twice.
     expect(tables).toContain('import type { _PgsidJsonValue, _PgsidJson } from "../helpers.js";')
     expect(tables).not.toContain('interface _PgsidJson')
-    expect(artifacts['/generated/helpers.d.ts']).toContain(
+    expect(artifacts['/generated/helpers.ts']).toContain(
       'export interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
     )
     expect(tables).toContain(

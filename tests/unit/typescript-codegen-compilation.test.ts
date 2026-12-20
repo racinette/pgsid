@@ -143,6 +143,89 @@ describe('generated TypeScript project', () => {
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     expect(strictestDiagnostics(await typescriptFiles(join(root, 'generated')))).toEqual([])
   })
+  it('builds into a library whose emitted declarations a consumer compiles against', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-library-'))
+    roots.push(root)
+    await mkdir(join(root, 'queries'))
+    await Promise.all([
+      writeFile(
+        join(root, 'pgsid.yaml'),
+        `
+        schema: schema.sql
+        types:
+          jsonSchemas:
+            Document: {schema: {type: object, properties: {id: {type: integer}}}}
+        sql:
+          paths: [queries/*.sql]
+          typecheck: {plpgsql: false}
+          codegen:
+            typescript:
+              mappings:
+                column:
+                  public.events.payload: {jsonSchema: Document}
+              schema: {outDir: src/generated/schema}
+              queries:
+                out:
+                  queries: {types: src/generated/types, runtime: src/generated/queries}
+      `,
+      ),
+      writeFile(
+        join(root, 'schema.sql'),
+        `
+        CREATE TYPE state AS ENUM ('ready', 'done');
+        CREATE DOMAIN event_id AS bigint NOT NULL;
+        CREATE TABLE events(id event_id PRIMARY KEY, state state NOT NULL, payload jsonb NOT NULL);
+      `,
+      ),
+      writeFile(
+        join(root, 'queries/events.sql'),
+        `
+        -- name: GetEvent :one
+        SELECT id, state, payload FROM events WHERE id = @id;
+      `,
+      ),
+      writeFile(join(root, 'package.json'), '{"type":"module"}\n'),
+    ])
+    const update = await buildProject({ baseDirectory: root })
+    expect(update.state.diagnostics).toEqual([])
+
+    const options = {
+      strict: true,
+      skipLibCheck: false,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      types: [],
+    }
+    const library = ts.createProgram(await typescriptFiles(join(root, 'src')), {
+      ...options,
+      declaration: true,
+      rootDir: join(root, 'src'),
+      outDir: join(root, 'dist'),
+    })
+    const emitted = library.emit()
+    expect(ts.getPreEmitDiagnostics(library).concat(emitted.diagnostics)).toEqual([])
+
+    // The consumer sees only what the build emitted.
+    const consumer = join(root, 'consumer.ts')
+    await writeFile(
+      consumer,
+      `
+      import { getEvent, type GetEventRow } from './dist/generated/queries/events/GetEvent.js';
+      declare const row: GetEventRow;
+      export const state: 'ready' | 'done' = row.state;
+      export const id: bigint = row.id;
+      export const run = getEvent;
+    `,
+    )
+    const consuming = ts.createProgram([consumer], { ...options, noEmit: true })
+    expect(
+      ts
+        .getPreEmitDiagnostics(consuming)
+        .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')),
+    ).toEqual([])
+  })
+
   it('compiles catalog types and recursive JSON schemas with query-only output', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-query-only-'))
     roots.push(root)
@@ -297,7 +380,18 @@ describe('generated TypeScript project', () => {
         const update = await runtime.build()
         expect(update.state.diagnostics).toEqual([])
         const declarations = await typescriptFiles(join(root, 'packages/types'))
-        expect(declarations.every((path) => path.endsWith('.d.ts'))).toBe(true)
+        // The shared types package declares types only: none of its modules runs any code.
+        for (const path of declarations) {
+          const emitted = ts.transpileModule(await readFile(path, 'utf8'), {
+            compilerOptions: {
+              module: ts.ModuleKind.ESNext,
+              target: ts.ScriptTarget.ES2022,
+              verbatimModuleSyntax: true,
+              removeComments: true,
+            },
+          }).outputText
+          expect([path, emitted.trim()]).toEqual([path, 'export {};'])
+        }
         expect(strictestDiagnostics(declarations)).toEqual([])
         for (const path of [
           ...(await typescriptFiles(join(root, 'backend'))),
@@ -412,7 +506,7 @@ describe('generated TypeScript project', () => {
       ).resolves.toBeUndefined()
       await expect(access(join(root, 'packages/validation/Document.ts'))).resolves.toBeUndefined()
       await expect(
-        access(join(root, 'packages/types/queries/events/GetEvent.d.ts')),
+        access(join(root, 'packages/types/queries/events/GetEvent.ts')),
       ).resolves.toBeUndefined()
     } finally {
       await runtime.close()

@@ -72,8 +72,8 @@ describe('TypeScript declaration and runtime configuration', () => {
     const result = target.renderSupport!()
     expect(result.diagnostics).toEqual([])
     expect(result.artifacts.map((artifact) => artifact.path)).toEqual([
-      '/workspace/packages/types/jsonschemas/Payload.d.ts',
-      '/workspace/packages/types/jsonschemas/index.d.ts',
+      '/workspace/packages/types/jsonschemas/Payload.ts',
+      '/workspace/packages/types/jsonschemas/index.ts',
     ])
     expect(result.artifacts.every((artifact) => artifact.kind === 'types')).toBe(true)
   })

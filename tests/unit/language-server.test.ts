@@ -109,7 +109,7 @@ describe('PgsidLanguageServer', () => {
     const languageServer = await start(root)
     await languageServer.server.drain()
     const written = await snapshot(generated)
-    expect(Object.keys(written)).toEqual(['a', 'a/GetA.d.ts', 'b', 'b/GetB.d.ts'])
+    expect(Object.keys(written)).toEqual(['a', 'a/GetA.ts', 'b', 'b/GetB.ts'])
 
     languageServer.client.notify('textDocument/didOpen', {
       textDocument: {
@@ -153,8 +153,8 @@ describe('PgsidLanguageServer', () => {
     )
     await languageServer.server.drain()
     const fixed = await snapshot(generated)
-    expect(Object.keys(fixed)).toEqual(['a', 'a/GetA.d.ts', 'b', 'b/CountB.d.ts', 'b/GetB.d.ts'])
-    expect(fixed['a/GetA.d.ts']).toBe(written['a/GetA.d.ts'])
+    expect(Object.keys(fixed)).toEqual(['a', 'a/GetA.ts', 'b', 'b/CountB.ts', 'b/GetB.ts'])
+    expect(fixed['a/GetA.ts']).toBe(written['a/GetA.ts'])
   }, 30_000)
 
   it('underlines the token PostgreSQL reports when it refuses to describe a query', async () => {

@@ -83,10 +83,10 @@ describe('reconcileProjectBuild', () => {
       'artifact-added',
       'artifact-added',
     ])
-    expect(initial.state.artifacts['/generated/events/GetEvent.d.ts']?.content).toContain(
+    expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
       '"id": bigint;',
     )
-    expect(initial.state.artifacts['/generated/events/GetEvent.d.ts']?.content).toContain(
+    expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
       '"note": string | null;',
     )
     expect(initial.state.artifacts['/app/events/GetEvent.ts']?.content).toContain(
@@ -175,7 +175,7 @@ describe('reconcileProjectBuild', () => {
       '/app/events/GetEvent.ts',
       '/app/pgsid/queryable.ts',
       '/app/pgsid/runtime.ts',
-      '/generated/events/GetEvent.d.ts',
+      '/generated/events/GetEvent.ts',
     ])
   })
 
@@ -193,7 +193,7 @@ describe('reconcileProjectBuild', () => {
     )
     expect(declared.stats).toMatchObject({ analysisCacheHits: 1, renderCacheMisses: 1 })
     const types = (state: typeof flat.state) =>
-      state.artifacts['/generated/arrays/Grid.d.ts']!.content
+      state.artifacts['/generated/arrays/Grid.ts']!.content
     expect(types(declared.state)).not.toEqual(types(flat.state))
     expect(types(declared.state)).toContain('(bigint | null)[][]')
     expect(types(flat.state)).not.toContain('(bigint | null)[][]')
@@ -240,9 +240,9 @@ describe('reconcileProjectBuild', () => {
       '/go/events/updateevent.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
-      '/typescript/admin/events/GetEvent.d.ts',
-      '/typescript/events/GetEvent.d.ts',
-      '/typescript/events/UpdateEvent.d.ts',
+      '/typescript/admin/events/GetEvent.ts',
+      '/typescript/events/GetEvent.ts',
+      '/typescript/events/UpdateEvent.ts',
     ])
     const renamed = await reconcileProjectBuild(
       [
@@ -259,12 +259,12 @@ describe('reconcileProjectBuild', () => {
       renamed.events
         .filter((event) => event.kind === 'artifact-removed')
         .map((event) => event.artifact.path),
-    ).toEqual(['/go/events/updateevent.go', '/typescript/events/UpdateEvent.d.ts'])
+    ).toEqual(['/go/events/updateevent.go', '/typescript/events/UpdateEvent.ts'])
     expect(
       renamed.events
         .filter((event) => event.kind === 'artifact-added')
         .map((event) => event.artifact.path),
-    ).toEqual(['/go/events/renameevent.go', '/typescript/events/RenameEvent.d.ts'])
+    ).toEqual(['/go/events/renameevent.go', '/typescript/events/RenameEvent.ts'])
     expect(renamed.state.artifacts['/go/admin/events/getevent.go']).toEqual(
       first.state.artifacts['/go/admin/events/getevent.go'],
     )
@@ -274,7 +274,7 @@ describe('reconcileProjectBuild', () => {
       '/go/admin/events/queries.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
-      '/typescript/admin/events/GetEvent.d.ts',
+      '/typescript/admin/events/GetEvent.ts',
     ])
   })
 
@@ -373,7 +373,7 @@ describe('reconcileProjectBuild', () => {
       { ...options, targets: [...options.targets, target] },
     )
 
-    expect(update.state.artifacts['/generated/events/GetEvent.d.ts']).toMatchObject({
+    expect(update.state.artifacts['/generated/events/GetEvent.ts']).toMatchObject({
       target: 'typescript',
       kind: 'types',
     })

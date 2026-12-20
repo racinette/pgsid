@@ -71,7 +71,7 @@ describe('ProjectBuildWatcher', () => {
     roots.push(root)
     const sqlDirectory = join(root, 'sql')
     const queryPath = join(sqlDirectory, 'value.sql')
-    const typesPath = join(root, 'generated/types/value/ReadValue.d.ts')
+    const typesPath = join(root, 'generated/types/value/ReadValue.ts')
     const runtimePath = join(root, 'generated/runtime/value/ReadValue.ts')
     await mkdir(sqlDirectory, { recursive: true })
     await writeFile(queryPath, '-- name: ReadValue :one\nSELECT 1 AS value;')

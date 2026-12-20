@@ -52,7 +52,7 @@ export const renderTypescriptJsonSchemaArtifacts = (
   if (!graphs.size) return []
   return [
     ...[...graphs].map(([name, graph]) => ({
-      path: join(directory, `${typeName(name)}.d.ts`),
+      path: join(directory, `${typeName(name)}.ts`),
       content: printFile(
         graph.declarations.map((entry) =>
           factory.createTypeAliasDeclaration([exportModifier], entry.name, undefined, entry.type),
@@ -60,7 +60,7 @@ export const renderTypescriptJsonSchemaArtifacts = (
       ),
     })),
     {
-      path: join(directory, 'index.d.ts'),
+      path: join(directory, 'index.ts'),
       content: printFile(
         [...graphs.keys()].map((name) =>
           factory.createExportDeclaration(
@@ -96,7 +96,7 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
       const path = join(directory, `${typeName(name)}.ts`)
       const typesModule = typescriptModuleSpecifier(
         path,
-        join(typesDirectory, `${typeName(name)}.d.ts`),
+        join(typesDirectory, `${typeName(name)}.ts`),
       )
       return {
         path,

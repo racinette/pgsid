@@ -169,7 +169,7 @@ describe('project build parity', () => {
     const batch = (await reconcileProjectBuild(finalSources, finalOptions)).state
 
     expect(observed(incremental)).toEqual(observed(batch))
-    expect(batch.artifacts['/generated/shared/jsonschemas/Payload.d.ts']?.content).toContain(
+    expect(batch.artifacts['/generated/shared/jsonschemas/Payload.ts']?.content).toContain(
       '"actor"?: string;',
     )
     expect(batch.diagnostics.map((diagnostic) => diagnostic.source)).toEqual([

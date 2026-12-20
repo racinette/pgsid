@@ -137,7 +137,7 @@ export function renderTypescriptSchemaArtifacts(
     const message = checkTriggerWarning(table)
     if (message) diagnostics.push({ code: 'check-before-trigger', severity: 'warning', message })
   }
-  const helpers = join(outDir, 'helpers.d.ts')
+  const helpers = join(outDir, 'helpers.ts')
   const artifacts: TypescriptSchemaArtifact[] = [
     { path: helpers, content: printFile(helperDeclarations()) },
   ]
@@ -148,8 +148,8 @@ export function renderTypescriptSchemaArtifacts(
       jsonSchemaReference: (name) =>
         importedTypescriptType(
           typescriptModuleSpecifier(
-            join(outDir, 'public', 'tables.d.ts'),
-            join(jsonSchemasDirectory, 'index.d.ts'),
+            join(outDir, 'public', 'tables.ts'),
+            join(jsonSchemasDirectory, 'index.ts'),
           ),
           name,
         ),
@@ -309,9 +309,9 @@ export function renderTypescriptSchemaArtifacts(
         used.numeric ||= types.numeric
       }
       const files: [string, string][] = [
-        ['tables.d.ts', withTypescriptJsonValue(tableFile, true, '../helpers.js')],
-        ['enums.d.ts', enumFile],
-        ['domains.d.ts', withTypescriptJsonValue(domainFile, true, '../helpers.js')],
+        ['tables.ts', withTypescriptJsonValue(tableFile, true, '../helpers.js')],
+        ['enums.ts', enumFile],
+        ['domains.ts', withTypescriptJsonValue(domainFile, true, '../helpers.js')],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
@@ -331,7 +331,7 @@ export function renderTypescriptSchemaArtifacts(
         artifacts.push({ path: join(outDir, schemaDirectory(schema), name), content })
       }
       artifacts.push({
-        path: join(outDir, schemaDirectory(schema), 'index.d.ts'),
+        path: join(outDir, schemaDirectory(schema), 'index.ts'),
         content: printFile([
           ...exported.map(([name]) =>
             factory.createExportDeclaration(
@@ -910,7 +910,7 @@ const assertTypescriptSchemaNames = (
   const owned = new Map<string, string[]>()
   for (const { source, generated } of checks)
     owned.set(generated, [...(owned.get(generated) ?? []), source])
-  const typeFiles = new Set(['tables.d.ts', 'enums.d.ts', 'domains.d.ts'])
+  const typeFiles = new Set(['tables.ts', 'enums.ts', 'domains.ts'])
   const sourceOf = (file: string, name: string): string =>
     (typeFiles.has(file) ? objectSources.get(name) : undefined) ??
     (file === 'checks.ts' ? owned.get(name)?.[0] : undefined) ??

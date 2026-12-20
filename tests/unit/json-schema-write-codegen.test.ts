@@ -380,7 +380,7 @@ UPDATE items SET payload = COALESCE(@payload, payload);
         ),
       ).toBe(true)
       const types = await readFile(
-        join(scratch, 'generated/typescript/types/queries/unsupported/TextCast.d.ts'),
+        join(scratch, 'generated/typescript/types/queries/unsupported/TextCast.ts'),
         'utf8',
       )
       expect(types).toContain('"payload": string')

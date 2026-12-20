@@ -264,7 +264,7 @@ export async function usage(): Promise<bigint | null | undefined> {
         JSON.stringify(seats, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item)),
       ).toThrow(TypeError)
     expect(
-      await readFile(join(root, 'generated/types/booking/InsertBooking.d.ts'), 'utf8'),
+      await readFile(join(root, 'generated/types/booking/InsertBooking.ts'), 'utf8'),
     ).not.toContain('unknown')
   })
 })
