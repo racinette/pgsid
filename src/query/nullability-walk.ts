@@ -2,7 +2,7 @@ import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
-import { callShape, returnTypeColumns, rowTypeColumns } from './function-columns.js'
+import { callShape, functionOutputColumns, rowTypeColumns } from './function-columns.js'
 import {
   checkConstraintsProveNotNull,
   checkConstraintsProveNull,
@@ -572,7 +572,7 @@ export type UnhandledNodeObserver = (
  */
 export class UnsupportedNodeError extends Error {
   constructor(
-    readonly site: 'from-item' | 'statement' | 'composite-star',
+    readonly site: 'from-item' | 'statement' | 'composite-star' | 'star',
     readonly nodeType: string,
   ) {
     super(
@@ -4452,7 +4452,7 @@ class NullabilityEngine {
         cols.push({ name: col.colname, notNull: !!col.for_ordinality || !!col.is_not_null })
       }
       return this.addColumnListRelation(
-        rtf.alias?.aliasname ?? '',
+        rtf.alias?.aliasname ?? 'xmltable',
         cols,
         rtf.alias?.colnames,
         joinState,
@@ -4466,7 +4466,7 @@ class NullabilityEngine {
       const cols: { name: string; notNull: boolean }[] = []
       this.collectJsonTableColumns(jt.columns, cols)
       return this.addColumnListRelation(
-        jt.alias?.aliasname ?? '',
+        jt.alias?.aliasname ?? 'json_table',
         cols,
         jt.alias?.colnames,
         joinState,
@@ -5902,7 +5902,7 @@ class NullabilityEngine {
         const name = this.funcName(fc)
         const meta = this.catalog.resolveFunctionMetadata(this.funcSchema(fc), name)
         if (meta) {
-          const declared = returnTypeColumns(this.catalog, meta.returnType, name).map((c) => ({
+          const declared = functionOutputColumns(this.catalog, meta, name).map((c) => ({
             name: c.name,
             notNull: false,
           }))
@@ -6088,7 +6088,8 @@ class NullabilityEngine {
             })
           }
         }
-        return []
+        // A name this scope lacks is a relation whose columns are unknown here, never one with none.
+        throw new UnsupportedNodeError('star', `unresolvable qualifier ${qualifier.name}`)
       }
       return this.relationColumnsIntrinsic(entry, scope, depth).map((col, ordinal) => {
         producers?.push({ entry, column: col.name, ordinal })

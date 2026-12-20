@@ -268,6 +268,14 @@ describe('unsupported nodes are refused, not guessed', () => {
     })
   })
 
+  // A qualifier the walk cannot find names a relation whose columns it does not know.
+  it('refuses a qualified star whose relation is not in scope', async () => {
+    await expect(infer('SELECT nowhere.* FROM t')).rejects.toMatchObject({
+      name: 'UnsupportedNodeError',
+      site: 'star',
+    })
+  })
+
   // --- unnest's element type ----------------------------------------------
 
   // `unnest` contributes one column per ARGUMENT unless the element type is
