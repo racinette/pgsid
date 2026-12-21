@@ -13,7 +13,7 @@ const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const clippyAvailable = spawnSync(cargo, ['clippy', '--version'], { encoding: 'utf8' }).status === 0
 
 it('copies, rather than clones, exactly the values types that derive Copy', async () => {
-  const directory = new URL('../../src/codegen/rust/assets/values/', import.meta.url)
+  const directory = new URL('../../crates/pgsid/src/', import.meta.url)
   const derived = new Set<string>()
   for (const file of await readdir(directory)) {
     const source = await readFile(new URL(file, directory), 'utf8')

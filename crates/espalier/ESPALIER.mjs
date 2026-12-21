@@ -8,4 +8,7 @@ that each module keeps to the constructs its own translation needs.
 
 Crate roots, build scripts and integration tests are native only and are never
 translated.
+
+The runtime crate is native only. It depends on the translated crates and is
+not one of them.
 `

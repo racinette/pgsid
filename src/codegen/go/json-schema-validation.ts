@@ -6,7 +6,7 @@ import {
   type JsonSchemaLineage,
 } from '../shared/json-schema-lineage.js'
 import { go, printGoFile } from './ast.js'
-import { runtimeSource } from './nulls.js'
+import { runtimeSource } from './runtime-source.js'
 
 export const goJsonSchemaResourceUri = (name: string): string =>
   `pgsid:///jsonschemas/${encodeURIComponent(name)}.json`

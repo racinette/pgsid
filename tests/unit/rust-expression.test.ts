@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { rustTextParameterValues } from '../../src/codegen/rust/expression.js'
 
-const values = new URL('../../src/codegen/rust/assets/values/', import.meta.url)
+const values = new URL('../../crates/pgsid/src/', import.meta.url)
 
 it('sends as text exactly the values whose ToSql chooses the text format', () => {
   const sources = readdirSync(values)

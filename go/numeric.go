@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	checkruntime "pgsid.invalid/numeric/checkruntime"
-	pg_catalog "pgsid.invalid/numeric/pg_catalog"
+	checkruntime "github.com/racinette/pgsid/go/checkruntime"
+	pg_catalog "github.com/racinette/pgsid/go/pg_catalog"
 )
 
 // Numeric is a PostgreSQL numeric: exact, keeping its scale, NaN and the infinities, with

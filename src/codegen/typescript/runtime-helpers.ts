@@ -193,7 +193,7 @@ const namespaceImport = (name: string, specifier: string): ts.ImportDeclaration 
 
 let helperNames: ReadonlySet<string> | undefined
 // The names the helpers declare.
-const typescriptRuntimeHelperNames = (): ReadonlySet<string> =>
+export const typescriptRuntimeHelperNames = (): ReadonlySet<string> =>
   (helperNames ??= new Set(
     helperStatements().flatMap((statement) =>
       (ts.isFunctionDeclaration(statement) ||

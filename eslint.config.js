@@ -31,6 +31,7 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
+      'packages/*/dist/**',
       'coverage/**',
       'node_modules/**',
       // Producer output compared byte for byte. A finding here is fixed by regenerating.

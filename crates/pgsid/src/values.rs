@@ -1,5 +1,3 @@
-//! Values of the PostgreSQL types that no Rust standard type holds whole.
-
 mod bits;
 mod check;
 mod client;

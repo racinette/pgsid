@@ -8,7 +8,7 @@ import {
   type GoField,
   type GoStatement,
 } from './ast.js'
-import { runtimeSource } from './nulls.js'
+import { runtimeSource } from './runtime-source.js'
 import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'

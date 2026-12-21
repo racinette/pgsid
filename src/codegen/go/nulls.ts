@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
 import { goNumericArtifacts } from './numeric.js'
+import { goRuntimeModule, runtimeSource } from './runtime-source.js'
 import { goArrayUnionDimensions } from './type-mapping.js'
 import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
@@ -26,32 +26,6 @@ export const nullStruct = (
   kind: 'Null' | 'Undefined' | 'NullOrUndefined',
   type: GoExpression,
 ): GoExpression => go.index(go.selector(go.ident('pgsid'), kind), type)
-export const runtimeSource = (
-  name:
-    | 'null.go'
-    | 'null-pgx.go'
-    | 'validation.go'
-    | 'array.go'
-    | 'temporal.go'
-    | 'range.go'
-    | 'json.go'
-    | 'null-alias.go'
-    | 'dimensions.go'
-    | 'time.go'
-    | 'geometry.go'
-    | 'tsvector.go'
-    | 'expression.go'
-    | 'check.go'
-    | 'vectors.go'
-    | 'register.go',
-): string => {
-  // Beside the sources in a checkout; in `_go` beside the bundle, which the go tool skips.
-  const source = new URL(`./assets/${name}`, import.meta.url)
-  return readFileSync(
-    existsSync(source) ? source : new URL(`./_go/${name}`, import.meta.url),
-    'utf8',
-  )
-}
 // The array dimension checks, copied whole into a package with their comments.
 export const goArrayRuntimeFile = (packageName: string): string =>
   withGeneratedHeader(
@@ -78,9 +52,12 @@ export const goNullArtifacts = (
     path: join(directory, 'null.go'),
     content: printGoFile({
       package: 'pgsid',
-      imports: [{ path: goNullWrappersImportPath(nullsImportPath), alias: 'pgsidnull' }],
+      imports: [],
       declarations: [],
-      source: runtimeSource('null-alias.go'),
+      source: runtimeSource('null-alias.go').replaceAll(
+        `"${goRuntimeModule}/null"`,
+        `"${goNullWrappersImportPath(nullsImportPath)}"`,
+      ),
     }),
   },
 ]

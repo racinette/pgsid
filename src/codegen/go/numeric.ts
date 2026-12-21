@@ -1,8 +1,8 @@
-import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
 import { checkRustAsset } from '../shared/check-rust-assets.js'
 import { printGoFile } from './ast.js'
+import { goRuntimeModule, runtimeSource } from './runtime-source.js'
 
 // The CHECK evaluator's callables the Go numeric value calls: its arithmetic, order and input.
 export const goNumericRoots = [
@@ -45,11 +45,7 @@ export function goNumericArtifacts(
   importPath: string,
 ): { path: string; content: string }[] {
   const evaluator = `${importPath}/internal/numeric`
-  const asset = new URL('./assets/numeric.go', import.meta.url)
-  const source = readFileSync(
-    existsSync(asset) ? asset : new URL('./_go/numeric.go', import.meta.url),
-    'utf8',
-  ).replaceAll(goNumericPlaceholder, evaluator)
+  const source = runtimeSource('numeric.go').replaceAll(`"${goRuntimeModule}/`, `"${evaluator}/`)
   return [
     {
       path: join(directory, 'numeric.go'),

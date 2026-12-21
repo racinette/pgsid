@@ -30,3 +30,15 @@ vendor/*
 !vendor/README.MD
 !vendor/postgresql-timezone/
 !vendor/postgresql-unicode/
+
+# The runtime packages' generated sources: the evaluator translated into the Go module, and every
+# source of the TypeScript package, with the notices it ships. `pnpm runtime-packages:build`
+# writes them.
+go/checkruntime/
+go/langruntime/
+go/pg_catalog/
+go/regexengine/
+packages/runtime/src/
+packages/runtime/LICENSE*
+packages/runtime/THIRD-PARTY-NOTICES
+crates/pgsid/target/

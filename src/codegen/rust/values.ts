@@ -73,12 +73,25 @@ const dimensionCounts = (name: string): number[] | null => {
     : null
 }
 
+// A fixed source: beside the bundle where there is one; in a checkout, in the runtime crate, or
+// beside these sources for the declaration of a project's own copy of the evaluator.
 const source = (name: string): string => {
-  const asset = new URL(`./assets/values/${name}`, import.meta.url)
+  const bundled = new URL(`./values/${name}`, import.meta.url)
   return readFileSync(
-    existsSync(asset) ? asset : new URL(`./values/${name}`, import.meta.url),
+    existsSync(bundled)
+      ? bundled
+      : name === 'evaluator-mod.rs'
+        ? new URL(`./assets/${name}`, import.meta.url)
+        : new URL(`../../../crates/pgsid/src/${name}`, import.meta.url),
     'utf8',
   )
+}
+
+// The values module's root as a project gets it: what the runtime crate's root says of itself, and
+// the declarations that root includes.
+const moduleRoot = (): string => {
+  const root = source('lib.rs')
+  return root.slice(0, root.indexOf('\n\n') + 2) + source('values.rs')
 }
 
 // A file of the values module as the project gets it.
@@ -127,9 +140,9 @@ export const rustValueArtifacts = (
     {
       path: join(directory, 'mod.rs'),
       content: printRustSource(
-        source('mod.rs') +
+        moduleRoot() +
           (evaluator ? source('evaluator-mod.rs') : '') +
-          (values ? source('evaluator-values-mod.rs') : '') +
+          (values ? source('evaluator-values.rs') : '') +
           (unions.length || needs.parameters?.length
             ? `\n${printRustItems([
                 ...unions.flatMap((name): RustItem[] => [

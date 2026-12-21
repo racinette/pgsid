@@ -35,7 +35,7 @@
   "scripts": {
     "dev": "tsx src/bin.ts",
     "language-server": "tsx src/language-server-bin.ts",
-    "build": "pnpm check-rust:build-wasm && tsup",
+    "build": "pnpm check-rust:build-wasm && tsup && pnpm --dir packages/runtime build",
     "prepack": "pnpm build",
     "typecheck": "tsc --noEmit",
     "regex-engine:check": "node crates/regex-engine/conformance/materialize-stress-fixtures.mjs --check && node crates/regex-engine/conformance/materialize-targeted-postgres-fixtures.mjs --check && cargo test --locked --manifest-path crates/regex-engine/Cargo.toml && vitest run tests/sql-semantics/regex-engine.test.ts",
@@ -46,6 +46,8 @@
     "check-rust:measure-non-strict": "node --import tsx scripts/check-measurements/non-strict.ts",
     "check-rust:measure-families": "node --import tsx scripts/check-measurements/runtime-families.ts",
     "check-rust:build-wasm": "bash scripts/build-check-rust-wasm.sh",
+    "runtime-packages:build": "node --import tsx scripts/build-runtime-packages.ts",
+    "runtime-packages:check": "node --import tsx scripts/build-runtime-packages.ts --check",
     "typescript-numeric:build": "node --import tsx scripts/build-typescript-numeric.ts",
     "typescript-numeric:check": "node --import tsx scripts/build-typescript-numeric.ts --check",
     "go-numeric:build": "node --import tsx scripts/build-go-numeric.ts",

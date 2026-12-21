@@ -11,6 +11,9 @@ that each module keeps to the constructs its own translation needs.
 Crate roots, build scripts and integration tests are native only and are never
 translated.
 
+The runtime crate is native only. It depends on the translated crates and is
+not one of them.
+
 ## Project layout
 
     ./
@@ -62,6 +65,39 @@ translated.
     │  └─ build.rs ❗                            the native build script that
     │                                            generates the Unicode and time
     │                                            zone tables
+    │
+    ├─ pgsid/                                    the runtime crate: values of
+    │                                            PostgreSQL types over the
+    │                                            evaluator crates
+    │  │
+    │  ├─ src/
+    │  │  │
+    │  │  ├─ evaluator-values.rs ❗              the declarations of the value
+    │  │  │                                      modules that call the
+    │  │  │                                      evaluator, included by the
+    │  │  │                                      crate root
+    │  │  │
+    │  │  ├─ lib.rs ❗                           the crate root, which includes
+    │  │  │                                      the declarations of the value
+    │  │  │                                      modules and names the evaluator
+    │  │  │                                      crates
+    │  │  │
+    │  │  ├─ values.rs ❗                        the declarations of the value
+    │  │  │                                      modules that need no evaluator,
+    │  │  │                                      included by the crate root
+    │  │  │
+    │  │  └─ [value].rs 0+                       the values of one family of
+    │  │                                         PostgreSQL types, with their
+    │  │                                         codecs
+    │  │
+    │  ├─ tests/
+    │  │  │
+    │  │  └─ [test].rs 0+                        a native integration test of
+    │  │                                         the runtime crate
+    │  │
+    │  ├─ Cargo.lock ❗                          the runtime crate lockfile
+    │  │
+    │  └─ Cargo.toml ❗                          the runtime crate manifest
     │
     ├─ regex-engine/                             the PostgreSQL regex engine
     │  │
@@ -192,6 +228,12 @@ The manifest lists the file under the module the crate root includes it in.
 ### `jsonpath_tables.generated.rs` — JSONPath parser tables generated from the JSONPath grammar
 
 Regenerate this file from the grammar; do not edit it.
+
+## `pgsid/` — the runtime crate: values of PostgreSQL types over the evaluator crates
+
+Native only: nothing here is translated, and no manifest module lists a file of
+it. The crate holds the values of PostgreSQL types with their driver codecs, and
+reaches the evaluator through the two evaluator crates, as path dependencies.
 
 ## `regex-engine/conformance/` — stored PostgreSQL regex observations and their generators
 
