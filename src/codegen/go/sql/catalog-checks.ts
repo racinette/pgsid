@@ -39,6 +39,7 @@ import {
   catalogTsqueryType,
   catalogAclitemType,
   catalogXidType,
+  catalogUuidType,
   catalogCidType,
   catalogPgLsnType,
   catalogTidType,
@@ -444,6 +445,7 @@ export function renderGoSchemaCheckArtifacts(
     if (catalogTsqueryType(name, oid, domains)) return 'TsqueryValue'
     if (catalogAclitemType(name, oid, domains)) return 'AclitemValue'
     if (catalogXidType(name, oid, domains)) return 'XidValue'
+    if (catalogUuidType(name, oid, domains)) return 'UuidValue'
     if (catalogCidType(name, oid, domains)) return 'CidValue'
     if (catalogPgLsnType(name, oid, domains)) return 'PgLsnValue'
     if (catalogInternalCharType(name, oid, domains)) return 'InternalCharValue'
@@ -1345,6 +1347,7 @@ export function renderGoSchemaCheckArtifacts(
         item.rustType !== 'TidValue' &&
         item.rustType !== 'InternalCharValue' &&
         item.rustType !== 'Xid8Value' &&
+        item.rustType !== 'UuidValue' &&
         item.rustType !== 'SnapshotValue' &&
         item.rustType !== 'RangeValue' &&
         item.rustType !== 'MultirangeValue' &&
@@ -1380,7 +1383,6 @@ export function renderGoSchemaCheckArtifacts(
               ? 'checkInputInteger'
               : item.rustType === 'TextValue' ||
                   item.rustType === 'NetworkValue' ||
-                  item.rustType === 'UuidValue' ||
                   item.rustType === 'BitValue' ||
                   item.rustType === 'MacaddrValue' ||
                   item.rustType === 'Macaddr8Value'
@@ -5532,18 +5534,13 @@ func checkRustNetwork[T any](field checkOptional[T]) (checkruntime.NetworkValue,
   if !value.Value.Valid { return checkruntime.NetworkNull(), true }
   return checkruntime.MakeNetworkValue(value.Value.Value), true
 }
-func checkRustUuid[T any](field checkOptional[T]) (checkruntime.UuidValue, bool) {
-  if !field.set { return checkruntime.UuidUnknown(), true }
-  value := checkInputText(field)
-  if !value.Certain { return checkruntime.UuidUnresolved(2), true }
-  if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.UuidValue{Kind: checkruntime.UuidValueError, Error: state}, true
-    }
-    return checkruntime.UuidValue{}, false
+func checkRustUuid[T any](field checkOptional[T]) checkruntime.UuidValue {
+  if !field.set { return checkruntime.UuidUnknown() }
+  if field.null { return checkruntime.UuidNull() }
+  if value, ok := any(field.value).(checkruntime.UuidValue); ok {
+    if value.Kind == checkruntime.UuidValueValue || value.Kind == checkruntime.UuidValueUnknown || value.Kind == checkruntime.UuidValueNull || value.Kind == checkruntime.UuidValueError { return value }
   }
-  if !value.Value.Valid { return checkruntime.UuidNull(), true }
-  return checkruntime.MakeUuidValue(value.Value.Value), true
+  return checkruntime.UuidUnresolved(2)
 }
 func checkRustMacaddr[T any](field checkOptional[T]) (checkruntime.MacaddrValue, bool) {
   if !field.set { return checkruntime.MacaddrUnknown(), true }

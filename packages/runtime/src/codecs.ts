@@ -64,22 +64,6 @@ export function encodedBytesRefusal(
   if (nul < 0) return null
   return clientUtf8 ? 'invalid byte sequence for encoding "UTF8": 0x00' : undefined
 }
-// uuid input reads 32 hex digits, a hyphen allowed after each group of four but the last, all in
-// braces or none, as string_to_uuid does.
-export function encodedUuidRefusal(text: string | null): string | null {
-  if (text === null) return null
-  const hex = (at: number) => at < text.length && /[0-9A-Fa-f]/u.test(text[at]!)
-  const braces = text.startsWith('{')
-  let at = braces ? 1 : 0
-  let refused = false
-  for (let index = 0; index < 16 && !refused; index++) {
-    if (!hex(at) || !hex(at + 1)) refused = true
-    at += 2
-    if (text[at] === '-' && index % 2 === 1 && index < 15) at++
-  }
-  if (!refused && braces) refused = text[at++] !== '}'
-  return refused || at !== text.length ? 'invalid input syntax for type uuid: "' + text + '"' : null
-}
 // numeric input accepts NaN, Infinity, -Infinity, and finite decimals within PG's weight and dscale limits.
 export function encodedNumericRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'NaN' || text === 'Infinity' || text === '-Infinity') return null

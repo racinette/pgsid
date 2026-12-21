@@ -370,6 +370,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/uuid_timestamp.rs");
     include!("operations/pg_catalog/network_output.rs");
     include!("operations/pg_catalog/binary.rs");
+    include!("operations/pg_catalog/binary_receive_message.rs");
     include!("operations/pg_catalog/binary_receive.rs");
     include!("operations/pg_catalog/array_receive.rs");
     include!("operations/pg_catalog/range_receive.rs");

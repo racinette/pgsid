@@ -224,11 +224,43 @@ describe('the native values', () => {
 
   it('are all the root export pg, which loads every group and no table', () => {
     const { runtime } = loaded(join(built, 'index.js'))
-    for (const group of groups) expect(runtime).toContain(`pg/${group}.js`)
+    for (const group of [...groups, 'uuid']) expect(runtime).toContain(`pg/${group}.js`)
     expect(runtime).toContain('settings.js')
     expect(runtime).toContain('version.js')
     for (const table of tables) expect(runtime).not.toContain(table)
     for (const module of whole) expect(runtime).not.toContain(module)
+  })
+})
+
+describe('the uuid', () => {
+  // The uuid's own modules: its public module, the module of its class with what generated code
+  // reads of it, the text wrap its constructor reads text through, and the typed NULL and refusal.
+  const own = ['pg/refusal.js', 'pg/typed.js', 'pg/uuid.js', 'queryable.js', 'uuid.js', 'wraps.js']
+
+  it('loads no native group, and of the evaluator what its functions reach', () => {
+    const graph = moduleGraph()
+    const { runtime } = loaded(join(built, 'pg/uuid.js'))
+    for (const group of groups) expect(runtime).not.toContain(`pg/${group}.js`)
+    expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual(own)
+    const named = ['uuid.js', 'wraps.js', 'pg/refusal.js'].flatMap((path) =>
+      evaluatorModules(imports(path)),
+    )
+    const reached = graph.reaches(named)
+    expect(evaluatorModules(runtime).filter((path) => !reached.has(path))).toEqual([])
+    // Its receive function is in the module of its output functions, apart from the other types'.
+    expect(runtime).not.toContain('evaluator/pg_catalog/binary_receive.js')
+    for (const table of tables) expect(runtime).not.toContain(table)
+    for (const module of whole) expect(runtime).not.toContain(module)
+  })
+
+  it("has a codec that loads the uuid's class and the other codecs, and nothing more", () => {
+    expect(loaded(join(built, 'uuid-codec.js')).runtime).toEqual(
+      [
+        ...loaded(join(built, 'pg/uuid.js')).runtime.filter((path) => path !== 'pg/uuid.js'),
+        'codecs.js',
+        'uuid-codec.js',
+      ].sort(),
+    )
   })
 })
 

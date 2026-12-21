@@ -7,10 +7,10 @@ use pgsid_check_evaluator::checkruntime::{
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
     make_sql_error_message, make_text_value, make_xid8_bits, make_xid_value, BoolValue,
     ByteaValue, CidValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, OidValue,
-    TextValue, Xid8Value, XidValue,
+    TextValue, UuidValue, Xid8Value, XidValue,
 };
 
-use crate::{Cid, Oid, Xid, Xid8};
+use crate::{Cid, Oid, Uuid, Xid, Xid8};
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
 
@@ -48,6 +48,9 @@ pub fn cid(value: &Cid) -> CidValue {
 /// The evaluator keeps the unsigned identifier's bits as a signed integer.
 pub fn xid8(value: &Xid8) -> Xid8Value {
     make_xid8_bits(value.to_u64() as i64)
+}
+pub fn uuid(value: &Uuid) -> UuidValue {
+    UuidValue::Value(value.payload())
 }
 
 // The server refuses a NUL as it converts a parameter's text from the client's UTF8 encoding,

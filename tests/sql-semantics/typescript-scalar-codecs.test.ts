@@ -28,9 +28,11 @@ const point = (x: number, y: number) => ({ x, y })
 type Json = { text: string; value(): unknown }
 let json: (value: unknown) => Json
 let jsonText: (text: string) => Json
+let uuid: { must(text: string): object }
 // Coordinates include values a decimal rendering could lose: signed zero, the smallest subnormal,
 // NaN and infinities. Text types read back as the server's canonical text; a JSON value is a
-// container of it, built once the generated support module is loaded.
+// container of it, built once the generated support module is loaded, and a uuid the value its
+// type object makes.
 const rows = () =>
   [
     {
@@ -49,7 +51,7 @@ const rows = () =>
       host: '192.168.0.1/24',
       net: '10.0.0.0/8',
       mac: '08:00:2b:01:02:03',
-      ident: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+      ident: uuid.must('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
       markup: '<a href="x">text</a>',
       words: "'cat':1 'sat':2",
       search: "'cat' & 'sat'",
@@ -129,6 +131,7 @@ sql:
   runtime = succeeding(exported)
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   ;({ json, jsonText } = helpers)
+  ;({ uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as { uuid: typeof uuid })
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -192,8 +195,13 @@ export async function usage() {
       for (const { document, ...row } of sent) {
         const { document: read, ...rest } = (await runtime['getShape']!(queryable, {
           id: row.id,
-        })) as { document: Json | null }
-        expect(rest).toEqual(row)
+        })) as { document: Json | null; ident: object | null }
+        // A uuid holds no field of its own, so it is compared by its text.
+        expect({ ...rest, ident: rest.ident && String(rest.ident) }).toEqual({
+          ...row,
+          ident: row.ident && String(row.ident),
+        })
+        expect(rest.ident === null || rest.ident.constructor === row.ident?.constructor).toBe(true)
         // A JSON value reads back as the server's text, parsed to the value sent.
         const server = (
           await db.query<{ text: string | null }>(
@@ -226,6 +234,8 @@ export async function usage() {
       ['document', { nested: [1] }],
       ['document', 'a JSON string'],
       ['document', { text: '{}' }],
+      // A uuid is sent only as the value its type object makes.
+      ['ident', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'],
     ] as const)
       await expect(
         runtime['insertShape']!(queryable, { ...rows()[1], id: 9, [column]: value }),

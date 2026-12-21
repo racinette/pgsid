@@ -41,6 +41,7 @@ export type TypescriptScalarCodec =
   | 'Numeric'
   | 'Text'
   | 'Bytea'
+  | 'Uuid'
   | 'Json'
   | 'Date'
   | 'Timestamp'
@@ -72,6 +73,7 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Numeric: '_PgsidNumeric',
   Text: 'string',
   Bytea: 'globalThis.Uint8Array',
+  Uuid: '_PgsidPg.Uuid',
   Json: '_PgsidJson<_PgsidJsonValue>',
   Date: 'string',
   Timestamp: '{ readonly localMicroseconds: bigint } | { readonly infinity: 1 | -1 }',
@@ -150,6 +152,7 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   float8: 'Float',
   numeric: 'Numeric',
   bytea: 'Bytea',
+  uuid: 'Uuid',
   json: 'Json',
   jsonb: 'Json',
   date: 'Date',
@@ -258,6 +261,7 @@ const publicCheckTypes = new Set([
   'cid',
   'xid8',
   'char',
+  'uuid',
 ])
 
 export const typescriptPublicCheckInput = (type: string | undefined): boolean => {
@@ -421,12 +425,11 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
 
 // How the server's input reads the text the generated code sends for a parameter of a described
 // type: refusing nothing that encoder sends; by the type's own rules where the generated code ports
-// them, such as a uuid's; as an enum's label, of which a captured one is read and another may have
+// them, such as a numeric's; as an enum's label, of which a captured one is read and another may have
 // been added since; or undecided. A domain's input reads its base type's under the domain's type
 // modifier, which may refuse more.
 export type ParameterInputReading =
   | { readonly kind: 'accepts' }
-  | { readonly kind: 'uuid' }
   | { readonly kind: 'numeric' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp' }
@@ -466,7 +469,8 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   xidin: { kind: 'accepts' },
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
-  uuid_in: { kind: 'uuid' },
+  // A uuid is made by its constructor, which read it as the server reads it.
+  uuid_in: { kind: 'accepts' },
   numeric_in: { kind: 'numeric' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp' },

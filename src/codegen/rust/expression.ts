@@ -455,7 +455,7 @@ export function renderRustExpressionModule(
       'pg_catalog.bytea:Vec<u8>',
       'pg_catalog.oid:::pgsid::Oid',
       'pg_catalog."char":i8',
-      'pg_catalog.uuid:uuid::Uuid',
+      'pg_catalog.uuid:::pgsid::Uuid',
     ])
     const rustParamFact = (position: number): BinaryParameterInputFact => {
       const fact = receivedParamFact(position)

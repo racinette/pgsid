@@ -74,7 +74,16 @@ named apart from the standard library's box.
 
 ## Identifiers and positions
 
-A UUID is its sixteen bytes. The integer types, the two floats, booleans, the
+A UUID is a type of its own around its sixteen bytes, kept in a private field.
+It is parsed from text as the server's uuid input reads it, refusing what the
+server refuses with the server's SQLSTATE and message, or made from sixteen
+bytes, and it gives back its bytes, its canonical text and its version, which a
+variant other than the standard one leaves absent. It generates random version
+4 UUIDs and version 7 ones, whose leading bits are the Unix time in
+milliseconds followed by the fraction of the millisecond, kept increasing
+within one process. It is sent and read in the binary format as its sixteen
+bytes, a CHECK reads those bytes with no text between, and an optional feature
+converts it to and from the uuid crate's type. The integer types, the two floats, booleans, the
 four text types and bytea are Rust's own integers, floats, booleans, strings and
 byte vectors. Object, transaction and command identifiers and the full
 transaction identifier with its epoch are each a type of their own around its

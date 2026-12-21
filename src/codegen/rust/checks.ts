@@ -426,7 +426,7 @@ export function payload(
     case 'TimetzValue':
       return checks('timetz', reference)
     case 'UuidValue':
-      return checks('uuid', reference)
+      return wrap('uuid', reference)
     case 'ByteaValue':
       return wrap('bytea', reference)
     case 'PointValue':

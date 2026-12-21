@@ -95,7 +95,7 @@ async fn main() {
         route: Some(Path { closed: false, points: vec![point(0.0, 0.0), point(1.0, 1.0)] }),
         shape: Some(Polygon { points: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)] }),
         ring: Some(Circle { center: point(1.0, 1.0), radius: 2.5 }),
-        ident: Some(Uuid([0xa0, 0xee, 0xbc, 0x99, 0x9c, 0x0b, 0x4e, 0xf8, 0xbb, 0x6d, 0x6b, 0xb9, 0xbd, 0x38, 0x0a, 0x11])),
+        ident: Some(Uuid::from_bytes([0xa0, 0xee, 0xbc, 0x99, 0x9c, 0x0b, 0x4e, 0xf8, 0xbb, 0x6d, 0x6b, 0xb9, 0xbd, 0x38, 0x0a, 0x11])),
         tx: Some(Xid(4_294_967_295)),
         cmd: Some(Cid(7)),
         tx8: Some(Xid8(18_446_744_073_709_551_615)),

@@ -392,7 +392,9 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
                       ? BigInt(value as string)
                       : name === 'number' && value !== null
                         ? constructors.numeric(value as string)
-                        : value,
+                        : name === 'uuid' && value !== null
+                          ? constructors.uuid(value as string)
+                          : value,
               ],
               ['expected_' + name, json(args[i * 2 + 1] as string | null)],
             ]

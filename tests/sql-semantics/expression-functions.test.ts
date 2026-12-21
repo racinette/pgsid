@@ -152,6 +152,7 @@ let expressionsModule: Record<string, (...args: unknown[]) => unknown>
 let infallibleExpressions: Set<string>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
+let uuid: (text: string) => unknown
 let json: (text: string) => unknown
 let queryable: unknown
 let described: Record<string, unknown>
@@ -243,6 +244,10 @@ sql:
     if (!parsed.ok) throw parsed.error
     return parsed.value
   }
+  const uuids = (await import(typescriptRuntimeModule('pg/uuid'))) as {
+    uuid: { must(text: string): unknown }
+  }
+  uuid = (text) => uuids.uuid.must(text)
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -361,8 +366,8 @@ describe('expression functions in TypeScript', () => {
       'Same',
       [
         {
-          id: '6f1c2c3e-8c4b-4b55-9f37-3f1d2c3b4a59',
-          other: '6F1C2C3E-8C4B-4B55-9F37-3F1D2C3B4A59',
+          id: uuid('6f1c2c3e-8c4b-4b55-9f37-3f1d2c3b4a59'),
+          other: uuid('6F1C2C3E-8C4B-4B55-9F37-3F1D2C3B4A59'),
         },
       ],
     ],

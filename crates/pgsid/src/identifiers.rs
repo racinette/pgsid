@@ -35,22 +35,6 @@ macro_rules! fixed {
     };
 }
 
-/// A UUID's sixteen bytes, written as the server writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Uuid(pub [u8; 16]);
-impl fmt::Display for Uuid {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, byte) in self.0.iter().enumerate() {
-            if matches!(index, 4 | 6 | 8 | 10) {
-                formatter.write_str("-")?;
-            }
-            write!(formatter, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
-fixed!(Uuid, Type::UUID, 16, |raw| { let mut bytes = [0; 16]; raw.copy_to_slice(&mut bytes); Uuid(bytes) }, |value, out| out.put_slice(&value.0));
-
 // An identifier number: a distinct type over its unsigned width, so that one kind cannot be passed
 // for another, with the number behind a private field.
 macro_rules! identifier {

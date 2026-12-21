@@ -2,14 +2,16 @@ import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 export type PublicNumeric = { toString(): string }
 export type PublicJson = { readonly text: string; value(): unknown }
+export type PublicUuid = { toString(): string }
 
-// The constructors of the public values that are not plain data: numerics and JSON containers,
+// The constructors of the public values that are not plain data: numerics, uuids and JSON containers,
 // from the runtime package generated code imports, for suites that call the generated CHECK API
 // without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
   json(value: unknown): PublicJson
   jsonText(text: string): PublicJson
+  uuid(text: string): PublicUuid
 }> {
   const generated = (await import(typescriptRuntimeModule('numeric'))) as {
     numeric(
@@ -29,5 +31,9 @@ export async function publicValueConstructors(): Promise<{
     json(value: unknown): PublicJson
     jsonText(text: string): PublicJson
   }
-  return { numeric, json, jsonText }
+  // As numerics, from texts the server accepted.
+  const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
+    uuid: { must(text: string): PublicUuid }
+  }
+  return { numeric, json, jsonText, uuid: (text) => uuid.must(text) }
 }

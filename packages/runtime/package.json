@@ -51,6 +51,10 @@
       "types": "./dist/pg/identifiers.d.ts",
       "default": "./dist/pg/identifiers.js"
     },
+    "./pg/uuid": {
+      "types": "./dist/pg/uuid.d.ts",
+      "default": "./dist/pg/uuid.js"
+    },
     "./internal/*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"

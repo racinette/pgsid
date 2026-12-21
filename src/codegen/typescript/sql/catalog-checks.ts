@@ -82,7 +82,7 @@ import {
   printUsedFile,
 } from '../ast.js'
 import { renderTypescriptEvaluations } from '../evaluator.js'
-import { typescriptEvaluatorModule } from '../runtime-package.js'
+import { typescriptEvaluatorModule, typescriptRuntimeHelpersModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
 
@@ -469,7 +469,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustInternalChar',
     'checkRustEnum',
     'checkRustBit',
-    'checkRustUuid',
     'checkRustMacaddr',
     'checkRustMacaddr8',
     'checkRustNetwork',
@@ -2327,7 +2326,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      ['_checkRustOperations', '_checkRustRuntime'].includes(node.expression.text)
+      ['_checkRustOperations', '_checkRustRuntime', '_checkRustUuid'].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
     ts.forEachChild(node, collectModules)
@@ -2373,15 +2372,16 @@ export function renderTypescriptSchemaCheckArtifacts(
               factory.createStringLiteral(options.rustModuleSpecifier ?? './checks-rust/checks.js'),
             ),
             // The evaluator's constructors and input functions, which converters call as
-            // PostgreSQL's input does.
+            // PostgreSQL's input does, and the runtime's uuid, whose payload a uuid's adapter reads.
             ...(
               [
-                ['_checkRustOperations', 'pg_catalog/operations.ts'],
-                ['_checkRustRuntime', 'checkruntime/runtime.ts'],
+                ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
+                ['_checkRustRuntime', typescriptEvaluatorModule('checkruntime/runtime.ts')],
+                ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
               ] as const
             )
               .filter(([module]) => runtimeModules.has(module))
-              .map(([module, path]) =>
+              .map(([module, specifier]) =>
                 factory.createImportDeclaration(
                   undefined,
                   factory.createImportClause(
@@ -2389,7 +2389,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                     undefined,
                     factory.createNamespaceImport(identifier(module)),
                   ),
-                  factory.createStringLiteral(typescriptEvaluatorModule(path)),
+                  factory.createStringLiteral(specifier),
                 ),
               ),
           ]
@@ -3438,11 +3438,13 @@ function checkRustNetwork(row: object, name: string, clientUtf8: boolean, server
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeNetworkValue(value)
   return checkRustInvalid(name)
 }
-function checkRustUuid(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.UuidValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+// A uuid holds the evaluator's payload, which the check reads as it is. A uuid made by another copy
+// of the runtime package is not one this copy reads.
+function checkRustUuid(row: object, name: string): _checkRust.UuidValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.uuidUnknown()
   if (value === null) return _checkRust.uuidNull()
-  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeUuidValue(value)
+  if (_checkRustUuid.isUuid(value)) return _checkRustUuid.wrapUuid(value)
   return checkRustInvalid(name)
 }
 function checkRustMacaddr(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.MacaddrValue | CheckReadFault {

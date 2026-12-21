@@ -62,6 +62,7 @@ export type GoCheckCase = {
   circleColumns?: readonly string[]
   boxColumns?: readonly string[]
   numericColumns?: readonly string[]
+  uuidColumns?: readonly string[]
   timeColumns?: readonly string[]
   timetzColumns?: readonly string[]
   intervalColumns?: readonly string[]
@@ -126,6 +127,7 @@ export function renderGoCheckTests(
       row,
       nullViaValue,
       numericColumns,
+      uuidColumns,
       floatColumns,
       pointColumns,
       lineColumns,
@@ -645,6 +647,17 @@ export function renderGoCheckTests(
           ),
           args,
         )
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
+        continue
+      }
+      if (options.dateRuntime && uuidColumns?.includes(column.name)) {
+        dateRuntimeUsed = true
+        const wrapped =
+          value === null
+            ? go.call(go.selector(go.ident('checkruntime'), 'UuidNull'))
+            : go.call(go.selector(go.ident('checkruntime'), 'MakeUuidValue'), [
+                go.string(String(value)),
+              ])
         statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }

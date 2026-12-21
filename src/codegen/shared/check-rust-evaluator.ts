@@ -10925,6 +10925,7 @@ export function emitCheckRustEvaluator(
           'pg_catalog.circle',
           'pg_catalog.box',
           'pg_catalog."numeric"',
+          'pg_catalog.uuid',
           'pg_catalog."time"',
           'pg_catalog.timetz',
           'pg_catalog."interval"',

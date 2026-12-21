@@ -90,7 +90,7 @@ fn base(id: i32) -> Items {
         doc: Some(Json::from_text(r#"{"k": 1}"#).unwrap()),
         big: Some(5),
         spot: Some(Point { x: 1.0, y: 2.0 }),
-        ident: Some(Uuid([1; 16])),
+        ident: Some(Uuid::from_bytes([1; 16])),
         bytes: Some(vec![1, 2]),
     }
 }
@@ -121,7 +121,7 @@ async fn main() {
         ("document without the key", Items { doc: Some(Json::from_text(r#"{"j": 1}"#).unwrap()), ..base(18) }),
         ("big", Items { big: Some(100), ..base(19) }),
         ("distant spot", Items { spot: Some(Point { x: 20.0, y: 0.0 }), ..base(20) }),
-        ("zero uuid", Items { ident: Some(Uuid([0; 16])), ..base(21) }),
+        ("zero uuid", Items { ident: Some(Uuid::from_bytes([0; 16])), ..base(21) }),
         ("long bytes", Items { bytes: Some(vec![0; 4]), ..base(22) }),
         ("flag off, few", Items { flag: Some(false), qty: Some(Small(Positive(3))), ..base(23) }),
         ("flag NULL, few", Items { flag: None, qty: Some(Small(Positive(3))), ..base(24) }),

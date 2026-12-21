@@ -115,7 +115,9 @@ function typescriptParameterInputFact(
           canInputConversion: false,
           canInputUnsupported: false,
         }
+      // A uuid is sent as its canonical text, read here as any text is.
       case 'Text':
+      case 'Uuid':
         return { nullable, textFact: 'utf8', canInputConversion: true, canInputUnsupported: true }
     }
   }
@@ -143,6 +145,7 @@ const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
       'Float4',
       'Text',
       'Bytea',
+      'Uuid',
     ].includes(codec.name)
   )
 

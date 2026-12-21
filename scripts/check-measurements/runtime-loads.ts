@@ -22,6 +22,8 @@ const entries: readonly (readonly [string, string])[] = [
   ['CHECK refinements', 'check-refinements.js'],
   ['numeric', 'numeric.js'],
   ['numeric codec', 'numeric-codec.js'],
+  ['uuid', 'pg/uuid.js'],
+  ['uuid codec', 'uuid-codec.js'],
   ['expression conversions', 'expression.js'],
   ['every helper', 'runtime.js'],
   ['the evaluator values alone', 'evaluator/checkruntime/values.js'],

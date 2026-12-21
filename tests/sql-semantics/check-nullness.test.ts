@@ -83,6 +83,7 @@ describe('CHECK input nullness', () => {
   let internal: InternalCheckRows
   let runtime: Record<string, (...inputs: unknown[]) => unknown>
   let numeric: (value: string) => PublicNumeric
+  let uuid: (text: string) => unknown
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -230,7 +231,7 @@ describe('CHECK input nullness', () => {
     ).evaluatePublicNullInputsChecks
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
-    ;({ numeric } = await publicValueConstructors())
+    ;({ numeric, uuid } = await publicValueConstructors())
 
     for (const nulls of ['structs']) {
       const root = join(directory, nulls)
@@ -315,6 +316,7 @@ describe('CHECK input nullness', () => {
               ),
             },
             numericColumns: ['amount', 'price', 'nested_price'],
+            uuidColumns: ['identifier'],
             arrayColumns: ['items'],
             intervalColumns: ['duration', 'domain_duration'],
             timeColumns: ['clock'],
@@ -419,6 +421,8 @@ fn nullness() {
         }
       for (const name of ['amount', 'price', 'nested_price'])
         if (typeof portable[name] === 'string') portable[name] = numeric(portable[name])
+      if (typeof portable['identifier'] === 'string')
+        portable['identifier'] = uuid(portable['identifier'])
       for (const name of ['duration', 'domain_duration', 'clock', 'zoned_clock', 'domain_clock']) {
         if (portable[name] === undefined || portable[name] === null) continue
         portable[name] = name.includes('duration')

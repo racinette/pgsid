@@ -333,6 +333,14 @@ export function catalogXidType(
   return catalogBaseScalarType(name, oid, domains) === 'pg_catalog.xid'
 }
 
+export function catalogUuidType(
+  name: string,
+  oid: number | undefined,
+  domains: readonly DomainInfo[],
+): boolean {
+  return catalogBaseScalarType(name, oid, domains) === 'pg_catalog.uuid'
+}
+
 export function catalogCidType(
   name: string,
   oid: number | undefined,

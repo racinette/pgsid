@@ -100,7 +100,6 @@ const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImpo
   name: { type: 'string' },
   refcursor: { type: 'string' },
   text: { type: 'string' },
-  uuid: { type: 'string' },
   varbit: { type: 'string' },
   varchar: { type: 'string' },
   xml: { type: 'string' },
@@ -147,6 +146,7 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   timestamptz: 'Timestamptz',
   timetz: 'Timetz',
   tsvector: 'Tsvector',
+  uuid: 'UUID',
   xid: 'XID',
   xid8: 'XID8',
 }

@@ -14,6 +14,7 @@ mod network;
 mod range;
 mod settings;
 mod temporal;
+mod uuid;
 /// Each type's public value from its evaluator value, for generated code.
 #[doc(hidden)]
 pub mod unwrap;
@@ -30,13 +31,14 @@ pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
 pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
-pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
+pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Xid, Xid8};
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IntervalStyle, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
+pub use uuid::Uuid;
 pub use version::{version_is, VERSION};
 
 /// The type a domain is declared over, which its newtype reads and writes; any other type itself.

@@ -28,7 +28,6 @@ const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []):
 
 const scalarCallback = (
   reader:
-    | 'encodedUuidRefusal'
     | 'encodedNumericRefusal'
     | 'encodedDateRefusal'
     | 'encodedTimestampRefusal'
@@ -62,9 +61,7 @@ const scalarCallback = (
           factory.createLiteralTypeNode(factory.createNull()),
         ]),
       )
-    : reader === 'encodedUuidRefusal' ||
-        reader === 'encodedNetworkRefusal' ||
-        reader === 'encodedMacaddrRefusal'
+    : reader === 'encodedNetworkRefusal' || reader === 'encodedMacaddrRefusal'
       ? factory.createAsExpression(
           value,
           factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
@@ -89,16 +86,13 @@ const scalarCallback = (
     factory.createToken(ts.SyntaxKind.ColonToken),
     sqlResult,
   )
-  const outcome =
-    reader === 'encodedUuidRefusal'
-      ? nullOrSql
-      : factory.createConditionalExpression(
-          factory.createStrictEquality(refused, undefinedValue),
-          factory.createToken(ts.SyntaxKind.QuestionToken),
-          factory.createStringLiteral('undecided'),
-          factory.createToken(ts.SyntaxKind.ColonToken),
-          nullOrSql,
-        )
+  const outcome = factory.createConditionalExpression(
+    factory.createStrictEquality(refused, undefinedValue),
+    factory.createToken(ts.SyntaxKind.QuestionToken),
+    factory.createStringLiteral('undecided'),
+    factory.createToken(ts.SyntaxKind.ColonToken),
+    nullOrSql,
+  )
   return kindObject('scalar', [
     property(
       'read',
@@ -366,9 +360,6 @@ export function typescriptParameterParts(
         switch (reading.kind) {
           case 'accepts':
             return kindObject('accepts')
-          case 'uuid':
-            readers.add('encodedUuidRefusal')
-            return scalarCallback('encodedUuidRefusal', '22P02', [])
           case 'numeric':
             readers.add('encodedNumericRefusal')
             return scalarCallback('encodedNumericRefusal', '22003', [], 'encodeNumeric')

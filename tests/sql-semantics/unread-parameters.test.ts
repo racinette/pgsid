@@ -231,6 +231,7 @@ func mustJson(text string) *pgsid.JSON[any] {
 }
 
 func strPtr(s string) *string { return &s }
+func uuidPtr(text string) *pgsid.UUID { value := pgsid.MustParseUUID(text); return &value }
 
 func TestUnreadParameters(t *testing.T) {
 	ctx := context.Background()
@@ -265,8 +266,7 @@ func TestUnreadParameters(t *testing.T) {
 	jOk := mustJson(${JSON.stringify('{"a":1}')})
 	jbOk := mustJson(${JSON.stringify('{"a":1}')})
 	jbNul := mustJson(${JSON.stringify('{"a":"\\u0000"}')})
-	uOk := strPtr("550e8400-e29b-41d4-a716-446655440000")
-	uBad := strPtr("not-a-uuid")
+	uOk := uuidPtr("550e8400-e29b-41d4-a716-446655440000")
 	ipOk := strPtr("192.168.1.1/24")
 	ipBad := strPtr("999.1.1.1")
 	netOk := strPtr("192.168.1.0/24")
@@ -345,8 +345,6 @@ func TestUnreadParameters(t *testing.T) {
 			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jbNul), X: pgsid.NullFromPtr(&badX)}) }},
 		{"uuid valid", "INSERT INTO items (u, x) VALUES ($1, $2)", uOk,
 			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uOk), X: pgsid.NullFromPtr(&badX)}) }},
-		{"uuid invalid", "INSERT INTO items (u, x) VALUES ($1, $2)", uBad,
-			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet valid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipOk,
 			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(ipOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet invalid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipBad,
@@ -461,6 +459,9 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       queryText: (sql: string, values: readonly (string | null)[]) => Promise<unknown>
     }
     jsonText: (text: string) => unknown
+  }
+  const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
+    uuid: { must(text: string): unknown }
   }
   const numMod = (await import(typescriptRuntimeModule('numeric'))) as {
     numeric: (value: string | bigint) => { ok: boolean; value?: unknown } | unknown
@@ -730,16 +731,9 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'uuid valid',
       fn: 'insertU',
       sql: 'INSERT INTO items (u, x) VALUES ($1, $2)',
-      arg: '550e8400-e29b-41d4-a716-446655440000',
+      // A uuid is made by its type object, which refuses the text the server's input refuses.
+      arg: uuid.must('550e8400-e29b-41d4-a716-446655440000'),
       wire: '550e8400-e29b-41d4-a716-446655440000',
-      key: 'u',
-    },
-    {
-      name: 'uuid invalid',
-      fn: 'insertU',
-      sql: 'INSERT INTO items (u, x) VALUES ($1, $2)',
-      arg: 'not-a-uuid',
-      wire: 'not-a-uuid',
       key: 'u',
     },
     {

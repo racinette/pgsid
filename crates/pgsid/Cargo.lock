@@ -411,6 +411,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chrono",
+ "getrandom",
  "pgsid-check-evaluator",
  "pgsid-regex-engine",
  "postgres-protocol",
@@ -418,6 +419,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio-postgres",
+ "uuid",
 ]
 
 [[package]]
@@ -796,6 +798,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "uuid"
+version = "1.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
 
 [[package]]
 name = "wasi"

@@ -115,3 +115,34 @@ pub fn sql__pg_catalog__uuid_extract_version__ydwe(input: UuidValue) -> Int2Valu
     }
     int2_unresolved(unresolved_flavor)
 }
+
+pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue, whole: bool) -> UuidValue {
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return UuidValue::Error(error);
+    };
+    if input == ByteaValue::Null {
+        return UuidValue::Null;
+    };
+    if let ByteaValue::Value(data) = input {
+        let message = receive_take(receive_buffer(data), 16);
+        if message.failed {
+            return UuidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
+        };
+        if receive_unread(&message, whole) {
+            return UuidValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
+        };
+        let bytes = message.bytes;
+        return UuidValue::Value(Uuid {
+            word0: (bytes[0] as i32) * 256 + (bytes[1] as i32),
+            word1: (bytes[2] as i32) * 256 + (bytes[3] as i32),
+            word2: (bytes[4] as i32) * 256 + (bytes[5] as i32),
+            word3: (bytes[6] as i32) * 256 + (bytes[7] as i32),
+            word4: (bytes[8] as i32) * 256 + (bytes[9] as i32),
+            word5: (bytes[10] as i32) * 256 + (bytes[11] as i32),
+            word6: (bytes[12] as i32) * 256 + (bytes[13] as i32),
+            word7: (bytes[14] as i32) * 256 + (bytes[15] as i32),
+        });
+    };
+    uuid_unresolved(flavor)
+}

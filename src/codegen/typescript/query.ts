@@ -1846,51 +1846,49 @@ const renderWrapper = (
     if (reading.kind === 'accepts' || reading.kind === 'label' || reading.kind === 'undecided')
       return []
     const [reader, code, args]: readonly [string, string | null, readonly ts.Expression[]] =
-      reading.kind === 'uuid'
-        ? ['encodedUuidRefusal', '22P02', []]
-        : reading.kind === 'numeric'
-          ? ['encodedNumericRefusal', '22003', []]
-          : reading.kind === 'date'
-            ? ['encodedDateRefusal', '22008', []]
-            : reading.kind === 'timestamp'
-              ? ['encodedTimestampRefusal', '22008', []]
-              : reading.kind === 'time'
-                ? ['encodedTimeRefusal', '22008', []]
-                : reading.kind === 'timetz'
-                  ? ['encodedTimetzRefusal', null, []]
-                  : reading.kind === 'interval'
-                    ? ['encodedIntervalRefusal', '22008', []]
-                    : reading.kind === 'line'
-                      ? ['encodedLineRefusal', '22P02', []]
-                      : reading.kind === 'circle'
-                        ? ['encodedCircleRefusal', '22P02', []]
-                        : reading.kind === 'path'
-                          ? ['encodedPathRefusal', '22P02', []]
-                          : reading.kind === 'polygon'
-                            ? ['encodedPolygonRefusal', '22P02', []]
-                            : reading.kind === 'json'
-                              ? reading.binary
-                                ? [
-                                    'encodedJsonbRefusal',
-                                    null,
-                                    [
-                                      encodings.serverUtf8
-                                        ? factory.createTrue()
-                                        : factory.createFalse(),
-                                    ],
-                                  ]
-                                : ['encodedJsonRefusal', '22P02', []]
-                              : reading.kind === 'network'
-                                ? [
-                                    'encodedNetworkRefusal',
-                                    '22P02',
-                                    [reading.cidr ? factory.createTrue() : factory.createFalse()],
-                                  ]
-                                : [
-                                    'encodedMacaddrRefusal',
-                                    '22P02',
-                                    [reading.eight ? factory.createTrue() : factory.createFalse()],
-                                  ]
+      reading.kind === 'numeric'
+        ? ['encodedNumericRefusal', '22003', []]
+        : reading.kind === 'date'
+          ? ['encodedDateRefusal', '22008', []]
+          : reading.kind === 'timestamp'
+            ? ['encodedTimestampRefusal', '22008', []]
+            : reading.kind === 'time'
+              ? ['encodedTimeRefusal', '22008', []]
+              : reading.kind === 'timetz'
+                ? ['encodedTimetzRefusal', null, []]
+                : reading.kind === 'interval'
+                  ? ['encodedIntervalRefusal', '22008', []]
+                  : reading.kind === 'line'
+                    ? ['encodedLineRefusal', '22P02', []]
+                    : reading.kind === 'circle'
+                      ? ['encodedCircleRefusal', '22P02', []]
+                      : reading.kind === 'path'
+                        ? ['encodedPathRefusal', '22P02', []]
+                        : reading.kind === 'polygon'
+                          ? ['encodedPolygonRefusal', '22P02', []]
+                          : reading.kind === 'json'
+                            ? reading.binary
+                              ? [
+                                  'encodedJsonbRefusal',
+                                  null,
+                                  [
+                                    encodings.serverUtf8
+                                      ? factory.createTrue()
+                                      : factory.createFalse(),
+                                  ],
+                                ]
+                              : ['encodedJsonRefusal', '22P02', []]
+                            : reading.kind === 'network'
+                              ? [
+                                  'encodedNetworkRefusal',
+                                  '22P02',
+                                  [reading.cidr ? factory.createTrue() : factory.createFalse()],
+                                ]
+                              : [
+                                  'encodedMacaddrRefusal',
+                                  '22P02',
+                                  [reading.eight ? factory.createTrue() : factory.createFalse()],
+                                ]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
@@ -1899,12 +1897,10 @@ const renderWrapper = (
         factory.createCallExpression(factory.createIdentifier(reader), undefined, [text, ...args]),
       ),
       factory.createIfStatement(
-        reader === 'encodedUuidRefusal'
-          ? factory.createStrictInequality(refused, factory.createNull())
-          : factory.createLogicalAnd(
-              factory.createStrictInequality(refused, factory.createNull()),
-              factory.createStrictInequality(refused, undefinedValue),
-            ),
+        factory.createLogicalAnd(
+          factory.createStrictInequality(refused, factory.createNull()),
+          factory.createStrictInequality(refused, undefinedValue),
+        ),
         readingFailure(
           parameterName(parameter),
           factory.createNewExpression(

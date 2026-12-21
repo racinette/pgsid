@@ -91,6 +91,22 @@ A CHECK reads a string the server cannot store as the server refuses it: a NUL
 or bytes that are no UTF-8 fail with the server's error naming the bytes, under
 no setting.
 
+## UUIDs
+
+A UUID is a struct around its sixteen bytes, in an unexported field, so `==`
+compares the bytes. It is parsed from text as the server's uuid input reads it,
+returning the server's SQLSTATE and message for text the server refuses, or
+made from a slice of exactly sixteen bytes, which it copies; a form of each
+panics instead. It gives back its bytes, its canonical text and its version,
+which a variant other than the standard one leaves absent, and generates
+random version 4 UUIDs and version 7 ones, whose leading bits are the Unix time
+in milliseconds followed by the fraction of the millisecond, kept increasing
+within one process. pgx moves it through its uuid codec, refusing to scan a
+NULL, which goes through the null wrapper; JSON writes and reads its canonical
+text as a string. A CHECK reads the bytes with no text between. Conversion to
+and from Google's uuid package lives in a module of its own, so the value
+package does not depend on it.
+
 ## Numerics
 
 A numeric is an opaque value that keeps the server's exact text: every digit,

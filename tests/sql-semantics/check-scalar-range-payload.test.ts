@@ -289,7 +289,9 @@ it('validates public scalar range payloads, compiled support and snapshots indep
           ? await moneyBounds(first, last)
           : backend.type === 'pg_catalog.jsonb'
             ? publicScalars[backend.type]!.map((value) => constructors.json(value))
-            : publicScalars[backend.type]!
+            : backend.type === 'pg_catalog.uuid'
+              ? publicScalars[backend.type]!.map((value) => constructors.uuid(value as string))
+              : publicScalars[backend.type]!
       const publicRow = {
           v: span(pa, pb),
           w: span(pb, pc),

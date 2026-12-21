@@ -44,7 +44,7 @@ null document is a container whose value is null, while SQL NULL is `null`.
 Values to send are built with `json(value)`, which serializes, or
 `jsonText(text)`, which sends the text as written, both exported from the
 runtime's `pgsid` module; a parameter's JSON Schema is checked before it is
-sent. Money, bit strings, network addresses, UUIDs, XML and text search values are the server's canonical text,
+sent. Money, bit strings, network addresses, XML and text search values are the server's canonical text,
 as client libraries already return them; money's text depends on the server's
 monetary locale, so it is not reinterpreted.
 
@@ -113,6 +113,26 @@ rather than act on the text.
 copy of the package accepts values made by any other, so a value made by one
 installed copy can be sent through code that imports another. The module
 computes with the evaluator's numeric operations.
+
+## UUIDs
+
+A UUID is an opaque object holding the sixteen bytes the server stores, with no
+public constructor and no field to read. The uuid type's object makes one from
+text, read as the server's uuid input reads it, so it accepts every spelling the
+server does and refuses the rest with the server's SQLSTATE and message, or
+from sixteen bytes, which it copies. Both return a result, and a form of each
+throws instead. The same object generates a random version 4 UUID and a
+version 7 one, whose leading bits are the Unix time in milliseconds followed by
+the fraction of the millisecond, kept increasing within one copy of the
+runtime, and it holds the uuid type's NULL as the native types' objects do.
+
+A UUID gives back its canonical text, which a string conversion, a template
+string and JSON write; a fresh copy of its bytes; and its version, or null when
+its variant is not the standard one. The other operators throw rather than act
+on the text. A uuid parameter takes only such an object, so a string does not
+compile. A CHECK reads the bytes as they are, with no text between, which only a
+UUID made by the same copy of the runtime package offers; one made by another
+copy is refused as a value of the wrong shape.
 
 ## Sending and reading
 

@@ -70,6 +70,7 @@ const typedConverters: Readonly<
   PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon' },
   CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
   NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
+  UuidValue: { name: 'checkPublicUuid', type: 'UUID' },
 }
 // Families whose input adapter reads any public value of the family's Go types.
 const adaptedFamilies: Readonly<Record<string, string>> = {
@@ -80,7 +81,6 @@ const adaptedFamilies: Readonly<Record<string, string>> = {
   Float4Value: 'checkRustFloat4',
   Float8Value: 'checkRustFloat8',
   BitValue: 'checkRustBit',
-  UuidValue: 'checkRustUuid',
   ByteaValue: 'checkRustBytea',
   MacaddrValue: 'checkRustMacaddr',
   Macaddr8Value: 'checkRustMacaddr8',

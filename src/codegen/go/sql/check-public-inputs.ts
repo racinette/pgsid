@@ -44,7 +44,6 @@ const goMalformableAdapters: ReadonlySet<string> = new Set([
   'checkRustText',
   'checkRustTsquery',
   'checkRustTsvector',
-  'checkRustUuid',
   'checkRustXml',
 ])
 export const goMalformableAdapter = (expression: GoExpression): boolean =>
@@ -415,6 +414,11 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
     values: ['XID8'],
     dependencies: [],
     source: `func checkPublicXid8(value pgsid.XID8) checkruntime.Xid8Value { return pgsid.WrapXID8(value) }`,
+  },
+  checkPublicUuid: {
+    values: ['UUID'],
+    dependencies: [],
+    source: `func checkPublicUuid(value pgsid.UUID) checkruntime.UuidValue { return pgsid.WrapUUID(value) }`,
   },
   checkPublicNumeric: {
     values: ['Numeric'],
@@ -830,7 +834,7 @@ const ownTypeFamilies: Readonly<
     string,
     {
       type: { package: 'pgsid' | null; name: string }
-      input: { callable: string; args: [] } | null
+      input: { callable: string; args: []; module?: 'runtime' } | null
     }
   >
 > = {
@@ -875,6 +879,10 @@ const ownTypeFamilies: Readonly<
   XidValue: { type: { package: 'pgsid', name: 'XID' }, input: null },
   CidValue: { type: { package: 'pgsid', name: 'CID' }, input: null },
   Xid8Value: { type: { package: 'pgsid', name: 'XID8' }, input: null },
+  UuidValue: {
+    type: { package: 'pgsid', name: 'UUID' },
+    input: { callable: 'uuid_from_text', args: [], module: 'runtime' },
+  },
   InternalCharValue: { type: { package: null, name: 'string' }, input: null },
 }
 
@@ -1141,6 +1149,8 @@ export function goCheckPublicConversion(
       return named('checkPublicCid')
     case 'Xid8Value':
       return named('checkPublicXid8')
+    case 'UuidValue':
+      return named('checkPublicUuid')
     case 'NumericValue':
       return named('checkPublicNumeric')
     case 'InternalCharValue':

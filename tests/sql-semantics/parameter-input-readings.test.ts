@@ -8,7 +8,12 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
-import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { buildTypescriptRuntime, typescriptRuntimeModule } from '../support/typescript-runtime.js'
+
+buildTypescriptRuntime()
+const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
+  uuid: { must(text: string): object }
+}
 
 // The server reads every parameter through its type's input before the statement runs, a parameter
 // no check reads included, and converts its text from the client's encoding first. Where the
@@ -101,21 +106,24 @@ const both: Case[] = [
   },
   { column: 'f4', value: 1e-45, server: tagShort, sends: false },
   { column: 'f4', value: 0.1, server: tagShort, sends: false },
-  // A malformed uuid, and uuids in braces, upper case and grouped by four.
+  // A uuid is made by its type object, which refuses what the server's input refuses, so the
+  // server reads every uuid sent, as the text a uuid made from braces, upper case and groups of four
+  // is sent as.
   {
     column: 'u',
-    value: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1',
-    server: '22P02 invalid input syntax for type uuid: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1" []',
+    value: uuid.must('{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}'),
+    sent: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+    server: tagShort,
     sends: false,
   },
   {
     column: 'u',
-    value: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-',
-    server: '22P02 invalid input syntax for type uuid: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-" []',
-    sends: false,
+    value: uuid.must('a0eebc999c0b4ef8bb6d6bb9bd380a11'),
+    sent: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+    a: 'ok',
+    server: 'stored',
+    sends: true,
   },
-  { column: 'u', value: '{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}', server: tagShort, sends: false },
-  { column: 'u', value: 'a0eebc999c0b4ef8bb6d6bb9bd380a11', server: tagShort, sends: false },
   // A label the type may have been given since is undecided and skipped when a later parameter fails,
   // and sent when nothing else fails.
   {

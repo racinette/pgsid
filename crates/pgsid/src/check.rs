@@ -66,6 +66,20 @@ impl fmt::Display for SqlError {
 }
 impl Error for SqlError {}
 
+/// The error the evaluator refused a value with, as the server reports it.
+pub(crate) fn refusal(error: crate::evaluator::checkruntime::SqlError) -> SqlError {
+    let mut state = error.state;
+    let mut code = [0u8; 5];
+    for digit in code.iter_mut().rev() {
+        *digit = std::char::from_digit(state % 36, 36).unwrap().to_ascii_uppercase() as u8;
+        state /= 36;
+    }
+    SqlError {
+        code: String::from_utf8_lossy(&code).into_owned(),
+        message: crate::evaluator::checkruntime::sql_error_message(error).message,
+    }
+}
+
 /// A domain's constraint refusing a part of a value, such as an array's element or a record's
 /// field, as the server reads the part as that domain: `domain` as the server's message names it,
 /// `owner` the domain declaring the constraint, qualified.
