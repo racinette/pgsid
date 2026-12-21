@@ -14,7 +14,12 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { rangeBoundCell, rangeBoundProjection, readRangeFixture } from './check-range-fixtures.js'
+import {
+  rangeBoundCell,
+  rangeBoundProjection,
+  rangeCellScalar,
+  readRangeFixture,
+} from './check-range-fixtures.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const input = (value: string | number | bigint | boolean | null): Input =>
@@ -185,7 +190,7 @@ it('constructs and canonicalizes builtin ranges with non-strict bounds, ordered 
           )
         ).rows[0]!
         const scalar = (value: string | null): Input => {
-          const cell = rangeBoundCell(form.metadata.subtype, value)
+          const cell = rangeCellScalar(rangeBoundCell(form.metadata.subtype, value))
           return 'value' in cell ? input(cell.value as string | number | bigint) : { kind: 'Null' }
         }
         for (const flag of flags) {

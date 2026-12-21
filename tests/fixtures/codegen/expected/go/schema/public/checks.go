@@ -1078,7 +1078,24 @@ func checkRustArrayElement(input checkruntime.ArrayElement, family int, depth in
 		}
 	}
 	if input.Kind == checkruntime.ArrayElementNumeric {
-		if !utf8.ValidString(input.Numeric) || strings.IndexByte(input.Numeric, 0) >= 0 {
+		if input.Numeric.Sign < -2147483648 || input.Numeric.Sign > 2147483647 {
+			return false
+		}
+		if input.Numeric.Weight < -2147483648 || input.Numeric.Weight > 2147483647 {
+			return false
+		}
+		if input.Numeric.Dscale < -2147483648 || input.Numeric.Dscale > 2147483647 {
+			return false
+		}
+		if len(input.Numeric.Digits) > 2147483647 {
+			return false
+		}
+		for _, digit := range input.Numeric.Digits {
+			if digit < 0 || digit > 2147483647 {
+				return false
+			}
+		}
+		if !checkruntime.NumericVarValid(&input.Numeric) {
 			return false
 		}
 	}

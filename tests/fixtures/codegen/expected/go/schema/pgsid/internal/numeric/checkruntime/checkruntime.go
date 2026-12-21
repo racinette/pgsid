@@ -743,6 +743,7 @@ func NumericVarSpecial(sign int) NumericVar {
 	digits := []int{}
 	return NumericVar{Sign: sign, Weight: 0, Dscale: 0, Digits: digits}
 }
+
 func NumericText(value *NumericVar) string {
 	value = langruntime.CheckedBorrowed(value, CopyNumericVar)
 	if value.Sign == NumericSignNan {

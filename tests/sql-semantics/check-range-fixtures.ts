@@ -20,10 +20,12 @@ import {
   arrayElementIdentity,
   rangeBoundProfiles,
 } from '../../src/codegen/shared/check-array-types.js'
-import type {
-  RangeInputCell,
-  RangeInputPayload,
-  RangeJsonbPayload,
+import {
+  numericInputText,
+  numericInputVar,
+  type RangeInputCell,
+  type RangeInputPayload,
+  type RangeJsonbPayload,
 } from '../../tools/check-rust/range-input.js'
 import type { OwnedArrayInputPayload } from '../../tools/check-rust/array-input.js'
 
@@ -426,6 +428,11 @@ export function rangeBoundProjection(bound: string, subtype: string): string {
   return `${bound}::text`
 }
 
+// A cell as a scalar input of its type reads it: a numeric by its text, any other unchanged.
+export function rangeCellScalar(cell: RangeInputCell): RangeInputCell {
+  return cell.kind === 'Numeric' ? { kind: 'Text', value: numericInputText(cell.value) } : cell
+}
+
 export function rangeBoundCell(subtype: string, value: string | null): RangeInputCell {
   if (value === null) return { kind: 'Null' }
   if (subtype === 'pg_catalog.tsquery') {
@@ -534,7 +541,7 @@ export function rangeBoundCell(subtype: string, value: string | null): RangeInpu
   if (subtype === 'pg_catalog.int8') return { kind: 'Int8', value: BigInt(value) }
   if (subtype === 'pg_catalog."timestamp"') return { kind: 'Timestamp', value: BigInt(value) }
   if (subtype === 'pg_catalog.timestamptz') return { kind: 'Timestamptz', value: BigInt(value) }
-  if (subtype === 'pg_catalog."numeric"') return { kind: 'Numeric', value }
+  if (subtype === 'pg_catalog."numeric"') return { kind: 'Numeric', value: numericInputVar(value) }
   throw new Error('Unsupported range fixture subtype: ' + subtype)
 }
 

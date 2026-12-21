@@ -18,9 +18,10 @@ import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.genera
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
+import { numericInputVar, type NumericInputVar } from '../../tools/check-rust/range-input.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 
-type Cell = { kind: string; value?: string | number | bigint }
+type Cell = { kind: string; value?: string | number | bigint | NumericInputVar }
 type Range =
   | {
       kind: 'Value'
@@ -48,6 +49,10 @@ const camel = (name: string) => {
   const s = pascal(name)
   return s[0]!.toLowerCase() + s.slice(1)
 }
+const rustNumeric = (value: NumericInputVar): string =>
+  `NumericVar {sign:${value.sign},weight:${value.weight},dscale:${value.dscale},digits:vec![${value.digits.join(',')}]}`
+const goNumeric = (value: NumericInputVar): string =>
+  `checkruntime.NumericVar{Sign:${value.sign},Weight:${value.weight},Dscale:${value.dscale},Digits:[]int{${value.digits.join(',')}}}`
 const rustCell = (cell: Cell): string => {
   if (cell.kind === 'Null' || cell.kind === 'Unknown') return `ArrayElement::${cell.kind}`
   const v =
@@ -55,11 +60,37 @@ const rustCell = (cell: Cell): string => {
       ? cell.value + 'i64'
       : typeof cell.value === 'number'
         ? String(cell.value)
-        : `${rustStringLiteral(cell.value as string)}.to_owned()`
+        : typeof cell.value === 'object'
+          ? rustNumeric(cell.value)
+          : `${rustStringLiteral(cell.value as string)}.to_owned()`
   return `ArrayElement::${cell.kind}(${v})`
 }
 const goCell = (cell: Cell): string =>
-  `checkruntime.ArrayElement{Kind:checkruntime.ArrayElement${cell.kind}${cell.value === undefined ? '' : ',' + cell.kind + ':' + (typeof cell.value === 'string' ? JSON.stringify(cell.value) : String(cell.value))}}`
+  `checkruntime.ArrayElement{Kind:checkruntime.ArrayElement${cell.kind}${cell.value === undefined ? '' : ',' + cell.kind + ':' + (typeof cell.value === 'string' ? JSON.stringify(cell.value) : typeof cell.value === 'object' ? goNumeric(cell.value) : String(cell.value))}}`
+// Numeric payloads PostgreSQL never stores, each a single departure from a stored one.
+const malformedNumerics: NumericInputVar[] = [
+  { sign: 0, weight: 0, dscale: 0, digits: [1] },
+  { sign: 1, weight: 0, dscale: 0, digits: [10000] },
+  { sign: 1, weight: 1, dscale: 0, digits: [0, 1] },
+  { sign: 1, weight: 0, dscale: 4, digits: [1, 0] },
+  { sign: 1, weight: 0, dscale: -1, digits: [1] },
+  { sign: 1, weight: 0, dscale: 16384, digits: [1] },
+  { sign: 1, weight: 32768, dscale: 0, digits: [1] },
+  { sign: 1, weight: -32769, dscale: 0, digits: [1] },
+  { sign: -1, weight: 0, dscale: 0, digits: [] },
+  { sign: 1, weight: 1, dscale: 0, digits: [] },
+  { sign: 3, weight: 0, dscale: 0, digits: [1] },
+  { sign: 2, weight: 0, dscale: 1, digits: [] },
+]
+// Stored payloads at the limits of the format, and the special values.
+const storedNumerics: NumericInputVar[] = [
+  { sign: 1, weight: 32767, dscale: 0, digits: [1] },
+  { sign: -1, weight: -32768, dscale: 16383, digits: [9999] },
+  { sign: 1, weight: 0, dscale: 5, digits: [] },
+  { sign: 3, weight: 0, dscale: 0, digits: [] },
+  { sign: 2, weight: 0, dscale: 0, digits: [] },
+  { sign: 4, weight: 0, dscale: 0, digits: [] },
+]
 const rustRange = (range: Range): string => {
   if (range.kind === 'Error') return `RangeValue::Error(make_sql_error(${range.value.state}))`
   if (range.kind !== 'Value') return `RangeValue::${range.kind}`
@@ -193,7 +224,7 @@ it('preserves SQL-coerced range shapes, exact bounds, owned snapshots and struct
                 kind,
                 value:
                   family === 10
-                    ? (row[name] as string)
+                    ? numericInputVar(row[name] as string)
                     : family === 2 || family === 7
                       ? Number(row[name])
                       : BigInt(row[name] as string),
@@ -302,9 +333,9 @@ it('preserves SQL-coerced range shapes, exact bounds, owned snapshots and struct
     await writeFile(
       join(directory, 'checks_test.rs'),
       `include!("checks.rs");\n#[test] fn ranges_match_postgres(){${rustAssertions.join('\n')}
-let mut bounds=vec![ArrayElement::Numeric("1.00".to_owned()),ArrayElement::Numeric("2.00".to_owned())];
+let mut bounds=vec![ArrayElement::Numeric(${rustNumeric(numericInputVar('1.00'))}),ArrayElement::Numeric(${rustNumeric(numericInputVar('2.00'))})];
 let payload=RangePayload{bound_profile:empty_range_bound_context(),enum_labels:String::new(),enum_count:-1,type_name:"pg_catalog.numrange".to_owned(),element_type:"pg_catalog.\\\"numeric\\\"".to_owned(),element_kind:10,support:range_unknown_support(),empty:false,lower_inclusive:true,upper_inclusive:false,bounds:bounds.clone()};
-let value=make_coerced_range_value(payload.clone());bounds[0]=ArrayElement::Numeric("99".to_owned());
+let value=make_coerced_range_value(payload.clone());bounds[0]=ArrayElement::Numeric(${rustNumeric(numericInputVar('99'))});
 let saved=range_require_type(value.clone(),"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",10);
 assert!(numeric_value_identical(array_element_to_numeric(range_bound(saved.clone(),false)),make_numeric_value("1.00")));
 assert!(matches!(range_require_type(saved.clone(),"other","pg_catalog.\\\"numeric\\\"",10),RangeValue::Unimplemented));
@@ -314,6 +345,8 @@ let mut invalid=payload.clone();invalid.empty=true;assert!(matches!(make_coerced
 let mut invalid=payload.clone();invalid.bounds.clear();assert!(matches!(make_coerced_range_value(invalid),RangeValue::Unimplemented));
 let mut invalid=payload.clone();invalid.bounds[0]=ArrayElement::Null;assert!(matches!(make_coerced_range_value(invalid),RangeValue::Unimplemented));
 let mut invalid=payload.clone();invalid.bounds[0]=ArrayElement::Int8(1i64);assert!(matches!(make_coerced_range_value(invalid),RangeValue::Unimplemented));
+${malformedNumerics.map((value) => `let mut invalid=payload.clone();invalid.bounds[0]=ArrayElement::Numeric(${rustNumeric(value)});assert!(matches!(make_coerced_range_value(invalid),RangeValue::Unimplemented));`).join('\n')}
+${storedNumerics.map((value) => `let mut stored=payload.clone();stored.bounds[0]=ArrayElement::Numeric(${rustNumeric(value)});stored.bounds[1]=ArrayElement::Null;assert!(matches!(make_coerced_range_value(stored),RangeValue::Value(_)));`).join('\n')}
 let mut partial=payload;partial.bounds[0]=ArrayElement::Unknown;
 let partial=make_coerced_range_value(partial);assert!(range_bound_flag(partial.clone(),false,true)==BoolValue::Value(false));assert!(matches!(range_bound(partial,false),ArrayElement::Unknown));
 }`,
@@ -362,20 +395,23 @@ let partial=make_coerced_range_value(partial);assert!(range_bound_flag(partial.c
     await writeFile(
       join(directory, 'go/checks_test.go'),
       `package generated\nimport("testing";"reflect";"rangevalues/checkruntime";"rangevalues/pg_catalog")\nfunc TestRangeValues(t *testing.T){${goAssertions.join('\n')}
-bounds:=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNumeric,Numeric:"1.00"},{Kind:checkruntime.ArrayElementNumeric,Numeric:"2.00"}}
+one:=${goNumeric(numericInputVar('1.00'))};two:=${goNumeric(numericInputVar('2.00'))}
+bounds:=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNumeric,Numeric:one},{Kind:checkruntime.ArrayElementNumeric,Numeric:two}}
 payload:=checkruntime.RangePayload{TypeName:"pg_catalog.numrange",ElementType:"pg_catalog.\\\"numeric\\\"",ElementKind:10,LowerInclusive:true,Bounds:bounds}
-value:=checkruntime.MakeCoercedRangeValue(payload);bounds[0].Numeric="99"
-saved:=checkruntime.RangeRequireType(value,"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",10);value.Value.Bounds[0].Numeric="88"
-if checkruntime.RangeBound(saved,false).Numeric!="1.00" {t.Fatal("range snapshot alias")}
-selected:=checkruntime.RangeBound(saved,false);selected.Numeric="77";if checkruntime.RangeBound(saved,false).Numeric!="1.00" {t.Fatal("extracted bound alias")}
+value:=checkruntime.MakeCoercedRangeValue(payload);bounds[0].Numeric.Digits[0]=99
+saved:=checkruntime.RangeRequireType(value,"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",10);value.Value.Bounds[0].Numeric.Digits[0]=88
+if !reflect.DeepEqual(checkruntime.RangeBound(saved,false).Numeric,${goNumeric(numericInputVar('1.00'))}) {t.Fatal("range snapshot alias")}
+selected:=checkruntime.RangeBound(saved,false);selected.Numeric.Digits[0]=77;if !reflect.DeepEqual(checkruntime.RangeBound(saved,false).Numeric,${goNumeric(numericInputVar('1.00'))}) {t.Fatal("extracted bound alias")}
 if checkruntime.RangeRequireType(saved,"other","pg_catalog.\\\"numeric\\\"",10).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("nominal identity")}
 if checkruntime.RangeRequireType(saved,"pg_catalog.numrange","other",10).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("subtype identity")}
 if checkruntime.RangeRequireType(saved,"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",2).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("subtype family")}
 invalid:=payload;invalid.Empty=true;if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("empty shape")}
 invalid=payload;invalid.Bounds=nil;if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("missing bounds")}
-invalid=payload;invalid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNull},{Kind:checkruntime.ArrayElementNumeric,Numeric:"2"}};if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("infinite inclusive")}
-invalid=payload;invalid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt8,Int8:1},{Kind:checkruntime.ArrayElementNumeric,Numeric:"2"}};if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("bound family")}
-partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementUnknown},{Kind:checkruntime.ArrayElementNumeric,Numeric:"2"}};p:=checkruntime.MakeCoercedRangeValue(partial);if checkruntime.RangeBound(p,false).Kind!=checkruntime.ArrayElementUnknown || checkruntime.RangeBoundFlag(p,false,true).Value {t.Fatal("finite unavailable bound")}
+invalid=payload;invalid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNull},{Kind:checkruntime.ArrayElementNumeric,Numeric:two}};if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("infinite inclusive")}
+invalid=payload;invalid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt8,Int8:1},{Kind:checkruntime.ArrayElementNumeric,Numeric:two}};if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("bound family")}
+for _,malformed:=range []checkruntime.NumericVar{${malformedNumerics.map(goNumeric).join(',')}} {invalid=payload;invalid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNumeric,Numeric:malformed},{Kind:checkruntime.ArrayElementNumeric,Numeric:two}};if checkruntime.MakeCoercedRangeValue(invalid).Kind!=checkruntime.RangeValueUnimplemented {t.Fatal("malformed numeric bound")}}
+for _,stored:=range []checkruntime.NumericVar{${storedNumerics.map(goNumeric).join(',')}} {valid:=payload;valid.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNumeric,Numeric:stored},{Kind:checkruntime.ArrayElementNull}};if checkruntime.MakeCoercedRangeValue(valid).Kind!=checkruntime.RangeValueValue {t.Fatal("stored numeric bound")}}
+partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementUnknown},{Kind:checkruntime.ArrayElementNumeric,Numeric:two}};p:=checkruntime.MakeCoercedRangeValue(partial);if checkruntime.RangeBound(p,false).Kind!=checkruntime.ArrayElementUnknown || checkruntime.RangeBoundFlag(p,false,true).Value {t.Fatal("finite unavailable bound")}
 }`,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: join(directory, 'go') })
@@ -421,18 +457,24 @@ partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.A
       lower_inclusive: true,
       upper_inclusive: false,
       bounds: [
-        { kind: 'Numeric', value: '1.00' },
-        { kind: 'Numeric', value: '2.00' },
+        { kind: 'Numeric', value: numericInputVar('1.00') },
+        { kind: 'Numeric', value: numericInputVar('2.00') },
       ],
     }
     const value = runtime.makeCoercedRangeValue(tsPayload(payload))
-    payload.bounds[0]!.value = '99'
+    payload.bounds[0]!.value.digits[0] = 99
     const saved = runtime.rangeRequireType(value, 'pg_catalog.numrange', 'pg_catalog."numeric"', 10)
-    value.value.bounds[0].value = '88'
-    expect(runtime.rangeBound(saved, false)).toEqual({ kind: 'Numeric', value: '1.00' })
+    value.value.bounds[0].value.digits[0] = 88
+    expect(runtime.rangeBound(saved, false)).toEqual({
+      kind: 'Numeric',
+      value: numericInputVar('1.00'),
+    })
     const selected = runtime.rangeBound(saved, false)
-    selected.value = '77'
-    expect(runtime.rangeBound(saved, false)).toEqual({ kind: 'Numeric', value: '1.00' })
+    selected.value.digits[0] = 77
+    expect(runtime.rangeBound(saved, false)).toEqual({
+      kind: 'Numeric',
+      value: numericInputVar('1.00'),
+    })
     for (const [identity, subtype, family] of [
       ['other', 'pg_catalog."numeric"', 10],
       ['pg_catalog.numrange', 'other', 10],
@@ -447,14 +489,20 @@ partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.A
       { element_kind: 0 },
       { empty: true },
       { bounds: [] },
-      { bounds: [{ kind: 'Numeric', value: '1' }] },
-      { bounds: [{ kind: 'Null' }, { kind: 'Numeric', value: '2' }] },
+      { bounds: [{ kind: 'Numeric', value: numericInputVar('1') }] },
+      { bounds: [{ kind: 'Null' }, { kind: 'Numeric', value: numericInputVar('2') }] },
       {
         bounds: [
           { kind: 'Int8', value: 1n },
-          { kind: 'Numeric', value: '2' },
+          { kind: 'Numeric', value: numericInputVar('2') },
         ],
       },
+      ...malformedNumerics.map((value) => ({
+        bounds: [
+          { kind: 'Numeric', value },
+          { kind: 'Numeric', value: numericInputVar('2') },
+        ],
+      })),
     ])
       expect(runtime.makeCoercedRangeValue(tsPayload({ ...payload, ...change }))).toEqual({
         kind: 'Unimplemented',
@@ -462,10 +510,16 @@ partial:=payload;partial.Bounds=[]checkruntime.ArrayElement{{Kind:checkruntime.A
     const partial = runtime.makeCoercedRangeValue(
       tsPayload({
         ...payload,
-        bounds: [{ kind: 'Unknown' }, { kind: 'Numeric', value: '2' }],
+        bounds: [{ kind: 'Unknown' }, { kind: 'Numeric', value: numericInputVar('2') }],
       }),
     )
     expect(runtime.rangeBound(partial, false)).toEqual({ kind: 'Unknown' })
+    for (const value of storedNumerics)
+      expect(
+        runtime.makeCoercedRangeValue(
+          tsPayload({ ...payload, bounds: [{ kind: 'Numeric', value }, { kind: 'Null' }] }),
+        ).kind,
+      ).toBe('Value')
     expect(runtime.rangeBoundFlag(partial, false, true)).toEqual({ kind: 'Value', value: false })
     expect(runtime.rangeBound({ kind: 'Error', value: { state: 3452582 } }, false)).toEqual({
       kind: 'Error',

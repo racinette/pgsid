@@ -3,7 +3,12 @@ import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { catalogRangeType } from '../../src/sql-semantics/catalog-types.js'
 import { rangeTypeProfile, type RangeProfile } from '../../src/sql-semantics/range-profiles.js'
 import type { Row, Outcome } from '../../tools/check-rust/parity.js'
-import { readRangeFixture, rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'
+import {
+  readRangeFixture,
+  rangeBoundCell,
+  rangeBoundProjection,
+  rangeCellScalar,
+} from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 
 export const customRangeSchema = `
@@ -124,7 +129,7 @@ export async function customRangeRow(
       [sample.e],
     )
   ).rows[0]!.value
-  const cell = rangeBoundCell(profile.elementType, projected)
+  const cell = rangeCellScalar(rangeBoundCell(profile.elementType, projected))
   if ('value' in cell && typeof cell.value === 'object' && cell.kind !== 'Error')
     throw new Error('Expected a primitive custom range fixture element')
   return {

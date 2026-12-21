@@ -5050,7 +5050,14 @@ func checkRustArrayElement(input checkruntime.ArrayElement,family int,depth int,
   if !utf8.ValidString(input.Text) || strings.IndexByte(input.Text,0)>=0 { return false }
   }
   if input.Kind==checkruntime.ArrayElementNumeric {
-  if !utf8.ValidString(input.Numeric) || strings.IndexByte(input.Numeric,0)>=0 { return false }
+  if input.Numeric.Sign < -2147483648 || input.Numeric.Sign > 2147483647 { return false }
+  if input.Numeric.Weight < -2147483648 || input.Numeric.Weight > 2147483647 { return false }
+  if input.Numeric.Dscale < -2147483648 || input.Numeric.Dscale > 2147483647 { return false }
+  if len(input.Numeric.Digits)>2147483647 { return false }
+  for _,digit:=range input.Numeric.Digits {
+    if digit < 0 || digit > 2147483647 { return false }
+  }
+  if !checkruntime.NumericVarValid(&input.Numeric) { return false }
   }
   if input.Kind==checkruntime.ArrayElementJson {
   if !utf8.ValidString(input.Json.Source) || strings.IndexByte(input.Json.Source,0)>=0 { return false }

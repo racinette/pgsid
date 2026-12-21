@@ -2241,6 +2241,42 @@ pub fn numeric_var_special(sign: i32) -> NumericVar {
     }
 }
 
+// The form PostgreSQL stores: a special value carries only its sign; a finite one has digits
+// below NBASE with no zero digit at either end, a weight and display scale the stored header
+// holds, and a positive sign and zero weight when it has no digits.
+pub fn numeric_var_valid(value: &NumericVar) -> bool {
+    let count = value.digits.len();
+    if value.sign == NUMERIC_SIGN_NAN
+        || value.sign == NUMERIC_SIGN_PINF
+        || value.sign == NUMERIC_SIGN_NINF
+    {
+        return count == 0 && value.weight == 0 && value.dscale == 0;
+    }
+    if value.sign != 1 && value.sign != -1 {
+        return false;
+    }
+    if value.dscale < 0 || value.dscale > 16383 {
+        return false;
+    }
+    if count == 0 {
+        return value.sign == 1 && value.weight == 0;
+    }
+    if value.weight < -32768 || value.weight > 32767 {
+        return false;
+    }
+    if value.digits[0] == 0 || value.digits[count - 1] == 0 {
+        return false;
+    }
+    let mut index: usize = 0;
+    while index < count {
+        if value.digits[index] > 9999 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 // PostgreSQL's get_str_from_var: the integer digits without leading zeros, then dscale
 // fractional digits.
 pub fn numeric_text(value: &NumericVar) -> String {
@@ -4513,7 +4549,7 @@ pub enum ArrayElement {
     Date(i32),
     Text(String),
     Bool(bool),
-    Numeric(String),
+    Numeric(NumericVar),
     Json(JsonPayload),
     JsonNonNull,
     Jsonb(JsonbPayload),
@@ -4853,7 +4889,7 @@ pub fn array_element_from_numeric(input: NumericValue) -> ArrayElement {
         return ArrayElement::Null;
     };
     if let NumericValue::Value(value) = input {
-        return ArrayElement::Numeric(numeric_text(&value));
+        return ArrayElement::Numeric(value);
     };
     array_element_unresolved(unresolved_flavor)
 }
@@ -5311,8 +5347,11 @@ pub(crate) fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayEleme
             return array_element_unresolved(unresolved_flavor);
         };
     };
-    if let ArrayElement::Numeric(text) = checked {
-        return array_element_from_numeric(make_numeric_value(text.as_str()));
+    if let ArrayElement::Numeric(value) = checked {
+        if numeric_var_valid(&value) == false {
+            return array_element_unresolved(unresolved_flavor);
+        };
+        return ArrayElement::Numeric(value);
     };
     if let ArrayElement::Json(payload) = checked {
         let value = make_json_value(payload.source.as_str());
@@ -6015,6 +6054,9 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
     if let ArrayElement::Aclitem(value) = input { return make_aclitem_value(value.grantee,value.grantor,value.privileges,value.grant_options) != AclitemValue::Unknown && make_aclitem_value(value.grantee,value.grantor,value.privileges,value.grant_options) != AclitemValue::Unimplemented; };
     if let ArrayElement::Int2(value) = input {
         return make_int2_value(value) != Int2Value::Unknown && make_int2_value(value) != Int2Value::Unimplemented;
+    };
+    if let ArrayElement::Numeric(value) = input {
+        return numeric_var_valid(&value);
     };
     if let ArrayElement::Bit(value) = input {
         return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;

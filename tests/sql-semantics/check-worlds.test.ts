@@ -637,6 +637,7 @@ const evaluatorFunctions = {
     'arrayElementFromEnum',
     'arrayElementFromJson',
     'arrayElementFromJsonb',
+    'arrayElementFromNumeric',
     'boolUnknown',
     'makeArrayValue',
     'makeBoolValue',
@@ -1802,6 +1803,8 @@ describe('world CHECK INSERT parity', () => {
                           : text
             if (portable && profile.kind === 'Enum')
               return runtime.arrayElementFromEnum(runtime.makeEnumValue(payload as number))
+            if (portable && profile.kind === 'Numeric')
+              return runtime.arrayElementFromNumeric(runtime.makeNumericValue(payload as string))
             if (portable && profile.kind === 'Json')
               return runtime.arrayElementFromJson(runtime.makeJsonValue(payload as string))
             if (portable && profile.kind === 'Jsonb')

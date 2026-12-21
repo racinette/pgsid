@@ -15,7 +15,12 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { readRangeFixture, rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'
+import {
+  readRangeFixture,
+  rangeBoundCell,
+  rangeBoundProjection,
+  rangeCellScalar,
+} from './check-range-fixtures.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const state = (value: string | boolean | number | bigint | null): Input =>
@@ -190,7 +195,7 @@ it('binds concrete range subtypes, nested domains, structural calls, CASE/COALES
               ? target.payload === null
                 ? { kind: 'Null' as const }
                 : { kind: 'Value' as const, value: target.payload === 'true' }
-              : rangeBoundCell(form.result, target.payload)
+              : rangeCellScalar(rangeBoundCell(form.result, target.payload))
           const expectedInput: Input =
             targetCell.kind === 'Null'
               ? { kind: 'Null' }
@@ -226,7 +231,7 @@ it('binds concrete range subtypes, nested domains, structural calls, CASE/COALES
         })
         if (form.name === 'case' || form.name === 'coalesce') {
           expect(alternate?.empty).toBe(false)
-          const bound = alternate!.bounds[form.name === 'case' ? 0 : 1]!
+          const bound = rangeCellScalar(alternate!.bounds[form.name === 'case' ? 0 : 1]!)
           if (!('value' in bound) || bound.kind === 'Error' || typeof bound.value === 'object')
             throw new Error('Expected a finite fallback bound')
           const known: Input = { kind: 'Value', value: alternate! }

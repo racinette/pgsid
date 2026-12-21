@@ -16,7 +16,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'
+import { rangeBoundCell, rangeBoundProjection, rangeCellScalar } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { domainElementType } from '../../src/sql-semantics/expressions.js'
@@ -200,7 +200,7 @@ it('binds concrete multirange subtypes, nested domains, structural calls, CASE/C
               ? target.payload === null
                 ? { kind: 'Null' as const }
                 : { kind: 'Value' as const, value: target.payload === 'true' }
-              : rangeBoundCell(form.result, target.payload)
+              : rangeCellScalar(rangeBoundCell(form.result, target.payload))
           const expectedInput: Input =
             targetCell.kind === 'Null'
               ? { kind: 'Null' }
@@ -238,7 +238,7 @@ it('binds concrete multirange subtypes, nested domains, structural calls, CASE/C
           expect(alternate?.ranges).toHaveLength(1)
           const member = alternate!.ranges[0]!
           if (member.kind !== 'Value') throw new Error('Expected a retained fallback member')
-          const bound = member.value.bounds[form.name === 'case' ? 0 : 1]!
+          const bound = rangeCellScalar(member.value.bounds[form.name === 'case' ? 0 : 1]!)
           if (!('value' in bound) || bound.kind === 'Error' || typeof bound.value === 'object')
             throw new Error('Expected a finite fallback bound')
           const known: Input = { kind: 'Value', value: alternate! }

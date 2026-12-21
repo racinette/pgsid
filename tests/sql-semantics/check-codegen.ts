@@ -278,22 +278,28 @@ export function renderGoCheckTests(
                                 ? go.call(runtime('ArrayElementFromJsonb'), [
                                     go.call(runtime('MakeJsonbValue'), [go.string(element.value)]),
                                   ])
-                                : go.composite(runtime('ArrayElement'), [
-                                    go.keyValue('Kind', runtime('ArrayElement' + element.kind)),
-                                    ...(element.kind === 'Null'
-                                      ? []
-                                      : [
-                                          go.keyValue(
-                                            element.kind,
-                                            typeof element.value === 'number' ||
-                                              typeof element.value === 'bigint'
-                                              ? go.number(element.value)
-                                              : typeof element.value === 'boolean'
-                                                ? go.ident(String(element.value))
-                                                : go.string(element.value),
-                                          ),
-                                        ]),
-                                  ]),
+                                : element.kind === 'Numeric'
+                                  ? go.call(runtime('ArrayElementFromNumeric'), [
+                                      go.call(runtime('MakeNumericValue'), [
+                                        go.string(element.value),
+                                      ]),
+                                    ])
+                                  : go.composite(runtime('ArrayElement'), [
+                                      go.keyValue('Kind', runtime('ArrayElement' + element.kind)),
+                                      ...(element.kind === 'Null'
+                                        ? []
+                                        : [
+                                            go.keyValue(
+                                              element.kind,
+                                              typeof element.value === 'number' ||
+                                                typeof element.value === 'bigint'
+                                                ? go.number(element.value)
+                                                : typeof element.value === 'boolean'
+                                                  ? go.ident(String(element.value))
+                                                  : go.string(element.value),
+                                            ),
+                                          ]),
+                                    ]),
                 ),
               ),
             ),

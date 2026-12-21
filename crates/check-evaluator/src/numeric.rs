@@ -299,6 +299,42 @@ pub fn numeric_var_special(sign: i32) -> NumericVar {
     }
 }
 
+// The form PostgreSQL stores: a special value carries only its sign; a finite one has digits
+// below NBASE with no zero digit at either end, a weight and display scale the stored header
+// holds, and a positive sign and zero weight when it has no digits.
+pub fn numeric_var_valid(value: &NumericVar) -> bool {
+    let count = value.digits.len();
+    if value.sign == NUMERIC_SIGN_NAN
+        || value.sign == NUMERIC_SIGN_PINF
+        || value.sign == NUMERIC_SIGN_NINF
+    {
+        return count == 0 && value.weight == 0 && value.dscale == 0;
+    }
+    if value.sign != 1 && value.sign != -1 {
+        return false;
+    }
+    if value.dscale < 0 || value.dscale > 16383 {
+        return false;
+    }
+    if count == 0 {
+        return value.sign == 1 && value.weight == 0;
+    }
+    if value.weight < -32768 || value.weight > 32767 {
+        return false;
+    }
+    if value.digits[0] == 0 || value.digits[count - 1] == 0 {
+        return false;
+    }
+    let mut index: usize = 0;
+    while index < count {
+        if value.digits[index] > 9999 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 // PostgreSQL's get_str_from_var: the integer digits without leading zeros, then dscale
 // fractional digits.
 pub fn numeric_text(value: &NumericVar) -> String {

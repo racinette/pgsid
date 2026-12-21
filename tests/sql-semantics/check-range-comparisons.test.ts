@@ -20,6 +20,7 @@ import {
   readRangeFixture,
   rangeBoundProjection,
   rangeBoundCell,
+  rangeCellScalar,
 } from './check-range-fixtures.js'
 
 const value = (input: number | boolean | string | bigint | null): Input =>
@@ -123,7 +124,7 @@ it('matches range ordering, endpoint relations and subtype containment across co
               [p],
             )
           ).rows[0]!.value
-          const cell = rangeBoundCell(form.metadata.subtype, text)
+          const cell = rangeCellScalar(rangeBoundCell(form.metadata.subtype, text))
           return 'value' in cell ? value(cell.value as string | number | bigint) : value(null)
         }),
       )

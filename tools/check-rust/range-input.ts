@@ -57,6 +57,49 @@ export type RangeJsonbPayload = {
   root: number
 }
 
+export type NumericInputVar = { sign: number; weight: number; dscale: number; digits: number[] }
+
+// The NumericVar PostgreSQL stores for the text numeric output prints: four decimal digits to a
+// base-10000 digit from the decimal point outwards, with no zero digit at either end.
+export function numericInputVar(text: string): NumericInputVar {
+  const special = text === 'NaN' ? 3 : text === 'Infinity' ? 2 : text === '-Infinity' ? 4 : 0
+  if (special !== 0) return { sign: special, weight: 0, dscale: 0, digits: [] }
+  const parts = /^(-?)(\d+)(?:\.(\d+))?$/u.exec(text)
+  if (!parts) throw new Error('Not numeric output text: ' + text)
+  const whole = parts[2]!.padStart(Math.ceil(parts[2]!.length / 4) * 4, '0')
+  const fraction = parts[3] ?? ''
+  const digits = (
+    (whole + fraction.padEnd(Math.ceil(fraction.length / 4) * 4, '0')).match(/\d{4}/gu) ?? []
+  ).map(Number)
+  let weight = whole.length / 4 - 1
+  while (digits.length > 0 && digits[0] === 0) {
+    digits.shift()
+    weight--
+  }
+  while (digits.length > 0 && digits[digits.length - 1] === 0) digits.pop()
+  return digits.length === 0
+    ? { sign: 1, weight: 0, dscale: fraction.length, digits }
+    : { sign: parts[1] ? -1 : 1, weight, dscale: fraction.length, digits }
+}
+
+// The text numeric output prints for a stored NumericVar.
+export function numericInputText(value: NumericInputVar): string {
+  if (value.sign === 3) return 'NaN'
+  if (value.sign === 2) return 'Infinity'
+  if (value.sign === 4) return '-Infinity'
+  const group = (index: number) => String(value.digits[index] ?? 0).padStart(4, '0')
+  let whole = ''
+  for (let index = 0; index <= value.weight; index++) whole += group(index)
+  let fraction = ''
+  for (let index = value.weight + 1; fraction.length < value.dscale; index++)
+    fraction += index < 0 ? '0000' : group(index)
+  return (
+    (value.sign < 0 ? '-' : '') +
+    (whole.replace(/^0+(?=\d)/u, '') || '0') +
+    (value.dscale > 0 ? '.' + fraction.slice(0, value.dscale) : '')
+  )
+}
+
 export type RangeInputCell =
   | { kind: 'Tsquery'; value: TsqueryInputPayload }
   | { kind: 'Tsvector'; value: TsvectorInputPayload }
@@ -84,7 +127,8 @@ export type RangeInputCell =
         | 'Tid'
       value: bigint
     }
-  | { kind: 'Numeric' | 'Text' | 'Bit' | 'Bytea' | 'Xml' | 'XmlRenderedText'; value: string }
+  | { kind: 'Numeric'; value: NumericInputVar }
+  | { kind: 'Text' | 'Bit' | 'Bytea' | 'Xml' | 'XmlRenderedText'; value: string }
   | { kind: 'Bool'; value: boolean }
   | {
       kind: 'Aclitem'
@@ -148,6 +192,9 @@ export function rangeRustCell(cell: RangeInputCell): string {
   if (cell.kind === 'Array') return `array_element_from_array(${arrayRustInput(cell.value)})`
   if (!('value' in cell)) return `ArrayElement::${cell.kind}`
   if (cell.kind === 'Error') return `ArrayElement::Error(make_sql_error(${cell.value.state}))`
+  // Translated probes take this text, and a struct literal there cannot hold a vector.
+  if (cell.kind === 'Numeric')
+    return `array_element_from_numeric(make_numeric_value(${rustStringLiteral(numericInputText(cell.value))}))`
   if (cell.kind === 'Jsonb') {
     const nodes = cell.value.nodes.map(
       (node) =>
@@ -220,6 +267,25 @@ export function rangeGoCell(cell: RangeInputCell): GoExpression {
             ),
           ),
           go.keyValue('Root', go.number(cell.value.root)),
+        ]),
+      ),
+    ])
+  if (cell.kind === 'Numeric')
+    return go.composite(runtime('ArrayElement'), [
+      go.keyValue('Kind', runtime('ArrayElementNumeric')),
+      go.keyValue(
+        'Numeric',
+        go.composite(runtime('NumericVar'), [
+          go.keyValue('Sign', go.number(cell.value.sign)),
+          go.keyValue('Weight', go.number(cell.value.weight)),
+          go.keyValue('Dscale', go.number(cell.value.dscale)),
+          go.keyValue(
+            'Digits',
+            go.composite(
+              go.slice(go.ident('int')),
+              cell.value.digits.map((digit) => go.number(digit)),
+            ),
+          ),
         ]),
       ),
     ])

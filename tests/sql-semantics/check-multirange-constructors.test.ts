@@ -21,6 +21,7 @@ import {
   rangeCoreSamples,
   rangeBoundProjection,
   rangeBoundCell,
+  rangeCellScalar,
 } from './check-range-fixtures.js'
 import { readRangeArrayFixture, rangeArrayText } from './check-range-array-fixtures.js'
 
@@ -174,7 +175,7 @@ it('binds multirange constructors, range casts, variadic range arrays and lazy c
                 ? payload === null
                   ? { kind: 'Null' as const }
                   : { kind: 'Value' as const, value: payload === 'true' }
-                : rangeBoundCell(f.result, payload)
+                : rangeCellScalar(rangeBoundCell(f.result, payload))
             if ('value' in cell && typeof cell.value === 'object' && cell.kind !== 'Error')
               throw new Error('Expected a primitive multirange constructor result')
             const target: Input =

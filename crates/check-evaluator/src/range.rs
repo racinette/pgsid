@@ -802,6 +802,9 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
     if let ArrayElement::Int2(value) = input {
         return make_int2_value(value) != Int2Value::Unknown && make_int2_value(value) != Int2Value::Unimplemented;
     };
+    if let ArrayElement::Numeric(value) = input {
+        return numeric_var_valid(&value);
+    };
     if let ArrayElement::Bit(value) = input {
         return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;
     };

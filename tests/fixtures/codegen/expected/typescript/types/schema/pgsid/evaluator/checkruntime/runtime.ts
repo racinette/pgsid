@@ -2901,6 +2901,36 @@ export function numericVarSpecial(sign: number): NumericVar {
     const digits: number[] = [];
     return { sign: sign, weight: 0, dscale: 0, digits: digits };
 }
+export function numericVarValid(value: NumericVar): boolean {
+    value = copyNumericVar(value);
+    const count: number = value.digits.length;
+    if (value.sign === numericSignNan || value.sign === numericSignPinf || value.sign === numericSignNinf) {
+        return count === 0 && value.weight === 0 && value.dscale === 0;
+    }
+    if (!(value.sign === 1) && !(value.sign === langruntime.checkedSignedNegate(1))) {
+        return false;
+    }
+    if (value.dscale < 0 || value.dscale > 16383) {
+        return false;
+    }
+    if (count === 0) {
+        return value.sign === 1 && value.weight === 0;
+    }
+    if (value.weight < langruntime.checkedSignedNegate(32768) || value.weight > 32767) {
+        return false;
+    }
+    if (langruntime.indexNumber(value.digits, langruntime.checkedIndex(0)) === 0 || langruntime.indexNumber(value.digits, langruntime.checkedIndex(langruntime.checkedSubtract(count, 1))) === 0) {
+        return false;
+    }
+    let index: number = 0;
+    while (index < count) {
+        if (langruntime.indexNumber(value.digits, langruntime.checkedIndex(index)) > 9999) {
+            return false;
+        }
+        index = langruntime.checkedAdd(index, 1);
+    }
+    return true;
+}
 export function numericText(value: NumericVar): string {
     value = copyNumericVar(value);
     if (value.sign === numericSignNan) {
@@ -4952,7 +4982,7 @@ export type ArrayElement = {
     readonly value: boolean;
 } | {
     readonly kind: "Numeric";
-    readonly value: string;
+    readonly value: NumericVar;
 } | {
     readonly kind: "Json";
     readonly value: JsonPayload;
@@ -5111,7 +5141,7 @@ export function copyArrayElement(value: ArrayElement): ArrayElement {
         case "Date": return { kind: "Date", value: langruntime.checkedI32(value.value) };
         case "Text": return { kind: "Text", value: langruntime.checkedString(value.value) };
         case "Bool": return { kind: "Bool", value: langruntime.checkedBool(value.value) };
-        case "Numeric": return { kind: "Numeric", value: langruntime.checkedString(value.value) };
+        case "Numeric": return { kind: "Numeric", value: copyNumericVar(value.value) };
         case "Json": return { kind: "Json", value: value.value };
         case "JsonNonNull": return { kind: "JsonNonNull" };
         case "Jsonb": return { kind: "Jsonb", value: copyJsonbPayload(value.value) };
@@ -5501,31 +5531,26 @@ export function arrayElementFromText(input: TextValue): ArrayElement {
     return arrayElementUnresolved(unresolvedFlavor);
 }
 export function arrayElementFromNumeric(input: NumericValue): ArrayElement {
-    try {
-        input = copyNumericValue(input);
-        let unresolvedFlavor: number = 0;
-        if (input.kind === "Unknown") {
-            unresolvedFlavor = langruntime.checkedI32(1);
-        }
-        if (input.kind === "Unimplemented") {
-            unresolvedFlavor = langruntime.checkedI32(2);
-        }
-        if (input.kind === "Error") {
-            const error: SqlError = input.value;
-            return { kind: "Error", value: error };
-        }
-        if (input.kind === "Null") {
-            return { kind: "Null" };
-        }
-        if (input.kind === "Value") {
-            const value: NumericVar = copyNumericVar(input.value);
-            return { kind: "Numeric", value: numericText(value) };
-        }
-        return arrayElementUnresolved(unresolvedFlavor);
+    input = copyNumericValue(input);
+    let unresolvedFlavor: number = 0;
+    if (input.kind === "Unknown") {
+        unresolvedFlavor = langruntime.checkedI32(1);
     }
-    catch (cause) {
-        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    if (input.kind === "Unimplemented") {
+        unresolvedFlavor = langruntime.checkedI32(2);
     }
+    if (input.kind === "Error") {
+        const error: SqlError = input.value;
+        return { kind: "Error", value: error };
+    }
+    if (input.kind === "Null") {
+        return { kind: "Null" };
+    }
+    if (input.kind === "Value") {
+        const value: NumericVar = copyNumericVar(input.value);
+        return { kind: "Numeric", value: value };
+    }
+    return arrayElementUnresolved(unresolvedFlavor);
 }
 export function arrayElementFromJsonb(input: JsonbValue): ArrayElement {
     input = copyJsonbValue(input);
@@ -6286,8 +6311,11 @@ export function compositePrepareScalarCell(checked: ArrayElement): ArrayElement 
             }
         }
         if (checked.kind === "Numeric") {
-            const text: string = langruntime.checkedString(checked.value);
-            return arrayElementFromNumeric(makeNumericValue(text));
+            const value: NumericVar = copyNumericVar(checked.value);
+            if (numericVarValid(value) === false) {
+                return arrayElementUnresolved(unresolvedFlavor);
+            }
+            return { kind: "Numeric", value: value };
         }
         if (checked.kind === "Json") {
             const payload: JsonPayload = checked.value;
@@ -6946,6 +6974,10 @@ function rangeBoundValueValid(input: ArrayElement, cidr: boolean): boolean {
     if (input.kind === "Int2") {
         const value: number = langruntime.checkedI32(input.value);
         return !(equalInt2Value(makeInt2Value(value), { kind: "Unknown" })) && !(equalInt2Value(makeInt2Value(value), { kind: "Unimplemented" }));
+    }
+    if (input.kind === "Numeric") {
+        const value: NumericVar = copyNumericVar(input.value);
+        return numericVarValid(value);
     }
     if (input.kind === "Bit") {
         const value: string = langruntime.checkedString(input.value);

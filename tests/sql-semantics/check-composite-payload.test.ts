@@ -22,7 +22,11 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { go, printGoFile } from '../../src/codegen/go/ast.js'
-import { rangeRustCell, type RangeInputCell } from '../../tools/check-rust/range-input.js'
+import {
+  numericInputVar,
+  rangeRustCell,
+  type RangeInputCell,
+} from '../../tools/check-rust/range-input.js'
 import { readRangeFixture, readRangeBoundCell } from './check-range-fixtures.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -131,7 +135,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
                   : bag
                       .slice(1, -1)
                       .split(',')
-                      .map((value) => ({ kind: 'Numeric', value })),
+                      .map((value) => ({ kind: 'Numeric', value: numericInputVar(value) })),
               nullBitmap: { kind: 'Value', value: false },
             },
           },

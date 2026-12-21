@@ -13,7 +13,7 @@ pub enum ArrayElement {
     Date(i32),
     Text(String),
     Bool(bool),
-    Numeric(String),
+    Numeric(NumericVar),
     Json(JsonPayload),
     JsonNonNull,
     Jsonb(JsonbPayload),
@@ -562,7 +562,7 @@ pub fn array_element_from_numeric(input: NumericValue) -> ArrayElement {
         return ArrayElement::Null;
     };
     if let NumericValue::Value(value) = input {
-        return ArrayElement::Numeric(numeric_text(&value));
+        return ArrayElement::Numeric(value);
     };
     array_element_unresolved(unresolved_flavor)
 }
@@ -578,7 +578,7 @@ pub fn array_element_to_numeric(input: ArrayElement) -> NumericValue {
         return NumericValue::Null;
     };
     if let ArrayElement::Numeric(value) = input {
-        return make_numeric_value(value.as_str());
+        return NumericValue::Value(value);
     };
     numeric_unresolved(unresolved_flavor)
 }

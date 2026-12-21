@@ -367,8 +367,11 @@ pub(crate) fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayEleme
             return array_element_unresolved(unresolved_flavor);
         };
     };
-    if let ArrayElement::Numeric(text) = checked {
-        return array_element_from_numeric(make_numeric_value(text.as_str()));
+    if let ArrayElement::Numeric(value) = checked {
+        if numeric_var_valid(&value) == false {
+            return array_element_unresolved(unresolved_flavor);
+        };
+        return ArrayElement::Numeric(value);
     };
     if let ArrayElement::Json(payload) = checked {
         let value = make_json_value(payload.source.as_str());

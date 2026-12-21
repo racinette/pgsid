@@ -661,7 +661,7 @@ pub fn array_state_probe()->BoolValue {
  BoolValue::Value(true)
 }
 fn array_fixture_storage(input:ArrayElement)->usize {
- if let ArrayElement::Numeric(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
+ if let ArrayElement::Numeric(value)=input {return value.digits.len();};
  if let ArrayElement::Text(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
  if let ArrayElement::Bytea(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
  if let ArrayElement::Bit(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
@@ -674,6 +674,7 @@ fn array_fixture_storage(input:ArrayElement)->usize {
  0
 }
 fn array_fixture_head(input:ArrayElement)->i64 {
+ if let ArrayElement::Numeric(value)=input {if value.digits.len()>0 {let digit=value.digits[0] as i32;return digit as i64;};return 0i64;};
  if let ArrayElement::Jsonb(value)=input {if value.characters.len()>0 {let code=value.characters[0] as i32;return code as i64;};return 0i64;};
  if let ArrayElement::Jsonpath(value)=input {if value.characters.len()>0 {let code=value.characters[0] as i32;return code as i64;};return 0i64;};
  if let ArrayElement::Snapshot(value)=input {if value.xip.len()>0 {return value.xip[0].bits;};return 0i64;};
@@ -682,7 +683,7 @@ fn array_fixture_head(input:ArrayElement)->i64 {
  0i64
 }
 fn array_fixture_extend(input:ArrayElement)->ArrayElement {
- if let ArrayElement::Numeric(value)=input {let mut text=value;text.push('0');return ArrayElement::Numeric(text);};
+ if let ArrayElement::Numeric(value)=input {let mut digits=value.digits;if digits.len()>0 {digits[0]=7;};digits.push(1);return ArrayElement::Numeric(NumericVar{sign:value.sign,weight:value.weight,dscale:value.dscale,digits:digits});};
  if let ArrayElement::Text(value)=input {let mut text=value;text.push('X');return ArrayElement::Text(text);};
  if let ArrayElement::Bytea(value)=input {let mut text=value;text.push_str("00");return ArrayElement::Bytea(text);};
  if let ArrayElement::Bit(value)=input {let mut text=value;text.push('1');return ArrayElement::Bit(text);};

@@ -2648,69 +2648,35 @@ func NumericVarSpecial(sign int) NumericVar {
 	return NumericVar{Sign: sign, Weight: 0, Dscale: 0, Digits: digits}
 }
 
-func NumericText(value *NumericVar) string {
+func NumericVarValid(value *NumericVar) bool {
 	value = langruntime.CheckedBorrowed(value, CopyNumericVar)
-	if value.Sign == NumericSignNan {
-		return "NaN"
+	count := len(value.Digits)
+	if value.Sign == NumericSignNan || value.Sign == NumericSignPinf || value.Sign == NumericSignNinf {
+		return count == 0 && value.Weight == 0 && value.Dscale == 0
 	}
-	if value.Sign == NumericSignPinf {
-		return "Infinity"
+	if value.Sign != 1 && value.Sign != langruntime.CheckedSignedNegate(1) {
+		return false
 	}
-	if value.Sign == NumericSignNinf {
-		return "-Infinity"
+	if value.Dscale < 0 || value.Dscale > 16383 {
+		return false
 	}
-	output := langruntime.NewTextBuffer("")
-	if value.Sign < 0 {
-		output = append(output, string(langruntime.CheckedChar('-'))...)
+	if count == 0 {
+		return value.Sign == 1 && value.Weight == 0
 	}
-	count := int(int32(len(value.Digits)))
-	if value.Weight < 0 {
-		output = append(output, string(langruntime.CheckedChar('0'))...)
-	} else {
-		d := 0
-		for d <= value.Weight {
-			dig := 0
-			if d < count {
-				dig = langruntime.CheckedI32(int(int32(value.Digits[langruntime.IndexFromI32(d, 0)])))
-			}
-			putit := d > 0
-			place := 1000
-			for place > 1 {
-				d1 := langruntime.CheckedSignedDivide(dig, place)
-				dig = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(dig, langruntime.CheckedSignedMultiply(d1, place)))
-				if d1 > 0 {
-					putit = true
-				}
-				if putit {
-					output = append(output, string(langruntime.CheckedChar(langruntime.CharacterFromI32((langruntime.CheckedSignedAdd(d1, 48)), '0')))...)
-				}
-				place = langruntime.CheckedI32(langruntime.CheckedSignedDivide(place, 10))
-			}
-			output = append(output, string(langruntime.CheckedChar(langruntime.CharacterFromI32((langruntime.CheckedSignedAdd(dig, 48)), '0')))...)
-			d = langruntime.CheckedI32(langruntime.CheckedSignedAdd(d, 1))
+	if value.Weight < langruntime.CheckedSignedNegate(32768) || value.Weight > 32767 {
+		return false
+	}
+	if value.Digits[0] == 0 || value.Digits[langruntime.CheckedSubtract(count, 1)] == 0 {
+		return false
+	}
+	index := 0
+	for index < count {
+		if value.Digits[index] > 9999 {
+			return false
 		}
+		index = langruntime.CheckedAdd(index, 1)
 	}
-	if value.Dscale > 0 {
-		output = append(output, string(langruntime.CheckedChar('.'))...)
-		written := 0
-		d := langruntime.CheckedSignedAdd(value.Weight, 1)
-		for written < value.Dscale {
-			dig := 0
-			if d >= 0 && d < count {
-				dig = langruntime.CheckedI32(int(int32(value.Digits[langruntime.IndexFromI32(d, 0)])))
-			}
-			place := 1000
-			for place > 0 && written < value.Dscale {
-				d1 := langruntime.CheckedSignedDivide(dig, place)
-				dig = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(dig, langruntime.CheckedSignedMultiply(d1, place)))
-				output = append(output, string(langruntime.CheckedChar(langruntime.CharacterFromI32((langruntime.CheckedSignedAdd(d1, 48)), '0')))...)
-				written = langruntime.CheckedI32(langruntime.CheckedSignedAdd(written, 1))
-				place = langruntime.CheckedI32(langruntime.CheckedSignedDivide(place, 10))
-			}
-			d = langruntime.CheckedI32(langruntime.CheckedSignedAdd(d, 1))
-		}
-	}
-	return string(output)
+	return true
 }
 
 func NetworkAddressWord(address NetworkAddress, index int) int {
@@ -4775,7 +4741,7 @@ type ArrayElement struct {
 	Date               int
 	Text               string
 	Bool               bool
-	Numeric            string
+	Numeric            NumericVar
 	Json               JsonPayload
 	Jsonb              JsonbPayload
 	JsonbNonNull       JsonbKnowledge
@@ -4851,7 +4817,7 @@ func CopyArrayElement(value ArrayElement) ArrayElement {
 	case ArrayElementBool:
 		return ArrayElement{Kind: ArrayElementBool, Bool: value.Bool}
 	case ArrayElementNumeric:
-		return ArrayElement{Kind: ArrayElementNumeric, Numeric: langruntime.CheckedString(value.Numeric)}
+		return ArrayElement{Kind: ArrayElementNumeric, Numeric: CopyNumericVar(value.Numeric)}
 	case ArrayElementJson:
 		return ArrayElement{Kind: ArrayElementJson, Json: value.Json}
 	case ArrayElementJsonNonNull:
@@ -5319,7 +5285,7 @@ func ArrayElementFromNumeric(input NumericValue) ArrayElement {
 	}
 	if input.Kind == NumericValueValue {
 		value := CopyNumericVar(input.Value)
-		return ArrayElement{Kind: ArrayElementNumeric, Numeric: NumericText(&value)}
+		return ArrayElement{Kind: ArrayElementNumeric, Numeric: value}
 	}
 	return ArrayElementUnresolved(unresolvedFlavor)
 }
@@ -6115,8 +6081,11 @@ func CompositePrepareScalarCell(checked ArrayElement) ArrayElement {
 		}
 	}
 	if checked.Kind == ArrayElementNumeric {
-		text := langruntime.CheckedString(checked.Numeric)
-		return ArrayElementFromNumeric(MakeNumericValue(text))
+		value := CopyNumericVar(checked.Numeric)
+		if NumericVarValid(&value) == false {
+			return ArrayElementUnresolved(unresolvedFlavor)
+		}
+		return ArrayElement{Kind: ArrayElementNumeric, Numeric: value}
 	}
 	if checked.Kind == ArrayElementJson {
 		payload := checked.Json
@@ -6814,6 +6783,10 @@ func rangeBoundValueValid(input ArrayElement, cidr bool) bool {
 	if input.Kind == ArrayElementInt2 {
 		value := langruntime.CheckedI32(input.Int2)
 		return MakeInt2Value(value) != (Int2Value{Kind: Int2ValueUnknown}) && MakeInt2Value(value) != (Int2Value{Kind: Int2ValueUnimplemented})
+	}
+	if input.Kind == ArrayElementNumeric {
+		value := CopyNumericVar(input.Numeric)
+		return NumericVarValid(&value)
 	}
 	if input.Kind == ArrayElementBit {
 		value := langruntime.CheckedString(input.Bit)
