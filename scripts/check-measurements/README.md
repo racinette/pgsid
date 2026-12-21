@@ -132,3 +132,18 @@ that name no database fact. The summary groups results by origin site:
 PGSID_PARITY_ORIGINS=artifacts/check-origins.tsv vitest run tests/sql-semantics
 node --import tsx scripts/check-measurements/origins.ts artifacts/check-origins.tsv --rows 80
 ```
+
+The family census is exploratory and reads only the built evaluator. It takes
+each type family's surface as roots: the evaluator items its value code names,
+the implementations of its types' input, output and comparison, and the library
+signatures the catalog gives it. It then measures what those roots reach in each
+target with that target's own pruner, how much of it every family reaches, which
+families call which, and what Node loads for one family alone. A closure holds
+evaluator code only; it says nothing about code written around the evaluator.
+Load times are of the machine that ran the command. With no path the report goes
+under `artifacts/`:
+
+```sh
+pnpm check-rust:build-wasm
+node --import tsx scripts/check-measurements/runtime-families.ts artifacts/runtime-families/report.md
+```
