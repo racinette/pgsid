@@ -30,21 +30,13 @@ const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 // the message failed rather than advancing.
 #[derive(Clone)]
 struct ReceiveMessage {
-    bytes: Vec<usize>,
+    bytes: Vec<u8>,
     cursor: usize,
     failed: bool,
 }
 
-fn receive_buffer(data: &str) -> ReceiveMessage {
-    let chars: Vec<char> = data.chars().collect();
-    let mut bytes: Vec<usize> = Vec::new();
-    let mut index: usize = 0;
-    while index + 1 < chars.len() {
-        let byte = hex_digit(chars[index]) * 16 + hex_digit(chars[index + 1]);
-        bytes.push(usize::try_from(byte).unwrap_or(0));
-        index = index + 2;
-    }
-    ReceiveMessage { bytes: bytes, cursor: 0, failed: false }
+fn receive_buffer(data: Vec<u8>) -> ReceiveMessage {
+    ReceiveMessage { bytes: data, cursor: 0, failed: false }
 }
 
 // pq_copymsgbytes: the next count bytes, or a failed message when fewer remain.
@@ -176,7 +168,7 @@ fn text_receive_context(input: ByteaValue, client_utf8: bool, server_utf8: bool)
         return TextValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data.as_str());
+        let message = receive_buffer(data);
         let mut output = String::new();
         let mut index: usize = message.cursor;
         while index < message.bytes.len() {
@@ -346,7 +338,7 @@ pub fn sql__pg_catalog__jsonb_recv__bkep(input: ByteaValue, client_utf8: bool, s
         return JsonbValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 1);
+        let message = receive_take(receive_buffer(data), 1);
         if message.failed {
             return JsonbValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -359,10 +351,10 @@ pub fn sql__pg_catalog__jsonb_recv__bkep(input: ByteaValue, client_utf8: bool, s
                 "",
             ));
         };
-        let mut rest = String::new();
+        let mut rest = bytea_empty();
         let mut index: usize = message.cursor;
         while index < message.bytes.len() {
-            rest = bytea_append_byte(rest, message.bytes[index] as i32);
+            rest.push(message.bytes[index]);
             index += 1;
         }
         let text = text_receive_context(ByteaValue::Value(rest), client_utf8, server_utf8);
@@ -380,7 +372,7 @@ pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue, whole: bool) -> BoolVa
         return BoolValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 1);
+        let message = receive_take(receive_buffer(data), 1);
         if message.failed {
             return BoolValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
@@ -401,7 +393,7 @@ pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue, whole: bool) -> Intern
         return InternalCharValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 1);
+        let message = receive_take(receive_buffer(data), 1);
         if message.failed {
             return InternalCharValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
@@ -422,7 +414,7 @@ pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue, whole: bool) -> Int2Va
         return Int2Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 2);
+        let message = receive_take(receive_buffer(data), 2);
         if message.failed {
             return Int2Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -443,7 +435,7 @@ pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue, whole: bool) -> Int4Va
         return Int4Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 4);
+        let message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return Int4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -464,7 +456,7 @@ pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue, whole: bool) -> Int8Va
         return Int8Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -485,7 +477,7 @@ pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue, whole: bool) -> OidValu
         return OidValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 4);
+        let message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return OidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -507,7 +499,7 @@ pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue, whole: bool) -> Floa
         return Float4Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 4);
+        let message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return Float4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -528,7 +520,7 @@ pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue, whole: bool) -> Floa
         return Float8Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return Float8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -549,11 +541,11 @@ pub fn sql__pg_catalog__bytearecv__qx1c(input: ByteaValue) -> ByteaValue {
         return ByteaValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data.as_str());
-        let mut output = String::new();
+        let message = receive_buffer(data);
+        let mut output = bytea_empty();
         let mut index: usize = 0;
         while index < message.bytes.len() {
-            output = bytea_append_byte(output, message.bytes[index] as i32);
+            output.push(message.bytes[index]);
             index += 1;
         }
         return ByteaValue::Value(output);
@@ -570,7 +562,7 @@ pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue, whole: bool) -> UuidV
         return UuidValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 16);
+        let message = receive_take(receive_buffer(data), 16);
         if message.failed {
             return UuidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -602,7 +594,7 @@ pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue, whole: bool) -> DateV
         return DateValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 4);
+        let message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return DateValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -633,7 +625,7 @@ pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, m
         return TimeValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return TimeValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -661,7 +653,7 @@ pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue,
         return TimetzValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let clock = receive_take(receive_buffer(data.as_str()), 8);
+        let clock = receive_take(receive_buffer(data), 8);
         if clock.failed {
             return TimetzValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -718,7 +710,7 @@ pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidVal
         return TimestampValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return TimestampValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -746,7 +738,7 @@ pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidV
         return TimestamptzValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return TimestamptzValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -774,7 +766,7 @@ pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValu
         return IntervalValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let clock = receive_take(receive_buffer(data.as_str()), 8);
+        let clock = receive_take(receive_buffer(data), 8);
         let days = receive_take(clock.clone(), 4);
         let message = receive_take(days.clone(), 4);
         if message.failed {
@@ -804,7 +796,7 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
         return NumericValue::Unimplemented;
     };
     if let ByteaValue::Value(data) = input {
-        let length = receive_take(receive_buffer(data.as_str()), 2);
+        let length = receive_take(receive_buffer(data), 2);
         let weight = receive_take(length.clone(), 2);
         let sign = receive_take(weight.clone(), 2);
         if sign.failed {
@@ -915,7 +907,7 @@ pub fn sql__pg_catalog__point_recv__22ts(input: ByteaValue, whole: bool) -> Poin
         return PointValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_coordinates(receive_buffer(data.as_str()), 2);
+        let message = receive_coordinates(receive_buffer(data), 2);
         if message.failed {
             return PointValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -937,7 +929,7 @@ pub fn sql__pg_catalog__line_recv__jo5d(input: ByteaValue, whole: bool) -> LineV
         return LineValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_coordinates(receive_buffer(data.as_str()), 3);
+        let message = receive_coordinates(receive_buffer(data), 3);
         if message.failed {
             return LineValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -967,7 +959,7 @@ pub fn sql__pg_catalog__lseg_recv__bd0p(input: ByteaValue, whole: bool) -> LsegV
         return LsegValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_coordinates(receive_buffer(data.as_str()), 4);
+        let message = receive_coordinates(receive_buffer(data), 4);
         if message.failed {
             return LsegValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -994,7 +986,7 @@ pub fn sql__pg_catalog__box_recv__mvhd(input: ByteaValue, whole: bool) -> BoxVal
         return BoxValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_coordinates(receive_buffer(data.as_str()), 4);
+        let message = receive_coordinates(receive_buffer(data), 4);
         if message.failed {
             return BoxValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1087,7 +1079,7 @@ pub fn sql__pg_catalog__path_recv__a948(input: ByteaValue, whole: bool) -> PathV
         return PathValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let closed = receive_take(receive_buffer(data.as_str()), 1);
+        let closed = receive_take(receive_buffer(data), 1);
         if closed.failed {
             return PathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
@@ -1118,7 +1110,7 @@ pub fn sql__pg_catalog__poly_recv__fiyb(input: ByteaValue, whole: bool) -> Polyg
         return PolygonValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return PolygonValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1143,7 +1135,7 @@ pub fn sql__pg_catalog__circle_recv__scps(input: ByteaValue, whole: bool) -> Cir
         return CircleValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_coordinates(receive_buffer(data.as_str()), 3);
+        let message = receive_coordinates(receive_buffer(data), 3);
         if message.failed {
             return CircleValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1168,7 +1160,7 @@ pub fn sql__pg_catalog__cash_recv__fxiz(input: ByteaValue, whole: bool) -> Money
         return MoneyValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return MoneyValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1190,7 +1182,7 @@ pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue, whole: bool) -> PgL
         return PgLsnValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 8);
+        let message = receive_take(receive_buffer(data), 8);
         if message.failed {
             return PgLsnValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1218,7 +1210,7 @@ fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool, wh
         typmod = value;
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return BitValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1295,7 +1287,7 @@ fn receive_fixed_unsigned(input: ByteaValue, count: usize, whole: bool) -> Int8V
         return Int8Value::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), count);
+        let message = receive_take(receive_buffer(data), count);
         if message.failed {
             return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1422,7 +1414,7 @@ fn mac_receive_context(input: ByteaValue, wide: bool, whole: bool) -> MacaddrVal
         return MacaddrValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data.as_str());
+        let message = receive_buffer(data);
         let mut count: usize = 6;
         let mut padded = false;
         if wide {
@@ -1447,7 +1439,7 @@ fn mac_receive_context(input: ByteaValue, wide: bool, whole: bool) -> MacaddrVal
                 octets.push(255);
                 octets.push(254);
             };
-            octets.push(bytes[index]);
+            octets.push(bytes[index] as usize);
             index += 1;
         }
         while octets.len() < 8 {
@@ -1499,7 +1491,7 @@ fn network_receive_context(input: ByteaValue, cidr: bool, whole: bool) -> Networ
         kind = "cidr".to_owned();
     };
     if let ByteaValue::Value(data) = input {
-        let family_byte = receive_take(receive_buffer(data.as_str()), 1);
+        let family_byte = receive_take(receive_buffer(data), 1);
         if family_byte.failed {
             return NetworkValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
@@ -1555,7 +1547,7 @@ fn network_receive_context(input: ByteaValue, cidr: bool, whole: bool) -> Networ
         let mut octets: Vec<usize> = Vec::new();
         let mut index = start;
         while index < message.cursor {
-            octets.push(message.bytes[index]);
+            octets.push(message.bytes[index] as usize);
             index += 1;
         }
         while octets.len() < 16 {
@@ -1608,7 +1600,7 @@ fn snapshot_receive_context(input: ByteaValue, whole: bool) -> SnapshotValue {
         return SnapshotValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return SnapshotValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -1669,7 +1661,7 @@ const RECEIVE_INVALID_XML_DOCUMENT: u32 = 3452566;
 const RECEIVE_INVALID_XML_CONTENT: u32 = 3452567;
 
 fn xml_receive_space(source: &ReceiveMessage, index: usize) -> bool {
-    index < source.bytes.len() && (source.bytes[index] == 32 || source.bytes[index] == 9 || source.bytes[index] == 10 || source.bytes[index] == 13)
+    index < source.bytes.len() && ((source.bytes[index] as i32) == 32 || (source.bytes[index] as i32) == 9 || (source.bytes[index] as i32) == 10 || (source.bytes[index] as i32) == 13)
 }
 
 fn xml_receive_at(source: &ReceiveMessage, index: usize, word: &str) -> bool {
@@ -1695,11 +1687,11 @@ fn xml_receive_skip_space(source: &ReceiveMessage, start: usize) -> usize {
 // The end of a quoted value starting at `start`, or the length for none: xmlStrchr finds the
 // closing quote before the string's NUL.
 fn xml_receive_quoted_end(source: &ReceiveMessage, start: usize) -> usize {
-    if start >= source.bytes.len() || (source.bytes[start] != 34 && source.bytes[start] != 39) {
+    if start >= source.bytes.len() || ((source.bytes[start] as i32) != 34 && (source.bytes[start] as i32) != 39) {
         return source.bytes.len();
     };
     let mut index = start + 1;
-    while index < source.bytes.len() && source.bytes[index] != source.bytes[start] {
+    while index < source.bytes.len() && (source.bytes[index] as i32) != (source.bytes[start] as i32) {
         index += 1;
     }
     index
@@ -1717,7 +1709,7 @@ fn xml_receive_declared_encoding(source: &ReceiveMessage) -> ByteaValue {
         return ByteaValue::Null;
     };
     position = xml_receive_skip_space(source, position + 7);
-    if position >= source.bytes.len() || source.bytes[position] != 61 {
+    if position >= source.bytes.len() || (source.bytes[position] as i32) != 61 {
         return ByteaValue::Null;
     };
     position = xml_receive_skip_space(source, position + 1);
@@ -1731,7 +1723,7 @@ fn xml_receive_declared_encoding(source: &ReceiveMessage) -> ByteaValue {
         return ByteaValue::Null;
     };
     position = xml_receive_skip_space(source, position + 8);
-    if position >= source.bytes.len() || source.bytes[position] != 61 {
+    if position >= source.bytes.len() || (source.bytes[position] as i32) != 61 {
         return ByteaValue::Null;
     };
     position = xml_receive_skip_space(source, position + 1);
@@ -1739,10 +1731,10 @@ fn xml_receive_declared_encoding(source: &ReceiveMessage) -> ByteaValue {
     if end >= source.bytes.len() {
         return ByteaValue::Null;
     };
-    let mut name = String::new();
+    let mut name = bytea_empty();
     let mut index = position + 1;
     while index < end {
-        name = bytea_append_byte(name, source.bytes[index] as i32);
+        name.push(source.bytes[index]);
         index += 1;
     }
     ByteaValue::Value(name)
@@ -1761,10 +1753,10 @@ pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, serve
         return XmlValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data.as_str());
-        let mut terminated: Vec<usize> = Vec::new();
+        let message = receive_buffer(data);
+        let mut terminated: Vec<u8> = Vec::new();
         let mut index: usize = 0;
-        while index < message.bytes.len() && message.bytes[index] != 0 {
+        while index < message.bytes.len() && (message.bytes[index] as i32) != 0 {
             terminated.push(message.bytes[index]);
             index += 1;
         }
@@ -1790,10 +1782,10 @@ pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, serve
         if server_utf8 == false {
             return xml_unresolved(resolution_context(0));
         };
-        let mut prefix = String::new();
+        let mut prefix = bytea_empty();
         index = 0;
         while index < source.bytes.len() {
-            prefix = bytea_append_byte(prefix, source.bytes[index] as i32);
+            prefix.push(source.bytes[index]);
             index += 1;
         }
         let parsed_text = text_receive_context(ByteaValue::Value(prefix), true, true);
@@ -1809,10 +1801,10 @@ pub fn sql__pg_catalog__xml_recv__zw7t(input: ByteaValue, xml_option: i32, serve
         };
         let parsed = xml_from_text_context(parsed_text, xml_option, true);
         if let XmlValue::Value(_) = parsed {
-            let mut whole = String::new();
+            let mut whole = bytea_empty();
             let mut position: usize = 0;
             while position < message.bytes.len() {
-                whole = bytea_append_byte(whole, message.bytes[position] as i32);
+                whole.push(message.bytes[position]);
                 position += 1;
             }
             let converted = text_receive_context(ByteaValue::Value(whole), true, true);
@@ -1838,7 +1830,7 @@ struct ReceivedString {
 
 fn receive_string(message: ReceiveMessage, client_utf8: bool, server_utf8: bool) -> ReceivedString {
     let mut end = message.cursor;
-    while end < message.bytes.len() && message.bytes[end] != 0 {
+    while end < message.bytes.len() && (message.bytes[end] as i32) != 0 {
         end += 1;
     }
     if message.failed || end >= message.bytes.len() {
@@ -1847,13 +1839,13 @@ fn receive_string(message: ReceiveMessage, client_utf8: bool, server_utf8: bool)
             text: TextValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "invalid string in message")),
         };
     };
-    let mut hex = String::new();
+    let mut taken = bytea_empty();
     let mut index = message.cursor;
     while index < end {
-        hex = bytea_append_byte(hex, message.bytes[index] as i32);
+        taken.push(message.bytes[index]);
         index += 1;
     }
-    let text = text_receive_context(ByteaValue::Value(hex), client_utf8, server_utf8);
+    let text = text_receive_context(ByteaValue::Value(taken), client_utf8, server_utf8);
     ReceivedString { message: ReceiveMessage { bytes: message.bytes, cursor: end + 1, failed: false }, text: text }
 }
 
@@ -1878,7 +1870,7 @@ pub fn sql__pg_catalog__tsvectorrecv__c6pt(
         return TsvectorValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return TsvectorValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -2007,7 +1999,7 @@ pub fn sql__pg_catalog__tsqueryrecv__ryrp(
         return TsqueryValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return TsqueryValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };

@@ -13,7 +13,7 @@ fn bytea_integer_value(input: ByteaValue, width: i32) -> Int8Value {
         return Int8Value::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let length = bytea_payload_length(value.as_str());
+        let length = bytea_payload_length(&value);
         if length > width {
             if width == 2 {
                 return Int8Value::Error(make_sql_error_message(
@@ -32,26 +32,24 @@ fn bytea_integer_value(input: ByteaValue, width: i32) -> Int8Value {
                 "bigint out of range",
             ));
         }
-        let chars: Vec<char> = value.chars().collect();
+        let bytes = value;
         let mut index: usize = 0;
         let mut result: i64 = 0i64;
-        while index < chars.len() {
-            let high = hex_digit(chars[index]);
-            let low = hex_digit(chars[index + 1]);
-            let mut byte = high * 16 + low;
+        while index < bytes.len() {
+            let mut byte = bytes[index] as i32;
             if index == 0 && length == width && byte >= 128 {
                 byte = byte - 256;
             }
             let wide_byte = byte as i64;
             result = result * 256i64 + wide_byte;
-            index = index + 2;
+            index += 1;
         }
         return Int8Value::Value(result);
     }
     int8_unresolved(unresolved_flavor)
 }
 
-fn bytea_integer_send(value: i64, width: i32) -> String {
+fn bytea_integer_send(value: i64, width: i32) -> Vec<u8> {
     let mut remaining = value;
     let mut bytes: Vec<HashByte> = Vec::new();
     let mut index: i32 = 0;
@@ -64,12 +62,12 @@ fn bytea_integer_send(value: i64, width: i32) -> String {
         remaining = (remaining - wide_byte) / 256i64;
         index = index + 1;
     }
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut position = bytes.len();
     while position > 0 {
         position = position - 1;
         let byte = bytes[position].value as i32;
-        output = bytea_append_byte(output, byte);
+        output.push(byte as u8);
     }
     output
 }
@@ -278,7 +276,7 @@ pub fn sql__pg_catalog__boolsend__oo82(input: BoolValue) -> ByteaValue {
         if value {
             byte = 1;
         }
-        let output = bytea_append_byte(String::new(), byte);
+        let output = bytea_append_byte(bytea_empty(), byte);
         return ByteaValue::Value(output);
     }
     bytea_unresolved(unresolved_flavor)

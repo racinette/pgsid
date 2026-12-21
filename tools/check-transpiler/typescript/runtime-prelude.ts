@@ -298,6 +298,101 @@ function indexVector(values: CharacterVector, index: number): string {
 // a text, the characters pushed to a vector, or an array.
 type Characters = TextView | CharacterVector | readonly string[]
 
+// Bytes being built by appending. Bytes are shared and never written in place, so a buffer begins
+// as the bytes it was made from and takes storage it alone appends to at its first push: `data`
+// is then that whole storage, of which the first `length` are the bytes.
+type ByteBuffer = { data: Uint8Array; length: number; appending: boolean }
+
+// How many bytes of a storage made here have been handed out, or -1 while a buffer appends to it.
+// Bytes that end where their storage's count does have nothing after them that anything reads, so
+// one buffer may go on appending there.
+const byteStorageUsed = new WeakMap<ArrayBufferLike, number>()
+
+// Whatever making the typed array throws is the engine refusing its length.
+function byteStorage(capacity: number): Uint8Array {
+  let storage: Uint8Array
+  try {
+    storage = new Uint8Array(capacity)
+  } catch {
+    throw new EngineLengthLimit('bytes are longer than the longest buffer the engine holds')
+  }
+  byteStorageUsed.set(storage.buffer, -1)
+  return storage
+}
+
+function checkedBytes(value: Uint8Array): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new TypeError('expected bytes')
+  if (value.length > MAX_SHARED_INDEX) throw new RangeError('vector outside shared numeric range')
+  return value
+}
+
+function byteBuffer(bytes: Uint8Array): ByteBuffer {
+  return { data: checkedBytes(bytes), length: bytes.length, appending: false }
+}
+
+function byteBufferReplace(buffer: ByteBuffer, bytes: Uint8Array): void {
+  buffer.data = checkedBytes(bytes)
+  buffer.length = bytes.length
+  buffer.appending = false
+}
+
+function pushByte(buffer: ByteBuffer, value: number): void {
+  checkedAdd(buffer.length, 1)
+  if (!Number.isInteger(value) || value < 0 || value > 255)
+    throw new RangeError('byte outside its range')
+  const storage = buffer.data.buffer
+  if (
+    !buffer.appending &&
+    buffer.data.byteOffset === 0 &&
+    byteStorageUsed.get(storage) === buffer.length
+  ) {
+    byteStorageUsed.set(storage, -1)
+    buffer.data = new Uint8Array(storage)
+    buffer.appending = true
+  }
+  if (!buffer.appending || buffer.length === buffer.data.length) {
+    const data = byteStorage(Math.min(MAX_SHARED_INDEX, Math.max(16, buffer.length * 2)))
+    data.set(buffer.data.subarray(0, buffer.length))
+    buffer.data = data
+    buffer.appending = true
+  }
+  buffer.data[buffer.length++] = value
+}
+
+// The bytes appended so far. They stay in the storage, which the buffer appends to again only if
+// nothing else has since.
+function bufferedBytes(buffer: ByteBuffer): Uint8Array {
+  if (buffer.appending) {
+    byteStorageUsed.set(buffer.data.buffer, buffer.length)
+    buffer.data = new Uint8Array(buffer.data.buffer, 0, buffer.length)
+    buffer.appending = false
+  }
+  return buffer.data
+}
+
+function indexByteBuffer(buffer: ByteBuffer, index: number): number {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= buffer.length)
+    throw new RangeError('index out of bounds')
+  return buffer.data[index]!
+}
+
+function indexBytes(bytes: Uint8Array, index: number): number {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= bytes.length)
+    throw new RangeError('index out of bounds')
+  return bytes[index]!
+}
+
+// The low eight bits of an integer, as Rust's cast to a byte keeps them.
+function toByte(value: number): number {
+  return checkedI32(value) & 255
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false
+  for (let at = 0; at < left.length; at++) if (left[at] !== right[at]) return false
+  return true
+}
+
 function characterArray(values: Characters): values is readonly string[] {
   return Array.isArray(values)
 }

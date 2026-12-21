@@ -116,3 +116,19 @@ func TestTimestampArithmeticRejectsOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestByteBuilderAppendsLeaveSharedBytesAlone(t *testing.T) {
+	storage := make([]byte, 2, 8)
+	storage[0], storage[1] = 1, 2
+	first := append(ByteBuilder(storage), 3)
+	second := append(ByteBuilder(storage), 4)
+	if !EqualBytes(first, []byte{1, 2, 3}) || !EqualBytes(second, []byte{1, 2, 4}) {
+		t.Fatalf("got %v and %v", first, second)
+	}
+	if !EqualBytes(storage, []byte{1, 2}) || EqualBytes(first, second) {
+		t.Fatalf("shared bytes changed: %v", storage)
+	}
+	if !EqualBytes(nil, []byte{}) || ToByte(511) != 255 || ToByte(-1) != 255 {
+		t.Fatal("empty bytes or a narrowed byte differ")
+	}
+}

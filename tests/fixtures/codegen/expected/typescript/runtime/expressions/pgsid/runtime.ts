@@ -124,24 +124,7 @@ export function expressionInput(text: string | null | {
         return { ok: true, value: _checkRust.byteaNull() };
     if (typeof text !== "string")
         return { ok: false, error: new pgsid.ConversionError(text.refused) };
-    const bytes = new TextEncoder().encode(text);
-    const blocks: string[] = [];
-    for (let start = 0; start < bytes.length; start += 65536) {
-        let block = "";
-        for (const byte of bytes.subarray(start, start + 65536))
-            block += byte.toString(16).padStart(2, "0");
-        blocks.push(block);
-    }
-    let hex: string;
-    try {
-        hex = blocks.join("");
-    }
-    catch (error) {
-        if (!(error instanceof RangeError))
-            throw error;
-        return { ok: false, error: new pgsid.UnsupportedError("A parameter's text is longer as hex digits than the longest string the JavaScript engine holds.") };
-    }
-    return { ok: true, value: _checkRust.makeByteaValue(hex) };
+    return { ok: true, value: { kind: "Value", value: new TextEncoder().encode(text) } };
 }
 export function expressionText(value: _checkRust.TextValue, requirement?: () => number): pgsid.Result<string | null, pgsid.ExpressionError> {
     switch (value.kind) {

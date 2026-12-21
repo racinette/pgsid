@@ -193,9 +193,9 @@ export function vectorElementTypes(items: readonly object[]): Set<string> {
 
 // How a local is held where it is not its type's own value: a mutable text as a buffer it is
 // appended to, the characters of a text read only by position as a view of that text, characters
-// read only by position that may be either that view, a vector or an array, and characters pushed
-// to and read only by position as a vector.
-type LocalForm = 'buffer' | 'view' | 'characters' | 'vector'
+// read only by position that may be either that view, a vector or an array, characters pushed
+// to and read only by position as a vector, and mutable bytes as a buffer they are appended to.
+type LocalForm = 'buffer' | 'view' | 'characters' | 'vector' | 'bytes'
 
 // Each binding of a name is a place of its own, which a binding of characters records.
 class LocalBindings extends Map<
@@ -259,6 +259,9 @@ const parameterPlace = (callee: string, name: string): string => `parameter ${ca
 const localPlace = (owner: string, name: string, binding: number): string =>
   `local ${owner} ${name} ${binding}`
 const fieldPlace = (struct: string, name: string): string => `field ${struct} ${name}`
+
+// The types of bytes, owned or borrowed: both are a typed array nothing writes in place.
+const byteTypes: ReadonlySet<string> = new Set(['Vec<u8>', '&[u8]'])
 
 // The types of a place that holds characters, owned or borrowed.
 const characterTypes: ReadonlySet<string> = new Set(['Vec<char>', '&Vec<char>', '&[char]'])
@@ -605,8 +608,9 @@ class Transpiler {
   private immutableField(type: TypeNode): boolean {
     const name = this.path(type)
     return (
-      ['usize', 'u32', 'i32', 'i64', 'f64', 'bool', 'char', '&str', 'String'].includes(name) ||
-      this.immutableValues.has(name)
+      ['usize', 'u32', 'i32', 'i64', 'f64', 'bool', 'char', '&str', 'String', 'Vec<u8>'].includes(
+        name,
+      ) || this.immutableValues.has(name)
     )
   }
 
@@ -642,6 +646,16 @@ class Transpiler {
     return local?.form === 'buffer' ? identifier(local.name) : undefined
   }
 
+  // The buffer a local's bytes are appended to, where the expression names one.
+  private byteBuffered(value: Expr, locals: LocalBindings): ts.Expression | undefined {
+    if (value.kind === 'parenthesized') return this.byteBuffered(value.inner, locals)
+    const local =
+      value.kind === 'path' && value.segments.length === 1
+        ? locals.get(value.segments[0]!)
+        : undefined
+    return local?.form === 'bytes' ? identifier(local.name) : undefined
+  }
+
   private vectorElement(name: string): string | undefined {
     return name.startsWith('Vec<') && name.endsWith('>') ? name.slice(4, -1) : undefined
   }
@@ -649,9 +663,10 @@ class Transpiler {
   private typeName(name: string): ts.TypeNode {
     if (name === '&[u16]')
       return f.createTypeReferenceNode('Readonly', [f.createTypeReferenceNode('Uint16Array')])
+    if (byteTypes.has(name)) return f.createTypeReferenceNode('Uint8Array')
     if (name.startsWith('&[') && name.endsWith(']'))
       return f.createTypeReferenceNode('ReadonlyArray', [this.typeName(name.slice(2, -1))])
-    if (['usize', 'u16', 'u32', 'i32', 'f64'].includes(name))
+    if (['usize', 'u8', 'u16', 'u32', 'i32', 'f64'].includes(name))
       return f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)
     if (name === 'i64') return f.createKeywordTypeNode(ts.SyntaxKind.BigIntKeyword)
     if (name === 'bool') return f.createKeywordTypeNode(ts.SyntaxKind.BooleanKeyword)
@@ -726,6 +741,8 @@ class Transpiler {
     if (name === 'bool') return call('checkedBool', value)
     if (name === 'char') return call('checkedChar', value)
     if (name === '&str' || name === 'String') return call('checkedString', value)
+    // Bytes are shared: nothing writes them in place.
+    if (byteTypes.has(name)) return call('checkedBytes', value)
     if (this.immutableValues.has(name)) return value
     if (name.startsWith('&') && this.structs.has(name.slice(1))) {
       const inner = name.slice(1)
@@ -747,6 +764,7 @@ class Transpiler {
 
   private equal(left: ts.Expression, right: ts.Expression, type: TypeNode | string): ts.Expression {
     const name = typeof type === 'string' ? type : this.path(type)
+    if (byteTypes.has(name)) return call('equalBytes', left, right)
     return this.equality.has(name)
       ? call(this.helper('equal', name), left, right)
       : comparison(left, ts.SyntaxKind.EqualsEqualsEqualsToken, right)
@@ -785,7 +803,7 @@ class Transpiler {
         return this.infer(value.inner, locals)
       case 'borrow': {
         const inner = this.infer(value.value, locals)
-        return inner ? `&${inner}` : undefined
+        return inner === 'Vec<u8>' ? '&[u8]' : inner ? `&${inner}` : undefined
       }
       case 'unary':
         return this.infer(value.value, locals) === 'f64' ? 'f64' : 'i32'
@@ -863,6 +881,8 @@ class Transpiler {
           const local = locals.get(name)
           // A buffer is read as the text appended to it so far.
           if (local?.form === 'buffer') return call('bufferedText', identifier(local.name))
+          // Bytes being appended to are read as a copy of those appended so far.
+          if (local?.form === 'bytes') return call('bufferedBytes', identifier(local.name))
           return identifier(local?.name ?? this.names.get(name) ?? camelCase(name))
         }
         const [enumName, variant] = value.segments
@@ -933,6 +953,13 @@ class Transpiler {
           this.expression(value.value, locals),
         )
       case 'cast':
+        if (this.path(value.targetType) === 'u8')
+          return call('toByte', this.expression(value.value, locals))
+        if (this.infer(value.value, locals) === 'u8') {
+          if (!['i32', 'usize'].includes(this.path(value.targetType)))
+            throw new Error('unsupported cast target')
+          return this.expression(value.value, locals)
+        }
         if (this.path(value.targetType) === 'f64')
           return call('Number', call('checkedI32', this.expression(value.value, locals)))
         if (this.path(value.targetType) === 'i32' && this.infer(value.value, locals) === 'f64')
@@ -1026,6 +1053,13 @@ class Transpiler {
             call('checkedIndex', this.expression(value.index, locals)),
           )
         const baseType = this.infer(value.base, locals) ?? ''
+        if (byteTypes.has(baseType)) {
+          const buffer = this.byteBuffered(value.base, locals)
+          const at = call('checkedIndex', this.expression(value.index, locals))
+          return buffer !== undefined
+            ? call('indexByteBuffer', buffer, at)
+            : call('indexBytes', this.expression(value.base, locals), at)
+        }
         if (baseType.startsWith('&['))
           return call(
             'indexStatic',
@@ -1050,7 +1084,10 @@ class Transpiler {
         if (value.method === 'to_owned' || value.method === 'as_str')
           return this.expression(value.receiver, locals)
         if (value.method === 'len' && value.arguments.length === 0)
-          return member(this.expression(value.receiver, locals), 'length')
+          return member(
+            this.byteBuffered(value.receiver, locals) ?? this.expression(value.receiver, locals),
+            'length',
+          )
         if (value.method === 'to_ascii_lowercase' && value.arguments.length === 0)
           return call('asciiLowercase', this.expression(value.receiver, locals))
         if (
@@ -1188,6 +1225,39 @@ class Transpiler {
           )
           continue
         }
+        if (type === 'Vec<u8>') {
+          const fresh =
+            statement.initializer.kind === 'call' &&
+            statement.initializer.callee.kind === 'path' &&
+            statement.initializer.callee.segments.join('::') === 'Vec::new'
+          const bytes = fresh
+            ? f.createNewExpression(identifier('Uint8Array'), undefined, [
+                f.createNumericLiteral(0),
+              ])
+            : this.expression(statement.initializer, locals)
+          // Mutable bytes are appended to through a buffer of their own storage.
+          if (statement.binding.mutable) {
+            if (this.lowering !== undefined) this.growing.add(this.lowering)
+            result.push(constant(locals.bind(rustName, type, 'bytes'), call('byteBuffer', bytes)))
+          } else
+            result.push(
+              f.createVariableStatement(
+                undefined,
+                f.createVariableDeclarationList(
+                  [
+                    f.createVariableDeclaration(
+                      locals.bind(rustName, type),
+                      undefined,
+                      this.typeName(type),
+                      bytes,
+                    ),
+                  ],
+                  ts.NodeFlags.Const,
+                ),
+              ),
+            )
+          continue
+        }
         const value = this.clone(this.expression(statement.initializer, locals), type)
         // A mutable text is appended to through a buffer, whose pieces join a block at a time.
         if (statement.binding.mutable && type === 'String') {
@@ -1238,6 +1308,31 @@ class Transpiler {
             call(
               'pushCharacter',
               this.vector(value.receiver, locals)!,
+              this.expression(value.arguments[0]!, locals),
+            ),
+          ),
+        )
+      } else if (value.kind === 'assign' && this.byteBuffered(value.left, locals) !== undefined) {
+        result.push(
+          f.createExpressionStatement(
+            call(
+              'byteBufferReplace',
+              this.byteBuffered(value.left, locals)!,
+              this.expression(value.right, locals),
+            ),
+          ),
+        )
+      } else if (
+        value.kind === 'method-call' &&
+        value.method === 'push' &&
+        this.byteBuffered(value.receiver, locals) !== undefined
+      ) {
+        if (this.lowering !== undefined) this.growing.add(this.lowering)
+        result.push(
+          f.createExpressionStatement(
+            call(
+              'pushByte',
+              this.byteBuffered(value.receiver, locals)!,
               this.expression(value.arguments[0]!, locals),
             ),
           ),

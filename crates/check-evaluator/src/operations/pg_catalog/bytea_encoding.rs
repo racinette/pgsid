@@ -30,14 +30,11 @@ fn bytea_codec_utf8_length(value: &str) -> i64 {
     length
 }
 
-fn bytea_escape_encoded_length(value: &str) -> i64 {
-    let chars: Vec<char> = value.chars().collect();
+fn bytea_escape_encoded_length(bytes: &[u8]) -> i64 {
     let mut index: usize = 0;
     let mut length: i64 = 0i64;
-    while index < chars.len() {
-        let high = hex_digit(chars[index]);
-        let low = hex_digit(chars[index + 1]);
-        let byte = high * 16 + low;
+    while index < bytes.len() {
+        let byte = bytes[index] as i32;
         if byte == 0 || byte >= 128 {
             length = length + 4i64;
         } else if byte == 92 {
@@ -45,7 +42,7 @@ fn bytea_escape_encoded_length(value: &str) -> i64 {
         } else {
             length = length + 1i64;
         }
-        index = index + 2;
+        index += 1;
     }
     length
 }
@@ -99,20 +96,17 @@ fn bytea_base64_character(value: i32) -> char {
     alphabet[index]
 }
 
-fn bytea_base64_encode(value: &str) -> String {
-    let chars: Vec<char> = value.chars().collect();
+fn bytea_base64_encode(bytes: &[u8]) -> String {
     let mut output = String::new();
     let mut index: usize = 0;
     let mut packed: i32 = 0;
     let mut count: i32 = 0;
     let mut line: i32 = 0;
-    while index < chars.len() {
-        let high = hex_digit(chars[index]);
-        let low = hex_digit(chars[index + 1]);
-        let byte = high * 16 + low;
+    while index < bytes.len() {
+        let byte = bytes[index] as i32;
         packed = packed * 256 + byte;
         count = count + 1;
-        index = index + 2;
+        index += 1;
         if count == 3 {
             let a = bytea_base64_character(packed / 262144);
             let b = bytea_base64_character(packed / 4096 % 64);
@@ -154,7 +148,7 @@ fn bytea_base64_encode(value: &str) -> String {
 
 fn bytea_base64_decode(value: &str) -> ByteaValue {
     let chars: Vec<char> = value.chars().collect();
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     let mut packed: i32 = 0;
     let mut count: i32 = 0;
@@ -192,12 +186,12 @@ fn bytea_base64_decode(value: &str) -> ByteaValue {
             packed = packed * 64 + digit;
             count = count + 1;
             if count == 4 {
-                output = bytea_append_byte(output, packed / 65536 % 256);
+                output.push((packed / 65536 % 256) as u8);
                 if end == 0 || end > 1 {
-                    output = bytea_append_byte(output, packed / 256 % 256);
+                    output.push((packed / 256 % 256) as u8);
                 }
                 if end == 0 || end > 2 {
-                    output = bytea_append_byte(output, packed % 256);
+                    output.push((packed % 256) as u8);
                 }
                 packed = 0;
                 count = 0;
@@ -215,7 +209,7 @@ fn bytea_base64_decode(value: &str) -> ByteaValue {
 
 fn bytea_hex_decode(value: &str) -> ByteaValue {
     let chars: Vec<char> = value.chars().collect();
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     while index < chars.len() {
         if bytea_codec_space(chars[index]) {
@@ -251,7 +245,7 @@ fn bytea_hex_decode(value: &str) -> ByteaValue {
                     "\"",
                 ));
             }
-            output = bytea_append_byte(output, high * 16 + low);
+            output.push((high * 16 + low) as u8);
         };
     }
     ByteaValue::Value(output)
@@ -322,7 +316,7 @@ fn bytea_escape_decoded_length(value: &str) -> Int8Value {
 
 fn bytea_escape_decode(value: &str) -> ByteaValue {
     let chars: Vec<char> = value.chars().collect();
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     while index < chars.len() {
         let character = chars[index];
@@ -330,7 +324,7 @@ fn bytea_escape_decode(value: &str) -> ByteaValue {
         if character != '\\' {
             output = bytea_utf8_character(output, character);
         } else if index < chars.len() && chars[index] == '\\' {
-            output = bytea_append_byte(output, 92);
+            output.push(92 as u8);
             index += 1;
         } else if index + 2 < chars.len() {
             let a = bytea_octal_digit(chars[index]);
@@ -339,7 +333,7 @@ fn bytea_escape_decode(value: &str) -> ByteaValue {
             if a > 3 || b > 7 || c > 7 {
                 return ByteaValue::Error(make_sql_error_message(BYTEA_SYNTAX_ERROR, "invalid input syntax for type bytea"));
             }
-            output = bytea_append_byte(output, a * 64 + b * 8 + c);
+            output.push((a * 64 + b * 8 + c) as u8);
             index = index + 3;
         } else {
             return ByteaValue::Error(make_sql_error_message(BYTEA_SYNTAX_ERROR, "invalid input syntax for type bytea"));
@@ -348,14 +342,11 @@ fn bytea_escape_decode(value: &str) -> ByteaValue {
     ByteaValue::Value(output)
 }
 
-fn bytea_escape_encode(value: &str) -> String {
-    let chars: Vec<char> = value.chars().collect();
+fn bytea_escape_encode(bytes: &[u8]) -> String {
     let mut output = String::new();
     let mut index: usize = 0;
-    while index < chars.len() {
-        let high = hex_digit(chars[index]);
-        let low = hex_digit(chars[index + 1]);
-        let byte = high * 16 + low;
+    while index < bytes.len() {
+        let byte = bytes[index] as i32;
         if byte == 0 || byte >= 128 {
             output.push('\\');
             let a = bytea_ascii_character(byte / 64 + 48);
@@ -371,7 +362,7 @@ fn bytea_escape_encode(value: &str) -> String {
             let character = bytea_ascii_character(byte);
             output.push(character);
         }
-        index = index + 2;
+        index += 1;
     }
     output
 }
@@ -399,29 +390,29 @@ pub fn sql__pg_catalog__encode__bvkp(input: ByteaValue, format: TextValue) -> Te
     if let ByteaValue::Value(value) = input {
         if let TextValue::Value(name) = format {
             if bytea_format_is(name.as_str(), "hex") {
-                let length = bytea_payload_length(value.as_str());
+                let length = bytea_payload_length(&value);
                 let encoded = length as i64;
                 if bytea_codec_length_fits(encoded * 2i64) == false {
                     return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
-                return TextValue::Value(value);
+                return TextValue::Value(bytea_hex_text(&value));
             }
             if bytea_format_is(name.as_str(), "base64") {
-                let length = bytea_payload_length(value.as_str());
+                let length = bytea_payload_length(&value);
                 let bytes = length as i64;
                 let encoded = bytea_base64_encoded_length(bytes);
                 if bytea_codec_length_fits(encoded) == false {
                     return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
-                let result = bytea_base64_encode(value.as_str());
+                let result = bytea_base64_encode(&value);
                 return TextValue::Value(result);
             }
             if bytea_format_is(name.as_str(), "escape") {
-                let encoded = bytea_escape_encoded_length(value.as_str());
+                let encoded = bytea_escape_encoded_length(&value);
                 if bytea_codec_length_fits(encoded) == false {
                     return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
-                let result = bytea_escape_encode(value.as_str());
+                let result = bytea_escape_encode(&value);
                 return TextValue::Value(result);
             }
             return TextValue::Error(sql_error_with_text(

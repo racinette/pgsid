@@ -41,7 +41,7 @@ fn bytea_substring(
                         "negative substring length not allowed",
                     ));
                 }
-                let byte_length = bytea_payload_length(value.as_str());
+                let byte_length = bytea_payload_length(&value);
                 let mut first = start;
                 if first < 1 {
                     first = 1;
@@ -53,19 +53,18 @@ fn bytea_substring(
                         end = byte_length + 1;
                     }
                 }
-                let mut output = String::new();
+                let mut output = bytea_empty();
                 if first > byte_length || end <= first {
                     return ByteaValue::Value(output);
                 }
-                let chars: Vec<char> = value.chars().collect();
+                let bytes = value;
                 let mut index: usize = 0;
                 let mut current: i32 = 1;
-                while index < chars.len() && current < end {
+                while index < bytes.len() && current < end {
                     if current >= first {
-                        output.push(chars[index]);
-                        output.push(chars[index + 1]);
+                        output.push(bytes[index]);
                     }
-                    index = index + 2;
+                    index += 1;
                     current = current + 1;
                 }
                 return ByteaValue::Value(output);

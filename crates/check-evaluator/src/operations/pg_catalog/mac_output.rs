@@ -31,12 +31,12 @@ fn mac_output_text(address: MacAddress, size: i32) -> String {
     output
 }
 
-fn mac_output_bytes(address: MacAddress, size: i32) -> String {
-    let mut output = String::new();
+fn mac_output_bytes(address: MacAddress, size: i32) -> Vec<u8> {
+    let mut output = bytea_empty();
     let mut index: i32 = 0;
     while index < size {
         let byte = mac_address_byte(address, index);
-        output = bytea_append_byte(output, byte);
+        output.push(byte as u8);
         index = index + 1;
     }
     output

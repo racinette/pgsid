@@ -90,7 +90,7 @@ fn digest_md5_select(round: usize, b: i64, c: i64, d: i64) -> i64 {
     hash_xor(c, exclusive + common)
 }
 
-fn digest_md5_hex(input: &str) -> String {
+fn digest_md5_bytes(input: &[u8]) -> Vec<u8> {
     let mut state_a: i64 = 1732584193i64;
     let mut state_b: i64 = 4023233417i64;
     let mut state_c: i64 = 2562383102i64;
@@ -149,7 +149,7 @@ fn digest_md5_hex(input: &str) -> String {
         state_c = digest_wrap(state_c + c);
         state_d = digest_wrap(state_d + d);
     }
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     while index < 4 {
         let mut word = state_a;
@@ -163,7 +163,7 @@ fn digest_md5_hex(input: &str) -> String {
         let mut octet: usize = 0;
         while octet < 4 {
             let byte = word % 256i64;
-            output = bytea_append_byte(output, byte as i32);
+            output.push((byte as i32) as u8);
             word = word / 256i64;
             octet += 1;
         }
@@ -187,7 +187,8 @@ pub fn sql__pg_catalog__md5__vpfl(input: ByteaValue) -> TextValue {
         return TextValue::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let result = digest_md5_hex(value.as_str());
+        let digest = digest_md5_bytes(&value);
+        let result = bytea_hex_text(&digest);
         return TextValue::Value(result);
     }
     text_unresolved(unresolved_flavor)
@@ -209,13 +210,14 @@ pub fn sql__pg_catalog__md5__kt50(input: TextValue) -> TextValue {
     }
     if let TextValue::Value(value) = input {
         let chars: Vec<char> = value.as_str().chars().collect();
-        let mut encoded = String::new();
+        let mut encoded = bytea_empty();
         let mut index: usize = 0;
         while index < chars.len() {
             encoded = bytea_utf8_character(encoded, chars[index]);
             index += 1;
         }
-        let result = digest_md5_hex(encoded.as_str());
+        let digest = digest_md5_bytes(&encoded);
+        let result = bytea_hex_text(&digest);
         return TextValue::Value(result);
     }
     text_unresolved(unresolved_flavor)

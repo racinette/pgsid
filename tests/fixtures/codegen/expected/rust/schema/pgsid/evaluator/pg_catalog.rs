@@ -111,23 +111,23 @@ pub fn sql__pg_catalog__int84gt__p7f5(left: Int8Value, right: Int4Value) -> Bool
     bool_unresolved(unresolved_flavor)
 }
 
-fn bytea_utf8_character(output: String, character: char) -> String {
+fn bytea_utf8_character(output: Vec<u8>, character: char) -> Vec<u8> {
     let code = character as i32;
     let mut result = output;
     if code < 128 {
-        result = bytea_append_byte(result, code);
+        result.push(code as u8);
     } else if code < 2048 {
-        result = bytea_append_byte(result, 192 + code / 64);
-        result = bytea_append_byte(result, 128 + code % 64);
+        result.push((192 + code / 64) as u8);
+        result.push((128 + code % 64) as u8);
     } else if code < 65536 {
-        result = bytea_append_byte(result, 224 + code / 4096);
-        result = bytea_append_byte(result, 128 + code / 64 % 64);
-        result = bytea_append_byte(result, 128 + code % 64);
+        result.push((224 + code / 4096) as u8);
+        result.push((128 + code / 64 % 64) as u8);
+        result.push((128 + code % 64) as u8);
     } else {
-        result = bytea_append_byte(result, 240 + code / 262144);
-        result = bytea_append_byte(result, 128 + code / 4096 % 64);
-        result = bytea_append_byte(result, 128 + code / 64 % 64);
-        result = bytea_append_byte(result, 128 + code % 64);
+        result.push((240 + code / 262144) as u8);
+        result.push((128 + code / 4096 % 64) as u8);
+        result.push((128 + code / 64 % 64) as u8);
+        result.push((128 + code % 64) as u8);
     }
     result
 }
@@ -2357,12 +2357,12 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
     if let TsqueryValue::Error(error) = input { return ByteaValue::Error(error); };
     if let TsqueryValue::Null = input { return ByteaValue::Null; };
     if let TsqueryValue::Value(value) = input {
-        let mut output = String::new();
+        let mut output = bytea_empty();
         let count = value.nodes.len() as i32;
-        output = bytea_append_byte(output,count / 16777216 % 256);
-        output = bytea_append_byte(output,count / 65536 % 256);
-        output = bytea_append_byte(output,count / 256 % 256);
-        output = bytea_append_byte(output,count % 256);
+        output.push((count / 16777216 % 256) as u8);
+        output.push((count / 65536 % 256) as u8);
+        output.push((count / 256 % 256) as u8);
+        output.push((count % 256) as u8);
         if count == 0 { return ByteaValue::Value(output); };
         let mut stack: Vec<usize> = Vec::new();
         stack.push(value.root);
@@ -2371,11 +2371,11 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
             depth = depth - 1;
             let node = value.nodes[stack[depth]].clone();
             if node.kind == 0 {
-                output = bytea_append_byte(output,1);
-                output = bytea_append_byte(output,node.weight);
+                output.push(1 as u8);
+                output.push(node.weight as u8);
                 let mut prefix: i32 = 0;
                 if node.prefix { prefix = 1; };
-                output = bytea_append_byte(output,prefix);
+                output.push(prefix as u8);
                 let chars: Vec<char> = node.text.chars().collect();
                 let mut index: usize = 0;
                 while index < chars.len() {
@@ -2383,15 +2383,15 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
                     output = bytea_utf8_character(output,chars[index]);
                     index += 1;
                 }
-                output = bytea_append_byte(output,0);
+                output.push(0 as u8);
             } else {
-                output = bytea_append_byte(output,2);
-                output = bytea_append_byte(output,node.kind);
+                output.push(2 as u8);
+                output.push(node.kind as u8);
                 if node.kind == 4 {
                     let mut distance = node.distance;
                     if distance < 0 { distance = distance + 65536; };
-                    output = bytea_append_byte(output,distance / 256);
-                    output = bytea_append_byte(output,distance % 256);
+                    output.push((distance / 256) as u8);
+                    output.push((distance % 256) as u8);
                 };
                 if depth < stack.len() { stack[depth] = node.left; } else { stack.push(node.left); };
                 depth += 1;
@@ -2657,11 +2657,11 @@ pub fn sql__pg_catalog__tsvectorsend__37x7(input: TsvectorValue, utf8: bool) -> 
     if let TsvectorValue::Null = input { return ByteaValue::Null; };
     if let TsvectorValue::Value(payload) = input {
         let count = payload.lexemes.len() as i32;
-        let mut output = String::new();
-        output = bytea_append_byte(output,count / 16777216 % 256);
-        output = bytea_append_byte(output,count / 65536 % 256);
-        output = bytea_append_byte(output,count / 256 % 256);
-        output = bytea_append_byte(output,count % 256);
+        let mut output = bytea_empty();
+        output.push((count / 16777216 % 256) as u8);
+        output.push((count / 65536 % 256) as u8);
+        output.push((count / 256 % 256) as u8);
+        output.push((count % 256) as u8);
         let mut i: usize = 0;
         while i < payload.lexemes.len() {
             let lexeme = payload.lexemes[i].clone();
@@ -2672,16 +2672,16 @@ pub fn sql__pg_catalog__tsvectorsend__37x7(input: TsvectorValue, utf8: bool) -> 
                 output = bytea_utf8_character(output,chars[c]);
                 c += 1;
             }
-            output = bytea_append_byte(output,0);
+            output.push(0 as u8);
             let length = lexeme.positions.len() as i32;
-            output = bytea_append_byte(output,length / 256);
-            output = bytea_append_byte(output,length % 256);
+            output.push((length / 256) as u8);
+            output.push((length % 256) as u8);
             let mut p: usize = 0;
             while p < lexeme.positions.len() {
                 let value = lexeme.positions[p];
                 let word = value.weight * 16384 + value.position;
-                output = bytea_append_byte(output,word / 256);
-                output = bytea_append_byte(output,word % 256);
+                output.push((word / 256) as u8);
+                output.push((word % 256) as u8);
                 p += 1;
             }
             i += 1;

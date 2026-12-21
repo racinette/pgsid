@@ -13,10 +13,10 @@ fn tsquery_ascii(text: &str) -> bool {
 
 fn tsquery_legacy_crc(text: &str) -> i32 {
     let chars: Vec<char> = text.chars().collect();
-    let mut wire = String::new();
+    let mut wire = bytea_empty();
     let mut index: usize = 0;
     while index < chars.len() { wire = bytea_utf8_character(wire,chars[index]); index += 1; }
-    let bytes = bytea_hash_bytes(wire.as_str());
+    let bytes = bytea_hash_bytes(&wire);
     let mut crc: i64 = 4294967295i64;
     index = 0;
     while index < bytes.len() {

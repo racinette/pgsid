@@ -9,17 +9,17 @@ pub fn bytea_output_context(input: ByteaValue, format: i32, sql_text: bool) -> T
     if let ByteaValue::Error(error) = input { return TextValue::Error(error); };
     if input == ByteaValue::Null { return TextValue::Null; };
     if let ByteaValue::Value(value) = input {
-        let characters: Vec<char> = value.chars().collect();
+        let bytes = value;
         let mut hex_length: i64 = 2i64;
         let mut escape_length: i64 = 0i64;
         let mut index: usize = 0;
-        while index < characters.len() {
-            let byte = hex_digit(characters[index])*16+hex_digit(characters[index+1]);
+        while index < bytes.len() {
+            let byte = bytes[index] as i32;
             hex_length = hex_length+2i64;
             if byte < 32 || byte > 126 { escape_length = escape_length+4i64; }
             else if byte == 92 { escape_length = escape_length+2i64; }
             else { escape_length = escape_length+1i64; };
-            index += 2;
+            index += 1;
         }
         if format != 1 && format != 2 {
             let mut maximum = 1073741822i64;
@@ -36,12 +36,12 @@ pub fn bytea_output_context(input: ByteaValue, format: i32, sql_text: bool) -> T
         if sql_text && length > 1073741819i64 { return TextValue::Error(sql_error_palloc(BYTEA_OUTPUT_ALLOCATION_ERROR, length + 4i64)); };
         let mut output = String::new();
         if format == 1 {
-            output.push('\\'); output.push('x'); output.push_str(value.as_str());
+            output.push('\\'); output.push('x'); let digits = bytea_hex_text(&bytes); output.push_str(digits.as_str());
             return TextValue::Value(output);
         };
         index = 0;
-        while index < characters.len() {
-            let byte = hex_digit(characters[index])*16+hex_digit(characters[index+1]);
+        while index < bytes.len() {
+            let byte = bytes[index] as i32;
             if byte < 32 || byte > 126 {
                 output.push('\\');
                 output.push(bytea_ascii_character(byte/64+48));
@@ -49,7 +49,7 @@ pub fn bytea_output_context(input: ByteaValue, format: i32, sql_text: bool) -> T
                 output.push(bytea_ascii_character(byte%8+48));
             } else if byte == 92 { output.push('\\'); output.push('\\'); }
             else { output.push(bytea_ascii_character(byte)); };
-            index += 2;
+            index += 1;
         }
         return TextValue::Value(output);
     };

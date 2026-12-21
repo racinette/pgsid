@@ -293,7 +293,7 @@ fn digest_wide_sigma(
     digest_wide_xor(pair, c)
 }
 
-fn digest_sha512_hex(input: &str, short: bool) -> String {
+fn digest_sha512_bytes(input: &[u8], short: bool) -> Vec<u8> {
     let mut state: Vec<DigestWord> = Vec::new();
     let mut initial: usize = 0;
     while initial < 8 {
@@ -396,7 +396,7 @@ fn digest_sha512_hex(input: &str, short: bool) -> String {
             merged += 1;
         }
     }
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     let mut count: usize = 8;
     if short {
@@ -413,7 +413,7 @@ fn digest_sha512_hex(input: &str, short: bool) -> String {
             let mut octet: usize = 0;
             while octet < 4 {
                 let byte = value / divisor % 256i64;
-                output = bytea_append_byte(output, byte as i32);
+                output.push((byte as i32) as u8);
                 divisor = divisor / 256i64;
                 octet += 1;
             }
@@ -439,7 +439,7 @@ fn digest_sha512(input: ByteaValue, short: bool) -> ByteaValue {
         return ByteaValue::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let result = digest_sha512_hex(value.as_str(), short);
+        let result = digest_sha512_bytes(&value, short);
         return ByteaValue::Value(result);
     }
     bytea_unresolved(unresolved_flavor)

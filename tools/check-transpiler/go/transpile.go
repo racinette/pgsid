@@ -174,6 +174,7 @@ type generator struct {
 	functions      map[string]*node
 	publicEnum     map[string]bool
 	immutable      map[string]bool
+	byteEquality   map[string]bool
 	locals         map[string]string
 	localTypes     map[string]*node
 	vectorElements map[string]bool
@@ -595,6 +596,7 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			generator.structs[item.cold().Name] = item
 		}
 	}
+	generator.collectByteEquality(document.Items)
 	for _, name := range options.ReadonlyValueTypes {
 		item := generator.structs[name]
 		if item == nil {
@@ -937,10 +939,58 @@ func (g *generator) immutableField(value *node) bool {
 	if value.Kind == "reference" {
 		return path(value.cold().Inner) == "str"
 	}
+	if isBytes(value) {
+		return true
+	}
 	switch path(value) {
 	case "usize", "u32", "i32", "i64", "f64", "bool", "char", "String":
 		return true
 	default:
 		return g.immutable[path(value)]
+	}
+}
+
+// Whether a type is bytes, owned or borrowed: both are a slice nothing writes in place.
+func isBytes(value *node) bool {
+	if value == nil {
+		return false
+	}
+	if value.Kind == "reference" {
+		inner := value.cold().Inner
+		if inner != nil && inner.Kind == "slice" {
+			element := inner.cold().Inner
+			return element != nil && element.Kind == "path" && path(element) == "u8"
+		}
+		return isBytes(inner)
+	}
+	return value.Kind == "path" && path(value) == "Vec" && len(value.cold().TypeArguments) == 1 && value.cold().TypeArguments[0].Kind == "path" && path(value.cold().TypeArguments[0]) == "u8"
+}
+
+// The records Go cannot compare with ==, since they hold bytes: each derives equality and
+// reaches bytes through its fields or payloads, and is compared by a helper its declaration
+// carries.
+func (g *generator) collectByteEquality(items []*node) {
+	g.byteEquality = map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, item := range items {
+			if item == nil || (item.Kind != "enum" && item.Kind != "struct") || !hasDerive(item, "PartialEq") || g.byteEquality[item.cold().Name] {
+				continue
+			}
+			reaches := func(value *node) bool {
+				return value != nil && (isBytes(value) || (value.Kind == "path" && g.byteEquality[path(value)]))
+			}
+			found := false
+			for _, field := range item.cold().Fields {
+				found = found || reaches(field.Type)
+			}
+			for _, variant := range item.cold().Variants {
+				found = found || reaches(variant.Payload)
+			}
+			if found {
+				g.byteEquality[item.cold().Name] = true
+				changed = true
+			}
+		}
 	}
 }

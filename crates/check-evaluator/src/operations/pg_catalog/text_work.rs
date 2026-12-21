@@ -1,6 +1,6 @@
 const TEXT_LENGTH_RANGE_ERROR: u32 = 3452547;
 
-fn text_binary_hex(value: &str, trim_spaces: bool) -> String {
+fn text_binary_bytes(value: &str, trim_spaces: bool) -> Vec<u8> {
     let characters: Vec<char> = value.chars().collect();
     let mut end = characters.len();
     if trim_spaces {
@@ -8,7 +8,7 @@ fn text_binary_hex(value: &str, trim_spaces: bool) -> String {
             end = end - 1;
         }
     };
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     while index < end {
         output = bytea_utf8_character(output, characters[index]);
@@ -40,8 +40,8 @@ fn text_binary_compare(left: TextValue, right: TextValue, trim_spaces: bool, mus
     }
     if let TextValue::Value(a) = left {
         if let TextValue::Value(b) = right {
-            let first = text_binary_hex(a.as_str(), trim_spaces);
-            let second = text_binary_hex(b.as_str(), trim_spaces);
+            let first = text_binary_bytes(a.as_str(), trim_spaces);
+            let second = text_binary_bytes(b.as_str(), trim_spaces);
             return bytea_compare(ByteaValue::Value(first), ByteaValue::Value(second), musl);
         };
     };

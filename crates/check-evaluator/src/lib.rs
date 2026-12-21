@@ -807,7 +807,7 @@ pub mod pg_catalog {
             assert_eq!(bytea_base64_encoded_length(794847840i64), 1073741818i64);
             assert_eq!(bytea_base64_encoded_length(794847841i64), 1073741822i64);
             assert_eq!(bytea_codec_utf8_length("aé😀"), 7i64);
-            assert_eq!(bytea_escape_encoded_length("005c80ff41"), 15i64);
+            assert_eq!(bytea_escape_encoded_length(&[0x00, 0x5c, 0x80, 0xff, 0x41]), 15i64);
             assert!(bytea_escape_decoded_length(r"\000\377é😀\\a") == Int8Value::Value(10i64));
             assert!(
                 bytea_escape_decoded_length(r"\400")

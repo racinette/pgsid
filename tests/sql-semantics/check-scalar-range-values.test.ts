@@ -83,7 +83,7 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
           ? { kind: 'Error', value: { state: parseInt(reference.error, 36) } }
           : { kind: reference.value === null ? 'Null' : 'True' }
       cases.push({
-        rust: `${byteaEqual}(scalar_${multi ? 'multirange' : 'range'}_wire(${rust},${index}),${reference.value === null ? 'ByteaValue::Null' : `ByteaValue::Value(${rustStringLiteral(String(reference.value ?? ''))}.to_owned())`})`,
+        rust: `${byteaEqual}(scalar_${multi ? 'multirange' : 'range'}_wire(${rust},${index}),${reference.value === null ? 'ByteaValue::Null' : `make_bytea_value(${rustStringLiteral(String(reference.value ?? ''))})`})`,
         expected,
         reference: { type: scalarRangeBackends[index]!.type, sql, parameters, ...reference, defer },
       })

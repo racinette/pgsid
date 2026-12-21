@@ -54,7 +54,7 @@ fn array_typmod_probe(source:TextValue,expected:TextValue,selected:i32)->BoolVal
  if selected==6 || selected==7 {
   let text=array_element_to_text(cell.clone());
   if let TextValue::Null=text {actual=TextValue::Null;};
-  if let TextValue::Value(value)=text {actual=TextValue::Value(text_binary_hex(value.as_str(),false));};
+  if let TextValue::Value(value)=text {let encoded=text_binary_bytes(value.as_str(),false);actual=TextValue::Value(bytea_hex_text(&encoded));};
  };
  if selected==8 {
   let number=array_element_to_numeric(cell.clone());
@@ -72,7 +72,7 @@ fn array_typmod_probe(source:TextValue,expected:TextValue,selected:i32)->BoolVal
  if selected>=9 {
   if let ByteaValue::Error(error)=wire {return BoolValue::Error(error);};
   if let ByteaValue::Null=wire {actual=TextValue::Null;};
-  if let ByteaValue::Value(value)=wire {actual=TextValue::Value(value);};
+  if let ByteaValue::Value(value)=wire {actual=TextValue::Value(bytea_hex_text(&value));};
  };
  if let TextValue::Unknown=actual {return BoolValue::Unknown;};
  BoolValue::Value(actual==expected)

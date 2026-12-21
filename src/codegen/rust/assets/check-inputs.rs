@@ -911,9 +911,8 @@ pub fn numeric(value: &super::super::Numeric) -> NumericValue {
     make_numeric_value(&value.to_string())
 }
 
-/// Bytes as the hexadecimal digits the evaluator reads.
 pub fn bytea(value: &[u8]) -> ByteaValue {
-    make_bytea_value(&value.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+    ByteaValue::Value(value.to_vec())
 }
 
 pub fn uuid(value: &super::super::Uuid) -> UuidValue {

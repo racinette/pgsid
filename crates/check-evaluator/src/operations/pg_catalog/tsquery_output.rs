@@ -136,12 +136,12 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
     if let TsqueryValue::Error(error) = input { return ByteaValue::Error(error); };
     if let TsqueryValue::Null = input { return ByteaValue::Null; };
     if let TsqueryValue::Value(value) = input {
-        let mut output = String::new();
+        let mut output = bytea_empty();
         let count = value.nodes.len() as i32;
-        output = bytea_append_byte(output,count / 16777216 % 256);
-        output = bytea_append_byte(output,count / 65536 % 256);
-        output = bytea_append_byte(output,count / 256 % 256);
-        output = bytea_append_byte(output,count % 256);
+        output.push((count / 16777216 % 256) as u8);
+        output.push((count / 65536 % 256) as u8);
+        output.push((count / 256 % 256) as u8);
+        output.push((count % 256) as u8);
         if count == 0 { return ByteaValue::Value(output); };
         let mut stack: Vec<usize> = Vec::new();
         stack.push(value.root);
@@ -150,11 +150,11 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
             depth = depth - 1;
             let node = value.nodes[stack[depth]].clone();
             if node.kind == 0 {
-                output = bytea_append_byte(output,1);
-                output = bytea_append_byte(output,node.weight);
+                output.push(1 as u8);
+                output.push(node.weight as u8);
                 let mut prefix: i32 = 0;
                 if node.prefix { prefix = 1; };
-                output = bytea_append_byte(output,prefix);
+                output.push(prefix as u8);
                 let chars: Vec<char> = node.text.chars().collect();
                 let mut index: usize = 0;
                 while index < chars.len() {
@@ -162,15 +162,15 @@ pub fn sql__pg_catalog__tsquerysend__0660(input: TsqueryValue, utf8: bool) -> By
                     output = bytea_utf8_character(output,chars[index]);
                     index += 1;
                 }
-                output = bytea_append_byte(output,0);
+                output.push(0 as u8);
             } else {
-                output = bytea_append_byte(output,2);
-                output = bytea_append_byte(output,node.kind);
+                output.push(2 as u8);
+                output.push(node.kind as u8);
                 if node.kind == 4 {
                     let mut distance = node.distance;
                     if distance < 0 { distance = distance + 65536; };
-                    output = bytea_append_byte(output,distance / 256);
-                    output = bytea_append_byte(output,distance % 256);
+                    output.push((distance / 256) as u8);
+                    output.push((distance % 256) as u8);
                 };
                 if depth < stack.len() { stack[depth] = node.left; } else { stack.push(node.left); };
                 depth += 1;

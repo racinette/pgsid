@@ -35,9 +35,9 @@ pub fn sql__pg_catalog__poly_send__38c4(input: PolygonValue) -> ByteaValue {
             ));
         };
         let encoded_count = binary_send_bits(make_int8_value(value.points.len() as i32 as i64), 4);
-        let mut output = String::new();
+        let mut output = bytea_empty();
         if let ByteaValue::Value(count) = encoded_count {
-            output.push_str(count.as_str());
+            output = bytea_append_bytes(output, &count);
         };
         let mut index: usize = 0;
         while index < value.points.len() {
@@ -52,7 +52,7 @@ pub fn sql__pg_catalog__poly_send__38c4(input: PolygonValue) -> ByteaValue {
                 return bytea_unresolved(condition_flavor_48_12);
             };
             if let ByteaValue::Value(bytes) = encoded {
-                output.push_str(bytes.as_str());
+                output = bytea_append_bytes(output, &bytes);
             };
             index += 1;
         }

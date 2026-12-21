@@ -1083,47 +1083,6 @@ func MakeBitValue(value string) BitValue {
 	return BitValue{Kind: BitValueValue, Value: value}
 }
 
-type ByteaValueKind uint8
-
-const (
-	ByteaValueUnknown ByteaValueKind = iota
-	ByteaValueUnimplemented
-	ByteaValueNull
-	ByteaValueValue
-	ByteaValueError
-	ByteaValueUnspecified
-)
-
-type ByteaValue struct {
-	Kind        ByteaValueKind
-	Value       string
-	Error       SqlError
-	Unspecified int
-}
-
-func MakeByteaValue(value string) ByteaValue {
-	value = langruntime.CheckedString(value)
-	unresolvedFlavor := 0
-	chars := []rune(value)
-	even := true
-	output := langruntime.NewTextBuffer("")
-	index := 0
-	for index < len(chars) {
-		character := langruntime.AsciiLowercase(chars[index])
-		code := int(langruntime.CheckedChar(character))
-		if (code < 48 || code > 57) && (code < 97 || code > 102) {
-			return ByteaUnresolved(unresolvedFlavor)
-		}
-		output = append(output, string(langruntime.CheckedChar(character))...)
-		even = even == false
-		index = langruntime.CheckedAdd(index, 1)
-	}
-	if even == false {
-		return ByteaUnresolved(unresolvedFlavor)
-	}
-	return ByteaValue{Kind: ByteaValueValue, Value: string(output)}
-}
-
 type MacAddress struct {
 	Word0 int
 	Word1 int
@@ -2202,14 +2161,6 @@ func BoolUnresolved(flavor int) BoolValue {
 		return BoolValue{Kind: BoolValueUnknown}
 	}
 	return BoolValue{Kind: BoolValueUnimplemented}
-}
-
-func ByteaUnresolved(flavor int) ByteaValue {
-	flavor = langruntime.CheckedI32(flavor)
-	if flavor == 1 {
-		return ByteaValue{Kind: ByteaValueUnknown}
-	}
-	return ByteaValue{Kind: ByteaValueUnimplemented}
 }
 
 func CidUnresolved(flavor int) CidValue {
@@ -4747,7 +4698,7 @@ type ArrayElement struct {
 	JsonbNonNull       JsonbKnowledge
 	Network            NetworkAddress
 	Bit                string
-	Bytea              string
+	Bytea              []byte
 	Macaddr            MacAddress
 	Macaddr8           MacAddress
 	Uuid               Uuid
@@ -4831,7 +4782,7 @@ func CopyArrayElement(value ArrayElement) ArrayElement {
 	case ArrayElementBit:
 		return ArrayElement{Kind: ArrayElementBit, Bit: langruntime.CheckedString(value.Bit)}
 	case ArrayElementBytea:
-		return ArrayElement{Kind: ArrayElementBytea, Bytea: langruntime.CheckedString(value.Bytea)}
+		return ArrayElement{Kind: ArrayElementBytea, Bytea: value.Bytea}
 	case ArrayElementMacaddr:
 		return ArrayElement{Kind: ArrayElementMacaddr, Macaddr: value.Macaddr}
 	case ArrayElementMacaddr8:
@@ -6793,13 +6744,7 @@ func rangeBoundValueValid(input ArrayElement, cidr bool) bool {
 		return MakeBitValue(value) != (BitValue{Kind: BitValueUnknown}) && MakeBitValue(value) != (BitValue{Kind: BitValueUnimplemented})
 	}
 	if input.Kind == ArrayElementBytea {
-		value := langruntime.CheckedString(input.Bytea)
-		parsed := MakeByteaValue(value)
-		if parsed.Kind == ByteaValueValue {
-			canonical := langruntime.CheckedString(parsed.Value)
-			return canonical == value
-		}
-		return false
+		return true
 	}
 	if input.Kind == ArrayElementTime {
 		value := input.Time

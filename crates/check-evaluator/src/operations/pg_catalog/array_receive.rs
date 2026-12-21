@@ -75,7 +75,7 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64, whole: bool) -> 
         return array_receive_stopped(0, 0);
     };
     if let ByteaValue::Value(data) = input {
-        let mut message = receive_take(receive_buffer(data.as_str()), 4);
+        let mut message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -249,11 +249,11 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64, whole: bool) -> 
                 let start = message.cursor;
                 let narrow_length = length as i32;
                 message = receive_take(message, usize::try_from(narrow_length).unwrap_or(0));
-                let mut bytes = String::new();
+                let mut bytes = bytea_empty();
                 let mut position = start;
                 while position < message.cursor {
                     let byte = message.bytes[position] as i32;
-                    bytes = bytea_append_byte(bytes, byte);
+                    bytes.push(byte as u8);
                     position += 1;
                 }
                 cells.push(ByteaValue::Value(bytes));
@@ -398,7 +398,7 @@ pub fn record_receive_start(input: ByteaValue, columns: &str, whole: bool) -> Ar
         return array_receive_stopped(0, 0);
     };
     if let ByteaValue::Value(data) = input {
-        let mut message = receive_take(receive_buffer(data.as_str()), 4);
+        let mut message = receive_take(receive_buffer(data), 4);
         if message.failed {
             return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -473,11 +473,11 @@ pub fn record_receive_start(input: ByteaValue, columns: &str, whole: bool) -> Ar
                 let start = message.cursor;
                 let narrow_length = length as i32;
                 message = receive_take(message, usize::try_from(narrow_length).unwrap_or(0));
-                let mut bytes = String::new();
+                let mut bytes = bytea_empty();
                 let mut position = start;
                 while position < message.cursor {
                     let byte = message.bytes[position] as i32;
-                    bytes = bytea_append_byte(bytes, byte);
+                    bytes.push(byte as u8);
                     position += 1;
                 }
                 cells.push(ByteaValue::Value(bytes));

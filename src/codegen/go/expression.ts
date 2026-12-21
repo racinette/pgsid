@@ -78,7 +78,6 @@ const supportSource = (
 ) => `package ${packageName}
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -120,7 +119,7 @@ func expressionInput(oid uint32, value any) (checkruntime.ByteaValue, pgsid.Expr
 	if text == nil {
 		return checkruntime.ByteaNull(), nil
 	}
-	return checkruntime.MakeByteaValue(hex.EncodeToString(text)), nil
+	return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: text}, nil
 }
 // An array parameter its declared dimensions refuse fails as a query sending it would.
 func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {

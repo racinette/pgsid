@@ -11,7 +11,7 @@ pub(crate) fn record_binary_initial(input: CompositeValue) -> ByteaValue {
     };
     if let CompositeValue::Value(value) = checked {
         if value.fields.len() == 0 {
-            return ByteaValue::Value("00000000".to_owned());
+            return ByteaValue::Value(bytea_integer_send(0i64, 4));
         };
     };
     bytea_unresolved(unresolved_flavor)

@@ -217,7 +217,8 @@ pub fn xml_value_binary(input: ByteaValue, mode: i32) -> TextValue {
     if let ByteaValue::Error(error) = input { return TextValue::Error(error); };
     if let ByteaValue::Null = input { return TextValue::Null; };
     if let ByteaValue::Value(value) = input {
-        let characters: Vec<char> = value.as_str().chars().collect();
+        let digits = bytea_hex_text(&value);
+        let characters: Vec<char> = digits.as_str().chars().collect();
         if characters.len() == 0 { return make_text_value(""); };
         if mode == 1 {
             let mut output = String::new();
@@ -235,7 +236,7 @@ pub fn xml_value_binary(input: ByteaValue, mode: i32) -> TextValue {
             return TextValue::Value(output);
         };
         if mode == 2 {
-            let encoded = bytea_base64_encode(value.as_str());
+            let encoded = bytea_base64_encode(&value);
             let characters: Vec<char> = encoded.as_str().chars().collect();
             let mut output = String::new();
             let mut column: i32 = 0;

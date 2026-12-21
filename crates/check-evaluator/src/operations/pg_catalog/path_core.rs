@@ -134,15 +134,15 @@ pub fn sql__pg_catalog__path_send__tszn(input: PathValue) -> ByteaValue {
                 9i64 + ((path.points.len() as i32) as i64) * 16i64,
             ));
         };
-        let mut output = String::new();
+        let mut output = bytea_empty();
         if path.closed {
-            output.push_str("01");
+            output.push(1 as u8);
         } else {
-            output.push_str("00");
+            output.push(0 as u8);
         };
         let count = binary_send_bits(make_int8_value(path.points.len() as i32 as i64), 4);
         if let ByteaValue::Value(bytes) = count {
-            output.push_str(bytes.as_str());
+            output = bytea_append_bytes(output, &bytes);
         };
         let mut index: usize = 0;
         while index < path.points.len() {
@@ -159,7 +159,7 @@ pub fn sql__pg_catalog__path_send__tszn(input: PathValue) -> ByteaValue {
                 return bytea_unresolved(condition_flavor_155_12);
             };
             if let ByteaValue::Value(bytes) = encoded {
-                output.push_str(bytes.as_str());
+                output = bytea_append_bytes(output, &bytes);
             };
             index += 1;
         }

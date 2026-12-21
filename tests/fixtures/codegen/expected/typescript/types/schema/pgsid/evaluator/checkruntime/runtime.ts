@@ -1380,7 +1380,7 @@ export type ByteaValue = {
     readonly kind: "Null";
 } | {
     readonly kind: "Value";
-    readonly value: string;
+    readonly value: Uint8Array;
 } | {
     readonly kind: "Error";
     readonly value: SqlError;
@@ -1388,11 +1388,21 @@ export type ByteaValue = {
     readonly kind: "Unspecified";
     readonly value: number;
 };
+export function copyByteaValue(value: ByteaValue): ByteaValue {
+    switch (value.kind) {
+        case "Unknown": return { kind: "Unknown" };
+        case "Unimplemented": return { kind: "Unimplemented" };
+        case "Null": return { kind: "Null" };
+        case "Value": return { kind: "Value", value: langruntime.checkedBytes(value.value) };
+        case "Error": return { kind: "Error", value: value.value };
+        case "Unspecified": return { kind: "Unspecified", value: langruntime.checkedI32(value.value) };
+    }
+}
 export function equalByteaValue(left: ByteaValue, right: ByteaValue): boolean {
     if (left.kind !== right.kind)
         return false;
     if (left.kind === "Value" && right.kind === "Value")
-        return left.value === right.value;
+        return langruntime.equalBytes(left.value, right.value);
     if (left.kind === "Error" && right.kind === "Error")
         return equalSqlError(left.value, right.value);
     if (left.kind === "Unspecified" && right.kind === "Unspecified")
@@ -1401,33 +1411,6 @@ export function equalByteaValue(left: ByteaValue, right: ByteaValue): boolean {
 }
 export function byteaNull(): ByteaValue {
     return { kind: "Null" };
-}
-export function makeByteaValue(value: string): ByteaValue {
-    try {
-        value = langruntime.checkedString(value);
-        const unresolvedFlavor: number = 0;
-        const chars = langruntime.textView(value);
-        let even: boolean = true;
-        const output = langruntime.textBuffer("");
-        let index: number = 0;
-        while (index < chars.length) {
-            const character: string = langruntime.asciiLowercase(langruntime.indexView(chars, langruntime.checkedIndex(index)));
-            const code: number = langruntime.checkedChar(character).codePointAt(0)!;
-            if ((code < 48 || code > 57) && (code < 97 || code > 102)) {
-                return byteaUnresolved(unresolvedFlavor);
-            }
-            langruntime.bufferAppend(output, langruntime.checkedChar(character));
-            even = langruntime.checkedBool(even === false);
-            index = langruntime.checkedAdd(index, 1);
-        }
-        if (even === false) {
-            return byteaUnresolved(unresolvedFlavor);
-        }
-        return { kind: "Value", value: langruntime.bufferedText(output) };
-    }
-    catch (cause) {
-        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
-    }
 }
 export interface MacAddress {
     readonly word0: number;
@@ -2480,13 +2463,6 @@ export function bitUnresolved(flavor: number): BitValue {
     return { kind: "Unimplemented" };
 }
 export function boolUnresolved(flavor: number): BoolValue {
-    flavor = langruntime.checkedI32(flavor);
-    if (flavor === 1) {
-        return { kind: "Unknown" };
-    }
-    return { kind: "Unimplemented" };
-}
-export function byteaUnresolved(flavor: number): ByteaValue {
     flavor = langruntime.checkedI32(flavor);
     if (flavor === 1) {
         return { kind: "Unknown" };
@@ -5002,7 +4978,7 @@ export type ArrayElement = {
     readonly value: string;
 } | {
     readonly kind: "Bytea";
-    readonly value: string;
+    readonly value: Uint8Array;
 } | {
     readonly kind: "Macaddr";
     readonly value: MacAddress;
@@ -5148,7 +5124,7 @@ export function copyArrayElement(value: ArrayElement): ArrayElement {
         case "JsonbNonNull": return { kind: "JsonbNonNull", value: copyJsonbKnowledge(value.value) };
         case "Network": return { kind: "Network", value: value.value };
         case "Bit": return { kind: "Bit", value: langruntime.checkedString(value.value) };
-        case "Bytea": return { kind: "Bytea", value: langruntime.checkedString(value.value) };
+        case "Bytea": return { kind: "Bytea", value: langruntime.checkedBytes(value.value) };
         case "Macaddr": return { kind: "Macaddr", value: value.value };
         case "Macaddr8": return { kind: "Macaddr8", value: value.value };
         case "Uuid": return { kind: "Uuid", value: value.value };
@@ -6984,13 +6960,7 @@ function rangeBoundValueValid(input: ArrayElement, cidr: boolean): boolean {
         return !(equalBitValue(makeBitValue(value), { kind: "Unknown" })) && !(equalBitValue(makeBitValue(value), { kind: "Unimplemented" }));
     }
     if (input.kind === "Bytea") {
-        const value: string = langruntime.checkedString(input.value);
-        const parsed: ByteaValue = makeByteaValue(value);
-        if (parsed.kind === "Value") {
-            const canonical: string = langruntime.checkedString(parsed.value);
-            return canonical === value;
-        }
-        return false;
+        return true;
     }
     if (input.kind === "Time") {
         const value: bigint = langruntime.checkedI64(input.value);
@@ -7751,59 +7721,6 @@ export function textNumber(value: number, base: number): string {
         langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(reversed, langruntime.checkedIndex(position))));
     }
     return langruntime.bufferedText(output);
-}
-export function hexDigit(ch: string): number {
-    ch = langruntime.checkedChar(ch);
-    if (ch === "0") {
-        return 0;
-    }
-    if (ch === "1") {
-        return 1;
-    }
-    if (ch === "2") {
-        return 2;
-    }
-    if (ch === "3") {
-        return 3;
-    }
-    if (ch === "4") {
-        return 4;
-    }
-    if (ch === "5") {
-        return 5;
-    }
-    if (ch === "6") {
-        return 6;
-    }
-    if (ch === "7") {
-        return 7;
-    }
-    if (ch === "8") {
-        return 8;
-    }
-    if (ch === "9") {
-        return 9;
-    }
-    const lower: string = langruntime.asciiLowercase(ch);
-    if (lower === "a") {
-        return 10;
-    }
-    if (lower === "b") {
-        return 11;
-    }
-    if (lower === "c") {
-        return 12;
-    }
-    if (lower === "d") {
-        return 13;
-    }
-    if (lower === "e") {
-        return 14;
-    }
-    if (lower === "f") {
-        return 15;
-    }
-    return 16;
 }
 export function textSignedNumber(value: bigint): string {
     value = langruntime.checkedI64(value);

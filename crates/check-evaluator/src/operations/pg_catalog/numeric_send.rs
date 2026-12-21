@@ -43,7 +43,7 @@ fn numeric_wire_scale(input: &str) -> i32 {
     scale
 }
 
-fn numeric_wire_word(output: String, word: i32) -> String {
+fn numeric_wire_word(output: Vec<u8>, word: i32) -> Vec<u8> {
     let mut unsigned = word;
     if word < 0 {
         unsigned = word + 65536;
@@ -87,7 +87,7 @@ pub fn sql__pg_catalog__numeric_send__3mnb(input: NumericValue) -> ByteaValue {
         }
         let weight = value.weight;
         let count = value.digits.len() as i32;
-        let mut output = String::new();
+        let mut output = bytea_empty();
         output = numeric_wire_word(output, count);
         output = numeric_wire_word(output, weight);
         output = numeric_wire_word(output, sign);

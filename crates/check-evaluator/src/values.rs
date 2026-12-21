@@ -2177,7 +2177,7 @@ pub enum ByteaValue {
     Unknown,
     Unimplemented,
     Null,
-    Value(String),
+    Value(Vec<u8>),
     Error(SqlError),
     Unspecified(i32),
 }
@@ -2211,21 +2211,19 @@ pub fn bytea_from_case_guard(value: CheckOutcome) -> ByteaValue {
 pub fn make_bytea_value(value: &str) -> ByteaValue {
     let unresolved_flavor: i32 = 0;
     let chars: Vec<char> = value.chars().collect();
-    let mut even = true;
-    let mut output = String::new();
+    let mut output: Vec<u8> = Vec::new();
     let mut index: usize = 0;
     while index < chars.len() {
-        let character = chars[index].to_ascii_lowercase();
-        let code = character as u32;
-        if (code < 48 || code > 57) && (code < 97 || code > 102) {
+        let high = hex_digit(chars[index]);
+        if high > 15 || index + 1 >= chars.len() {
             return bytea_unresolved(unresolved_flavor);
         }
-        output.push(character);
-        even = even == false;
-        index += 1;
-    }
-    if even == false {
-        return bytea_unresolved(unresolved_flavor);
+        let low = hex_digit(chars[index + 1]);
+        if low > 15 {
+            return bytea_unresolved(unresolved_flavor);
+        }
+        output.push((high * 16 + low) as u8);
+        index = index + 2;
     }
     ByteaValue::Value(output)
 }

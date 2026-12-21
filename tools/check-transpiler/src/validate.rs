@@ -95,6 +95,12 @@ fn scalar(name: &str) -> bool {
     )
 }
 
+// Bytes owned or borrowed. Nothing writes a byte in place, so both targets share them as they
+// share text, and compare them by their contents.
+fn bytes(name: &str) -> bool {
+    matches!(name, "Vec<u8>" | "&[u8]")
+}
+
 pub fn inspect(file: &syn::File) -> Result<()> {
     let mut copy = BTreeSet::new();
     let mut equality = BTreeSet::new();
@@ -188,7 +194,11 @@ pub fn inspect(file: &syn::File) -> Result<()> {
                             "{name}: Copy field type {ty} has no target lowering"
                         ));
                     }
-                    if equality.contains(&name) && !scalar(&ty) && !equality.contains(&ty) {
+                    if equality.contains(&name)
+                        && !scalar(&ty)
+                        && !bytes(&ty)
+                        && !equality.contains(&ty)
+                    {
                         return Err(format!(
                             "{name}: equality field type {ty} has no target lowering"
                         ));
@@ -206,7 +216,11 @@ pub fn inspect(file: &syn::File) -> Result<()> {
                                 "{name}: Copy payload type {ty} has no target lowering"
                             ));
                         }
-                        if equality.contains(&name) && !scalar(ty) && !equality.contains(ty) {
+                        if equality.contains(&name)
+                            && !scalar(ty)
+                            && !bytes(ty)
+                            && !equality.contains(ty)
+                        {
                             return Err(format!(
                                 "{name}: equality payload type {ty} has no target lowering"
                             ));
@@ -252,6 +266,7 @@ fn vector_element_type(name: &str, semantics: &Semantics) -> Option<String> {
     let element = name.strip_prefix("Vec<")?.strip_suffix('>')?;
     if element == "char"
         || element == "usize"
+        || element == "u8"
         || (semantics.fields.contains_key(element)
             && (semantics.copy.contains(element) || semantics.clone.contains(element)))
         || (semantics.clone.contains(element)
@@ -336,7 +351,7 @@ fn shared_owned_payload(
     visiting: &mut BTreeMap<String, usize>,
     vector_depth: usize,
 ) -> bool {
-    if scalar(name) || semantics.copy.contains(name) {
+    if scalar(name) || name == "u8" || semantics.copy.contains(name) {
         return true;
     }
     if let Some(previous_depth) = visiting.get(name) {
@@ -506,6 +521,9 @@ fn infer_expr_type(value: &Expr, locals: &Scope, semantics: &Semantics) -> Resul
         Expr::Reference(reference) => {
             let inner = infer_expr_type(&reference.expr, locals, semantics)?
                 .ok_or("borrowed value has no shared type")?;
+            if inner == "Vec<u8>" {
+                return Ok(Some("&[u8]".into()));
+            }
             if !semantics.fields.contains_key(&inner) {
                 return Err("only declared structs can be borrowed".into());
             }
@@ -520,6 +538,8 @@ fn infer_expr_type(value: &Expr, locals: &Scope, semantics: &Semantics) -> Resul
                 || (target == "i32" && matches!(source.as_deref(), Some("i64" | "usize")))
                 || (target == "f64" && source.as_deref() == Some("i32"))
                 || (target == "i32" && source.as_deref() == Some("f64"))
+                || (matches!(target.as_str(), "i32" | "usize") && source.as_deref() == Some("u8"))
+                || (target == "u8" && matches!(source.as_deref(), Some("i32" | "usize")))
             {
                 return Ok(Some(target));
             }
@@ -566,7 +586,7 @@ fn infer_expr_type(value: &Expr, locals: &Scope, semantics: &Semantics) -> Resul
                     let ty = left
                         .or(right)
                         .ok_or("cannot resolve equality operand type")?;
-                    if !scalar(&ty) && !semantics.equality.contains(&ty) {
+                    if !scalar(&ty) && !bytes(&ty) && !semantics.equality.contains(&ty) {
                         return Err(format!("equality for {ty} has no target lowering"));
                     }
                     Ok(Some("bool".into()))
@@ -897,6 +917,7 @@ fn infer_expr_type(value: &Expr, locals: &Scope, semantics: &Semantics) -> Resul
             match &*assign.left {
                 Expr::Path(_)
                     if scalar(&destination)
+                        || destination == "Vec<u8>"
                         || (semantics.clone.contains(&destination)
                             && (semantics.fields.contains_key(&destination)
                                 || semantics
@@ -1157,7 +1178,7 @@ fn check_clone_types(items: &[Item], semantics: &Semantics) -> Result<()> {
     }
     crate::checked_item::leave();
     for name in &semantics.clone {
-        let supported = |ty: &String| scalar(ty) || semantics.copy.contains(ty);
+        let supported = |ty: &String| scalar(ty) || ty == "Vec<u8>" || semantics.copy.contains(ty);
         let owned_record = items.iter().any(|item| {
             let Item::Struct(structure) = item else { return false; };
             if structure.ident != name.as_str() { return false; }
@@ -1281,6 +1302,11 @@ pub(crate) fn check_operation_items(
                     unreachable!()
                 };
                 let (name, mutable) = pattern_ident(&parameter.pat)?;
+                if mutable && type_name(&parameter.ty)? == "Vec<u8>" {
+                    return Err(format!(
+                        "{name}: bytes are appended to through a local, not a parameter"
+                    ));
+                }
                 locals.insert(
                     name,
                     Binding {

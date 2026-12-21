@@ -973,31 +973,9 @@ pub enum ByteaValue {
     Unknown,
     Unimplemented,
     Null,
-    Value(String),
+    Value(Vec<u8>),
     Error(SqlError),
     Unspecified(i32),
-}
-
-pub fn make_bytea_value(value: &str) -> ByteaValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    let mut even = true;
-    let mut output = String::new();
-    let mut index: usize = 0;
-    while index < chars.len() {
-        let character = chars[index].to_ascii_lowercase();
-        let code = character as u32;
-        if (code < 48 || code > 57) && (code < 97 || code > 102) {
-            return bytea_unresolved(unresolved_flavor);
-        }
-        output.push(character);
-        even = even == false;
-        index += 1;
-    }
-    if even == false {
-        return bytea_unresolved(unresolved_flavor);
-    }
-    ByteaValue::Value(output)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4556,7 +4534,7 @@ pub enum ArrayElement {
     JsonbNonNull(JsonbKnowledge),
     Network(NetworkAddress),
     Bit(String),
-    Bytea(String),
+    Bytea(Vec<u8>),
     Macaddr(MacAddress),
     Macaddr8(MacAddress),
     Uuid(Uuid),
@@ -6061,12 +6039,8 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
     if let ArrayElement::Bit(value) = input {
         return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;
     };
-    if let ArrayElement::Bytea(value) = input {
-        let parsed = make_bytea_value(value.as_str());
-        if let ByteaValue::Value(canonical) = parsed {
-            return canonical == value;
-        };
-        return false;
+    if let ArrayElement::Bytea(_) = input {
+        return true;
     };
     if let ArrayElement::Time(value) = input {
         return make_time_value(value) != TimeValue::Unknown && make_time_value(value) != TimeValue::Unimplemented;
@@ -6694,23 +6668,9 @@ pub fn text_number(value: i32, base: i32) -> String {
     output
 }
 
-pub fn bytea_append_byte(value: String, byte: i32) -> String {
-    let digits: Vec<char> = "0123456789abcdef".chars().collect();
-    let mut high = byte / 16;
-    let mut low = byte % 16;
-    let mut high_index: usize = 0;
-    let mut low_index: usize = 0;
-    while high > 0 {
-        high_index += 1;
-        high = high - 1;
-    }
-    while low > 0 {
-        low_index += 1;
-        low = low - 1;
-    }
-    let mut output = value;
-    output.push(digits[high_index]);
-    output.push(digits[low_index]);
+// No bytes, for a local to append to.
+pub fn bytea_empty() -> Vec<u8> {
+    let output: Vec<u8> = Vec::new();
     output
 }
 

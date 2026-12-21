@@ -42,9 +42,8 @@ pub fn jsonb_send_context(input: JsonbValue, server_utf8: bool, client_utf8: boo
     let text = jsonb_text_context(input,server_utf8);
     let bytes = json_wire_bytes(text,client_utf8);
     if let ByteaValue::Value(value) = bytes {
-        let mut output = "01".to_owned();
-        output.push_str(value.as_str());
-        return ByteaValue::Value(output);
+        let version = bytea_append_byte(bytea_empty(), 1);
+        return ByteaValue::Value(bytea_append_bytes(version, &value));
     };
     bytes
 }

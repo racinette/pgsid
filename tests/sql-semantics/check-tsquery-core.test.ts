@@ -62,7 +62,7 @@ pub fn tsquery_test_number(actual:Int4Value,expected:Int4Value)->BoolValue {
 pub fn tsquery_test_wire(actual:ByteaValue,expected:TextValue)->BoolValue {
  if let ByteaValue::Error(error)=actual{return BoolValue::Error(error);};
  if let ByteaValue::Null=actual{return make_bool_value(expected==TextValue::Null);};
- if let ByteaValue::Value(value)=actual{return tsquery_test_text(make_text_value(value.as_str()),expected);};
+ if let ByteaValue::Value(value)=actual{let digits=bytea_hex_text(&value);return tsquery_test_text(make_text_value(digits.as_str()),expected);};
  BoolValue::Unknown
 }
 pub fn tsquery_test_owned(input:TsqueryValue)->TextValue {

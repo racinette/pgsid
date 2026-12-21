@@ -25,46 +25,42 @@ fn bytea_trim(
     }
     if let ByteaValue::Value(value) = input {
         if let ByteaValue::Value(set) = pattern {
-            let chars: Vec<char> = value.chars().collect();
-            let pattern_chars: Vec<char> = set.chars().collect();
+            let bytes = value;
+            let pattern_bytes = set;
             let mut first: usize = 0;
-            let mut last = chars.len();
+            let mut last = bytes.len();
             while trim_left && first < last {
                 let mut index: usize = 0;
                 let mut matches = false;
-                while index < pattern_chars.len() && matches == false {
-                    if chars[first] == pattern_chars[index]
-                        && chars[first + 1] == pattern_chars[index + 1]
-                    {
+                while index < pattern_bytes.len() && matches == false {
+                    if (bytes[first] as i32) == (pattern_bytes[index] as i32) {
                         matches = true;
                     }
-                    index = index + 2;
+                    index += 1;
                 }
                 if matches == false {
                     break;
                 }
-                first = first + 2;
+                first += 1;
             }
             while trim_right && first < last {
                 let mut index: usize = 0;
                 let mut matches = false;
-                while index < pattern_chars.len() && matches == false {
-                    if chars[last - 2] == pattern_chars[index]
-                        && chars[last - 1] == pattern_chars[index + 1]
-                    {
+                while index < pattern_bytes.len() && matches == false {
+                    if (bytes[last - 1] as i32) == (pattern_bytes[index] as i32) {
                         matches = true;
                     }
-                    index = index + 2;
+                    index += 1;
                 }
                 if matches == false {
                     break;
                 }
-                last = last - 2;
+                last = last - 1;
             }
-            let mut output = String::new();
+            let mut output = bytea_empty();
             let mut index = first;
             while index < last {
-                output.push(chars[index]);
+                output.push(bytes[index]);
                 index += 1;
             }
             return ByteaValue::Value(output);

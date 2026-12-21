@@ -483,7 +483,7 @@ pub fn sql__pg_catalog__jsonpath_send__hmew(input: JsonpathValue) -> ByteaValue 
 pub fn jsonpath_send_context(input: JsonpathValue, utf8: bool) -> ByteaValue {
     let output = jsonpath_to_text(input);
     let bytes = text_wire_context(output, utf8);
-    sql__pg_catalog__byteacat__zitv(ByteaValue::Value("01".to_owned()), bytes)
+    sql__pg_catalog__byteacat__zitv(ByteaValue::Value(bytea_append_byte(bytea_empty(), 1)), bytes)
 }
 
 pub fn jsonb_input_from_jsonpath(input: JsonpathValue) -> JsonbInput {

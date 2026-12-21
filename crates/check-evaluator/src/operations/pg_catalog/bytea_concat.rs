@@ -57,15 +57,13 @@ pub fn sql__pg_catalog__byteacat__zitv(left: ByteaValue, right: ByteaValue) -> B
     }
     if let ByteaValue::Value(a) = left {
         if let ByteaValue::Value(b) = right {
-            let first = bytea_payload_length(a.as_str());
-            let second = bytea_payload_length(b.as_str());
+            let first = bytea_payload_length(&a);
+            let second = bytea_payload_length(&b);
             let length = bytea_concat_length(first, second);
             if let Int4Value::Error(error) = length {
                 return ByteaValue::Error(error);
             }
-            let mut output = a;
-            output.push_str(b.as_str());
-            return ByteaValue::Value(output);
+            return ByteaValue::Value(bytea_append_bytes(a, &b));
         }
     }
     let mut local_flavor_66_4: i32 = unresolved_flavor; if let Int4Value::Unknown = second_length { if local_flavor_66_4 < 1 { local_flavor_66_4 = 1; }; }; if let Int4Value::Unimplemented = second_length { local_flavor_66_4 = 2; }; if let Int4Value::Unknown = first_length { if local_flavor_66_4 < 1 { local_flavor_66_4 = 1; }; }; if let Int4Value::Unimplemented = first_length { local_flavor_66_4 = 2; }; bytea_unresolved(local_flavor_66_4)

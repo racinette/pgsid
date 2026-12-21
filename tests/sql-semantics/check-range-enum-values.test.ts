@@ -87,7 +87,7 @@ it('owns enum range label context through input, output, sets and multiranges wi
           `SELECT encode(range_send($1::${p.name}_span),'hex') value`,
           [text],
           (value) =>
-            `sql__pg_catalog__byteaeq__z0yh(enum_span_wire(${input(text, index)}),${value === null ? 'ByteaValue::Null' : `ByteaValue::Value(${rustStringLiteral(value)}.to_owned())`})`,
+            `sql__pg_catalog__byteaeq__z0yh(enum_span_wire(${input(text, index)}),${value === null ? 'ByteaValue::Null' : `make_bytea_value(${rustStringLiteral(value)})`})`,
           /[^\x00-\x7f]/u.test(text ?? ''),
         )
         await native(

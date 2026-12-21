@@ -120,8 +120,7 @@ fn digest_sigma(value: i64, first: i32, second: i32, last: i32, rotate_last: boo
     digest_xor3(a, b, c)
 }
 
-fn digest_padding(input: &str, wide: bool, little: bool) -> Vec<HashByte> {
-    let chars: Vec<char> = input.chars().collect();
+fn digest_padding(payload: &[u8], wide: bool, little: bool) -> Vec<HashByte> {
     let mut bytes: Vec<HashByte> = Vec::new();
     let mut bits: i64 = 0i64;
     let mut index: usize = 0;
@@ -132,13 +131,11 @@ fn digest_padding(input: &str, wide: bool, little: bool) -> Vec<HashByte> {
         width = 128;
         limit = 112;
     }
-    while index < chars.len() {
-        let high = hex_digit(chars[index]);
-        let low = hex_digit(chars[index + 1]);
-        let byte = high * 16 + low;
+    while index < payload.len() {
+        let byte = payload[index] as i32;
         bytes.push(HashByte { value: byte as i64 });
         bits = bits + 8i64;
-        index = index + 2;
+        index += 1;
         position = position + 1;
         if position == width {
             position = 0;
@@ -182,7 +179,7 @@ fn digest_padding(input: &str, wide: bool, little: bool) -> Vec<HashByte> {
     bytes
 }
 
-fn digest_sha256_hex(input: &str, short: bool) -> String {
+fn digest_sha256_bytes(input: &[u8], short: bool) -> Vec<u8> {
     let mut state: Vec<HashByte> = Vec::new();
     let mut initial: usize = 0;
     while initial < 8 {
@@ -274,7 +271,7 @@ fn digest_sha256_hex(input: &str, short: bool) -> String {
             value: digest_wrap(state[7].value + h),
         };
     }
-    let mut output = String::new();
+    let mut output = bytea_empty();
     let mut index: usize = 0;
     let mut count: usize = 8;
     if short {
@@ -285,7 +282,7 @@ fn digest_sha256_hex(input: &str, short: bool) -> String {
         let mut octet: usize = 0;
         while octet < 4 {
             let value = state[index].value / divisor % 256i64;
-            output = bytea_append_byte(output, value as i32);
+            output.push((value as i32) as u8);
             divisor = divisor / 256i64;
             octet += 1;
         }
@@ -309,7 +306,7 @@ fn digest_sha256(input: ByteaValue, short: bool) -> ByteaValue {
         return ByteaValue::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let result = digest_sha256_hex(value.as_str(), short);
+        let result = digest_sha256_bytes(&value, short);
         return ByteaValue::Value(result);
     }
     bytea_unresolved(unresolved_flavor)

@@ -14,7 +14,7 @@ fn binary_send_bits(input: Int8Value, width: i32) -> ByteaValue {
         if width == 4 {
             divisor = 16777216i64;
         }
-        let mut output = String::new();
+        let mut output = bytea_empty();
         while divisor > 0i64 {
             let mut octet = (word / divisor) as i32;
             let mut remainder = word % divisor;
@@ -25,7 +25,7 @@ fn binary_send_bits(input: Int8Value, width: i32) -> ByteaValue {
             if octet < 0 {
                 octet = octet + 256;
             }
-            output = bytea_append_byte(output, octet);
+            output.push(octet as u8);
             word = remainder;
             divisor = divisor / 256i64;
         }

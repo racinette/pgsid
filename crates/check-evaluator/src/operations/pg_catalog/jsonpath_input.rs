@@ -146,7 +146,7 @@ pub fn sql__pg_catalog__jsonpath_recv__kcwy(
         return JsonpathValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 1);
+        let message = receive_take(receive_buffer(data), 1);
         if message.failed {
             return JsonpathValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
@@ -159,10 +159,10 @@ pub fn sql__pg_catalog__jsonpath_recv__kcwy(
                 "",
             ));
         };
-        let mut rest = String::new();
+        let mut rest = bytea_empty();
         let mut index: usize = message.cursor;
         while index < message.bytes.len() {
-            rest = bytea_append_byte(rest, message.bytes[index] as i32);
+            rest.push(message.bytes[index]);
             index += 1;
         }
         let text = text_receive_context(ByteaValue::Value(rest), client_utf8, server_utf8);

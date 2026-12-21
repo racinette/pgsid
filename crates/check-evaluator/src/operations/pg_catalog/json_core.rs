@@ -42,7 +42,7 @@ pub fn sql__pg_catalog__json_send__wrp3(input: JsonValue) -> ByteaValue {
 fn json_wire_bytes(input: TextValue, client_utf8: bool) -> ByteaValue {
     if client_utf8 {
         if let TextValue::Value(value) = input {
-            return ByteaValue::Value(text_binary_hex(value.as_str(),false));
+            return ByteaValue::Value(text_binary_bytes(value.as_str(),false));
         };
     };
     sql__pg_catalog__textsend__mgfj(input)

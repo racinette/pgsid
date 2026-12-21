@@ -1,13 +1,10 @@
-fn bytea_hash_bytes(value: &str) -> Vec<HashByte> {
-    let chars: Vec<char> = value.chars().collect();
+fn bytea_hash_bytes(payload: &[u8]) -> Vec<HashByte> {
     let mut bytes: Vec<HashByte> = Vec::new();
     let mut index: usize = 0;
-    while index < chars.len() {
-        let high = hex_digit(chars[index]);
-        let low = hex_digit(chars[index + 1]);
-        let byte = high * 16 + low;
+    while index < payload.len() {
+        let byte = payload[index] as i32;
         bytes.push(HashByte { value: byte as i64 });
-        index = index + 2;
+        index += 1;
     }
     bytes
 }
@@ -27,7 +24,7 @@ pub fn sql__pg_catalog__hashbytea__mypt(input: ByteaValue, byte_order: i32) -> I
         return Int4Value::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let bytes = bytea_hash_bytes(value.as_str());
+        let bytes = bytea_hash_bytes(&value);
         return hash_native32(bytes, byte_order, 1);
     }
     int4_unresolved(unresolved_flavor)
@@ -58,7 +55,7 @@ pub fn sql__pg_catalog__hashbyteaextended__u1vz(
     }
     if let ByteaValue::Value(value) = input {
         if let Int8Value::Value(salt) = seed {
-            let bytes = bytea_hash_bytes(value.as_str());
+            let bytes = bytea_hash_bytes(&value);
             return hash_native64(bytes, salt, byte_order, 1);
         }
     }
@@ -80,13 +77,11 @@ fn bytea_crc(input: ByteaValue, polynomial: i64) -> Int8Value {
         return Int8Value::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
+        let bytes = value;
         let mut crc: i64 = 4294967295i64;
         let mut index: usize = 0;
-        while index < chars.len() {
-            let high = hex_digit(chars[index]);
-            let low = hex_digit(chars[index + 1]);
-            let byte = high * 16 + low;
+        while index < bytes.len() {
+            let byte = bytes[index] as i32;
             let wide_byte = byte as i64;
             crc = hash_xor(crc, wide_byte);
             let mut bit: i32 = 0;
@@ -98,7 +93,7 @@ fn bytea_crc(input: ByteaValue, polynomial: i64) -> Int8Value {
                 }
                 bit = bit + 1;
             }
-            index = index + 2;
+            index += 1;
         }
         let result = 4294967295i64 - crc;
         return Int8Value::Value(result);

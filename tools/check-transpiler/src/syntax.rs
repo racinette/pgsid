@@ -201,6 +201,13 @@ pub(crate) fn float_from_text(call: &syn::ExprMethodCall) -> Option<(&Expr, &Exp
 
 fn ty(ty: &Type) -> Result {
     match ty {
+        Type::Reference(reference)
+            if reference.mutability.is_none()
+                && reference.lifetime.is_none()
+                && matches!(&*reference.elem, Type::Slice(slice) if matches!(&*slice.elem, Type::Path(element) if element.path.is_ident("u8"))) =>
+        {
+            Ok(())
+        }
         Type::Reference(reference) if reference.mutability.is_none() => self::ty(&reference.elem),
         Type::Path(name) if name.qself.is_none() && name.path.segments.len() == 1 => {
             let segment = &name.path.segments[0];
@@ -322,7 +329,7 @@ fn expr(expr: &Expr) -> Result {
             self::expr(&node.expr)
         }
         Expr::Cast(node) if node.attrs.is_empty() => {
-            if !matches!(&*node.ty, Type::Path(target) if target.path.is_ident("f64") || target.path.is_ident("u32") || target.path.is_ident("usize") || target.path.is_ident("i64") || target.path.is_ident("i32"))
+            if !matches!(&*node.ty, Type::Path(target) if target.path.is_ident("f64") || target.path.is_ident("u32") || target.path.is_ident("usize") || target.path.is_ident("i64") || target.path.is_ident("i32") || target.path.is_ident("u8"))
             {
                 return Err("cast target is outside the syntax subset".into());
             }

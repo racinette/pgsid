@@ -64,10 +64,8 @@ fn xml_value_probe_error(error: SqlError) -> BoolValue {
 }
 fn xml_value_probe_hex(input: TextValue) -> TextValue {
  if let TextValue::Value(value) = input {
-  let characters: Vec<char> = value.as_str().chars().collect();
-  let mut result = String::new(); let mut index: usize = 0;
-  while index < characters.len() { result = bytea_utf8_character(result, characters[index]); index += 1; }
-  return TextValue::Value(result);
+  let encoded = text_binary_bytes(value.as_str(), false);
+  return TextValue::Value(bytea_hex_text(&encoded));
  }; input
 }
 pub fn xml_value_probe(input: TextValue, expected: TextValue, mode: i32) -> BoolValue {
@@ -83,7 +81,7 @@ pub fn xml_value_probe(input: TextValue, expected: TextValue, mode: i32) -> Bool
   if let ByteaValue::Error(error) = bytes { return xml_value_probe_error(error); };
   if let ByteaValue::Unknown = bytes { return BoolValue::Unknown; };
   if let ByteaValue::Null = bytes { return BoolValue::Null; };
-  if let ByteaValue::Value(value) = bytes { output = TextValue::Value(value); };
+  if let ByteaValue::Value(value) = bytes { output = TextValue::Value(bytea_hex_text(&value)); };
  }
  else if mode == 4 || (mode >= 10 && mode <= 13) {
   let mut result = bool_unknown();

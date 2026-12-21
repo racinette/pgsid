@@ -264,6 +264,26 @@ export function indexVector(values: CharacterVector, index: number): string {
 export // Characters read only by their count and by position, held as they were handed over: a view of
 // a text, the characters pushed to a vector, or an array.
 type Characters = TextView | CharacterVector | readonly string[];
+export function checkedBytes(value: Uint8Array): Uint8Array {
+    if (!(value instanceof Uint8Array))
+        throw new TypeError('expected bytes');
+    if (value.length > MAX_SHARED_INDEX)
+        throw new RangeError('vector outside shared numeric range');
+    return value;
+}
+export function indexBytes(bytes: Uint8Array, index: number): number {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= bytes.length)
+        throw new RangeError('index out of bounds');
+    return bytes[index]!;
+}
+export function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+    if (left.length !== right.length)
+        return false;
+    for (let at = 0; at < left.length; at++)
+        if (left[at] !== right[at])
+            return false;
+    return true;
+}
 export function characterArray(values: Characters): values is readonly string[] {
     return Array.isArray(values);
 }

@@ -71,10 +71,10 @@ fn range_receive_bound_bytes(message: ReceiveMessage) -> RangeBoundBytes {
     let start = counted.cursor;
     let narrow_length = length as i32;
     let taken = receive_take(counted, usize::try_from(narrow_length).unwrap_or(0));
-    let mut bytes = String::new();
+    let mut bytes = bytea_empty();
     let mut position = start;
     while position < taken.cursor {
-        bytes = bytea_append_byte(bytes, taken.bytes[position] as i32);
+        bytes.push(taken.bytes[position]);
         position += 1;
     }
     RangeBoundBytes { message: taken, bytes: ByteaValue::Value(bytes), error: OptionalSqlError::None }
@@ -95,7 +95,7 @@ pub fn range_receive_start(input: ByteaValue) -> RangeReceivePlan {
         return range_receive_stopped(0, 0, OptionalSqlError::None);
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_take(receive_buffer(data.as_str()), 1);
+        let message = receive_take(receive_buffer(data), 1);
         if message.failed {
             return range_receive_stopped(
                 -2,
@@ -240,7 +240,7 @@ pub fn multirange_receive_start(input: ByteaValue) -> ArrayReceivePlan {
         return array_receive_stopped(0, 0);
     };
     if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data.as_str()), 4);
+        let counted = receive_take(receive_buffer(data), 4);
         if counted.failed {
             return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };

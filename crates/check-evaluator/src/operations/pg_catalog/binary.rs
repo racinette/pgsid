@@ -85,7 +85,7 @@ pub fn text_wire_context(input: TextValue, utf8: bool) -> ByteaValue {
             if code == 0 || (utf8 == false && code > 127) { return bytea_unresolved(resolution_context(unresolved_flavor)); };
             index += 1;
         }
-        return ByteaValue::Value(text_binary_hex(value.as_str(), false));
+        return ByteaValue::Value(text_binary_bytes(value.as_str(), false));
     };
     bytea_unresolved(unresolved_flavor)
 }

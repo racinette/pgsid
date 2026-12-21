@@ -309,10 +309,11 @@ import them. Keep schema-only helpers with their callables.
   SIMILAR translator before using the same capture path. Both require C collation
   and return owned text. Run `tests/sql-semantics/check-regex-substring.test.ts`
   and the label registry world.
-- Bytea payloads own canonical lowercase hexadecimal strings without a prefix.
-  Public adapters convert byte arrays and nested domains; Rust validates hex input.
+- Bytea payloads own their bytes, standalone and as an array element alike.
+  Public adapters hand over byte arrays and nested domains; `make_bytea_value`
+  reads hexadecimal digits, two a byte, and refuses any other text.
   Comparison preserves unsigned octet differences and signed-unit prefix order.
-  Lengths count bytes or bits; popcounts return int8. Reversal preserves pairs.
+  Lengths count bytes or bits; popcounts return int8. Reversal preserves bytes.
   Get/set use zero-based byte indices and int8 bit indices, LSB-first per byte.
   Bounds fail with 2202E before set_bit rejects nonbinary replacements with 22023.
   Set_byte truncates replacements to eight bits; edits preserve their inputs.

@@ -21,20 +21,16 @@ fn bytea_compare(left: ByteaValue, right: ByteaValue, musl: bool) -> Int4Value {
     }
     if let ByteaValue::Value(a) = left {
         if let ByteaValue::Value(b) = right {
-            let first: Vec<char> = a.chars().collect();
-            let second: Vec<char> = b.chars().collect();
+            let first = a;
+            let second = b;
             let mut index: usize = 0;
             while index < first.len() && index < second.len() {
-                let high_a = hex_digit(first[index]);
-                let low_a = hex_digit(first[index + 1]);
-                let high_b = hex_digit(second[index]);
-                let low_b = hex_digit(second[index + 1]);
-                let a_byte = high_a * 16 + low_a;
-                let b_byte = high_b * 16 + low_b;
+                let a_byte = first[index] as i32;
+                let b_byte = second[index] as i32;
                 if a_byte != b_byte {
                     return memcmp_result(a_byte - b_byte, musl);
                 }
-                index = index + 2;
+                index += 1;
             }
             if first.len() < second.len() {
                 return Int4Value::Value(-1);
@@ -225,14 +221,7 @@ fn bytea_length(input: ByteaValue) -> Int4Value {
         return make_int4_value(length);
     };
     if let ByteaValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
-        let mut index: usize = 0;
-        let mut length: i32 = 0;
-        while index < chars.len() {
-            index = index + 2;
-            length = length + 1;
-        }
-        return Int4Value::Value(length);
+        return Int4Value::Value(bytea_payload_length(&value));
     }
     int4_unresolved(unresolved_flavor)
 }
@@ -268,16 +257,16 @@ pub fn sql__pg_catalog__bit_count__u0pl(input: ByteaValue) -> Int8Value {
         return Int8Value::Null;
     }
     if let ByteaValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
+        let bytes = value;
         let mut index: usize = 0;
         let mut count: i64 = 0i64;
-        while index < chars.len() {
-            let mut digit = hex_digit(chars[index]);
-            while digit > 0 {
-                if digit % 2 == 1 {
+        while index < bytes.len() {
+            let mut bits = bytes[index] as i32;
+            while bits > 0 {
+                if bits % 2 == 1 {
                     count = count + 1i64;
                 }
-                digit = digit / 2;
+                bits = bits / 2;
             }
             index = index + 1;
         }
@@ -301,13 +290,12 @@ pub fn sql__pg_catalog__reverse__w0od(input: ByteaValue) -> ByteaValue {
         return input;
     }
     if let ByteaValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
-        let mut index = chars.len();
-        let mut output = String::new();
+        let bytes = value;
+        let mut index = bytes.len();
+        let mut output = bytea_empty();
         while index > 0 {
-            index = index - 2;
-            output.push(chars[index]);
-            output.push(chars[index + 1]);
+            index = index - 1;
+            output.push(bytes[index]);
         }
         return ByteaValue::Value(output);
     }

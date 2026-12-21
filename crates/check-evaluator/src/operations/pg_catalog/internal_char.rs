@@ -91,7 +91,7 @@ pub fn sql__pg_catalog__charsend__12ys(input: InternalCharValue) -> ByteaValue {
     if let InternalCharValue::Unimplemented = input { unresolved_flavor = 2; };
     if let InternalCharValue::Error(error) = input { return ByteaValue::Error(error); };
     if input == InternalCharValue::Null { return ByteaValue::Null; };
-    if let InternalCharValue::Value(octet) = input { return ByteaValue::Value(bytea_append_byte(String::new(), octet)); };
+    if let InternalCharValue::Value(octet) = input { return ByteaValue::Value(bytea_append_byte(bytea_empty(), octet)); };
     bytea_unresolved(unresolved_flavor)
 }
 pub fn sql__pg_catalog__text__j1jh(input: InternalCharValue) -> TextValue {

@@ -476,7 +476,8 @@ export function rangeBoundCell(subtype: string, value: string | null): RangeInpu
   if (subtype === 'pg_catalog.bool') return { kind: 'Bool', value: value === 'true' }
   if (subtype === 'pg_catalog."bit"' || subtype === 'pg_catalog.varbit')
     return { kind: 'Bit', value }
-  if (subtype === 'pg_catalog.bytea') return { kind: 'Bytea', value }
+  if (subtype === 'pg_catalog.bytea')
+    return { kind: 'Bytea', value: new Uint8Array(Buffer.from(value, 'hex')) }
   if (subtype === 'pg_catalog.float4') return { kind: 'Float4', value: Number(value) }
   if (subtype === 'pg_catalog.float8') return { kind: 'Float8', value: BigInt(value) }
   if (subtype === 'pg_catalog."time"') return { kind: 'Time', value: BigInt(value) }

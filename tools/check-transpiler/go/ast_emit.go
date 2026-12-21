@@ -18,6 +18,32 @@ func copyHelperName(generated string) string {
 	return "copy" + generated
 }
 
+// A record that holds bytes is compared by a helper, exported as its copy helper is.
+func equalHelperName(generated string) string {
+	if token.IsExported(generated) {
+		return "Equal" + generated
+	}
+	return "equal" + generated
+}
+
+// Whether two values of a type are equal: bytes by their contents, a record that holds bytes by
+// its helper, and anything else as Go compares it.
+func (g *generator) goEqual(left ast.Expr, right ast.Expr, valueType *node) ast.Expr {
+	if isBytes(valueType) {
+		return goCall("EqualBytes", left, right)
+	}
+	if valueType != nil && valueType.Kind == "path" && g.byteEquality[path(valueType)] {
+		return goCall(equalHelperName(g.name(path(valueType))), left, right)
+	}
+	if _, composite := left.(*ast.CompositeLit); composite {
+		left = &ast.ParenExpr{X: left}
+	}
+	if _, composite := right.(*ast.CompositeLit); composite {
+		right = &ast.ParenExpr{X: right}
+	}
+	return &ast.BinaryExpr{X: left, Op: token.EQL, Y: right}
+}
+
 func goCall(name string, arguments ...ast.Expr) ast.Expr {
 	return &ast.CallExpr{Fun: goIdent(name), Args: arguments}
 }
@@ -62,6 +88,9 @@ func (g *generator) goType(value *node) ast.Expr {
 		if value.cold().Inner.Kind == "slice" {
 			return &ast.ArrayType{Elt: g.goType(value.cold().Inner.cold().Inner)}
 		}
+		if isBytes(value) {
+			return g.goType(value.cold().Inner)
+		}
 		if path(value.cold().Inner) == "str" {
 			return goIdent("string")
 		}
@@ -83,6 +112,8 @@ func (g *generator) goType(value *node) ast.Expr {
 			return &ast.ArrayType{Elt: goIdent("rune")}
 		case "usize":
 			return &ast.ArrayType{Elt: goIdent("int")}
+		case "u8":
+			return &ast.ArrayType{Elt: goIdent("byte")}
 		default:
 			if g.types[path(value.cold().TypeArguments[0])] {
 				return &ast.ArrayType{Elt: g.goType(value.cold().TypeArguments[0])}
@@ -92,6 +123,8 @@ func (g *generator) goType(value *node) ast.Expr {
 		}
 	}
 	switch name {
+	case "u8":
+		return goIdent("byte")
 	case "u16":
 		return goIdent("uint16")
 	case "usize", "u32", "i32":
@@ -116,6 +149,10 @@ func (g *generator) goType(value *node) ast.Expr {
 }
 
 func (g *generator) goDetach(value ast.Expr, valueType *node) ast.Expr {
+	// Bytes are shared: nothing writes them in place.
+	if isBytes(valueType) {
+		return value
+	}
 	if valueType.Kind == "reference" {
 		name := path(valueType.cold().Inner)
 		if name == "str" {
@@ -270,6 +307,9 @@ func (g *generator) goExpression(value *node) ast.Expr {
 	case "parenthesized":
 		return &ast.ParenExpr{X: g.goExpression(value.cold().Inner)}
 	case "borrow":
+		if isBytes(g.inferType(value.Value)) {
+			return g.goExpression(value.Value)
+		}
 		return &ast.UnaryExpr{Op: token.AND, X: g.goExpression(value.Value)}
 	case "unary":
 		if value.cold().Operator != "negate" {
@@ -281,6 +321,8 @@ func (g *generator) goExpression(value *node) ast.Expr {
 		return goCall("CheckedSignedNegate", g.goExpression(value.Value))
 	case "cast":
 		switch path(value.cold().TargetType) {
+		case "u8":
+			return goCall("ToByte", g.goExpression(value.Value))
 		case "f64":
 			return goCall("float64", g.goExpression(value.Value))
 		case "i32":
@@ -296,7 +338,7 @@ func (g *generator) goExpression(value *node) ast.Expr {
 		case "u32":
 			return goCall("int", goCall("CheckedChar", g.goExpression(value.Value)))
 		case "usize":
-			if path(g.inferType(value.Value)) == "u16" {
+			if source := path(g.inferType(value.Value)); source == "u16" || source == "u8" {
 				return goCall("CheckedIndex", goCall("int", g.goExpression(value.Value)))
 			}
 			return goCall("CheckedIndex", g.goExpression(value.Value))
@@ -354,6 +396,19 @@ func (g *generator) goExpression(value *node) ast.Expr {
 		operator, ok := operators[value.cold().Operator]
 		if !ok {
 			reject("expression operator needs statement lowering: " + value.cold().Operator)
+		}
+		if operator == token.EQL || operator == token.NEQ {
+			operandType := g.inferType(value.Left)
+			if operandType == nil {
+				operandType = g.inferType(value.Right)
+			}
+			if isBytes(operandType) || (operandType != nil && operandType.Kind == "path" && g.byteEquality[path(operandType)]) {
+				equal := g.goEqual(left, right, operandType)
+				if operator == token.NEQ {
+					return &ast.UnaryExpr{Op: token.NOT, X: equal}
+				}
+				return equal
+			}
 		}
 		if _, composite := left.(*ast.CompositeLit); composite {
 			left = &ast.ParenExpr{X: left}
@@ -460,9 +515,13 @@ func (g *generator) goStatements(statements []*node) []ast.Stmt {
 				local.stringBuilder = false
 				g.localTypes[statement.Binding.Name] = &local
 			}
-			if statement.Binding.Mutable && path(g.localTypes[statement.Binding.Name]) == "String" {
+			if bound := g.localTypes[statement.Binding.Name]; statement.Binding.Mutable && bound != nil && bound.Kind == "path" && path(bound) == "String" {
 				g.markTextBuilder(statement.Binding.Name)
 				value = goTextBuffer(value)
+			}
+			// Bytes a local appends to start from a slice of their own capacity, unless they are new.
+			if _, fresh := value.(*ast.CompositeLit); statement.Binding.Mutable && !fresh && isBytes(g.localTypes[statement.Binding.Name]) {
+				value = goCall("ByteBuilder", value)
 			}
 			result = append(result, goAssign(goIdent(generated), value, token.DEFINE))
 			if strings.HasPrefix(statement.Binding.Name, "_") {
@@ -485,7 +544,9 @@ func (g *generator) goStatements(statements []*node) []ast.Stmt {
 			} else {
 				destination := g.inferType(value.Left)
 				assigned := g.goExpression(value.Right)
-				if !g.crateRecordTransfer(value.Right, destination) {
+				if isBytes(destination) {
+					assigned = goCall("ByteBuilder", assigned)
+				} else if !g.crateRecordTransfer(value.Right, destination) {
 					assigned = g.goDetach(assigned, destination)
 				}
 				result = append(result, goAssign(g.goExpression(value.Left), assigned, token.ASSIGN))
@@ -649,13 +710,28 @@ func (g *generator) goItem(value *node) []ast.Decl {
 			copyFields = append(copyFields, goKey(name, g.goDetach(goSelect(goIdent("value"), name), field.Type)))
 		}
 		structure := &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: goIdent(generated), Type: &ast.StructType{Fields: &ast.FieldList{List: fields}}}}}
-		if !g.declaresCopy(value.cold().Name) {
-			return []ast.Decl{structure}
+		declarations := []ast.Decl{structure}
+		if g.declaresCopy(value.cold().Name) {
+			declarations = append(declarations, goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
+				&ast.ReturnStmt{Results: []ast.Expr{goComposite(generated, copyFields...)}},
+			}))
 		}
-		copy := goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
-			&ast.ReturnStmt{Results: []ast.Expr{goComposite(generated, copyFields...)}},
-		})
-		return []ast.Decl{structure, copy}
+		if g.byteEquality[value.cold().Name] {
+			var equal ast.Expr = goIdent("true")
+			for index, field := range value.cold().Fields {
+				name := g.fieldName(value.cold().Name, field.Name)
+				same := g.goEqual(goSelect(goIdent("left"), name), goSelect(goIdent("right"), name), field.Type)
+				if index == 0 {
+					equal = same
+				} else {
+					equal = &ast.BinaryExpr{X: equal, Op: token.LAND, Y: same}
+				}
+			}
+			declarations = append(declarations, goFunction(equalHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("left"), goIdent("right")}, Type: goIdent(generated)}}, goIdent("bool"), []ast.Stmt{
+				&ast.ReturnStmt{Results: []ast.Expr{equal}},
+			}))
+		}
+		return declarations
 	case "enum":
 		generated := g.name(value.cold().Name)
 		kindField := g.enumKindField(value.cold().Name)
@@ -683,14 +759,33 @@ func (g *generator) goItem(value *node) []ast.Decl {
 		}
 		constants := &ast.GenDecl{Tok: token.CONST, Lparen: token.Pos(1), Specs: variants}
 		structure := &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: goIdent(generated), Type: &ast.StructType{Fields: &ast.FieldList{List: fields}}}}}
-		if !g.declaresCopy(value.cold().Name) {
-			return []ast.Decl{kindType, constants, structure}
+		declarations := []ast.Decl{kindType, constants, structure}
+		if g.declaresCopy(value.cold().Name) {
+			declarations = append(declarations, goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
+				&ast.SwitchStmt{Tag: goSelect(goIdent("value"), kindField), Body: &ast.BlockStmt{List: cases}},
+				&ast.ExprStmt{X: goCall("panic", goString("unknown enum variant"))},
+			}))
 		}
-		copy := goFunction(copyHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("value")}, Type: goIdent(generated)}}, goIdent(generated), []ast.Stmt{
-			&ast.SwitchStmt{Tag: goSelect(goIdent("value"), kindField), Body: &ast.BlockStmt{List: cases}},
-			&ast.ExprStmt{X: goCall("panic", goString("unknown enum variant"))},
-		})
-		return []ast.Decl{kindType, constants, structure, copy}
+		if g.byteEquality[value.cold().Name] {
+			// Two values of one variant are equal where their payloads are, and any two of a
+			// variant without one.
+			payloads := make([]ast.Stmt, 0, len(value.cold().Variants))
+			for _, variant := range value.cold().Variants {
+				if variant.Payload == nil {
+					continue
+				}
+				name := g.enumPayloadField(value.cold().Name, variant.Name)
+				payloads = append(payloads, &ast.CaseClause{List: []ast.Expr{goIdent(generated + variant.Name)}, Body: []ast.Stmt{
+					&ast.ReturnStmt{Results: []ast.Expr{g.goEqual(goSelect(goIdent("left"), name), goSelect(goIdent("right"), name), variant.Payload)}},
+				}})
+			}
+			declarations = append(declarations, goFunction(equalHelperName(generated), []*ast.Field{{Names: []*ast.Ident{goIdent("left"), goIdent("right")}, Type: goIdent(generated)}}, goIdent("bool"), []ast.Stmt{
+				&ast.IfStmt{Cond: &ast.BinaryExpr{X: goSelect(goIdent("left"), kindField), Op: token.NEQ, Y: goSelect(goIdent("right"), kindField)}, Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{goIdent("false")}}}}},
+				&ast.SwitchStmt{Tag: goSelect(goIdent("left"), kindField), Body: &ast.BlockStmt{List: payloads}},
+				&ast.ReturnStmt{Results: []ast.Expr{goIdent("true")}},
+			}))
+		}
+		return declarations
 	case "function":
 		g.locals, g.localTypes = make(map[string]string), make(map[string]*node)
 		parameters := make([]*ast.Field, 0, len(value.cold().Parameters))
@@ -710,6 +805,9 @@ func (g *generator) goItem(value *node) []ast.Decl {
 		}
 		for _, parameter := range value.cold().Parameters {
 			if value.cold().Visibility == "crate" {
+				continue
+			}
+			if isBytes(parameter.Type) {
 				continue
 			}
 			if value.cold().Visibility != "public" && parameter.Type.Kind == "reference" && g.types[path(parameter.Type.cold().Inner)] {

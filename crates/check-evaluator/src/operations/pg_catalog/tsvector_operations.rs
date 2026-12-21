@@ -336,11 +336,11 @@ pub fn sql__pg_catalog__tsvectorsend__37x7(input: TsvectorValue, utf8: bool) -> 
     if let TsvectorValue::Null = input { return ByteaValue::Null; };
     if let TsvectorValue::Value(payload) = input {
         let count = payload.lexemes.len() as i32;
-        let mut output = String::new();
-        output = bytea_append_byte(output,count / 16777216 % 256);
-        output = bytea_append_byte(output,count / 65536 % 256);
-        output = bytea_append_byte(output,count / 256 % 256);
-        output = bytea_append_byte(output,count % 256);
+        let mut output = bytea_empty();
+        output.push((count / 16777216 % 256) as u8);
+        output.push((count / 65536 % 256) as u8);
+        output.push((count / 256 % 256) as u8);
+        output.push((count % 256) as u8);
         let mut i: usize = 0;
         while i < payload.lexemes.len() {
             let lexeme = payload.lexemes[i].clone();
@@ -351,16 +351,16 @@ pub fn sql__pg_catalog__tsvectorsend__37x7(input: TsvectorValue, utf8: bool) -> 
                 output = bytea_utf8_character(output,chars[c]);
                 c += 1;
             }
-            output = bytea_append_byte(output,0);
+            output.push(0 as u8);
             let length = lexeme.positions.len() as i32;
-            output = bytea_append_byte(output,length / 256);
-            output = bytea_append_byte(output,length % 256);
+            output.push((length / 256) as u8);
+            output.push((length % 256) as u8);
             let mut p: usize = 0;
             while p < lexeme.positions.len() {
                 let value = lexeme.positions[p];
                 let word = value.weight * 16384 + value.position;
-                output = bytea_append_byte(output,word / 256);
-                output = bytea_append_byte(output,word % 256);
+                output.push((word / 256) as u8);
+                output.push((word % 256) as u8);
                 p += 1;
             }
             i += 1;

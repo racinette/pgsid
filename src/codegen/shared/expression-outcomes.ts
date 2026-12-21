@@ -1905,7 +1905,7 @@ export interface TextParameterInputFact {
   readonly textFact: EncodedTextFact
   /** Whether the target's parameter encoder can itself fail with ConversionError. */
   readonly canInputConversion: boolean
-  /** Whether converting the encoded string to hex bytes can fail with UnsupportedError. */
+  /** Whether handing the encoded string to the evaluator can fail with UnsupportedError. */
   readonly canInputUnsupported: boolean
 }
 

@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -139,43 +135,5 @@ describe('the CHECK generators', () => {
     expect(withDefect(injected.goType, 'public.floatrange', () => go('spans', false))).toThrow(
       injected.defect,
     )
-  })
-
-  it('leave bytes past the engine’s longest string to the database in TypeScript, and fail on any other failure reading them', async () => {
-    const bundle = renderTypescriptSchemaCheckArtifacts([table('blobs')], [], [], {
-      typedInputs: true,
-    })
-    const root = await mkdtemp(join(tmpdir(), 'pgsid-check-defects-'))
-    try {
-      await writeFile(join(root, 'checks.ts'), bundle.checks)
-      for (const artifact of checkTypescriptArtifacts(bundle.rustFiles!)) {
-        const path = join(root, 'checks-rust', artifact.path)
-        await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, artifact.content)
-      }
-      const checks = (await import(join(root, 'checks.ts'))) as {
-        evaluatePublicBlobsChecks(row: object): unknown
-      }
-      // The bytes' hex digits are joined into one string, which the engine may refuse to hold.
-      const joinStrings = Array.prototype.join
-      const evaluate = (failure: Error) => {
-        Array.prototype.join = function (this: unknown[], separator?: string) {
-          if (separator === '' && this.every((item) => typeof item === 'string')) throw failure
-          return joinStrings.call(this, separator)
-        }
-        try {
-          return checks.evaluatePublicBlobsChecks({ bytes: new Uint8Array([1]) })
-        } finally {
-          Array.prototype.join = joinStrings
-        }
-      }
-      expect(evaluate(new RangeError('Invalid string length'))).toMatchObject({
-        ok: true,
-        value: [{ constraint: 'given', result: { ok: false, error: { kind: 'database' } } }],
-      })
-      expect(() => evaluate(injected.defect)).toThrow(injected.defect)
-    } finally {
-      await rm(root, { recursive: true, force: true })
-    }
   })
 })

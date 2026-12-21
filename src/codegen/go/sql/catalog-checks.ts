@@ -5096,9 +5096,6 @@ func checkRustArrayElement(input checkruntime.ArrayElement,family int,depth int,
   if input.Kind==checkruntime.ArrayElementBit {
   if !utf8.ValidString(input.Bit) || strings.IndexByte(input.Bit,0)>=0 { return false }
   }
-  if input.Kind==checkruntime.ArrayElementBytea {
-  if !utf8.ValidString(input.Bytea) || strings.IndexByte(input.Bytea,0)>=0 { return false }
-  }
   if input.Kind==checkruntime.ArrayElementMacaddr {
   if input.Macaddr.Word0 < -2147483648 || input.Macaddr.Word0 > 2147483647 { return false }
   if input.Macaddr.Word1 < -2147483648 || input.Macaddr.Word1 > 2147483647 { return false }
@@ -5524,10 +5521,7 @@ func checkRustBytea[T any](field checkOptional[T]) checkruntime.ByteaValue {
   if primitive, ok := checkPrimitive(raw); ok { raw = primitive }
   if raw == nil { return checkruntime.ByteaNull() }
   if bytes, ok := raw.([]byte); ok {
-    const digits = "0123456789abcdef"
-    hex := make([]byte, len(bytes) * 2)
-    for index, value := range bytes { hex[index * 2] = digits[value / 16]; hex[index * 2 + 1] = digits[value % 16] }
-    return checkruntime.MakeByteaValue(string(hex))
+    return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: bytes}
   }
   return checkruntime.ByteaUnresolved(2)
 }

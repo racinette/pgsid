@@ -77,13 +77,13 @@ fn snapshot_send(input: SnapshotValue) -> ByteaValue {
         let count = payload.xip.len() as i32;
         let mut output = bytea_integer_send(count as i64, 4);
         let xmin_wire = bytea_integer_send(payload.xmin, 8);
-        output.push_str(xmin_wire.as_str());
+        output = bytea_append_bytes(output, &xmin_wire);
         let xmax_wire = bytea_integer_send(payload.xmax, 8);
-        output.push_str(xmax_wire.as_str());
+        output = bytea_append_bytes(output, &xmax_wire);
         let mut index: usize = 0;
         while index < payload.xip.len() {
             let word_wire = bytea_integer_send(payload.xip[index].bits, 8);
-            output.push_str(word_wire.as_str());
+            output = bytea_append_bytes(output, &word_wire);
             index += 1;
         }
         return ByteaValue::Value(output);

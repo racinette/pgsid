@@ -3434,28 +3434,12 @@ function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeBitValue(value)
   return checkRustInvalid(name)
 }
-// Bytes as the evaluator holds them, two hex digits each. The digits are joined a block at a time,
-// as a string grown a digit at a time holds far more than its length; bytes whose digits are longer
-// than the longest string the engine holds are the server's alone to check.
 function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.byteaUnknown()
   if (value === null) return _checkRust.byteaNull()
   if (!(value instanceof Uint8Array)) return checkRustInvalid(name)
-  const blocks: string[] = []
-  for (let start = 0; start < value.length; start += 65536) {
-    let block = ''
-    for (const byte of value.subarray(start, start + 65536)) block += byte.toString(16).padStart(2, '0')
-    blocks.push(block)
-  }
-  let hex: string
-  try {
-    hex = blocks.join('')
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error
-    return new CheckReadFault({ kind: 'database', waits: [], message: 'The bytes given for ' + name + ' are longer as hex digits than the longest string the JavaScript engine holds; the server checks them.' })
-  }
-  return _checkRust.makeByteaValue(hex)
+  return { kind: 'Value', value }
 }
 function checkRustNetwork(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.NetworkValue | CheckReadFault {
   const value = Reflect.get(row, name)

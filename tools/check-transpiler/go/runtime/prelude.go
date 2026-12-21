@@ -232,6 +232,25 @@ func CheckedIndices(value []int) []int {
 	return result
 }
 
+// Bytes a local appends to. Bytes are shared and never written in place, so the capacity is cut
+// to the length: the first append then copies them rather than writing past bytes another value
+// still reads.
+func ByteBuilder(value []byte) []byte {
+	if len(value) > MaxSharedIndex {
+		panic("vector outside shared numeric range")
+	}
+	return value[:len(value):len(value)]
+}
+
+// The low eight bits of an integer, as Rust's cast to a byte keeps them.
+func ToByte(value int) byte {
+	return byte(value)
+}
+
+func EqualBytes(left []byte, right []byte) bool {
+	return string(left) == string(right)
+}
+
 func CheckedStructs[T any](value []T, copyValue func(T) T) []T {
 	CheckedIndex(len(value))
 	result := make([]T, len(value))

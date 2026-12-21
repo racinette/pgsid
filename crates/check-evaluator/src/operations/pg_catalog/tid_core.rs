@@ -110,10 +110,10 @@ fn tid_send(input: TidValue) -> ByteaValue {
     if input == TidValue::Null { return ByteaValue::Null; };
     if let TidValue::Value(value) = input {
         let mut place = 1099511627776i64;
-        let mut output = String::new();
+        let mut output = bytea_empty();
         while place > 0i64 {
             let byte = (value / place % 256i64) as i32;
-            output = bytea_append_byte(output, byte);
+            output.push(byte as u8);
             place = place / 256i64;
         };
         return ByteaValue::Value(output);

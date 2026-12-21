@@ -65,10 +65,8 @@ text_parameter!(Aclitem, "aclitem");
 // The bytes of a binary form the evaluator wrote, or why it wrote none.
 fn written(value: runtime::ByteaValue, out: &mut BytesMut) -> Result<(), BoxError> {
     match value {
-        runtime::ByteaValue::Value(hex) => {
-            for index in (0..hex.len()).step_by(2) {
-                out.put_u8(u8::from_str_radix(&hex[index..index + 2], 16)?);
-            }
+        runtime::ByteaValue::Value(bytes) => {
+            out.put_slice(&bytes);
             Ok(())
         }
         runtime::ByteaValue::Error(error) => Err(runtime::sql_error_message(error).message.into()),

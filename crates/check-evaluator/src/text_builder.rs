@@ -45,23 +45,46 @@ pub fn text_repeated(piece: &str, count: i32) -> String {
     output
 }
 
-pub fn bytea_append_byte(value: String, byte: i32) -> String {
-    let digits: Vec<char> = "0123456789abcdef".chars().collect();
-    let mut high = byte / 16;
-    let mut low = byte % 16;
-    let mut high_index: usize = 0;
-    let mut low_index: usize = 0;
-    while high > 0 {
-        high_index += 1;
-        high = high - 1;
-    }
-    while low > 0 {
-        low_index += 1;
-        low = low - 1;
-    }
+// No bytes, for a local to append to.
+pub fn bytea_empty() -> Vec<u8> {
+    let output: Vec<u8> = Vec::new();
+    output
+}
+
+pub fn bytea_append_byte(value: Vec<u8>, byte: i32) -> Vec<u8> {
     let mut output = value;
-    output.push(digits[high_index]);
-    output.push(digits[low_index]);
+    output.push(byte as u8);
+    output
+}
+
+// Bytes followed by others.
+pub(crate) fn bytea_append_bytes(value: Vec<u8>, bytes: &[u8]) -> Vec<u8> {
+    let mut output = value;
+    let mut index: usize = 0;
+    while index < bytes.len() {
+        output.push(bytes[index]);
+        index += 1;
+    }
+    output
+}
+
+// Bytes as lowercase hexadecimal digits, two a byte.
+pub fn bytea_hex_text(value: &[u8]) -> String {
+    let digits: Vec<char> = "0123456789abcdef".chars().collect();
+    let mut output = String::new();
+    let mut index: usize = 0;
+    while index < value.len() {
+        let byte = value[index] as usize;
+        let mut high: usize = 0;
+        let mut low = byte;
+        while low >= 16 {
+            low = low - 16;
+            high += 1;
+        }
+        output.push(digits[high]);
+        output.push(digits[low]);
+        index += 1;
+    }
     output
 }
 

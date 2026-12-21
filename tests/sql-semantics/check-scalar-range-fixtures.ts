@@ -200,11 +200,6 @@ export function invalidScalarRangeBounds(input: RangeInputCell, cidr = false): R
   }
   if (input.kind === 'Int2') return [{ kind: 'Int2', value: 32768 }]
   if (input.kind === 'Bit') return [{ kind: 'Bit', value: 'not binary' }]
-  if (input.kind === 'Bytea')
-    return [
-      { kind: 'Bytea', value: '0' },
-      { kind: 'Bytea', value: 'FF' },
-    ]
   if (input.kind === 'Time') return [{ kind: 'Time', value: -1n }]
   if (input.kind === 'Timetz')
     return [{ kind: 'Timetz', value: { ...input.value, time: 86400000001n } }]

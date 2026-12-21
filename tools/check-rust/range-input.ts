@@ -128,7 +128,8 @@ export type RangeInputCell =
       value: bigint
     }
   | { kind: 'Numeric'; value: NumericInputVar }
-  | { kind: 'Text' | 'Bit' | 'Bytea' | 'Xml' | 'XmlRenderedText'; value: string }
+  | { kind: 'Text' | 'Bit' | 'Xml' | 'XmlRenderedText'; value: string }
+  | { kind: 'Bytea'; value: Uint8Array }
   | { kind: 'Bool'; value: boolean }
   | {
       kind: 'Aclitem'
@@ -192,6 +193,8 @@ export function rangeRustCell(cell: RangeInputCell): string {
   if (cell.kind === 'Array') return `array_element_from_array(${arrayRustInput(cell.value)})`
   if (!('value' in cell)) return `ArrayElement::${cell.kind}`
   if (cell.kind === 'Error') return `ArrayElement::Error(make_sql_error(${cell.value.state}))`
+  if (cell.kind === 'Bytea')
+    return `array_element_from_bytea(make_bytea_value(${rustStringLiteral(Buffer.from(cell.value).toString('hex'))}))`
   // Translated probes take this text, and a struct literal there cannot hold a vector.
   if (cell.kind === 'Numeric')
     return `array_element_from_numeric(make_numeric_value(${rustStringLiteral(numericInputText(cell.value))}))`
@@ -269,6 +272,10 @@ export function rangeGoCell(cell: RangeInputCell): GoExpression {
           go.keyValue('Root', go.number(cell.value.root)),
         ]),
       ),
+    ])
+  if (cell.kind === 'Bytea')
+    return go.call(runtime('ArrayElementFromBytea'), [
+      go.call(runtime('MakeByteaValue'), [go.string(Buffer.from(cell.value).toString('hex'))]),
     ])
   if (cell.kind === 'Numeric')
     return go.composite(runtime('ArrayElement'), [

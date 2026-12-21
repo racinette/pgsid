@@ -17,11 +17,11 @@ pub fn sql__pg_catalog__varbit_send__yt0j(input: BitValue) -> ByteaValue {
     }
     if let BitValue::Value(value) = input {
         let length = bit_payload_length(value.as_str());
-        let mut output = String::new();
-        output = bytea_append_byte(output, length / 16777216);
-        output = bytea_append_byte(output, length / 65536 % 256);
-        output = bytea_append_byte(output, length / 256 % 256);
-        output = bytea_append_byte(output, length % 256);
+        let mut output = bytea_empty();
+        output.push((length / 16777216) as u8);
+        output.push((length / 65536 % 256) as u8);
+        output.push((length / 256 % 256) as u8);
+        output.push((length % 256) as u8);
         let chars: Vec<char> = value.chars().collect();
         let mut index: usize = 0;
         while index < chars.len() {
@@ -37,7 +37,7 @@ pub fn sql__pg_catalog__varbit_send__yt0j(input: BitValue) -> ByteaValue {
                 }
                 bit = bit + 1;
             }
-            output = bytea_append_byte(output, byte);
+            output.push(byte as u8);
         }
         return ByteaValue::Value(output);
     }

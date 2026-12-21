@@ -74,7 +74,7 @@ it('reuses logical JSONB bounds in owned ranges and multiranges with exact order
         "SELECT encode(range_send($1::jsonb_span),'hex') value",
         [span],
         (text) =>
-          `sql__pg_catalog__byteaeq__z0yh(jsonb_span_wire(${input(span)}),${span === null ? 'ByteaValue::Null' : `ByteaValue::Value(${rustStringLiteral(text)}.to_owned())`})`,
+          `sql__pg_catalog__byteaeq__z0yh(jsonb_span_wire(${input(span)}),${span === null ? 'ByteaValue::Null' : `make_bytea_value(${rustStringLiteral(text)})`})`,
       )
       await native(
         'SELECT hash_range($1::jsonb_span)::text value',

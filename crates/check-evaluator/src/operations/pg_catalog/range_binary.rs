@@ -81,7 +81,7 @@ pub fn sql__pg_catalog__range_send__b1w5(
     };
     if let RangeValue::Value(value) = input {
         let flags = range_storage_flags(&value);
-        let header = bytea_append_byte(String::new(), flags);
+        let header = bytea_append_byte(bytea_empty(), flags);
         let mut result = ByteaValue::Value(header);
         if value.empty {
             return result;

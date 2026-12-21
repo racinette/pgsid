@@ -27,20 +27,17 @@ pub fn sql__pg_catalog__btnamecmp__9x5j(left: TextValue, right: TextValue, memcm
     };
     if let TextValue::Value(a) = left {
         if let TextValue::Value(b) = right {
-            let first_hex = text_binary_hex(a.as_str(), false);
-            let second_hex = text_binary_hex(b.as_str(), false);
-            let first: Vec<char> = first_hex.chars().collect();
-            let second: Vec<char> = second_hex.chars().collect();
+            let first = text_binary_bytes(a.as_str(), false);
+            let second = text_binary_bytes(b.as_str(), false);
             let mut position: usize = 0;
             while position < first.len() || position < second.len() {
                 let mut first_byte: i32 = 0;
                 let mut second_byte: i32 = 0;
                 if position < first.len() {
-                    first_byte = hex_digit(first[position]) * 16 + hex_digit(first[position + 1]);
+                    first_byte = first[position] as i32;
                 };
                 if position < second.len() {
-                    second_byte =
-                        hex_digit(second[position]) * 16 + hex_digit(second[position + 1]);
+                    second_byte = second[position] as i32;
                 };
                 if first_byte != second_byte {
                     return memcmp_result(first_byte - second_byte, memcmp_musl || sign_only);
@@ -48,7 +45,7 @@ pub fn sql__pg_catalog__btnamecmp__9x5j(left: TextValue, right: TextValue, memcm
                 if first_byte == 0 {
                     return Int4Value::Value(0);
                 };
-                position += 2;
+                position += 1;
             }
             return Int4Value::Value(0);
         };

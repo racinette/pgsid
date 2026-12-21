@@ -1186,11 +1186,6 @@ func checkRustArrayElement(input checkruntime.ArrayElement, family int, depth in
 			return false
 		}
 	}
-	if input.Kind == checkruntime.ArrayElementBytea {
-		if !utf8.ValidString(input.Bytea) || strings.IndexByte(input.Bytea, 0) >= 0 {
-			return false
-		}
-	}
 	if input.Kind == checkruntime.ArrayElementMacaddr {
 		if input.Macaddr.Word0 < -2147483648 || input.Macaddr.Word0 > 2147483647 {
 			return false

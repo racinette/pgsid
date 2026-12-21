@@ -203,11 +203,10 @@ pub fn xml_to_bytea_utf8(input: XmlValue) -> ByteaValue {
     if let TextValue::Null = output { return ByteaValue::Null; };
     if let TextValue::Value(value) = output {
         let characters: Vec<char> = value.as_str().chars().collect();
-        let mut bytes = String::new();
+        let mut bytes = bytea_empty();
         let mut index: usize = 0;
         while index < characters.len() {
-            let encoded = bytea_utf8_character(String::new(), characters[index]);
-            bytes.push_str(encoded.as_str());
+            bytes = bytea_utf8_character(bytes, characters[index]);
             index += 1;
         }
         return ByteaValue::Value(bytes);

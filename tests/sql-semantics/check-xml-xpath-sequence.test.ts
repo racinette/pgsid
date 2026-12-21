@@ -57,14 +57,13 @@ pub fn xpath_sequence_encode(input: XPathXmlResult, mode: i32) -> TextValue {
   if mode==1 {
    let bytes=xml_to_bytea_utf8(value);
    if let ByteaValue::Error(error)=bytes {return TextValue::Error(error);};
-   if let ByteaValue::Value(hex)=bytes {encoded=TextValue::Value(hex);};
+   if let ByteaValue::Value(wire)=bytes {encoded=TextValue::Value(bytea_hex_text(&wire));};
   }else{
    let text=xml_to_text(value);
    if let TextValue::Error(error)=text {return TextValue::Error(error);};
    if let TextValue::Value(raw)=text {
-    let characters: Vec<char>=raw.as_str().chars().collect();let mut cursor: usize=0;let mut hex=String::new();
-    while cursor<characters.len() {let bytes=bytea_utf8_character(String::new(),characters[cursor]);hex.push_str(bytes.as_str());cursor+=1;}
-    encoded=TextValue::Value(hex);
+    let plain=text_binary_bytes(raw.as_str(),false);
+    encoded=TextValue::Value(bytea_hex_text(&plain));
    };
   };
   let mut valid=false;

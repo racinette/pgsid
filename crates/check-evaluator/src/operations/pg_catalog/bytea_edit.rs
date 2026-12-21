@@ -1,42 +1,24 @@
 const BYTEA_ARRAY_SUBSCRIPT_ERROR: u32 = 3452630;
 
-fn bytea_payload_length(input: &str) -> i32 {
-    let chars: Vec<char> = input.chars().collect();
-    let mut index: usize = 0;
-    let mut length: i32 = 0;
-    while index < chars.len() {
-        index = index + 2;
-        length = length + 1;
-    }
-    length
+fn bytea_payload_length(bytes: &[u8]) -> i32 {
+    bytes.len() as i32
 }
 
-fn bytea_read_byte(input: &str, position: i32) -> i32 {
-    let chars: Vec<char> = input.chars().collect();
-    let mut index: usize = 0;
-    let mut current: i32 = 0;
-    while current < position {
-        index = index + 2;
-        current = current + 1;
-    }
-    let high = hex_digit(chars[index]);
-    let low = hex_digit(chars[index + 1]);
-    high * 16 + low
+fn bytea_read_byte(bytes: &[u8], position: i32) -> i32 {
+    bytes[usize::try_from(position).unwrap_or(0)] as i32
 }
 
-fn bytea_patch_byte(input: &str, position: i32, replacement: i32) -> String {
-    let chars: Vec<char> = input.chars().collect();
+fn bytea_patch_byte(bytes: &[u8], position: i32, replacement: i32) -> Vec<u8> {
     let mut index: usize = 0;
     let mut current: i32 = 0;
-    let mut output = String::new();
-    while index < chars.len() {
+    let mut output = bytea_empty();
+    while index < bytes.len() {
         if current == position {
-            output = bytea_append_byte(output, replacement);
+            output.push(replacement as u8);
         } else {
-            output.push(chars[index]);
-            output.push(chars[index + 1]);
+            output.push(bytes[index]);
         }
-        index = index + 2;
+        index += 1;
         current = current + 1;
     }
     output
@@ -88,7 +70,7 @@ pub fn sql__pg_catalog__get_byte__48am(input: ByteaValue, position: Int4Value) -
     };
     if let ByteaValue::Value(value) = input {
         if let Int4Value::Value(offset) = position {
-            let length = bytea_payload_length(value.as_str());
+            let length = bytea_payload_length(&value);
             if offset < 0 || offset >= length {
                 return Int4Value::Error(sql_error_with_two_i64(
                     BYTEA_ARRAY_SUBSCRIPT_ERROR,
@@ -99,7 +81,7 @@ pub fn sql__pg_catalog__get_byte__48am(input: ByteaValue, position: Int4Value) -
                     "",
                 ));
             }
-            let byte = bytea_read_byte(value.as_str(), offset);
+            let byte = bytea_read_byte(&value, offset);
             return Int4Value::Value(byte);
         }
     }
@@ -127,7 +109,7 @@ pub fn sql__pg_catalog__get_bit__thv7(input: ByteaValue, position: Int8Value) ->
     }
     if let ByteaValue::Value(value) = input {
         if let Int8Value::Value(offset) = position {
-            let length = bytea_payload_length(value.as_str());
+            let length = bytea_payload_length(&value);
             let wide_length = length as i64;
             let bit_length = wide_length * 8i64;
             if offset < 0i64 || offset >= bit_length {
@@ -144,7 +126,7 @@ pub fn sql__pg_catalog__get_bit__thv7(input: ByteaValue, position: Int8Value) ->
             let byte_position = wide_byte as i32;
             let wide_bit = offset % 8i64;
             let bit_position = wide_bit as i32;
-            let byte = bytea_read_byte(value.as_str(), byte_position);
+            let byte = bytea_read_byte(&value, byte_position);
             let mask = bytea_bit_mask(bit_position);
             return Int4Value::Value((byte / mask) % 2);
         }
@@ -186,7 +168,7 @@ pub fn sql__pg_catalog__set_byte__8mtw(
     if let ByteaValue::Value(value) = input {
         if let Int4Value::Value(offset) = position {
             if let Int4Value::Value(new_value) = replacement {
-                let length = bytea_payload_length(value.as_str());
+                let length = bytea_payload_length(&value);
                 if offset < 0 || offset >= length {
                     return ByteaValue::Error(sql_error_with_two_i64(
                         BYTEA_ARRAY_SUBSCRIPT_ERROR,
@@ -201,7 +183,7 @@ pub fn sql__pg_catalog__set_byte__8mtw(
                 if new_byte < 0 {
                     new_byte = new_byte + 256;
                 }
-                let output = bytea_patch_byte(value.as_str(), offset, new_byte);
+                let output = bytea_patch_byte(&value, offset, new_byte);
                 return ByteaValue::Value(output);
             }
         }
@@ -243,7 +225,7 @@ pub fn sql__pg_catalog__set_bit__06f4(
     if let ByteaValue::Value(value) = input {
         if let Int8Value::Value(offset) = position {
             if let Int4Value::Value(new_value) = replacement {
-                let length = bytea_payload_length(value.as_str());
+                let length = bytea_payload_length(&value);
                 let wide_length = length as i64;
                 let bit_length = wide_length * 8i64;
                 if offset < 0i64 || offset >= bit_length {
@@ -266,12 +248,12 @@ pub fn sql__pg_catalog__set_bit__06f4(
                 let byte_position = wide_byte as i32;
                 let wide_bit = offset % 8i64;
                 let bit_position = wide_bit as i32;
-                let byte = bytea_read_byte(value.as_str(), byte_position);
+                let byte = bytea_read_byte(&value, byte_position);
                 let mask = bytea_bit_mask(bit_position);
                 let old_bit = (byte / mask) % 2;
                 let difference = (new_value - old_bit) * mask;
                 let new_byte = byte + difference;
-                let output = bytea_patch_byte(value.as_str(), byte_position, new_byte);
+                let output = bytea_patch_byte(&value, byte_position, new_byte);
                 return ByteaValue::Value(output);
             }
         }

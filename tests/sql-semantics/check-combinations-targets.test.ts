@@ -102,6 +102,8 @@ function inputOf(cell: RangeInputCell, text: string): Input {
     case 'Macaddr8':
     case 'Uuid':
       return { kind: 'Value', value: text }
+    case 'Bytea':
+      return { kind: 'Value', value: Buffer.from(cell.value).toString('hex') }
     case 'Float4UnspecifiedNan':
     case 'Float8UnspecifiedNan':
     case 'XmlRenderedText':

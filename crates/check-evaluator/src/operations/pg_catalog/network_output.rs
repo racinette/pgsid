@@ -240,17 +240,17 @@ fn network_send(input: NetworkValue, cidr: bool) -> ByteaValue {
         if cidr {
             cidr_flag = 1;
         }
-        let mut output = String::new();
-        output = bytea_append_byte(output, family);
-        output = bytea_append_byte(output, address.prefix);
-        output = bytea_append_byte(output, cidr_flag);
-        output = bytea_append_byte(output, size);
+        let mut output = bytea_empty();
+        output.push(family as u8);
+        output.push(address.prefix as u8);
+        output.push(cidr_flag as u8);
+        output.push(size as u8);
         let mut index: usize = 0;
         let mut high = true;
         let mut remaining = size;
         while remaining > 0 {
             let byte = network_address_byte(address, index, high);
-            output = bytea_append_byte(output, byte);
+            output.push(byte as u8);
             if high {
                 high = false;
             } else {

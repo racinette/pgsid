@@ -80,6 +80,7 @@ fn check_type(value: &Type, sets: &TypeSets) -> Result<()> {
                     | "String"
                     | "Vec<char>"
                     | "Vec<usize>"
+                    | "Vec<u8>"
             ) && !sets.declarations.contains(&name)
                 && !name
                     .strip_prefix("Vec<")
@@ -1169,6 +1170,33 @@ mod tests {
     fn ascii_lowercase_requires_a_character() {
         assert!(parse("pub fn f(value: char) -> char { value.to_ascii_lowercase() }").is_ok());
         assert!(parse("pub fn f(value: &str) -> &str { value.to_ascii_lowercase() }").is_err());
+    }
+
+    #[test]
+    fn bytes_are_appended_through_a_local_and_never_written_in_place() {
+        for source in [
+            "pub fn f(a: Vec<u8>, b: Vec<u8>) -> bool { a == b }",
+            "pub fn f(a: &[u8], b: &[u8]) -> bool { a != b }",
+            "pub fn f(a: &[u8], at: usize) -> i32 { a[at] as i32 }",
+            "pub fn f(a: &[u8], at: usize) -> usize { a[at] as usize + a.len() }",
+            "pub fn f(a: i32) -> Vec<u8> { let mut out: Vec<u8> = Vec::new(); out.push(a as u8); out }",
+            "pub fn f(a: Vec<u8>, b: usize) -> Vec<u8> { let mut out = a; out.push(b as u8); out }",
+            "fn g(a: &[u8]) -> usize { a.len() } pub fn f(a: Vec<u8>) -> usize { g(&a) }",
+            "fn g(a: Vec<u8>) -> Vec<u8> { a } pub fn f(a: Vec<u8>) -> Vec<u8> { let mut out: Vec<u8> = Vec::new(); out = g(a); out }",
+            "#[derive(Clone, PartialEq)] pub enum Bytes { Null, Value(Vec<u8>) } pub fn f(a: Bytes, b: Bytes) -> bool { a == b }",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+        }
+        for source in [
+            "pub fn f(a: Vec<u8>) -> Vec<u8> { let mut out = a; out[0] = 1 as u8; out }",
+            "pub fn f(mut a: Vec<u8>) -> Vec<u8> { a.push(1 as u8); a }",
+            "pub fn f(a: &[u8], b: &[u8]) -> bool { a < b }",
+            "pub fn f(a: i64) -> Vec<u8> { let mut out: Vec<u8> = Vec::new(); out.push(a as u8); out }",
+            "pub fn f(a: &[u8]) -> i64 { a[0] as i64 }",
+            "pub fn f(a: &mut [u8]) -> usize { a.len() }",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]

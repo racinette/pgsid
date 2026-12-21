@@ -120,8 +120,8 @@ fn tsvector_compare(left: TsvectorValue, right: TsvectorValue, exact: bool, musl
                     // Without a prefix relation the exact result is the server memcmp magnitude.
                     if exact && a_prefix == false && b_prefix == false {
                         if musl {
-                            let first = ByteaValue::Value(text_binary_hex(a.lexemes[i].text.as_str(), false));
-                            let second = ByteaValue::Value(text_binary_hex(b.lexemes[i].text.as_str(), false));
+                            let first = ByteaValue::Value(text_binary_bytes(a.lexemes[i].text.as_str(), false));
+                            let second = ByteaValue::Value(text_binary_bytes(b.lexemes[i].text.as_str(), false));
                             return bytea_compare(first, second, true);
                         };
                         return int4_unresolved(resolution_context(unresolved_flavor));

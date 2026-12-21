@@ -9,9 +9,7 @@ fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_ty
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
         postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::ByteaValue::Null),
-        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(
-            out.iter().map(|byte| format!("{byte:02x}")).collect(),
-        )),
+        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(out.to_vec())),
     }
 }
 
@@ -23,9 +21,7 @@ fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_typ
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
         postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::ByteaValue::Null),
-        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(
-            out.iter().map(|byte| format!("{byte:02x}")).collect(),
-        )),
+        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(out.to_vec())),
     }
 }
 
@@ -33,11 +29,7 @@ fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_typ
 // CHECK's evaluation does, where the evaluation tells them through the requirement code given.
 fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, value: evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<V, ExpressionError> {
     let raw: Option<Vec<u8>> = match value {
-        evaluator::checkruntime::ByteaValue::Value(hex) => Some(
-            (0..hex.len() / 2)
-                .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap_or(0))
-                .collect(),
-        ),
+        evaluator::checkruntime::ByteaValue::Value(bytes) => Some(bytes),
         evaluator::checkruntime::ByteaValue::Null => None,
         evaluator::checkruntime::ByteaValue::Error(error) => {
             let mut code = String::new();

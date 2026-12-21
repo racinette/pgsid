@@ -394,23 +394,16 @@ export function int84pl2n77(left: checkruntime.Int8Value, right: checkruntime.In
 }
 const receiveCharacterNotInRepertoire = 3452617;
 interface ReceiveMessage {
-    bytes: number[];
+    bytes: Uint8Array;
     cursor: number;
     failed: boolean;
 }
-function receiveBuffer(data: string): ReceiveMessage {
-    data = langruntime.checkedString(data);
-    const chars = langruntime.textView(data);
-    let bytes: number[] = [];
-    let index: number = 0;
-    while (langruntime.checkedAdd(index, 1) < chars.length) {
-        const byte: number = langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(checkruntime.hexDigit(langruntime.indexView(chars, langruntime.checkedIndex(index))), 16), checkruntime.hexDigit(langruntime.indexView(chars, langruntime.checkedIndex(langruntime.checkedAdd(index, 1)))));
-        langruntime.pushIndex(bytes, langruntime.indexFromI32(byte, 0));
-        index = langruntime.checkedIndex(langruntime.checkedAdd(index, 2));
-    }
-    return { bytes: bytes, cursor: 0, failed: false };
+function receiveBuffer(data: Uint8Array): ReceiveMessage {
+    data = langruntime.checkedBytes(data);
+    return { bytes: data, cursor: 0, failed: false };
 }
 function receiveFlavor(input: checkruntime.ByteaValue): number {
+    input = checkruntime.copyByteaValue(input);
     if (input.kind === "Unimplemented") {
         return 2;
     }
@@ -418,7 +411,7 @@ function receiveFlavor(input: checkruntime.ByteaValue): number {
 }
 function receiveUtf8Character(message: ReceiveMessage, index: number): number {
     index = langruntime.checkedIndex(index);
-    const lead: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(index))));
+    const lead: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(index));
     if (lead < 128) {
         if (lead === 0) {
             return langruntime.checkedSignedNegate(1);
@@ -443,18 +436,18 @@ function receiveUtf8Character(message: ReceiveMessage, index: number): number {
         return langruntime.checkedSignedNegate(1);
     }
     if (length === 4) {
-        const fourth: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 3)))));
+        const fourth: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 3)));
         if (fourth < 128 || fourth > 191) {
             return langruntime.checkedSignedNegate(1);
         }
     }
     if (length >= 3) {
-        const third: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 2)))));
+        const third: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 2)));
         if (third < 128 || third > 191) {
             return langruntime.checkedSignedNegate(1);
         }
     }
-    const second: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 1)))));
+    const second: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, 1)));
     if (lead === 224) {
         if (second < 160 || second > 191) {
             return langruntime.checkedSignedNegate(1);
@@ -487,9 +480,10 @@ function receiveUtf8Character(message: ReceiveMessage, index: number): number {
     return length;
 }
 function textReceiveContext(input: checkruntime.ByteaValue, clientUtf8: boolean, serverUtf8: boolean): checkruntime.TextValue {
+    input = checkruntime.copyByteaValue(input);
     clientUtf8 = langruntime.checkedBool(clientUtf8);
     serverUtf8 = langruntime.checkedBool(serverUtf8);
-    const flavor: number = receiveFlavor(input);
+    const flavor: number = receiveFlavor(checkruntime.copyByteaValue(input));
     if (input.kind === "Error") {
         const error: checkruntime.SqlError = input.value;
         return { kind: "Error", value: error };
@@ -498,12 +492,12 @@ function textReceiveContext(input: checkruntime.ByteaValue, clientUtf8: boolean,
         return { kind: "Null" };
     }
     if (input.kind === "Value") {
-        const data: string = langruntime.checkedString(input.value);
+        const data: Uint8Array = langruntime.checkedBytes(input.value);
         const message: ReceiveMessage = receiveBuffer(data);
         const output = langruntime.textBuffer("");
         let index: number = message.cursor;
         while (index < message.bytes.length) {
-            const lead: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(index))));
+            const lead: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(index));
             if ((clientUtf8 === false || serverUtf8 === false) && (lead === 0 || lead >= 128)) {
                 return checkruntime.textUnresolved(checkruntime.resolutionContext(0));
             }
@@ -525,7 +519,7 @@ function textReceiveContext(input: checkruntime.ByteaValue, clientUtf8: boolean,
                     if (j > 0) {
                         langruntime.bufferAppend(hex, langruntime.checkedChar(" "));
                     }
-                    const b: number = langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, j)))));
+                    const b: number = langruntime.indexBytes(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, j)));
                     const hi: number = langruntime.checkedSignedDivide(b, 16);
                     const lo: number = langruntime.checkedSignedRemainder(b, 16);
                     langruntime.bufferAppend(hex, "0x");
@@ -556,7 +550,7 @@ function textReceiveContext(input: checkruntime.ByteaValue, clientUtf8: boolean,
             let position: number = 1;
             const width: number = langruntime.indexFromI32(length, 0);
             while (position < width) {
-                code = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(code, 64), langruntime.checkedSignedRemainder((langruntime.checkedI32(langruntime.checkedIndex(langruntime.indexNumber(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, position)))))), 64)));
+                code = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(code, 64), langruntime.checkedSignedRemainder((langruntime.indexBytes(message.bytes, langruntime.checkedIndex(langruntime.checkedAdd(index, position)))), 64)));
                 position = langruntime.checkedAdd(position, 1);
             }
             langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.characterFromI32(code, " ")));
@@ -568,6 +562,7 @@ function textReceiveContext(input: checkruntime.ByteaValue, clientUtf8: boolean,
 }
 export function textrecvDf5v(input: checkruntime.ByteaValue, clientUtf8: boolean, serverUtf8: boolean): checkruntime.TextValue {
     try {
+        input = checkruntime.copyByteaValue(input);
         clientUtf8 = langruntime.checkedBool(clientUtf8);
         serverUtf8 = langruntime.checkedBool(serverUtf8);
         return textReceiveContext(input, clientUtf8, serverUtf8);

@@ -808,12 +808,8 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
     if let ArrayElement::Bit(value) = input {
         return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;
     };
-    if let ArrayElement::Bytea(value) = input {
-        let parsed = make_bytea_value(value.as_str());
-        if let ByteaValue::Value(canonical) = parsed {
-            return canonical == value;
-        };
-        return false;
+    if let ArrayElement::Bytea(_) = input {
+        return true;
     };
     if let ArrayElement::Time(value) = input {
         return make_time_value(value) != TimeValue::Unknown && make_time_value(value) != TimeValue::Unimplemented;

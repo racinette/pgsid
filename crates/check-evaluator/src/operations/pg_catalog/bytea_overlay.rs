@@ -53,7 +53,7 @@ fn bytea_overlay(
                 }
                 let mut count = supplied;
                 if has_length == false {
-                    count = bytea_payload_length(bytes.as_str());
+                    count = bytea_payload_length(&bytes);
                 }
                 if count > 0 && start > 2147483647 - count {
                     return ByteaValue::Error(make_sql_error_message(

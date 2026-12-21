@@ -20,24 +20,24 @@ pub fn sql__pg_catalog__position__9w14(input: ByteaValue, pattern: ByteaValue) -
     }
     if let ByteaValue::Value(value) = input {
         if let ByteaValue::Value(needle) = pattern {
-            let length = bytea_payload_length(value.as_str());
-            let pattern_length = bytea_payload_length(needle.as_str());
+            let length = bytea_payload_length(&value);
+            let pattern_length = bytea_payload_length(&needle);
             if pattern_length == 0 {
                 return Int4Value::Value(1);
             }
             if pattern_length > length {
                 return Int4Value::Value(0);
             }
-            let chars: Vec<char> = value.chars().collect();
-            let pattern_chars: Vec<char> = needle.chars().collect();
-            let last = chars.len() - pattern_chars.len();
+            let bytes = value;
+            let pattern_bytes = needle;
+            let last = bytes.len() - pattern_bytes.len();
             let mut start: usize = 0;
             let mut position: i32 = 1;
             while start <= last {
                 let mut index: usize = 0;
                 let mut matches = true;
-                while index < pattern_chars.len() && matches {
-                    if chars[start + index] != pattern_chars[index] {
+                while index < pattern_bytes.len() && matches {
+                    if (bytes[start + index] as i32) != (pattern_bytes[index] as i32) {
                         matches = false;
                     }
                     index += 1;
@@ -45,7 +45,7 @@ pub fn sql__pg_catalog__position__9w14(input: ByteaValue, pattern: ByteaValue) -
                 if matches {
                     return Int4Value::Value(position);
                 }
-                start = start + 2;
+                start += 1;
                 position = position + 1;
             }
             return Int4Value::Value(0);

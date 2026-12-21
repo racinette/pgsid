@@ -23,8 +23,8 @@ fn text_hash_value(input: TextValue, trim_spaces: bool, byte_order: i32, utf8: b
                 index += 1;
             }
         };
-        let hex = text_binary_hex(value.as_str(), trim_spaces);
-        let bytes = bytea_hash_bytes(hex.as_str());
+        let encoded = text_binary_bytes(value.as_str(), trim_spaces);
+        let bytes = bytea_hash_bytes(&encoded);
         return hash_native32(bytes, byte_order, 1);
     }
     int4_unresolved(unresolved_flavor)
@@ -67,8 +67,8 @@ fn text_hash_extended(
                     index += 1;
                 }
             };
-            let hex = text_binary_hex(value.as_str(), trim_spaces);
-            let bytes = bytea_hash_bytes(hex.as_str());
+            let encoded = text_binary_bytes(value.as_str(), trim_spaces);
+            let bytes = bytea_hash_bytes(&encoded);
             return hash_native64(bytes, salt, byte_order, 1);
         }
     }

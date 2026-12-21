@@ -77,6 +77,19 @@ and both target emitters in this directory.
   reject general Option handling and integer-to-u32 casts. Validate both operands eagerly.
   Never append through a wrapper field. The network host and binary-send CHECKs
   exercise builders, and `check-owned-text.test.ts` covers Unicode and rejection.
+- Bytes use Rust `Vec<u8>`, borrowed as `&[u8]`, Go `[]byte`, and TypeScript
+  `Uint8Array`. Nothing writes bytes in place, so a value, a payload, a field
+  and an argument share them uncopied in every target. Accept `Vec::new()` with
+  the type annotated, `push` of a `u8` on a mutable local, `len()`, indexing,
+  whole reassignment of a mutable local, `&local` borrows, `==` and `!=`, and
+  the casts `i32`/`usize` to `u8`, which keep the low eight bits, and `u8` to
+  `i32`/`usize`. Reject index assignment and mutable byte parameters. A mutable
+  Go local appends to storage of its own: one begun from existing bytes, or
+  reassigned, is clipped to its length first. A mutable TypeScript local is a
+  buffer that doubles as it fills, and reading it whole copies what was pushed.
+  `PartialEq` over a byte payload compares contents: Go emits an `Equal` helper
+  for each such type and every `PartialEq` type that reaches one, since its
+  `==` does not compare slices; TypeScript's `equal` helpers compare the arrays.
 - Enum tests accept unit variants or a payload with one immutable identifier
   binding or `_`. A wildcard tests the variant without accessing the payload.
   Owned payloads may contain supported vectors of scalars, Copy records, owned Clone records or Clone value enums;

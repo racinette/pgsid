@@ -31,11 +31,11 @@ pub fn sql__pg_catalog__uuid_send__32nf(input: UuidValue) -> ByteaValue {
         return ByteaValue::Null;
     }
     if let UuidValue::Value(value) = input {
-        let mut output = String::new();
+        let mut output = bytea_empty();
         let mut index: i32 = 0;
         while index < 16 {
             let byte = uuid_byte(value, index);
-            output = bytea_append_byte(output, byte);
+            output.push(byte as u8);
             index = index + 1;
         }
         return ByteaValue::Value(output);
