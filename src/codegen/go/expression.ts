@@ -133,9 +133,10 @@ func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
 	}
 	return value, nil
 }
-// A value only the database decides says why and names the declarable settings it waits on, as a
-// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
-func expressionText(value checkruntime.TextValue, requirement func() int) (*string, pgsid.ExpressionFailure) {
+// The text of the value of the expression named. A value the evaluator does not answer panics,
+// saying why and naming the settings it waits on, where the evaluation tells them through the
+// requirement code given.
+func expressionText(name string, value checkruntime.TextValue, requirement func() int) (*string, pgsid.ExpressionFailure) {
 	switch value.Kind {
 	case checkruntime.TextValueValue:
 		return &value.Value, nil
@@ -148,23 +149,24 @@ func expressionText(value checkruntime.TextValue, requirement func() int) (*stri
 		}
 		return nil, pgsid.NewSQLError(code, checkruntime.SqlErrorMessage(value.Error).Message)
 	case checkruntime.TextValueUnimplemented:
-		return nil, pgsid.NewUnsupported("The evaluator does not implement the behaviour the value needs.")
+		panic(pgsid.UnansweredError{Function: name, Reason: "The evaluator does not implement the behaviour the value needs."})
 	}
 	reason := -1
 	if requirement != nil {
 		reason = requirement()
 	}
-	var waits []string
+	// The evaluator names a setting by its configuration key, which ends in the setting's name.
+	var settings []string
 	for _, wait := range checkruntime.CheckRequirementWaits(reason) {
 		if wait.Kind == checkruntime.TextValueValue {
-			waits = append(waits, wait.Value)
+			settings = append(settings, wait.Value[strings.LastIndexByte(wait.Value, '.')+1:])
 		}
 	}
-	description := checkruntime.CheckRequirementMessage(reason)
-	if description.Kind == checkruntime.TextValueValue {
-		return nil, pgsid.NewUndecidedDatabase(strings.TrimRightFunc(description.Value, unicode.IsSpace), waits)
+	why := "The value depends on the database or the session."
+	if description := checkruntime.CheckRequirementMessage(reason); description.Kind == checkruntime.TextValueValue {
+		why = strings.TrimRightFunc(description.Value, unicode.IsSpace)
 	}
-	return nil, pgsid.NewUndecidedDatabase("The value depends on the database or the session.", waits)
+	panic(pgsid.UnansweredError{Function: name, Reason: why, Settings: settings})
 }
 // A NULL where the analysis proves the value present is no value of the value's type.
 func expressionNull() pgsid.ExpressionFailure {
@@ -212,13 +214,7 @@ func expressionMultirange(m *pgtype.Map, name string, oid, rangeType uint32) {
 }`
 
 // The value package types the support source names.
-const supportValues = [
-  'ExpressionFailure',
-  'NewConversionError',
-  'NewSQLError',
-  'NewUnsupported',
-  'NewUndecidedDatabase',
-]
+const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError', 'UnansweredError']
 
 const id = go.ident
 
@@ -593,6 +589,7 @@ export function renderGoExpressionPackage(
       inputs: readonly { name: string }[]
     }): GoExpression =>
       go.call(id('expressionText'), [
+        go.string(analysis.query.name),
         entryCall(called.entryName, called),
         called.requirementEntryName === undefined
           ? id('nil')

@@ -5,7 +5,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
+import { context } from '../../packages/runtime/src/context.js'
+import { collation } from '../../packages/runtime/src/pg/collation.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
+import { UnansweredError } from '../../packages/runtime/src/unanswered.js'
 import {
   goVersionConstant,
   renderGoSettings,
@@ -124,11 +127,50 @@ describe("the settings' types", () => {
       )
       expect(exported.split(', '), field.name).toContain(field.type)
     }
-    // No package has a type that holds them all.
-    expect(typescript).not.toMatch(/\binterface Settings\b/u)
-    expect(go).not.toMatch(/^type Settings\b/mu)
-    expect(rust).not.toMatch(/\bstruct Settings\b/u)
     expect(existsSync(join(repository, 'packages/runtime/src/pg.ts'))).toBe(false)
+  })
+
+  it('are what a context has, each once, and what an application may give', () => {
+    const context = read('packages/runtime/src/context.ts')
+    expect(
+      [...context.matchAll(/^ {2}readonly (\w+): settings\.(\w+)$/gmu)]
+        .map(([, name, type]) => `${name} ${type}`)
+        .sort(),
+    ).toEqual(settingFields.map((field) => `${field.name} ${field.type}`).sort())
+
+    const goContext = read('go/context.go')
+    const goNames = settingFields.map((field) => field.go).sort()
+    const members = (type: string, member: RegExp) =>
+      [
+        ...new RegExp(`^type ${type} struct \\{\\n([^}]+)^\\}`, 'mu')
+          .exec(goContext)![1]!
+          .matchAll(member),
+      ]
+        .map((match) => match[1]!)
+        .sort()
+    expect(members('everySetting', /^\t(\w+)$/gmu)).toEqual(goNames)
+    expect(members('Settings', /^\t(\w+) +Null\[\1\]$/gmu)).toEqual(goNames)
+    for (const name of goNames) {
+      expect(goContext).toContain(`type Has${name} interface{ ${name}Setting() ${name} }`)
+      expect(goContext).toMatch(new RegExp(`\\) ${name}Setting\\(\\) ${name} +\\{`, 'u'))
+      expect(
+        goContext.match(new RegExp(`refused\\.take\\("${name}", settings\\.${name}\\.`, 'gu')),
+      ).toHaveLength(1)
+      expect(goContext).toMatch(new RegExp(`^\\t\\t${name}: +settings\\.${name}\\.V,$`, 'mu'))
+    }
+
+    const lines = [
+      ...read('crates/pgsid/src/context.rs').matchAll(
+        /^ {4}(\w+) Has(\w+) (\w+) "this context lacks the `(\w+)` setting";$/gmu,
+      ),
+    ]
+    for (const [, key, trait, type, named] of lines) {
+      expect([trait, named]).toEqual([type, key])
+      expect(key!.replaceAll('_', '')).toBe(type!.toLowerCase())
+    }
+    expect(lines.map((match) => match[3]).sort()).toEqual(
+      settingFields.map((field) => field.type).sort(),
+    )
   })
 
   it('name every value the configuration accepts for an enumeration, and no other', () => {
@@ -340,10 +382,66 @@ pub const EXTRA_FLOAT_DIGITS: ::pgsid::ExtraFloatDigits = ::pgsid::ExtraFloatDig
   })
 })
 
+describe('contexts and collations in TypeScript', () => {
+  it('hold what they are given, frozen, and refuse from unchecked code what is no setting', () => {
+    const timeZone = runtimeSettings.timeZone.must('UTC')
+    const arrayNulls = runtimeSettings.arrayNulls.must(true)
+    const made = context({ timeZone, arrayNulls })
+    expect(made).toEqual({ timeZone, arrayNulls })
+    expect(Object.isFrozen(made)).toBe(true)
+    for (const [given, name] of [
+      [{ timeZone: undefined }, 'timeZone'],
+      [{ timeZone: 'UTC' }, 'timeZone'],
+      [{ timeZone: arrayNulls }, 'timeZone'],
+      [{ timeZone, zone: 'UTC' }, 'zone'],
+    ] as const)
+      expect(() => context(given as never)).toThrow(
+        new TypeError(`pgsid: a context's ${name} must be that setting's value`),
+      )
+  })
+
+  it('has C and POSIX whole, and leaves a part not given absent', () => {
+    for (const [made, name] of [
+      [collation.c, 'C'],
+      [collation.posix, 'POSIX'],
+    ] as const) {
+      expect(made).toMatchObject({
+        name,
+        isDefault: false,
+        deterministic: true,
+        order: { value: 'C' },
+        characterType: { value: 'C' },
+      })
+      expect(Object.isFrozen(made)).toBe(true)
+    }
+    expect(collation({ name: 'fr_FR.utf8', isDefault: true, deterministic: true })).toEqual({
+      name: 'fr_FR.utf8',
+      isDefault: true,
+      deterministic: true,
+      order: null,
+      characterType: null,
+      regexCharacterProfile: null,
+    })
+  })
+
+  it('names what an unanswered call waits on', () => {
+    const alone = new UnansweredError('sin(double precision)', 'It is not implemented.')
+    expect(alone.message).toBe('pgsid: sin(double precision) is unanswered: It is not implemented.')
+    const waiting = new UnansweredError('lower(text)', 'It is not implemented.', {
+      settings: ['serverEncoding'],
+      collation: { name: 'en_US.utf8', part: 'character type' },
+    })
+    expect(waiting.message).toBe(
+      'pgsid: lower(text) is unanswered: It is not implemented. (waits on serverEncoding, the character type of collation "en_US.utf8")',
+    )
+    expect(waiting).toBeInstanceOf(Error)
+  })
+})
+
 describe("the packages' state", () => {
   const goFiles = (directory: string): string[] =>
     readdirSync(join(repository, directory))
-      .filter((name) => name.endsWith('.go'))
+      .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
       .map((name) => `${directory}/${name}`)
   // A package-level variable's names, from a `var name` line or a `var (` block.
   const goVariables = (source: string): string[] => [
@@ -355,7 +453,8 @@ describe("the packages' state", () => {
 
   it('has the package-level variables it had, and no other', () => {
     // The Go value code's: the infinite values of four types, and the pgx type map that element
-    // texts are written through, made on first use.
+    // texts are written through, made on first use; and the time of the last version 7 uuid, which
+    // the server keeps for a session too, so that each is greater than the one before.
     expect(
       Object.fromEntries(
         goFiles('go').flatMap((path) => {
@@ -375,6 +474,7 @@ describe("the packages' state", () => {
         'IntervalInfinity',
         'IntervalNegInfinity',
       ],
+      'go/uuid.go': ['uuidV7'],
     })
     expect(goFiles('go/null').flatMap((path) => goVariables(read(path)))).toEqual([])
     // The translated Go evaluator's are its tables, and no statement assigns one or an element
@@ -395,7 +495,9 @@ describe("the packages' state", () => {
             `${path}: ${name}`,
           ).toBe(false)
       }
-    // The Rust crates have no static item, so nothing in them outlives the value that holds it.
+    // The Rust crates have one static item, the time of the last version 7 uuid. Nothing else in
+    // them outlives the value that holds it.
+    const statics: Record<string, string[]> = {}
     for (const directory of [
       'crates/pgsid/src',
       'crates/check-evaluator/src',
@@ -407,13 +509,17 @@ describe("the packages' state", () => {
       })) {
         if (!entry.isFile() || !entry.name.endsWith('.rs')) continue
         const source = readFileSync(join(entry.parentPath, entry.name), 'utf8')
-        expect(
-          /^\s*(?:pub(?:\([a-z]+\))? )?static\b|thread_local!/mu.test(source),
-          `${directory}/${entry.name}`,
-        ).toBe(false)
+        const path = join(entry.parentPath, entry.name).slice(repository.length)
+        expect(source.includes('thread_local!'), path).toBe(false)
+        const names = [
+          ...source.matchAll(/^\s*(?:pub(?:\([a-z]+\))? )?static\s+(?:mut\s+)?(\w+)/gmu),
+        ].map((match) => match[1]!)
+        if (names.length) statics[path] = names
       }
+    expect(statics).toEqual({ 'crates/pgsid/src/uuid.rs': ['LAST_V7'] })
     // The TypeScript package's: a count the language runtime keeps of the lengths the engine
-    // refused, and no other binding that is assigned again.
+    // refused, the time of the last version 7 uuid, and the two functions the uuid class gives its
+    // module once, as it is defined.
     const typescript: Record<string, string[]> = {}
     const sources = join(repository, 'packages/runtime/src')
     for (const entry of readdirSync(sources, { withFileTypes: true, recursive: true })) {
@@ -429,7 +535,10 @@ describe("the packages' state", () => {
       )
       if (names.length) typescript[path.slice(sources.length + 1)] = names
     }
-    expect(typescript).toEqual({ 'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'] })
+    expect(typescript).toEqual({
+      'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
+      'uuid.ts': ['payloadOf', 'made', 'lastMilliseconds', 'lastFraction'],
+    })
   })
 })
 

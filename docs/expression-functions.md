@@ -3,8 +3,9 @@
 An expression file holds named SQL expressions that the generated code
 evaluates itself, without a database. Each entry becomes a function in the
 generated TypeScript, Go and Rust. It takes the expression's parameters as the
-target's public values and returns the value PostgreSQL would compute, the error PostgreSQL
-would raise, or an undecided outcome.
+target's public values and returns the value PostgreSQL would compute or the error PostgreSQL
+would raise. Where it can give neither, the call is unanswered: it throws or panics rather than
+return a guess.
 
 Expression files are listed apart from query files, and a file may not be
 both. A query file holds statements the generated code sends to the server; an
@@ -115,9 +116,9 @@ subquery's own constant parts are computed as its rows are read.
 The server settings the project declares for CHECK evaluation apply here too.
 A value that depends on a setting the project does not declare, such as the
 text of a floating-point value without the declared digit setting, or on the
-database itself, such as the collation's order of texts, is undecided. An
-undecided result means only the database can compute the value; it is not an
-error in the expression.
+database itself, such as the collation's order of texts, is undecided, and the
+call unanswered. That means only the database can compute the value; it is not
+an error in the expression.
 
 ## Results
 
@@ -135,10 +136,7 @@ embedding the runtime package's `*pgsid.SQLError` in Go, and a per-expression
 unreachable outcome or SQLSTATE fails to compile. A computed value may be
 NULL where the expression can be; the nullability analysis of the expression
 types it, as it types a query's column. A SQL error carries the SQLSTATE and
-message the server would raise. An undecided result says whether the database
-or an unimplemented behaviour stopped the evaluator, and why; one the database
-decides also names the declarable settings it waits on, where declaring them
-would decide it, as an undecided CHECK does. A fourth failure is a value the target type cannot hold,
+message the server would raise. The other failure is a value the target type cannot hold,
 failing as reading the server's value into that type would: a NULL where the
 value cannot be NULL, or a text its reader refuses, with the reader's own
 error as the cause. In TypeScript a value where the analysis proves it always
@@ -147,3 +145,12 @@ as in TypeScript does one its type allows that no driver sends, such as a
 fractional integer; and in Go so does an array, parameter or value, whose
 number of dimensions its declaration does not allow, or a ragged array
 parameter.
+
+An unanswered call is no result, since no caller can handle it as a value of
+the expression: PostgreSQL has an answer, and this evaluator does not. It
+throws in TypeScript and panics in Go and Rust, whether the database decides
+the value or the evaluator does not implement a behaviour it needs, and an
+expression that can fail in no other way returns its value directly. The
+message names the expression, the reason, and the settings whose declaration
+would answer it. A CHECK of the same expression never throws for it: a
+validator has the server to leave the row to, and reports both states.

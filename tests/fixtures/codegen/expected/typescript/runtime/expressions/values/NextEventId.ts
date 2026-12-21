@@ -11,10 +11,10 @@ export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventId
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
-    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesNexteventid0Hjke3(received1));
+    const read1 = _pgsidExpression.expressionText("NextEventId", _checkRust.evaluateValueBindExpressionsValuesNexteventid0Hjke3(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
+    const text = _pgsidExpression.expressionText("NextEventId", _checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<NextEventIdValue>(text.value, value => _pgsidCodecs.decodeInt8(value), "nullable");
@@ -23,7 +23,7 @@ export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventId
     return result;
 }
 function declaredFailure(error: pgsid.ExpressionError): NextEventIdError {
-    if (error.kind === "sql" && (error.code === "22003") || error.kind === "unsupported")
+    if (error.kind === "sql" && (error.code === "22003"))
         return error as NextEventIdError;
     throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

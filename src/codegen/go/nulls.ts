@@ -61,8 +61,6 @@ export function goFailureMembers(outcome: ExpressionOutcomeSummary): string[] {
   } else {
     for (const code of outcome.sqlCodes) members.push(`SQLError${code}`)
   }
-  if (outcome.database) members.push('UndecidedDatabase')
-  if (outcome.unsupported) members.push('Unsupported')
   if (outcome.conversion) members.push('ConversionError')
   return members
 }
@@ -74,8 +72,6 @@ export function goFailureInterfaceName(outcome: ExpressionOutcomeSummary): strin
   } else {
     for (const code of outcome.sqlCodes) tags.push(`SQL${code}`)
   }
-  if (outcome.database) tags.push('Database')
-  if (outcome.unsupported) tags.push('Unsupported')
   if (outcome.conversion) tags.push('Conversion')
   const joined = `Failure${tags.join('Or')}`
   if (joined.length <= 64) return joined
@@ -85,7 +81,7 @@ export function goFailureInterfaceName(outcome: ExpressionOutcomeSummary): strin
 
 // The runtime package's failures an expression's failure can be other than an error of one
 // SQLSTATE, each of which a project's package wraps under the runtime's name for it.
-const goFailureKinds = ['SQLError', 'UndecidedDatabase', 'Unsupported', 'ConversionError'] as const
+const goFailureKinds = ['SQLError', 'ConversionError'] as const
 const isFailureKind = (name: string): boolean =>
   (goFailureKinds as readonly string[]).includes(name)
 

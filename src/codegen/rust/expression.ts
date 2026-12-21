@@ -344,7 +344,7 @@ export function renderRustExpressionModule(
         statements.push(
           ...reading.statements(
             variable,
-            rust.try(rust.call(rust.ident('expression_bytes'), sent, ty)),
+            rust.try(rust.call(rust.ident('expression_bytes'), rust.string(name), sent, ty)),
           ),
         )
         inputs.set(input.name, rust.ident(variable))
@@ -357,7 +357,7 @@ export function renderRustExpressionModule(
           `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
           queryId,
         )
-      const carried = rust.try(rust.call(rust.ident(reading.carrier), sent, ty))
+      const carried = rust.try(rust.call(rust.ident(reading.carrier), rust.string(name), sent, ty))
       statements.push(
         rust.let(
           variable,
@@ -417,13 +417,16 @@ export function renderRustExpressionModule(
     for (const reading of readings)
       statements.push(
         rust.expression(
-          rust.try(rust.call(rust.ident('expression_read'), ...answer(reading, true))),
+          rust.try(
+            rust.call(rust.ident('expression_read'), rust.string(name), ...answer(reading, true)),
+          ),
         ),
       )
     statements.push(
       rust.return(
         rust.call(
           { kind: 'path', path: ['expression_value'], generics: [value] },
+          rust.string(name),
           rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
           ...answer(entry, false),
         ),
@@ -1295,7 +1298,7 @@ function rustNarrowedErrorItems(
   }
 
   const variants: RustVariant[] = []
-  const displayArms: { pattern: RustPattern; guard?: RustExpression; body: RustExpression }[] = []
+  const displayArms: { pattern: RustPattern; body: RustExpression }[] = []
   const sourceArms: { pattern: RustPattern; body: RustExpression }[] = []
   const intoArms: { pattern: RustPattern; body: RustExpression }[] = []
 
@@ -1365,85 +1368,6 @@ function rustNarrowedErrorItems(
         items: [rust.binding('error')],
       },
       body: rust.call(rust.expressionPath('ExpressionError', 'Sql'), rust.ident('error')),
-    })
-  }
-
-  if (outcome.database) {
-    variants.push({
-      name: 'Database',
-      fields: {
-        kind: 'struct',
-        items: [
-          { name: 'waits', type: rust.vec(rust.std('String')) },
-          { name: 'reason', type: rust.std('String') },
-        ],
-      },
-    })
-    displayArms.push(
-      {
-        pattern: {
-          kind: 'struct',
-          path: ['Self', 'Database'],
-          fields: [{ name: 'waits' }, { name: 'reason' }],
-        },
-        guard: rust.method(rust.ident('waits'), 'is_empty'),
-        body: rust.macro('write', rust.ident('formatter'), rust.string('pgsid: {reason}')),
-      },
-      {
-        pattern: {
-          kind: 'struct',
-          path: ['Self', 'Database'],
-          fields: [{ name: 'waits' }, { name: 'reason' }],
-        },
-        body: rust.macro(
-          'write',
-          rust.ident('formatter'),
-          rust.string('pgsid: {reason} (waits on {})'),
-          rust.method(rust.ident('waits'), 'join', rust.string(', ')),
-        ),
-      },
-    )
-    intoArms.push({
-      pattern: {
-        kind: 'struct',
-        path: [errorTypeName, 'Database'],
-        fields: [{ name: 'waits' }, { name: 'reason' }],
-      },
-      body: {
-        kind: 'struct',
-        path: ['ExpressionError', 'Database'],
-        fields: [{ name: 'waits' }, { name: 'reason' }],
-      },
-    })
-  }
-
-  if (outcome.unsupported) {
-    variants.push({
-      name: 'Unsupported',
-      fields: {
-        kind: 'struct',
-        items: [{ name: 'reason', type: rust.std('String') }],
-      },
-    })
-    displayArms.push({
-      pattern: {
-        kind: 'struct',
-        path: ['Self', 'Unsupported'],
-        fields: [{ name: 'reason' }],
-      },
-      body: rust.macro('write', rust.ident('formatter'), rust.string('pgsid: {reason}')),
-    })
-    intoArms.push({
-      pattern: {
-        kind: 'struct',
-        path: [errorTypeName, 'Unsupported'],
-        fields: [{ name: 'reason' }],
-      },
-      body: {
-        kind: 'struct',
-        path: ['ExpressionError', 'Unsupported'],
-        fields: [{ name: 'reason' }],
-      },
     })
   }
 
@@ -1630,34 +1554,6 @@ function rustNarrowErrorMatch(
       body: rust.call(rust.expressionPath(errorTypeName, 'Sql'), rust.ident('sql')),
     })
   }
-  if (outcome.database) {
-    arms.push({
-      pattern: {
-        kind: 'struct',
-        path: ['ExpressionError', 'Database'],
-        fields: [{ name: 'waits' }, { name: 'reason' }],
-      },
-      body: {
-        kind: 'struct',
-        path: [errorTypeName, 'Database'],
-        fields: [{ name: 'waits' }, { name: 'reason' }],
-      },
-    })
-  }
-  if (outcome.unsupported) {
-    arms.push({
-      pattern: {
-        kind: 'struct',
-        path: ['ExpressionError', 'Unsupported'],
-        fields: [{ name: 'reason' }],
-      },
-      body: {
-        kind: 'struct',
-        path: [errorTypeName, 'Unsupported'],
-        fields: [{ name: 'reason' }],
-      },
-    })
-  }
   if (outcome.conversion) {
     arms.push({
       pattern: {
@@ -1668,7 +1564,7 @@ function rustNarrowErrorMatch(
       body: rust.call(rust.expressionPath(errorTypeName, 'Conversion'), rust.ident('conversion')),
     })
   }
-  if (arms.length < 4) {
+  if (arms.length < 2) {
     arms.push({
       pattern: rust.binding('other'),
       body: rust.macro('panic', rust.string('pgsid: unexpected expression failure: {other}')),

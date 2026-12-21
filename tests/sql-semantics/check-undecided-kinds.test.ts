@@ -158,19 +158,22 @@ it('tells an unsupported read from one the database decides in TypeScript', asyn
   })
 }, 240_000)
 
-// The TypeScript reasons and waits are Rust's for the same causes, and the runtime's error classes
-// are failures a check can report.
+// The TypeScript reasons and waits are Rust's for the same causes, and a check's failure type
+// has both states, with the runtime's SQL error, while an expression's has neither.
 it('says why a check is undecided and what it waits on as Rust does, in TypeScript', async () => {
   const generated = evaluating(
     await typescriptChecks(
       { serverEncoding: 'UTF8' },
       `import type { CheckFailure } from './checks.js'
-import { SqlError, UndecidedDatabaseError, UnsupportedError } from '@pgsid/runtime/queryable'
+import { SqlError, type ExpressionError } from '@pgsid/runtime/queryable'
 const failures: CheckFailure[] = [
   new SqlError('22012', 'division by zero'),
-  new UndecidedDatabaseError('The value depends on the database or the session.', ['sql.codegen.checks.extraFloatDigits']),
-  new UnsupportedError('The evaluator does not implement the behaviour the value needs.'),
+  { kind: 'database', message: 'The value depends on the database or the session.', waits: ['sql.codegen.checks.extraFloatDigits'] },
+  { kind: 'unsupported', message: 'The evaluator does not implement the behaviour the value needs.' },
 ]
+declare const failure: CheckFailure
+// @ts-expect-error a check's failure may be a state no expression function returns
+export const converted: ExpressionError = failure
 void failures
 `,
     ),

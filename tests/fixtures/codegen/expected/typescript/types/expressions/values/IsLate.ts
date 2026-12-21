@@ -13,4 +13,4 @@ export type IsLateParams = {
     } | null;
 };
 export type IsLateValue = boolean | null;
-export type IsLateError = pgsid.SqlError<"22007" | "22008" | "22009" | "22015" | "22021" | "22023" | "F0000"> | pgsid.UndecidedDatabaseError | pgsid.UnsupportedError | pgsid.ConversionError;
+export type IsLateError = pgsid.SqlError<"22007" | "22008" | "22009" | "22015" | "22021" | "22023" | "F0000"> | pgsid.ConversionError;

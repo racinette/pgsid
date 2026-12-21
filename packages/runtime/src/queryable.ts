@@ -76,26 +76,6 @@ export type ParameterReadingFailure = {
   readonly error: SqlError
   readonly parameter: string
 }
-// A value only the database can compute, because it depends on the database or the session, such
-// as the collation's order of texts: why, as the message, and the declarable settings it waits on.
-export class UndecidedDatabaseError extends Error {
-  readonly kind = 'database'
-  readonly waits: readonly string[]
-  constructor(reason: string, waits: readonly string[] = []) {
-    super(reason)
-    this.name = 'UndecidedDatabaseError'
-    this.waits = waits
-  }
-}
-// A value the evaluator does not support computing, saying what as the message. Only the database
-// can then compute it.
-export class UnsupportedError extends Error {
-  readonly kind = 'unsupported'
-  constructor(reason: string) {
-    super(reason)
-    this.name = 'UnsupportedError'
-  }
-}
 // A value the generated code cannot read into its type, failing as reading the server's value into
 // that type would, with the reader's own error as the cause where it raised one; or a parameter
 // value its type allows that no driver sends, such as a fractional integer or a lone surrogate in
@@ -109,7 +89,7 @@ export class ConversionError extends Error {
     this.cause = cause
   }
 }
-export type ExpressionError = SqlError | UndecidedDatabaseError | UnsupportedError | ConversionError
+export type ExpressionError = SqlError | ConversionError
 export async function queryResult(
   db: Queryable,
   sql: string,

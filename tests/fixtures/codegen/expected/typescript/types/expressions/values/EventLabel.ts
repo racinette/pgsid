@@ -5,4 +5,4 @@ export type EventLabelParams = {
     "note": string | null;
 };
 export type EventLabelValue = string | null;
-export type EventLabelError = pgsid.SqlError<"22021"> | pgsid.UndecidedDatabaseError | pgsid.UnsupportedError | pgsid.ConversionError;
+export type EventLabelError = pgsid.SqlError<"22021"> | pgsid.ConversionError;

@@ -5,4 +5,4 @@ export type RoundedScoreParams = {
     "score": _PgsidNumeric | null;
 };
 export type RoundedScoreValue = _PgsidNumeric | null;
-export type RoundedScoreError = pgsid.SqlError<"22003" | "22021" | "22P02" | "22P05" | "54000"> | pgsid.UndecidedDatabaseError | pgsid.UnsupportedError | pgsid.ConversionError;
+export type RoundedScoreError = pgsid.SqlError<"22003" | "22021" | "22P02" | "22P05" | "54000"> | pgsid.ConversionError;

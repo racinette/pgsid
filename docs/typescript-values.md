@@ -168,14 +168,13 @@ conversion refuses the value, returns that `sql` error with the parameter
 beside it as `parameter`, named as the query names it, or `$1` where it has no
 name; only a query that can fail so declares that result. A constraint's
 failure, a domain's check or NOT NULL included, names no parameter. An
-expression function's error is `sql`; `database`, when
-the value depends on the database or the session, saying why and naming the
-declarable settings it waits on; `unsupported`, when it depends on behaviour
-the evaluator does not implement, saying what; or `conversion`, when the
+expression function's error is `sql`, or `conversion`, when the
 computed value is not one of the value's type, such as a NULL where the value
-cannot be NULL, or a parameter is one no driver sends. A thrown exception is a
-defect: an argument of the wrong shape, or server output a query's decoder
-cannot read.
+cannot be NULL, or a parameter is one no driver sends. What is thrown is a
+defect, such as an argument of the wrong shape or server output a query's
+decoder cannot read, or an expression function's unanswered call: PostgreSQL
+has an answer that cannot be computed here. That error names the expression,
+the reason, and the declarable settings the answer waits on.
 
 ## CHECK validation
 

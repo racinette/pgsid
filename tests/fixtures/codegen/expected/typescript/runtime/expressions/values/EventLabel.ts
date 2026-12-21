@@ -15,13 +15,13 @@ export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelVal
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
     const received2 = _checkRustOperations_binary_receive.textrecvDf5v(input2.value, false, false);
-    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
+    const read1 = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const read2 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
+    const read2 = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
+    const text = _pgsidExpression.expressionText("EventLabel", _checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<EventLabelValue>(text.value, value => _pgsidCodecs.decodeText(value), "nullable");
@@ -30,7 +30,7 @@ export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelVal
     return result;
 }
 function declaredFailure(error: pgsid.ExpressionError): EventLabelError {
-    if (error.kind === "sql" && (error.code === "22021") || error.kind === "database" || error.kind === "unsupported" || error.kind === "conversion")
+    if (error.kind === "sql" && (error.code === "22021") || error.kind === "conversion")
         return error as EventLabelError;
     throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

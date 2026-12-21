@@ -615,7 +615,6 @@ const undecided: [string, Parameter[]][] = [
   ['Docs', ['{"text <b/>"}']],
   ['Docs', [{ rust: 'Some(vec![Some(db::pgsid::Xml("<a>".to_owned()))])' }]],
 ]
-const unsupported: [string, Parameter[]][] = []
 const chosen: [string, Parameter[], string][] = []
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -722,6 +721,7 @@ ${params ? `        let params = ${params};\n` : ''}        ${check}
         .replace('CALL', call)
         .replace('SQL', `q::${snake(name).toUpperCase()}_SQL`)
         .replace('SENT', sent)
+        .replace('FUNCTION', rustString(name))
         .replace('NAME', rustString(`${name} ${JSON.stringify(parameters)}`))
     }
     const main = `mod db;
@@ -753,6 +753,16 @@ fn cause(error: QueryError) -> Option<String> {
         QueryError::Database(error) => std::error::Error::source(&error).map(|cause| cause.to_string()),
         QueryError::Column { error, .. } => Some(error.to_string()),
         _ => None,
+    }
+}
+
+// A value left to the database panics, naming the expression and the reason.
+fn unanswered(name: &str, function: &str, call: impl FnOnce(), failures: &mut Vec<String>) {
+    let want = format!("pgsid: {function} is unanswered: The value depends on the database or the session.");
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)) {
+        Err(panic) if panic.downcast_ref::<String>() == Some(&want) => {}
+        Err(panic) => failures.push(format!("{name}: panicked with {:?}", panic.downcast_ref::<String>())),
+        Ok(()) => failures.push(format!("{name}: decided")),
     }
 }
 
@@ -817,8 +827,7 @@ async fn main() {
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
-${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Database { .. })) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
-${unsupported.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Unsupported { .. })) { failures.push(format!("{}: computed", NAME)); }')).join('\n')}
+${undecided.map(([name, parameters]) => block(name, parameters, 'unanswered(NAME, FUNCTION, || drop(CALL), &mut failures);')).join('\n')}
 ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql(ref error)) if error.code() == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
     for failure in &failures {
         eprintln!("{failure}");
@@ -884,30 +893,33 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
     }
 
     // Handling an unreachable SQLSTATE or failure arm in Rust fails to compile.
-    const badChecks: [string, string][] = [
+    const badChecks: [string, string, string][] = [
       [
         'unreachable SQLSTATE Code23514 on QuotientSqlCode',
         `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::QuotientError) {\n    if let expressions::values::QuotientError::Sql { code: expressions::values::QuotientSqlCode::Code23514, .. } = e {}\n}\nfn main() {}\n`,
+        '`Code23514` found for enum `QuotientSqlCode`',
       ],
       [
-        'unreachable Database arm on QuotientError',
-        `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::QuotientError) {\n    if let expressions::values::QuotientError::Database { .. } = e {}\n}\nfn main() {}\n`,
+        'an arm for a value left to the database on RatioError',
+        `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::RatioError) {\n    if let expressions::values::RatioError::Database { .. } = e {}\n}\nfn main() {}\n`,
+        '`Database` found for enum `RatioError`',
       ],
       [
         'unreachable SQLSTATE Code22012 on SumSqlCode',
         `mod db;\nmod expressions { pub mod values; }\nfn bad(e: expressions::values::SumError) {\n    if let expressions::values::SumError::Sql { code: expressions::values::SumSqlCode::Code22012, .. } = e {}\n}\nfn main() {}\n`,
+        '`Code22012` found for enum `SumSqlCode`',
       ],
     ]
-    for (const [label, sourceCode] of badChecks) {
+    for (const [label, sourceCode, message] of badChecks) {
       await writeFile(join(root, 'src', 'main.rs'), sourceCode)
       const failed = await promisify(execFile)(cargo, ['check', '--offline', '--quiet'], {
         cwd: root,
         env: { ...process.env, CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target') },
       }).then(
-        () => false,
-        () => true,
+        () => 'compiled',
+        (error: { stderr: string }) => error.stderr,
       )
-      expect(failed, `expected Rust compile error for: ${label}`).toBe(true)
+      expect(failed, `expected Rust compile error for: ${label}`).toContain(message)
     }
   },
   1_000_000,

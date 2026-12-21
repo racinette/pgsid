@@ -12,10 +12,10 @@ export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedSc
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
-    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesRoundedscore0H0acg(received1));
+    const read1 = _pgsidExpression.expressionText("RoundedScore", _checkRust.evaluateValueBindExpressionsValuesRoundedscore0H0acg(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(received1));
+    const text = _pgsidExpression.expressionText("RoundedScore", _checkRust.evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
     const result = _pgsidExpression.expressionValue<RoundedScoreValue>(text.value, value => _pgsidNumericCodec.decodeNumeric(value), "nullable");
@@ -24,7 +24,7 @@ export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedSc
     return result;
 }
 function declaredFailure(error: pgsid.ExpressionError): RoundedScoreError {
-    if (error.kind === "sql" && (error.code === "22003" || error.code === "22021" || error.code === "22P02" || error.code === "22P05" || error.code === "54000") || error.kind === "database" || error.kind === "unsupported" || error.kind === "conversion")
+    if (error.kind === "sql" && (error.code === "22003" || error.code === "22021" || error.code === "22P02" || error.code === "22P05" || error.code === "54000") || error.kind === "conversion")
         return error as RoundedScoreError;
     throw new globalThis.Error("pgsid: unexpected expression failure: " + error.message);
 }

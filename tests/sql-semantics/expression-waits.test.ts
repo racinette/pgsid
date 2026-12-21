@@ -15,8 +15,8 @@ const run = promisify(execFile)
 // A number's XPath text follows the session's extra_float_digits, which the project does not
 // declare. The table's CHECKs and the expressions compute the same text: from constants, or for
 // each row or argument. A CASE over the constant text is one the planner folds, so the value turns
-// on what the planner computes. Every target names the same settings and gives the same reason for
-// each, as the CHECKs do.
+// on what the planner computes. A CHECK leaves the row to the server, and an expression
+// function throws or panics; every target names the same settings and gives the same reason.
 const schema = `CREATE TABLE thirds (
   n integer,
   CONSTRAINT planned_third CHECK (n IS NULL OR (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333'),
@@ -40,7 +40,9 @@ const thirdDigits = {
 const undecided = (name: string): string =>
   `${name} database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`
 const expected = [undecided('planned_third'), undecided('row_third')]
-const expressionsExpected = [...expected, undecided('planned_choice')]
+const expressionsExpected = ['PlannedThird', 'RowThird', 'PlannedChoice'].map(
+  (name) => `pgsid: ${name} is unanswered: ${thirdDigits.message} (waits on extraFloatDigits)`,
+)
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
@@ -103,13 +105,15 @@ it('names in TypeScript the settings a value waits on, as the CHECKs computing i
     evaluatePublicThirdsChecks(
       row: object,
     ): readonly { constraint: string; result: { ok: boolean; error?: Failure } }[]
+    validatePublicThirdsChecks(row: object): { ok: boolean }
   }
   expect(
     checks
       .evaluatePublicThirdsChecks({ n: 3 })
       .map(({ constraint, result }) => shown(constraint, result.error!)),
   ).toEqual(expected)
-  type Run = (params?: object) => { ok: boolean; error?: Failure }
+  expect(checks.validatePublicThirdsChecks({ n: 3 })).toMatchObject({ ok: true })
+  type Run = (params?: object) => unknown
   const { plannedThird } = (await import(
     join(root, 'generated/expressions/runtime/thirds/PlannedThird.ts')
   )) as { plannedThird: Run }
@@ -119,11 +123,20 @@ it('names in TypeScript the settings a value waits on, as the CHECKs computing i
   const { plannedChoice } = (await import(
     join(root, 'generated/expressions/runtime/thirds/PlannedChoice.ts')
   )) as { plannedChoice: Run }
-  expect([
-    shown('planned_third', plannedThird().error!),
-    shown('row_third', rowThird({ n: 3 }).error!),
-    shown('planned_choice', plannedChoice().error!),
-  ]).toEqual(expressionsExpected)
+  const thrown = [plannedThird, () => rowThird({ n: 3 }), plannedChoice].map((call) => {
+    try {
+      return call()
+    } catch (error) {
+      return error
+    }
+  }) as { message: string; reason: string; settings: readonly string[] }[]
+  expect(thrown.map((error) => error.message)).toEqual(expressionsExpected)
+  for (const error of thrown)
+    expect(error).toMatchObject({
+      name: 'UnansweredError',
+      reason: thirdDigits.message,
+      settings: ['extraFloatDigits'],
+    })
 }, 120_000)
 
 it('names in Go the settings a value waits on, as the CHECKs computing it do', async () => {
@@ -132,32 +145,39 @@ it('names in Go the settings a value waits on, as the CHECKs computing it do', a
     `package thirds
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
+	"example.com/expression-waits/generated/go/schema/public"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-func shown(name string, err error) string {
-	var database *pgsid.UndecidedDatabase
-	if !errors.As(err, &database) {
-		return fmt.Sprintf("%s %v", name, err)
-	}
-	waits, _ := json.Marshal(database.Waits())
-	return fmt.Sprintf("%s database %s %s", name, waits, database.Reason())
+func unanswered(t *testing.T, call func()) (text string) {
+	defer func() {
+		answer, ok := recover().(pgsid.UnansweredError)
+		if !ok || answer.Reason != ${JSON.stringify(thirdDigits.message)} || len(answer.Settings) != 1 || answer.Settings[0] != "extraFloatDigits" {
+			t.Errorf("panicked with %#v", answer)
+		}
+		text = answer.Error()
+	}()
+	call()
+	return ""
 }
 
 func TestWaits(t *testing.T) {
 	three := int32(3)
-	_, planned := PlannedThird(PlannedThirdParams{})
-	_, row := RowThird(RowThirdParams{N: pgsid.NullFromPtr(&three)})
-	_, choice := PlannedChoice(PlannedChoiceParams{})
-	got := []string{shown("planned_third", planned), shown("row_third", row), shown("planned_choice", choice)}
+	got := []string{
+		unanswered(t, func() { PlannedThird(PlannedThirdParams{}) }),
+		unanswered(t, func() { RowThird(RowThirdParams{N: pgsid.NullFromPtr(&three)}) }),
+		unanswered(t, func() { PlannedChoice(PlannedChoiceParams{}) }),
+	}
 	want := []string{${expressionsExpected.map((line) => JSON.stringify(line)).join(', ')}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+	// The same values in CHECKs are left to the server.
+	if err := public.ValidatePublicThirdsChecks(public.PublicThirdsCheckInput{N: pgsid.KnownCheckValue(three)}); err != nil {
+		t.Fatalf("the CHECKs refuse the row: %v", err)
 	}
 }
 `,
@@ -183,20 +203,21 @@ mod expressions {
     pub mod thirds;
 }
 
-use db::pgsid::ExpressionError;
 use expressions::thirds as e;
 
-fn shown<V: std::fmt::Debug, E: Into<ExpressionError>>(name: &str, result: Result<V, E>) -> String {
-    match result.map_err(Into::into) {
-        Err(ExpressionError::Database { reason, waits }) => format!("{name} database {waits:?} {reason}"),
-        other => format!("{name} {other:?}"),
-    }
+fn unanswered(call: impl FnOnce() + std::panic::UnwindSafe) -> String {
+    let panic = std::panic::catch_unwind(call).unwrap_err();
+    panic.downcast_ref::<String>().unwrap().clone()
 }
 
 fn main() {
-    println!("{}", shown("planned_third", e::planned_third()));
-    println!("{}", shown("row_third", e::row_third(&e::RowThirdParams { n: Some(3) })));
-    println!("{}", shown("planned_choice", e::planned_choice()));
+    println!("{}", unanswered(|| drop(e::planned_third())));
+    println!("{}", unanswered(|| drop(e::row_third(&e::RowThirdParams { n: Some(3) }))));
+    println!("{}", unanswered(|| drop(e::planned_choice())));
+    // The same values in CHECKs are left to the server.
+    let row = db::public::ThirdsCheckInput { n: pgsid::CheckValue::Value(3) };
+    assert!(row.evaluate().iter().all(|check| check.result.is_err()), "{:?}", row.evaluate());
+    assert!(row.validate().is_ok());
 }
 `,
     )

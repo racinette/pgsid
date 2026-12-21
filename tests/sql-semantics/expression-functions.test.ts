@@ -155,6 +155,7 @@ let numeric: (text: string) => unknown
 let uuid: (text: string) => unknown
 let json: (text: string) => unknown
 let queryable: unknown
+let UnansweredError: new (...args: never[]) => Error
 let described: Record<string, unknown>
 let oids: Record<string, { parameters: readonly number[]; value: number }>
 
@@ -261,6 +262,10 @@ sql:
     fromPglite(db: PGlite): unknown
   }
   queryable = fromPglite(db)
+  const { UnansweredError: thrown } = (await import(typescriptRuntimeModule('index'))) as {
+    UnansweredError: typeof UnansweredError
+  }
+  UnansweredError = thrown
 }, 300_000)
 afterAll(async () => {
   await db?.close()
@@ -530,19 +535,20 @@ const int4 = (value: number) => pg.int4.must(value).value
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })
 expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
-if (!result.ok) expectType<'sql' | 'database' | 'unsupported' | 'conversion'>(result.error.kind)
+if (!result.ok) expectType<'sql' | 'conversion'>(result.error.kind)
 const ord = ordered({ a: 'a', b: 'b' })
-if (!ord.ok && ord.error.kind === 'database') expectType<readonly string[]>(ord.error.waits)
+// @ts-expect-error a value left to the database is thrown, not returned
+if (!ord.ok && ord.error.kind === 'database') void ord
+// @ts-expect-error a value the evaluator does not compute is thrown, not returned
+if (!ord.ok && ord.error.kind === 'unsupported') void ord
 // Infallible boolean expression returns its value directly with no Result wrapper.
 expectType<boolean | null>(both({ a: true, b: false }))
 // Narrowed integer expressions carry only their reachable arms and literal SQLSTATE codes.
 const q = quotient({ a: int4(7), b: int4(2) })
 expectType<Result<pg.Int4 | null, SqlError<'22003' | '22012'> | ConversionError>>(q)
 if (!q.ok) {
-  // @ts-expect-error Quotient cannot return UndecidedDatabaseError
-  if (q.error.kind === 'database') void q.error
-  // @ts-expect-error Quotient cannot return UnsupportedError
-  if (q.error.kind === 'unsupported') void q.error
+  // @ts-expect-error Quotient's error has no arm for an unanswered value
+  if (q.error.kind === 'unanswered') void q.error
   if (q.error.kind === 'sql') {
     expectType<'22003' | '22012'>(q.error.code)
     // @ts-expect-error Quotient cannot raise 23514
@@ -649,7 +655,7 @@ void numeric
     ])
   })
 
-  it('leaves a value that depends on the database undecided, for the database', async () => {
+  it('throws for a value that depends on the database', async () => {
     // Under this database's collation planning fails; under another the value is computed.
     expect(await expected('Collated', [{ n: 1 }])).toEqual(
       shown({ ok: false, error: { kind: 'sql', code: '22012' } }),
@@ -659,16 +665,33 @@ void numeric
       ['Ordered', [{ a: 'a', b: 'b' }]],
       ['Upper', [{ name: 'straße' }]],
       ['Collated', [{ n: 1 }]],
-    ] as const)
-      expect({ name, result: actual(name, [...args]) }).toEqual({
-        name,
-        result: shown({ ok: false, error: { kind: 'database' } }),
+    ] as const) {
+      let thrown: unknown
+      try {
+        actual(name, [...args])
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown, name).toBeInstanceOf(UnansweredError)
+      expect(thrown, name).toMatchObject({
+        message: `pgsid: ${name} is unanswered: The value depends on the database or the session.`,
+        function: name,
+        reason: 'The value depends on the database or the session.',
+        settings: [],
+        collation: undefined,
       })
+    }
   })
   it('drops sort keys pinned by a WHERE equality as PostgreSQL does', async () => {
     // With x = 1 in WHERE, PostgreSQL marks ORDER BY x redundant and stops at the first row.
     expect(actual('Pinned', [{ items: [1, 0] }])).toEqual(
       await expected('Pinned', [{ items: [1, 0] }]),
+    )
+  })
+  it('throws for a value the evaluator does not compute, saying so', async () => {
+    const picked = (await fed('Picked', "{ kind: 'Unimplemented' }"))['picked']!
+    expect(() => picked({ n: 1 })).toThrow(
+      'pgsid: Picked is unanswered: The evaluator does not implement the behaviour the value needs.',
     )
   })
   // The evaluator's text handed over in place of what it computes, as one that computed it would.
@@ -678,8 +701,8 @@ void numeric
       'utf8',
     )
     const replaced = generated.replace(
-      /const text = _pgsidExpression\.expressionText\(_checkRust\.\w+\(.*\)\);/u,
-      `const text = _pgsidExpression.expressionText(${text});`,
+      /const text = _pgsidExpression\.expressionText\("\w+", _checkRust\.\w+\(.*\)\);/u,
+      `const text = _pgsidExpression.expressionText("${name}", ${text});`,
     )
     expect(replaced).not.toBe(generated)
     const path = join(root, `generated/expressions/runtime/values/${name}Fed${fedCount++}.ts`)
@@ -881,7 +904,6 @@ const goUndecided: [string, (string | null)[]][] = [
   ['Upper', ['straße']],
   ['Collated', ['1']],
 ]
-const goUnsupported: [string, (string | null)[]][] = []
 const goChosen: [string, (string | null)[], string][] = []
 
 describe('expression functions in Go', () => {
@@ -922,14 +944,6 @@ describe('expression functions in Go', () => {
         undecided: true,
       })
     expect(outcomes).toEqual({ values: 111, errors: 40 })
-    for (const [name, params] of goUnsupported)
-      cases.push({
-        name,
-        params,
-        parameterOids: oids[name]!.parameters,
-        valueOid: oids[name]!.value,
-        unsupported: true,
-      })
     for (const [name, params, code] of goChosen)
       cases.push({
         name,
@@ -974,7 +988,6 @@ type expressionCase struct {
 	Text          *string
 	Code          string
 	Undecided     bool
-	Unsupported   bool
 }
 
 var functions = map[string]any{
@@ -996,17 +1009,13 @@ var unionParameters = map[string]int{"Either": 0}
 func kind(err error) string {
 	var kinds []string
 	var sqlError *pgsid.SQLError
-	var database *pgsid.UndecidedDatabase
-	var unsupported *pgsid.Unsupported
+	var unanswered pgsid.UnansweredError
 	var conversion *pgsid.ConversionError
 	if errors.As(err, &sqlError) {
 		kinds = append(kinds, "sql")
 	}
-	if errors.As(err, &database) {
-		kinds = append(kinds, "database")
-	}
-	if errors.As(err, &unsupported) {
-		kinds = append(kinds, "unsupported")
+	if errors.As(err, &unanswered) {
+		kinds = append(kinds, "unanswered")
 	}
 	if errors.As(err, &conversion) {
 		kinds = append(kinds, "conversion")
@@ -1024,6 +1033,21 @@ func texts(values []*string) []any {
 		}
 	}
 	return shown
+}
+
+// What a function returns, or what it panics with for a value it does not answer; any other panic
+// goes on.
+func called(function reflect.Value, params reflect.Value) (results []reflect.Value, unanswered *pgsid.UnansweredError) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			answer, ok := recovered.(pgsid.UnansweredError)
+			if !ok {
+				panic(recovered)
+			}
+			unanswered = &answer
+		}
+	}()
+	return function.Call([]reflect.Value{params}), nil
 }
 
 func TestExpressions(t *testing.T) {
@@ -1050,23 +1074,24 @@ func TestExpressions(t *testing.T) {
 				t.Fatalf("%s: parameter %d: %v", c.Name, i+1, err)
 			}
 		}
-		results := function.Call([]reflect.Value{params})
+		results, unanswered := called(function, params)
+		if c.Undecided {
+			want := pgsid.UnansweredError{Function: c.Name, Reason: "The value depends on the database or the session."}
+			if unanswered == nil || !reflect.DeepEqual(*unanswered, want) || unanswered.Error() != "pgsid: "+c.Name+" is unanswered: "+want.Reason {
+				t.Errorf("%s %v: got %v, %v; want a panic with %v", c.Name, texts(c.Params), results, unanswered, want)
+			}
+			continue
+		}
+		if unanswered != nil {
+			t.Errorf("%s %v: %v", c.Name, texts(c.Params), unanswered)
+			continue
+		}
 		value := results[0].Interface()
 		var err error
 		if len(results) > 1 {
 			err, _ = results[1].Interface().(error)
 		}
 		switch {
-		case c.Undecided:
-			var database *pgsid.UndecidedDatabase
-			if kind(err) != "database" || !errors.As(err, &database) || database.Reason() == "" || len(database.Waits()) != 0 || err.Error() != "pgsid: "+database.Reason() {
-				t.Errorf("%s %v: got %v, %v; want undecided", c.Name, texts(c.Params), value, err)
-			}
-		case c.Unsupported:
-			var unsupported *pgsid.Unsupported
-			if kind(err) != "unsupported" || !errors.As(err, &unsupported) || unsupported.Reason() == "" || err.Error() != "pgsid: "+unsupported.Reason() {
-				t.Errorf("%s %v: got %v, %v; want not computed", c.Name, texts(c.Params), value, err)
-			}
 		case c.Code != "":
 			var sqlError *pgsid.SQLError
 			if kind(err) != "sql" || !errors.As(err, &sqlError) || sqlError.SQLState() != c.Code || err.Error() != sqlError.Message()+" (SQLSTATE "+c.Code+")" {
@@ -1188,6 +1213,12 @@ func TestFailureValues(t *testing.T) {
 	if _, ok := check.(pgsid.ExpressionFailure); !ok {
 		t.Error("a SQL error is no expression failure")
 	}
+	// Only a CHECK reports a value left to the database; an expression function panics for one.
+	for _, check := range []pgsid.CheckFailure{database, pgsid.NewUnsupported("not computed")} {
+		if _, ok := check.(pgsid.ExpressionFailure); ok {
+			t.Errorf("%T passes for an expression's failure", check)
+		}
+	}
 }
 `,
     )
@@ -1199,7 +1230,7 @@ func TestFailureValues(t *testing.T) {
     })
 
     // Handling an unreachable SQLSTATE or failure arm in Go fails to compile.
-    const badSnippets: [string, string][] = [
+    const badSnippets: [string, string, string][] = [
       [
         'unreachable SQLSTATE on Quotient',
         `package values
@@ -1210,17 +1241,19 @@ func badCode(err QuotientFailure) {
 	}
 }
 `,
+        'err (variable of interface type QuotientFailure) cannot have dynamic type *db.SQLError23514 ',
       ],
       [
-        'unreachable UndecidedDatabase arm on Quotient',
+        'an arm for a value left to the database on Ordered',
         `package values
-import pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
-func badArm(err QuotientFailure) {
+import pgsid "github.com/racinette/pgsid/go"
+func badArm(err OrderedFailure) {
 	switch err.(type) {
-	case *pgsiddb.UndecidedDatabase:
+	case *pgsid.UndecidedDatabase:
 	}
 }
 `,
+        'err (variable of interface type OrderedFailure) cannot have dynamic type *pgsid.UndecidedDatabase ',
       ],
       [
         'unreachable SQLSTATE 22012 on Sum',
@@ -1232,9 +1265,10 @@ func badSumCode(err SumFailure) {
 	}
 }
 `,
+        'err (variable of interface type SumFailure) cannot have dynamic type *db.SQLError22012 ',
       ],
     ]
-    for (const [label, snippet] of badSnippets) {
+    for (const [label, snippet, message] of badSnippets) {
       const badFile = join(root, 'generated/go/expressions/values/bad_compile_test.go')
       await writeFile(badFile, snippet)
       try {
@@ -1249,10 +1283,10 @@ func badSumCode(err SumFailure) {
             },
           },
         ).then(
-          () => false,
-          () => true,
+          () => 'compiled',
+          (error: { stdout: string; stderr: string }) => error.stdout + error.stderr,
         )
-        expect(failed, `expected Go compile error for: ${label}`).toBe(true)
+        expect(failed, `expected Go compile error for: ${label}`).toContain(message)
       } finally {
         await rm(badFile, { force: true })
       }

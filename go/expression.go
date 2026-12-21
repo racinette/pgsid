@@ -10,8 +10,8 @@ type CheckFailure interface {
 	isCheckFailure()
 }
 
-// ExpressionFailure is why an expression function has no value: *SQLError, *UndecidedDatabase,
-// *Unsupported or *ConversionError.
+// ExpressionFailure is why an expression function returns no value: *SQLError or *ConversionError.
+// Where the value cannot be computed here, the function panics with an UnansweredError.
 //
 //sumtype:decl
 type ExpressionFailure interface {
@@ -38,8 +38,33 @@ func (e *SQLError) Message() string      { return e.message }
 func (e *SQLError) isCheckFailure()      {}
 func (e *SQLError) isExpressionFailure() {}
 
-// UndecidedDatabase is a value only the database can compute, because it depends on the database
-// or the session, such as the collation's order of texts: why, and the declarable settings it
+// UnansweredError is what a function panics with for a value that cannot be computed here:
+// PostgreSQL has an answer, or an error, that this module cannot give.
+type UnansweredError struct {
+	// The SQL function, or the expression.
+	Function string
+	Reason   string
+	// The settings the answer waits on, if any.
+	Settings []string
+	// The collation whose part the answer waits on, and the part, if any: "order", "character
+	// type" or "regex character profile".
+	Collation, CollationPart string
+}
+
+func (e UnansweredError) Error() string {
+	waits := append([]string(nil), e.Settings...)
+	if e.CollationPart != "" {
+		waits = append(waits, "the "+e.CollationPart+" of collation \""+e.Collation+"\"")
+	}
+	text := "pgsid: " + e.Function + " is unanswered: " + e.Reason
+	if len(waits) > 0 {
+		text += " (waits on " + strings.Join(waits, ", ") + ")"
+	}
+	return text
+}
+
+// UndecidedDatabase is a CHECK's value that only the database can compute, because it depends on the
+// database or the session, such as the collation's order of texts: why, and the declarable settings it
 // waits on, if any.
 type UndecidedDatabase struct {
 	reason string
@@ -63,11 +88,10 @@ func (e *UndecidedDatabase) Error() string {
 func (e *UndecidedDatabase) Reason() string { return e.reason }
 
 // Waits returns a copy, so a caller cannot change the failure it was given.
-func (e *UndecidedDatabase) Waits() []string      { return append([]string(nil), e.waits...) }
-func (e *UndecidedDatabase) isCheckFailure()      {}
-func (e *UndecidedDatabase) isExpressionFailure() {}
+func (e *UndecidedDatabase) Waits() []string { return append([]string(nil), e.waits...) }
+func (e *UndecidedDatabase) isCheckFailure() {}
 
-// Unsupported is a value the evaluator does not support computing, saying what. Only the
+// Unsupported is a CHECK's value the evaluator does not support computing, saying what. Only the
 // database can then compute it.
 type Unsupported struct{ reason string }
 
@@ -79,10 +103,9 @@ func NewUnsupported(reason string) *Unsupported {
 	return &Unsupported{reason: reason}
 }
 
-func (e *Unsupported) Error() string        { return "pgsid: " + e.reason }
-func (e *Unsupported) Reason() string       { return e.reason }
-func (e *Unsupported) isCheckFailure()      {}
-func (e *Unsupported) isExpressionFailure() {}
+func (e *Unsupported) Error() string   { return "pgsid: " + e.reason }
+func (e *Unsupported) Reason() string  { return e.reason }
+func (e *Unsupported) isCheckFailure() {}
 
 // ConversionError is a parameter or value its Go type cannot carry, failing as pgx would fail
 // it, with the error that refused it.

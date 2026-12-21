@@ -5,4 +5,4 @@ export type NextEventIdParams = {
     "id": _PgsidPg.Int8 | null;
 };
 export type NextEventIdValue = _PgsidPg.Int8 | null;
-export type NextEventIdError = pgsid.SqlError<"22003"> | pgsid.UnsupportedError;
+export type NextEventIdError = pgsid.SqlError<"22003">;

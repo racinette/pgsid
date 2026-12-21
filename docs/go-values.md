@@ -186,25 +186,22 @@ The lower bounds PostgreSQL keeps for each dimension are not part of the value.
 ## Expression failures
 
 An expression function returns its value and a failure, which is nil, and
-compares equal to nil, when the value is computed. A failure is one of four
+compares equal to nil, when the value is computed. A failure is one of two
 kinds, each a type of its own that a type assertion or unwrapping tells apart,
 and no type outside the package can be one: the SQL error the server raises,
-with its SQLSTATE and message; a value only the database can compute, saying
-why and naming the declarable settings it waits on; a value the evaluator does
-not support, saying what; or a conversion failure, wrapping the error that
-refused the value. A conversion fails as pgx would: a NULL where the analysis
+with its SQLSTATE and message, or a conversion failure, wrapping the error that
+refused the value. A value that cannot be computed here panics, naming the
+expression, the reason and the declarable settings it waits on. A conversion fails as pgx would: a NULL where the analysis
 proves the value present, a text pgx cannot read into the value's type, an
 array whose number of dimensions its declaration does not allow, a ragged
-array parameter, or a parameter pgx cannot send. The four kinds are the runtime
+array parameter, or a parameter pgx cannot send. Both kinds are the runtime
 package's. An expression that can fail in only some of these ways returns an
 interface of the project's own package that only those failures satisfy: an
 error of one SQLSTATE is a type of that package, and a kind of the runtime
 package is held there in a type of the same name that embeds it and unwraps to
 it, since Go lets a package seal an interface over its own types only. A failure's fields are unexported and set only by
 its constructor, which panics on a value that would mean nothing, such as a
-SQLSTATE that is not five digits or capital letters or an undecided value
-without a reason; the settings it waits on are copied in and out, so a failure
-does not change once made.
+SQLSTATE that is not five digits or capital letters.
 
 ## CHECK results
 
@@ -218,8 +215,7 @@ map, pointer or interface given as a value is NULL, as pgx sends it, and a
 nullable value converts from its null wrapper, or from a pointer. Each check's result names the table or domain that owns it and its
 constraint, and is either its value, true, false or NULL in the null wrapper,
 with a failure that is nil and compares equal to nil, or no value and one
-failure of the first three expression failure kinds: the SQL error the server
-raises, a check only the database decides, saying why and naming the
+failure of three kinds: the SQL error the server raises, a check only the database decides, saying why and naming the
 declarable settings it waits on, or one the evaluator does not support, saying
 what. A supplied value its Go type holds but no server input reads, such as a
 polygon without points, fails the whole evaluation instead: the evaluation

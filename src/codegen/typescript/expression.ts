@@ -166,8 +166,6 @@ function typescriptErrorTypeNode(outcome: ExpressionOutcomeSummary): ts.TypeNode
     const codeType = codeNodes.length === 1 ? codeNodes[0]! : factory.createUnionTypeNode(codeNodes)
     arms.push(pgsidRef('SqlError', [codeType]))
   }
-  if (outcome.database) arms.push(pgsidRef('UndecidedDatabaseError'))
-  if (outcome.unsupported) arms.push(pgsidRef('UnsupportedError'))
   if (outcome.conversion) arms.push(pgsidRef('ConversionError'))
   return arms.length === 1 ? arms[0]! : factory.createUnionTypeNode(arms)
 }
@@ -207,8 +205,6 @@ function declaredFailureFunction(
         ),
       ),
     )
-  if (outcome.database) declared.push(is(kind, 'database'))
-  if (outcome.unsupported) declared.push(is(kind, 'unsupported'))
   if (outcome.conversion) declared.push(is(kind, 'conversion'))
   return factory.createFunctionDeclaration(
     undefined,
@@ -513,12 +509,14 @@ export function renderTypescriptExpressionArtifacts(
       inputs,
     )
   // The call of an entry, its text read as the server would send it, and where the entry's value
-  // may name settings it waits on, the call giving the requirement code that names them.
+  // may name settings it waits on, the call giving the requirement code that names them. A value
+  // the evaluator does not answer is thrown under the expression's name.
   const textOf = (
     called: { entryName: string; requirementEntryName?: string },
     inputs: ts.Expression[],
   ): ts.Expression =>
     factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
+      factory.createStringLiteral(analysis.query.name),
       entryCall(called.entryName, inputs),
       ...(called.requirementEntryName
         ? [

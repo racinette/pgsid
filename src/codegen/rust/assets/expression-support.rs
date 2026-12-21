@@ -2,9 +2,9 @@ fn expression_type(oid: u32, name: &str, schema: &str, kind: postgres_types::Kin
     postgres_types::Type::from_oid(oid).unwrap_or_else(|| postgres_types::Type::new(name.to_owned(), oid, kind, schema.to_owned()))
 }
 
-fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
+fn expression_bytes(name: &str, value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
     if !matches!(value.encode_format(ty), postgres_types::Format::Binary) {
-        return Err(ExpressionError::Unsupported { reason: "The evaluator reads this parameter only in binary.".to_owned() });
+        ::pgsid::unanswered(name, "The evaluator reads this parameter only in binary.", &[], None);
     }
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
@@ -14,9 +14,9 @@ fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_ty
 }
 
 // The bytes of the text a value is sent as, which the server converts before its input reads them.
-fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
+fn expression_text(name: &str, value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<::pgsid::evaluator::checkruntime::ByteaValue, ExpressionError> {
     if !matches!(value.encode_format(ty), postgres_types::Format::Text) {
-        return Err(ExpressionError::Unsupported { reason: "The evaluator reads this parameter only as text.".to_owned() });
+        ::pgsid::unanswered(name, "The evaluator reads this parameter only as text.", &[], None);
     }
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
@@ -25,9 +25,10 @@ fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_typ
     }
 }
 
-// A value only the database decides says why and names the declarable settings it waits on, as a
-// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
-fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<V, ExpressionError> {
+// The value of the expression named. A value the evaluator does not answer panics, saying why and
+// naming the settings it waits on, where the evaluation tells them through the requirement code
+// given.
+fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_types::Type, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<V, ExpressionError> {
     let raw: Option<Vec<u8>> = match value {
         ::pgsid::evaluator::checkruntime::ByteaValue::Value(bytes) => Some(bytes),
         ::pgsid::evaluator::checkruntime::ByteaValue::Null => None,
@@ -41,23 +42,23 @@ fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, 
             return Err(ExpressionError::Sql(SqlError::new(code, expression_message(error))));
         }
         ::pgsid::evaluator::checkruntime::ByteaValue::Unimplemented => {
-            return Err(ExpressionError::Unsupported { reason: "The evaluator does not implement the behaviour the value needs.".to_owned() })
+            ::pgsid::unanswered(name, "The evaluator does not implement the behaviour the value needs.", &[], None)
         }
         _ => {
             let reason = requirement();
-            return Err(ExpressionError::Database {
-                waits: ::pgsid::evaluator::checkruntime::check_requirement_waits(reason)
-                    .into_iter()
-                    .filter_map(|wait| match wait {
-                        ::pgsid::evaluator::checkruntime::TextValue::Value(name) => Some(name),
-                        _ => None,
-                    })
-                    .collect(),
-                reason: match ::pgsid::evaluator::checkruntime::check_requirement_message(reason) {
-                    ::pgsid::evaluator::checkruntime::TextValue::Value(message) => message.trim_end().to_owned(),
-                    _ => "The value depends on the database or the session.".to_owned(),
-                },
-            })
+            // The evaluator names a setting by its configuration key, which ends in the setting's name.
+            let waits: Vec<String> = ::pgsid::evaluator::checkruntime::check_requirement_waits(reason)
+                .into_iter()
+                .filter_map(|wait| match wait {
+                    ::pgsid::evaluator::checkruntime::TextValue::Value(key) => Some(key),
+                    _ => None,
+                })
+                .collect();
+            let settings: Vec<&str> = waits.iter().filter_map(|key| key.rsplit('.').next()).collect();
+            match ::pgsid::evaluator::checkruntime::check_requirement_message(reason) {
+                ::pgsid::evaluator::checkruntime::TextValue::Value(message) => ::pgsid::unanswered(name, message.trim_end(), &settings, None),
+                _ => ::pgsid::unanswered(name, "The value depends on the database or the session.", &settings, None),
+            }
         }
     };
     V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
@@ -75,6 +76,6 @@ fn expression_message(error: ::pgsid::evaluator::checkruntime::SqlError) -> Stri
     ::pgsid::evaluator::checkruntime::sql_error_message(error).message.to_owned()
 }
 
-fn expression_read(value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<(), ExpressionError> {
-    expression_value::<Option<Vec<u8>>>(&postgres_types::Type::BYTEA, value, requirement).map(|_| ())
+fn expression_read(name: &str, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<(), ExpressionError> {
+    expression_value::<Option<Vec<u8>>>(name, &postgres_types::Type::BYTEA, value, requirement).map(|_| ())
 }

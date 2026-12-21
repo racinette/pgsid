@@ -1,6 +1,7 @@
 use pgsid::{
-    ArrayNulls, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits, RegexCharacterProfile,
-    ServerEncoding, TimeZone, XpathPowerOfTenBits,
+    context, ArrayNulls, Collation, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits,
+    HasArrayNulls, HasDateStyle, HasTimeZone, RegexCharacterProfile, ServerEncoding, Settings,
+    TimeZone, XpathPowerOfTenBits,
 };
 
 // Each setting is a constant of its own type.
@@ -50,4 +51,77 @@ fn a_constructor_refuses_what_the_setting_cannot_hold() {
 #[test]
 fn the_version_constant_is_the_manifest_version() {
     assert_eq!(pgsid::VERSION, env!("CARGO_PKG_VERSION"));
+}
+
+fn clock(context: &(impl HasTimeZone + HasDateStyle)) -> String {
+    format!("{} {}", context.time_zone(), context.date_style().format)
+}
+
+fn zone(context: impl HasTimeZone) -> String {
+    context.time_zone().to_string()
+}
+
+#[test]
+fn a_context_has_the_settings_listed_in_any_order() {
+    let two = context! { time_zone: TIME_ZONE, date_style: DATE_STYLE };
+    let more = context! {
+        array_nulls: ARRAY_NULLS,
+        date_style: DATE_STYLE,
+        time_zone: TimeZone::new(String::from("UTC")).unwrap(),
+    };
+    assert_eq!(clock(&two), "Europe/Paris ISO");
+    assert_eq!(clock(&more), "UTC ISO");
+    assert!(more.array_nulls().get());
+    // A value may be a variable of its setting's name.
+    let time_zone = TIME_ZONE;
+    assert_eq!(zone(context! { time_zone: time_zone }), "Europe/Paris");
+    // One setting is a context, as are a reference to a context and a trait object of one.
+    assert_eq!(zone(TIME_ZONE), "Europe/Paris");
+    assert_eq!(zone(&two), "Europe/Paris");
+    assert_eq!(zone(&more as &dyn HasTimeZone), "UTC");
+}
+
+#[test]
+fn settings_are_each_optional() {
+    let assumed = Settings { time_zone: Some(TIME_ZONE), strict: true, ..Settings::default() };
+    assert_eq!(assumed.time_zone, Some(TIME_ZONE));
+    assert_eq!(assumed.server_encoding, None);
+    assert!(assumed.strict && !Settings::default().strict);
+}
+
+#[test]
+fn c_and_posix_are_whole_collations() {
+    for (collation, name) in [(Collation::C, "C"), (Collation::POSIX, "POSIX")] {
+        assert_eq!(collation.name, name);
+        assert!(!collation.is_default && collation.deterministic);
+        assert_eq!(collation.order.unwrap().as_str(), "C");
+        assert_eq!(collation.character_type.unwrap().as_str(), "C");
+        // The parts are written as they are, so what a constructor refuses is not in them.
+        let profile = collation.regex_character_profile.unwrap();
+        assert_eq!(
+            RegexCharacterProfile::new(profile.ranges().to_vec(), profile.cases().to_vec()),
+            Ok(profile)
+        );
+    }
+}
+
+#[test]
+fn an_unanswered_call_panics_with_what_it_waits_on() {
+    let text = |call: fn()| {
+        *std::panic::catch_unwind(call).unwrap_err().downcast::<String>().unwrap()
+    };
+    assert_eq!(
+        text(|| pgsid::unanswered("sin(double precision)", "It is not implemented.", &[], None)),
+        "pgsid: sin(double precision) is unanswered: It is not implemented."
+    );
+    assert_eq!(
+        text(|| pgsid::unanswered(
+            "lower(text)",
+            "It is not implemented.",
+            &["serverEncoding"],
+            Some(("en_US.utf8", "character type")),
+        )),
+        "pgsid: lower(text) is unanswered: It is not implemented. \
+         (waits on serverEncoding, the character type of collation \"en_US.utf8\")"
+    );
 }

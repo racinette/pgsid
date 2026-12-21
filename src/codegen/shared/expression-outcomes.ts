@@ -171,10 +171,10 @@ export const hasSqlError = (
 ): boolean => outcome.openSqlError || outcome.sqlCodes.length > 0
 
 export const isFallibleOutcome = (outcome: ExpressionOutcomeSummary): boolean =>
-  hasSqlError(outcome) || outcome.database || outcome.unsupported || outcome.conversion
+  hasSqlError(outcome) || outcome.conversion
 
 export const isFullyOpenOutcome = (outcome: ExpressionOutcomeSummary): boolean =>
-  outcome.openSqlError && outcome.database && outcome.unsupported && outcome.conversion
+  outcome.openSqlError && outcome.conversion
 
 export const openExpressionOutcome = (): ExpressionOutcomeSummary => ({
   value: true,
