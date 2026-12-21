@@ -30,6 +30,13 @@ export interface ReplayResult {
   code?: string
   fields?: string[]
   rows?: unknown[]
+  /** The parameter and result types describeQuery answered, for a describe call. */
+  described?: {
+    queryParams: { dataTypeID: number }[]
+    resultFields: { name: string; dataTypeID: number }[]
+  }
+  /** An exception PGlite caught and dropped during the statement. */
+  dropped?: string | null
 }
 
 export interface ReplaySession {
@@ -41,6 +48,10 @@ export interface ReplaySession {
   reboot(): Promise<void>
   /** How many kills the watchdog performed, with the SQL that caused each. */
   readonly killedSql: readonly string[]
+  /** Every statement during which PGlite dropped an exception, with the exception. */
+  readonly droppedAt: readonly { sql: string; error: string }[]
+  /** How many instances have booted; a change means the database was lost. */
+  readonly generation: number
   /** A PGlite-shaped shim over query(), for snapshotCatalog. */
   asPGlite(): PGlite
   close(): Promise<void>
@@ -54,7 +65,9 @@ export async function createReplaySession(): Promise<ReplaySession> {
   let booting: Promise<void> | null = null
   let nextId = 0
   let closed = false
+  let generation = 0
   const killedSql: string[] = []
+  const droppedAt: { sql: string; error: string }[] = []
   interface Pending {
     resolve(r: ReplayResult): void
     timer: NodeJS.Timeout
@@ -63,14 +76,20 @@ export async function createReplaySession(): Promise<ReplaySession> {
   const pending = new Map<number, Pending>()
 
   const spawn = (): Promise<void> => {
-    const c = fork(childPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+    // Catalog rows carry int8 values as BigInt, which only the advanced encoding sends.
+    const c = fork(childPath, [], {
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      serialization: 'advanced',
+    })
     child = c
+    generation++
     c.on('message', (m: { ready?: boolean; id?: number } & ReplayResult) => {
       if (m.ready || m.id === undefined) return
       const p = pending.get(m.id)
       if (!p) return
       pending.delete(m.id)
       clearTimeout(p.timer)
+      if (m.dropped) droppedAt.push({ sql: p.sql, error: m.dropped })
       p.resolve(m)
     })
     c.on('exit', () => {
@@ -100,9 +119,9 @@ export async function createReplaySession(): Promise<ReplaySession> {
     return child!
   }
 
-  const call = async (
+  const send = async (
     sql: string,
-    op: 'query' | 'exec',
+    op: 'query' | 'exec' | 'describe',
     timeoutMs: number,
     params?: unknown[],
   ): Promise<ReplayResult> => {
@@ -134,6 +153,21 @@ export async function createReplaySession(): Promise<ReplaySession> {
     })
   }
 
+  // The instance runs one statement at a time whatever is sent, so a timer
+  // started for a statement still waiting its turn would charge it for every
+  // statement ahead of it.
+  let queue: Promise<unknown> = Promise.resolve()
+  const call = (
+    sql: string,
+    op: 'query' | 'exec' | 'describe',
+    timeoutMs: number,
+    params?: unknown[],
+  ): Promise<ReplayResult> => {
+    const turn = queue.then(() => send(sql, op, timeoutMs, params))
+    queue = turn
+    return turn
+  }
+
   await ready()
 
   return {
@@ -151,6 +185,12 @@ export async function createReplaySession(): Promise<ReplaySession> {
     get killedSql() {
       return killedSql
     },
+    get droppedAt() {
+      return droppedAt
+    },
+    get generation() {
+      return generation
+    },
     asPGlite(): PGlite {
       const failure = (r: ReplayResult, fallback: string): Error =>
         Object.assign(new Error(r.error ?? fallback), r.code ? { code: r.code } : {})
@@ -163,6 +203,11 @@ export async function createReplaySession(): Promise<ReplaySession> {
         const r = await call(sql, 'exec', DEFAULT_TIMEOUT_MS)
         if (!r.ok) throw failure(r, 'replay exec failed')
         return []
+      }
+      const describeQuery = async (sql: string) => {
+        const r = await call(sql, 'describe', DEFAULT_TIMEOUT_MS)
+        if (!r.ok || !r.described) throw failure(r, 'replay describe failed')
+        return r.described
       }
       const transaction = async <T>(
         body: (tx: {
@@ -186,7 +231,7 @@ export async function createReplaySession(): Promise<ReplaySession> {
           throw error
         }
       }
-      return { query, exec, transaction } as unknown as PGlite
+      return { query, exec, describeQuery, transaction } as unknown as PGlite
     },
     async close() {
       closed = true
