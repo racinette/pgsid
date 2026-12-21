@@ -11,7 +11,7 @@ import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinemen
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const updateEventParamsSchema = z.object({
     "payload": z.custom<globalThis.NonNullable<UpdateEventParams["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
-    "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
+    "note": z.custom<globalThis.NonNullable<UpdateEventParams["note"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeText(value, "note")), { error: "Expected a value for note" }).nullable(),
     "id": z.custom<globalThis.NonNullable<UpdateEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const updateEventRowSchema = z.object({

@@ -171,25 +171,30 @@ describe('TypeScript range codecs', () => {
     await writeFile(
       join(root, 'usage.ts'),
       `import type { GetSpanRow } from './generated/types/spans/GetSpan.js'
+import { pg } from '@pgsid/runtime'
 declare function expectType<T>(value: T): void
 declare const row: GetSpanRow
 type Bound<T> = { readonly value: T; readonly inclusive: boolean } | null
 type Range<T> =
   | { readonly empty: true }
   | { readonly empty: false; readonly lower: Bound<T>; readonly upper: Bound<T> }
-expectType<Range<number> | null>(row.small)
-expectType<Range<bigint> | null>(row.wide)
-expectType<Range<number>[] | null>(row.smalls)
-expectType<(Range<number> | null)[] | null>(row.list)
-const small: GetSpanRow['small'] = {} as Range<number> | null
-const open: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: 2, inclusive: false } }
+// A bound is its subtype's value, which its type object makes.
+const int4 = (value: number) => pg.int4.must(value).value
+expectType<Range<pg.Int4> | null>(row.small)
+expectType<Range<pg.Int8> | null>(row.wide)
+expectType<Range<pg.Int4>[] | null>(row.smalls)
+expectType<(Range<pg.Int4> | null)[] | null>(row.list)
+const small: GetSpanRow['small'] = {} as Range<pg.Int4> | null
+const open: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: int4(2), inclusive: false } }
+// @ts-expect-error A bound of an int4 range is an int4, not a bare number.
+const bareNumber: GetSpanRow['small'] = { empty: false, lower: null, upper: { value: 2, inclusive: false } }
 // @ts-expect-error An unbounded side has no inclusivity.
 const inclusive: GetSpanRow['small'] = { empty: false, lower: { value: null, inclusive: true }, upper: null }
 // @ts-expect-error A present bound states its inclusivity.
-const bare: GetSpanRow['small'] = { empty: false, lower: { value: 1 }, upper: null }
+const bare: GetSpanRow['small'] = { empty: false, lower: { value: int4(1) }, upper: null }
 // @ts-expect-error The former flat shape is not a range.
-const flat: GetSpanRow['small'] = { empty: false, lower: 1, upper: 2, lowerInclusive: true, upperInclusive: false }
-void [small, open, inclusive, bare, flat]
+const flat: GetSpanRow['small'] = { empty: false, lower: int4(1), upper: int4(2), lowerInclusive: true, upperInclusive: false }
+void [small, open, bareNumber, inclusive, bare, flat]
 `,
     )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')

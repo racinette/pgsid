@@ -148,8 +148,12 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(artifacts['/generated/public/domains.ts']).toContain(
       'readonly "__pgType": "public.event_id";',
     )
+    // A domain over int8 is the runtime's int8 value with the domain's brands.
     expect(artifacts['/generated/public/domains.ts']).toContain(
-      'export type DefaultEventId = bigint &',
+      'import type { pg as _PgsidPg } from "@pgsid/runtime";',
+    )
+    expect(artifacts['/generated/public/domains.ts']).toContain(
+      'export type DefaultEventId = _PgsidPg.Int8 &',
     )
     const checks = artifacts['/generated/public/checks.ts']!
     expect(checks).toContain('evaluatePublicEventIdDomainChecks')
@@ -183,7 +187,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(tables.match(/"id"/gu)).toHaveLength(2)
     expect(tables).toContain('export type EventLabels = helpers.TableTypes<')
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventLabels = helpers.TableTypes<{ "id": bigint; "label": string; }, never, never>;',
+      'export type EventLabels = helpers.TableTypes<{ "id": _PgsidPg.Int8; "label": string; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
       'export type EventKinds = helpers.TableTypes<{ "kind": _PgsidJson<string> | null; }, never, never>;',

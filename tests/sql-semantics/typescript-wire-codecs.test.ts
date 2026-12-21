@@ -230,16 +230,19 @@ import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from '@
 import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
+import { pg as pgsidPg } from '@pgsid/runtime'
+// An integer parameter takes its type's value, which its type object makes.
+const id = pgsidPg.int4.must(1)
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
-  const read = await getWire(fromPg(pool), { id: 1 })
+  const read = await getWire(fromPg(pool), { id })
   if (!read.ok) return read.error.kind
   const row = read.value
-  await getWire(fromPg(client), { id: 1 })
-  await db.transaction(async (tx) => getWire(fromPglite(tx), { id: 1 }))
+  await getWire(fromPg(client), { id })
+  await db.transaction(async (tx) => getWire(fromPglite(tx), { id }))
   // @ts-expect-error a driver needs its adapter
-  await getWire(pool, { id: 1 })
+  await getWire(pool, { id })
   const wide: bigint | null | undefined = row?.wide
-  const again = await getWire(fromPglite(db), { id: 1 })
+  const again = await getWire(fromPglite(db), { id })
   const bytes: Uint8Array | null | undefined = again.ok ? again.value?.bytes : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
   const parsed = row?.binary_document?.value()

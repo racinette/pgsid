@@ -157,9 +157,11 @@ describe('TypeScript scalar codecs', () => {
       `import { getShape } from './generated/runtime/shapes/GetShape.js'
 import type { Shapes } from './generated/schema/public/tables.js'
 import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { pg } from '@pgsid/runtime'
 declare const db: Parameters<typeof getShape>[0]
 export async function usage() {
-  const read = await getShape(db, { id: 1 })
+  // An integer parameter takes its type's value, which its type object makes.
+  const read = await getShape(db, { id: pg.int4.must(1) })
   const row = read.ok ? read.value : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
   const text: string | undefined = row?.document?.text

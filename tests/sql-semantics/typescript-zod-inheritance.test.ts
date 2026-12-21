@@ -286,14 +286,17 @@ withPChecks(pUpdateSchema)
     await writeFile(
       join(root, 'tables-usage.ts'),
       `import type { P } from './generated/schema/public/tables.js'
-export const read: P['select'] = { id: 1, k: null, v: 5, d: null }
-export const kept: P['select'] = { id: 2, k: 'z', v: 50, d: null }
+import { pg } from '@pgsid/runtime'
+// An integer is its type's value, which its type object makes.
+const int4 = (value: number) => pg.int4.must(value).value
+export const read: P['select'] = { id: int4(1), k: null, v: int4(5), d: null }
+export const kept: P['select'] = { id: int4(2), k: 'z', v: int4(50), d: null }
 export const cleared: P['update'] = { k: null }
 export const changed: P['update'] = { k: 'z' }
 // @ts-expect-error The table's own NOT NULL binds the row an INSERT stores.
-export const unset: P['insert'] = { id: 1, k: null }
+export const unset: P['insert'] = { id: int4(1), k: null }
 // @ts-expect-error The table's own NO INHERIT check binds the row an INSERT stores.
-export const outside: P['insert'] = { id: 1, k: 'z' }
+export const outside: P['insert'] = { id: int4(1), k: 'z' }
 `,
     )
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')

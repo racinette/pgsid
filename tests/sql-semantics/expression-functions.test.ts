@@ -522,8 +522,11 @@ import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
 import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
+import { pg } from '@pgsid/runtime'
 import type { ConversionError, ExpressionError, Result, SqlError } from '@pgsid/runtime/queryable'
 declare function expectType<T>(value: T): void
+// An integer parameter takes its type's value, which its type object makes.
+const int4 = (value: number) => pg.int4.must(value).value
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })
 expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
@@ -533,8 +536,8 @@ if (!ord.ok && ord.error.kind === 'database') expectType<readonly string[]>(ord.
 // Infallible boolean expression returns its value directly with no Result wrapper.
 expectType<boolean | null>(both({ a: true, b: false }))
 // Narrowed integer expressions carry only their reachable arms and literal SQLSTATE codes.
-const q = quotient({ a: 7, b: 2 })
-expectType<Result<number | null, SqlError<'22003' | '22012'> | ConversionError>>(q)
+const q = quotient({ a: int4(7), b: int4(2) })
+expectType<Result<pg.Int4 | null, SqlError<'22003' | '22012'> | ConversionError>>(q)
 if (!q.ok) {
   // @ts-expect-error Quotient cannot return UndecidedDatabaseError
   if (q.error.kind === 'database') void q.error
@@ -546,13 +549,13 @@ if (!q.ok) {
     if (q.error.code === '23514') void q.error
   }
 }
-const s = sum({ a: 1, b: 2 })
+const s = sum({ a: int4(1), b: int4(2) })
 if (!s.ok && s.error.kind === 'sql') {
   expectType<'22003'>(s.error.code)
   // @ts-expect-error Sum cannot raise 22012
   if (s.error.code === '22012') void s.error
 }
-expectType<Result<string, ExpressionError>>(picked({ n: 1 }))
+expectType<Result<string, ExpressionError>>(picked({ n: int4(1) }))
 // The SQLSTATEs the server raises inside the jsonpath executor and jsonb_set are declared ones.
 type QueriedCode = Extract<QueriedError, { kind: 'sql' }>['code']
 expectType<QueriedCode>('22012')
@@ -560,12 +563,14 @@ expectType<QueriedCode>('22031')
 expectType<QueriedCode>('22033')
 expectType<QueriedCode>('22038')
 expectType<Extract<ReplacedError, { kind: 'sql' }>['code']>('22023')
-expectType<Result<number | null, ExpressionError>>(positional(5, 7))
+expectType<Result<pg.Int4 | null, ExpressionError>>(positional(int4(5), int4(7)))
 expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label({ mood: 'calm' }))
 // @ts-expect-error a numeric is the numeric module's value, not its text
 discounted({ price: '1', rate: null })
 // @ts-expect-error an enum takes its labels only
 label({ mood: 'quiet' })
+// @ts-expect-error an integer parameter takes its type's value, not a bare number
+sum({ a: 1, b: int4(2) })
 void numeric
 `,
     )

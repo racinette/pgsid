@@ -374,7 +374,7 @@ sql:
     expect(await readdir(join(root, 'generated'))).toEqual(['account'])
     await expect(
       readFile(join(root, 'generated/account/ListAccounts.ts'), 'utf8'),
-    ).resolves.toContain('"id": bigint | null;')
+    ).resolves.toContain('"id": _PgsidPg.Int8 | null;')
   })
 
   it('writes nothing for a build with an error, and says so after the summary', async () => {

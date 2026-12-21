@@ -81,7 +81,7 @@ describe('reconcileProjectBuild', () => {
       Array.from({ length: 3 }, () => 'artifact-added'),
     )
     expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
-      '"id": bigint;',
+      '"id": _PgsidPg.Int8;',
     )
     expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
       '"note": string | null;',
@@ -188,8 +188,8 @@ describe('reconcileProjectBuild', () => {
     const types = (state: typeof flat.state) =>
       state.artifacts['/generated/arrays/Grid.ts']!.content
     expect(types(declared.state)).not.toEqual(types(flat.state))
-    expect(types(declared.state)).toContain('(bigint | null)[][]')
-    expect(types(flat.state)).not.toContain('(bigint | null)[][]')
+    expect(types(declared.state)).toContain('(_PgsidPg.Int8 | null)[][]')
+    expect(types(flat.state)).not.toContain('(_PgsidPg.Int8 | null)[][]')
   })
 
   it('splits bundles for both targets and removes renamed queries without affecting another bundle', async () => {

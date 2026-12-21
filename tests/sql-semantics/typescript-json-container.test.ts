@@ -23,8 +23,10 @@ SELECT payload, raw FROM events WHERE id = @id;
 const usage = `import type { GetEventRow } from './generated/types/events/GetEvent.js'
 import type { AddEventParams } from './generated/types/events/AddEvent.js'
 import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { pg } from '@pgsid/runtime'
 declare function expectType<T>(value: T): void
 declare const row: GetEventRow
+const id = pg.int4.must(1)
 expectType<PgsidJson<{ name: string }> | null>(row.payload)
 expectType<PgsidJson<PgsidJsonValue> | null>(row.raw)
 if (row.payload) {
@@ -32,10 +34,10 @@ if (row.payload) {
   if (read.ok) expectType<string>(read.value.name)
   else expectType<Error>(read.error)
 }
-const params: AddEventParams = { id: 1, payload: json({ name: 'a' }), raw: jsonText(' [1, 2] ') }
+const params: AddEventParams = { id, payload: json({ name: 'a' }), raw: jsonText(' [1, 2] ') }
 void params
 // @ts-expect-error A JSON value is sent as a container, so a plain value is not a parameter.
-const plain: AddEventParams = { id: 1, payload: { name: 'a' }, raw: null }
+const plain: AddEventParams = { id, payload: { name: 'a' }, raw: null }
 void plain
 `
 

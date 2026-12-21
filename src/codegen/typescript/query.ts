@@ -1039,6 +1039,7 @@ const renderQuery = (
                       codec: parameterCodecs[index]!,
                       base: parameterBases[index]!,
                       notNull: param.notNull,
+                      typed: typedParameters.has(index + 1),
                       literals:
                         parameterCases?.literals[index] ??
                         enumLiterals(analysis.description?.parameterTypeOids?.[index]),

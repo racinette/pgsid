@@ -7,9 +7,9 @@ import { literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
 // codec sends: a value of a CHECK literal set, a boolean or text without a lone surrogate natively
-// where the field's type is that plain type, and every other shape, a native number's brand
-// included, through the codec's own encoder, typed as the field of the generated parameters or
-// row.
+// where the field's type is that plain type, and every other shape, a native number's brand and a
+// parameter's typed value included, through the codec's own encoder, typed as the field of the
+// generated parameters or row.
 
 export interface QueryZodField {
   // The parameter's or column's key: a name, or a position in a parameter list.
@@ -18,6 +18,8 @@ export interface QueryZodField {
   base: ts.TypeNode
   notNull: boolean
   alwaysNull?: boolean
+  // A parameter that also takes the typed value of its native type, which no plain schema reads.
+  typed?: boolean
   literals?: OutputLiterals | null | undefined
 }
 
@@ -38,7 +40,8 @@ export function queryZodSchema(
     let schema: ts.Expression
     const plain = item.codec.kind === 'scalar' ? native[item.codec.name as string] : undefined
     if (item.literals) schema = literalSchema(item.literals)
-    else if (plain && item.base.kind === plain.kind) schema = nativeSchema(plain.schema)
+    else if (plain && !item.typed && item.base.kind === plain.kind)
+      schema = nativeSchema(plain.schema)
     else {
       const value = identifier('value')
       schema = factory.createCallExpression(

@@ -6,7 +6,7 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const renameEventParamsSchema = z.object({
-    "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
+    "note": z.custom<globalThis.NonNullable<RenameEventParams["note"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeText(value, "note")), { error: "Expected a value for note" }).nullable(),
     "id": z.custom<globalThis.NonNullable<RenameEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const renameEventSql = "UPDATE public.events SET note = $1 WHERE id = $2;";

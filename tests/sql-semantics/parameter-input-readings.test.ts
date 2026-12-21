@@ -14,6 +14,10 @@ buildTypescriptRuntime()
 const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
   uuid: { must(text: string): object }
 }
+const typeObjects = (await import(typescriptRuntimeModule('pg/index'))) as Record<
+  string,
+  (value: unknown) => { ok: true } | { ok: false; error: { code: string; message: string } }
+>
 
 // The server reads every parameter through its type's input before the statement runs, a parameter
 // no check reads included, and converts its text from the client's encoding first. Where the
@@ -41,39 +45,57 @@ const long = 'far too long text'
 const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
 
 // Each call: the column given, its value as the generated query takes it and as the server is sent
-// it, the domain parameter after it, what the server answers, what the generated query reports
-// locally (if skipping an earlier undecided parameter), and whether the generated query sends it.
+// it, the type object that refuses it as the server does, the domain parameter after it, what the
+// server answers, what the generated query reports locally (where it skips an earlier parameter it
+// leaves undecided or unread), and whether the generated query sends it.
 type Case = {
   column: Column
   value: unknown
   sent?: unknown
+  made?: string
   a?: string
   server: string
   local?: string
   sends: boolean
 }
+// A value of a type a JavaScript number or bigint holds more of than the type is made by the type's
+// object, which refuses what the server's input refuses, with the server's error. A value forced
+// past it is sent unread: a later check fails first, and else the server refuses it.
+const outOfRange = (
+  column: Column,
+  made: string,
+  value: unknown,
+  server: string,
+  sent?: unknown,
+): Case[] => [
+  {
+    column,
+    value,
+    ...(sent === undefined ? {} : { sent }),
+    made,
+    server,
+    local: tagShort,
+    sends: false,
+  },
+  { column, value, ...(sent === undefined ? {} : { sent }), a: 'ok', server, sends: true },
+]
 const both: Case[] = [
   // An integer outside its type's range, which the type's input refuses.
-  {
-    column: 'i4',
-    value: 3000000000,
-    server: '22003 value "3000000000" is out of range for type integer []',
-    sends: false,
-  },
+  ...outOfRange(
+    'i4',
+    'int4',
+    3000000000,
+    '22003 value "3000000000" is out of range for type integer []',
+  ),
   { column: 'i4', value: -5, server: tagShort, sends: false },
-  {
-    column: 'i2',
-    value: 70000,
-    server: '22003 value "70000" is out of range for type smallint []',
-    sends: false,
-  },
-  {
-    column: 'i8',
-    value: 9223372036854775808n,
-    sent: '9223372036854775808',
-    server: '22003 value "9223372036854775808" is out of range for type bigint []',
-    sends: false,
-  },
+  ...outOfRange('i2', 'int2', 70000, '22003 value "70000" is out of range for type smallint []'),
+  ...outOfRange(
+    'i8',
+    'int8',
+    9223372036854775808n,
+    '22003 value "9223372036854775808" is out of range for type bigint []',
+    '9223372036854775808',
+  ),
   {
     column: 'i8',
     value: -9223372036854775808n,
@@ -82,28 +104,13 @@ const both: Case[] = [
     sends: false,
   },
   // An identifier past 2^32 - 1, and one the platform's strtoul decides.
-  {
-    column: 'o',
-    value: 5000000000,
-    server: '22003 value "5000000000" is out of range for type oid []',
-    sends: false,
-  },
+  ...outOfRange('o', 'oid', 5000000000, '22003 value "5000000000" is out of range for type oid []'),
   { column: 'o', value: -3000000000, server: tagShort, sends: false },
   { column: 'o', value: -3000000000, a: 'ok', server: 'stored', sends: true },
   { column: 'o', value: -1, server: tagShort, sends: false },
   // A float4 that rounds to infinity or to zero, and one that does not.
-  {
-    column: 'f4',
-    value: 1e300,
-    server: '22003 "1e+300" is out of range for type real []',
-    sends: false,
-  },
-  {
-    column: 'f4',
-    value: 1e-50,
-    server: '22003 "1e-50" is out of range for type real []',
-    sends: false,
-  },
+  ...outOfRange('f4', 'float4', 1e300, '22003 "1e+300" is out of range for type real []'),
+  ...outOfRange('f4', 'float4', 1e-50, '22003 "1e-50" is out of range for type real []'),
   { column: 'f4', value: 1e-45, server: tagShort, sends: false },
   { column: 'f4', value: 0.1, server: tagShort, sends: false },
   // A uuid is made by its type object, which refuses what the server's input refuses, so the
@@ -286,7 +293,7 @@ const goCase = (
 // a WAL location as text, whose reading the generated code does not port.
 const goDeclaredCases = [
   goCase('an integer', 'i4', 'pointer(int32(-5))', false),
-  goCase('an identifier', 'o', 'pointer(uint32(4000000000))', false),
+  goCase('an identifier', 'o', 'pointer(pgsid.NewOID(4000000000))', false),
   goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
   goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', false, 'tag(long)', tagShort),
   goCase(
@@ -387,6 +394,7 @@ ${checks}    typescript:
     column,
     value,
     sent: sentValue,
+    made,
     a = long,
     server: expected,
     local,
@@ -403,6 +411,13 @@ ${checks}    typescript:
       )
     const label = `${column} ${String(value)}`
     expect(answer, label).toBe(expected)
+    if (made !== undefined) {
+      const refused = typeObjects[made]!(value)
+      expect(
+        [label, refused.ok ? 'made' : `${refused.error.code} ${refused.error.message} []`],
+        'its type object',
+      ).toEqual([label, expected])
+    }
     sent = 0
     const result = (await runtime[`insert${pascal(column)}`]!(counting, { [column]: value, a })) as
       { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }

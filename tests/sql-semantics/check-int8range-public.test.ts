@@ -148,23 +148,29 @@ describe('int8range as a public TypeScript value', () => {
 import { getBooking } from './generated/runtime/booking/GetBooking.js'
 import { evaluatePublicBookingChecks } from './generated/schema/public/checks.js'
 import type { Booking } from './generated/schema/public/tables.js'
+import { pg } from '@pgsid/runtime'
 declare const db: Parameters<typeof insertBooking>[0]
+// An integer is its type's value, which its type object makes, a range's bound included.
+const id = (value: number) => pg.int4.must(value)
+const int8 = (value: bigint) => pg.int8.must(value).value
 export async function usage(): Promise<bigint | null | undefined> {
-  await insertBooking(db, { id: 1, seats: { empty: false, lower: { value: 1n, inclusive: true }, upper: { value: 5n, inclusive: false } } })
-  await insertBooking(db, { id: 5, seats: { empty: false, lower: null, upper: { value: 5n, inclusive: true } } })
+  await insertBooking(db, { id: id(1), seats: { empty: false, lower: { value: int8(1n), inclusive: true }, upper: { value: int8(5n), inclusive: false } } })
+  await insertBooking(db, { id: id(5), seats: { empty: false, lower: null, upper: { value: int8(5n), inclusive: true } } })
   // @ts-expect-error bounds are { value, inclusive } objects, not bare values with flags
-  await insertBooking(db, { id: 6, seats: { empty: false, lower: 1n, upper: 5n, lowerInclusive: true, upperInclusive: false } })
+  await insertBooking(db, { id: id(6), seats: { empty: false, lower: int8(1n), upper: int8(5n), lowerInclusive: true, upperInclusive: false } })
   // @ts-expect-error a present bound states its inclusivity
-  await insertBooking(db, { id: 7, seats: { empty: false, lower: { value: 1n }, upper: null } })
-  await insertBooking(db, { id: 2, seats: { empty: true } })
+  await insertBooking(db, { id: id(7), seats: { empty: false, lower: { value: int8(1n) }, upper: null } })
+  // @ts-expect-error a bound is an int8, not a bare bigint
+  await insertBooking(db, { id: id(8), seats: { empty: false, lower: { value: 1n, inclusive: true }, upper: null } })
+  await insertBooking(db, { id: id(2), seats: { empty: true } })
   // @ts-expect-error range text is not the public value
-  await insertBooking(db, { id: 3, seats: '[1,5)' })
+  await insertBooking(db, { id: id(3), seats: '[1,5)' })
   // @ts-expect-error a non-empty range needs its bounds
-  await insertBooking(db, { id: 4, seats: { empty: false } })
+  await insertBooking(db, { id: id(4), seats: { empty: false } })
   evaluatePublicBookingChecks({ seats: { empty: true } })
   const stored: Booking['select']['seats'] = { empty: true }
   void stored
-  const read = await getBooking(db, { id: 1 })
+  const read = await getBooking(db, { id: id(1) })
   if (!read.ok) return undefined
   const row = read.value
   return row && !row.seats.empty ? (row.seats.lower?.value ?? null) : undefined

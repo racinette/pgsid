@@ -524,7 +524,7 @@ sql:
     expect(update.state.diagnostics).toEqual([])
     await expect(
       readFile(join(root, 'generated/types/events/ListEvents.ts'), 'utf8'),
-    ).resolves.toContain('"id": number')
+    ).resolves.toContain('"id": _PgsidPg.Int4')
   })
 
   it('skips PL/pgSQL validation when it is disabled', async () => {
@@ -561,7 +561,7 @@ sql:
       onError: (error) => errors.push(error),
     })
     try {
-      await expect(readFile(typesPath, 'utf8')).resolves.toContain('"id": number')
+      await expect(readFile(typesPath, 'utf8')).resolves.toContain('"id": _PgsidPg.Int4')
 
       await writeFile(migrationPath, 'CREATE TABLE events (')
       await vi.waitFor(
@@ -570,7 +570,7 @@ sql:
         },
         { timeout: 5_000, interval: 20 },
       )
-      await expect(readFile(typesPath, 'utf8')).resolves.toContain('"id": number')
+      await expect(readFile(typesPath, 'utf8')).resolves.toContain('"id": _PgsidPg.Int4')
 
       await writeFile(migrationPath, 'CREATE TABLE events (id boolean PRIMARY KEY);')
       await vi.waitFor(
@@ -853,7 +853,7 @@ sql:
     await expect(readFile(own, 'utf8')).resolves.toBe('export const mine = 1\n')
     await expect(
       readFile(join(root, 'generated/types/renamed/ListEvents.ts'), 'utf8'),
-    ).resolves.toContain('"id": number | null')
+    ).resolves.toContain('"id": _PgsidPg.Int4 | null')
     await expect(access(join(root, '.pgsid'))).rejects.toThrow()
   })
 

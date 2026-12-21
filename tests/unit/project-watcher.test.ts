@@ -103,7 +103,7 @@ describe('ProjectBuildWatcher', () => {
       onError: (error) => errors.push(error),
     })
 
-    await expect(readFile(typesPath, 'utf8')).resolves.toContain('"value": number')
+    await expect(readFile(typesPath, 'utf8')).resolves.toContain('"value": _PgsidPg.Int4')
     await expect(readFile(runtimePath, 'utf8')).resolves.toContain('readValue')
     expect(updates).toHaveLength(1)
 

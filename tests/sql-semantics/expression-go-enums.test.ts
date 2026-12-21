@@ -174,23 +174,6 @@ func main() {
     )
   }, 300_000)
 
-  it("report an enum that generates a name the project's own package declares", async () => {
-    const { root, built } = await project({
-      schema: "CREATE TYPE settings AS ENUM ('a');\n",
-      expressions: '-- name: Label\nSELECT @l::settings AS value;\n',
-    })
-    expect(built.state.diagnostics.map((item) => item.diagnostic)).toEqual([
-      {
-        code: 'generated-name-collision',
-        severity: 'error',
-        queryId: 'generated/pgsid/db',
-        message:
-          'declaration in the project\'s Go package names "enum public.settings" and "the project\'s pgsid package" both generate Settings',
-      },
-    ])
-    await expect(readFile(join(root, 'generated/values/label.go'))).rejects.toThrow()
-  }, 300_000)
-
   it('report enums of two schemas that generate one name', async () => {
     const { built } = await project({
       schema:

@@ -222,12 +222,22 @@ const clientUtf8Cases: Case[] = [
     server: wordNotOne,
     sends: false,
   },
+  // An int4 field is made by its type object, which refuses what the server refuses; one forced
+  // past it is sent unread, so a later definite failure rejects unsent, and else the server refuses.
   {
     query: 'insertWdA',
     params: [{ w: 'ok', n: 2147483648 }, long],
     sentParams: ['(ok,2147483648)', long],
     server: '22003 value "2147483648" is out of range for type integer []',
+    local: tagShort,
     sends: false,
+  },
+  {
+    query: 'insertWdA',
+    params: [{ w: 'ok', n: 2147483648 }, 'ok'],
+    sentParams: ['(ok,2147483648)', 'ok'],
+    server: '22003 value "2147483648" is out of range for type integer []',
+    sends: true,
   },
   {
     query: 'insertBwA',
@@ -388,7 +398,7 @@ func text(value string) *string { return &value }
 func tag(value string) *public.Tag { item := public.Tag(value); return &item }
 func dyn(value string) *public.Dyn { item := public.Dyn(value); return &item }
 func twofold(value string) *public.Twofold { item := public.Twofold(value); return &item }
-func num(value uint32) *public.Num { item := public.Num(value); return &item }
+func num(value uint32) *public.Num { item := public.Num(pgsid.NewOID(value)); return &item }
 func word(value string) *public.Word { item := public.Word(value); return &item }
 func apptag(value string) *app.Tag { item := app.Tag(value); return &item }
 

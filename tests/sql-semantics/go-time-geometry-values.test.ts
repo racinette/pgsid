@@ -129,7 +129,7 @@ func TestRoundTrip(t *testing.T) {
 		Outline:     pgsid.NullFromPtr(&pgsid.Polygon{Points: []pgsid.Point{{}, {X: 1, Y: 1}, {X: 1}}}),
 		Ring:        pgsid.NullFromPtr(&pgsid.Circle{Radius: 2}),
 		Words:       pgsid.NullFromPtr(pointer(pgsid.Tsvector("b a"))),
-		Transaction: pgsid.NullFromPtr(pointer(uint32(4294967295))),
+		Transaction: pgsid.NullFromPtr(pointer(pgsid.NewXID(4294967295))),
 		Spots:       array([]pgsid.Point{{X: 1}, {Y: -0.5}}),
 	}
 	if err := queries.InsertShape(ctx, params); err != nil {

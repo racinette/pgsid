@@ -94,6 +94,7 @@ describe('generated TypeScript project', () => {
         import type { EventActors, Events } from './schema/public/tables.js'
         import { getEvent, isGetEventPayload } from './runtime/events/GetEvent.js'
         import { json, type PgsidJson } from '@pgsid/runtime/queryable'
+        import { pg } from '@pgsid/runtime'
         import {
           type GetEventParams,
           type GetEventRow,
@@ -103,8 +104,13 @@ describe('generated TypeScript project', () => {
         declare const db: Parameters<typeof getEvent>[0]
         declare const row: GetEventRow
 
-        const params = { id: 1 } satisfies GetEventParams
+        // An integer is its type's value, which its type object makes; a bare number is not one.
+        const one = pg.int4.must(1).value
+        const params = { id: one } satisfies GetEventParams
         void getEvent(db, params)
+        void getEvent(db, { id: pg.int4.must(1) })
+        // @ts-expect-error a bare number is not an int4
+        void getEvent(db, { id: 1 })
         expectType<PgsidJson<{ actor: number }>>(row.payload)
         const read = row.payload.value()
         if (read.ok) {
@@ -121,7 +127,7 @@ describe('generated TypeScript project', () => {
         }
 
         declare const view: InferSelect<EventActors>
-        expectType<number>(view.id)
+        expectType<pg.Int4>(view.id)
         expectType<PgsidJson<number> | null>(view.actor)
         if (view.actor_id !== null) {
           expectType<string>(view.actor_name)
@@ -129,13 +135,13 @@ describe('generated TypeScript project', () => {
           expectType<null>(view.actor_name)
         }
 
-        const event: InferSelect<Events> = { id: 1, payload: json({ actor: 2 }) }
+        const event: InferSelect<Events> = { id: one, payload: json({ actor: 2 }) }
         void event
         // @ts-expect-error JSON Schema types reject the wrong property type.
-        const invalidEvent: InferSelect<Events> = { id: 1, payload: json({ actor: 'two' }) }
+        const invalidEvent: InferSelect<Events> = { id: one, payload: json({ actor: 'two' }) }
         void invalidEvent
         // @ts-expect-error A JSON column holds a container, not a plain value.
-        const plainEvent: InferSelect<Events> = { id: 1, payload: { actor: 2 } }
+        const plainEvent: InferSelect<Events> = { id: one, payload: { actor: 2 } }
         void plainEvent
       `,
     )
@@ -284,11 +290,15 @@ describe('generated TypeScript project', () => {
       `
       import type {GetEventRow} from './events/GetEvent.js';
       import type {Document} from './jsonschemas/Document.js';
+      import {pg} from '@pgsid/runtime';
       declare const row: GetEventRow;
-      export const id: bigint & {readonly __brand: 'public.event_id'} = row.id;
-      export const child: (bigint & {readonly __brand: 'public.child_id'}) | null = row.child;
+      // A domain over int8 is the runtime's int8 value with the domain's brand.
+      export const id: pg.Int8 & {readonly __brand: 'public.event_id'} = row.id;
+      export const child: (pg.Int8 & {readonly __brand: 'public.child_id'}) | null = row.child;
       export const state: 'ready' | 'done' = row.state;
-      export const numbers: GetEventRow['numbers'] = [1, null];
+      export const numbers: GetEventRow['numbers'] = [pg.int4.must(1).value, null];
+      // @ts-expect-error An int4 element is its type's value, not a bare number.
+      export const bareNumbers: GetEventRow['numbers'] = [1, null];
       export const container: {
         readonly text: string;
         value(): {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error};

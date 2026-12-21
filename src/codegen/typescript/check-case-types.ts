@@ -11,9 +11,25 @@ import { factory, propertyName, unionType } from './ast.js'
 // local union per group, intersected with the flat row type the way presence
 // groups are, so testing a discriminant narrows its own group only.
 
+// The runtime's integer types a CHECK's integer literals narrow (`_PgsidPg.Int4`), by the kind of
+// literal that stands for their values.
+const integerTypes: Readonly<Record<string, CheckCaseLiteralKind>> = {
+  Int2: 'number',
+  Int4: 'number',
+  Int8: 'bigint',
+}
+const integerType = (type: ts.TypeNode): CheckCaseLiteralKind | undefined =>
+  ts.isTypeReferenceNode(type) &&
+  ts.isQualifiedName(type.typeName) &&
+  ts.isIdentifier(type.typeName.left) &&
+  type.typeName.left.text === '_PgsidPg'
+    ? integerTypes[type.typeName.right.text]
+    : undefined
+
 /**
  * Whether literals of `kind` may stand for values of `type`: only the plain
- * representation a CHECK's literal compares with, never a mapped type.
+ * representation a CHECK's literal compares with, or the runtime's integer type
+ * the literals then brand, never another mapped type.
  */
 const narrowable = (type: ts.TypeNode, kind: CheckCaseLiteralKind): boolean => {
   switch (kind) {
@@ -29,9 +45,9 @@ const narrowable = (type: ts.TypeNode, kind: CheckCaseLiteralKind): boolean => {
           ))
       )
     case 'number':
-      return type.kind === ts.SyntaxKind.NumberKeyword
+      return type.kind === ts.SyntaxKind.NumberKeyword || integerType(type) === 'number'
     case 'bigint':
-      return type.kind === ts.SyntaxKind.BigIntKeyword
+      return type.kind === ts.SyntaxKind.BigIntKeyword || integerType(type) === 'bigint'
     case 'boolean':
       return type.kind === ts.SyntaxKind.BooleanKeyword
   }
@@ -77,7 +93,20 @@ export function checkLiteralType(
     )
   }
   if (!narrowable(type, literals.kind)) return type
-  return unionType(literals.values.map((value) => literalType(literals.kind, value)))
+  return literalUnion(type, literals.kind, literals.values)
+}
+
+// The literals' union; over the runtime's integer type, intersected with it, so that a narrowed
+// value stays that type: `(1 | 2) & _PgsidPg.Int4`.
+const literalUnion = (
+  type: ts.TypeNode,
+  kind: CheckCaseLiteralKind,
+  values: readonly string[],
+): ts.TypeNode => {
+  const union = unionType(values.map((value) => literalType(kind, value)))
+  return integerType(type)
+    ? factory.createIntersectionTypeNode([parenthesized(union), type])
+    : union
 }
 
 const parenthesized = (type: ts.TypeNode): ts.TypeNode =>
@@ -94,7 +123,9 @@ const caseType = (
       : item.values.length === 0
         ? []
         : kind && narrowable(type, kind)
-          ? item.values.map((value) => literalType(kind, value))
+          ? integerType(type)
+            ? [literalUnion(type, kind, item.values)]
+            : item.values.map((value) => literalType(kind, value))
           : [type]),
     ...(item.null ? [factory.createLiteralTypeNode(factory.createNull())] : []),
   ])

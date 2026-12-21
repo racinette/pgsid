@@ -64,11 +64,20 @@ import type { AddMemberParams } from './generated/types/q/AddMember.js'
 import type { AddDraftParams } from './generated/types/q/AddDraft.js'
 import type { Payments, PaidView } from './generated/schema/public/tables.js'
 import type { InferInsert, InferSelect, InferUpdate } from './generated/schema/helpers.js'
+import { pg } from '@pgsid/runtime'
 declare function expectType<T>(value: T): void
+// An integer is its type's value, which its type object makes; a member of an integer literal set
+// is that value narrowed to the literal, which nothing makes yet but a cast.
+const int4 = (value: number) => pg.int4.must(value).value
+const int4Member = <L extends number>(value: L) => int4(value) as L & pg.Int4
+const int8Member = <L extends bigint>(value: L) => pg.int8.must(value).value as L & pg.Int8
 declare const row: GetPaymentRow
 expectType<'open' | 'closed'>(row.status)
+// An integer literal set narrows the integer type and keeps it.
 expectType<1 | 2 | null>(row.level)
 expectType<-5n | 7n | null>(row.delta)
+expectType<pg.Int4 | null>(row.level)
+expectType<pg.Int8 | null>(row.delta)
 if (row.kind === 'paid') expectType<string>(row.paid_at)
 else expectType<null>(row.paid_at)
 if (!row.settled) expectType<null>(row.note)
@@ -90,9 +99,14 @@ expectType<string>(mixed.status)
 expectType<'open' | 'closed'>(mixed.status)
 
 const add: AddPaymentParams = {
-  id: 1, status: 'open', kind: 'paid', paid_at: '2024-01-01', level: 1, delta: -5n, settled: false, note: null,
+  id: int4(1), status: 'open', kind: 'paid', paid_at: '2024-01-01', level: int4Member(1), delta: int8Member(-5n), settled: false, note: null,
 }
 void add
+// @ts-expect-error The level CHECK admits 1 and 2 only.
+const badLevel: AddPaymentParams = { ...add, level: int4Member(3) }
+// @ts-expect-error The delta CHECK admits -5 and 7 only.
+const badDelta: AddPaymentParams = { ...add, delta: int8Member(5n) }
+void [badLevel, badDelta]
 // @ts-expect-error The status CHECK admits open and closed only.
 const badStatus: AddPaymentParams = { ...add, status: 'other' }
 // @ts-expect-error A pending payment has no payment date.
@@ -100,18 +114,18 @@ const badPending: AddPaymentParams = { ...add, kind: 'pending', paid_at: '2024-0
 // @ts-expect-error An unsettled payment has no note.
 const badNote: AddPaymentParams = { ...add, settled: false, note: 'n' }
 void [badStatus, badPending, badNote]
-const setPaid: SetPaidParams = { id: 1, kind: 'refunded', paid_at: null }
+const setPaid: SetPaidParams = { id: int4(1), kind: 'refunded', paid_at: null }
 void setPaid
 // @ts-expect-error A refunded payment has no payment date.
-const badSetPaid: SetPaidParams = { id: 1, kind: 'refunded', paid_at: '2024-01-01' }
+const badSetPaid: SetPaidParams = { id: int4(1), kind: 'refunded', paid_at: '2024-01-01' }
 void badSetPaid
 
 declare const stored: InferSelect<Payments>
 if (stored.kind !== 'paid') expectType<null>(stored.paid_at)
-const insert: InferInsert<Payments> = { id: 2, status: 'closed', kind: 'pending' }
+const insert: InferInsert<Payments> = { id: int4(2), status: 'closed', kind: 'pending' }
 void insert
 // @ts-expect-error A paid payment cannot leave its payment date to NULL.
-const badInsert: InferInsert<Payments> = { id: 2, status: 'closed', kind: 'paid' }
+const badInsert: InferInsert<Payments> = { id: int4(2), status: 'closed', kind: 'paid' }
 void badInsert
 const update: InferUpdate<Payments> = { status: 'closed', paid_at: null }
 void update
@@ -126,19 +140,19 @@ if (viewed.kind === 'paid') expectType<string>(viewed.paid_at)
 declare const member: GetMemberRow
 expectType<'gold' | 'silver'>(member.tier)
 type Branded<T> = T & { readonly __brand: 'public.tier' }
-const addMember: AddMemberParams = { id: 1, tier: 'gold' as Branded<'gold'> }
+const addMember: AddMemberParams = { id: int4(1), tier: 'gold' as Branded<'gold'> }
 void addMember
 // @ts-expect-error The tier domain admits gold and silver only.
-const badMember: AddMemberParams = { id: 1, tier: 'bronze' as Branded<'bronze'> }
+const badMember: AddMemberParams = { id: int4(1), tier: 'bronze' as Branded<'bronze'> }
 void badMember
 
 // A NOT VALID CHECK binds writes, while stored rows may predate it.
 declare const draft: GetDraftRow
 expectType<string | null>(draft.state)
-const addDraft: AddDraftParams = { id: 1, state: 'new' }
+const addDraft: AddDraftParams = { id: int4(1), state: 'new' }
 void addDraft
 // @ts-expect-error New drafts are new.
-const badDraft: AddDraftParams = { id: 1, state: 'old' }
+const badDraft: AddDraftParams = { id: int4(1), state: 'old' }
 void badDraft
 `
 
