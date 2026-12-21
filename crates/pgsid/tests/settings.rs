@@ -1,51 +1,50 @@
-use std::borrow::Cow;
-
-use pgsid::{DateStyle, RegexCharacterProfile, Settings};
-
-// Every field is a constant expression, so a project's settings are a constant.
-const DECLARED: Settings = Settings {
-    server_encoding: Some(Cow::Borrowed("UTF8")),
-    extra_float_digits: Some(-3),
-    array_nulls: Some(true),
-    date_style: Some(DateStyle { format: Cow::Borrowed("ISO"), order: Cow::Borrowed("MDY") }),
-    regex_character_profile: Some(RegexCharacterProfile {
-        ranges: Cow::Borrowed(&[1, 2, 3]),
-        cases: Cow::Borrowed(&[]),
-    }),
-    xpath_power_of_ten_bits: Some(Cow::Borrowed(&[Cow::Borrowed("0000000000000001")])),
-    default_collation: None,
-    default_ctype: None,
-    native_byte_order: None,
-    max_identifier_bytes: None,
-    trigonometry: None,
-    math_library: None,
-    quote_all_identifiers: None,
-    bytea_output: None,
-    time_zone_abbreviations: None,
-    time_zone: None,
-    interval_style: None,
-    xml_option: None,
-    xml_binary: None,
-    time_locale: None,
-    money_locale: None,
-    numeric_locale: None,
-    money_fraction_digits: None,
-    xpath_recursion_limit: None,
-    client_encoding: None,
+use pgsid::{
+    ArrayNulls, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits, RegexCharacterProfile,
+    ServerEncoding, TimeZone, XpathPowerOfTenBits,
 };
-const NONE: Settings = Settings::new();
+
+// Each setting is a constant of its own type.
+const SERVER_ENCODING: ServerEncoding = ServerEncoding::Utf8;
+const EXTRA_FLOAT_DIGITS: ExtraFloatDigits = ExtraFloatDigits::declared(-3);
+const ARRAY_NULLS: ArrayNulls = ArrayNulls::new(true);
+const DATE_STYLE: DateStyle = DateStyle::new(DateStyleFormat::Iso, DateStyleOrder::Mdy);
+const TIME_ZONE: TimeZone = TimeZone::declared("Europe/Paris");
+const REGEX_CHARACTER_PROFILE: RegexCharacterProfile =
+    RegexCharacterProfile::declared(&[0, 64, 0, 65, 0x10FFFF, 1], &[65, 97, 65]);
 const _: () = assert!(pgsid::version_is(env!("CARGO_PKG_VERSION")));
 const _: () = assert!(!pgsid::version_is("0.0.0"));
 
 #[test]
-fn settings_are_a_constant_of_optional_fields() {
-    assert_eq!(DECLARED.server_encoding.as_deref(), Some("UTF8"));
-    assert_eq!(DECLARED.extra_float_digits, Some(-3));
-    assert_eq!(NONE, Settings::default());
-    assert_eq!(NONE.server_encoding, None);
-    // A settings value read at run time holds owned text in the same type.
-    let read = Settings { time_zone: Some(Cow::Owned(String::from("UTC"))), ..Settings::new() };
-    assert_eq!(read.time_zone.as_deref(), Some("UTC"));
+fn a_setting_is_a_constant_of_its_own_type() {
+    assert_eq!(SERVER_ENCODING.as_str(), "UTF8");
+    assert_eq!(EXTRA_FLOAT_DIGITS.get(), -3);
+    assert!(ARRAY_NULLS.get());
+    assert_eq!(DATE_STYLE.order.to_string(), "MDY");
+    assert_eq!(TIME_ZONE.as_str(), "Europe/Paris");
+    assert_eq!(REGEX_CHARACTER_PROFILE.cases(), &[65, 97, 65]);
+}
+
+#[test]
+fn a_constructor_refuses_what_the_setting_cannot_hold() {
+    assert_eq!("LATIN1".parse(), Ok(ServerEncoding::Latin1));
+    let refused = "WIN1252".parse::<ServerEncoding>().unwrap_err();
+    assert_eq!(refused.setting(), "ServerEncoding");
+    assert_eq!(
+        refused.to_string(),
+        "pgsid: ServerEncoding must be `UTF8`, `SQL_ASCII` or `LATIN1`"
+    );
+    assert!(ExtraFloatDigits::new(4).is_err());
+    assert!(ExtraFloatDigits::new(-15).is_ok());
+    // A setting read at run time holds owned text in the same type.
+    assert_eq!(TimeZone::new(String::from("UTC")).unwrap().as_str(), "UTC");
+    assert!(TimeZone::new("").is_err());
+    assert!(TimeZone::new("a\0b").is_err());
+    assert!(TimeZone::new("z".repeat(256)).is_err());
+    assert!(RegexCharacterProfile::new(vec![0, 64, 0], vec![]).is_err());
+    assert!(RegexCharacterProfile::new(vec![0, 0x10FFFF, 0], vec![65, 97, 65, 65, 97, 65]).is_err());
+    assert!(XpathPowerOfTenBits::new(vec![1, 2, 3]).is_err());
+    let words: Vec<u64> = (1..=632).collect();
+    assert_eq!(XpathPowerOfTenBits::new(words).unwrap().words().len(), 632);
 }
 
 #[test]

@@ -62,7 +62,6 @@ mod facts;
 mod inferred;
 mod outline;
 mod source_graph;
-mod surface;
 mod syntax;
 mod validate;
 

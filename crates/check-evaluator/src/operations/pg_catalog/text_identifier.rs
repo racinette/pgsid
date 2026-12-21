@@ -20,8 +20,7 @@ fn quote_identifier_capacity(bytes: i64, quotes: i64, sql_text: bool) -> bool {
     bytes + quotes + 2i64 <= maximum
 }
 
-#[doc(hidden)]
-pub fn quote_ident_output_context(input: TextValue, quote_all: i32, sql_text: bool) -> TextValue {
+pub(crate) fn quote_ident_output_context(input: TextValue, quote_all: i32, sql_text: bool) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };

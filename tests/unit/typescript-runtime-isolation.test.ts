@@ -166,7 +166,7 @@ afterAll(() => {
 
 describe('the modules of the package that need no evaluation', () => {
   it.each([
-    ['index.js', ['index.js', 'pg.js', 'version.js']],
+    ['index.js', ['index.js', 'settings.js', 'version.js']],
     ['queryable.js', ['queryable.js']],
     ['codecs.js', ['codecs.js']],
     ['parameter-parts.js', ['parameter-parts.js']],
@@ -291,10 +291,10 @@ describe('generated modules', () => {
     expect(loaded(entry).runtime).toEqual(['check-refinements.js', 'codecs.js', 'queryable.js'])
   })
 
-  it('load for the binding the settings type and the version alone', () => {
+  it("load for the settings module the settings' types and the version alone", () => {
     expect(loaded(join(project, 'types/schema/pgsid/settings.js')).runtime).toEqual([
       'index.js',
-      'pg.js',
+      'settings.js',
       'version.js',
     ])
   })

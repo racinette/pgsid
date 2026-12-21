@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { dirname, join, posix } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
-import { goBindingPackage } from './binding.js'
 import { goRuntimeModule, runtimeSource } from './runtime-source.js'
 import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
@@ -28,8 +27,8 @@ export const goArrayRuntimeFile = (packageName: string): string =>
 // The null wrappers' own package in the runtime module, which names no driver.
 export const goNullWrappersImportPath = `${goRuntimeModule}/null`
 // The package of a project's own declarations, beneath its value directory, and the name
-// generated files import it by: the binding's package, whose own name a query's executor takes.
-export const goProjectPackage = goBindingPackage
+// generated files import it by, since a query's executor takes the package's own name.
+export const goProjectPackage = 'db'
 export const goProjectAlias = 'pgsiddb'
 export const goProjectDirectory = (valueDirectory: string): string =>
   join(valueDirectory, goProjectPackage)

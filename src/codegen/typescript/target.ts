@@ -22,9 +22,9 @@ import {
 } from './query.js'
 import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
-import { renderTypescriptBinding } from './binding.js'
+import { renderTypescriptSettings } from './settings.js'
 import { typescriptEvaluationsModule, typescriptRuntimePackage } from './runtime-package.js'
-import { bindingManifest, generatorVersion } from '../shared/binding-manifest.js'
+import { generatorVersion } from '../shared/generator-version.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
 import { UnsupportedJsonSchemaError } from './json-schema-validator.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -473,22 +473,15 @@ export function createTypescriptCodegenTarget(
         if (shared) artifacts.push({ kind: 'runtime', path: checksPath, content: shared.source })
       }
       const parses = options.catalog ? checkRustParses(options.catalog) : undefined
-      // The binding goes where the evaluations do, and binds the runtime package.
-      const binding = renderTypescriptBinding({
+      // The settings module goes where the evaluations do.
+      const settings = renderTypescriptSettings({
         version: generatorVersion(),
         settings: config.sql.codegen?.checks ?? {},
         runtime: typescriptRuntimePackage,
-        members: bindingManifest().members,
       })
       for (const [evalRoot, group] of evaluatorGroups) {
         const support = supportDirectory(evalRoot)
-        artifacts.push(
-          ...Object.entries(binding).map(([path, content]) => ({
-            kind: group.kind,
-            path: join(support, path),
-            content,
-          })),
-        )
+        artifacts.push({ kind: group.kind, path: join(support, 'settings.ts'), content: settings })
         // One module for the root's evaluations, keeping what its files call.
         if (group.parts.length)
           artifacts.push({

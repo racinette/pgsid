@@ -25,7 +25,9 @@ import them. Keep schema-only helpers with their callables.
   the mark translates as `pub(crate)` does. Use `pub(crate)` for a helper only
   the crate's own modules share. The compiler reports an unused `pub(crate)`
   item but not an unused marked one: a test compares the marked items with the
-  names the generator's sources can build.
+  names the generator's sources can build, both ways. A name that only a
+  template substituting a word matches is listed in that test, once read
+  against the words the generator substitutes there.
 - Accept and return the concrete value wrappers in `src/values.rs`. Unknown
   input, SQL NULL, and SQL errors have distinct meanings. An operation must
   preserve them according to PostgreSQL behavior.

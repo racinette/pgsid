@@ -25,6 +25,9 @@ export const rustValueArtifacts = (
     checks?: readonly RustSourceItem[]
     // The readers of the types query parameters have, a module of their own.
     parameters?: readonly RustItem[]
+    // The project's declared settings, a module of their own that is written even where it holds
+    // none.
+    settings?: readonly RustItem[]
   } = {},
 ): { path: string; content: string }[] => {
   // What the items' paths name in the project's module, and in a module of it.
@@ -61,6 +64,9 @@ export const rustValueArtifacts = (
         ...(needs.parameters?.length
           ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
           : []),
+        ...(needs.settings
+          ? [{ kind: 'mod' as const, name: 'settings', visibility: 'pub' as const }]
+          : []),
         ...(checks === null
           ? []
           : [
@@ -75,6 +81,9 @@ export const rustValueArtifacts = (
     },
     ...(needs.parameters?.length
       ? [{ path: join(directory, 'parameters.rs'), content: printRustFile(needs.parameters) }]
+      : []),
+    ...(needs.settings
+      ? [{ path: join(directory, 'settings.rs'), content: printRustFile(needs.settings) }]
       : []),
     ...unions.map((name) => ({
       path: join(directory, `${name.toLowerCase()}.rs`),

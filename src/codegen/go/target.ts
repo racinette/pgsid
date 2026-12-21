@@ -38,7 +38,7 @@ import {
   goProjectDirectory,
   goProjectImportPath,
 } from './nulls.js'
-import { goBindingArtifacts } from './binding.js'
+import { goSettingsArtifacts } from './settings.js'
 import {
   goJsonSchemasOutDir,
   referencedGoJsonSchemas,
@@ -712,7 +712,8 @@ export function createGoCodegenTarget(
         }
       : {}),
   }
-  // The binding, in each value directory. A target that writes no package writes no binding.
+  // The settings and the version, in each value directory. A target that writes no package writes
+  // neither.
   const support = built.renderSupport?.bind(built)
   if (support || schemaOutDir)
     built.renderSupport = () => {
@@ -726,7 +727,7 @@ export function createGoCodegenTarget(
           ...rendered.artifacts,
           ...valuePackages
             .flatMap(({ directory }) =>
-              goBindingArtifacts(directory, config.sql.codegen?.checks ?? {}),
+              goSettingsArtifacts(directory, config.sql.codegen?.checks ?? {}),
             )
             .filter((file) => !written.has(file.path))
             .map((file) => ({ kind: 'helpers', ...file })),

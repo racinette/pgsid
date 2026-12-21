@@ -42,8 +42,8 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { rustValueArtifacts } from './values.js'
-import { rustBindingItems } from './binding.js'
-import { bindingManifest, generatorVersion } from '../shared/binding-manifest.js'
+import { rustSettingsItems, rustVersionAssertion } from './settings.js'
+import { generatorVersion } from '../shared/generator-version.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import {
   planRustChecks,
@@ -1543,13 +1543,7 @@ export function renderRustSchemaArtifacts(
             name: rustSchemaModule(schema, { modules }),
             visibility: 'pub',
           })),
-          // The binding: the project's settings, and the runtime's members that take them.
-          ...rustBindingItems({
-            version: generatorVersion(),
-            settings: config?.sql.codegen?.checks ?? {},
-            runtime: rustRuntime,
-            members: bindingManifest().members,
-          }),
+          rustVersionAssertion(generatorVersion(), rustRuntime),
         ],
         [{ path: 'allow', arguments: ['dead_code', 'unused_imports'] }],
       ),
@@ -1570,6 +1564,10 @@ export function renderRustSchemaArtifacts(
         const checks = checkPlan.module()
         return {
           ...needs,
+          settings: rustSettingsItems({
+            settings: config?.sql.codegen?.checks ?? {},
+            runtime: rustRuntime,
+          }),
           ...(checks ? { checks: checks.items } : {}),
           ...(parameters.length ? { parameters } : {}),
         }

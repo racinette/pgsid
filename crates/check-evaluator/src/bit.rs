@@ -14,8 +14,7 @@ pub(crate) fn bit_power(exponent: i32) -> i32 {
     BIT_POWERS[usize::try_from(exponent).unwrap_or(0)]
 }
 
-#[doc(hidden)]
-pub fn bit_payload_empty() -> BitPayload {
+pub(crate) fn bit_payload_empty() -> BitPayload {
     BitPayload {
         bytes: bytea_empty(),
         length: 0,

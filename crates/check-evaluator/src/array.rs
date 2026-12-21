@@ -2390,8 +2390,7 @@ pub enum ArrayComparisonPlan {
     Value(ArrayComparisonPayload),
 }
 
-#[doc(hidden)]
-pub fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayComparisonPayload {
+pub(crate) fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayComparisonPayload {
     let left: Vec<ArrayElement> = Vec::new();
     let right: Vec<ArrayElement> = Vec::new();
     ArrayComparisonPayload {

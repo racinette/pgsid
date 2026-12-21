@@ -1,107 +1,417 @@
-//! The settings of a database and its sessions, as a project declares them.
+//! The facts of a database and its sessions that a value's reading or a function's answer can
+//! turn on. Each is a type of its own, and a function that depends on one takes it as an
+//! argument, so that a setting cannot be left out or given in another's place. Nothing in the
+//! crate keeps a setting: a project's generated settings module holds those the project declares,
+//! as constants.
 
 use std::borrow::Cow;
+use std::fmt;
 
-/// The facts of a database and its sessions that a value's reading or a function's answer can turn
-/// on, each as the project declares it. A field that is `None` is not declared: a call that needs
-/// it answers that the value is undecided and names the field, and never takes a default. Nothing
-/// in the crate keeps one; a call that reads a setting is given the settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settings {
-    /// `"C"`.
-    pub default_collation: Option<Cow<'static, str>>,
-    /// `"C"` or `"C.UTF-8"`.
-    pub default_ctype: Option<Cow<'static, str>>,
-    pub regex_character_profile: Option<RegexCharacterProfile>,
-    /// `"UTF8"`, `"SQL_ASCII"` or `"LATIN1"`.
-    pub server_encoding: Option<Cow<'static, str>>,
-    /// `"little"` or `"big"`.
-    pub native_byte_order: Option<Cow<'static, str>>,
-    pub max_identifier_bytes: Option<i32>,
-    /// `"fdlibm"`.
-    pub trigonometry: Option<Cow<'static, str>>,
-    /// `"musl"`.
-    pub math_library: Option<Cow<'static, str>>,
-    pub array_nulls: Option<bool>,
-    pub quote_all_identifiers: Option<bool>,
-    /// `"hex"` or `"escape"`.
-    pub bytea_output: Option<Cow<'static, str>>,
-    /// `"Default"`.
-    pub time_zone_abbreviations: Option<Cow<'static, str>>,
-    pub time_zone: Option<Cow<'static, str>>,
-    /// `"postgres"`, `"postgres_verbose"`, `"sql_standard"` or `"iso_8601"`.
-    pub interval_style: Option<Cow<'static, str>>,
-    pub date_style: Option<DateStyle>,
-    /// `"document"` or `"content"`.
-    pub xml_option: Option<Cow<'static, str>>,
-    /// `"base64"` or `"hex"`.
-    pub xml_binary: Option<Cow<'static, str>>,
-    /// `"C"`.
-    pub time_locale: Option<Cow<'static, str>>,
-    /// `"C"`.
-    pub money_locale: Option<Cow<'static, str>>,
-    /// `"C"`.
-    pub numeric_locale: Option<Cow<'static, str>>,
-    pub money_fraction_digits: Option<i32>,
-    pub extra_float_digits: Option<i32>,
-    pub xpath_recursion_limit: Option<i32>,
-    /// The binary64 words of the decimal powers, each as sixteen hexadecimal digits.
-    pub xpath_power_of_ten_bits: Option<Cow<'static, [Cow<'static, str>]>>,
-    /// `"UTF8"`.
-    pub client_encoding: Option<Cow<'static, str>>,
+/// Says that a value is not one a setting can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingError {
+    setting: &'static str,
+    expected: &'static str,
 }
 
-impl Settings {
-    /// The settings of a project that declares none.
-    pub const fn new() -> Self {
-        Self {
-            default_collation: None,
-            default_ctype: None,
-            regex_character_profile: None,
-            server_encoding: None,
-            native_byte_order: None,
-            max_identifier_bytes: None,
-            trigonometry: None,
-            math_library: None,
-            array_nulls: None,
-            quote_all_identifiers: None,
-            bytea_output: None,
-            time_zone_abbreviations: None,
-            time_zone: None,
-            interval_style: None,
-            date_style: None,
-            xml_option: None,
-            xml_binary: None,
-            time_locale: None,
-            money_locale: None,
-            numeric_locale: None,
-            money_fraction_digits: None,
-            extra_float_digits: None,
-            xpath_recursion_limit: None,
-            xpath_power_of_ten_bits: None,
-            client_encoding: None,
+impl SettingError {
+    /// The setting's type.
+    pub const fn setting(&self) -> &'static str {
+        self.setting
+    }
+
+    /// What the setting can hold.
+    pub const fn expected(&self) -> &'static str {
+        self.expected
+    }
+}
+
+impl fmt::Display for SettingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "pgsid: {} must be {}", self.setting, self.expected)
+    }
+}
+
+impl std::error::Error for SettingError {}
+
+// A setting that is one of a few values, each with the text the configuration writes it by.
+macro_rules! setting_enum {
+    ($(#[$doc:meta])* $name:ident, $setting:literal, $expected:literal; $($variant:ident = $text:literal),+) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $(#[doc = concat!("`", $text, "`.")] $variant,)+
+        }
+
+        impl $name {
+            /// The value as the configuration writes it.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = SettingError;
+
+            fn from_str(text: &str) -> Result<Self, SettingError> {
+                match text {
+                    $($text => Ok(Self::$variant),)+
+                    _ => Err(SettingError { setting: $setting, expected: $expected }),
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+// A setting that is on or off.
+macro_rules! setting_bool {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $name(bool);
+
+        impl $name {
+            pub const fn new(value: bool) -> Self {
+                Self(value)
+            }
+
+            pub const fn get(self) -> bool {
+                self.0
+            }
+        }
+    };
+}
+
+// A setting that is an integer of a range.
+macro_rules! setting_integer {
+    ($(#[$doc:meta])* $name:ident, $setting:literal, $least:literal, $most:literal, $expected:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub struct $name(i32);
+
+        impl $name {
+            /// Refuses a value outside the setting's range.
+            #[allow(unused_comparisons)]
+            pub const fn new(value: i32) -> Result<Self, SettingError> {
+                if value >= $least && value <= $most {
+                    Ok(Self(value))
+                } else {
+                    Err(SettingError { setting: $setting, expected: $expected })
+                }
+            }
+
+            /// The setting of a value known to be in range, for a constant: any other value
+            /// panics, which in a constant fails the build.
+            pub const fn declared(value: i32) -> Self {
+                match Self::new(value) {
+                    Ok(setting) => setting,
+                    Err(_) => panic!(concat!("pgsid: ", $setting, " must be ", $expected)),
+                }
+            }
+
+            pub const fn get(self) -> i32 {
+                self.0
+            }
+        }
+    };
+}
+
+setting_enum! {
+    /// The database's default collation.
+    DefaultCollation, "DefaultCollation", "`C`"; C = "C"
+}
+setting_enum! {
+    /// The database's character classification.
+    DefaultCtype, "DefaultCtype", "`C` or `C.UTF-8`"; C = "C", CUtf8 = "C.UTF-8"
+}
+setting_enum! {
+    /// The database's encoding.
+    ServerEncoding, "ServerEncoding", "`UTF8`, `SQL_ASCII` or `LATIN1`"; Utf8 = "UTF8", SqlAscii = "SQL_ASCII", Latin1 = "LATIN1"
+}
+setting_enum! {
+    /// The byte order of the server's machine.
+    NativeByteOrder, "NativeByteOrder", "`little` or `big`"; Little = "little", Big = "big"
+}
+setting_enum! {
+    /// The library the server's trigonometric functions come from.
+    Trigonometry, "Trigonometry", "`fdlibm`"; Fdlibm = "fdlibm"
+}
+setting_enum! {
+    /// The library the server's other mathematical functions come from.
+    MathLibrary, "MathLibrary", "`musl`"; Musl = "musl"
+}
+setting_enum! {
+    /// The `bytea_output` setting.
+    ByteaOutput, "ByteaOutput", "`hex` or `escape`"; Hex = "hex", Escape = "escape"
+}
+setting_enum! {
+    /// The `timezone_abbreviations` setting.
+    TimeZoneAbbreviations, "TimeZoneAbbreviations", "`Default`"; Default = "Default"
+}
+setting_enum! {
+    /// The `IntervalStyle` setting.
+    IntervalStyle, "IntervalStyle", "`postgres`, `postgres_verbose`, `sql_standard` or `iso_8601`"; Postgres = "postgres", PostgresVerbose = "postgres_verbose", SqlStandard = "sql_standard", Iso8601 = "iso_8601"
+}
+setting_enum! {
+    /// The output format of the `DateStyle` setting.
+    DateStyleFormat, "DateStyleFormat", "`ISO`, `SQL`, `Postgres` or `German`"; Iso = "ISO", Sql = "SQL", Postgres = "Postgres", German = "German"
+}
+setting_enum! {
+    /// The field order of the `DateStyle` setting.
+    DateStyleOrder, "DateStyleOrder", "`MDY`, `DMY` or `YMD`"; Mdy = "MDY", Dmy = "DMY", Ymd = "YMD"
+}
+setting_enum! {
+    /// The `xmloption` setting.
+    XmlOption, "XmlOption", "`document` or `content`"; Document = "document", Content = "content"
+}
+setting_enum! {
+    /// The `xmlbinary` setting.
+    XmlBinary, "XmlBinary", "`base64` or `hex`"; Base64 = "base64", Hex = "hex"
+}
+setting_enum! {
+    /// The `lc_time` setting.
+    TimeLocale, "TimeLocale", "`C`"; C = "C"
+}
+setting_enum! {
+    /// The `lc_monetary` setting.
+    MoneyLocale, "MoneyLocale", "`C`"; C = "C"
+}
+setting_enum! {
+    /// The `lc_numeric` setting.
+    NumericLocale, "NumericLocale", "`C`"; C = "C"
+}
+setting_enum! {
+    /// The `client_encoding` setting.
+    ClientEncoding, "ClientEncoding", "`UTF8`"; Utf8 = "UTF8"
+}
+setting_bool! {
+    /// The `array_nulls` setting.
+    ArrayNulls
+}
+setting_bool! {
+    /// The `quote_all_identifiers` setting.
+    QuoteAllIdentifiers
+}
+setting_integer! {
+    /// The most bytes an identifier has, from 0 to 2147483647.
+    MaxIdentifierBytes, "MaxIdentifierBytes", 0, 2147483647, "an integer from 0 to 2147483647"
+}
+setting_integer! {
+    /// The fractional digits of the monetary locale, from 0 to 10.
+    MoneyFractionDigits, "MoneyFractionDigits", 0, 10, "an integer from 0 to 10"
+}
+setting_integer! {
+    /// The `extra_float_digits` setting, from -15 to 3.
+    ExtraFloatDigits, "ExtraFloatDigits", -15, 3, "an integer from -15 to 3"
+}
+setting_integer! {
+    /// The depth XPath evaluation stops at, from 1 to 2147483647.
+    XpathRecursionLimit, "XpathRecursionLimit", 1, 2147483647, "an integer from 1 to 2147483647"
+}
+
+const TIME_ZONE: SettingError = SettingError {
+    setting: "TimeZone",
+    expected: "a name of 1 to 255 UTF-16 code units without a NUL",
+};
+
+/// The name of the session's time zone, of 1 to 255 UTF-16 code units and without a NUL.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TimeZone(Cow<'static, str>);
+
+impl TimeZone {
+    const fn accepts(name: &str) -> bool {
+        let bytes = name.as_bytes();
+        let (mut index, mut units) = (0, 0usize);
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if byte == 0 {
+                return false;
+            }
+            // Each character is one unit, and two where its encoding starts with a byte of
+            // 0xF0 or more.
+            if byte & 0xC0 != 0x80 {
+                units += if byte >= 0xF0 { 2 } else { 1 };
+            }
+            index += 1;
+        }
+        units >= 1 && units <= 255
+    }
+
+    /// Refuses a name the setting cannot hold.
+    pub fn new(name: impl Into<Cow<'static, str>>) -> Result<Self, SettingError> {
+        let name = name.into();
+        if Self::accepts(&name) {
+            Ok(Self(name))
+        } else {
+            Err(TIME_ZONE)
         }
     }
-}
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self::new()
+    /// The setting of a name known to be one, for a constant: any other name panics, which in a
+    /// constant fails the build.
+    pub const fn declared(name: &'static str) -> Self {
+        if !Self::accepts(name) {
+            panic!("pgsid: TimeZone must be a name of 1 to 255 UTF-16 code units without a NUL");
+        }
+        Self(Cow::Borrowed(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
-/// The `DateStyle` setting: its format, `"ISO"`, `"SQL"`, `"Postgres"` or `"German"`, and its
-/// field order, `"MDY"`, `"DMY"` or `"YMD"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DateStyle {
-    pub format: Cow<'static, str>,
-    pub order: Cow<'static, str>,
+impl fmt::Display for TimeZone {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
-/// The character classes and case mappings of the database's locale, as code points: the bounds
-/// of each class's ranges, and each pair of a character and its other case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The `DateStyle` setting: its output format and its field order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DateStyle {
+    pub format: DateStyleFormat,
+    pub order: DateStyleOrder,
+}
+
+impl DateStyle {
+    pub const fn new(format: DateStyleFormat, order: DateStyleOrder) -> Self {
+        Self { format, order }
+    }
+}
+
+const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
+    setting: "RegexCharacterProfile",
+    expected: "class ranges that cover every code point in order, and case mappings in order of their characters",
+};
+
+/// The character classes and case mappings of the database's locale, as code points: for each
+/// run of characters its first, its last and the classes it is in, the runs covering every code
+/// point in order; and for each character with another case, the character, its lower case and
+/// its upper case, in the characters' order.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RegexCharacterProfile {
-    pub ranges: Cow<'static, [u32]>,
-    pub cases: Cow<'static, [u32]>,
+    ranges: Cow<'static, [u32]>,
+    cases: Cow<'static, [u32]>,
+}
+
+impl RegexCharacterProfile {
+    const fn accepts(ranges: &[u32], cases: &[u32]) -> bool {
+        const LAST: u32 = 0x10FFFF;
+        if ranges.is_empty() || ranges.len() % 3 != 0 || cases.len() % 3 != 0 {
+            return false;
+        }
+        let (mut index, mut next) = (0, 0u32);
+        while index < ranges.len() {
+            let (first, last, classes) = (ranges[index], ranges[index + 1], ranges[index + 2]);
+            if first != next || last < first || last > LAST || classes >= 16384 {
+                return false;
+            }
+            next = last + 1;
+            index += 3;
+        }
+        if next != LAST + 1 {
+            return false;
+        }
+        // The character before a mapping's, as one more than it, so that none comes before the
+        // first.
+        let (mut index, mut after_previous) = (0, 0u32);
+        while index < cases.len() {
+            let (point, lower, upper) = (cases[index], cases[index + 1], cases[index + 2]);
+            if point > LAST || lower > LAST || upper > LAST || point < after_previous {
+                return false;
+            }
+            after_previous = point + 1;
+            index += 3;
+        }
+        true
+    }
+
+    /// Refuses ranges that do not cover every code point in order, and case mappings that are
+    /// not in their characters' order.
+    pub fn new(
+        ranges: impl Into<Cow<'static, [u32]>>,
+        cases: impl Into<Cow<'static, [u32]>>,
+    ) -> Result<Self, SettingError> {
+        let (ranges, cases) = (ranges.into(), cases.into());
+        if Self::accepts(&ranges, &cases) {
+            Ok(Self { ranges, cases })
+        } else {
+            Err(REGEX_CHARACTER_PROFILE)
+        }
+    }
+
+    /// The setting of parts known to be a profile, for a constant: any other parts panic, which
+    /// in a constant fails the build.
+    pub const fn declared(ranges: &'static [u32], cases: &'static [u32]) -> Self {
+        if !Self::accepts(ranges, cases) {
+            panic!("pgsid: RegexCharacterProfile must be class ranges that cover every code point in order, and case mappings in order of their characters");
+        }
+        Self { ranges: Cow::Borrowed(ranges), cases: Cow::Borrowed(cases) }
+    }
+
+    pub fn ranges(&self) -> &[u32] {
+        &self.ranges
+    }
+
+    pub fn cases(&self) -> &[u32] {
+        &self.cases
+    }
+}
+
+const XPATH_POWER_OF_TEN_BITS: SettingError = SettingError {
+    setting: "XpathPowerOfTenBits",
+    expected: "632 strictly increasing words of positive finite binary64 numbers",
+};
+
+/// The binary64 words of the decimal powers XPath's number reading multiplies by, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct XpathPowerOfTenBits(Cow<'static, [u64]>);
+
+impl XpathPowerOfTenBits {
+    const fn accepts(words: &[u64]) -> bool {
+        if words.len() != 632 {
+            return false;
+        }
+        let (mut index, mut previous) = (0, 0u64);
+        while index < words.len() {
+            if words[index] <= previous || words[index] >= 0x7FF0_0000_0000_0000 {
+                return false;
+            }
+            previous = words[index];
+            index += 1;
+        }
+        true
+    }
+
+    /// Refuses anything but 632 strictly increasing words of positive finite binary64 numbers.
+    pub fn new(words: impl Into<Cow<'static, [u64]>>) -> Result<Self, SettingError> {
+        let words = words.into();
+        if Self::accepts(&words) {
+            Ok(Self(words))
+        } else {
+            Err(XPATH_POWER_OF_TEN_BITS)
+        }
+    }
+
+    /// The setting of words known to be the powers, for a constant: any other words panic, which
+    /// in a constant fails the build.
+    pub const fn declared(words: &'static [u64]) -> Self {
+        if !Self::accepts(words) {
+            panic!("pgsid: XpathPowerOfTenBits must be 632 strictly increasing words of positive finite binary64 numbers");
+        }
+        Self(Cow::Borrowed(words))
+    }
+
+    pub fn words(&self) -> &[u64] {
+        &self.0
+    }
 }

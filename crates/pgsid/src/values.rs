@@ -28,7 +28,7 @@ pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Ti
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
-pub use settings::{DateStyle, RegexCharacterProfile, Settings};
+pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IntervalStyle, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
 pub use version::{version_is, VERSION};

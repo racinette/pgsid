@@ -1,99 +1,154 @@
 import type { Config } from '../../config/schema.js'
 
-// The settings a project declares under `sql.codegen.checks`, as the runtime packages' settings
-// type holds them: one field for each, by the same name in each target's case.
+// The settings a project declares under `sql.codegen.checks`. Each runtime package has a type of
+// its own for each, and a project's generated settings module holds a constant of that type for
+// each one declared.
 export type DeclaredSettings = NonNullable<NonNullable<Config['sql']['codegen']>['checks']>
 export type SettingName = keyof DeclaredSettings
 
-// How a field's value is written: a text, a truth value, an integer, a list of texts, or a record
-// of named parts, each a text or a list of integers.
-type SettingShape =
-  | 'text'
-  | 'boolean'
-  | 'integer'
-  | 'texts'
-  | { readonly record: string; readonly fields: Readonly<Record<string, 'text' | 'integers'>> }
+// A value of an enumeration, by what each target's enumeration calls it: the variant in Rust, and
+// in Go what follows the type's name in the constant's.
+export interface SettingMember {
+  readonly go: string
+  readonly rust: string
+}
+export type SettingMembers = Readonly<Record<string, SettingMember>>
+
+// What a setting holds: one of an enumeration's values, a truth value, an integer of a range, a
+// text, or one of the three settings of several parts.
+export type SettingShape =
+  | { readonly kind: 'enum'; readonly members: SettingMembers }
+  | { readonly kind: 'boolean' }
+  | { readonly kind: 'integer' }
+  | { readonly kind: 'text' }
+  | { readonly kind: 'dateStyle'; readonly format: SettingMembers; readonly order: SettingMembers }
+  | { readonly kind: 'regexCharacterProfile' }
+  | { readonly kind: 'words' }
 
 export interface SettingField {
+  // The setting's name in the configuration, which is its constructor's in the TypeScript package
+  // and its constant's in a generated TypeScript module.
   readonly name: SettingName
+  // Its type in the TypeScript package and in the Rust crate.
+  readonly type: string
+  // Its type in the Go module, which is also its constant's name in a generated Go package.
   readonly go: string
+  // Its constant in a generated Rust module.
   readonly rust: string
   readonly shape: SettingShape
 }
 
+const one = (go: string, rust: string): SettingMember => ({ go, rust })
+const c = { C: one('C', 'C') }
+const utf8 = one('UTF8', 'Utf8')
+const boolean = { kind: 'boolean' } as const
+const integer = { kind: 'integer' } as const
+const members = (values: SettingMembers) => ({ kind: 'enum', members: values }) as const
+
 const fields = {
-  defaultCollation: { go: 'DefaultCollation', rust: 'default_collation', shape: 'text' },
-  defaultCtype: { go: 'DefaultCtype', rust: 'default_ctype', shape: 'text' },
+  defaultCollation: { go: 'DefaultCollation', shape: members(c) },
+  defaultCtype: {
+    go: 'DefaultCtype',
+    shape: members({ ...c, 'C.UTF-8': one('CUTF8', 'CUtf8') }),
+  },
   regexCharacterProfile: {
     go: 'RegexCharacterProfile',
-    rust: 'regex_character_profile',
-    shape: { record: 'RegexCharacterProfile', fields: { ranges: 'integers', cases: 'integers' } },
+    shape: { kind: 'regexCharacterProfile' },
   },
-  serverEncoding: { go: 'ServerEncoding', rust: 'server_encoding', shape: 'text' },
-  nativeByteOrder: { go: 'NativeByteOrder', rust: 'native_byte_order', shape: 'text' },
-  maxIdentifierBytes: { go: 'MaxIdentifierBytes', rust: 'max_identifier_bytes', shape: 'integer' },
-  trigonometry: { go: 'Trigonometry', rust: 'trigonometry', shape: 'text' },
-  mathLibrary: { go: 'MathLibrary', rust: 'math_library', shape: 'text' },
-  arrayNulls: { go: 'ArrayNulls', rust: 'array_nulls', shape: 'boolean' },
-  quoteAllIdentifiers: {
-    go: 'QuoteAllIdentifiers',
-    rust: 'quote_all_identifiers',
-    shape: 'boolean',
+  serverEncoding: {
+    go: 'ServerEncoding',
+    shape: members({
+      UTF8: utf8,
+      SQL_ASCII: one('SQLASCII', 'SqlAscii'),
+      LATIN1: one('LATIN1', 'Latin1'),
+    }),
   },
-  byteaOutput: { go: 'ByteaOutput', rust: 'bytea_output', shape: 'text' },
+  nativeByteOrder: {
+    go: 'NativeByteOrder',
+    shape: members({ little: one('Little', 'Little'), big: one('Big', 'Big') }),
+  },
+  maxIdentifierBytes: { go: 'MaxIdentifierBytes', shape: integer },
+  trigonometry: { go: 'Trigonometry', shape: members({ fdlibm: one('Fdlibm', 'Fdlibm') }) },
+  mathLibrary: { go: 'MathLibrary', shape: members({ musl: one('Musl', 'Musl') }) },
+  arrayNulls: { go: 'ArrayNulls', shape: boolean },
+  quoteAllIdentifiers: { go: 'QuoteAllIdentifiers', shape: boolean },
+  byteaOutput: {
+    go: 'ByteaOutput',
+    shape: members({ hex: one('Hex', 'Hex'), escape: one('Escape', 'Escape') }),
+  },
   timeZoneAbbreviations: {
     go: 'TimeZoneAbbreviations',
-    rust: 'time_zone_abbreviations',
-    shape: 'text',
+    shape: members({ Default: one('Default', 'Default') }),
   },
-  timeZone: { go: 'TimeZone', rust: 'time_zone', shape: 'text' },
-  intervalStyle: { go: 'IntervalStyle', rust: 'interval_style', shape: 'text' },
+  timeZone: { go: 'TimeZone', shape: { kind: 'text' } },
+  intervalStyle: {
+    go: 'IntervalStyle',
+    shape: members({
+      postgres: one('Postgres', 'Postgres'),
+      postgres_verbose: one('PostgresVerbose', 'PostgresVerbose'),
+      sql_standard: one('SQLStandard', 'SqlStandard'),
+      iso_8601: one('ISO8601', 'Iso8601'),
+    }),
+  },
   dateStyle: {
     go: 'DateStyle',
-    rust: 'date_style',
-    shape: { record: 'DateStyle', fields: { format: 'text', order: 'text' } },
+    shape: {
+      kind: 'dateStyle',
+      format: {
+        ISO: one('ISO', 'Iso'),
+        SQL: one('SQL', 'Sql'),
+        Postgres: one('Postgres', 'Postgres'),
+        German: one('German', 'German'),
+      },
+      order: { MDY: one('MDY', 'Mdy'), DMY: one('DMY', 'Dmy'), YMD: one('YMD', 'Ymd') },
+    },
   },
-  xmlOption: { go: 'XMLOption', rust: 'xml_option', shape: 'text' },
-  xmlBinary: { go: 'XMLBinary', rust: 'xml_binary', shape: 'text' },
-  timeLocale: { go: 'TimeLocale', rust: 'time_locale', shape: 'text' },
-  moneyLocale: { go: 'MoneyLocale', rust: 'money_locale', shape: 'text' },
-  numericLocale: { go: 'NumericLocale', rust: 'numeric_locale', shape: 'text' },
-  moneyFractionDigits: {
-    go: 'MoneyFractionDigits',
-    rust: 'money_fraction_digits',
-    shape: 'integer',
+  xmlOption: {
+    go: 'XMLOption',
+    shape: members({ document: one('Document', 'Document'), content: one('Content', 'Content') }),
   },
-  extraFloatDigits: { go: 'ExtraFloatDigits', rust: 'extra_float_digits', shape: 'integer' },
-  xpathRecursionLimit: {
-    go: 'XPathRecursionLimit',
-    rust: 'xpath_recursion_limit',
-    shape: 'integer',
+  xmlBinary: {
+    go: 'XMLBinary',
+    shape: members({ base64: one('Base64', 'Base64'), hex: one('Hex', 'Hex') }),
   },
-  xpathPowerOfTenBits: {
-    go: 'XPathPowerOfTenBits',
-    rust: 'xpath_power_of_ten_bits',
-    shape: 'texts',
-  },
-  clientEncoding: { go: 'ClientEncoding', rust: 'client_encoding', shape: 'text' },
-} as const satisfies Record<SettingName, Omit<SettingField, 'name'>>
+  timeLocale: { go: 'TimeLocale', shape: members(c) },
+  moneyLocale: { go: 'MoneyLocale', shape: members(c) },
+  numericLocale: { go: 'NumericLocale', shape: members(c) },
+  moneyFractionDigits: { go: 'MoneyFractionDigits', shape: integer },
+  extraFloatDigits: { go: 'ExtraFloatDigits', shape: integer },
+  xpathRecursionLimit: { go: 'XPathRecursionLimit', shape: integer },
+  xpathPowerOfTenBits: { go: 'XPathPowerOfTenBits', shape: { kind: 'words' } },
+  clientEncoding: { go: 'ClientEncoding', shape: members({ UTF8: utf8 }) },
+} as const satisfies Record<SettingName, { go: string; shape: SettingShape }>
 
 // The fields in the order every target declares them.
 export const settingFields: readonly SettingField[] = Object.entries(fields).map(
-  ([name, field]) => ({ name: name as SettingName, ...field }),
+  ([name, field]) => ({
+    name: name as SettingName,
+    type: `${name[0]!.toUpperCase()}${name.slice(1)}`,
+    rust: name.replace(/[A-Z]/gu, (letter) => `_${letter}`).toUpperCase(),
+    ...field,
+  }),
 )
-
-export const settingField = (name: SettingName): SettingField => ({ name, ...fields[name] })
-
-// A record part's name as each target's record declares it.
-export const settingPartName = (part: string, target: 'go' | 'rust'): string =>
-  target === 'go' ? `${part[0]!.toUpperCase()}${part.slice(1)}` : part
 
 // The settings a project declares, each present field with its value, in the fields' order.
 export const declaredSettings = (
-  config: Config,
+  declared: DeclaredSettings,
 ): readonly { field: SettingField; value: unknown }[] => {
-  const declared: Readonly<Record<string, unknown>> = config.sql.codegen?.checks ?? {}
+  const values: Readonly<Record<string, unknown>> = declared
   return settingFields.flatMap((field) =>
-    declared[field.name] === undefined ? [] : [{ field, value: declared[field.name] }],
+    values[field.name] === undefined ? [] : [{ field, value: values[field.name] }],
   )
+}
+
+// The value of an enumeration as a target's enumeration calls it.
+export const settingMember = (
+  field: SettingField,
+  values: SettingMembers,
+  value: unknown,
+): SettingMember => {
+  const found =
+    typeof value === 'string' && Object.hasOwn(values, value) ? values[value] : undefined
+  if (!found) throw new Error(`pgsid: ${field.name} holds ${JSON.stringify(value)}`)
+  return found
 }

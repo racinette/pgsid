@@ -316,8 +316,7 @@ fn composite_prepare_cell(input: ArrayElement, context: &CompositeTypeContext, i
     range_prepare_profiled_bound(input,&profile)
 }
 
-#[doc(hidden)]
-pub fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayElement {
+pub(crate) fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayElement {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = checked { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = checked { unresolved_flavor = 2; };

@@ -1,2 +1,2 @@
-export * as pg from './pg.js'
+export * as settings from './settings.js'
 export { version } from './version.js'

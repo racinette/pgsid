@@ -23,7 +23,6 @@ import {
   type GoField,
 } from './ast.js'
 import { renderGoEvaluators, type GoEvaluatorUse } from './evaluator.js'
-import { goBindingArtifacts } from './binding.js'
 import { renderGoSchemaCheckArtifacts, type GoCheckName } from './sql/catalog-checks.js'
 import {
   goProjectAlias,
@@ -230,8 +229,6 @@ const renderGoValueTypesFile = (
     ...catalog.compositeTypes.filter((item) => declarations.has(item)).sort(byQualifiedName),
   ]
   const declared = ordered.flatMap((item) => declarations.get(item)!)
-  // The files the binding writes into the package, whose names the declarations must not take.
-  const binding = goBindingArtifacts(dirname(directory), config.sql.codegen?.checks ?? {})
   assertUniqueGoNames(
     [
       ...ordered.flatMap((item) =>
@@ -240,14 +237,10 @@ const renderGoValueTypesFile = (
           generated: declaration.name,
         })),
       ),
-      ...[
-        ...new Set([
-          ...group.flatMap((use) => use.declared),
-          ...goDeclaredNames(
-            binding.filter((file) => dirname(file.path) === directory).map((file) => file.content),
-          ).flat(),
-        ]),
-      ].map((name) => ({ source: "the project's pgsid package", generated: name })),
+      ...[...new Set(group.flatMap((use) => use.declared))].map((name) => ({
+        source: "the project's pgsid package",
+        generated: name,
+      })),
     ],
     "declaration in the project's Go package",
   )

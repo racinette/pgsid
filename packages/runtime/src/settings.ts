@@ -1,0 +1,280 @@
+// The facts of a database and its sessions that a value's reading or a function's answer can turn
+// on. Each is a type of its own, and a function that depends on one takes it as an argument, so
+// that a setting cannot be left out or given in another's place. Nothing here keeps a setting: a
+// project's generated settings module holds those the project declares, as constants.
+
+const made = Symbol('pgsid.setting')
+
+/** One setting's value. A setting's type differs from every other's by the setting's name. */
+export class Setting<Name extends string, Value> {
+  readonly name: Name
+  readonly #value: Value
+  /** Called by the setting's constructor alone. */
+  constructor(key: typeof made, name: Name, value: Value) {
+    if (key !== made) throw new TypeError(`pgsid: ${name} is made by its constructor`)
+    this.name = name
+    this.#value = value
+    Object.freeze(this)
+  }
+  get value(): Value {
+    return this.#value
+  }
+  toString(): string {
+    return String(this.#value)
+  }
+}
+
+/** Why a value is not one a setting can have. */
+export interface SettingError extends globalThis.Error {
+  readonly kind: 'setting'
+  readonly setting: string
+}
+class RefusedSetting extends Error implements SettingError {
+  readonly kind = 'setting'
+  readonly setting: string
+  constructor(setting: string, expected: string) {
+    super(`pgsid: ${setting} must be ${expected}`)
+    this.name = 'SettingError'
+    this.setting = setting
+  }
+}
+
+export type SettingResult<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SettingError }
+
+/**
+ * A setting's constructor: it refuses a value the setting cannot have. `must` is the form for a
+ * value known to be one it can, and throws where it is not.
+ */
+export interface SettingConstructor<Name extends string, Input, Value> {
+  (value: Input): SettingResult<Setting<Name, Value>>
+  must(value: Input): Setting<Name, Value>
+}
+
+// A constructor from what reads an input: the value held, or nothing where the input is refused.
+const constructor = <Name extends string, Input, Value>(
+  name: Name,
+  expected: string,
+  read: (value: Input) => Value | undefined,
+): SettingConstructor<Name, Input, Value> => {
+  const make = (value: Input): SettingResult<Setting<Name, Value>> => {
+    const held = read(value)
+    return held === undefined
+      ? { ok: false, error: new RefusedSetting(name, expected) }
+      : { ok: true, value: new Setting(made, name, held) }
+  }
+  return Object.assign(make, {
+    must: (value: Input): Setting<Name, Value> => {
+      const result = make(value)
+      if (!result.ok) throw result.error
+      return result.value
+    },
+  })
+}
+
+const listed = (values: readonly string[]): string =>
+  values.length === 1
+    ? JSON.stringify(values[0])
+    : `${values
+        .slice(0, -1)
+        .map((value) => JSON.stringify(value))
+        .join(', ')} or ${JSON.stringify(values.at(-1))}`
+const among = <const Values extends readonly string[]>(
+  values: Values,
+  value: unknown,
+): Values[number] | undefined => values.find((item) => item === value)
+const oneOf = <Name extends string, const Values extends readonly string[]>(
+  name: Name,
+  values: Values,
+): SettingConstructor<Name, string, Values[number]> =>
+  constructor(name, listed(values), (value: string) => among(values, value))
+const truth = <Name extends string>(name: Name): SettingConstructor<Name, boolean, boolean> =>
+  constructor(name, 'true or false', (value: boolean) =>
+    typeof value === 'boolean' ? value : undefined,
+  )
+const integer = <Name extends string>(
+  name: Name,
+  least: number,
+  most: number,
+): SettingConstructor<Name, number, number> =>
+  constructor(name, `an integer from ${least} to ${most}`, (value: number) =>
+    Number.isInteger(value) && value >= least && value <= most ? value : undefined,
+  )
+
+const int4Max = 2147483647
+const lastCodePoint = 0x10ffff
+
+export type DefaultCollation = Setting<'defaultCollation', 'C'>
+export const defaultCollation = oneOf('defaultCollation', ['C'])
+
+export type DefaultCtype = Setting<'defaultCtype', 'C' | 'C.UTF-8'>
+export const defaultCtype = oneOf('defaultCtype', ['C', 'C.UTF-8'])
+
+/**
+ * The character classes and case mappings of the database's locale, as code points: for each run
+ * of characters its first, its last and the classes it is in, the runs covering every code point
+ * in order; and for each character with another case, the character, its lower case and its upper
+ * case, in the characters' order.
+ */
+export type RegexCharacterProfile = Setting<
+  'regexCharacterProfile',
+  { readonly ranges: readonly number[]; readonly cases: readonly number[] }
+>
+export const regexCharacterProfile = constructor(
+  'regexCharacterProfile',
+  'class ranges that cover every code point in order, and case mappings in order of their characters',
+  (value: { readonly ranges: readonly number[]; readonly cases: readonly number[] }) => {
+    if (!value || !Array.isArray(value.ranges) || !Array.isArray(value.cases)) return undefined
+    const ranges: readonly number[] = value.ranges
+    const cases: readonly number[] = value.cases
+    if (!ranges.length || ranges.length % 3 || cases.length % 3) return undefined
+    let next = 0
+    for (let index = 0; index < ranges.length; index += 3) {
+      const first = ranges[index]!
+      const last = ranges[index + 1]!
+      const classes = ranges[index + 2]!
+      if (
+        !Number.isInteger(first) ||
+        !Number.isInteger(last) ||
+        !Number.isInteger(classes) ||
+        first !== next ||
+        last < first ||
+        last > lastCodePoint ||
+        classes < 0 ||
+        classes >= 16384
+      )
+        return undefined
+      next = last + 1
+    }
+    if (next !== lastCodePoint + 1) return undefined
+    let previous = -1
+    for (let index = 0; index < cases.length; index += 3) {
+      const parts = [cases[index]!, cases[index + 1]!, cases[index + 2]!]
+      if (
+        !parts.every((part) => Number.isInteger(part) && part >= 0 && part <= lastCodePoint) ||
+        parts[0]! <= previous
+      )
+        return undefined
+      previous = parts[0]!
+    }
+    return Object.freeze({
+      ranges: Object.freeze([...ranges]),
+      cases: Object.freeze([...cases]),
+    })
+  },
+)
+
+export type ServerEncoding = Setting<'serverEncoding', 'UTF8' | 'SQL_ASCII' | 'LATIN1'>
+export const serverEncoding = oneOf('serverEncoding', ['UTF8', 'SQL_ASCII', 'LATIN1'])
+
+export type NativeByteOrder = Setting<'nativeByteOrder', 'little' | 'big'>
+export const nativeByteOrder = oneOf('nativeByteOrder', ['little', 'big'])
+
+export type MaxIdentifierBytes = Setting<'maxIdentifierBytes', number>
+export const maxIdentifierBytes = integer('maxIdentifierBytes', 0, int4Max)
+
+export type Trigonometry = Setting<'trigonometry', 'fdlibm'>
+export const trigonometry = oneOf('trigonometry', ['fdlibm'])
+
+export type MathLibrary = Setting<'mathLibrary', 'musl'>
+export const mathLibrary = oneOf('mathLibrary', ['musl'])
+
+export type ArrayNulls = Setting<'arrayNulls', boolean>
+export const arrayNulls = truth('arrayNulls')
+
+export type QuoteAllIdentifiers = Setting<'quoteAllIdentifiers', boolean>
+export const quoteAllIdentifiers = truth('quoteAllIdentifiers')
+
+export type ByteaOutput = Setting<'byteaOutput', 'hex' | 'escape'>
+export const byteaOutput = oneOf('byteaOutput', ['hex', 'escape'])
+
+export type TimeZoneAbbreviations = Setting<'timeZoneAbbreviations', 'Default'>
+export const timeZoneAbbreviations = oneOf('timeZoneAbbreviations', ['Default'])
+
+/** A time zone's name, of 1 to 255 UTF-16 code units and without a NUL. */
+export type TimeZone = Setting<'timeZone', string>
+export const timeZone = constructor(
+  'timeZone',
+  'a name of 1 to 255 UTF-16 code units without a NUL',
+  (value: string) =>
+    typeof value === 'string' && value.length >= 1 && value.length <= 255 && !value.includes('\0')
+      ? value
+      : undefined,
+)
+
+export type IntervalStyle = Setting<
+  'intervalStyle',
+  'postgres' | 'postgres_verbose' | 'sql_standard' | 'iso_8601'
+>
+export const intervalStyle = oneOf('intervalStyle', [
+  'postgres',
+  'postgres_verbose',
+  'sql_standard',
+  'iso_8601',
+])
+
+const dateStyleFormats = ['ISO', 'SQL', 'Postgres', 'German'] as const
+const dateStyleOrders = ['MDY', 'DMY', 'YMD'] as const
+export type DateStyle = Setting<
+  'dateStyle',
+  {
+    readonly format: (typeof dateStyleFormats)[number]
+    readonly order: (typeof dateStyleOrders)[number]
+  }
+>
+export const dateStyle = constructor(
+  'dateStyle',
+  `a format, ${listed(dateStyleFormats)}, and an order, ${listed(dateStyleOrders)}`,
+  (value: { readonly format: string; readonly order: string }) => {
+    const format = among(dateStyleFormats, value?.format)
+    const order = among(dateStyleOrders, value?.order)
+    return format === undefined || order === undefined
+      ? undefined
+      : Object.freeze({ format, order })
+  },
+)
+
+export type XmlOption = Setting<'xmlOption', 'document' | 'content'>
+export const xmlOption = oneOf('xmlOption', ['document', 'content'])
+
+export type XmlBinary = Setting<'xmlBinary', 'base64' | 'hex'>
+export const xmlBinary = oneOf('xmlBinary', ['base64', 'hex'])
+
+export type TimeLocale = Setting<'timeLocale', 'C'>
+export const timeLocale = oneOf('timeLocale', ['C'])
+
+export type MoneyLocale = Setting<'moneyLocale', 'C'>
+export const moneyLocale = oneOf('moneyLocale', ['C'])
+
+export type NumericLocale = Setting<'numericLocale', 'C'>
+export const numericLocale = oneOf('numericLocale', ['C'])
+
+export type MoneyFractionDigits = Setting<'moneyFractionDigits', number>
+export const moneyFractionDigits = integer('moneyFractionDigits', 0, 10)
+
+export type ExtraFloatDigits = Setting<'extraFloatDigits', number>
+export const extraFloatDigits = integer('extraFloatDigits', -15, 3)
+
+export type XpathRecursionLimit = Setting<'xpathRecursionLimit', number>
+export const xpathRecursionLimit = integer('xpathRecursionLimit', 1, int4Max)
+
+/** The binary64 words of the decimal powers XPath's number reading multiplies by, in order. */
+export type XpathPowerOfTenBits = Setting<'xpathPowerOfTenBits', readonly bigint[]>
+export const xpathPowerOfTenBits = constructor(
+  'xpathPowerOfTenBits',
+  '632 strictly increasing words of positive finite binary64 numbers',
+  (value: readonly bigint[]) => {
+    if (!Array.isArray(value) || value.length !== 632) return undefined
+    const words: readonly bigint[] = value
+    let previous = 0n
+    for (const word of words) {
+      if (typeof word !== 'bigint' || word <= previous || word >= 0x7ff0000000000000n)
+        return undefined
+      previous = word
+    }
+    return Object.freeze([...words])
+  },
+)
+
+export type ClientEncoding = Setting<'clientEncoding', 'UTF8'>
+export const clientEncoding = oneOf('clientEncoding', ['UTF8'])

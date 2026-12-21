@@ -49,8 +49,6 @@
     "check-rust:build-wasm": "bash scripts/build-check-rust-wasm.sh",
     "runtime-packages:build": "node --import tsx scripts/build-runtime-packages.ts",
     "runtime-packages:check": "node --import tsx scripts/build-runtime-packages.ts --check",
-    "binding-manifest:build": "node --import tsx scripts/build-binding-manifest.ts",
-    "binding-manifest:check": "node --import tsx scripts/build-binding-manifest.ts --check",
     "go-pgx-types:generate": "node --import tsx scripts/generate-go-pgx-types.ts",
     "go-pgx-types:check": "node --import tsx scripts/generate-go-pgx-types.ts --check",
     "builtin-inventory:generate": "node --import tsx scripts/generate-builtin-inventory.ts",

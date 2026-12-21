@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { goRuntimeModule } from './go/runtime-source.js'
-import { generatorVersion } from './shared/binding-manifest.js'
+import { generatorVersion } from './shared/generator-version.js'
 
 // The version of the runtime package a project depends on, read before anything is generated:
 // generated code runs only on the package of the generator's own version.

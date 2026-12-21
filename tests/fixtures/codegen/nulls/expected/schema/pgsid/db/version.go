@@ -4,10 +4,4 @@ package db
 
 import pgsid "github.com/racinette/pgsid/go"
 
-var Settings = declared()
-
 const _ = pgsid.IsVersion0_1_0
-
-func declared() pgsid.Settings {
-	return pgsid.Settings{}
-}

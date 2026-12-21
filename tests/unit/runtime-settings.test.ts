@@ -5,33 +5,26 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
+import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import {
-  assembleBindingManifest,
-  builtBindingManifest,
-  goSurface,
-  rustSurface,
-  typescriptSurface,
-} from '../../scripts/build-binding-manifest.js'
-import { goVersionConstant, renderGoBinding } from '../../src/codegen/go/binding.js'
+  goVersionConstant,
+  renderGoSettings,
+  renderGoVersion,
+} from '../../src/codegen/go/settings.js'
 import { printRustItems } from '../../src/codegen/rust/ast.js'
-import { rustBindingItems } from '../../src/codegen/rust/binding.js'
+import { rustSettingsItems, rustVersionAssertion } from '../../src/codegen/rust/settings.js'
 import {
   assertRuntimeVersions,
   runtimeDependency,
   RuntimeVersionError,
 } from '../../src/codegen/runtime-version.js'
+import { generatorVersion } from '../../src/codegen/shared/generator-version.js'
 import {
-  bindingManifest,
-  bindingManifestAsset,
-  generatorVersion,
-  memberDecides,
-} from '../../src/codegen/shared/binding-manifest.js'
-import {
-  bindingMemberDeclarations,
-  type BindingMemberDeclaration,
-} from '../../src/codegen/shared/binding-members.js'
-import { settingFields, type DeclaredSettings } from '../../src/codegen/shared/settings.js'
-import { renderTypescriptBinding } from '../../src/codegen/typescript/binding.js'
+  settingFields,
+  type DeclaredSettings,
+  type SettingMembers,
+} from '../../src/codegen/shared/settings.js'
+import { renderTypescriptSettings } from '../../src/codegen/typescript/settings.js'
 import { codegenSchema } from '../../src/config/schema.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -45,7 +38,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 const temporary = async (): Promise<string> => {
-  const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-binding-'))
+  const root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-settings-'))
   roots.push(root)
   return root
 }
@@ -74,7 +67,6 @@ describe('the one version number', () => {
       )?.[1],
       goConstant: /^const Version = "([^"]+)"$/mu.exec(read('go/version.go'))?.[1],
       goName: /^const (IsVersion\w+) = true$/mu.exec(read('go/version.go'))?.[1],
-      manifest: bindingManifest().version,
       fixtureProject: /^pgsid = "([^"]+)"$/mu.exec(
         read('tests/fixtures/codegen/project/Cargo.toml'),
       )?.[1],
@@ -93,7 +85,6 @@ describe('the one version number', () => {
       rustConstant: version,
       goConstant: version,
       goName: goVersionConstant(version),
-      manifest: version,
     })
   })
 
@@ -103,306 +94,249 @@ describe('the one version number', () => {
   })
 })
 
-describe('the settings type', () => {
-  // The fields of the project's declaration, which each package's type has one of each for.
-  const declared = Object.keys(codegenSchema.shape.checks.unwrap().innerType().shape)
+describe("the settings' types", () => {
+  // The settings of the project's declaration, which each package has a type for.
+  const shape = codegenSchema.shape.checks.unwrap().innerType().shape
+  const declared = Object.keys(shape)
+  // The values the configuration accepts for a setting that is one of a few.
+  const accepted = (schema: unknown): string[] | undefined => {
+    const inner = (schema as { unwrap(): { options?: string[]; value?: unknown } }).unwrap()
+    if (inner.options) return inner.options
+    return typeof inner.value === 'string' ? [inner.value] : undefined
+  }
+  const go = read('go/settings.go')
+  const rust = read('crates/pgsid/src/settings.rs')
+  const typescript = read('packages/runtime/src/settings.ts')
 
-  it('has a field for each setting a project declares, in each target', () => {
+  it('are one for each setting a project declares, in each target', () => {
     expect(settingFields.map((field) => field.name)).toEqual(declared)
-    const file = ts.createSourceFile(
-      'pg.ts',
-      read('packages/runtime/src/pg.ts'),
-      ts.ScriptTarget.Latest,
-    )
-    const settings = file.statements.find(ts.isInterfaceDeclaration)!
-    expect(
-      settings.members.map((member) => {
-        const modifiers = ts.canHaveModifiers(member) ? (ts.getModifiers(member) ?? []) : []
-        // Each is optional and cannot be assigned.
-        expect(member.questionToken).toBeDefined()
-        expect(modifiers.map((modifier) => modifier.kind)).toEqual([ts.SyntaxKind.ReadonlyKeyword])
-        return (member.name as ts.Identifier).text
-      }),
-    ).toEqual(declared)
-    const go = /^type Settings struct \{\n([\s\S]*?)^\}/mu.exec(read('go/settings.go'))![1]!
-    expect([...go.matchAll(/^\t(\w+)\s+Null\[/gmu)].map((match) => match[1])).toEqual(
-      settingFields.map((field) => field.go),
-    )
-    expect(go.split('\n').filter((line) => /^\t\w/u.test(line))).toHaveLength(declared.length)
-    const rust = /^pub struct Settings \{\n([\s\S]*?)^\}/mu.exec(
-      read('crates/pgsid/src/settings.rs'),
+    const exported = /^pub use settings::\{([^}]+)\};$/mu.exec(
+      read('crates/pgsid/src/values.rs'),
     )![1]!
-    expect([...rust.matchAll(/^ {4}pub (\w+): Option</gmu)].map((match) => match[1])).toEqual(
-      settingFields.map((field) => field.rust),
-    )
+    for (const field of settingFields) {
+      expect(typescript, field.name).toMatch(
+        new RegExp(`^export type ${field.type} = Setting<\\s*'${field.name}',`, 'mu'),
+      )
+      expect(typescript, field.name).toMatch(new RegExp(`^export const ${field.name} = `, 'mu'))
+      expect(go, field.name).toMatch(new RegExp(`^type ${field.go} `, 'mu'))
+      expect(rust, field.name).toMatch(
+        new RegExp(`^(?:pub (?:struct|enum) ${field.type}\\b| {4}${field.type}(?:,|$))`, 'mu'),
+      )
+      expect(exported.split(', '), field.name).toContain(field.type)
+    }
+    // No package has a type that holds them all.
+    expect(typescript).not.toMatch(/\binterface Settings\b/u)
+    expect(go).not.toMatch(/^type Settings\b/mu)
+    expect(rust).not.toMatch(/\bstruct Settings\b/u)
+    expect(existsSync(join(repository, 'packages/runtime/src/pg.ts'))).toBe(false)
   })
 
-  it("writes every declared value into each target's constant", () => {
+  it('name every value the configuration accepts for an enumeration, and no other', () => {
+    const enumerations: [string, string, string, SettingMembers, string[] | undefined][] = []
+    for (const field of settingFields) {
+      if (field.shape.kind === 'enum')
+        enumerations.push([
+          field.name,
+          field.go,
+          field.type,
+          field.shape.members,
+          accepted(shape[field.name]),
+        ])
+      else if (field.shape.kind === 'dateStyle') {
+        const parts = (
+          shape.dateStyle.unwrap() as unknown as { shape: Record<string, { options: string[] }> }
+        ).shape
+        enumerations.push(
+          [
+            'dateStyle.format',
+            `${field.go}Format`,
+            `${field.type}Format`,
+            field.shape.format,
+            parts['format']!.options,
+          ],
+          [
+            'dateStyle.order',
+            `${field.go}Order`,
+            `${field.type}Order`,
+            field.shape.order,
+            parts['order']!.options,
+          ],
+        )
+      } else expect(accepted(shape[field.name]), field.name).toBeUndefined()
+    }
+    expect(enumerations).toHaveLength(17)
+    for (const [name, goType, rustType, members, values] of enumerations) {
+      expect(Object.keys(members), name).toEqual(values)
+      // Go: the constants of the type, in the values' order, and the texts they are written by.
+      const constants = new RegExp(
+        `^const \\(\\n((?:\\t${goType}\\w+(?: ${goType} = iota \\+ 1)?\\n)+)\\)`,
+        'mu',
+      ).exec(go)
+      expect(
+        [...constants![1]!.matchAll(/^\t(\w+)/gmu)].map((match) => match[1]),
+        name,
+      ).toEqual(Object.values(members).map((member) => `${goType}${member.go}`))
+      expect(go.replace(/\s+/gu, ' '), name).toContain(
+        `Texts() []string { return []string{${values!.map((value) => JSON.stringify(value)).join(', ')}} }`,
+      )
+      // Rust: the variants of the type, each with its text.
+      const variants = new RegExp(`^ {4}${rustType}, "${rustType}", "[^"]+"; (.+)$`, 'mu').exec(
+        rust,
+      )
+      expect(variants?.[1], name).toBe(
+        Object.entries(members)
+          .map(([value, member]) => `${member.rust} = ${JSON.stringify(value)}`)
+          .join(', '),
+      )
+    }
+    // TypeScript: each constructor accepts exactly the configuration's values.
+    for (const field of settingFields) {
+      if (field.shape.kind !== 'enum') continue
+      const make = runtimeSettings[field.name] as runtimeSettings.SettingConstructor<
+        string,
+        string,
+        string
+      >
+      for (const value of Object.keys(field.shape.members)) {
+        const made = make(value)
+        expect(made.ok && made.value.value, field.name).toBe(value)
+        expect(made.ok && made.value.name, field.name).toBe(field.name)
+      }
+      const refused = make('none of them')
+      expect(!refused.ok && refused.error.setting, field.name).toBe(field.name)
+    }
+  })
+
+  it('are made by constructors that refuse what the configuration refuses', () => {
+    const { settings: made } = { settings: runtimeSettings }
+    expect(made.extraFloatDigits(3)).toMatchObject({ ok: true })
+    expect(made.extraFloatDigits(4)).toMatchObject({ ok: false })
+    expect(made.extraFloatDigits(0.5)).toMatchObject({ ok: false })
+    expect(made.moneyFractionDigits(11)).toMatchObject({ ok: false })
+    expect(made.xpathRecursionLimit(0)).toMatchObject({ ok: false })
+    expect(made.maxIdentifierBytes(2147483648)).toMatchObject({ ok: false })
+    expect(made.timeZone('')).toMatchObject({ ok: false })
+    expect(made.timeZone('a\0')).toMatchObject({ ok: false })
+    expect(made.timeZone('z'.repeat(256))).toMatchObject({ ok: false })
+    expect(made.timeZone.must('Europe/Paris').value).toBe('Europe/Paris')
+    expect(made.dateStyle({ format: 'ISO', order: 'XYZ' })).toMatchObject({ ok: false })
+    expect(made.dateStyle.must({ format: 'German', order: 'DMY' }).value).toEqual({
+      format: 'German',
+      order: 'DMY',
+    })
+    const profile = { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] }
+    expect(made.regexCharacterProfile.must(profile).value).toEqual(profile)
+    expect(made.regexCharacterProfile({ ranges: [0, 64, 0], cases: [] })).toMatchObject({
+      ok: false,
+    })
+    expect(
+      made.regexCharacterProfile({ ...profile, cases: [65, 97, 65, 65, 97, 65] }),
+    ).toMatchObject({ ok: false })
+    const words = Array.from({ length: 632 }, (_, index) => BigInt(index + 1))
+    expect(made.xpathPowerOfTenBits.must(words).value).toEqual(words)
+    expect(made.xpathPowerOfTenBits(words.slice(1))).toMatchObject({ ok: false })
+    expect(made.xpathPowerOfTenBits([...words.slice(0, 631), 0x7ff0000000000000n])).toMatchObject({
+      ok: false,
+    })
+    // The known-valid form throws the refusal, which names the setting and what it can hold.
+    expect(() => made.serverEncoding.must('WIN1252')).toThrow(
+      'pgsid: serverEncoding must be "UTF8", "SQL_ASCII" or "LATIN1"',
+    )
+    // A value is made by its constructor alone, and cannot be changed.
+    expect(() => new made.Setting(Symbol('other') as never, 'arrayNulls', true)).toThrow(TypeError)
+    const held = made.arrayNulls.must(true)
+    expect(Object.isFrozen(held)).toBe(true)
+    expect(Object.isFrozen(made.regexCharacterProfile.must(profile).value.ranges)).toBe(true)
+  })
+
+  it('writes each declared setting as a constant of its type, and nothing for one not declared', () => {
     const settings: DeclaredSettings = {
-      regexCharacterProfile: { ranges: [65, 90, 97], cases: [65, 97] },
-      serverEncoding: 'UTF8',
+      regexCharacterProfile: { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] },
+      serverEncoding: 'SQL_ASCII',
       arrayNulls: false,
+      timeZone: 'Europe/Paris',
       dateStyle: { format: 'ISO', order: 'DMY' },
       extraFloatDigits: -15,
-      xpathPowerOfTenBits: ['3ff0000000000000'],
     }
-    const input = { version: '0.4.0', settings, members: [] }
-    expect(renderTypescriptBinding({ ...input, runtime: '@pgsid/runtime' })).toEqual({
-      'settings.ts': `// Code generated by pgsid. DO NOT EDIT.
-import { type pg, version } from "@pgsid/runtime";
+    expect(renderTypescriptSettings({ version: '0.4.0', settings, runtime: '@pgsid/runtime' }))
+      .toBe(`// Code generated by pgsid. DO NOT EDIT.
+import { settings as runtime, version } from "@pgsid/runtime";
 const generatedFor: "0.4.0" = version;
 if (generatedFor !== ("0.4.0" as string))
     throw new Error("pgsid: this code was generated by pgsid 0.4.0, and the runtime package beside it is " + String(version));
-export const settings = {
-    regexCharacterProfile: {
-        ranges: [65, 90, 97],
-        cases: [65, 97]
-    },
-    serverEncoding: "UTF8",
-    arrayNulls: false,
-    dateStyle: {
-        format: "ISO",
-        order: "DMY"
-    },
-    extraFloatDigits: -15,
-    xpathPowerOfTenBits: ["3ff0000000000000"]
-} as const satisfies pg.Settings;
-`,
-    })
-    expect(renderGoBinding({ ...input, runtime: 'github.com/racinette/pgsid/go' })).toEqual({
-      'settings.go': `// Code generated by pgsid. DO NOT EDIT.
+export const regexCharacterProfile: runtime.RegexCharacterProfile = runtime.regexCharacterProfile.must({
+    ranges: [0, 64, 0, 65, 1114111, 1],
+    cases: [65, 97, 65]
+});
+export const serverEncoding: runtime.ServerEncoding = runtime.serverEncoding.must("SQL_ASCII");
+export const arrayNulls: runtime.ArrayNulls = runtime.arrayNulls.must(false);
+export const timeZone: runtime.TimeZone = runtime.timeZone.must("Europe/Paris");
+export const dateStyle: runtime.DateStyle = runtime.dateStyle.must({
+    format: "ISO",
+    order: "DMY"
+});
+export const extraFloatDigits: runtime.ExtraFloatDigits = runtime.extraFloatDigits.must(-15);
+`)
+    // A project that declares none names only the version.
+    expect(renderTypescriptSettings({ version: '0.4.0', settings: {}, runtime: '@pgsid/runtime' }))
+      .toBe(`// Code generated by pgsid. DO NOT EDIT.
+import { version } from "@pgsid/runtime";
+const generatedFor: "0.4.0" = version;
+if (generatedFor !== ("0.4.0" as string))
+    throw new Error("pgsid: this code was generated by pgsid 0.4.0, and the runtime package beside it is " + String(version));
+`)
+    const goSettings = renderGoSettings({ settings, runtime: 'github.com/racinette/pgsid/go' })
+    expect(goSettings).toBe(`// Code generated by pgsid. DO NOT EDIT.
+
+package settings
+
+import pgsid "github.com/racinette/pgsid/go"
+
+func RegexCharacterProfile() pgsid.RegexCharacterProfile {
+	return pgsid.MustNewRegexCharacterProfile([]int32{0, 64, 0, 65, 1114111, 1}, []int32{65, 97, 65})
+}
+
+const ServerEncoding = pgsid.ServerEncodingSQLASCII
+const ArrayNulls pgsid.ArrayNulls = false
+const TimeZone pgsid.TimeZone = "Europe/Paris"
+
+func DateStyle() pgsid.DateStyle {
+	return pgsid.DateStyle{Format: pgsid.DateStyleFormatISO, Order: pgsid.DateStyleOrderDMY}
+}
+
+const ExtraFloatDigits pgsid.ExtraFloatDigits = -15
+`)
+    // The package holds no variable, so nothing can assign a project's setting.
+    expect(goSettings).not.toMatch(/^var\b/mu)
+    expect(renderGoSettings({ settings: {}, runtime: 'github.com/racinette/pgsid/go' })).toBe(
+      '// Code generated by pgsid. DO NOT EDIT.\n\npackage settings\n',
+    )
+    expect(renderGoVersion('0.4.0', 'github.com/racinette/pgsid/go'))
+      .toBe(`// Code generated by pgsid. DO NOT EDIT.
 
 package db
 
 import pgsid "github.com/racinette/pgsid/go"
 
-var Settings = declared()
-
 const _ = pgsid.IsVersion0_4_0
+`)
+    expect(printRustItems(rustSettingsItems({ settings, runtime: ['', 'pgsid'] })))
+      .toBe(`pub const REGEX_CHARACTER_PROFILE: ::pgsid::RegexCharacterProfile = ::pgsid::RegexCharacterProfile::declared(&[0, 64, 0, 65, 1114111, 1], &[65, 97, 65]);
 
-func declared() pgsid.Settings {
-	return pgsid.Settings{RegexCharacterProfile: pgsid.Null[pgsid.RegexCharacterProfile]{V: pgsid.RegexCharacterProfile{Ranges: []int32{65, 90, 97}, Cases: []int32{65, 97}}, Valid: true}, ServerEncoding: pgsid.Null[string]{V: "UTF8", Valid: true}, ArrayNulls: pgsid.Null[bool]{V: false, Valid: true}, DateStyle: pgsid.Null[pgsid.DateStyle]{V: pgsid.DateStyle{Format: "ISO", Order: "DMY"}, Valid: true}, ExtraFloatDigits: pgsid.Null[int32]{V: -15, Valid: true}, XPathPowerOfTenBits: pgsid.Null[[]string]{V: []string{"3ff0000000000000"}, Valid: true}}
-}
-`,
-    })
-    const rust = printRustItems(rustBindingItems({ ...input, runtime: ['', 'pgsid'] }))
-    expect(rust).toContain('pub const SETTINGS: ::pgsid::Settings = ::pgsid::Settings {')
-    expect(rust).toContain(
-      'server_encoding: ::core::option::Option::Some(::std::borrow::Cow::Borrowed("UTF8")),',
+pub const SERVER_ENCODING: ::pgsid::ServerEncoding = ::pgsid::ServerEncoding::SqlAscii;
+
+pub const ARRAY_NULLS: ::pgsid::ArrayNulls = ::pgsid::ArrayNulls::new(false);
+
+pub const TIME_ZONE: ::pgsid::TimeZone = ::pgsid::TimeZone::declared("Europe/Paris");
+
+pub const DATE_STYLE: ::pgsid::DateStyle = ::pgsid::DateStyle::new(::pgsid::DateStyleFormat::Iso, ::pgsid::DateStyleOrder::Dmy);
+
+pub const EXTRA_FLOAT_DIGITS: ::pgsid::ExtraFloatDigits = ::pgsid::ExtraFloatDigits::declared(-15);
+`)
+    expect(rustSettingsItems({ settings: {}, runtime: ['', 'pgsid'] })).toEqual([])
+    expect(printRustItems([rustVersionAssertion('0.4.0', ['', 'pgsid'])])).toContain(
+      'const _: () = assert!(::pgsid::version_is("0.4.0"), ',
     )
-    expect(rust).toContain('array_nulls: ::core::option::Option::Some(false),')
-    expect(rust).toContain('extra_float_digits: ::core::option::Option::Some(-15),')
-    expect(rust).toContain('ranges: ::std::borrow::Cow::Borrowed(&[65, 90, 97]),')
-    expect(rust).toContain('time_zone: ::core::option::Option::None,')
-    expect(rust).toContain('const _: () = assert!(::pgsid::version_is("0.4.0"), ')
-    // Every field is written, declared or not: the constant names no default.
-    expect(rust.match(/^ {4}\w+: ::core::option::Option::/gmu)).toHaveLength(settingFields.length)
-  })
-})
-
-const typescriptFixture = {
-  'xml.ts': `import type { Settings } from "./pg.js";
-import type * as pg from "./pg.js";
-export function parseXml(settings: Settings, text: string): string { return text }
-export const xmlIsDocument = (settings: pg.Settings, value: string): boolean => value.length > 0;
-export function xmlText(value: string): string { return value }
-export function settingsLast(value: string, settings: Settings): string { return value }
-function hidden(settings: Settings): void {}
-export class Xml { isDocument(settings: Settings): boolean { return true } private kept(settings: Settings): void {} text(): string { return "" } }
-`,
-}
-const goFixture = `package pgsid
-
-type Settings struct{}
-type XML struct{ text string }
-type hidden struct{}
-type Null[T any] struct{ V T }
-
-func ParseXML(settings Settings, text string) (XML, error) { return XML{text}, nil }
-func (value XML) IsDocument(settings Settings) (bool, error) { return true, nil }
-func (value *XML) Each(settings Settings, items []XML, by map[string]*Null[XML]) {}
-func ParseEach[T any](settings Settings, items []T) Null[T] { return Null[T]{} }
-func (value XML) String() string { return value.text }
-func XMLText(value XML) string { return value.text }
-func parseHidden(settings Settings) {}
-func (value hidden) Read(settings Settings) {}
-func SettingsLast(text string, settings Settings) {}
-`
-const rustFixture = `pub struct Xml(String);
-impl Xml {
-    pub fn document(settings: &Settings, text: &str) -> Result<Xml, SqlError> { todo!() }
-    pub fn is_document(&self, settings: &Settings) -> Result<bool, ExpressionError> { todo!() }
-    pub fn text(&self) -> &str { &self.0 }
-    fn hidden(settings: &Settings) {}
-}
-pub fn settings_last(text: &str, settings: &Settings) {}
-`
-const fixtureDeclarations: BindingMemberDeclaration[] = [
-  {
-    name: 'parseXml',
-    settings: ['xmlOption', 'serverEncoding'],
-    decided: { serverEncoding: ['UTF8'], xmlOption: 'declared' },
-    typescript: { module: 'xml' },
-    go: { runtime: 'ParseXML', bound: 'ParseXML' },
-    rust: { runtime: 'Xml::document', bound: 'xml_document' },
-  },
-  {
-    name: 'xmlIsDocument',
-    settings: ['serverEncoding'],
-    typescript: { module: 'xml' },
-    go: { runtime: 'XML.IsDocument', bound: 'XMLIsDocument' },
-    rust: { runtime: 'Xml::is_document', bound: 'xml_is_document' },
-  },
-]
-
-describe('the binding manifest', () => {
-  it('is the one built from the packages as they are', () => {
-    expect(read(`src/codegen/go/assets/${bindingManifestAsset}`)).toBe(builtBindingManifest())
-  }, 120_000)
-
-  it('lists no member the declarations lack, and no declaration a package lacks', () => {
-    // The packages hold what the declarations name, and the declarations name nothing else.
-    expect(bindingManifest().members.map((member) => member.name)).toEqual(
-      [...bindingMemberDeclarations].map((item) => item.name).sort(),
-    )
-  })
-
-  it('reads the functions and methods whose first parameter is the settings type', async () => {
-    const typescript = typescriptSurface(typescriptFixture)
-    expect(typescript).toEqual([
-      { module: 'xml', name: 'Xml.isDocument' },
-      { module: 'xml', name: 'parseXml' },
-      { module: 'xml', name: 'xmlIsDocument' },
-    ])
-    const directory = await temporary()
-    await writeFile(join(directory, 'xml.go'), goFixture)
-    const go = goSurface(directory)
-    expect(go).toEqual([
-      {
-        runtime: 'ParseEach',
-        typeParameters: [{ name: 'T', type: 'any' }],
-        parameters: [{ name: 'items', type: '[]T' }],
-        results: ['pgsid.Null[T]'],
-      },
-      {
-        runtime: 'ParseXML',
-        typeParameters: [],
-        parameters: [{ name: 'text', type: 'string' }],
-        results: ['pgsid.XML', 'error'],
-      },
-      {
-        runtime: 'XML.Each',
-        typeParameters: [],
-        receiver: { name: 'value', type: '*pgsid.XML' },
-        parameters: [
-          { name: 'items', type: '[]pgsid.XML' },
-          { name: 'by', type: 'map[string]*pgsid.Null[pgsid.XML]' },
-        ],
-        results: [],
-      },
-      {
-        runtime: 'XML.IsDocument',
-        typeParameters: [],
-        receiver: { name: 'value', type: 'pgsid.XML' },
-        parameters: [],
-        results: ['bool', 'error'],
-      },
-    ])
-    const rust = rustSurface([rustFixture], 'pgsid')
-    expect(rust.map((member) => member.path.join('::'))).toEqual([
-      'Xml::document',
-      'Xml::is_document',
-    ])
-
-    // The three targets hold the same members, each under the declared spelling.
-    const members = (name: string) => (found: { name?: string; runtime?: string }) =>
-      (found.name ?? found.runtime) !== name
-    const surfaces = {
-      typescript: typescript.filter(members('Xml.isDocument')),
-      go: go.filter((found) => ['ParseXML', 'XML.IsDocument'].includes(found.runtime)),
-      rust,
-    }
-    const manifest = assembleBindingManifest('0.4.0', fixtureDeclarations, surfaces)
-    expect(manifest.members.map((member) => [member.name, member.settings])).toEqual([
-      ['parseXml', ['serverEncoding', 'xmlOption']],
-      ['xmlIsDocument', ['serverEncoding']],
-    ])
-    expect(manifest.members[1]!.go).toEqual({
-      runtime: 'XML.IsDocument',
-      bound: 'XMLIsDocument',
-      typeParameters: [],
-      receiver: { name: 'value', type: 'pgsid.XML' },
-      parameters: [],
-      results: ['bool', 'error'],
-    })
-    expect(manifest.members[1]!.rust).toEqual({
-      runtime: ['Xml', 'is_document'],
-      bound: 'xml_is_document',
-      receiver: { kind: 'reference', type: { kind: 'path', path: ['pgsid', 'Xml'] } },
-      parameters: [],
-      result: {
-        kind: 'path',
-        path: ['Result'],
-        generics: [
-          { kind: 'path', path: ['bool'] },
-          { kind: 'path', path: ['pgsid', 'ExpressionError'] },
-        ],
-      },
-    })
-
-    // A member one target has and another lacks, or one nothing declares, fails the build.
-    expect(() =>
-      assembleBindingManifest('0.4.0', fixtureDeclarations, { ...surfaces, go }),
-    ).toThrow(
-      /Go: ParseEach takes the settings and is not declared\n {2}Go: XML\.Each takes the settings and is not declared/u,
-    )
-    expect(() =>
-      assembleBindingManifest('0.4.0', fixtureDeclarations, {
-        ...surfaces,
-        rust: rust.slice(0, 1),
-      }),
-    ).toThrow('Rust: Xml::is_document is declared and takes no settings in the package')
-    expect(() => assembleBindingManifest('0.4.0', [], surfaces)).toThrow(
-      'TypeScript: xml:parseXml takes the settings and is not declared',
-    )
-
-    // Every member of the manifest has a bound member in each target's binding.
-    const input = { version: '0.4.0', settings: {}, members: manifest.members }
-    const typescriptBinding = renderTypescriptBinding({
-      ...input,
-      runtime: '@pgsid/runtime',
-    })
-    const goBinding = renderGoBinding({ ...input, runtime: 'github.com/racinette/pgsid/go' })
-    const rustBinding = printRustItems(rustBindingItems({ ...input, runtime: ['', 'pgsid'] }))
-    for (const member of manifest.members) {
-      expect(typescriptBinding['xml.ts']).toContain(`export function ${member.name}(`)
-      expect(goBinding['bound.go']).toContain(`func ${member.go.bound}(`)
-      expect(rustBinding).toContain(`pub fn ${member.rust.bound}(`)
-    }
-    expect(goBinding['bound.go']).toContain(`func XMLIsDocument(value pgsid.XML) (bool, error) {
-	return value.IsDocument(Settings)
-}`)
-    expect(rustBinding).toContain(
-      `pub fn xml_is_document(value: &::pgsid::Xml) -> Result<bool, ::pgsid::ExpressionError> {
-    value.is_document(&SETTINGS)
-}`,
-    )
-    expect(typescriptBinding['xml.ts']).toContain('export * from "@pgsid/runtime/xml";')
-  }, 120_000)
-
-  it('narrows a member only under the settings it is declared to decide by', () => {
-    const [member] = assembleBindingManifest('0.4.0', fixtureDeclarations.slice(0, 1), {
-      typescript: [{ module: 'xml', name: 'parseXml' }],
-      go: [{ runtime: 'ParseXML', typeParameters: [], parameters: [], results: [] }],
-      rust: [{ path: ['Xml', 'document'], parameters: [] }],
-    }).members
-    expect(memberDecides(member!, {})).toBe(false)
-    expect(memberDecides(member!, { serverEncoding: 'UTF8' })).toBe(false)
-    expect(memberDecides(member!, { serverEncoding: 'LATIN1', xmlOption: 'content' })).toBe(false)
-    expect(memberDecides(member!, { serverEncoding: 'UTF8', xmlOption: 'content' })).toBe(true)
-    expect(
-      memberDecides({ ...member!, decided: undefined } as never, { serverEncoding: 'UTF8' }),
-    ).toBe(false)
   })
 })
 
@@ -418,27 +352,6 @@ describe("the packages' state", () => {
       [...block[1]!.matchAll(/^\t(\w+)/gmu)].map((match) => match[1]!),
     ),
   ]
-
-  it('holds no settings and no registry of them in any target', () => {
-    const settingsHeld = [
-      ...['go', 'go/null']
-        .flatMap(goFiles)
-        .flatMap((path) =>
-          /^var[^\n]*\bSettings\b|^\t\w+\s+(?:=\s*)?\*?Settings\b/mu.test(read(path)) ? [path] : [],
-        ),
-      ...readdirSync(join(repository, 'crates/pgsid/src')).flatMap((name) =>
-        /^\s*(?:pub(?:\([a-z]+\))? )?static\b|thread_local!/mu.test(
-          read(`crates/pgsid/src/${name}`),
-        )
-          ? [name]
-          : [],
-      ),
-      ...['index.ts', 'pg.ts', 'version.ts'].flatMap((path) =>
-        /^(?:export )?(?:let|var) /mu.test(read(`packages/runtime/src/${path}`)) ? [path] : [],
-      ),
-    ]
-    expect(settingsHeld).toEqual([])
-  })
 
   it('has the package-level variables it had, and no other', () => {
     // The Go value code's: the infinite values of four types, and the pgx type map that element
@@ -746,7 +659,9 @@ describe('the runtime package a project depends on', () => {
     await depend(version)
     const update = await buildProject({ baseDirectory: root })
     expect(update.state.diagnostics).toEqual([])
-    expect(existsSync(join(root, 'generated/go/schema/pgsid/db/settings.go'))).toBe(true)
+    expect(existsSync(join(root, 'generated/go/schema/pgsid/db/version.go'))).toBe(true)
+    expect(existsSync(join(root, 'generated/go/schema/pgsid/settings/settings.go'))).toBe(true)
+    expect(existsSync(join(root, 'generated/rust/schema/pgsid/settings.rs'))).toBe(true)
     expect(existsSync(join(root, 'generated/typescript/types/schema/pgsid/settings.ts'))).toBe(true)
     expect(readFileSync(join(root, 'generated/rust/schema/mod.rs'), 'utf8')).toContain(
       `assert!(::pgsid::version_is("${version}"), `,

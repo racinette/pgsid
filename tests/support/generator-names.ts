@@ -6,6 +6,17 @@ import ts from 'typescript'
 // least this long together: a shorter one says nothing of the name it builds.
 const fixedLength = 5
 
+export interface GeneratorNames {
+  /** Whether a literal holds the name or a template matches it. */
+  names: (name: string) => boolean
+  /**
+   * Whether a literal holds the name or a template that substitutes a number matches it. A
+   * template that substitutes any word is left out: it matches every name with its fixed words,
+   * and the generator builds only some of them.
+   */
+  certain: (name: string) => boolean
+}
+
 /**
  * The Rust names the string literals of a tree's TypeScript files hold: a literal's identifiers,
  * and the names a template matches that substitutes a number into a word, as an item named by its
@@ -16,9 +27,11 @@ const fixedLength = 5
 export const literalNames = (
   directory: string,
   options: { built?: boolean } = {},
-): { names: (name: string) => boolean } => {
+): GeneratorNames => {
   const words = new Set<string>()
   const templates: RegExp[] = []
+  // The templates that substitute any word, which match more names than the generator builds.
+  const wide: RegExp[] = []
   const identifiers = (text: string): void => {
     for (const word of text.split(/[^A-Za-z0-9_]+/u)) if (word) words.add(word)
   }
@@ -33,7 +46,7 @@ export const literalNames = (
         const suffix = /^\w*/u.exec(span.literal.text)![0]
         if (prefix) templates.push(new RegExp(`^${prefix}\\d+${suffix}$`, 'u'))
         if (options.built && (prefix ?? '').length + suffix.length >= fixedLength)
-          templates.push(new RegExp(`^${prefix ?? ''}\\w+${suffix}$`, 'u'))
+          wide.push(new RegExp(`^${prefix ?? ''}\\w+${suffix}$`, 'u'))
       })
     }
     ts.forEachChild(node, visit)
@@ -49,7 +62,12 @@ export const literalNames = (
     }
   }
   walk(directory)
-  return { names: (name) => words.has(name) || templates.some((template) => template.test(name)) }
+  const certain = (name: string): boolean =>
+    words.has(name) || templates.some((template) => template.test(name))
+  return {
+    names: (name) => certain(name) || wide.some((template) => template.test(name)),
+    certain,
+  }
 }
 
 export interface EvaluatorItem {
@@ -138,4 +156,66 @@ export const generatedItems = (
         (generator.names(item.name) || held.has(item.name)),
     ),
   ]
+}
+
+/**
+ * Evaluator items a template that substitutes any word matches and no literal names, each read by
+ * hand against the words the generator substitutes there: those it does build, and those the
+ * template matches only by its fixed words.
+ */
+export interface ReviewedTemplateNames {
+  built: readonly string[]
+  coincidental: readonly string[]
+}
+
+/**
+ * How the marking `#[doc(hidden)] pub` stands against what generated code names, both ways. An
+ * item is one generated code names where a literal or a number's template gives its name, or a
+ * word's template matches it and the review says the generator builds it. Every such item that
+ * the crate alone would see must carry the marking, and no other item may: an item marked that no
+ * generator emits is reported, since the compiler no longer tells that it is unused. A name only
+ * a word's template matches must be in the review, and the review holds no other name.
+ */
+export const markingFaults = (
+  items: readonly EvaluatorItem[],
+  generator: GeneratorNames,
+  reviewed: ReviewedTemplateNames,
+): {
+  emitted: EvaluatorItem[]
+  faults: Record<
+    | 'markedButNotNamedByGeneratedCode'
+    | 'namedByGeneratedCodeButCrateVisible'
+    | 'matchedByATemplateAloneAndNotReviewed'
+    | 'reviewedButNotMatchedByATemplateAlone',
+    string[]
+  >
+} => {
+  const built = new Set(reviewed.built)
+  const emitted = generatedItems(items, {
+    names: (name) => generator.certain(name) || (built.has(name) && generator.names(name)),
+  })
+  const named = new Set(emitted)
+  const matched = generatedItems(items, generator)
+  // The names a word's template alone gives, among the items whose marking is in question.
+  const uncertain = matched
+    .filter(
+      (item) => item.kind === 'fn' && item.visibility !== 'public' && !generator.certain(item.name),
+    )
+    .map((item) => item.name)
+  const read = [...reviewed.built, ...reviewed.coincidental]
+  return {
+    emitted,
+    faults: {
+      markedButNotNamedByGeneratedCode: items
+        .filter((item) => item.visibility === 'hidden' && !named.has(item))
+        .map((item) => item.name),
+      namedByGeneratedCodeButCrateVisible: emitted
+        .filter((item) => item.visibility === 'crate')
+        .map((item) => item.name),
+      matchedByATemplateAloneAndNotReviewed: uncertain.filter((name) => !read.includes(name)),
+      reviewedButNotMatchedByATemplateAlone: read.filter(
+        (name, index) => !uncertain.includes(name) || read.indexOf(name) !== index,
+      ),
+    },
+  }
 }
