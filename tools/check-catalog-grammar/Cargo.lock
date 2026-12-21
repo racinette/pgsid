@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "pgsid-check-evaluator"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "pgsid-check-timezone-data",
  "pgsid-check-unicode-data",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "pgsid-regex-engine"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

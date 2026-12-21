@@ -214,8 +214,11 @@ it('removes what no file of the root uses any more, and the numeric module keeps
   const runtime = await files(join(root, 'generated/runtime'))
   expect(runtime.filter((path) => !path.startsWith('pgsid/evaluator/'))).toEqual([
     'pgsid/numeric.ts',
+    'pgsid/pg.ts',
     'pgsid/queryable.ts',
     'pgsid/runtime.ts',
+    'pgsid/settings.ts',
+    'pgsid/version.ts',
     'prices/GetPrice.ts',
   ])
   expect(runtime).not.toContain('pgsid/evaluator/checks.ts')

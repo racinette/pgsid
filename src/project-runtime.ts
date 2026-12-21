@@ -10,6 +10,7 @@ import { syncProjectOutputs } from './artifact-writer.js'
 import { snapshotCatalog } from './catalog/snapshot.js'
 import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
+import { assertRuntimeVersions } from './codegen/runtime-version.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, parseConfigString } from './config/loader.js'
@@ -289,6 +290,8 @@ export class ProjectRuntime {
     })
     this.#ignoredRoots = targets.flatMap((target) => target.outputRoots)
     for (const path of targets.flatMap((target) => target.manifests ?? [])) inputs.files.add(path)
+    // Before anything is rendered or written: the runtime package each output's project has.
+    for (const path of assertRuntimeVersions(targets)) inputs.files.add(path)
     const walkOptions = {
       evaluate: createExpressionEvaluator(),
       materializedViews: config.sql.analysis.nullability.materializedViews,

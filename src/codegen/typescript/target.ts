@@ -26,6 +26,8 @@ import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptRuntimeHelpers } from './runtime-helpers.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
+import { renderTypescriptBinding, typescriptRuntimeIdentity } from './binding.js'
+import { bindingManifest, generatorVersion } from '../shared/binding-manifest.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
 import { UnsupportedJsonSchemaError } from './json-schema-validator.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -540,8 +542,27 @@ export function createTypescriptCodegenTarget(
         )
       }
       const parses = options.catalog ? checkRustParses(options.catalog) : undefined
+      // The binding goes where the evaluator does. The runtime it names is the copy of the
+      // package's settings type and version written beside it.
+      const version = generatorVersion()
+      const binding = {
+        ...typescriptRuntimeIdentity(version),
+        ...renderTypescriptBinding({
+          version,
+          settings: config.sql.codegen?.checks ?? {},
+          runtime: { kind: 'copy' },
+          members: bindingManifest().members,
+        }),
+      }
       for (const [evalRoot, group] of evaluatorGroups) {
         const support = supportDirectory(evalRoot)
+        artifacts.push(
+          ...Object.entries(binding).map(([path, content]) => ({
+            kind: group.kind,
+            path: join(support, path),
+            content,
+          })),
+        )
         const consumers = [
           ...group.consumers,
           ...(group.numeric ? [{ source: typescriptNumericModule, prefix: './evaluator/' }] : []),

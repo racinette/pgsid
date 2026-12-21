@@ -27,7 +27,9 @@ const files = [
   'json.rs',
   'network.rs',
   'range.rs',
+  'settings.rs',
   'temporal.rs',
+  'version.rs',
 ] as const
 
 // The evaluator callables the values call: numeric arithmetic, order and input, and text search

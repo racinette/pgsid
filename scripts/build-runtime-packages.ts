@@ -11,6 +11,10 @@ import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pruneGoEvaluator, shippedGoEvaluator } from '../src/codegen/go/evaluator.js'
 import { goRuntimeModule } from '../src/codegen/go/runtime-source.js'
+import {
+  typescriptRuntimeEntry,
+  typescriptRuntimeIdentity,
+} from '../src/codegen/typescript/binding.js'
 import { renderTypescriptEvaluator } from '../src/codegen/typescript/evaluator.js'
 import { typescriptNumericArtifacts } from '../src/codegen/typescript/numeric-module.js'
 import { renderTypescriptQueryHelpers } from '../src/codegen/typescript/query.js'
@@ -23,6 +27,11 @@ import {
 // own fixed sources: the Go module's evaluator packages, and every source of the TypeScript
 // package. The Rust crate has none, since it depends on the evaluator's crates themselves.
 const repository = fileURLToPath(new URL('../', import.meta.url))
+
+// The one version number, which the generator's manifest holds and every package's repeats.
+export const packageVersion = (): string =>
+  (JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')) as { version: string })
+    .version
 
 type Files = Record<string, string>
 
@@ -48,7 +57,8 @@ const evaluatorModules = [
 // The support directory of a project that uses every helper, with the whole evaluator in place of
 // one pruned to its checks: the helpers, the query support beside them and the numeric module. A
 // project's helpers reach the evaluator through its checks module; with no project there is none,
-// so these import the evaluator's runtime module, which declares what they name.
+// so these import the evaluator's runtime module, which declares what they name. With them, the
+// package's entry, its settings type and its version.
 export function typescriptRuntimeSources(): Files {
   const helpers = renderTypescriptRuntimeHelpers(typescriptRuntimeHelperNames(), {
     evaluator: './evaluator/checkruntime/runtime.js',
@@ -66,6 +76,8 @@ export function typescriptRuntimeSources(): Files {
     ],
   )
   return {
+    'index.ts': typescriptRuntimeEntry(),
+    ...typescriptRuntimeIdentity(packageVersion()),
     'runtime.ts': helpers,
     'queryable.ts': renderTypescriptQueryHelpers(),
     [numeric!.path]: numeric!.content,

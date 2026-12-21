@@ -77,12 +77,9 @@ describe('reconcileProjectBuild', () => {
       [source('-- name: GetEvent :one\nSELECT id, note FROM events WHERE id = @id;')],
       options,
     )
-    expect(initial.events.map((event) => event.kind)).toEqual([
-      'artifact-added',
-      'artifact-added',
-      'artifact-added',
-      'artifact-added',
-    ])
+    expect(initial.events.map((event) => event.kind)).toEqual(
+      Array.from({ length: 7 }, () => 'artifact-added'),
+    )
     expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
       '"id": bigint;',
     )
@@ -125,12 +122,9 @@ describe('reconcileProjectBuild', () => {
     expect(fixed.events.map((event) => event.kind)).toEqual(['project-diagnostics-changed'])
 
     const removed = await reconcileProjectBuild([], options, fixed.state)
-    expect(removed.events.map((event) => event.kind)).toEqual([
-      'artifact-removed',
-      'artifact-removed',
-      'artifact-removed',
-      'artifact-removed',
-    ])
+    expect(removed.events.map((event) => event.kind)).toEqual(
+      Array.from({ length: 7 }, () => 'artifact-removed'),
+    )
     expect(removed.state.artifacts).toEqual({})
     expect(removed.state.blocked).toBe(false)
   })
@@ -173,8 +167,11 @@ describe('reconcileProjectBuild', () => {
     expect(update.state.diagnostics).toEqual([])
     expect(Object.keys(update.state.artifacts).sort()).toEqual([
       '/app/events/GetEvent.ts',
+      '/app/pgsid/pg.ts',
       '/app/pgsid/queryable.ts',
       '/app/pgsid/runtime.ts',
+      '/app/pgsid/settings.ts',
+      '/app/pgsid/version.ts',
       '/generated/events/GetEvent.ts',
     ])
   })
@@ -238,8 +235,13 @@ describe('reconcileProjectBuild', () => {
       '/go/events/getevent.go',
       '/go/events/queries.go',
       '/go/events/updateevent.go',
+      '/go/pgsid/db/settings.go',
+      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
+      '/go/pgsid/runtime/null.go',
+      '/go/pgsid/runtime/settings.go',
+      '/go/pgsid/runtime/version.go',
       '/typescript/admin/events/GetEvent.ts',
       '/typescript/events/GetEvent.ts',
       '/typescript/events/UpdateEvent.ts',
@@ -272,8 +274,13 @@ describe('reconcileProjectBuild', () => {
     expect(Object.keys(removed.state.artifacts).sort()).toEqual([
       '/go/admin/events/getevent.go',
       '/go/admin/events/queries.go',
+      '/go/pgsid/db/settings.go',
+      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
+      '/go/pgsid/runtime/null.go',
+      '/go/pgsid/runtime/settings.go',
+      '/go/pgsid/runtime/version.go',
       '/typescript/admin/events/GetEvent.ts',
     ])
   })
@@ -313,15 +320,20 @@ describe('reconcileProjectBuild', () => {
     expect(Object.keys(first.state.artifacts).sort()).toEqual([
       '/go/events/getevent.go',
       '/go/events/queries.go',
+      '/go/pgsid/db/settings.go',
+      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
+      '/go/pgsid/runtime/null.go',
+      '/go/pgsid/runtime/settings.go',
+      '/go/pgsid/runtime/version.go',
     ])
     expect(first.state.artifacts['/go/events/getevent.go']?.content).toContain(
       'func (q *Queries) GetEvent',
     )
     const removed = await reconcileProjectBuild([], { ...options, targets: [] }, second.state)
     expect(removed.state.artifacts).toEqual({})
-    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(4)
+    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(9)
   })
 
   it('analyzes check-only files without rendering artifacts', async () => {

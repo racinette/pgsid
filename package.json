@@ -48,6 +48,8 @@
     "check-rust:build-wasm": "bash scripts/build-check-rust-wasm.sh",
     "runtime-packages:build": "node --import tsx scripts/build-runtime-packages.ts",
     "runtime-packages:check": "node --import tsx scripts/build-runtime-packages.ts --check",
+    "binding-manifest:build": "node --import tsx scripts/build-binding-manifest.ts",
+    "binding-manifest:check": "node --import tsx scripts/build-binding-manifest.ts --check",
     "typescript-numeric:build": "node --import tsx scripts/build-typescript-numeric.ts",
     "typescript-numeric:check": "node --import tsx scripts/build-typescript-numeric.ts --check",
     "go-numeric:build": "node --import tsx scripts/build-go-numeric.ts",

@@ -10,7 +10,9 @@ mod identifiers;
 mod json;
 mod network;
 mod range;
+mod settings;
 mod temporal;
+mod version;
 
 pub use bits::BitString;
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
@@ -24,8 +26,10 @@ pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Ti
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
+pub use settings::{DateStyle, RegexCharacterProfile, Settings};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
+pub use version::{version_is, VERSION};
 
 /// The type a domain is declared over, which its newtype reads and writes; any other type itself.
 pub fn domain_base(ty: &postgres_types::Type) -> &postgres_types::Type {

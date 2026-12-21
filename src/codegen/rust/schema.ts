@@ -40,6 +40,8 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { rustValueArtifacts } from './values.js'
+import { rustBindingItems } from './binding.js'
+import { bindingManifest, generatorVersion } from '../shared/binding-manifest.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import {
   planRustChecks,
@@ -1539,6 +1541,14 @@ export function renderRustSchemaArtifacts(
             name: rustSchemaModule(schema, { modules }),
             visibility: 'pub',
           })),
+          // The binding: the project's settings, and the runtime's members that take them. The
+          // runtime is the values module here.
+          ...rustBindingItems({
+            version: generatorVersion(),
+            settings: config?.sql.codegen?.checks ?? {},
+            runtime: ['pgsid'],
+            members: bindingManifest().members,
+          }),
         ],
         [{ path: 'allow', arguments: ['dead_code', 'unused_imports'] }],
       ),

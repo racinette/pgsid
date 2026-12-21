@@ -43,6 +43,7 @@ import {
   goCheckReadingDirectory,
   goCheckReadingImportPath,
 } from './nulls.js'
+import { goBindingArtifacts } from './binding.js'
 import {
   goJsonSchemasOutDir,
   referencedGoJsonSchemas,
@@ -205,7 +206,7 @@ export function createGoCodegenTarget(
       ...(types ? { valueTypes: types } : {}),
     }
 
-  return {
+  const built: CodegenTarget<GoSharedPart> = {
     id: 'go',
     key: JSON.stringify([
       options.key,
@@ -738,6 +739,30 @@ export function createGoCodegenTarget(
         }
       : {}),
   }
+  // The binding, in each value package's directory, with the runtime's settings type and version
+  // beside it in a package of their own: the value package also declares a project's types, whose
+  // names the runtime's would meet there. A target that writes no package writes no binding.
+  const support = built.renderSupport?.bind(built)
+  if (support || schemaOutDir)
+    built.renderSupport = () => {
+      const rendered = support?.() ?? { artifacts: [], diagnostics: [] }
+      if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))
+        return rendered
+      const written = new Set(rendered.artifacts.map((artifact) => artifact.path))
+      return {
+        ...rendered,
+        artifacts: [
+          ...rendered.artifacts,
+          ...valuePackages
+            .flatMap(({ directory, importPath }) =>
+              goBindingArtifacts(directory, importPath, config.sql.codegen?.checks ?? {}),
+            )
+            .filter((file) => !written.has(file.path))
+            .map((file) => ({ kind: 'helpers', ...file })),
+        ],
+      }
+    }
+  return built
 }
 
 // Whether a directory is the namespace or lies beneath it.

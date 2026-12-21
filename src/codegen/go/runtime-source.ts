@@ -20,6 +20,8 @@ const runtimeFiles = {
   'check.go': { module: 'check.go' },
   'vectors.go': { module: 'vectors.go' },
   'numeric.go': { module: 'numeric.go' },
+  'settings.go': { module: 'settings.go' },
+  'version.go': { module: 'version.go' },
   'null-pgx.go': { asset: 'null-pgx.go' },
   'validation.go': { asset: 'validation.go' },
   'array.go': { asset: 'array.go' },
