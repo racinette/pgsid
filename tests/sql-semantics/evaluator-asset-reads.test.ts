@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { buildProject } from '../../src/project-runtime.js'
 
@@ -54,6 +55,7 @@ async function reads(target: keyof typeof outputs, check: string): Promise<strin
   const root = await mkdtemp(join(tmpdir(), 'pgsid-evaluator-reads-'))
   roots.push(root)
   await mkdir(join(root, 'queries'))
+  await writeRuntimeDependency(root)
   await writeFile(join(root, 'schema.sql'), `CREATE TABLE items (id integer ${check});\n`)
   await writeFile(
     join(root, 'queries/items.sql'),

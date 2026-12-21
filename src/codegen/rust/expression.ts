@@ -36,7 +36,12 @@ import {
   type RustType,
   type RustVariant,
 } from './ast.js'
-import { rustEvaluatorArtifacts, rustExpressionSupport, rustSourceItems } from './evaluator.js'
+import {
+  rustChecksAllowed,
+  rustChecksSource,
+  rustExpressionSupport,
+  rustSourceItems,
+} from './evaluator.js'
 import {
   assertUniqueRustNames,
   GeneratedRustNameCollisionError,
@@ -46,6 +51,7 @@ import {
 import {
   nullableRustType,
   resolveRustColumnType,
+  rustRuntime,
   UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
@@ -73,7 +79,7 @@ export const rustTextParameterValues: ReadonlySet<string> = new Set(['Xml', 'Jso
 const driverClientEncoding = 'UTF8'
 
 /**
- * The module of one expression file, with the evaluator it carries in a directory beside it: for
+ * The module of one expression file, with its checks in a module of their own beside it: for
  * each expression a struct of its parameters and a function computing its value. `root` is the
  * generated schema tree's path in the crate; `stem` is the module's file name without `.rs`.
  */
@@ -215,29 +221,14 @@ export function renderRustExpressionModule(
   // would send, read by the Rust type's FromSql as a query's row is. The support converting them
   // is written by hand and follows the expressions' functions.
   const support = rustExpressionSupport()
-  const roots = new Set<string>(support.roots)
+  const roots = new Set<string>()
   const items: RustItem[] = [
-    { kind: 'use', path: [...root, 'pgsid', 'ExpressionError'].join('::') },
-    { kind: 'use', path: [...root, 'pgsid', 'SqlError'].join('::') },
+    { kind: 'use', path: [...rustRuntime, 'ExpressionError'].join('::') },
+    { kind: 'use', path: [...rustRuntime, 'SqlError'].join('::') },
     {
       kind: 'mod',
-      name: 'evaluator',
-      attributes: [
-        {
-          path: 'allow',
-          arguments: [
-            'dead_code',
-            'unused_imports',
-            'unused_variables',
-            'unused_mut',
-            'unused_assignments',
-            'irrefutable_let_patterns',
-            'non_snake_case',
-            'non_camel_case_types',
-            'clippy::all',
-          ],
-        },
-      ],
+      name: 'checks',
+      attributes: [{ path: 'allow', arguments: [...rustChecksAllowed] }],
     },
   ]
   const typeFunction = (oid: number): string => `expression_type_${oid}`
@@ -372,10 +363,10 @@ export function renderRustExpressionModule(
         rust.let(
           variable,
           rust.call(
-            rust.expressionPath('evaluator', ...reading.root.split('::')),
+            rust.expressionPath(...evaluatorPath(...reading.root.split('::'))),
             reading.through
               ? rust.call(
-                  rust.expressionPath('evaluator', ...reading.through.root.split('::')),
+                  rust.expressionPath(...evaluatorPath(...reading.through.root.split('::'))),
                   carried,
                   ...reading.through.arguments,
                 )
@@ -394,7 +385,7 @@ export function renderRustExpressionModule(
     ) => {
       roots.add(`checks::${entryName}`)
       return rust.call(
-        rust.expressionPath('evaluator', 'checks', entryName),
+        rust.expressionPath(...evaluatorPath('checks', entryName)),
         ...item.inputs.map((input) => {
           const value = inputs.get(input.name)!
           return copied ? rust.method(value, 'clone') : value
@@ -723,21 +714,25 @@ export function renderRustExpressionModule(
     })
   }
 
-  const checksModule = {
-    name: 'checks',
-    dependencies: ['checkruntime', 'pg_catalog'],
-    items: rustSourceItems([
+  // The entries the functions call, with what they reach among the file's own checks.
+  const checksSource = rustChecksSource(
+    rustSourceItems([
       ...group.parts.evaluatorItems,
       ...group.parts.sharedDeclarations.flatMap((declaration) => declaration.items),
     ]),
-  }
+    [...roots].flatMap((item) =>
+      item.startsWith('checks::') ? [item.slice('checks::'.length)] : [],
+    ),
+  )
   return {
     // A crate calls some of its expressions, so the rest are not reported as unused.
-    content: `${printRustFile(items, [{ path: 'allow', arguments: ['dead_code'] }])}\n${support.text}`,
-    files: rustEvaluatorArtifacts('evaluator', [...roots], [checksModule]).map((file) => ({
-      path: file.path,
-      content: file.content,
-    })),
+    content: `${printRustFile(
+      checksSource === null
+        ? items.filter((item) => !(item.kind === 'mod' && item.name === 'checks'))
+        : items,
+      [{ path: 'allow', arguments: ['dead_code'] }],
+    )}\n${support.text}`,
+    files: checksSource === null ? [] : [{ path: 'checks.rs', content: checksSource }],
     diagnostics: [],
   }
 }
@@ -806,7 +801,7 @@ function receiveFunction(
   const roots: string[] = []
   const runtime = (name: string, value: RustExpression): RustExpression => {
     roots.push(`checkruntime::${name}`)
-    return rust.call(rust.expressionPath('evaluator', 'checkruntime', name), value)
+    return rust.call(rust.expressionPath(...evaluatorPath('checkruntime', name)), value)
   }
   for (const parameter of parameters.slice(1)) {
     // A parameter is received with no type modifier and a record's column with its own, each
@@ -857,8 +852,12 @@ interface ValueReader {
   statements: (variable: string, bytes: RustExpression) => RustStatement[]
 }
 
+// An item of the runtime crate's evaluator, or of the file's own checks, by its module and name.
+const evaluatorPath = (...segments: string[]): string[] =>
+  segments[0] === 'checks' ? segments : [...rustRuntime, 'evaluator', ...segments]
+
 const evaluatorCall = (name: string, ...args: RustExpression[]): RustExpression =>
-  rust.call(rust.expressionPath('evaluator', ...name.split('::')), ...args)
+  rust.call(rust.expressionPath(...evaluatorPath(...name.split('::'))), ...args)
 
 // The modules of the evaluator functions and types a range's construction names.
 const rangeEvaluatorModules: Readonly<Record<string, string>> = {
@@ -1067,12 +1066,10 @@ function valueReader(
     const bound = valueReader(subtype, boundType, readers, -1, false)
     if (typeof bound === 'string') return bound
     const evaluator = (name: string): RustExpression =>
-      rust.expressionPath('evaluator', rangeEvaluatorModules[name]!, name)
-    const calls = rangeConstruction(profile, readers.context, evaluator, (name) => [
-      'evaluator',
-      rangeEvaluatorModules[name]!,
-      name,
-    ])
+      rust.expressionPath(...evaluatorPath(rangeEvaluatorModules[name]!, name))
+    const calls = rangeConstruction(profile, readers.context, evaluator, (name) =>
+      evaluatorPath(rangeEvaluatorModules[name]!, name),
+    )
     if (!calls) return `the evaluator does not read a ${type.name} range`
     const prefix = checkRustValuePrefix(profile.elementType)
     return {
@@ -1149,7 +1146,7 @@ function valueReader(
     const used: string[] = []
     const support = rangeSupport(profile, readers.context, (name) => {
       used.push(`checkruntime::${name}`)
-      return rust.expressionPath('evaluator', 'checkruntime', name)
+      return rust.expressionPath(...evaluatorPath('checkruntime', name))
     })
     return {
       roots: [

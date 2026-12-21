@@ -17,6 +17,15 @@ import them. Keep schema-only helpers with their callables.
   an operation file.
 - Export callables and control flow helpers used across module boundaries with
   `pub fn`. Keep helpers used only inside a schema module private.
+- Mark a helper that generated checks call, and that is not a callable, with
+  `#[doc(hidden)]` on the line before `pub fn`. Mark the same way a struct
+  they name, and a `pub(crate)` struct that a function they call takes or
+  returns: code outside the crate cannot call a function whose parameters or
+  result hold a type it cannot reach. Generated code lives in another crate, so `pub(crate)` does not reach it;
+  the mark translates as `pub(crate)` does. Use `pub(crate)` for a helper only
+  the crate's own modules share. The compiler reports an unused `pub(crate)`
+  item but not an unused marked one: a test compares the marked items with the
+  names the generator's sources can build.
 - Accept and return the concrete value wrappers in `src/values.rs`. Unknown
   input, SQL NULL, and SQL errors have distinct meanings. An operation must
   preserve them according to PostgreSQL behavior.

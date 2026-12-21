@@ -2,8 +2,8 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use super::checkruntime::*;
-use super::pg_catalog::*;
+use ::pgsid::evaluator::checkruntime::*;
+use ::pgsid::evaluator::pg_catalog::*;
 pub fn evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value: Int8Value) -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
@@ -73,15 +73,15 @@ pub fn evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value: I
 }
 
 // How generated CHECK inputs reach the evaluator: each public value becomes the evaluator's value of
-// its type as the server would read the parameter, and each result a public one. Pruned with the
-// evaluator to what the generated code calls.
+// its type as the server would read the parameter, and each result a public one. Pruned to what the
+// generated code calls.
 
 /// A value the evaluator reads: omitted and NULL as given, a value through `read`.
-pub fn read<T, V>(value: &super::super::CheckValue<T>, omitted: V, null: V, read: impl FnOnce(&T) -> V) -> V {
+pub fn read<T, V>(value: &::pgsid::CheckValue<T>, omitted: V, null: V, read: impl FnOnce(&T) -> V) -> V {
     match value {
-        super::super::CheckValue::Omitted => omitted,
-        super::super::CheckValue::Null => null,
-        super::super::CheckValue::Value(value) => read(value),
+        ::pgsid::CheckValue::Omitted => omitted,
+        ::pgsid::CheckValue::Null => null,
+        ::pgsid::CheckValue::Value(value) => read(value),
     }
 }
 
@@ -95,11 +95,11 @@ pub enum Rejection {
     Check { domain: &'static str, owner: &'static str, constraint: &'static str },
 }
 
-fn domain_rejection(rejection: Rejection) -> super::super::DomainRejection {
+fn domain_rejection(rejection: Rejection) -> ::pgsid::DomainRejection {
     match rejection {
-        Rejection::Null { domain, owner } => super::super::DomainRejection::NotNull { domain, owner },
+        Rejection::Null { domain, owner } => ::pgsid::DomainRejection::NotNull { domain, owner },
         Rejection::Check { domain, owner, constraint } => {
-            super::super::DomainRejection::Check { domain, owner, constraint }
+            ::pgsid::DomainRejection::Check { domain, owner, constraint }
         }
     }
 }
@@ -127,9 +127,9 @@ pub struct Read {
 }
 
 /// A given value's reading. An omitted value fails nothing before a check reaches it.
-pub fn supplied<T>(value: &super::super::CheckValue<T>, input: &'static str, fault: Option<Fault>) -> Read {
+pub fn supplied<T>(value: &::pgsid::CheckValue<T>, input: &'static str, fault: Option<Fault>) -> Read {
     match value {
-        super::super::CheckValue::Omitted => Read { input, omitted: true, fault: None },
+        ::pgsid::CheckValue::Omitted => Read { input, omitted: true, fault: None },
         _ => Read { input, omitted: false, fault },
     }
 }
@@ -198,10 +198,10 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
 }
 
 // How a value's reading fails, as reported.
-fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, super::super::CheckFailure> {
+fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::pgsid::CheckFailure> {
     Err(match fault {
         Fault::Error(error) => {
-            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(&error), read_message(error)))
+            ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(state_code(&error), read_message(error)))
         }
         Fault::Untranslatable(character) => {
             let mut bytes = [0u8; 4];
@@ -212,25 +212,25 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
                 .map(|byte| format!("0x{byte:02x}"))
                 .collect::<Vec<_>>()
                 .join(" ");
-            super::super::CheckFailure::Sql(super::super::SqlError::new(
+            ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(
                 state_code(&make_sql_error(UNTRANSLATABLE_CHARACTER)),
                 format!(
                     "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
                 ),
             ))
         }
-        Fault::Rejected(rejection) => super::super::CheckFailure::Rejected(domain_rejection(rejection)),
-        Fault::Database => super::super::CheckFailure::Database {
+        Fault::Rejected(rejection) => ::pgsid::CheckFailure::Rejected(domain_rejection(rejection)),
+        Fault::Database => ::pgsid::CheckFailure::Database {
             waits: Vec::new(),
             reason: format!("How the server reads the value given for {input} depends on the database or the session."),
         },
-        Fault::Encoding => super::super::CheckFailure::Database {
+        Fault::Encoding => ::pgsid::CheckFailure::Database {
             waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
             reason: format!(
                 "How the server converts the text given for {input} depends on the server encoding, which is not declared UTF8."
             ),
         },
-        Fault::Unsupported => super::super::CheckFailure::Unsupported {
+        Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
             reason: format!("The evaluator does not read the value given for {input}."),
         },
     })
@@ -263,12 +263,12 @@ pub fn not_null<T>(
     constraint: &'static str,
     column: &'static str,
     message: &'static str,
-    value: &super::super::CheckValue<T>,
+    value: &::pgsid::CheckValue<T>,
     filled: bool,
 ) -> Decided {
     let decision = match value {
-        super::super::CheckValue::Null => Decision::NullRefused(message),
-        super::super::CheckValue::Omitted if !filled => Decision::Database {
+        ::pgsid::CheckValue::Null => Decision::NullRefused(message),
+        ::pgsid::CheckValue::Omitted if !filled => Decision::Database {
             waits: Vec::new(),
             reason: format!("The value of {column} is left to the database, which may hold NULL."),
         },
@@ -305,13 +305,13 @@ pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
     planning.into_iter().chain(undecided).chain(failed).chain(rest).collect()
 }
 
-fn report(decided: Decided) -> super::super::CheckEvaluation {
+fn report(decided: Decided) -> ::pgsid::CheckEvaluation {
     let mut read = None;
     let result = match decided.decision {
         Decision::True => Ok(Some(true)),
         Decision::False => Ok(Some(false)),
         Decision::Null => Ok(None),
-        Decision::Error(error) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
+        Decision::Error(error) => Err(::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(
             state_code(&error),
             sql_error_message(error).message,
         ))),
@@ -319,14 +319,14 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
             read = Some(input);
             reading_result(input, fault)
         }
-        Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
+        Decision::NullRefused(message) => Err(::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(
             state_code(&make_sql_error(NOT_NULL_VIOLATION)),
             message.to_owned(),
         ))),
-        Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
-        Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
+        Decision::Database { waits, reason } => Err(::pgsid::CheckFailure::Database { waits, reason }),
+        Decision::Unsupported(reason) => Err(::pgsid::CheckFailure::Unsupported { reason }),
     };
-    super::super::CheckEvaluation {
+    ::pgsid::CheckEvaluation {
         owner: decided.owner,
         constraint: decided.constraint,
         result,
@@ -336,12 +336,12 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
 }
 
 /// The checks' results as they are reported.
-pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
+pub fn reported(decided: Vec<Decided>) -> Vec<::pgsid::CheckEvaluation> {
     decided.into_iter().map(report).collect()
 }
 
 /// The results of the checks alone, NOT NULL constraints' aside.
-pub fn checks_alone(evaluations: Vec<super::super::CheckEvaluation>) -> Vec<super::super::CheckEvaluation> {
+pub fn checks_alone(evaluations: Vec<::pgsid::CheckEvaluation>) -> Vec<::pgsid::CheckEvaluation> {
     evaluations.into_iter().filter(|evaluation| evaluation.column.is_none()).collect()
 }
 
@@ -350,9 +350,9 @@ pub fn checks_alone(evaluations: Vec<super::super::CheckEvaluation>) -> Vec<supe
 /// rejected before any check with the server's message; or failed before any check by the error
 /// computing the expression keys of the partitioned table `owner` raises.
 pub enum Routed {
-    Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
+    Checks(Option<&'static str>, Vec<::pgsid::CheckEvaluation>),
     Rejected { owner: &'static str, message: &'static str },
-    KeyFailed { owner: &'static str, error: super::super::SqlError },
+    KeyFailed { owner: &'static str, error: ::pgsid::SqlError },
 }
 
 /// A query's parameter read by its type's input, as the server reads every parameter before it runs
@@ -361,20 +361,20 @@ pub enum Routed {
 /// which is the parameter's; or the reading is undecided here, `false`. A NULL is read.
 pub fn parameter_reading<T>(
     parameter: &'static str,
-    value: &super::super::CheckValue<T>,
+    value: &::pgsid::CheckValue<T>,
     fault: impl FnOnce() -> Option<Fault>,
-) -> Result<bool, super::super::QueryError> {
+) -> Result<bool, ::pgsid::QueryError> {
     let fault = match value {
-        super::super::CheckValue::Value(_) => fault(),
+        ::pgsid::CheckValue::Value(_) => fault(),
         _ => None,
     };
     match fault {
         None => Ok(true),
         Some(fault) => match reading_result(parameter, fault) {
-            Err(super::super::CheckFailure::Rejected(rejection)) => {
-                Err(super::super::QueryError::Check(rejection.check_error()))
+            Err(::pgsid::CheckFailure::Rejected(rejection)) => {
+                Err(::pgsid::QueryError::Check(rejection.check_error()))
             }
-            Err(super::super::CheckFailure::Sql(error)) => Err(super::super::QueryError::Parameter { parameter, error }),
+            Err(::pgsid::CheckFailure::Sql(error)) => Err(::pgsid::QueryError::Parameter { parameter, error }),
             _ => Ok(false),
         },
     }
@@ -383,13 +383,13 @@ pub fn parameter_reading<T>(
 /// Reads an unread column's supplied non-null value: returns a CheckEvaluation carrying any
 /// reading fault at the column's position, or None when omitted, NULL, or valid.
 pub fn unread_read<T>(
-    value: &super::super::CheckValue<T>,
+    value: &::pgsid::CheckValue<T>,
     owner: &'static str,
     input: &'static str,
     fault: impl FnOnce() -> Option<Fault>,
-) -> Option<super::super::CheckEvaluation> {
+) -> Option<::pgsid::CheckEvaluation> {
     match value {
-        super::super::CheckValue::Value(_) => fault().map(|fault| super::super::CheckEvaluation {
+        ::pgsid::CheckValue::Value(_) => fault().map(|fault| ::pgsid::CheckEvaluation {
             owner,
             constraint: "",
             result: reading_result(input, fault),
@@ -401,7 +401,7 @@ pub fn unread_read<T>(
 }
 
 /// Prepends unread column reading faults ahead of a row's own checks or partition rejection.
-pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) -> Routed {
+pub fn unread_merge(unread: Vec<::pgsid::CheckEvaluation>, routed: Routed) -> Routed {
     if unread.is_empty() {
         return routed;
     }
@@ -413,7 +413,7 @@ pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) 
             if unread.iter().any(|item| {
                 matches!(
                     item.result,
-                    Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_))
+                    Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_))
                 )
             }) {
                 Routed::Checks(None, unread)
@@ -431,23 +431,23 @@ pub fn unread_merge(unread: Vec<super::super::CheckEvaluation>, routed: Routed) 
 // result that is the reading of a value stands in that value's place, those undecided here first,
 // as every check reads the same value. A row no partition takes, or whose partition key's
 // computation fails, is rejected once its values are read.
-type Met = (super::super::CheckEvaluation, Option<&'static str>);
+type Met = (::pgsid::CheckEvaluation, Option<&'static str>);
 
 fn row_met(
     columns: &[&'static str],
-    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    domains: Vec<(&'static str, &'static str, Vec<::pgsid::CheckEvaluation>)>,
     row: Routed,
-) -> Result<(Option<&'static str>, Vec<Met>), super::super::CheckError> {
+) -> Result<(Option<&'static str>, Vec<Met>), ::pgsid::CheckError> {
     let (relation, own, rejected) = match row {
         Routed::Checks(relation, evaluations) => (relation, evaluations, None),
-        Routed::Rejected { owner, message } => (None, Vec::new(), Some(super::super::CheckError::Partition { owner, message })),
-        Routed::KeyFailed { owner, error } => (None, Vec::new(), Some(super::super::CheckError::PartitionKey { owner, error })),
+        Routed::Rejected { owner, message } => (None, Vec::new(), Some(::pgsid::CheckError::Partition { owner, message })),
+        Routed::KeyFailed { owner, error } => (None, Vec::new(), Some(::pgsid::CheckError::PartitionKey { owner, error })),
     };
-    let reading = |evaluation: &super::super::CheckEvaluation, column: &str, domain: bool| {
+    let reading = |evaluation: &::pgsid::CheckEvaluation, column: &str, domain: bool| {
         evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)
     };
-    let undecided = |evaluation: &super::super::CheckEvaluation| {
-        !matches!(evaluation.result, Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_)))
+    let undecided = |evaluation: &::pgsid::CheckEvaluation| {
+        !matches!(evaluation.result, Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_)))
     };
     let mut met: Vec<Met> = Vec::new();
     for column in columns {
@@ -469,7 +469,7 @@ fn row_met(
         return if met.iter().any(|(item, _)| {
             matches!(
                 item.result,
-                Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_) | super::super::CheckFailure::Rejected(_))
+                Ok(Some(false)) | Err(::pgsid::CheckFailure::Sql(_) | ::pgsid::CheckFailure::Rejected(_))
             )
         }) {
             Ok((relation, met))
@@ -488,9 +488,9 @@ fn row_met(
 /// A row's results in the order the server meets them, none where no partition takes it.
 pub fn row_evaluations(
     columns: &[&'static str],
-    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    domains: Vec<(&'static str, &'static str, Vec<::pgsid::CheckEvaluation>)>,
     row: Routed,
-) -> Vec<super::super::CheckEvaluation> {
+) -> Vec<::pgsid::CheckEvaluation> {
     row_met(columns, domains, row).map(|(_, met)| met.into_iter().map(|(item, _)| item).collect()).unwrap_or_default()
 }
 
@@ -498,9 +498,9 @@ pub fn row_evaluations(
 /// order the server meets them; none where one undecided here comes first.
 pub fn validate_row(
     columns: &[&'static str],
-    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    domains: Vec<(&'static str, &'static str, Vec<::pgsid::CheckEvaluation>)>,
     row: Routed,
-) -> Result<(), super::super::CheckError> {
+) -> Result<(), ::pgsid::CheckError> {
     row_failure(columns, domains, row).map(|_| ())
 }
 
@@ -510,13 +510,13 @@ pub fn validate_row(
 /// column an UPDATE keeps are left out, as the server does not read its value again.
 pub fn validate_written(
     columns: &[&'static str],
-    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    domains: Vec<(&'static str, &'static str, Vec<::pgsid::CheckEvaluation>)>,
     kept: &[&str],
     row: Routed,
-) -> Result<bool, super::super::CheckError> {
+) -> Result<bool, ::pgsid::CheckError> {
     let domains = domains.into_iter().filter(|(column, _, _)| !kept.contains(column)).collect();
     match row_failure(columns, domains, row) {
-        Err(super::super::CheckError::Violation { relation: None, .. }) => Ok(false),
+        Err(::pgsid::CheckError::Violation { relation: None, .. }) => Ok(false),
         other => other,
     }
 }
@@ -531,26 +531,26 @@ pub fn filled(stated: Option<&[&str]>, column: &str, always: bool) -> bool {
 // one undecided here comes first, and `true` where every result passes.
 fn row_failure(
     columns: &[&'static str],
-    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    domains: Vec<(&'static str, &'static str, Vec<::pgsid::CheckEvaluation>)>,
     row: Routed,
-) -> Result<bool, super::super::CheckError> {
+) -> Result<bool, ::pgsid::CheckError> {
     let (relation, met) = row_met(columns, domains, row)?;
     for (evaluation, domain) in met {
-        let super::super::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
+        let ::pgsid::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
         match result {
-            Err(super::super::CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
+            Err(::pgsid::CheckFailure::Rejected(rejection)) => return Err(rejection.check_error()),
             Ok(Some(false)) => {
                 return Err(match domain {
-                    Some(domain) => super::super::CheckError::DomainViolation { domain, owner, constraint },
-                    None => super::super::CheckError::Violation { relation, owner, constraint },
+                    Some(domain) => ::pgsid::CheckError::DomainViolation { domain, owner, constraint },
+                    None => ::pgsid::CheckError::Violation { relation, owner, constraint },
                 })
             }
-            Err(super::super::CheckFailure::Sql(error)) => {
+            Err(::pgsid::CheckFailure::Sql(error)) => {
                 return Err(match column {
                     Some(column) => {
-                        super::super::CheckError::NotNull { owner, column: domain.map_or(Some(column), |_| None), error }
+                        ::pgsid::CheckError::NotNull { owner, column: domain.map_or(Some(column), |_| None), error }
                     }
-                    None => super::super::CheckError::Evaluation { owner, constraint, error },
+                    None => ::pgsid::CheckError::Evaluation { owner, constraint, error },
                 })
             }
             Err(_) | Ok(_) => {}
@@ -609,7 +609,7 @@ pub fn int8(value: &i64) -> Int8Value {
 }
 
 /// A numeric holds numeric output, which numeric input reads back unchanged.
-pub fn numeric(value: &super::super::Numeric) -> NumericValue {
+pub fn numeric(value: &::pgsid::Numeric) -> NumericValue {
     make_numeric_value(&value.to_string())
 }
 
@@ -624,11 +624,11 @@ fn instant(value: chrono::NaiveDateTime) -> Option<i64> {
     (micros >= -211813488000000000 && micros < 9223371331200000000).then_some(micros)
 }
 
-pub fn timestamptz(value: &super::super::Timestamptz) -> TimestamptzValue {
+pub fn timestamptz(value: &::pgsid::Timestamptz) -> TimestamptzValue {
     match value {
-        super::super::Timestamptz::Infinity => make_stored_timestamptz_value(i64::MAX),
-        super::super::Timestamptz::NegInfinity => make_stored_timestamptz_value(i64::MIN),
-        super::super::Timestamptz::Finite(time) => instant(time.naive_utc())
+        ::pgsid::Timestamptz::Infinity => make_stored_timestamptz_value(i64::MAX),
+        ::pgsid::Timestamptz::NegInfinity => make_stored_timestamptz_value(i64::MIN),
+        ::pgsid::Timestamptz::Finite(time) => instant(time.naive_utc())
             .map_or(TimestamptzValue::Error(make_sql_error(DATE_OUT_OF_RANGE)), make_stored_timestamptz_value),
     }
 }
@@ -691,7 +691,7 @@ pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Opt
 
 /// An array of nested vectors, read as array input reads it: sub-arrays must match, and an array
 /// without elements has no dimensions.
-pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
+pub fn array<T, N: ::pgsid::dims::Nested<Option<T>>>(
     value: &N,
     element_type: &str,
     kind: i32,
@@ -766,11 +766,11 @@ fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided
     Ok(())
 }
 
-fn part_2(value: ::core::option::Option<&super::super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(super::super::evaluator::checks::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::super::public::EventId::decide_checks(super::super::CheckValue::from(value)), 0)
+fn part_2(value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
+    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(self::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(::pgsid::CheckValue::from(value)), 0)
 }
 
-fn part_1(value: &super::super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+fn part_1(value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("billing.event_metadata");
     composite = append_composite_field(composite, part(&mut parts, part_2(value.event.as_ref())));
@@ -808,35 +808,35 @@ fn part_1(value: &super::super::super::billing::EventMetadata) -> ::core::result
     })))
 }
 
-pub fn part_0(value: &super::super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+pub fn part_0(value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     part_1(&value)
 }
 
-fn part_5(value: ::core::option::Option<&super::super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(super::super::evaluator::checks::enumeration(match value {
-        super::super::super::public::EventState::Ready => 0,
-        super::super::super::public::EventState::InProgress => 1,
-        super::super::super::public::EventState::Done => 2,
+fn part_5(value: ::core::option::Option<&super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(self::enumeration(match value {
+        super::super::public::EventState::Ready => 0,
+        super::super::public::EventState::InProgress => 1,
+        super::super::public::EventState::Done => 2,
     }))))
 }
 
-fn part_4(value: &::std::vec::Vec<::core::option::Option<super::super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
+fn part_4(value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
     array(value, "enum:[\"public\",\"event_state\"]", 6, part_5)
 }
 
-pub fn part_3(value: &::std::vec::Vec<::core::option::Option<super::super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
+pub fn part_3(value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
     part_4(&value)
 }
 
 fn part_8(value: ::core::option::Option<&::std::string::String>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_text(super::super::evaluator::checks::text_value(&value, false))))
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_text(self::text_value(&value, false))))
 }
 
-fn part_9(value: ::core::option::Option<&super::super::super::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(super::super::evaluator::checks::numeric(&value))))
+fn part_9(value: ::core::option::Option<&::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(self::numeric(&value))))
 }
 
-fn part_7(value: &super::super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+fn part_7(value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("public.event_metadata");
     composite = append_composite_field(composite, part(&mut parts, part_8(value.source.as_ref())));
@@ -895,6 +895,6 @@ fn part_7(value: &super::super::super::public::EventMetadata) -> ::core::result:
     })))
 }
 
-pub fn part_6(value: &super::super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+pub fn part_6(value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     part_7(&value)
 }

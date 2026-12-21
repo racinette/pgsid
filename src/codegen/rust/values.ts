@@ -1,9 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   printRustFile,
-  printRustSource,
-  printRustItems,
   rust,
   rustItemPaths,
   type RustExpression,
@@ -11,152 +8,70 @@ import {
   type RustPattern,
   type RustType,
 } from './ast.js'
-import { rustEvaluatorArtifacts, type RustSourceModule } from './evaluator.js'
-
-// The values module's files: fixed source, the same for every project.
-const files = [
-  'bits.rs',
-  'check.rs',
-  'client.rs',
-  'dims.rs',
-  'error.rs',
-  'expression.rs',
-  'clock.rs',
-  'geometry.rs',
-  'identifiers.rs',
-  'json.rs',
-  'network.rs',
-  'range.rs',
-  'settings.rs',
-  'temporal.rs',
-  'version.rs',
-] as const
-
-// The evaluator callables the values call: numeric arithmetic, order and input, and text search
-// input and output.
-export const rustNumericRoots = [
-  'pg_catalog::tsvector_to_text',
-  'pg_catalog::tsquery_to_text',
-  'pg_catalog::tsvector_from_text_context',
-  'pg_catalog::tsquery_from_text_context',
-  'pg_catalog::sql__pg_catalog__tsvectorsend__37x7',
-  'pg_catalog::sql__pg_catalog__tsquerysend__0660',
-  'pg_catalog::sql__pg_catalog__numeric_add__o3d7',
-  'pg_catalog::sql__pg_catalog__numeric_sub__ys09',
-  'pg_catalog::sql__pg_catalog__numeric_mul__bj4l',
-  'pg_catalog::sql__pg_catalog__numeric_div__pnzm',
-  'pg_catalog::sql__pg_catalog__numeric_mod__8ywz',
-  'pg_catalog::sql__pg_catalog__numeric_uminus__wcmy',
-  'pg_catalog::sql__pg_catalog__numeric_abs__6g5e',
-  'pg_catalog::sql__pg_catalog__round__otcq',
-  'pg_catalog::sql__pg_catalog__trunc__hay3',
-  'pg_catalog::sql__pg_catalog__numeric_cmp__6h4s',
-  'pg_catalog::sql__pg_catalog__numeric_eq__fw7r',
-  'pg_catalog::sql__pg_catalog__sign__2rsu',
-  'pg_catalog::scalar_numeric_from_text',
-  'checkruntime::make_numeric_value',
-  'checkruntime::numeric_text',
-  'checkruntime::make_text_value',
-  'checkruntime::make_int4_value',
-  'checkruntime::sql_error_message',
-] as const
-
-// The values module's types that call the evaluator, and the evaluator's modules generated code
-// calls.
-const evaluatorValues = new Set(['Numeric', 'Tsvector', 'Tsquery', 'Xml', 'Jsonpath', 'Aclitem'])
-const evaluatorModules = new Set(['checkruntime', 'pg_catalog', 'checks'])
-
-// The dimension counts a union of arrays is named by, `Array1Or2` for one or two; none for a name
-// of another type.
-const dimensionCounts = (name: string): number[] | null => {
-  const counts = name.startsWith('Array') ? name.slice('Array'.length).split('Or') : []
-  return counts.length > 1 && counts.every((count) => /^\d$/u.test(count))
-    ? counts.map(Number)
-    : null
-}
-
-// A fixed source: beside the bundle where there is one; in a checkout, in the runtime crate, or
-// beside these sources for the declaration of a project's own copy of the evaluator.
-const source = (name: string): string => {
-  const bundled = new URL(`./values/${name}`, import.meta.url)
-  return readFileSync(
-    existsSync(bundled)
-      ? bundled
-      : name === 'evaluator-mod.rs'
-        ? new URL(`./assets/${name}`, import.meta.url)
-        : new URL(`../../../crates/pgsid/src/${name}`, import.meta.url),
-    'utf8',
-  )
-}
-
-// The values module's root as a project gets it: what the runtime crate's root says of itself, and
-// the declarations that root includes.
-const moduleRoot = (): string => {
-  const root = source('lib.rs')
-  return root.slice(0, root.indexOf('\n\n') + 2) + source('values.rs')
-}
-
-// A file of the values module as the project gets it.
-const copied = (name: string): string => printRustSource(source(name))
+import { rustChecksAllowed, rustChecksSource, type RustSourceItem } from './evaluator.js'
+import { rustDimensionCounts, rustRuntime } from './type-mapping.js'
 
 /**
- * The values module, with the values that call the CHECK evaluator, and the evaluator itself, only
- * where generated items name one of them. Code rendered apart from `items`, such as queries, names
- * what `needs` adds.
+ * The project's own module over the runtime crate: the crate's values, which it gives whole, and
+ * what is generated for the project beside them. Those are the arrays of several dimension counts
+ * and the checks the generated items name, and the readers of the types query parameters have.
+ * Code rendered apart from `items`, such as queries, names what `needs` adds.
  */
 export const rustValueArtifacts = (
   directory: string,
   items: readonly RustItem[],
   needs: {
-    evaluator?: boolean
     unions?: readonly string[]
-    checks?: RustSourceModule
+    checks?: readonly RustSourceItem[]
     // The readers of the types query parameters have, a module of their own.
     parameters?: readonly RustItem[]
   } = {},
 ): { path: string; content: string }[] => {
-  // What the items' paths name after a segment, such as the values module's or the evaluator's.
+  // What the items' paths name in the project's module, and in a module of it.
   const paths = [...items, ...(needs.parameters ?? [])].flatMap(rustItemPaths)
-  const after = (segment: string): string[][] =>
+  const after = (...segments: string[]): string[] =>
     paths.flatMap((path) =>
-      path.flatMap((name, index) =>
-        name === segment && index + 1 < path.length ? [path.slice(index + 1)] : [],
+      path.flatMap((_, index) =>
+        path[index - 1] !== '' &&
+        segments.every((segment, at) => path[index + at] === segment) &&
+        index + segments.length < path.length
+          ? [path[index + segments.length]!]
+          : [],
       ),
     )
-  const named = after('pgsid').map((rest) => rest[0]!)
   // Each set of dimension counts a generated type names, as its own enum.
   const unions = [
-    ...new Set([...(needs.unions ?? []), ...named.filter((name) => dimensionCounts(name))]),
+    ...new Set([
+      ...(needs.unions ?? []),
+      ...after('pgsid').filter((name) => rustDimensionCounts(name)),
+    ]),
   ].sort()
-  const values = needs.evaluator === true || named.some((name) => evaluatorValues.has(name))
-  // What generated code calls in the evaluator, besides the values.
-  const called = [
-    ...new Set(
-      after('evaluator').flatMap(([module, name]) =>
-        name && evaluatorModules.has(module!) ? [`${module}::${name}`] : [],
-      ),
-    ),
-  ]
-  const evaluator = values || called.length > 0
+  const checks = needs.checks
+    ? rustChecksSource(needs.checks, [...new Set(after('pgsid', 'checks'))])
+    : null
   return [
     {
       path: join(directory, 'mod.rs'),
-      content: printRustSource(
-        moduleRoot() +
-          (evaluator ? source('evaluator-mod.rs') : '') +
-          (values ? source('evaluator-values.rs') : '') +
-          (unions.length || needs.parameters?.length
-            ? `\n${printRustItems([
-                ...unions.flatMap((name): RustItem[] => [
-                  { kind: 'mod', name: name.toLowerCase() },
-                  { kind: 'use', visibility: 'pub', path: `${name.toLowerCase()}::${name}` },
-                ]),
-                ...(needs.parameters?.length
-                  ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
-                  : []),
-              ])}`
-            : ''),
-      ),
+      content: printRustFile([
+        { kind: 'use', visibility: 'pub', path: `${rustRuntime.join('::')}::*` },
+        ...unions.flatMap((name): RustItem[] => [
+          { kind: 'mod', name: name.toLowerCase() },
+          { kind: 'use', visibility: 'pub', path: `${name.toLowerCase()}::${name}` },
+        ]),
+        ...(needs.parameters?.length
+          ? [{ kind: 'mod' as const, name: 'parameters', visibility: 'pub' as const }]
+          : []),
+        ...(checks === null
+          ? []
+          : [
+              {
+                kind: 'mod' as const,
+                name: 'checks',
+                visibility: 'pub(super)' as const,
+                attributes: [{ path: 'allow', arguments: [...rustChecksAllowed] }],
+              },
+            ]),
+      ]),
     },
     ...(needs.parameters?.length
       ? [{ path: join(directory, 'parameters.rs'), content: printRustFile(needs.parameters) }]
@@ -165,22 +80,7 @@ export const rustValueArtifacts = (
       path: join(directory, `${name.toLowerCase()}.rs`),
       content: printRustFile(dimensionUnion(name)),
     })),
-    ...files.map((name) => ({ path: join(directory, name), content: copied(name) })),
-    ...(evaluator
-      ? [
-          ...(values
-            ? [
-                { path: join(directory, 'numeric.rs'), content: copied('numeric.rs') },
-                { path: join(directory, 'text.rs'), content: copied('text.rs') },
-              ]
-            : []),
-          ...rustEvaluatorArtifacts(
-            join(directory, 'evaluator'),
-            [...new Set([...(values ? rustNumericRoots : []), ...called])],
-            needs.checks ? [needs.checks] : [],
-          ),
-        ]
-      : []),
+    ...(checks === null ? [] : [{ path: join(directory, 'checks.rs'), content: checks }]),
   ]
 }
 
@@ -188,7 +88,7 @@ export const rustValueArtifacts = (
 // count. An array of another count is a dimension error, and the empty array reads as the variant
 // of the lowest count.
 function dimensionUnion(name: string): RustItem[] {
-  const counts = dimensionCounts(name)!
+  const counts = rustDimensionCounts(name)!
   const t = rust.path('T')
   const nested = (depth: number): RustType => (depth === 0 ? t : rust.vec(nested(depth - 1)))
   const self = rust.generic(name, t)
@@ -208,7 +108,7 @@ function dimensionUnion(name: string): RustItem[] {
         rust.expressionPath('Self', `D${count}`),
         rust.try(
           rust.call(
-            { kind: 'path', path: ['super', 'dims', 'shape'], generics: [t, nested(count)] },
+            { kind: 'path', path: [...rustRuntime, 'dims', 'shape'], generics: [t, nested(count)] },
             rust.ident('lengths'),
             rust.ident('values'),
             declared,
@@ -227,7 +127,7 @@ function dimensionUnion(name: string): RustItem[] {
     result: rust.path('bool'),
     body: [
       rust.return(
-        rust.call({ kind: 'path', path: ['super', 'dims', 'accepts'] }, rust.ident('ty'), {
+        rust.call({ kind: 'path', path: [...rustRuntime, 'dims', 'accepts'] }, rust.ident('ty'), {
           kind: 'qualified',
           type: t,
           trait,
@@ -281,7 +181,7 @@ function dimensionUnion(name: string): RustItem[] {
               pattern: { kind: 'tuple', items: [rust.binding('lengths'), rust.binding('values')] },
               value: rust.try(
                 rust.call(
-                  { kind: 'path', path: ['super', 'dims', 'read'], generics: [t] },
+                  { kind: 'path', path: [...rustRuntime, 'dims', 'read'], generics: [t] },
                   rust.ident('ty'),
                   rust.ident('raw'),
                 ),
@@ -310,7 +210,7 @@ function dimensionUnion(name: string): RustItem[] {
                     rust.expressionPath('Err'),
                     rust.call(rust.expressionPath('Box', 'new'), {
                       kind: 'struct',
-                      path: ['super', 'dims', 'DimensionError'],
+                      path: [...rustRuntime, 'dims', 'DimensionError'],
                       fields: [{ name: 'found' }, { name: 'declared', value: declared }],
                     }),
                   ),
@@ -353,7 +253,7 @@ function dimensionUnion(name: string): RustItem[] {
                 body: rust.call(
                   {
                     kind: 'path',
-                    path: ['super', 'dims', 'unshape'],
+                    path: [...rustRuntime, 'dims', 'unshape'],
                     generics: [t, nested(count)],
                   },
                   rust.ident('ty'),

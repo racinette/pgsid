@@ -62,9 +62,33 @@ pub fn pattern_ident(pattern: &Pat) -> Result<(String, bool)> {
     }
 }
 
+/// Whether an attribute is `#[doc(hidden)]`.
+pub fn doc_hidden(attribute: &syn::Attribute) -> bool {
+    attribute.path().is_ident("doc")
+        && attribute
+            .parse_args::<syn::Ident>()
+            .is_ok_and(|argument| argument == "hidden")
+}
+
+/// Whether a function or struct is marked `#[doc(hidden)] pub`: an item generated code names from
+/// outside the crate. It is exported as a crate-visible item is and its callers are as trusted.
+/// The mark stands on a `pub` item only.
+pub fn generated_item(attrs: &[syn::Attribute], visibility: &syn::Visibility) -> Result<bool> {
+    if !attrs.iter().any(doc_hidden) {
+        return Ok(false);
+    }
+    if !matches!(visibility, syn::Visibility::Public(_)) {
+        return Err("#[doc(hidden)] marks a pub function or struct generated code names".into());
+    }
+    Ok(true)
+}
+
 fn derives(attrs: &[syn::Attribute]) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for attribute in attrs {
+        if doc_hidden(attribute) {
+            continue;
+        }
         if !attribute.path().is_ident("derive") {
             return Err("only #[derive(...)] attributes are in this subset".into());
         }
@@ -116,6 +140,8 @@ pub fn inspect(file: &syn::File) -> Result<()> {
                 if !matches!(item.fields, Fields::Named(_)) {
                     return Err(format!("{name}: only named struct fields are supported"));
                 }
+                generated_item(&item.attrs, &item.vis)
+                    .map_err(|error| format!("{name}: {error}"))?;
                 let traits = derives(&item.attrs).map_err(|error| format!("{name}: {error}"))?;
                 if traits.contains("Copy") {
                     copy.insert(name.clone());
@@ -126,6 +152,9 @@ pub fn inspect(file: &syn::File) -> Result<()> {
             }
             Item::Enum(item) => {
                 let name = item.ident.to_string();
+                if item.attrs.iter().any(doc_hidden) {
+                    return Err(format!("{name}: #[doc(hidden)] marks no enum"));
+                }
                 let traits = derives(&item.attrs).map_err(|error| format!("{name}: {error}"))?;
                 if traits.contains("Copy") {
                     copy.insert(name.clone());
@@ -157,7 +186,9 @@ pub fn inspect(file: &syn::File) -> Result<()> {
                 enums.insert(name, variants);
             }
             Item::Fn(function) => {
-                if !function.attrs.is_empty()
+                generated_item(&function.attrs, &function.vis)
+                    .map_err(|error| format!("{}: {error}", function.sig.ident))?;
+                if function.attrs.iter().any(|attribute| !doc_hidden(attribute))
                     || !function.sig.generics.params.is_empty()
                     || function.sig.asyncness.is_some()
                     || function.sig.constness.is_some()
@@ -1168,7 +1199,11 @@ fn check_clone_types(items: &[Item], semantics: &Semantics) -> Result<()> {
     for item in items {
         crate::checked_item::enter(item);
         let (name, public) = match item {
-            Item::Struct(structure) => (&structure.ident, matches!(structure.vis, syn::Visibility::Public(_))),
+            Item::Struct(structure) => (
+                &structure.ident,
+                matches!(structure.vis, syn::Visibility::Public(_))
+                    && !structure.attrs.iter().any(doc_hidden),
+            ),
             Item::Enum(enumeration) => (&enumeration.ident, matches!(enumeration.vis, syn::Visibility::Public(_))),
             _ => continue,
         };
@@ -1183,6 +1218,7 @@ fn check_clone_types(items: &[Item], semantics: &Semantics) -> Result<()> {
             let Item::Struct(structure) = item else { return false; };
             if structure.ident != name.as_str() { return false; }
             matches!(structure.vis, syn::Visibility::Inherited)
+                || structure.attrs.iter().any(doc_hidden)
                 || matches!(&structure.vis, syn::Visibility::Restricted(restricted)
                     if restricted.in_token.is_none() && restricted.path.is_ident("crate"))
                 || ((exported_payloads.contains(name)

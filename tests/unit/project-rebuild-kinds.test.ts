@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { comparableStates, emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { loadConfig, parseConfigString } from '../../src/config/loader.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
+import { generatorVersion } from '../../src/codegen/shared/binding-manifest.js'
 import { loadJsonSchemaDocuments } from '../../src/codegen/shared/json-schema-loader.js'
 import { configSchema } from '../../src/config/schema.js'
 import { ProjectRuntime } from '../../src/project-runtime.js'
@@ -169,6 +170,7 @@ const initial: Inputs = {
   },
   files: {
     'go.mod': 'module example.com/app\n\ngo 1.22\n',
+    'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\n\n[dependencies]\npgsid = "${generatorVersion()}"\n`,
     'schemas/payload.json': JSON.stringify({ type: 'object', properties: { label: {} } }),
     'migrations/001.sql': core,
     'migrations/002.sql': readings,

@@ -44,7 +44,9 @@ fn kernel_contract(declaration: &syn::Item) -> Result<()> {
     let syn::Item::Fn(function) = declaration else {
         return Err("a kernels file declares only functions".into());
     };
-    if !matches!(function.vis, syn::Visibility::Public(_)) {
+    if !matches!(function.vis, syn::Visibility::Public(_))
+        || function.attrs.iter().any(crate::validate::doc_hidden)
+    {
         return Err("a kernel function is public".into());
     }
     let digits: syn::Type = syn::parse_quote!(Vec<usize>);

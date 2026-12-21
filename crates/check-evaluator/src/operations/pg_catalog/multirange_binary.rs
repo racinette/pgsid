@@ -1,4 +1,5 @@
-pub(crate) fn multirange_binary_payload(input: MultirangeValue) -> MultirangePayload {
+#[doc(hidden)]
+pub fn multirange_binary_payload(input: MultirangeValue) -> MultirangePayload {
     // A missing payload keeps its input's flavor in the element kind, so its count defers alike.
     let mut element_kind: i32 = -2;
     if let MultirangeValue::Unknown = input { element_kind = -1; };
@@ -16,7 +17,8 @@ pub(crate) fn multirange_binary_payload(input: MultirangeValue) -> MultirangePay
     }
 }
 
-pub(crate) fn multirange_binary_count(input: &MultirangePayload) -> Int4Value {
+#[doc(hidden)]
+pub fn multirange_binary_count(input: &MultirangePayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.type_name.as_str() == "" && input.element_kind == -1 {
         return int4_unresolved(1);
@@ -27,7 +29,8 @@ pub(crate) fn multirange_binary_count(input: &MultirangePayload) -> Int4Value {
     Int4Value::Value(input.ranges.len() as i32)
 }
 
-pub(crate) fn multirange_binary_member(input: &MultirangePayload, index: Int4Value) -> RangeValue {
+#[doc(hidden)]
+pub fn multirange_binary_member(input: &MultirangePayload, index: Int4Value) -> RangeValue {
     let mut unresolved_flavor: i32 = 0;
     if let Int4Value::Unknown = index { unresolved_flavor = 1; };
     if let Int4Value::Unimplemented = index { unresolved_flavor = 2; };
@@ -40,7 +43,8 @@ pub(crate) fn multirange_binary_member(input: &MultirangePayload, index: Int4Val
     range_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn multirange_binary_initial32(
+#[doc(hidden)]
+pub fn multirange_binary_initial32(
     state: BoolValue,
     count: Int4Value,
     seed: Int8Value,
@@ -71,7 +75,8 @@ pub(crate) fn multirange_binary_initial32(
     int4_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn multirange_binary_initial64(
+#[doc(hidden)]
+pub fn multirange_binary_initial64(
     state: BoolValue,
     count: Int4Value,
     seed: Int8Value,
@@ -79,7 +84,8 @@ pub(crate) fn multirange_binary_initial64(
     sql__pg_catalog__int8__mzac(multirange_binary_initial32(state, count, seed))
 }
 
-pub(crate) fn multirange_binary_initial_send(state: BoolValue, count: Int4Value) -> ByteaValue {
+#[doc(hidden)]
+pub fn multirange_binary_initial_send(state: BoolValue, count: Int4Value) -> ByteaValue {
     let initial = multirange_binary_initial32(state, count.clone(), Int8Value::Value(0i64));
     if initial == Int4Value::Value(1) {
         return sql__pg_catalog__int4send__fjzt(count);
@@ -96,7 +102,8 @@ fn multirange_binary_has_member(count: Int4Value, index: Int4Value) -> bool {
     false
 }
 
-pub(crate) fn multirange_binary_continues32(
+#[doc(hidden)]
+pub fn multirange_binary_continues32(
     count: Int4Value,
     index: Int4Value,
     first: Int4Value,
@@ -110,7 +117,8 @@ pub(crate) fn multirange_binary_continues32(
     false
 }
 
-pub(crate) fn multirange_binary_continues64(
+#[doc(hidden)]
+pub fn multirange_binary_continues64(
     count: Int4Value,
     index: Int4Value,
     first: Int8Value,
@@ -124,7 +132,8 @@ pub(crate) fn multirange_binary_continues64(
     false
 }
 
-pub(crate) fn multirange_binary_continues_send(
+#[doc(hidden)]
+pub fn multirange_binary_continues_send(
     count: Int4Value,
     index: Int4Value,
     output: ByteaValue,
@@ -138,7 +147,8 @@ pub(crate) fn multirange_binary_continues_send(
     false
 }
 
-pub(crate) fn multirange_binary_append(output: ByteaValue, member: ByteaValue) -> ByteaValue {
+#[doc(hidden)]
+pub fn multirange_binary_append(output: ByteaValue, member: ByteaValue) -> ByteaValue {
     range_binary_append(output, member)
 }
 

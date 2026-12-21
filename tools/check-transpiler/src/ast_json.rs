@@ -9,7 +9,8 @@ use crate::{
     facts::Facts,
     syntax,
     validate::{
-        check_operation_items, check_operations, collect_constants, collect_semantics, inspect,
+        check_operation_items, check_operations, collect_constants, collect_semantics, doc_hidden,
+        generated_item, inspect,
         path_name, pattern_ident, type_name, Result,
     },
 };
@@ -17,6 +18,9 @@ use crate::{
 fn derive_names(attrs: &[syn::Attribute]) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for attribute in attrs {
+        if doc_hidden(attribute) {
+            continue;
+        }
         let paths: Punctuated<syn::Path, syn::Token![,]> = attribute
             .parse_args_with(Punctuated::parse_terminated)
             .map_err(|error| error.to_string())?;
@@ -33,26 +37,28 @@ fn visibility(value: &Visibility) -> Result<&'static str> {
     }
 }
 
+// A function or struct marked for generated code has a crate-visible item's visibility: the mark
+// only lets code outside the crate name it.
 fn function_visibility(node: &syn::ItemFn) -> Result<&'static str> {
-    if let Visibility::Restricted(restricted) = &node.vis {
-        if restricted.in_token.is_none() && restricted.path.is_ident("crate") {
-            let name = node.sig.ident.to_string();
-            if name.starts_with("sql__") || name.starts_with("evaluate_check") {
-                return Err("SQL and CHECK entry points require public visibility".into());
-            }
-            return Ok("crate");
+    let restricted = matches!(&node.vis, Visibility::Restricted(restricted)
+        if restricted.in_token.is_none() && restricted.path.is_ident("crate"));
+    if restricted || generated_item(&node.attrs, &node.vis)? {
+        let name = node.sig.ident.to_string();
+        if name.starts_with("sql__") || name.starts_with("evaluate_check") {
+            return Err("SQL and CHECK entry points require public visibility".into());
         }
+        return Ok("crate");
     }
     visibility(&node.vis)
 }
 
-fn record_visibility(value: &Visibility) -> Result<&'static str> {
-    if let Visibility::Restricted(restricted) = value {
-        if restricted.in_token.is_none() && restricted.path.is_ident("crate") {
-            return Ok("crate");
-        }
+fn record_visibility(node: &syn::ItemStruct) -> Result<&'static str> {
+    let restricted = matches!(&node.vis, Visibility::Restricted(restricted)
+        if restricted.in_token.is_none() && restricted.path.is_ident("crate"));
+    if restricted || generated_item(&node.attrs, &node.vis)? {
+        return Ok("crate");
     }
-    visibility(value)
+    visibility(&node.vis)
 }
 
 fn check_type(value: &Type, sets: &TypeSets) -> Result<()> {
@@ -650,7 +656,7 @@ fn item_node(value: &Item) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?;
             Ok(node!({
                 "kind": "struct",
-                "visibility": record_visibility(&node.vis)?,
+                "visibility": record_visibility(node)?,
                 "name": node.ident.to_string(),
                 "derives": derive_names(&node.attrs)?,
                 "fields": fields,
@@ -783,6 +789,51 @@ mod tests {
         assert_eq!(parsed["items"][0]["fields"][0]["visibility"], "private");
         assert!(parse(&source.replace("pub(crate) struct", "pub struct")).is_err());
         assert!(parse("pub(crate) enum Cursor { Empty }").is_err());
+    }
+
+    fn strip_locations(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("line");
+                fields.remove("column");
+                fields.values_mut().for_each(strip_locations);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip_locations),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn items_marked_for_generated_code_translate_as_crate_visible_ones() {
+        let crate_visible = "#[derive(Clone)] pub(crate) struct Cursor { characters: Vec<char> } pub(crate) fn make() -> Cursor { let characters: Vec<char> = Vec::new(); Cursor { characters } }";
+        let marked = crate_visible
+            .replace("pub(crate) struct", "#[doc(hidden)] pub struct")
+            .replace("pub(crate) fn", "#[doc(hidden)] pub fn")
+            .replace("#[derive(Clone)] #[doc(hidden)]", "#[doc(hidden)] #[derive(Clone)]");
+        let items = |source: &str| {
+            let parsed: serde_json::Value = serde_json::from_str(&parse(source).unwrap()).unwrap();
+            let mut items = parsed["items"].clone();
+            for item in items.as_array_mut().unwrap() {
+                strip_locations(item);
+            }
+            items
+        };
+        assert_eq!(items(&marked), items(crate_visible));
+        assert_eq!(items(&marked)[0]["visibility"], "crate");
+        assert_eq!(items(&marked)[1]["visibility"], "crate");
+        for source in [
+            "#[doc(hidden)] fn advance(value: i32) -> i32 { value }",
+            "#[doc(hidden)] pub(crate) fn advance(value: i32) -> i32 { value }",
+            "#[doc(hidden)] struct Cursor { value: i32 }",
+            "#[doc(hidden)] pub enum Cursor { Empty }",
+            "#[doc(hidden)] pub const LIMIT: i32 = 1;",
+            "#[doc(inline)] pub fn advance(value: i32) -> i32 { value }",
+            "#[inline] pub fn advance(value: i32) -> i32 { value }",
+            "#[doc(hidden)] pub fn evaluate_check(value: i32) -> i32 { value }",
+            "#[doc(hidden)] pub fn sql__pg_catalog__probe(value: i32) -> i32 { value }",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]

@@ -19,7 +19,8 @@ pub fn array_integer_text_element(input: TextValue, family: i32) -> ArrayElement
     array_element_from_int8(number)
 }
 
-pub(crate) fn array_element_typmod(
+#[doc(hidden)]
+pub fn array_element_typmod(
     input: ArrayElement,
     identity: &str,
     modifier: i32,

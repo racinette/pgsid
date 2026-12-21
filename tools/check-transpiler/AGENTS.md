@@ -23,6 +23,11 @@ and both target emitters in this directory.
   Internal owned records may use crate visibility with private fields so helpers
   in another source module can borrow metadata and then consume their payload.
   They retain internal transfer semantics and do not become public row wrappers.
+  `#[doc(hidden)] pub` on a function or struct is a third spelling of crate
+  visibility: it marks an item generated code names from outside the crate, and
+  the parser reports it as crate-visible, so both targets translate it exactly
+  as they do `pub(crate)`. The mark is rejected on a private or `pub(crate)`
+  item, an enum, a constant, a kernel, and a SQL or CHECK entry point.
   Public parameters retain boundary validation, and explicit clones always copy. XML scans
   need these borrows to inspect a name-sized buffer without copying it per character.
   Run `check-borrowed-state.test.ts` for bounded scanning and ownership after a borrow.

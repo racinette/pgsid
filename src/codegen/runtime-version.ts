@@ -83,18 +83,17 @@ const goDependency = (root: string, looked: Set<string>): RuntimeDependency | un
   return required ? { manifest, version: required[1]! } : undefined
 }
 
-// The crate's version in the Cargo.lock of the crate that encloses the output; without a lock
-// file, the version its Cargo.toml requires, or that of the crate a path dependency names.
+// The crate's version in the Cargo.lock of the crate that encloses the output; where there is no
+// lock file, or it does not hold the crate yet, the version its Cargo.toml requires, or that of
+// the crate a path dependency names.
 const rustDependency = (root: string, looked: Set<string>): RuntimeDependency | undefined => {
   const manifest = nearest(root, 'Cargo.toml', looked)
   if (!manifest) return undefined
   const lock = nearest(dirname(manifest), 'Cargo.lock', looked)
-  if (lock) {
-    const locked = /^\[\[package\]\]\nname = "pgsid"\nversion = "([^"]+)"/mu.exec(
-      readFileSync(lock, 'utf8'),
-    )
-    return locked ? { manifest: lock, version: locked[1]! } : undefined
-  }
+  const locked = lock
+    ? /^\[\[package\]\]\nname = "pgsid"\nversion = "([^"]+)"/mu.exec(readFileSync(lock, 'utf8'))
+    : null
+  if (lock && locked) return { manifest: lock, version: locked[1]! }
   const text = readFileSync(manifest, 'utf8')
   const line = /^pgsid\s*=\s*(.+)$/mu.exec(text)?.[1]
   if (line === undefined) return undefined
@@ -122,12 +121,15 @@ export const runtimeDependency = (
     looked,
   )
 
+// The targets whose generated code imports the runtime package. Another target's project gets its
+// own copy of the runtime written with the output.
+const imported: ReadonlySet<RuntimeTarget> = new Set(['rust'])
+
 /**
  * Fails where an output of a target lies in a project that depends on a runtime package of another
  * version than the generator's, naming both versions and the command that installs the
- * generator's. A project that has no dependency on the runtime package gets its own copy of the
- * runtime written with the output, so it has no version to compare. Returns the files the
- * versions were looked for in.
+ * generator's, and where the generated code imports the package and the project does not depend on
+ * it. Returns the files the versions were looked for in.
  */
 export function assertRuntimeVersions(
   targets: readonly { readonly id: string; readonly outputRoots: readonly string[] }[],
@@ -138,11 +140,16 @@ export function assertRuntimeVersions(
   for (const target of targets) {
     if (!Object.hasOwn(runtimePackages, target.id)) continue
     const id = target.id as RuntimeTarget
+    const { name, install } = runtimePackages[id]
     for (const root of target.outputRoots) {
       const found = runtimeDependency(id, root, looked)
       if (found && found.version !== version)
         problems.add(
-          `${found.manifest} has ${runtimePackages[id].name} ${found.version}, and this is pgsid ${version}: generated code runs on the runtime package of the generator's version; install it with \`${runtimePackages[id].install(version)}\`, or run pgsid ${found.version}`,
+          `${found.manifest} has ${name} ${found.version}, and this is pgsid ${version}: generated code runs on the runtime package of the generator's version; install it with \`${install(version)}\`, or run pgsid ${found.version}`,
+        )
+      else if (!found && imported.has(id))
+        problems.add(
+          `${root} is in no project that depends on ${name}, and this is pgsid ${version}: generated code imports the runtime package of the generator's version; install it with \`${install(version)}\``,
         )
     }
   }

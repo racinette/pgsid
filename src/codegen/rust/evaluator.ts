@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import {
   checkEvaluatorTextAssets,
@@ -10,10 +9,11 @@ import type { CheckRustSource } from '../shared/check-rust-source.js'
 import { fileNotices, postgresqlModules, sourceNotice } from '../shared/source-notices.js'
 import { printItem, printRustSource, rustItemNames, type RustItem } from './ast.js'
 
-// The CHECK evaluator's Rust source, carried by generated Rust as modules of its own, pruned to
-// the items the generated code reaches. The evaluator's modules hold only top-level functions,
-// constants, structs and enums, each module seeing the modules it depends on whole, so an item is
-// kept when a kept item of its module, or of a module depending on it, names it.
+// The CHECK evaluator's Rust source outlined item by item, and the modules of a project's checks,
+// which generated Rust carries pruned to the items it reaches. The evaluator's modules hold only
+// top-level functions, constants, structs and enums, each module seeing the modules it depends on
+// whole, so an item is reached when a reached item of its module, or of a module depending on it,
+// names it.
 
 export interface RustSourceItem {
   name: string | null
@@ -182,9 +182,10 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
         roots: [
           ...new Set(
             support.flatMap((item) =>
-              item.paths.flatMap((path) =>
-                path[0] === 'evaluator' && path.length >= 3 ? [`${path[1]}::${path[2]}`] : [],
-              ),
+              item.paths.flatMap((path) => {
+                const at = path.indexOf('evaluator')
+                return at >= 0 && path.length >= at + 3 ? [`${path[at + 1]}::${path[at + 2]}`] : []
+              }),
             ),
           ),
         ],
@@ -313,23 +314,50 @@ export function pruneRustEvaluator(
   })
 }
 
-/** The evaluator module tree under `directory`, with a root declaring each module kept. */
-export function rustEvaluatorArtifacts(
-  directory: string,
+// The lints a module of generated checks is exempt from: its code is translated, not written.
+export const rustChecksAllowed = [
+  'dead_code',
+  'unused_imports',
+  'unused_variables',
+  'unused_mut',
+  'unused_assignments',
+  'irrefutable_let_patterns',
+  'non_snake_case',
+  'non_camel_case_types',
+  'clippy::all',
+] as const
+
+/**
+ * The source of a module of a project's checks: of `items`, those `roots` name and what they reach
+ * among the module's own, after the items without a name. The module sees the runtime crate's
+ * evaluator whole. Null where nothing is kept.
+ */
+export function rustChecksSource(
+  items: readonly RustSourceItem[],
   roots: readonly string[],
-  extra: readonly RustSourceModule[] = [],
-): { path: string; content: string }[] {
-  const modules = pruneRustEvaluator(roots, extra)
-  return [
-    {
-      path: join(directory, 'mod.rs'),
-      content: `//! The CHECK evaluator, pruned to what the generated code calls.\n\n${modules
-        .map((module) => `${printItem({ kind: 'mod', name: module.name, visibility: 'pub' })}\n`)
-        .join('')}`,
-    },
-    ...modules.map((module) => ({
-      path: join(directory, `${module.name}.rs`),
-      content: module.source,
-    })),
-  ].map((file) => ({ ...file, content: printRustSource(file.content) }))
+): string | null {
+  const declared = new Map<string, number[]>()
+  items.forEach((item, index) => {
+    if (item.name) declared.set(item.name, [...(declared.get(item.name) ?? []), index])
+  })
+  const kept = new Set<number>()
+  const queue: number[] = []
+  const mark = (name: string) => {
+    for (const index of declared.get(name) ?? [])
+      if (!kept.has(index)) {
+        kept.add(index)
+        queue.push(index)
+      }
+  }
+  for (const root of roots) {
+    if (!declared.has(root)) throw new Error(`The generated checks have no ${root}`)
+    mark(root)
+  }
+  while (queue.length) for (const name of items[queue.shift()!]!.names) mark(name)
+  if (!kept.size) return null
+  const written = [...items.filter((item) => !item.name), ...items.filter((_, at) => kept.has(at))]
+  const uses = ['checkruntime', 'pg_catalog']
+    .map((module) => `${printItem({ kind: 'use', path: `::pgsid::evaluator::${module}::*` })}\n`)
+    .join('')
+  return printRustSource(`${uses}${written.map((item) => item.text).join('\n\n')}\n`)
 }

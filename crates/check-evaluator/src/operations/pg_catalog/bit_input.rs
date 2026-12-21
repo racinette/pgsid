@@ -1,4 +1,5 @@
-pub(crate) fn bit_from_text_modifier(
+#[doc(hidden)]
+pub fn bit_from_text_modifier(
     input: TextValue,
     width: i32,
     varying: bool,

@@ -78,7 +78,8 @@ fn json_populate_array_text_event(input: TextValue) -> ArrayTextEvent {
     array_text_event_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn prepare_json_populate_array(
+#[doc(hidden)]
+pub fn prepare_json_populate_array(
     input: JsonbInput,
     text: TextValue,
     box_delimiter: bool,
@@ -217,11 +218,13 @@ pub(crate) fn prepare_json_populate_array(
     }
 }
 
-pub(crate) fn json_populate_array_text(input: &JsonPopulateArrayPayload) -> ArrayTextPayload {
+#[doc(hidden)]
+pub fn json_populate_array_text(input: &JsonPopulateArrayPayload) -> ArrayTextPayload {
     input.text.clone()
 }
 
-pub(crate) fn json_populate_array_hard(
+#[doc(hidden)]
+pub fn json_populate_array_hard(
     input: &JsonPopulateArrayPayload,
     index: Int4Value,
 ) -> CheckOutcome {
@@ -240,7 +243,8 @@ pub(crate) fn json_populate_array_hard(
     CheckOutcome::True
 }
 
-pub(crate) fn json_populate_array_current(
+#[doc(hidden)]
+pub fn json_populate_array_current(
     input: &JsonPopulateArrayPayload,
     index: Int4Value,
 ) -> JsonbInput {
@@ -255,7 +259,8 @@ pub(crate) fn json_populate_array_current(
     jsonb_input_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn json_populate_array_has_event(
+#[doc(hidden)]
+pub fn json_populate_array_has_event(
     text: &ArrayTextPayload,
     index: Int4Value,
     input: &ArrayOutputPayload,
@@ -263,7 +268,8 @@ pub(crate) fn json_populate_array_has_event(
     input.state == 1 && array_text_has_event(text, index)
 }
 
-pub(crate) fn json_populate_array_jsonb(
+#[doc(hidden)]
+pub fn json_populate_array_jsonb(
     input: JsonbInput,
     text: TextValue,
     utf8: bool,
@@ -276,7 +282,8 @@ pub(crate) fn json_populate_array_jsonb(
     json_populate_jsonb(input, utf8)
 }
 
-pub(crate) fn finish_json_populate_array(
+#[doc(hidden)]
+pub fn finish_json_populate_array(
     input: ArrayTextPayload,
     converted: ArrayArguments,
 ) -> ArrayValue {
@@ -291,7 +298,8 @@ pub(crate) fn finish_json_populate_array(
     finish_domain_array_input(input, converted)
 }
 
-pub(crate) fn json_populate_array_modifier(
+#[doc(hidden)]
+pub fn json_populate_array_modifier(
     input: ArrayElement,
     identity: &str,
     modifier: i32,

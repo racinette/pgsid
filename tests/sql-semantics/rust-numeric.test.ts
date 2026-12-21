@@ -9,8 +9,6 @@ import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { pruneRustEvaluator } from '../../src/codegen/rust/evaluator.js'
-import { rustNumericRoots } from '../../src/codegen/rust/values.js'
 
 const schema = `CREATE TABLE amounts (id integer PRIMARY KEY, exact numeric, scaled numeric(10,3), list numeric[]);
 `
@@ -178,35 +176,3 @@ it.skipIf(!cargoAvailable)(
   },
   1_000_000,
 )
-
-it('ships of the evaluator only the modules and items the numeric value reaches', () => {
-  const modules = pruneRustEvaluator(rustNumericRoots)
-  expect(modules.map((module) => module.name)).toEqual(['checkruntime', 'pg_catalog'])
-  const declared = (module: string) =>
-    new Set(
-      [
-        ...modules
-          .find((item) => item.name === module)!
-          .source.matchAll(/^(?:pub )?fn ([a-z0-9_]+)/gmu),
-      ].map((match) => match[1]),
-    )
-  for (const root of rustNumericRoots) {
-    const [module, name] = root.split('::')
-    expect(declared(module!).has(name)).toBe(true)
-  }
-  // Text search input and the regular expression engine are reached by no numeric operation: the
-  // values reach text search input only through the text search roots themselves.
-  const numericOnly = pruneRustEvaluator(
-    rustNumericRoots.filter(
-      (root) => !/::(?:tsvector|tsquery)_|__(?:tsvector|tsquery)send__/u.test(root),
-    ),
-  )
-  expect(numericOnly.find((item) => item.name === 'pg_catalog')!.source).not.toMatch(
-    /^(?:pub )?fn tsvector_from_text_context\b/mu,
-  )
-  // Past its notices, pg_catalog's code begins by using checkruntime, the only module it reaches.
-  const operations = modules.find((item) => item.name === 'pg_catalog')!.source
-  const code = operations.replace(/^(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/u, '')
-  expect(code.startsWith('use super::checkruntime::*;\n')).toBe(true)
-  expect(operations.match(/^use super::\w+::\*;$/gmu)).toEqual(['use super::checkruntime::*;'])
-})

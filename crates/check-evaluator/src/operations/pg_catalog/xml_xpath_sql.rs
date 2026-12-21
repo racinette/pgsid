@@ -8,20 +8,25 @@ const XPATH_SQL_STORAGE: i32 = 11;
 const XPATH_SQL_NAMESPACES: i32 = 12;
 
 #[derive(Clone)]
-pub(crate) struct XPathSqlResult { state: i32, present: BoolValue, output: ArrayValue }
+#[doc(hidden)]
+pub struct XPathSqlResult { state: i32, present: BoolValue, output: ArrayValue }
 
-pub(crate) fn xpath_diagnostic_execute(expression: TextValue, input: XmlValue, mappings: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool, serialize: bool) -> XPathSqlResult {
+#[doc(hidden)]
+pub fn xpath_diagnostic_execute(expression: TextValue, input: XmlValue, mappings: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool, serialize: bool) -> XPathSqlResult {
     let powers = xpath_power_context(power_words,musl);
     xpath_sql_execute_profile(expression,input,mappings,utf8,limit,extra,known,serialize,&powers)
 }
 
 pub fn xpath_diagnostic_namespaces() -> ArrayValue { xpath_sql_empty_namespaces() }
 
-pub(crate) fn xpath_diagnostic_array(input: XPathSqlResult) -> ArrayValue { input.output }
+#[doc(hidden)]
+pub fn xpath_diagnostic_array(input: XPathSqlResult) -> ArrayValue { input.output }
 
-pub(crate) fn xpath_diagnostic_exists(input: XPathSqlResult) -> BoolValue { input.present }
+#[doc(hidden)]
+pub fn xpath_diagnostic_exists(input: XPathSqlResult) -> BoolValue { input.present }
 
-pub(crate) fn xpath_diagnostic_requirement(input: &XPathSqlResult) -> i32 { xpath_requirement_state(input.state) }
+#[doc(hidden)]
+pub fn xpath_diagnostic_requirement(input: &XPathSqlResult) -> i32 { xpath_requirement_state(input.state) }
 
 fn xpath_requirement_state(state: i32) -> i32 {
     if state == 1 { return 1; };

@@ -1,5 +1,6 @@
 #[derive(Clone)]
-pub(crate) struct TsqueryStoragePlan { entries: Vec<TsqueryPayload>, valid: bool }
+#[doc(hidden)]
+pub struct TsqueryStoragePlan { entries: Vec<TsqueryPayload>, valid: bool }
 
 pub fn make_tsquery_storage_plan() -> TsqueryStoragePlan {
     let entries: Vec<TsqueryPayload> = Vec::new();

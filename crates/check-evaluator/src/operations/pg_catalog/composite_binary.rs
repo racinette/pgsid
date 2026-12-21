@@ -1,4 +1,5 @@
-pub(crate) fn record_binary_initial(input: CompositeValue) -> ByteaValue {
+#[doc(hidden)]
+pub fn record_binary_initial(input: CompositeValue) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let CompositeValue::Unknown = input { unresolved_flavor = 1; };
     if let CompositeValue::Unimplemented = input { unresolved_flavor = 2; };

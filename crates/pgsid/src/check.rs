@@ -45,9 +45,9 @@ pub struct SqlError {
 }
 
 impl SqlError {
-    // Only the generated evaluation raises one, and a tree without CHECKs or expressions has none.
-    #[allow(dead_code)]
-    pub(crate) fn new(code: String, message: String) -> Self {
+    /// An error of the SQLSTATE and message given, which generated code raises.
+    #[doc(hidden)]
+    pub fn new(code: String, message: String) -> Self {
         Self { code, message }
     }
     /// The five-character SQLSTATE.

@@ -125,7 +125,8 @@ struct JsonOutputArrayFrame {
     count: i32,
 }
 
-pub(crate) fn json_array_input_value(
+#[doc(hidden)]
+pub fn json_array_input_value(
     input: JsonbArrayInputPayload,
     pretty: BoolValue,
     utf8: bool,
@@ -238,7 +239,8 @@ pub(crate) fn json_array_input_value(
     make_json_value(output.as_str())
 }
 
-pub(crate) fn json_array_input_plan(input: JsonbArrayInputPayload) -> JsonbArrayInputPlan {
+#[doc(hidden)]
+pub fn json_array_input_plan(input: JsonbArrayInputPayload) -> JsonbArrayInputPlan {
     JsonbArrayInputPlan::Value(input)
 }
 

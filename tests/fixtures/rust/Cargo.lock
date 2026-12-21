@@ -418,12 +418,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "pgsid"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "pgsid-check-evaluator",
+ "pgsid-regex-engine",
+ "postgres-protocol",
+ "postgres-types",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "pgsid-check-evaluator"
+version = "0.1.0"
+dependencies = [
+ "pgsid-check-timezone-data",
+ "pgsid-check-unicode-data",
+ "pgsid-regex-engine",
+]
+
+[[package]]
+name = "pgsid-check-timezone-data"
+version = "0.0.0"
+dependencies = [
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "pgsid-check-unicode-data"
+version = "0.0.0"
+dependencies = [
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "pgsid-regex-engine"
+version = "0.1.0"
+
+[[package]]
 name = "pgsid-rust-deps"
 version = "0.0.0"
 dependencies = [
  "bytes",
  "chrono",
  "futures-util",
+ "pgsid",
  "postgres-protocol",
  "postgres-types",
  "serde",

@@ -41,7 +41,7 @@ import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/e
 import { rustDeclaredType } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 
-// CHECK constraints evaluated through the evaluator the values module carries: a table's checks
+// CHECK constraints evaluated through the runtime crate's evaluator: a table's checks
 // read a struct of its columns' public values, a domain's checks its value, each converted to the
 // evaluator's value of its type as the server reads a parameter.
 
@@ -114,8 +114,10 @@ export function planRustChecks(
         base,
         {
           values,
+          // The converters are items of the checks module themselves.
+          checks: ['self'],
           catalog,
-          enumType: (schema, name) => rustDeclaredType(schema, name, { depth: 3 }),
+          enumType: (schema, name) => rustDeclaredType(schema, name, { depth: 2 }),
         },
         context,
         0,
@@ -215,8 +217,10 @@ export function planRustChecks(
 export type RustBaseAccess = (value: RustExpression) => RustExpression
 
 export interface RustCheckSubject {
-  /** Where the values module and the evaluator are, from the generated code. */
+  /** Where the runtime crate's values and evaluator are, from the generated code. */
   values: readonly string[]
+  /** Where the project's checks module is, from the generated code. */
+  checks: readonly string[]
   /** The public type of an input, set, and the access to its base value. */
   input: (name: string) => {
     type: RustType
@@ -348,14 +352,14 @@ export function payload(
   input: Pick<Input, 'type' | 'enum'> & { name: string; rustName: string; rustType: string },
   rustType: string,
   base: RustExpression,
-  subject: Pick<RustCheckSubject, 'values' | 'catalog' | 'enumType'>,
+  subject: Pick<RustCheckSubject, 'values' | 'checks' | 'catalog' | 'enumType'>,
   context: CheckExecutionContext,
   baseOid: number,
 ): RustExpression | null {
   const evaluator = (module: string, name: string) =>
     path(...subject.values, 'evaluator', module, name)
   const checks = (name: string, ...args: RustExpression[]) =>
-    rust.call(evaluator('checks', name), ...args)
+    rust.call(path(...subject.checks, name), ...args)
   const reference = rust.borrow(base)
   const serverEncoding = context.serverEncoding
   const encodedMode = serverEncoding === 'SQL_ASCII' ? 2 : serverEncoding === 'LATIN1' ? 3 : null
@@ -547,7 +551,6 @@ export function rustInputReadings(
   field: (name: string) => RustExpression,
   referenced: boolean,
 ) {
-  const valueExpression = (...segments: string[]) => path(...subject.values, ...segments)
   const runtime = (name: string) => [...subject.values, 'evaluator', 'checkruntime', name]
   // A container goes through its converter, which applies the type modifier itself and gives the
   // value or how a part failed it.
@@ -565,9 +568,7 @@ export function rustInputReadings(
       const convert = found.nested
         ? subject.containers.nested(input.type)
         : subject.containers.input(input.type, found.typeMod, found.counts ?? [1], rustType)
-      converted = convert
-        ? rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.borrow(base))
-        : null
+      converted = convert ? rust.call(path(...subject.checks, convert), rust.borrow(base)) : null
     } else converted = payload(input, rustType, base, subject, context, found.baseOid)
     if (!converted) return null
     const given = (value: RustExpression) =>
@@ -584,7 +585,7 @@ export function rustInputReadings(
         ? converted.callee
         : { kind: 'closure', parameters: [{ pattern: rust.binding('value') }], body: converted }
     let value: RustExpression = rust.call(
-      valueExpression('evaluator', 'checks', 'read'),
+      path(...subject.checks, 'read'),
       field(input.name),
       given(path(...runtime(rustType), 'Unknown')),
       given(path(...runtime(rustType), 'Null')),
@@ -621,42 +622,32 @@ export function rustInputReadings(
           body: rust.call(
             rust.stdValue('Some'),
             rust.call(
-              valueExpression('evaluator', 'checks', 'Fault', 'Error'),
+              path(...subject.checks, 'Fault', 'Error'),
               rust.method(rust.ident('error'), 'clone'),
             ),
           ),
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-          body: rust.call(
-            rust.stdValue('Some'),
-            valueExpression('evaluator', 'checks', 'Fault', 'Database'),
-          ),
+          body: rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Database')),
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
-          body: rust.call(
-            rust.stdValue('Some'),
-            valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
-          ),
+          body: rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Unsupported')),
         },
         { pattern: { kind: 'wild' }, body: rust.stdValue('None') },
       ],
     })
     if (container(input, rustType))
-      return rust.call(
-        valueExpression('evaluator', 'checks', 'container_fault'),
-        rust.ref_(value),
-        {
-          kind: 'closure',
-          parameters: [{ pattern: rust.binding('value') }],
-          body: valueFault(rust.ident('value')),
-        },
-      )
+      return rust.call(path(...subject.checks, 'container_fault'), rust.ref_(value), {
+        kind: 'closure',
+        parameters: [{ pattern: rust.binding('value') }],
+        body: valueFault(rust.ident('value')),
+      })
     // A given text is undecided only where the server encoding decides its conversion.
     const baseFault =
       rustType === 'TextValue'
-        ? rust.call(valueExpression('evaluator', 'checks', 'text_fault'), rust.ref_(value))
+        ? rust.call(path(...subject.checks, 'text_fault'), rust.ref_(value))
         : valueFault(rust.ref_(value))
     if (context.serverEncoding === 'LATIN1') {
       const found = subject.input(input.name)
@@ -669,12 +660,12 @@ export function rustInputReadings(
         )
       if (extracted) {
         return rust.call(
-          valueExpression('evaluator', 'checks', 'latin1_text_fault'),
+          path(...subject.checks, 'latin1_text_fault'),
           field(input.name),
           {
             kind: 'closure',
             parameters: [{ pattern: rust.binding('value') }],
-            body: rust.call(valueExpression('evaluator', 'checks', 'latin1_fault'), extracted),
+            body: rust.call(path(...subject.checks, 'latin1_fault'), extracted),
           },
           baseFault,
         )
@@ -733,12 +724,12 @@ export function rustCheckItems(
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(
-        valueExpression('evaluator', 'checks', 'Decision', 'Unsupported'),
+        path(...subject.checks, 'Decision', 'Unsupported'),
         rust.method(rust.string(reason), 'to_owned'),
       )
     const evaluated = (result: RustExpression) =>
       rust.call(
-        valueExpression('evaluator', 'checks', 'evaluation'),
+        path(...subject.checks, 'evaluation'),
         rust.string(check.owner),
         rust.string(check.constraint),
         result,
@@ -764,13 +755,13 @@ export function rustCheckItems(
         rust.let(
           input.rustName,
           input.nullness
-            ? rust.call(valueExpression('evaluator', 'checks', 'nullness'), field(input.name))
+            ? rust.call(path(...subject.checks, 'nullness'), field(input.name))
             : value,
         ),
       )
       reads.push(
         rust.call(
-          valueExpression('evaluator', 'checks', 'supplied'),
+          path(...subject.checks, 'supplied'),
           field(input.name),
           rust.string(input.name),
           fault(input, valueType, input.nullness ? value : rust.ident(input.rustName)),
@@ -782,16 +773,15 @@ export function rustCheckItems(
       rust.let('reads', { kind: 'array', items: reads }),
       rust.return(
         rust.call(
-          valueExpression(
-            'evaluator',
-            'checks',
+          path(
+            ...subject.checks,
             check.prepared.diagnosticEntryName ? 'decide_diagnosed' : 'decide',
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.hint),
           // An entry reading no input is passed as itself.
           check.prepared.inputs.length === 0
-            ? valueExpression('evaluator', 'checks', entry)
+            ? path(...subject.checks, entry)
             : {
                 kind: 'closure',
                 move: true,
@@ -799,7 +789,7 @@ export function rustCheckItems(
                 // A container's fault fails the check before its evaluation, which reads only
                 // values.
                 body: rust.call(
-                  valueExpression('evaluator', 'checks', entry),
+                  path(...subject.checks, entry),
                   ...check.prepared.inputs.map((input) =>
                     !input.nullness && container(input, input.rustType)
                       ? rust.method(
@@ -819,12 +809,12 @@ export function rustCheckItems(
   const planningEvaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(
-        valueExpression('evaluator', 'checks', 'Decision', 'Unsupported'),
+        path(...subject.checks, 'Decision', 'Unsupported'),
         rust.method(rust.string(reason), 'to_owned'),
       )
     const evaluated = (result: RustExpression) =>
       rust.call(
-        valueExpression('evaluator', 'checks', 'planned_evaluation'),
+        path(...subject.checks, 'planned_evaluation'),
         rust.string(check.owner),
         rust.string(check.constraint),
         result,
@@ -857,7 +847,7 @@ export function rustCheckItems(
         statements.push(rust.let(binding, value))
         reads.push(
           rust.call(
-            valueExpression('evaluator', 'checks', 'supplied'),
+            path(...subject.checks, 'supplied'),
             field(input.name),
             rust.string(input.name),
             fault(input, valueType, rust.ident(binding)),
@@ -870,15 +860,14 @@ export function rustCheckItems(
       rust.let('reads', { kind: 'array', items: reads }),
       rust.return(
         rust.call(
-          valueExpression(
-            'evaluator',
-            'checks',
+          path(
+            ...subject.checks,
             check.prepared.planning.diagnosticEntryName ? 'decide_plan_diagnosed' : 'decide_plan',
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.planningHint ?? ''),
           // The planning entry reads no input, so it is passed as itself.
-          valueExpression('evaluator', 'checks', entry),
+          path(...subject.checks, entry),
         ),
       ),
     )
@@ -911,7 +900,7 @@ export function rustCheckItems(
       {
         kind: 'let',
         pattern: { kind: 'ident', name: 'plan_checks', mutable: true },
-        type: rust.vec(values('evaluator', 'checks', 'Decided')),
+        type: rust.vec(rust.path(...subject.checks, 'Decided')),
         value: rust.call(rust.stdValue('Vec', 'new')),
       },
       {
@@ -933,7 +922,7 @@ export function rustCheckItems(
               kind: 'unary',
               operator: '!',
               operand: rust.call(
-                valueExpression('evaluator', 'checks', 'decided_passed'),
+                path(...subject.checks, 'decided_passed'),
                 rust.ref_(rust.ident(probeVar)),
               ),
             },
@@ -967,7 +956,7 @@ export function rustCheckItems(
           value: rust.method(
             rust.ident('plan_checks'),
             'push',
-            rust.call(valueExpression('evaluator', 'checks', 'mark_planned'), evaluation(item)),
+            rust.call(path(...subject.checks, 'mark_planned'), evaluation(item)),
           ),
         })
       }
@@ -1033,7 +1022,7 @@ export function rustCheckItems(
       rust.return(
         kind === 'domain'
           ? rust.call(
-              valueExpression('evaluator', 'checks', 'domain_order'),
+              path(...subject.checks, 'domain_order'),
               path('usize', 'MAX'),
               rust.ident('all'),
             )
@@ -1061,7 +1050,7 @@ export function rustCheckItems(
     body,
   })
   const reported = (decided: RustExpression) =>
-    rust.call(valueExpression('evaluator', 'checks', 'reported'), decided)
+    rust.call(path(...subject.checks, 'reported'), decided)
   // A NOT NULL constraint's result for a value, filled where the value omitted is never NULL.
   const notNull = (
     relation: string,
@@ -1070,7 +1059,7 @@ export function rustCheckItems(
     filled: RustExpression,
   ): RustExpression =>
     rust.call(
-      valueExpression('evaluator', 'checks', 'not_null'),
+      path(...subject.checks, 'not_null'),
       rust.string(relation),
       rust.string(column.constraint),
       rust.string(column.name),
@@ -1082,7 +1071,7 @@ export function rustCheckItems(
   // says, else where the database always fills it.
   const stated = (column: string, always: boolean): RustExpression =>
     rust.call(
-      valueExpression('evaluator', 'checks', 'filled'),
+      path(...subject.checks, 'filled'),
       rust.ident('filled'),
       rust.string(column),
       rust.bool(always),
@@ -1092,7 +1081,7 @@ export function rustCheckItems(
   const tableEvaluation = (check: (typeof checks)[number]): RustExpression =>
     check.keptInputs
       ? rust.call(
-          valueExpression('evaluator', 'checks', 'kept_evaluation'),
+          path(...subject.checks, 'kept_evaluation'),
           rust.ident('kept'),
           rust.ref_({ kind: 'array', items: check.keptInputs.map((input) => rust.string(input)) }),
           rust.string(check.owner),
@@ -1129,7 +1118,7 @@ export function rustCheckItems(
     const decisions = checks.some((check) => check.hasDynamicPlan)
       ? stagedDecisions('domain', checks, domainNotNull)
       : rust.call(
-          valueExpression('evaluator', 'checks', 'domain_order'),
+          path(...subject.checks, 'domain_order'),
           rust.number(leading),
           rust.macro(
             'vec',
@@ -1156,7 +1145,7 @@ export function rustCheckItems(
             name: 'decide_checks',
             visibility: 'pub(crate)',
             parameters: [decideParameter],
-            result: rust.vec(values('evaluator', 'checks', 'Decided')),
+            result: rust.vec(rust.path(...subject.checks, 'Decided')),
             body: [rust.return(decisions)],
           },
           {
@@ -1179,7 +1168,7 @@ export function rustCheckItems(
             body: [
               rust.return(
                 rust.call(
-                  valueExpression('evaluator', 'checks', 'checks_alone'),
+                  path(...subject.checks, 'checks_alone'),
                   rust.call(path('Self', 'check_constraints'), rust.ident('value')),
                 ),
               ),
@@ -1219,8 +1208,7 @@ export function rustCheckItems(
   if (!checks.length && !routing && !owner.domains.length) return []
   // A row written through a partitioned table: where tuple routing sends it, and the checks it
   // meets there.
-  const checksModule = (...segments: string[]) =>
-    valueExpression('evaluator', 'checks', ...segments)
+  const checksModule = (...segments: string[]) => path(...subject.checks, ...segments)
   // A relation's NOT NULL constraints on the row, each filled where the value omitted is never NULL
   // whether an INSERT computes it or an UPDATE keeps it.
   const notNullChecks = (relation: { schema: string; name: string }): RustExpression[] => {
@@ -1252,7 +1240,7 @@ export function rustCheckItems(
       ),
     )
   }
-  const routedType = rust.path(...subject.values, 'evaluator', 'checks', 'Routed')
+  const routedType = rust.path(...subject.checks, 'Routed')
   // What a statement writing the row says of it: the columns it leaves to the database that are
   // never NULL, none where nothing says, and the columns an UPDATE keeps; bound unused where `body`
   // reads neither.
@@ -1299,7 +1287,7 @@ export function rustCheckItems(
     if (node.kind === 'rejected')
       return {
         kind: 'struct',
-        path: [...subject.values, 'evaluator', 'checks', 'Routed', 'Rejected'],
+        path: [...subject.checks, 'Routed', 'Rejected'],
         fields: [
           { name: 'owner', value: rust.string(`${node.relation.schema}.${node.relation.name}`) },
           { name: 'message', value: rust.string(node.message) },
@@ -1318,7 +1306,7 @@ export function rustCheckItems(
               rust.string(node.relation.name),
               {
                 kind: 'struct',
-                path: [...subject.values, 'evaluator', 'checks', 'Decision', 'Database'],
+                path: [...subject.checks, 'Decision', 'Database'],
                 fields: [
                   { name: 'waits', value: rust.call(rust.stdValue('Vec', 'new')) },
                   {
@@ -1480,10 +1468,7 @@ export function rustCheckItems(
               rust.return(fault(fakeInput, fakeInput.rustType, rust.ident('value'))),
             ],
           }
-        : rust.call(
-            rust.stdValue('Some'),
-            valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
-          )
+        : rust.call(rust.stdValue('Some'), path(...subject.checks, 'Fault', 'Unsupported'))
     unreadReadExprs.push(
       rust.call(
         checksModule('unread_read'),

@@ -45,7 +45,7 @@ pub struct EventMetadata {
 impl<'a> postgres_types::FromSql<'a> for EventMetadata {
     fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventMetadata, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
         let mut event: ::core::option::Option<super::public::EventId> = ::core::option::Option::None;
-        for (field, raw_field) in super::pgsid::composite_fields(ty, raw)? {
+        for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
             match field.name() {
                 "event" => event = <::core::option::Option<super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                 other => return ::core::result::Result::Err(format!("unexpected composite field {other} in billing.event_metadata").into()),
@@ -80,7 +80,7 @@ impl postgres_types::ToSql for EventMetadata {
         out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
         for field in fields {
             match field.name() {
-                "event" => super::pgsid::write_composite_field(&self.event, field.type_(), out)?,
+                "event" => ::pgsid::write_composite_field(&self.event, field.type_(), out)?,
                 other => return ::core::result::Result::Err(format!("unexpected composite field {other} in billing.event_metadata").into()),
             };
         }
@@ -115,21 +115,21 @@ pub struct EventId(pub i64);
 
 impl<'a> postgres_types::FromSql<'a> for EventId {
     fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventId, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        ::core::result::Result::Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(super::pgsid::domain_base(ty), raw)?))
+        ::core::result::Result::Ok(EventId(<i64 as postgres_types::FromSql<'a>>::from_sql(::pgsid::domain_base(ty), raw)?))
     }
 
     fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::FromSql<'a>>::accepts(super::pgsid::domain_base(ty))
+        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::FromSql<'a>>::accepts(::pgsid::domain_base(ty))
     }
 }
 
 impl postgres_types::ToSql for EventId {
     fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
-        <i64 as postgres_types::ToSql>::to_sql(&self.0, super::pgsid::domain_base(ty), out)
+        <i64 as postgres_types::ToSql>::to_sql(&self.0, ::pgsid::domain_base(ty), out)
     }
 
     fn accepts(ty: &postgres_types::Type) -> bool {
-        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::ToSql>::accepts(super::pgsid::domain_base(ty))
+        (ty.name() == "event_id" && ty.schema() == "billing") || <i64 as postgres_types::ToSql>::accepts(::pgsid::domain_base(ty))
     }
 
     fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
@@ -164,53 +164,53 @@ impl Events {
 /// The columns of billing.events, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
-    pub id: super::pgsid::CheckValue<EventId>,
-    pub source_id: super::pgsid::CheckValue<super::public::EventId>,
-    pub state: super::pgsid::CheckValue<EventState>,
-    pub metadata: super::pgsid::CheckValue<EventMetadata>,
+    pub id: ::pgsid::CheckValue<EventId>,
+    pub source_id: ::pgsid::CheckValue<super::public::EventId>,
+    pub state: ::pgsid::CheckValue<EventState>,
+    pub metadata: ::pgsid::CheckValue<EventMetadata>,
 }
 
 impl EventsCheckInput {
     /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given, in the order the server meets them.
-    pub fn evaluate(&self) -> ::std::vec::Vec<super::pgsid::CheckEvaluation> {
-        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[])))
+    pub fn evaluate(&self) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[])))
     }
 
-    fn domain_checks(&self, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<super::pgsid::CheckEvaluation>)> {
+    fn domain_checks(&self, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
         vec![("source_id", "event_id", super::public::EventId::check_constraints(self.source_id.as_ref()))]
     }
 
-    fn row(&self, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::evaluator::checks::Routed {
-        super::pgsid::evaluator::checks::unread_merge(vec![super::pgsid::evaluator::checks::unread_read(&self.metadata, "billing.events", "metadata", || {
-            let value = super::pgsid::evaluator::checks::read(&self.metadata, ::core::result::Result::Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(super::pgsid::evaluator::checkruntime::CompositeValue::Null), super::pgsid::evaluator::checks::part_0);
-            super::pgsid::evaluator::checks::container_fault(&value, |value| match value {
-                super::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => ::core::option::Option::Some(super::pgsid::evaluator::checks::Fault::Error(error.clone())),
-                super::pgsid::evaluator::checkruntime::CompositeValue::Unknown => ::core::option::Option::Some(super::pgsid::evaluator::checks::Fault::Database),
-                super::pgsid::evaluator::checkruntime::CompositeValue::Unimplemented => ::core::option::Option::Some(super::pgsid::evaluator::checks::Fault::Unsupported),
+    fn row(&self, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
+        super::pgsid::checks::unread_merge(vec![super::pgsid::checks::unread_read(&self.metadata, "billing.events", "metadata", || {
+            let value = super::pgsid::checks::read(&self.metadata, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Null), super::pgsid::checks::part_0);
+            super::pgsid::checks::container_fault(&value, |value| match value {
+                ::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
+                ::pgsid::evaluator::checkruntime::CompositeValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::CompositeValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
             })
-        })].into_iter().flatten().collect(), super::pgsid::evaluator::checks::Routed::Checks(::core::option::Option::Some("events"), super::pgsid::evaluator::checks::reported(vec![super::pgsid::evaluator::checks::not_null("billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, super::pgsid::evaluator::checks::filled(filled, "id", false)), super::pgsid::evaluator::checks::not_null("billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", &self.source_id, super::pgsid::evaluator::checks::filled(filled, "source_id", false)), super::pgsid::evaluator::checks::not_null("billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, super::pgsid::evaluator::checks::filled(filled, "state", false))])))
+        })].into_iter().flatten().collect(), super::pgsid::checks::Routed::Checks(::core::option::Option::Some("events"), super::pgsid::checks::reported(vec![super::pgsid::checks::not_null("billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, super::pgsid::checks::filled(filled, "id", false)), super::pgsid::checks::not_null("billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", &self.source_id, super::pgsid::checks::filled(filled, "source_id", false)), super::pgsid::checks::not_null("billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, super::pgsid::checks::filled(filled, "state", false))])))
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
-    pub fn validate(&self) -> ::core::result::Result<(), super::pgsid::CheckError> {
-        super::pgsid::evaluator::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[]))
+    pub fn validate(&self) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        super::pgsid::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[]))
     }
 
     /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.
     #[allow(dead_code)]
-    pub(crate) fn validate_written(&self, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, super::pgsid::CheckError> {
-        super::pgsid::evaluator::checks::validate_written(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::Some(filled)), kept, self.row(::core::option::Option::Some(filled), kept))
+    pub(crate) fn validate_written(&self, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
+        super::pgsid::checks::validate_written(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::Some(filled)), kept, self.row(::core::option::Option::Some(filled), kept))
     }
 }
 
 impl ::core::convert::From<&Events> for EventsCheckInput {
     fn from(row: &Events) -> Self {
         Self {
-            id: super::pgsid::CheckValue::Value(row.id.clone()),
-            source_id: super::pgsid::CheckValue::Value(row.source_id.clone()),
-            state: super::pgsid::CheckValue::Value(row.state),
-            metadata: super::pgsid::CheckValue::from(row.metadata.clone()),
+            id: ::pgsid::CheckValue::Value(row.id.clone()),
+            source_id: ::pgsid::CheckValue::Value(row.source_id.clone()),
+            state: ::pgsid::CheckValue::Value(row.state),
+            metadata: ::pgsid::CheckValue::from(row.metadata.clone()),
         }
     }
 }
@@ -231,7 +231,7 @@ pub mod row_types {
             let mut source_id: ::core::option::Option<super::super::public::EventId> = ::core::option::Option::None;
             let mut state: ::core::option::Option<super::super::billing::EventState> = ::core::option::Option::None;
             let mut metadata: ::core::option::Option<super::super::billing::EventMetadata> = ::core::option::Option::None;
-            for (field, raw_field) in super::super::pgsid::composite_fields(ty, raw)? {
+            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
                 match field.name() {
                     "id" => id = <::core::option::Option<super::super::billing::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "source_id" => source_id = <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
@@ -275,10 +275,10 @@ pub mod row_types {
             out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
             for field in fields {
                 match field.name() {
-                    "id" => super::super::pgsid::write_composite_field(&self.id, field.type_(), out)?,
-                    "source_id" => super::super::pgsid::write_composite_field(&self.source_id, field.type_(), out)?,
-                    "state" => super::super::pgsid::write_composite_field(&self.state, field.type_(), out)?,
-                    "metadata" => super::super::pgsid::write_composite_field(&self.metadata, field.type_(), out)?,
+                    "id" => ::pgsid::write_composite_field(&self.id, field.type_(), out)?,
+                    "source_id" => ::pgsid::write_composite_field(&self.source_id, field.type_(), out)?,
+                    "state" => ::pgsid::write_composite_field(&self.state, field.type_(), out)?,
+                    "metadata" => ::pgsid::write_composite_field(&self.metadata, field.type_(), out)?,
                     other => return ::core::result::Result::Err(format!("unexpected composite field {other} in billing.events").into()),
                 };
             }

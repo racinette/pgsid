@@ -8,9 +8,10 @@ import { build } from 'tsup'
 import ts from 'typescript'
 import { splitQualifiedName } from '../../src/catalog/qualified-name.js'
 import { pruneGoEvaluator, shippedGoEvaluator } from '../../src/codegen/go/evaluator.js'
+import { printRustSource } from '../../src/codegen/rust/ast.js'
 import {
+  pruneRustEvaluator,
   rustCheckInputItems,
-  rustEvaluatorArtifacts,
   rustEvaluatorModules,
   rustExpressionSupport,
 } from '../../src/codegen/rust/evaluator.js'
@@ -239,6 +240,25 @@ function goGraph(prune: (roots: readonly string[]) => File[]): Graph {
     graph.source[node] ??= sourceOf.get(item)
   }
   return graph
+}
+
+// The evaluator's modules holding what the roots reach, as the files of a module tree with a root
+// declaring each.
+function rustEvaluatorArtifacts(
+  directory: string,
+  roots: readonly string[],
+): { path: string; content: string }[] {
+  const modules = pruneRustEvaluator(roots)
+  return [
+    {
+      path: join(directory, 'mod.rs'),
+      content: modules.map((module) => `pub mod ${module.name};\n`).join(''),
+    },
+    ...modules.map((module) => ({
+      path: join(directory, `${module.name}.rs`),
+      content: module.source,
+    })),
+  ].map((file) => ({ ...file, content: printRustSource(file.content) }))
 }
 
 function rustGraph(): Graph {

@@ -25,7 +25,8 @@ pub struct TextFormatState {
     pub render: bool,
 }
 
-pub(crate) fn format_begin(
+#[doc(hidden)]
+pub fn format_begin(
     format: TextValue,
     count: Int4Value,
     guard: BoolValue,
@@ -81,24 +82,29 @@ pub(crate) fn format_begin(
     }
 }
 
-pub(crate) fn format_continues(input: &TextFormatState) -> bool {
+#[doc(hidden)]
+pub fn format_continues(input: &TextFormatState) -> bool {
     input.status == CheckOutcome::True
         && (input.phase != 0 || input.position < input.source.characters.len())
 }
 
-pub(crate) fn format_requests(input: &TextFormatState, position: i32) -> bool {
+#[doc(hidden)]
+pub fn format_requests(input: &TextFormatState, position: i32) -> bool {
     input.status == CheckOutcome::True && input.phase != 0 && input.request == position
 }
 
-pub(crate) fn format_needs_argument(input: &TextFormatState) -> bool {
+#[doc(hidden)]
+pub fn format_needs_argument(input: &TextFormatState) -> bool {
     input.status == CheckOutcome::True && input.phase != 0
 }
 
-pub(crate) fn format_should_render(input: &TextFormatState) -> bool {
+#[doc(hidden)]
+pub fn format_should_render(input: &TextFormatState) -> bool {
     input.status == CheckOutcome::True && input.render
 }
 
-pub(crate) fn format_array_count(input: &ArrayOutputPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn format_array_count(input: &ArrayOutputPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == 0 {
         return Int4Value::Value(0);
@@ -110,11 +116,13 @@ pub(crate) fn format_array_count(input: &ArrayOutputPayload) -> Int4Value {
     int4_unresolved(array_output_flavor(input.state, unresolved_flavor))
 }
 
-pub(crate) fn format_argument_index(input: &TextFormatState) -> Int4Value {
+#[doc(hidden)]
+pub fn format_argument_index(input: &TextFormatState) -> Int4Value {
     Int4Value::Value(input.request - 1)
 }
 
-pub(crate) fn format_next(input: TextFormatState) -> TextFormatState {
+#[doc(hidden)]
+pub fn format_next(input: TextFormatState) -> TextFormatState {
     if input.status != CheckOutcome::True || input.phase != 0 {
         return input;
     };
@@ -198,7 +206,8 @@ pub(crate) fn format_next(input: TextFormatState) -> TextFormatState {
     }
 }
 
-pub(crate) fn make_format_input(input: TextFormatState) -> TextFormatInput {
+#[doc(hidden)]
+pub fn make_format_input(input: TextFormatState) -> TextFormatInput {
     TextFormatInput::Value(input)
 }
 

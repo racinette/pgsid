@@ -73,8 +73,12 @@ describe('the one version number', () => {
       goConstant: /^const Version = "([^"]+)"$/mu.exec(read('go/version.go'))?.[1],
       goName: /^const (IsVersion\w+) = true$/mu.exec(read('go/version.go'))?.[1],
       manifest: bindingManifest().version,
+      fixtureProject: /^pgsid = "([^"]+)"$/mu.exec(
+        read('tests/fixtures/codegen/project/Cargo.toml'),
+      )?.[1],
     }).toEqual({
       generator: version,
+      fixtureProject: version,
       typescriptPackage: version,
       typescriptConstant: version,
       checkEvaluator: version,
@@ -593,7 +597,33 @@ describe('the runtime package a project depends on', () => {
       join(root, 'Cargo.lock'),
       lock('[[package]]\nname = "pgsid-other"\nversion = "0.3.9"\n'),
     )
+    // A lock file written before the dependency was added leaves it to the manifest.
+    expect(runtimeDependency('rust', output)?.version).toBe('0.3.7')
+    await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "project"\n')
     expect(runtimeDependency('rust', output)).toBeUndefined()
+  })
+
+  it('must be there for a target whose generated code imports it', async () => {
+    const root = await temporary()
+    const targets = [{ id: 'rust', outputRoots: [join(root, 'src/db')] }]
+    const refusal = (): string => {
+      try {
+        assertRuntimeVersions(targets, '0.4.0')
+      } catch (error) {
+        expect(error).toBeInstanceOf(RuntimeVersionError)
+        return (error as Error).message
+      }
+      return ''
+    }
+    const missing = `${join(root, 'src/db')} is in no project that depends on pgsid, and this is pgsid 0.4.0: generated code imports the runtime package of the generator's version; install it with \`cargo add pgsid@=0.4.0\``
+    expect(refusal()).toBe(missing)
+    await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "project"\n')
+    expect(refusal()).toBe(missing)
+    await writeFile(
+      join(root, 'Cargo.toml'),
+      '[package]\nname = "project"\n\n[dependencies]\npgsid = "=0.4.0"\n',
+    )
+    expect(refusal()).toBe('')
   })
 
   it("must be of the generator's version", async () => {
@@ -662,7 +692,7 @@ describe('the runtime package a project depends on', () => {
     expect(existsSync(join(root, 'generated/go/schema/pgsid/db/settings.go'))).toBe(true)
     expect(existsSync(join(root, 'generated/typescript/types/schema/pgsid/settings.ts'))).toBe(true)
     expect(readFileSync(join(root, 'generated/rust/schema/mod.rs'), 'utf8')).toContain(
-      `assert!(pgsid::version_is("${version}"), `,
+      `assert!(::pgsid::version_is("${version}"), `,
     )
   }, 120_000)
 })

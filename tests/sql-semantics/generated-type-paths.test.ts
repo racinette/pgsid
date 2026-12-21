@@ -10,7 +10,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
-import { writeRustCrate } from '../support/rust-crate.js'
+import { writeRuntimeDependency, writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 // Every type reaches every path that names a generated type: a table's column, an array of it and
@@ -281,6 +281,7 @@ describe('Rust', () => {
     const directory = join(root, 'rust-unrooted')
     const input = project(types)
     await writeProject(directory, input, config(input, 'rust', codegen(false)))
+    await writeRuntimeDependency(directory)
     const built = await buildProject({ baseDirectory: directory })
     const messages = new Set(built.state.diagnostics.map((item) => item.diagnostic.message))
     expect([...messages].sort()).toEqual([

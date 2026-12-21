@@ -13,7 +13,8 @@ pub enum JsonbArrayInputPlan {
     Value(JsonbArrayInputPayload),
 }
 
-pub(crate) fn prepare_jsonb_array_input(input: ArrayValue) -> JsonbArrayInputPayload {
+#[doc(hidden)]
+pub fn prepare_jsonb_array_input(input: ArrayValue) -> JsonbArrayInputPayload {
     let prepared = prepare_array_output(input);
     let values: Vec<JsonbInput> = Vec::new();
     JsonbArrayInputPayload {
@@ -26,15 +27,18 @@ pub(crate) fn prepare_jsonb_array_input(input: ArrayValue) -> JsonbArrayInputPay
     }
 }
 
-pub(crate) fn jsonb_array_input_continues(input: &JsonbArrayInputPayload) -> bool {
+#[doc(hidden)]
+pub fn jsonb_array_input_continues(input: &JsonbArrayInputPayload) -> bool {
     input.state == 1 && input.position < input.elements.len()
 }
 
-pub(crate) fn jsonb_array_input_is_key(input: &JsonbArrayInputPayload) -> bool {
+#[doc(hidden)]
+pub fn jsonb_array_input_is_key(input: &JsonbArrayInputPayload) -> bool {
     (input.position as i32) % 2 == 0
 }
 
-pub(crate) fn jsonb_array_input_element(input: &JsonbArrayInputPayload) -> ArrayElement {
+#[doc(hidden)]
+pub fn jsonb_array_input_element(input: &JsonbArrayInputPayload) -> ArrayElement {
     let unresolved_flavor: i32 = 0;
     if input.position < input.elements.len() {
         return input.elements[input.position].clone();
@@ -42,7 +46,8 @@ pub(crate) fn jsonb_array_input_element(input: &JsonbArrayInputPayload) -> Array
     array_element_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn append_jsonb_array_input(
+#[doc(hidden)]
+pub fn append_jsonb_array_input(
     input: JsonbArrayInputPayload,
     value: JsonbInput,
 ) -> JsonbArrayInputPayload {
@@ -58,7 +63,8 @@ pub(crate) fn append_jsonb_array_input(
     }
 }
 
-pub(crate) fn jsonb_array_input_arguments(input: JsonbArrayInputPayload) -> JsonbArguments {
+#[doc(hidden)]
+pub fn jsonb_array_input_arguments(input: JsonbArrayInputPayload) -> JsonbArguments {
     let mut unresolved_flavor: i32 = 0;
     if input.state == -3 { unresolved_flavor = 1; };
     if input.state == -2 {

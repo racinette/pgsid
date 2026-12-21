@@ -41,12 +41,13 @@ import {
   rustCompositeType,
   UnsupportedRustTypeError,
   rustDeclaredType,
+  rustRuntime,
   rustValues,
   type RustTypeContext,
 } from './type-mapping.js'
 
 // Converters from public Rust values to the evaluator's values for the types containers hold,
-// generated once per type into the evaluator's checks module: an element, field or bound through
+// generated once per type into the project's checks module: an element, field or bound through
 // its family's conversion, an array, range, multirange or composite through the evaluator's own
 // constructors, so PostgreSQL's input rules apply as they do to a parameter. A type the
 // conversion cannot read has no converter, and a value holding one is not read.
@@ -63,7 +64,7 @@ export interface RustCheckContainerOptions {
   ) => readonly { owner: string; plannedFirst: boolean; dynamicPlan?: boolean }[] | undefined
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
-   * where the family is not read. `values` is the values module's path.
+   * where the family is not read. `values` is the runtime crate's path.
    */
   scalar: (
     type: string,
@@ -73,9 +74,9 @@ export interface RustCheckContainerOptions {
   ) => RustExpression | null
 }
 
-// The checks module sits in the evaluator, beneath the values module, beneath the generated root.
-const context: RustTypeContext = { depth: 3 }
-const values = ['super', 'super']
+// The checks module sits in the project's own module, beneath the generated root.
+const context: RustTypeContext = { depth: 2 }
+const values = rustRuntime
 const call = (name: string, ...args: RustExpression[]) => rust.call(rust.ident(name), ...args)
 const text = (value: string) => rust.method(rust.string(value), 'to_owned')
 const prefix = (rustType: string) =>

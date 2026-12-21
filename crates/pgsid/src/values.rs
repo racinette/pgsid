@@ -2,7 +2,9 @@ mod bits;
 mod check;
 mod client;
 mod clock;
-mod dims;
+/// Arrays of a declared dimension count, for generated code.
+#[doc(hidden)]
+pub mod dims;
 mod error;
 mod expression;
 mod geometry;

@@ -6,7 +6,8 @@
 // A state of 0 is collecting rows, 1 sorting, 4 sorted; -2 a comparison failed, 3 one waited on
 // database state and 5 one was not computed.
 #[derive(Clone)]
-pub(crate) struct RowSortPayload {
+#[doc(hidden)]
+pub struct RowSortPayload {
     pub cells: Vec<ArrayElement>,
     pub order: Vec<usize>,
     pub buffer: Vec<usize>,
@@ -25,7 +26,8 @@ pub(crate) struct RowSortPayload {
     pub error: OptionalSqlError,
 }
 
-pub(crate) fn row_buffer_start(width: i32) -> RowSortPayload {
+#[doc(hidden)]
+pub fn row_buffer_start(width: i32) -> RowSortPayload {
     let cells: Vec<ArrayElement> = Vec::new();
     let order: Vec<usize> = Vec::new();
     let buffer: Vec<usize> = Vec::new();
@@ -51,7 +53,8 @@ pub(crate) fn row_buffer_start(width: i32) -> RowSortPayload {
     }
 }
 
-pub(crate) fn row_buffer_push(input: RowSortPayload, cell: ArrayElement) -> RowSortPayload {
+#[doc(hidden)]
+pub fn row_buffer_push(input: RowSortPayload, cell: ArrayElement) -> RowSortPayload {
     let mut cells = input.cells;
     cells.push(cell);
     RowSortPayload {
@@ -75,7 +78,8 @@ pub(crate) fn row_buffer_push(input: RowSortPayload, cell: ArrayElement) -> RowS
 }
 
 // The rows read so far, in the order they were read, ready to sort; fewer than two are sorted.
-pub(crate) fn row_sort_begin(input: RowSortPayload) -> RowSortPayload {
+#[doc(hidden)]
+pub fn row_sort_begin(input: RowSortPayload) -> RowSortPayload {
     let mut rows: i32 = 0;
     if input.width > 0 {
         rows = (input.cells.len() as i32) / input.width;
@@ -117,7 +121,8 @@ pub(crate) fn row_sort_begin(input: RowSortPayload) -> RowSortPayload {
     }
 }
 
-pub(crate) fn row_sort_continues(input: &RowSortPayload) -> bool {
+#[doc(hidden)]
+pub fn row_sort_continues(input: &RowSortPayload) -> bool {
     input.state == 1
 }
 
@@ -139,7 +144,8 @@ fn row_sort_end(input: &RowSortPayload) -> i32 {
 
 // Whether this step compares two rows: the merge takes from both runs while each has rows left,
 // and the second pass compares every row after the first with the row before it.
-pub(crate) fn row_sort_needs_pair(input: &RowSortPayload) -> bool {
+#[doc(hidden)]
+pub fn row_sort_needs_pair(input: &RowSortPayload) -> bool {
     if input.state != 1 {
         return false;
     };
@@ -150,7 +156,8 @@ pub(crate) fn row_sort_needs_pair(input: &RowSortPayload) -> bool {
 }
 
 // A cell of the left or the right row this step compares.
-pub(crate) fn row_sort_cell(input: &RowSortPayload, column: i32, right: bool) -> ArrayElement {
+#[doc(hidden)]
+pub fn row_sort_cell(input: &RowSortPayload, column: i32, right: bool) -> ArrayElement {
     let mut row = input.left;
     if right {
         row = input.right;
@@ -175,7 +182,8 @@ pub(crate) fn row_sort_cell(input: &RowSortPayload, column: i32, right: bool) ->
 
 // How two keys order when either is NULL, placed after every value unless NULLs come first;
 // NULL when both are values, whose order the key's comparison gives.
-pub(crate) fn row_sort_null_pair(left: ArrayElement, right: ArrayElement, nulls_first: bool) -> Int4Value {
+#[doc(hidden)]
+pub fn row_sort_null_pair(left: ArrayElement, right: ArrayElement, nulls_first: bool) -> Int4Value {
     let compared = array_comparison_pair(left, right, false);
     if nulls_first {
         if let Int4Value::Value(value) = compared {
@@ -186,7 +194,8 @@ pub(crate) fn row_sort_null_pair(left: ArrayElement, right: ArrayElement, nulls_
 }
 
 // A descending key's comparison of two values, which reverses the ascending one.
-pub(crate) fn row_sort_reverse(input: Int4Value) -> Int4Value {
+#[doc(hidden)]
+pub fn row_sort_reverse(input: Int4Value) -> Int4Value {
     if let Int4Value::Value(value) = input {
         if value > 0 {
             return Int4Value::Value(-1);
@@ -199,12 +208,14 @@ pub(crate) fn row_sort_reverse(input: Int4Value) -> Int4Value {
 }
 
 // Whether a key's comparison leaves the rows equal, so the next key decides.
-pub(crate) fn row_sort_equal(input: Int4Value) -> bool {
+#[doc(hidden)]
+pub fn row_sort_equal(input: Int4Value) -> bool {
     input == Int4Value::Value(0)
 }
 
 // One step, given the comparison of the pair it names and how many leading keys compared equal.
-pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: Int4Value) -> RowSortPayload {
+#[doc(hidden)]
+pub fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: Int4Value) -> RowSortPayload {
     let middle = row_sort_middle(&input);
     let end = row_sort_end(&input);
     let required = row_sort_needs_pair(&input);
@@ -330,7 +341,8 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: I
 }
 
 // How the sort ended: zero once sorted, or the failure or the undecided comparison that ended it.
-pub(crate) fn row_sort_status(input: &RowSortPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn row_sort_status(input: &RowSortPayload) -> Int4Value {
     if input.state == -2 {
         let pending_error = input.error.clone();
         if let OptionalSqlError::Error(error) = pending_error {
@@ -348,7 +360,8 @@ pub(crate) fn row_sort_status(input: &RowSortPayload) -> Int4Value {
 }
 
 // Whether the sorted rows have another to fetch while the scan goes on.
-pub(crate) fn row_sorted_more(running: CheckOutcome, position: Int4Value, input: &RowSortPayload) -> bool {
+#[doc(hidden)]
+pub fn row_sorted_more(running: CheckOutcome, position: Int4Value, input: &RowSortPayload) -> bool {
     if running != CheckOutcome::True || input.state != 4 {
         return false;
     };
@@ -359,7 +372,8 @@ pub(crate) fn row_sorted_more(running: CheckOutcome, position: Int4Value, input:
 }
 
 // A cell of the row at this position in the sorted order.
-pub(crate) fn row_sorted_cell(input: &RowSortPayload, position: Int4Value, column: i32) -> ArrayElement {
+#[doc(hidden)]
+pub fn row_sorted_cell(input: &RowSortPayload, position: Int4Value, column: i32) -> ArrayElement {
     if let Int4Value::Value(index) = position {
         let row_index = usize::try_from(index).unwrap_or(input.order.len());
         if row_index < input.order.len() && column >= 0 && column < input.width {
@@ -374,7 +388,8 @@ pub(crate) fn row_sorted_cell(input: &RowSortPayload, position: Int4Value, colum
 }
 
 // Whether the row at this position ties with the one before it.
-pub(crate) fn row_sorted_tie(input: &RowSortPayload, position: Int4Value) -> bool {
+#[doc(hidden)]
+pub fn row_sorted_tie(input: &RowSortPayload, position: Int4Value) -> bool {
     if let Int4Value::Value(index) = position {
         let row_index = usize::try_from(index).unwrap_or(input.ties.len());
         if row_index < input.ties.len() {
@@ -386,7 +401,8 @@ pub(crate) fn row_sorted_tie(input: &RowSortPayload, position: Int4Value) -> boo
 
 // Whether two rows that tie differ in one of their first cells, so a sort that orders ties
 // otherwise yields those cells in another order.
-pub(crate) fn row_sort_ambiguous(input: &RowSortPayload, columns: i32) -> bool {
+#[doc(hidden)]
+pub fn row_sort_ambiguous(input: &RowSortPayload, columns: i32) -> bool {
     let mut index: i32 = 1;
     while index < input.rows {
         let row_index = usize::try_from(index).unwrap_or(0);
@@ -411,7 +427,8 @@ pub(crate) fn row_sort_ambiguous(input: &RowSortPayload, columns: i32) -> bool {
 
 // Whether two rows that differ share the leading keys ORDER BY wrote, so a sort that orders them
 // otherwise yields them in another order; with no keys written, whether two rows differ at all.
-pub(crate) fn row_sort_order_open(input: &RowSortPayload, written: i32) -> bool {
+#[doc(hidden)]
+pub fn row_sort_order_open(input: &RowSortPayload, written: i32) -> bool {
     let mut index: i32 = 1;
     while index < input.rows {
         let row_index = usize::try_from(index).unwrap_or(0);
@@ -425,7 +442,8 @@ pub(crate) fn row_sort_order_open(input: &RowSortPayload, written: i32) -> bool 
 }
 
 // Whether the row at this position shares its first `on` keys with the one before it.
-pub(crate) fn row_sorted_repeats(input: &RowSortPayload, position: Int4Value, on: i32) -> bool {
+#[doc(hidden)]
+pub fn row_sorted_repeats(input: &RowSortPayload, position: Int4Value, on: i32) -> bool {
     if let Int4Value::Value(index) = position {
         let row_index = usize::try_from(index).unwrap_or(input.levels.len());
         if index > 0 && row_index < input.levels.len() {
@@ -459,7 +477,8 @@ fn row_sort_same_rows(first: &RowSortPayload, first_position: i32, second: &RowS
 // Whether a row DISTINCT ON keeps, the first of the rows sharing its first `on` keys, ties on
 // every key with a row that differs in one of its first cells, so a sort that orders ties
 // otherwise keeps that row instead.
-pub(crate) fn row_sort_kept_ambiguous(input: &RowSortPayload, columns: i32, on: i32) -> bool {
+#[doc(hidden)]
+pub fn row_sort_kept_ambiguous(input: &RowSortPayload, columns: i32, on: i32) -> bool {
     let mut index: i32 = 0;
     while index < input.rows {
         let row_index = usize::try_from(index).unwrap_or(0);
@@ -478,7 +497,8 @@ pub(crate) fn row_sort_kept_ambiguous(input: &RowSortPayload, columns: i32, on: 
 }
 
 // Whether the buffer holds no row.
-pub(crate) fn row_buffer_empty(input: &RowSortPayload) -> bool {
+#[doc(hidden)]
+pub fn row_buffer_empty(input: &RowSortPayload) -> bool {
     input.cells.len() == 0
 }
 
@@ -489,7 +509,8 @@ pub(crate) fn row_buffer_empty(input: &RowSortPayload) -> bool {
 // and 3 EXCEPT ALL. A state of 1 is merging, 4 merged; -2 a comparison failed, 3 one waited on
 // database state and 5 one was not computed.
 #[derive(Clone)]
-pub(crate) struct SetOpPayload {
+#[doc(hidden)]
+pub struct SetOpPayload {
     pub emitted: Vec<usize>,
     pub groups: Vec<usize>,
     pub matches: Vec<usize>,
@@ -500,7 +521,8 @@ pub(crate) struct SetOpPayload {
     pub error: OptionalSqlError,
 }
 
-pub(crate) fn set_operation_start(command: i32, left: &RowSortPayload) -> SetOpPayload {
+#[doc(hidden)]
+pub fn set_operation_start(command: i32, left: &RowSortPayload) -> SetOpPayload {
     let emitted: Vec<usize> = Vec::new();
     let groups: Vec<usize> = Vec::new();
     let matches: Vec<usize> = Vec::new();
@@ -520,7 +542,8 @@ pub(crate) fn set_operation_start(command: i32, left: &RowSortPayload) -> SetOpP
     }
 }
 
-pub(crate) fn set_operation_continues(input: &SetOpPayload) -> bool {
+#[doc(hidden)]
+pub fn set_operation_continues(input: &SetOpPayload) -> bool {
     input.state == 1
 }
 
@@ -535,22 +558,26 @@ fn set_operation_group(input: &RowSortPayload, start: i32) -> i32 {
 
 // Whether this step compares the first rows of the two arms' current groups, which it does
 // while the second arm has a group left.
-pub(crate) fn set_operation_needs_pair(input: &SetOpPayload, right: &RowSortPayload) -> bool {
+#[doc(hidden)]
+pub fn set_operation_needs_pair(input: &SetOpPayload, right: &RowSortPayload) -> bool {
     input.state == 1 && input.right < right.rows
 }
 
-pub(crate) fn set_operation_left(input: &SetOpPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn set_operation_left(input: &SetOpPayload) -> Int4Value {
     Int4Value::Value(input.left)
 }
 
-pub(crate) fn set_operation_right(input: &SetOpPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn set_operation_right(input: &SetOpPayload) -> Int4Value {
     Int4Value::Value(input.right)
 }
 
 // One step, given how the current groups' first rows compare: the first arm's group goes first
 // with no match, the two groups match, or the second's goes first and is passed over. A group of
 // the first arm yields as many copies as set_output_count gives.
-pub(crate) fn set_operation_step(input: SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, compared: Int4Value) -> SetOpPayload {
+#[doc(hidden)]
+pub fn set_operation_step(input: SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, compared: Int4Value) -> SetOpPayload {
     let mut emitted = input.emitted;
     let mut groups = input.groups;
     let mut matches = input.matches;
@@ -633,7 +660,8 @@ pub(crate) fn set_operation_step(input: SetOpPayload, left: &RowSortPayload, rig
 }
 
 // How the merge ended: zero once merged, or the failure or the undecided comparison that ended it.
-pub(crate) fn set_operation_status(input: &SetOpPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn set_operation_status(input: &SetOpPayload) -> Int4Value {
     if input.state == -2 {
         let pending_error = input.error.clone();
         if let OptionalSqlError::Error(error) = pending_error {
@@ -651,7 +679,8 @@ pub(crate) fn set_operation_status(input: &SetOpPayload) -> Int4Value {
 }
 
 // Whether the merged rows have another to yield while the scan goes on.
-pub(crate) fn set_operation_more(running: CheckOutcome, position: Int4Value, input: &SetOpPayload) -> bool {
+#[doc(hidden)]
+pub fn set_operation_more(running: CheckOutcome, position: Int4Value, input: &SetOpPayload) -> bool {
     if running != CheckOutcome::True || input.state != 4 {
         return false;
     };
@@ -662,7 +691,8 @@ pub(crate) fn set_operation_more(running: CheckOutcome, position: Int4Value, inp
 }
 
 // The sorted position, in the first arm, of the row yielded at this position.
-pub(crate) fn set_operation_row(input: &SetOpPayload, position: Int4Value) -> Int4Value {
+#[doc(hidden)]
+pub fn set_operation_row(input: &SetOpPayload, position: Int4Value) -> Int4Value {
     if let Int4Value::Value(index) = position {
         let row_index = usize::try_from(index).unwrap_or(input.emitted.len());
         if row_index < input.emitted.len() {
@@ -675,7 +705,8 @@ pub(crate) fn set_operation_row(input: &SetOpPayload, position: Int4Value) -> In
 // Whether a group yielded holds a row that differs from the one it keeps, in its first arm's
 // rows or, where `both`, in the matching rows of the second arm, so a plan that keeps another
 // of them yields that row instead.
-pub(crate) fn set_operation_ambiguous(input: &SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, both: bool) -> bool {
+#[doc(hidden)]
+pub fn set_operation_ambiguous(input: &SetOpPayload, left: &RowSortPayload, right: &RowSortPayload, both: bool) -> bool {
     let mut group: i32 = 0;
     while group < (input.groups.len() as i32) {
         let group_index = usize::try_from(group).unwrap_or(0);
@@ -705,6 +736,7 @@ pub(crate) fn set_operation_ambiguous(input: &SetOpPayload, left: &RowSortPayloa
 }
 
 // Whether the operation yields groups a hash would yield in another order.
-pub(crate) fn set_operation_order_open(input: &SetOpPayload) -> bool {
+#[doc(hidden)]
+pub fn set_operation_order_open(input: &SetOpPayload) -> bool {
     input.groups.len() > 1
 }

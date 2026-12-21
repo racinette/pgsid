@@ -30,7 +30,8 @@ fn record_hash_error(error: SqlError) -> ArrayComparisonPayload {
     }
 }
 
-pub(crate) fn prepare_record_hash(
+#[doc(hidden)]
+pub fn prepare_record_hash(
     input: CompositeValue,
     seed: Int8Value,
     type_name: &str,
@@ -70,11 +71,13 @@ pub(crate) fn prepare_record_hash(
     record_hash_state(-1)
 }
 
-pub(crate) fn record_hash_ready(input: &ArrayComparisonPayload) -> bool {
+#[doc(hidden)]
+pub fn record_hash_ready(input: &ArrayComparisonPayload) -> bool {
     input.state == 1
 }
 
-pub(crate) fn prepare_record_array_hash(
+#[doc(hidden)]
+pub fn prepare_record_array_hash(
     input: ArrayValue,
     seed: Int8Value,
     availability: i32,
@@ -108,7 +111,8 @@ pub(crate) fn prepare_record_array_hash(
     result
 }
 
-pub(crate) fn record_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value {
+#[doc(hidden)]
+pub fn record_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value {
     let unresolved_flavor: i32 = 0;
     let initial = array_comparison_initial(input);
     if let Int4Value::Error(error) = initial {
@@ -157,7 +161,8 @@ fn record_hash_cell(
     array_hash_cell32(array_element_bitmap(input))
 }
 
-pub(crate) fn record_hash_cell32(
+#[doc(hidden)]
+pub fn record_hash_cell32(
     input: ArrayElement,
     availability: i32,
     type_name: &str,
@@ -165,7 +170,8 @@ pub(crate) fn record_hash_cell32(
     record_hash_cell(input, availability, false, type_name)
 }
 
-pub(crate) fn record_hash_cell64(
+#[doc(hidden)]
+pub fn record_hash_cell64(
     input: ArrayElement,
     availability: i32,
     type_name: &str,

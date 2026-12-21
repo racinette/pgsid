@@ -81,7 +81,8 @@ container holding such a type.
 
 ## The evaluator
 
-The evaluator's source is pruned to what the generated checks and values call,
-when the code is generated: an item is kept when a kept item names it, in its
-own module or in one its module uses, and a name an item only binds locally
-refers to nothing outside it. The evaluator is private to the generated tree.
+The evaluator is the runtime crate's, whole. A project's own checks, and the
+conversions their inputs are read through, are generated into a module beside
+the values, pruned to what the generated code calls: an item is kept when a
+kept item names it, and a name an item only binds locally refers to nothing
+outside it.

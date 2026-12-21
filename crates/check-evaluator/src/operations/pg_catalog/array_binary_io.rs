@@ -39,7 +39,8 @@ pub(crate) fn array_binary_initial(
     bytea_unresolved(array_output_flavor(input.state, unresolved_flavor))
 }
 
-pub(crate) fn container_binary_missing(
+#[doc(hidden)]
+pub fn container_binary_missing(
     input: ArrayElement,
     absent: bool,
     catalog: bool,
@@ -74,14 +75,16 @@ pub(crate) fn container_binary_missing(
     bytea_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn container_binary_continues(input: ByteaValue) -> bool {
+#[doc(hidden)]
+pub fn container_binary_continues(input: ByteaValue) -> bool {
     if let ByteaValue::Error(_) = input {
         return false;
     };
     input != ByteaValue::Null && (input != ByteaValue::Unknown && input != ByteaValue::Unimplemented)
 }
 
-pub(crate) fn array_binary_has_element(
+#[doc(hidden)]
+pub fn array_binary_has_element(
     input: &ArrayOutputPayload,
     index: Int4Value,
     output: ByteaValue,
@@ -89,7 +92,8 @@ pub(crate) fn array_binary_has_element(
     array_output_has_element(input, index) && container_binary_continues(output)
 }
 
-pub(crate) fn container_binary_cell(input: ArrayElement, output: ByteaValue) -> ByteaValue {
+#[doc(hidden)]
+pub fn container_binary_cell(input: ArrayElement, output: ByteaValue) -> ByteaValue {
     if let ArrayElement::Error(error) = input {
         return ByteaValue::Error(error);
     };
@@ -136,7 +140,8 @@ fn container_binary_word(value: i64) -> ByteaValue {
 
 // array_send's header once the element type's OID is known: the dimension count, whether the
 // array carries a null bitmap, the element type, and each dimension's length and lower bound.
-pub(crate) fn array_binary_header(
+#[doc(hidden)]
+pub fn array_binary_header(
     input: &ArrayOutputPayload,
     support: i32,
     element_oid: i64,
@@ -176,7 +181,8 @@ pub(crate) fn array_binary_header(
 // One element or field framed as array_send and record_send frame it: a field's type OID where
 // the frame has one (an unknown OID being -1, an element's frame having none, -2), then the
 // byte count, or -1 for NULL, then the bytes.
-pub(crate) fn container_binary_frame(input: ByteaValue, output: ByteaValue, oid: i64) -> ByteaValue {
+#[doc(hidden)]
+pub fn container_binary_frame(input: ByteaValue, output: ByteaValue, oid: i64) -> ByteaValue {
     let mut framed = input;
     if oid >= 0i64 {
         framed = sql__pg_catalog__byteacat__zitv(framed, container_binary_word(oid));
@@ -196,6 +202,7 @@ pub(crate) fn container_binary_frame(input: ByteaValue, output: ByteaValue, oid:
 }
 
 // record_send's leading count of the columns it writes.
-pub(crate) fn record_binary_count(count: i32) -> ByteaValue {
+#[doc(hidden)]
+pub fn record_binary_count(count: i32) -> ByteaValue {
     container_binary_word(count as i64)
 }

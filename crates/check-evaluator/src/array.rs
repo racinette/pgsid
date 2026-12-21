@@ -44,7 +44,8 @@ pub enum ArrayOutputPlan {
     Value(ArrayOutputPayload),
 }
 
-pub(crate) fn array_value_validity(input: BoolValue, unknown_valid: bool) -> CheckOutcome {
+#[doc(hidden)]
+pub fn array_value_validity(input: BoolValue, unknown_valid: bool) -> CheckOutcome {
     let mut unresolved_flavor: i32 = 0;
     if let BoolValue::Unknown = input { unresolved_flavor = 1; };
     if let BoolValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -57,7 +58,8 @@ pub(crate) fn array_value_validity(input: BoolValue, unknown_valid: bool) -> Che
     CheckOutcome::True
 }
 
-pub(crate) fn array_validity_finish(left: CheckOutcome, right: CheckOutcome) -> CheckOutcome {
+#[doc(hidden)]
+pub fn array_validity_finish(left: CheckOutcome, right: CheckOutcome) -> CheckOutcome {
     if left == CheckOutcome::Unknown && right == CheckOutcome::Unimplemented {
         return right;
     };
@@ -72,7 +74,8 @@ pub(crate) fn array_validity_finish(left: CheckOutcome, right: CheckOutcome) -> 
 
 // Stopped validity replaces the result, except that a result the evaluator cannot produce
 // outranks a validity that only waits on a database fact.
-pub(crate) fn array_validity_result(validity: CheckOutcome, result: CheckOutcome) -> CheckOutcome {
+#[doc(hidden)]
+pub fn array_validity_result(validity: CheckOutcome, result: CheckOutcome) -> CheckOutcome {
     if validity == CheckOutcome::Unknown && result == CheckOutcome::Unimplemented {
         return result;
     };
@@ -82,7 +85,8 @@ pub(crate) fn array_validity_result(validity: CheckOutcome, result: CheckOutcome
     result
 }
 
-pub(crate) fn array_validity_unknown(input: CheckOutcome) -> bool {
+#[doc(hidden)]
+pub fn array_validity_unknown(input: CheckOutcome) -> bool {
     input == CheckOutcome::Unknown || input == CheckOutcome::Unimplemented
 }
 
@@ -101,7 +105,8 @@ pub(crate) fn array_validity_possible(input: CheckOutcome) -> CheckOutcome {
 
 // A branch that would fail matters only when its unresolved guard selects it, so the result
 // takes the guard's flavor.
-pub(crate) fn array_validity_possible_under(input: CheckOutcome, guard: CheckOutcome) -> CheckOutcome {
+#[doc(hidden)]
+pub fn array_validity_possible_under(input: CheckOutcome, guard: CheckOutcome) -> CheckOutcome {
     if let CheckOutcome::Error(_) = input {
         if guard == CheckOutcome::Unknown {
             return check_unresolved(1);
@@ -111,7 +116,8 @@ pub(crate) fn array_validity_possible_under(input: CheckOutcome, guard: CheckOut
     array_validity_possible(input)
 }
 
-pub(crate) fn array_constructor_from_validity(
+#[doc(hidden)]
+pub fn array_constructor_from_validity(
     input: ArrayValue,
     validity: CheckOutcome,
 ) -> ArrayValue {
@@ -129,7 +135,8 @@ pub(crate) fn array_constructor_from_validity(
     input
 }
 
-pub(crate) fn array_cast_validity(
+#[doc(hidden)]
+pub fn array_cast_validity(
     input: ArrayElement,
     source: &str,
     target: &str,
@@ -193,7 +200,8 @@ pub(crate) fn array_cast_validity(
     check_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn append_array_cast_conversion(
+#[doc(hidden)]
+pub fn append_array_cast_conversion(
     input: ArrayOutputPayload,
     element: ArrayElement,
     validity: CheckOutcome,
@@ -214,7 +222,8 @@ pub(crate) fn append_array_cast_conversion(
 
 // An unresolved payload records whether a database-dependent element (-3) or an unimplemented
 // one (-1) stopped it.
-pub(crate) fn array_output_flavor(state: i32, flavor: i32) -> i32 {
+#[doc(hidden)]
+pub fn array_output_flavor(state: i32, flavor: i32) -> i32 {
     if state == -1 || flavor == 2 {
         return 2;
     };
@@ -224,7 +233,8 @@ pub(crate) fn array_output_flavor(state: i32, flavor: i32) -> i32 {
     flavor
 }
 
-pub(crate) fn make_array_conversion() -> ArrayOutputPayload {
+#[doc(hidden)]
+pub fn make_array_conversion() -> ArrayOutputPayload {
     let dimensions: Vec<ArrayDimension> = Vec::new();
     let elements: Vec<ArrayElement> = Vec::new();
     ArrayOutputPayload {
@@ -236,7 +246,8 @@ pub(crate) fn make_array_conversion() -> ArrayOutputPayload {
     }
 }
 
-pub(crate) fn append_array_conversion(
+#[doc(hidden)]
+pub fn append_array_conversion(
     input: ArrayOutputPayload,
     element: ArrayElement,
     unknown_valid: bool,
@@ -277,7 +288,8 @@ pub(crate) fn append_array_conversion(
     }
 }
 
-pub(crate) fn array_conversion_arguments(
+#[doc(hidden)]
+pub fn array_conversion_arguments(
     input: ArrayOutputPayload,
     element_type: &str,
     element_kind: i32,
@@ -356,7 +368,8 @@ pub fn prepare_array_output(input: ArrayValue) -> ArrayOutputPayload {
     }
 }
 
-pub(crate) fn array_output_has_element(input: &ArrayOutputPayload, index: Int4Value) -> bool {
+#[doc(hidden)]
+pub fn array_output_has_element(input: &ArrayOutputPayload, index: Int4Value) -> bool {
     if let Int4Value::Value(offset) = index {
         let position = usize::try_from(offset).unwrap_or(input.elements.len());
         return input.state == 1 && offset >= 0 && position < input.elements.len();
@@ -364,7 +377,8 @@ pub(crate) fn array_output_has_element(input: &ArrayOutputPayload, index: Int4Va
     false
 }
 
-pub(crate) fn array_output_element_at(
+#[doc(hidden)]
+pub fn array_output_element_at(
     input: &ArrayOutputPayload,
     index: Int4Value,
 ) -> ArrayElement {
@@ -1862,7 +1876,8 @@ pub(crate) fn array_text_event_count(input: &ArrayTextPayload) -> Int4Value {
     Int4Value::Value(input.events.len() as i32)
 }
 
-pub(crate) fn array_text_event_at(input: &ArrayTextPayload, index: Int4Value) -> TextValue {
+#[doc(hidden)]
+pub fn array_text_event_at(input: &ArrayTextPayload, index: Int4Value) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let Int4Value::Unknown = index { unresolved_flavor = 1; };
     if let Int4Value::Unimplemented = index { unresolved_flavor = 2; };
@@ -1975,7 +1990,8 @@ pub fn prepare_array_text(input: TextValue, box_delimiter: bool, nulls: i32) -> 
     }
 }
 
-pub(crate) fn array_text_has_event(input: &ArrayTextPayload, index: Int4Value) -> bool {
+#[doc(hidden)]
+pub fn array_text_has_event(input: &ArrayTextPayload, index: Int4Value) -> bool {
     if input.state != 1 {
         return false;
     };
@@ -2374,7 +2390,8 @@ pub enum ArrayComparisonPlan {
     Value(ArrayComparisonPayload),
 }
 
-pub(crate) fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayComparisonPayload {
+#[doc(hidden)]
+pub fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayComparisonPayload {
     let left: Vec<ArrayElement> = Vec::new();
     let right: Vec<ArrayElement> = Vec::new();
     ArrayComparisonPayload {
@@ -2389,7 +2406,8 @@ pub(crate) fn array_comparison_unresolved(flavor: i32, value: i32) -> ArrayCompa
     }
 }
 
-pub(crate) fn array_comparison_flavor(input: &ArrayComparisonPayload, flavor: i32) -> i32 {
+#[doc(hidden)]
+pub fn array_comparison_flavor(input: &ArrayComparisonPayload, flavor: i32) -> i32 {
     if flavor == 2 || input.flavor == 2 {
         return 2;
     };
@@ -2548,7 +2566,8 @@ pub fn prepare_array_comparison(
     array_comparison_state(-1, 0)
 }
 
-pub(crate) fn array_comparison_initial(input: &ArrayComparisonPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn array_comparison_initial(input: &ArrayComparisonPayload) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
         let pending_error = input.error.clone();
@@ -2566,7 +2585,8 @@ pub(crate) fn array_comparison_initial(input: &ArrayComparisonPayload) -> Int4Va
     Int4Value::Value(input.value)
 }
 
-pub(crate) fn array_comparison_continues(
+#[doc(hidden)]
+pub fn array_comparison_continues(
     input: &ArrayComparisonPayload,
     index: Int4Value,
     result: Int4Value,
@@ -2582,7 +2602,8 @@ pub(crate) fn array_comparison_continues(
     false
 }
 
-pub(crate) fn array_comparison_element_at(
+#[doc(hidden)]
+pub fn array_comparison_element_at(
     input: &ArrayComparisonPayload,
     index: Int4Value,
     right: bool,
@@ -2708,7 +2729,8 @@ pub fn array_order_from_equality(input: BoolValue, deferred_flavor: i32) -> Int4
     int4_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn finish_array_comparison(
+#[doc(hidden)]
+pub fn finish_array_comparison(
     input: &ArrayComparisonPayload,
     result: Int4Value,
 ) -> Int4Value {
@@ -3157,14 +3179,16 @@ fn array_bucket_thresholds(
 
 // The bucket a search finds in one byte order and in the other, where the server's is not told:
 // known where the two agree.
-pub(crate) fn array_bucket_orders_agree(little: Int4Value, big: Int4Value) -> Int4Value {
+#[doc(hidden)]
+pub fn array_bucket_orders_agree(little: Int4Value, big: Int4Value) -> Int4Value {
     if little == big {
         return little;
     };
     int4_unresolved(1)
 }
 
-pub(crate) fn prepare_array_bucket(
+#[doc(hidden)]
+pub fn prepare_array_bucket(
     needle: ArrayElement,
     input: ArrayValue,
     available: bool,
@@ -3255,14 +3279,16 @@ pub(crate) fn prepare_array_bucket(
     array_comparison_state(-1, 0)
 }
 
-pub(crate) fn array_bucket_limit(input: &ArrayComparisonPayload) -> Int4Value {
+#[doc(hidden)]
+pub fn array_bucket_limit(input: &ArrayComparisonPayload) -> Int4Value {
     if input.state == 1 {
         return Int4Value::Value(input.limit as i32);
     };
     array_comparison_initial(input)
 }
 
-pub(crate) fn array_bucket_operand(input: &ArrayComparisonPayload) -> ArrayElement {
+#[doc(hidden)]
+pub fn array_bucket_operand(input: &ArrayComparisonPayload) -> ArrayElement {
     let unresolved_flavor: i32 = 0;
     if input.state == 1 && input.right.len() == 1 {
         return input.right[0].clone();
@@ -3270,7 +3296,8 @@ pub(crate) fn array_bucket_operand(input: &ArrayComparisonPayload) -> ArrayEleme
     array_element_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn array_bucket_continues(low: Int4Value, high: Int4Value) -> bool {
+#[doc(hidden)]
+pub fn array_bucket_continues(low: Int4Value, high: Int4Value) -> bool {
     if let Int4Value::Value(left) = low {
         if let Int4Value::Value(right) = high {
             return left >= 0 && left < right;
@@ -3279,7 +3306,8 @@ pub(crate) fn array_bucket_continues(low: Int4Value, high: Int4Value) -> bool {
     false
 }
 
-pub(crate) fn array_bucket_midpoint(low: Int4Value, high: Int4Value) -> Int4Value {
+#[doc(hidden)]
+pub fn array_bucket_midpoint(low: Int4Value, high: Int4Value) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let Int4Value::Unknown = low { unresolved_flavor = 1; };
     if let Int4Value::Unknown = high { unresolved_flavor = 1; };
@@ -3295,7 +3323,8 @@ pub(crate) fn array_bucket_midpoint(low: Int4Value, high: Int4Value) -> Int4Valu
     int4_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn array_bucket_lower(
+#[doc(hidden)]
+pub fn array_bucket_lower(
     low: Int4Value,
     high: Int4Value,
     compared: Int4Value,
@@ -3324,7 +3353,8 @@ pub(crate) fn array_bucket_lower(
     int4_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn array_bucket_upper(
+#[doc(hidden)]
+pub fn array_bucket_upper(
     low: Int4Value,
     high: Int4Value,
     compared: Int4Value,
@@ -3898,7 +3928,8 @@ pub fn prepare_array_hash(
     array_comparison_state(-1, 1)
 }
 
-pub(crate) fn array_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value {
+#[doc(hidden)]
+pub fn array_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value {
     let unresolved_flavor: i32 = 0;
     let initial = array_comparison_initial(input);
     if let Int4Value::Error(error) = initial {
@@ -3913,7 +3944,8 @@ pub(crate) fn array_hash_initial64(input: &ArrayComparisonPayload) -> Int8Value 
     Int8Value::Value(1i64)
 }
 
-pub(crate) fn array_hash_continues32(
+#[doc(hidden)]
+pub fn array_hash_continues32(
     input: &ArrayComparisonPayload,
     index: Int4Value,
     first: Int4Value,
@@ -3931,7 +3963,8 @@ pub(crate) fn array_hash_continues32(
     false
 }
 
-pub(crate) fn array_hash_continues64(
+#[doc(hidden)]
+pub fn array_hash_continues64(
     input: &ArrayComparisonPayload,
     index: Int4Value,
     first: Int8Value,

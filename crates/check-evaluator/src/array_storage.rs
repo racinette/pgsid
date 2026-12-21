@@ -80,7 +80,8 @@ pub fn array_null_bitmap(input: ArrayValue) -> BoolValue {
 pub(crate) struct TsvectorStorageEntry { pub native_bytes: i32, pub lexeme_count: i32 }
 
 #[derive(Clone)]
-pub(crate) struct TsvectorStoragePlan { pub entries: Vec<TsvectorStorageEntry>, pub valid: bool }
+#[doc(hidden)]
+pub struct TsvectorStoragePlan { pub entries: Vec<TsvectorStorageEntry>, pub valid: bool }
 
 pub fn make_tsvector_storage_plan() -> TsvectorStoragePlan {
     let entries: Vec<TsvectorStorageEntry> = Vec::new();
@@ -191,7 +192,8 @@ struct ArrayStorageEntry {
 }
 
 #[derive(Clone)]
-pub(crate) struct ArrayStoragePlan {
+#[doc(hidden)]
+pub struct ArrayStoragePlan {
     entries: Vec<ArrayStorageEntry>,
     valid: bool,
 }

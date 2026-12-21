@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli, type CliEnvironment } from '../../src/cli.js'
 import {
@@ -503,6 +504,7 @@ sql:
       const root = await mkdtemp(join(tmpdir(), 'pgsid-cli-'))
       roots.push(root)
       await Promise.all(['migrations', 'expressions'].map((dir) => mkdir(join(root, dir))))
+      await writeRuntimeDependency(root)
       await Promise.all([
         writeFile(
           join(root, 'pgsid.yaml'),

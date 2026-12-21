@@ -2,8 +2,11 @@
 
 Generated Rust is a module tree that a crate mounts wherever it likes: a module
 for each schema, holding that schema's enums, composite types, domains and
-table rows, and a values module beside them for the PostgreSQL values no Rust
-standard type holds whole. Every reference between the modules is relative, so
+table rows, and a module beside them giving the values of the PostgreSQL types
+no Rust standard type holds whole. Those values are the runtime crate's, which
+the crate mounting the tree depends on at the generator's own version;
+generation refuses a crate that does not, and the tree compiles against no
+other version. Every reference between the generated modules is relative, so
 the tree works under any path. Values move through tokio-postgres in the
 binary format, which the driver always reads results in.
 
@@ -33,8 +36,8 @@ its scale, NaN and the two infinities. It is parsed as numeric input reads text,
 so it accepts and refuses what the server does and keeps the scale written, or
 made from an integer, and it displays as numeric output writes it. Its
 arithmetic, rounding, truncation and sign are PostgreSQL's own, taken from the
-CHECK evaluator, which the values module carries only when a generated type
-holds a numeric. So are its equality and order: values equal as numbers are
+CHECK evaluator, which the runtime crate holds. So are its equality and order:
+values equal as numbers are
 equal whatever their scales, and NaN equals itself and sorts after every other
 value. An operation the server refuses, such as a division by zero, returns
 the server's error with its SQLSTATE. JSON writes the exact text as a string

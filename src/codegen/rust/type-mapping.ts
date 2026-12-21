@@ -203,14 +203,36 @@ const builtinName = (name: string): string => {
 const relative = (context: RustTypeContext, ...path: string[]): RustType =>
   rust.path(...rootPath(context), ...path)
 
-// The generated values module, from the code's place.
+// The runtime crate, by its global path, which no module of the project's own shadows.
+export const rustRuntime: readonly string[] = ['', 'pgsid']
+
+// The dimension counts a union of arrays is named by, `Array1Or2` for one or two; none for a name
+// of another type.
+export const rustDimensionCounts = (name: string): number[] | null => {
+  const counts = name.startsWith('Array') ? name.slice('Array'.length).split('Or') : []
+  return counts.length > 1 && counts.every((count) => /^\d$/u.test(count))
+    ? counts.map(Number)
+    : null
+}
+
+// What is generated for the project beside the runtime crate's values, from the code's place.
+export const rustProjectPath = (context: RustTypeContext, ...names: string[]): string[] => [
+  ...rootPath(context),
+  'pgsid',
+  ...names,
+]
+
+// A value's type: the runtime crate's, or the project's own where it is generated for the project.
 export const rustValues = (
   context: RustTypeContext,
   name: string,
   ...generics: RustType[]
 ): RustType => ({
   kind: 'path',
-  path: [...rootPath(context), 'pgsid', name],
+  path:
+    rustDimensionCounts(name) || name === 'parameters'
+      ? rustProjectPath(context, name)
+      : [...rustRuntime, name],
   ...(generics.length ? { generics } : {}),
 })
 

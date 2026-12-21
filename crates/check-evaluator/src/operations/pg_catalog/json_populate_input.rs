@@ -1,7 +1,8 @@
 const JSON_POPULATE_OBJECT_ERROR: u32 = 3452619;
 const JSON_POPULATE_ARRAY_ERROR: u32 = 3484946;
 
-pub(crate) fn json_populate_kind(input: JsonbInput) -> i32 {
+#[doc(hidden)]
+pub fn json_populate_kind(input: JsonbInput) -> i32 {
     if let JsonbInput::JsonbNonNull(facts) = input {
         return facts.kind;
     };
@@ -17,11 +18,13 @@ pub(crate) fn json_populate_kind(input: JsonbInput) -> i32 {
     -1
 }
 
-pub(crate) fn json_populate_record_object(input: JsonbInput) -> bool {
+#[doc(hidden)]
+pub fn json_populate_record_object(input: JsonbInput) -> bool {
     json_populate_kind(input) == 6
 }
 
-pub(crate) fn json_populate_text(input: JsonbInput, quoted: bool, utf8: bool) -> TextValue {
+#[doc(hidden)]
+pub fn json_populate_text(input: JsonbInput, quoted: bool, utf8: bool) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let JsonbInput::Unknown = input { unresolved_flavor = 1; };
     if let JsonbInput::Unimplemented = input { unresolved_flavor = 2; };
@@ -49,7 +52,8 @@ pub(crate) fn json_populate_text(input: JsonbInput, quoted: bool, utf8: bool) ->
     text_unresolved(resolution_context(unresolved_flavor))
 }
 
-pub(crate) fn json_populate_jsonb(input: JsonbInput, utf8: bool) -> JsonbValue {
+#[doc(hidden)]
+pub fn json_populate_jsonb(input: JsonbInput, utf8: bool) -> JsonbValue {
     if let JsonbInput::Jsonb(value) = input {
         if value.nodes[value.root].kind == 0 {
             return JsonbValue::Null;
@@ -60,7 +64,8 @@ pub(crate) fn json_populate_jsonb(input: JsonbInput, utf8: bool) -> JsonbValue {
     jsonb_from_text_context(text, utf8)
 }
 
-pub(crate) fn json_populate_scalar_text(
+#[doc(hidden)]
+pub fn json_populate_scalar_text(
     input: JsonbInput,
     quoted: bool,
     container: i32,
@@ -85,7 +90,8 @@ pub(crate) fn json_populate_scalar_text(
     json_populate_text(input, quoted, utf8)
 }
 
-pub(crate) fn json_populate_hard_error(input: CheckOutcome, result: CheckOutcome) -> CheckOutcome {
+#[doc(hidden)]
+pub fn json_populate_hard_error(input: CheckOutcome, result: CheckOutcome) -> CheckOutcome {
     if let CheckOutcome::Error(_) = input {
         return input;
     };
@@ -95,11 +101,13 @@ pub(crate) fn json_populate_hard_error(input: CheckOutcome, result: CheckOutcome
     input
 }
 
-pub(crate) fn json_populate_begin_hard() -> CheckOutcome {
+#[doc(hidden)]
+pub fn json_populate_begin_hard() -> CheckOutcome {
     CheckOutcome::True
 }
 
-pub(crate) fn json_populate_unavailable(input: JsonbInput, domain: bool) -> ArrayElement {
+#[doc(hidden)]
+pub fn json_populate_unavailable(input: JsonbInput, domain: bool) -> ArrayElement {
     let mut unresolved_flavor: i32 = 0;
     if let JsonbInput::Unknown = input { unresolved_flavor = 1; };
     if let JsonbInput::Unimplemented = input { unresolved_flavor = 2; };

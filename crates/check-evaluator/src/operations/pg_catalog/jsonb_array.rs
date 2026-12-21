@@ -18,7 +18,8 @@ fn jsonb_array_node(child: usize) -> JsonbNode {
     }
 }
 
-pub(crate) fn jsonb_array_input_value(input: JsonbArrayInputPayload) -> JsonbValue {
+#[doc(hidden)]
+pub fn jsonb_array_input_value(input: JsonbArrayInputPayload) -> JsonbValue {
     let mut dimensions: Vec<ArrayDimension> = Vec::new();
     let mut dimension: usize = 0;
     while dimension < input.dimensions.len() {
@@ -120,7 +121,8 @@ pub(crate) fn jsonb_array_input_value(input: JsonbArrayInputPayload) -> JsonbVal
     flat
 }
 
-pub(crate) fn jsonb_array_key_input(input: ArrayValue) -> JsonbInput {
+#[doc(hidden)]
+pub fn jsonb_array_key_input(input: ArrayValue) -> JsonbInput {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
     if let ArrayValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -139,7 +141,8 @@ pub(crate) fn jsonb_array_key_input(input: ArrayValue) -> JsonbInput {
     jsonb_input_from_jsonb(marker)
 }
 
-pub(crate) fn jsonb_array_value_input(input: ArrayValue, converted: JsonbValue) -> JsonbInput {
+#[doc(hidden)]
+pub fn jsonb_array_value_input(input: ArrayValue, converted: JsonbValue) -> JsonbInput {
     if let ArrayValue::Error(error) = input {
         return JsonbInput::Error(error);
     };

@@ -18,11 +18,13 @@ pub enum JsonPopulatePlan {
     Value(JsonPopulateState),
 }
 
-pub(crate) fn make_json_populate_plan(input: JsonPopulateState) -> JsonPopulatePlan {
+#[doc(hidden)]
+pub fn make_json_populate_plan(input: JsonPopulateState) -> JsonPopulatePlan {
     JsonPopulatePlan::Value(input)
 }
 
-pub(crate) fn prepare_json_populate(
+#[doc(hidden)]
+pub fn prepare_json_populate(
     base: CompositeValue,
     input: JsonbInput,
     type_name: &str,
@@ -130,7 +132,8 @@ pub(crate) fn prepare_json_populate(
     }
 }
 
-pub(crate) fn json_populate_select(input: JsonPopulateState, name: &str) -> JsonPopulateState {
+#[doc(hidden)]
+pub fn json_populate_select(input: JsonPopulateState, name: &str) -> JsonPopulateState {
     if input.status != CheckOutcome::True || input.active == false {
         return input;
     };
@@ -198,33 +201,40 @@ pub(crate) fn json_populate_select(input: JsonPopulateState, name: &str) -> Json
     }
 }
 
-pub(crate) fn json_populate_should_convert(input: &JsonPopulateState) -> bool {
+#[doc(hidden)]
+pub fn json_populate_should_convert(input: &JsonPopulateState) -> bool {
     input.status == CheckOutcome::True && input.active && input.convert
 }
 
-pub(crate) fn json_populate_current(input: &JsonPopulateState) -> JsonbInput {
+#[doc(hidden)]
+pub fn json_populate_current(input: &JsonPopulateState) -> JsonbInput {
     input.current.clone()
 }
 
-pub(crate) fn json_populate_base_current(input: &JsonPopulateState) -> CompositeValue {
+#[doc(hidden)]
+pub fn json_populate_base_current(input: &JsonPopulateState) -> CompositeValue {
     let index = make_int4_value(input.position);
     let field = composite_field_at(input.base.clone(), index);
     array_element_to_composite(field)
 }
 
-pub(crate) fn json_populate_nested_hard(input: &JsonPopulateState) -> CheckOutcome {
+#[doc(hidden)]
+pub fn json_populate_nested_hard(input: &JsonPopulateState) -> CheckOutcome {
     input.hard.clone()
 }
 
-pub(crate) fn json_populate_domain_ready(input: &JsonPopulateState) -> bool {
+#[doc(hidden)]
+pub fn json_populate_domain_ready(input: &JsonPopulateState) -> bool {
     input.active && input.status == CheckOutcome::True && input.position == input.count
 }
 
-pub(crate) fn json_populate_domain_value(input: &JsonPopulateState) -> CompositeValue {
+#[doc(hidden)]
+pub fn json_populate_domain_value(input: &JsonPopulateState) -> CompositeValue {
     input.output.clone()
 }
 
-pub(crate) fn json_populate_accept_domain(
+#[doc(hidden)]
+pub fn json_populate_accept_domain(
     input: JsonPopulateState,
     output: CompositeValue,
     hard: CheckOutcome,
@@ -259,7 +269,8 @@ pub(crate) fn json_populate_accept_domain(
     }
 }
 
-pub(crate) fn json_populate_accept(
+#[doc(hidden)]
+pub fn json_populate_accept(
     input: JsonPopulateState,
     field: ArrayElement,
     hard: CheckOutcome,
@@ -300,7 +311,8 @@ pub(crate) fn json_populate_accept(
     }
 }
 
-pub(crate) fn finish_json_populate(input: JsonPopulateState) -> CompositeValue {
+#[doc(hidden)]
+pub fn finish_json_populate(input: JsonPopulateState) -> CompositeValue {
     let mut unresolved_flavor: i32 = 0;
     if input.status == CheckOutcome::Unknown { unresolved_flavor = 1; };
     if input.status == CheckOutcome::Unimplemented { unresolved_flavor = 2; };
@@ -321,7 +333,8 @@ pub(crate) fn finish_json_populate(input: JsonPopulateState) -> CompositeValue {
     input.output
 }
 
-pub(crate) fn json_populate_guard(
+#[doc(hidden)]
+pub fn json_populate_guard(
     input: JsonPopulateState,
     flag: BoolValue,
     safe: bool,

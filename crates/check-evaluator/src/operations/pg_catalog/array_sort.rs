@@ -75,7 +75,8 @@ fn array_sort_status(state: i32, error: OptionalSqlError) -> ArraySortPayload {
     array_sort_payload(value, state, error, false, false)
 }
 
-pub(crate) fn prepare_array_sort(
+#[doc(hidden)]
+pub fn prepare_array_sort(
     input: ArrayValue,
     descending: BoolValue,
     nulls_first: BoolValue,
@@ -136,7 +137,8 @@ pub(crate) fn prepare_array_sort(
     array_sort_status(deferred_state, OptionalSqlError::None)
 }
 
-pub(crate) fn array_sort_continues(input: &ArraySortPayload) -> bool {
+#[doc(hidden)]
+pub fn array_sort_continues(input: &ArraySortPayload) -> bool {
     input.state == 1
 }
 
@@ -155,7 +157,8 @@ fn array_sort_end(input: &ArraySortPayload) -> i32 {
     value as i32
 }
 
-pub(crate) fn array_sort_needs_pair(input: &ArraySortPayload) -> bool {
+#[doc(hidden)]
+pub fn array_sort_needs_pair(input: &ArraySortPayload) -> bool {
     if input.state != 1 {
         return false;
     };
@@ -165,7 +168,8 @@ pub(crate) fn array_sort_needs_pair(input: &ArraySortPayload) -> bool {
     input.left < array_sort_middle(input) && input.right < array_sort_end(input)
 }
 
-pub(crate) fn array_sort_pair_continues(
+#[doc(hidden)]
+pub fn array_sort_pair_continues(
     input: &ArraySortPayload,
     index: Int4Value,
     compared: Int4Value,
@@ -179,7 +183,8 @@ pub(crate) fn array_sort_pair_continues(
     false
 }
 
-pub(crate) fn array_sort_element_at(
+#[doc(hidden)]
+pub fn array_sort_element_at(
     input: &ArraySortPayload,
     index: Int4Value,
     right: bool,
@@ -211,7 +216,8 @@ pub(crate) fn array_sort_element_at(
     array_element_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn array_sort_cell_pair(
+#[doc(hidden)]
+pub fn array_sort_cell_pair(
     input: &ArraySortPayload,
     left: ArrayElement,
     right: ArrayElement,
@@ -232,7 +238,8 @@ pub(crate) fn array_sort_cell_pair(
     compared
 }
 
-pub(crate) fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> ArraySortPayload {
+#[doc(hidden)]
+pub fn array_sort_step(input: ArraySortPayload, compared: Int4Value) -> ArraySortPayload {
     let middle = array_sort_middle(&input);
     let end = array_sort_end(&input);
     let required = array_sort_needs_pair(&input);
@@ -660,7 +667,8 @@ fn array_sort_same_element(left: ArrayElement, right: ArrayElement) -> bool {
     false
 }
 
-pub(crate) fn finish_array_sort(input: ArraySortPayload) -> ArrayValue {
+#[doc(hidden)]
+pub fn finish_array_sort(input: ArraySortPayload) -> ArrayValue {
     let unresolved_flavor: i32 = 0;
     if input.state == -2 {
         let pending_error = input.error;

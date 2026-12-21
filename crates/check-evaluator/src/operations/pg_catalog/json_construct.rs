@@ -130,7 +130,8 @@ fn json_build(input: JsonbArguments, object: bool, utf8: bool) -> JsonValue {
     json_build_layout(input, object, utf8, false, false)
 }
 
-pub(crate) fn json_array_value_input(input: ArrayValue, converted: JsonValue) -> JsonbInput {
+#[doc(hidden)]
+pub fn json_array_value_input(input: ArrayValue, converted: JsonValue) -> JsonbInput {
     if let ArrayValue::Error(error) = input {
         return JsonbInput::Error(error);
     };
@@ -156,7 +157,8 @@ pub fn sql__pg_catalog__json_build_object__nqz6() -> JsonValue {
     make_json_value("{}")
 }
 
-pub(crate) fn prepare_json_record_pending(
+#[doc(hidden)]
+pub fn prepare_json_record_pending(
     input: CompositeValue,
     pretty: BoolValue,
 ) -> JsonRecordInputPayload {
@@ -209,7 +211,8 @@ pub(crate) fn prepare_json_record_pending(
     }
 }
 
-pub(crate) fn json_record_layout_matches(
+#[doc(hidden)]
+pub fn json_record_layout_matches(
     input: &JsonRecordInputPayload,
     type_name: &str,
     count: i32,
@@ -218,7 +221,8 @@ pub(crate) fn json_record_layout_matches(
     input.state == 3 && input.type_name.as_str() == type_name && input.fields.len() == expected
 }
 
-pub(crate) fn select_json_record_layout(
+#[doc(hidden)]
+pub fn select_json_record_layout(
     input: JsonRecordInputPayload,
     type_name: &str,
     count: i32,
@@ -265,13 +269,15 @@ fn json_record_conversion_stopped(input: &JsonRecordInputPayload) -> bool {
     false
 }
 
-pub(crate) fn json_record_has_field(input: &JsonRecordInputPayload) -> bool {
+#[doc(hidden)]
+pub fn json_record_has_field(input: &JsonRecordInputPayload) -> bool {
     input.state == 1
         && input.position < input.fields.len()
         && json_record_conversion_stopped(input) == false
 }
 
-pub(crate) fn json_record_field(input: &JsonRecordInputPayload) -> ArrayElement {
+#[doc(hidden)]
+pub fn json_record_field(input: &JsonRecordInputPayload) -> ArrayElement {
     let unresolved_flavor: i32 = 0;
     if json_record_has_field(input) {
         return input.fields[input.position].clone();
@@ -279,7 +285,8 @@ pub(crate) fn json_record_field(input: &JsonRecordInputPayload) -> ArrayElement 
     array_element_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn append_json_record(
+#[doc(hidden)]
+pub fn append_json_record(
     input: JsonRecordInputPayload,
     name: &str,
     value: JsonbInput,
@@ -342,7 +349,8 @@ fn json_record_value(input: JsonRecordInputPayload, pretty: BoolValue, utf8: boo
     json_build_layout(batch, true, utf8, true, spaced)
 }
 
-pub(crate) fn json_record_input(input: JsonRecordInputPayload, utf8: bool) -> JsonbInput {
+#[doc(hidden)]
+pub fn json_record_input(input: JsonRecordInputPayload, utf8: bool) -> JsonbInput {
     if input.state == -2 {
         let pending_error = input.error;
         if let OptionalSqlError::Error(error) = pending_error {
@@ -358,7 +366,8 @@ pub(crate) fn json_record_input(input: JsonRecordInputPayload, utf8: bool) -> Js
     jsonb_input_from_json(converted)
 }
 
-pub(crate) fn jsonb_record_input(input: JsonRecordInputPayload) -> JsonbInput {
+#[doc(hidden)]
+pub fn jsonb_record_input(input: JsonRecordInputPayload) -> JsonbInput {
     if input.state == -2 {
         let pending_error = input.error;
         if let OptionalSqlError::Error(error) = pending_error {
@@ -374,7 +383,8 @@ pub(crate) fn jsonb_record_input(input: JsonRecordInputPayload) -> JsonbInput {
     jsonb_input_from_jsonb(converted)
 }
 
-pub(crate) fn json_record_opaque_input(input: ArrayElement) -> JsonbInput {
+#[doc(hidden)]
+pub fn json_record_opaque_input(input: ArrayElement) -> JsonbInput {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = input { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = input { unresolved_flavor = 2; };
@@ -387,7 +397,8 @@ pub(crate) fn json_record_opaque_input(input: ArrayElement) -> JsonbInput {
     jsonb_input_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn json_record_key_input(input: CompositeValue) -> JsonbInput {
+#[doc(hidden)]
+pub fn json_record_key_input(input: CompositeValue) -> JsonbInput {
     let mut unresolved_flavor: i32 = 0;
     if let CompositeValue::Unknown = input { unresolved_flavor = 1; };
     if let CompositeValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -406,7 +417,8 @@ pub(crate) fn json_record_key_input(input: CompositeValue) -> JsonbInput {
     jsonb_input_from_jsonb(marker)
 }
 
-pub(crate) fn finish_json_record_plan(input: JsonRecordInputPayload) -> JsonRecordInputPlan {
+#[doc(hidden)]
+pub fn finish_json_record_plan(input: JsonRecordInputPayload) -> JsonRecordInputPlan {
     JsonRecordInputPlan::Value(input)
 }
 

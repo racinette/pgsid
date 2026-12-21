@@ -174,7 +174,8 @@ fn multirange_text_advance(input: MultirangeTextPayload) -> MultirangeTextPayloa
 }
 
 // Cursor states -1 and -3 hold an unresolved text or member that is Unknown or Unimplemented.
-pub(crate) fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload {
+#[doc(hidden)]
+pub fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload {
     let characters: Vec<char> = Vec::new();
     let ranges: Vec<RangeValue> = Vec::new();
     let mut unresolved_state: i32 = -1;
@@ -232,18 +233,21 @@ pub(crate) fn prepare_multirange_text(input: TextValue) -> MultirangeTextPayload
     initial
 }
 
-pub(crate) fn multirange_text_has_member(input: &MultirangeTextPayload) -> bool {
+#[doc(hidden)]
+pub fn multirange_text_has_member(input: &MultirangeTextPayload) -> bool {
     input.state == 1
 }
 
-pub(crate) fn multirange_text_member(input: &MultirangeTextPayload) -> TextValue {
+#[doc(hidden)]
+pub fn multirange_text_member(input: &MultirangeTextPayload) -> TextValue {
     if input.state == 1 {
         return TextValue::Value(input.member.clone());
     };
     TextValue::Null
 }
 
-pub(crate) fn append_multirange_text(
+#[doc(hidden)]
+pub fn append_multirange_text(
     input: MultirangeTextPayload,
     member: RangeValue,
 ) -> MultirangeTextPayload {
@@ -281,7 +285,8 @@ pub(crate) fn append_multirange_text(
     )
 }
 
-pub(crate) fn finish_multirange_text(
+#[doc(hidden)]
+pub fn finish_multirange_text(
     input: MultirangeTextPayload,
     type_name: &str,
     range_type: &str,
@@ -319,7 +324,8 @@ pub(crate) fn finish_multirange_text(
     typed
 }
 
-pub(crate) fn finish_multirange_stored_text(
+#[doc(hidden)]
+pub fn finish_multirange_stored_text(
     input: MultirangeTextPayload,
     type_name: &str,
     range_type: &str,

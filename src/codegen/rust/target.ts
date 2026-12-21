@@ -134,12 +134,9 @@ export function createRustCodegenTarget(
                   config,
                   input.relations,
                   input.domains,
-                  // Queries are rendered apart, so the values module holds whatever they may name.
+                  // Queries are rendered apart, so the project's module holds what they name.
                   queries
-                    ? {
-                        evaluator: true,
-                        unions: rustDimensionUnions(config, input.declaredDimensions),
-                      }
+                    ? { unions: rustDimensionUnions(config, input.declaredDimensions) }
                     : undefined,
                   queries && Array.isArray(root)
                     ? rustParameterReads(

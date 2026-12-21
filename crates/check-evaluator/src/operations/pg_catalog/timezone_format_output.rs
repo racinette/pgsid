@@ -1,4 +1,5 @@
-pub(crate) fn format_accept_timezone(
+#[doc(hidden)]
+pub fn format_accept_timezone(
     input: TextFormatState,
     value: TextValue,
     original: ArrayElement,

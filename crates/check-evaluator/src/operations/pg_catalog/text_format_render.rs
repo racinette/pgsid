@@ -135,7 +135,8 @@ fn format_accept_with_bounds(
     }
 }
 
-pub(crate) fn format_before_argument(
+#[doc(hidden)]
+pub fn format_before_argument(
     input: TextFormatState,
     nullness: BoolValue,
     quote_all: i32,
@@ -176,7 +177,8 @@ pub(crate) fn format_before_argument(
     }
 }
 
-pub(crate) fn format_accept(
+#[doc(hidden)]
+pub fn format_accept(
     input: TextFormatState,
     value: TextValue,
     quote_all: i32,
@@ -189,7 +191,8 @@ pub(crate) fn format_accept(
     format_accept_with_bounds(input, value, quote_all, facts)
 }
 
-pub(crate) fn format_accept_typed(
+#[doc(hidden)]
+pub fn format_accept_typed(
     input: TextFormatState,
     value: TextValue,
     original: ArrayElement,

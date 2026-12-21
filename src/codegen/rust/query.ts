@@ -958,7 +958,11 @@ function writeChecks(
   // takes an array's nested vectors whatever their depth.
   const typeRead = (number: number, oid: number): RustExpression => {
     const reader = (value: RustExpression) =>
-      rust.call(pgsid('parameters', `read_${oid}`), rust.string(name(number)), value)
+      rust.call(
+        rust.expressionPath(...values(context, 'parameters'), `read_${oid}`),
+        rust.string(name(number)),
+        value,
+      )
     const type = parameters[number - 1]!.type
     const inner = optional(number) && type.kind === 'path' ? type.generics![0]! : type
     const named = inner.kind === 'path' ? inner.path.at(-1)! : ''

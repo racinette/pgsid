@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import {
@@ -265,6 +266,7 @@ describe('generated types for relations named after built-in types', () => {
     await writeFile(join(root, 'schema.sql'), migration)
     await writeFile(join(root, 'queries/q.sql'), queries)
     await writeFile(join(root, 'go.mod'), 'module example.com/names\n\ngo 1.22\n')
+    await writeRuntimeDependency(root)
     await writeFile(
       join(root, 'pgsid.yaml'),
       `migrations: [{ tool: sql, paths: [schema.sql] }]
@@ -351,13 +353,13 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
 
     const rustSchema = await read('rust/schema/public.rs')
     expect(field(rustSchema, 'pub struct Bigint {', 'n')).toBe('pub n: i64,')
-    expect(field(rustSchema, 'pub struct Date {', 'd')).toBe('pub d: super::pgsid::Date,')
+    expect(field(rustSchema, 'pub struct Date {', 'd')).toBe('pub d: ::pgsid::Date,')
     expect(field(rustSchema, 'pub struct Uses {', 'rowd')).toBe(
       'pub rowd: ::core::option::Option<row_types::Date>,',
     )
     const rustQuery = await read('rust/queries/q.rs')
     expect(field(rustQuery, 'pub struct QRow {', 'n')).toBe('pub n: i64,')
-    expect(field(rustQuery, 'pub struct QRow {', 'c1')).toBe('pub c1: crate::db::pgsid::Date,')
+    expect(field(rustQuery, 'pub struct QRow {', 'c1')).toBe('pub c1: ::pgsid::Date,')
   }, 180_000)
 
   it('takes the row type where the search path puts its schema before pg_catalog', async () => {
@@ -403,9 +405,7 @@ SELECT $1::date AS v;
     expect(field(rustQuery, 'pub struct PRow {', 'v')).toBe(
       'pub v: ::core::option::Option<crate::db::public::row_types::Date>,',
     )
-    expect(field(rustQuery, 'pub struct QRow {', 'real_d')).toBe(
-      'pub real_d: crate::db::pgsid::Date,',
-    )
+    expect(field(rustQuery, 'pub struct QRow {', 'real_d')).toBe('pub real_d: ::pgsid::Date,')
     const goQuery = await read('go/queries/q/q.go')
     expect(field(goQuery, 'type QRow struct', 'RealD')).toMatch(/^RealD\s+pgsid\.Date\s/u)
     expect(field(await read('go/queries/q/p.go'), 'type PRow struct', 'V')).toMatch(/^V\s+\*any\s/u)

@@ -33,6 +33,8 @@ import {
   rustRowTypeDeclared,
   rustRowTypeModule,
   rustRowTypeRelations,
+  rustProjectPath,
+  rustRuntime,
   rustSchemaModule,
   rustTypeIsCopy,
   rustValues,
@@ -775,7 +777,7 @@ export function literalItems(
     text ? rust.string(value) : rust.number(value)
   const self = rust.path(name)
   const baseType: RustExpression = domain
-    ? rust.call(rust.expressionPath('super', 'pgsid', 'domain_base'), rust.ident('ty'))
+    ? rust.call(rust.expressionPath(...rustRuntime, 'domain_base'), rust.ident('ty'))
     : rust.ident('ty')
   const fromSql: RustType = {
     kind: 'path',
@@ -1010,6 +1012,7 @@ function tableItems(
         checks.group,
         {
           values: rustValuesPath(context),
+          checks: rustProjectPath(context, 'checks'),
           catalog,
           containers: checks.plan.containers,
           enumType: (schema, enumName) => rustDeclaredType(schema, enumName, context),
@@ -1170,7 +1173,7 @@ function tableItems(
   ]
 }
 
-// The values module's path from the code.
+// The runtime crate's path, where its values are.
 const rustValuesPath = (context: RustTypeContext): string[] =>
   (rustValues(context, 'x') as { path: string[] }).path.slice(0, -1)
 
@@ -1225,9 +1228,9 @@ function parameterReaders(
   context: RustTypeContext,
 ): RustItem[] {
   const values = rustValuesPath(context)
-  const valueExpression = (...segments: string[]): RustExpression => ({
+  const checksExpression = (...segments: string[]): RustExpression => ({
     kind: 'path',
-    path: [...values, ...segments],
+    path: rustProjectPath(context, 'checks', ...segments),
   })
   const deref = (value: RustExpression): RustExpression => ({
     kind: 'unary',
@@ -1264,6 +1267,7 @@ function parameterReaders(
     const { read, fault } = rustInputReadings(
       {
         values,
+        checks: rustProjectPath(context, 'checks'),
         catalog,
         containers: checkPlan.containers,
         enumType: (schema, name) => rustDeclaredType(schema, name, context),
@@ -1308,7 +1312,7 @@ function parameterReaders(
         body: [
           rust.return(
             rust.call(
-              valueExpression('evaluator', 'checks', 'parameter_reading'),
+              checksExpression('parameter_reading'),
               rust.ident('parameter'),
               rust.ref_(rust.ident('value')),
               {
@@ -1322,10 +1326,7 @@ function parameterReaders(
                         rust.return(fault(input, input.rustType, rust.ident('reading'))),
                       ],
                     }
-                  : rust.call(
-                      rust.stdValue('Some'),
-                      valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
-                    ),
+                  : rust.call(rust.stdValue('Some'), checksExpression('Fault', 'Unsupported')),
               },
             ),
           ),
@@ -1462,6 +1463,7 @@ export function renderRustSchemaArtifacts(
                   group,
                   {
                     values: rustValuesPath(context),
+                    checks: rustProjectPath(context, 'checks'),
                     catalog,
                     containers: checkPlan.containers,
                     enumType: (schema, enumName) => rustDeclaredType(schema, enumName, context),
@@ -1541,12 +1543,11 @@ export function renderRustSchemaArtifacts(
             name: rustSchemaModule(schema, { modules }),
             visibility: 'pub',
           })),
-          // The binding: the project's settings, and the runtime's members that take them. The
-          // runtime is the values module here.
+          // The binding: the project's settings, and the runtime's members that take them.
           ...rustBindingItems({
             version: generatorVersion(),
             settings: config?.sql.codegen?.checks ?? {},
-            runtime: ['pgsid'],
+            runtime: rustRuntime,
             members: bindingManifest().members,
           }),
         ],
@@ -1569,7 +1570,7 @@ export function renderRustSchemaArtifacts(
         const checks = checkPlan.module()
         return {
           ...needs,
-          ...(checks ? { checks } : {}),
+          ...(checks ? { checks: checks.items } : {}),
           ...(parameters.length ? { parameters } : {}),
         }
       })(),

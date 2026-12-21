@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { PGlite } from '@electric-sql/pglite'
 import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -462,6 +463,7 @@ sql:
 
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pgsid-codegen-defects-'))
+    await writeRuntimeDependency(root)
     await mkdir(join(root, 'expressions'))
     await writeFile(
       join(root, 'schema.sql'),
@@ -572,6 +574,7 @@ sql:
 
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pgsid-codegen-defects-'))
+    await writeRuntimeDependency(root)
     await mkdir(join(root, 'queries'))
     await mkdir(join(root, 'expressions'))
     await writeFile(

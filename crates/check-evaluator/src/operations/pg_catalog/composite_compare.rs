@@ -145,7 +145,8 @@ pub fn record_comparison_pair(
     array_comparison_pair(left, right, equality)
 }
 
-pub(crate) fn record_comparison_ready(input: &ArrayComparisonPayload) -> bool {
+#[doc(hidden)]
+pub fn record_comparison_ready(input: &ArrayComparisonPayload) -> bool {
     input.state == 1
 }
 
@@ -156,7 +157,8 @@ pub fn record_invalid_collation() -> Int4Value {
     ))
 }
 
-pub(crate) fn finish_record_comparison(
+#[doc(hidden)]
+pub fn finish_record_comparison(
     input: &ArrayComparisonPayload,
     result: Int4Value,
 ) -> Int4Value {

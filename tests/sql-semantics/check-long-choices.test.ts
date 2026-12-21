@@ -40,7 +40,7 @@ const rowCompare = (count: number) =>
 const outputs = {
   typescript: 'generated/schema/pgsid/evaluator/checks.ts',
   go: 'generated/go/schema/public/internal/evaluator/checks.go',
-  rust: 'rust/src/db/pgsid/evaluator/checks.rs',
+  rust: 'rust/src/db/pgsid/checks.rs',
 } as const
 
 async function project(check: string, name: string): Promise<string> {

@@ -3,21 +3,21 @@
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
 /// Reads a parameter of text as the server's input reads it.
-pub fn read_25(parameter: &'static str, value: super::super::pgsid::CheckValue<&::std::string::String>) -> ::core::result::Result<bool, super::super::pgsid::QueryError> {
-    super::super::pgsid::evaluator::checks::parameter_reading(parameter, &value, || {
-        let reading = super::super::pgsid::evaluator::checks::read(&value, super::super::pgsid::evaluator::checkruntime::TextValue::Unknown, super::super::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::super::pgsid::evaluator::checks::text_value(value, false));
-        super::super::pgsid::evaluator::checks::text_fault(&reading)
+pub fn read_25(parameter: &'static str, value: ::pgsid::CheckValue<&::std::string::String>) -> ::core::result::Result<bool, ::pgsid::QueryError> {
+    super::super::pgsid::checks::parameter_reading(parameter, &value, || {
+        let reading = super::super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::TextValue::Unknown, ::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::super::pgsid::checks::text_value(value, false));
+        super::super::pgsid::checks::text_fault(&reading)
     })
 }
 
 /// Reads a parameter of jsonb as the server's input reads it.
-pub fn read_3802(parameter: &'static str, value: super::super::pgsid::CheckValue<&super::super::pgsid::Json>) -> ::core::result::Result<bool, super::super::pgsid::QueryError> {
-    super::super::pgsid::evaluator::checks::parameter_reading(parameter, &value, || {
-        let reading = super::super::pgsid::evaluator::checks::read(&value, super::super::pgsid::evaluator::checkruntime::JsonbValue::Unknown, super::super::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::super::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::super::pgsid::evaluator::checks::text(value.text(), false), false));
+pub fn read_3802(parameter: &'static str, value: ::pgsid::CheckValue<&::pgsid::Json>) -> ::core::result::Result<bool, ::pgsid::QueryError> {
+    super::super::pgsid::checks::parameter_reading(parameter, &value, || {
+        let reading = super::super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::super::pgsid::checks::text(value.text(), false), false));
         match &reading {
-            super::super::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::super::pgsid::evaluator::checks::Fault::Error(error.clone())),
-            super::super::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::super::pgsid::evaluator::checks::Fault::Database),
-            super::super::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::super::pgsid::evaluator::checks::Fault::Unsupported),
+            ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Error(error.clone())),
+            ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Database),
+            ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Unsupported),
             _ => ::core::option::Option::None,
         }
     })

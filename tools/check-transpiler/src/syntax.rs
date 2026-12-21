@@ -676,7 +676,13 @@ pub fn check(file: &syn::File) -> Result {
                 }
             }
             Item::Fn(node) => {
-                no_attrs(&node.attrs)?;
+                if node
+                    .attrs
+                    .iter()
+                    .any(|attribute| !crate::validate::doc_hidden(attribute))
+                {
+                    return Err("attributes are outside the syntax subset".into());
+                }
                 let sig = &node.sig;
                 if sig.asyncness.is_some()
                     || sig.constness.is_some()

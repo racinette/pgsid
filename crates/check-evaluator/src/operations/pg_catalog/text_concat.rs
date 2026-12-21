@@ -163,7 +163,8 @@ pub fn concat_before_argument(
     result
 }
 
-pub(crate) fn concat_should_render(input: &TextConcatState) -> bool {
+#[doc(hidden)]
+pub fn concat_should_render(input: &TextConcatState) -> bool {
     input.status == CheckOutcome::True && input.ready
 }
 
@@ -191,7 +192,8 @@ pub fn concat_after_argument(input: TextConcatState, rendered: TextValue) -> Tex
     concat_append(state, rendered)
 }
 
-pub(crate) fn concat_array_element_nullness(
+#[doc(hidden)]
+pub fn concat_array_element_nullness(
     input: &ArrayOutputPayload,
     element: ArrayElement,
 ) -> BoolValue {
