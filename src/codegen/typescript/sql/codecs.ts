@@ -375,24 +375,6 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
   return codec.kind === 'range' ? range : `(${range})[]`
 }
 
-export const typescriptCodecNames = (codec: TypescriptCodec, direction: 'decode' | 'encode') => {
-  const names = new Set<string>()
-  const visit = (item: TypescriptCodec) => {
-    if (item.kind === 'scalar') names.add(`${direction}${item.name}`)
-    else if (item.kind === 'composite') {
-      names.add(`${direction}Composite`)
-      for (const field of item.fields) visit(field.codec)
-    } else {
-      names.add(
-        `${direction}${item.kind === 'array' ? 'Array' : item.kind === 'range' ? 'Range' : 'Multirange'}`,
-      )
-      visit(item.element)
-    }
-  }
-  visit(codec)
-  return names
-}
-
 // How the server's input reads the text the generated code sends for a parameter of a described
 // type: refusing nothing that encoder sends; refusing an integer outside a range, with the type the
 // message names; as an identifier, which uint32in_subr reads; as a float4 or a uuid; as an enum's

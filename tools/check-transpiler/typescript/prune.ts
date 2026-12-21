@@ -373,6 +373,8 @@ export function pruneCheckTypescript(
 export function pruneDescribedCheckTypescript(
   files: readonly DescribedCheckTypescript[],
   consumers: readonly CheckTypescriptConsumer[],
+  // The files to write, where not every file reached is wanted: the others are still followed.
+  written?: ReadonlySet<string>,
 ): File[] {
   const paths = new Set(files.map((file) => file.path))
   const named = new Map(
@@ -412,6 +414,7 @@ export function pruneDescribedCheckTypescript(
     }
   }
   return files.flatMap((file) => {
+    if (written && !written.has(file.path)) return []
     const content = printed(file, kept, usedPaths.get(file.path)!)
     return content ? [{ path: file.path, content }] : []
   })

@@ -521,21 +521,6 @@ const columnKey = (column: DatabaseColumn): string =>
 export const goArrayUnionName = (dimensions: readonly number[]): string =>
   `Array${[...dimensions].sort((a, b) => a - b).join('Or')}`
 
-// The dimension counts a pgsid name is the array interface of, if it names one.
-export const goArrayUnionDimensions = (name: string): number[] | null => {
-  const match = /^Array(\d(?:Or\d)*)$/u.exec(name)
-  return match ? match[1]!.split('Or').map(Number) : null
-}
-
-// The dimension counts a type is the pgsid array interface of, if it is one.
-export const goArrayUnion = (type: GoExpression): number[] | null =>
-  type.kind === 'index' &&
-  type.left.kind === 'selector' &&
-  type.left.left.kind === 'ident' &&
-  type.left.left.name === 'pgsid'
-    ? goArrayUnionDimensions(type.left.name)
-    : null
-
 // A json or jsonb value is the pgsid package's container of its document, decoded as the type given.
 const jsonContainer = (resolved: ResolvedGoType, context?: GoTypeContext): ResolvedGoType => {
   if (!context?.nullsImportPath)

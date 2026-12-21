@@ -79,9 +79,12 @@ it.each(['typescript', 'go', 'rust'] as const)(
   'reads the evaluator %s needs, only for a project with checks',
   async (target) => {
     expect(await reads(target, '')).toEqual([])
+    // A generated project imports the evaluator in TypeScript and in Go, so a build reads what
+    // the evaluator declares and none of its text; generated Rust carries hand-written items the
+    // text holds.
     expect(await reads(target, 'CHECK (id > 0)')).toEqual([
       `check-evaluation/${target}.json.gz`,
-      `check-evaluation/${target}.txt.gz`,
+      ...(target === 'rust' ? [`check-evaluation/${target}.txt.gz`] : []),
     ])
     // The evaluator itself is neither parsed nor translated.
     expect([...parsed].filter((name) => name !== 'checks')).toEqual([])

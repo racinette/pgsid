@@ -134,7 +134,6 @@ export function renderTypescriptEvaluations(
     new Set([checksPath, ...files.map((file) => file.path)]),
     parses,
   )
-  const notices = checkTypescriptNotices(source)
   const evaluatorModules = files.map(
     (file) => [typescriptEvaluatorModule(file.path), file.path] as const,
   )
@@ -144,7 +143,7 @@ export function renderTypescriptEvaluations(
         ...headed(checks, new Map([[checksPath, checks.header]])),
         statements: checks.statements.map(packaged),
       },
-      ...files.map((file) => headed(file, notices)),
+      ...files.map((file) => ({ ...file, header: '' })),
     ],
     consumers
       ? consumers.map((consumer) => ({
@@ -157,6 +156,8 @@ export function renderTypescriptEvaluations(
             modules: new Map([[checksPath, checksPath]]),
           },
         ],
+    // The evaluator's own files are the package's, so only the evaluations are written.
+    new Set([checksPath]),
   )
   return withTypescriptEvaluatorModules(
     pruned.find((file) => file.path === checksPath)?.content ?? '',

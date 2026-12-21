@@ -2,7 +2,7 @@ import ts from 'typescript'
 import type { OutputLiterals } from '../../query/check-cases.js'
 import { exportModifier, factory, globalType, identifier } from './ast.js'
 import { encodeExpression } from './query.js'
-import { typescriptCodecNames, type TypescriptCodec } from './sql/codecs.js'
+import type { TypescriptCodec } from './sql/codecs.js'
 import { literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
@@ -27,15 +27,13 @@ const native: Readonly<Record<string, { codec: string; kind: ts.SyntaxKind; sche
   Text: { codec: 'Text', kind: ts.SyntaxKind.StringKeyword, schema: 'string' },
 }
 
-/** The schema of one parameter list or row, and the encoders its fields call. */
+/** The schema of one parameter list or row. */
 export function queryZodSchema(
   name: string,
   typeName: string,
   fields: readonly QueryZodField[],
   tuple: boolean,
-): { statement: ts.Statement; encoders: string[]; accepts: boolean } {
-  const encoders: string[] = []
-  let accepts = false
+): { statement: ts.Statement } {
   const field = (item: QueryZodField): ts.Expression => {
     if (item.alwaysNull) return z('null')
     let schema: ts.Expression
@@ -43,8 +41,6 @@ export function queryZodSchema(
     if (item.literals) schema = literalSchema(item.literals)
     else if (plain && item.base.kind === plain.kind) schema = nativeSchema(plain.schema)
     else {
-      accepts = true
-      encoders.push(...typescriptCodecNames(item.codec, 'encode'))
       const value = identifier('value')
       schema = factory.createCallExpression(
         factory.createPropertyAccessExpression(identifier('z'), 'custom'),
@@ -121,7 +117,5 @@ export function queryZodSchema(
         ts.NodeFlags.Const,
       ),
     ),
-    encoders,
-    accepts,
   }
 }

@@ -221,7 +221,8 @@ export function renderRustExpressionModule(
   // would send, read by the Rust type's FromSql as a query's row is. The support converting them
   // is written by hand and follows the expressions' functions.
   const support = rustExpressionSupport()
-  const roots = new Set<string>()
+  // The entries of the file's own checks its functions call.
+  const entries = new Set<string>()
   const items: RustItem[] = [
     { kind: 'use', path: [...rustRuntime, 'ExpressionError'].join('::') },
     { kind: 'use', path: [...rustRuntime, 'SqlError'].join('::') },
@@ -339,7 +340,7 @@ export function renderRustExpressionModule(
             `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
             queryId,
           )
-        for (const item of reading.roots) roots.add(item)
+        for (const entry of reading.entries) entries.add(entry)
         statements.push(
           ...reading.statements(
             variable,
@@ -356,8 +357,6 @@ export function renderRustExpressionModule(
           `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
           queryId,
         )
-      roots.add(reading.root)
-      for (const item of reading.roots) roots.add(item)
       const carried = rust.try(rust.call(rust.ident(reading.carrier), sent, ty))
       statements.push(
         rust.let(
@@ -383,7 +382,7 @@ export function renderRustExpressionModule(
       item: { inputs: readonly { name: string }[] },
       copied = false,
     ) => {
-      roots.add(`checks::${entryName}`)
+      entries.add(entryName)
       return rust.call(
         rust.expressionPath(...evaluatorPath('checks', entryName)),
         ...item.inputs.map((input) => {
@@ -720,9 +719,7 @@ export function renderRustExpressionModule(
       ...group.parts.evaluatorItems,
       ...group.parts.sharedDeclarations.flatMap((declaration) => declaration.items),
     ]),
-    [...roots].flatMap((item) =>
-      item.startsWith('checks::') ? [item.slice('checks::'.length)] : [],
-    ),
+    [...entries],
   )
   return {
     // A crate calls some of its expressions, so the rest are not reported as unused.
@@ -752,7 +749,6 @@ function receiving(
       through?: { root: string; arguments: RustExpression[] }
       root: string
       arguments: RustExpression[]
-      roots: string[]
     }
   | string {
   const valueName = rustValueName(rustType)
@@ -769,7 +765,6 @@ function receiving(
     if (typeof converting === 'string' || converting === null)
       return converting ?? `the evaluator cannot convert a ${type.name} parameter's text`
     return {
-      roots: [converting.root, ...converting.roots],
       carrier: 'expression_text',
       through: { root: converting.root, arguments: converting.arguments },
       root: `${input.module === 'operations' ? 'pg_catalog' : 'checkruntime'}::${input.callable}`,
@@ -791,18 +786,15 @@ function receiveFunction(
   context: CheckExecutionContext,
   modifier: number,
   whole = true,
-): { root: string; arguments: RustExpression[]; roots: string[] } | string {
+): { root: string; arguments: RustExpression[] } | string {
   const callable = builtinCallable(signature)
   if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog')
     return `a ${type.name} parameter is read by a function outside pg_catalog`
   const parameters = evaluatorParameters(callable.rustName)
   if (!parameters) return `the evaluator has no ${callable.name} to read a ${type.name} parameter`
   const arguments_: RustExpression[] = []
-  const roots: string[] = []
-  const runtime = (name: string, value: RustExpression): RustExpression => {
-    roots.push(`checkruntime::${name}`)
-    return rust.call(rust.expressionPath(...evaluatorPath('checkruntime', name)), value)
-  }
+  const runtime = (name: string, value: RustExpression): RustExpression =>
+    rust.call(rust.expressionPath(...evaluatorPath('checkruntime', name)), value)
   for (const parameter of parameters.slice(1)) {
     // A parameter is received with no type modifier and a record's column with its own, each
     // with its type's OID, as the server passes a type without an element type.
@@ -834,7 +826,7 @@ function receiveFunction(
       arguments_.push(rust.string(formatSqlTypeBe(enumTypeName(type))))
     else return `the evaluator's ${callable.name} takes ${parameter}, which no setting gives`
   }
-  return { root: `pg_catalog::${callable.rustName}`, arguments: arguments_, roots }
+  return { root: `pg_catalog::${callable.rustName}`, arguments: arguments_ }
 }
 
 // What a reader of a value inside a parameter needs: the types the statement reaches, the
@@ -848,7 +840,8 @@ interface ReaderContext {
 // The statements reading a value from the bytes `bytes`, as its type's receive function reads it,
 // into a binding named `variable` holding the evaluator's value of the type `valueType`.
 interface ValueReader {
-  roots: string[]
+  // The entries of the file's own checks the statements call.
+  entries: string[]
   statements: (variable: string, bytes: RustExpression) => RustStatement[]
 }
 
@@ -904,7 +897,7 @@ function valueReader(
     // The entry plans the domain's checks before it reads the value it is given, which fails it
     // first, as domain_recv's setup fails before the base type's receive function reads a byte.
     return {
-      roots: [...inner.roots, `checks::${entry}`],
+      entries: [...inner.entries, entry],
       statements: (variable, bytes) => [
         ...inner.statements(`${variable}_base`, bytes),
         rust.let(variable, evaluatorCall(`checks::${entry}`, rust.ident(`${variable}_base`))),
@@ -923,13 +916,7 @@ function valueReader(
     if (typeof item === 'string') return item
     const prefix = checkRustValuePrefix(elementType)
     return {
-      roots: [
-        ...item.roots,
-        'pg_catalog::array_receive_start',
-        'pg_catalog::array_receive_cells',
-        'pg_catalog::array_receive_finish',
-        `checkruntime::array_element_from_${prefix}`,
-      ],
+      entries: item.entries,
       statements: (variable, bytes) => {
         const plan = `${variable}_plan`,
           elements = `${variable}_elements`,
@@ -986,11 +973,7 @@ function valueReader(
       definition.fields.length !== type.fields.length
     )
       return `a ${type.name} record has dropped columns`
-    const roots = [
-      'pg_catalog::record_receive_start',
-      'pg_catalog::record_receive_cell',
-      'pg_catalog::record_receive_finish',
-    ]
+    const entries: string[] = []
     const columns: { reader: ValueReader; prefix: string }[] = []
     for (const [index, field] of type.fields.entries()) {
       const fieldType = described.get(field.type)
@@ -1002,11 +985,11 @@ function valueReader(
       const reader = valueReader(fieldType, fieldValueType, readers, declared.typeMod)
       if (typeof reader === 'string') return reader
       const prefix = checkRustValuePrefix(fieldValueType)
-      roots.push(...reader.roots, `checkruntime::array_element_from_${prefix}`)
+      entries.push(...reader.entries)
       columns.push({ reader, prefix })
     }
     return {
-      roots,
+      entries,
       statements: (variable, bytes) => {
         const plan = `${variable}_plan`,
           fields = `${variable}_fields`
@@ -1073,18 +1056,7 @@ function valueReader(
     if (!calls) return `the evaluator does not read a ${type.name} range`
     const prefix = checkRustValuePrefix(profile.elementType)
     return {
-      roots: [
-        ...bound.roots,
-        ...Object.entries(rangeEvaluatorModules)
-          .filter(([name]) => /^[a-z]/u.test(name))
-          .map(([name, module]) => `${module}::${name}`),
-        'pg_catalog::range_receive_start',
-        'pg_catalog::range_receive_bound',
-        'pg_catalog::range_receive_present',
-        'pg_catalog::range_receive_flags',
-        'pg_catalog::range_receive_finish',
-        `checkruntime::array_element_from_${prefix}`,
-      ],
+      entries: bound.entries,
       statements: (variable, bytes) => {
         const plan = `${variable}_plan`
         const ends = (['lower', 'upper'] as const).map((end) => ({
@@ -1143,21 +1115,11 @@ function valueReader(
     if (!profile || !range) return `the evaluator does not read a ${type.name} multirange`
     const member = valueReader(range, profile.rangeType, readers)
     if (typeof member === 'string') return member
-    const used: string[] = []
-    const support = rangeSupport(profile, readers.context, (name) => {
-      used.push(`checkruntime::${name}`)
-      return rust.expressionPath(...evaluatorPath('checkruntime', name))
-    })
+    const support = rangeSupport(profile, readers.context, (name) =>
+      rust.expressionPath(...evaluatorPath('checkruntime', name)),
+    )
     return {
-      roots: [
-        ...member.roots,
-        ...used,
-        'pg_catalog::multirange_receive_start',
-        'pg_catalog::array_receive_cells',
-        'pg_catalog::multirange_receive_finish',
-        'pg_catalog::multirange_construct_array_with_support',
-        'checkruntime::array_element_from_range',
-      ],
+      entries: member.entries,
       statements: (variable, bytes) => {
         const plan = `${variable}_plan`,
           members = `${variable}_members`,
@@ -1210,7 +1172,7 @@ function valueReader(
   const reading = receiveFunction(type.receive, type, readers.context, typeMod, whole)
   if (typeof reading === 'string') return reading
   return {
-    roots: [reading.root, ...reading.roots],
+    entries: [],
     statements: (variable, bytes) => [
       rust.let(variable, evaluatorCall(reading.root, bytes, ...reading.arguments)),
     ],

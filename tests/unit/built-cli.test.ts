@@ -36,6 +36,13 @@ it('generates the codegen project golden from the built command', async () => {
       .filter((path) => path.endsWith('.go'))
     expect(goFiles).not.toEqual([])
     expect(goFiles.filter((path) => !path.startsWith('_go/'))).toEqual([])
+    // The translated evaluator's text in TypeScript and in Go is what the runtime packages are
+    // written from; a generator names its declarations and writes none of them.
+    expect(
+      (await readdir(join(root, 'dist/check-evaluation'))).filter((name) =>
+        name.endsWith('.txt.gz'),
+      ),
+    ).toEqual(['rust.txt.gz'])
     const bundled = await readdir(join(root, 'dist/fresh-database'))
     expect(bundled.sort()).toEqual(
       (await readdir(join(repository, 'src/codegen/go/assets/fresh-database'))).sort(),

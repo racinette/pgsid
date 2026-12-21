@@ -78,13 +78,19 @@ export function readCheckEvaluatorTexts<Index>(name: string): {
     index: Index
     lengths: number[]
   }
-  const texts = unpacked(`${name}.txt.gz`)
+  // The texts are read with the first one asked for: a build that names the evaluator's
+  // declarations and writes none of them reads the index alone.
+  let texts: Buffer | undefined
   const ends: number[] = []
   let end = 0
   for (const length of lengths) ends.push((end += length))
   return {
     index,
     text: (position) =>
-      texts.toString('utf8', ends[position]! - lengths[position]!, ends[position]),
+      (texts ??= unpacked(`${name}.txt.gz`)).toString(
+        'utf8',
+        ends[position]! - lengths[position]!,
+        ends[position],
+      ),
   }
 }

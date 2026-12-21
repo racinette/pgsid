@@ -59,7 +59,6 @@ export const parseType = (source: string): ts.TypeNode => {
 }
 
 export const exportModifier = factory.createModifier(ts.SyntaxKind.ExportKeyword)
-export const readonlyModifier = factory.createModifier(ts.SyntaxKind.ReadonlyKeyword)
 export const asyncModifier = factory.createModifier(ts.SyntaxKind.AsyncKeyword)
 
 export const identifier = (name: string): ts.Identifier => {

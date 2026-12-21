@@ -98,8 +98,6 @@ type EvaluatorIndex = {
   notices: string[]
   modules: { name: string; dependencies: readonly string[]; items: IndexedItem[] }[]
   checkInputs: IndexedItem[]
-  // The evaluator items the expression support names, by their path from the evaluator's root.
-  expressionSupport: { roots: string[] }
 }
 
 const declarations = (items: readonly OutlinedItem[]): Map<string, string> =>
@@ -127,11 +125,7 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
   const [checkInputs, expressionSupport] = ['check-inputs.rs', 'expression-support.rs'].map(
     (name) => readFileSync(new URL(`./assets/${name}`, import.meta.url), 'utf8'),
   ) as [string, string]
-  const outlined = outlineRustSources([
-    ...files.map((file) => file.source),
-    checkInputs,
-    expressionSupport,
-  ])
+  const outlined = outlineRustSources([...files.map((file) => file.source), checkInputs])
   // A source's notices leave its first item for the head of the file the item is written to, so
   // that each item kept from the source brings them, and PostgreSQL's comes once.
   const notices: string[] = []
@@ -152,7 +146,6 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
   }))
   const declared = new Map(modules.map((module) => [module.name, declarations(module.items)]))
   const inputs = outlined[files.length]!
-  const support = outlined[files.length + 1]!
   return checkEvaluatorTextAssets(
     'rust',
     {
@@ -178,18 +171,6 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
           true,
         ),
       })),
-      expressionSupport: {
-        roots: [
-          ...new Set(
-            support.flatMap((item) =>
-              item.paths.flatMap((path) => {
-                const at = path.indexOf('evaluator')
-                return at >= 0 && path.length >= at + 3 ? [`${path[at + 1]}::${path[at + 2]}`] : []
-              }),
-            ),
-          ),
-        ],
-      },
     } satisfies EvaluatorIndex,
     [
       ...modules.flatMap((module) => module.items.map((item) => item.text)),
@@ -202,7 +183,7 @@ export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buf
 type Shipped = {
   modules: RustSourceModule[]
   checkInputs: RustSourceItem[]
-  expressionSupport: { text: string; roots: readonly string[] }
+  expressionSupport: { text: string }
 }
 let shipped: Shipped | undefined
 function shippedEvaluator(): Shipped {
@@ -226,7 +207,7 @@ function shippedEvaluator(): Shipped {
     shipped = {
       modules,
       checkInputs,
-      expressionSupport: { text: text(position), roots: index.expressionSupport.roots },
+      expressionSupport: { text: text(position) },
     }
   }
   return shipped
@@ -242,10 +223,9 @@ export function rustCheckInputItems(): readonly RustSourceItem[] {
 }
 
 /**
- * The support an expression file appends after its functions, written by hand, with the
- * evaluator items it names as `module::name`.
+ * The support an expression file appends after its functions, written by hand.
  */
-export function rustExpressionSupport(): { text: string; roots: readonly string[] } {
+export function rustExpressionSupport(): { text: string } {
   return shippedEvaluator().expressionSupport
 }
 

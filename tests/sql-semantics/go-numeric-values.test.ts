@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,7 +8,6 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { buildGoNumericAsset } from '../../scripts/build-go-numeric.js'
 import { writeGoModule } from '../support/go-module.js'
 
 const schema = `CREATE DOMAIN price AS numeric(12,2) CHECK (VALUE >= 0);
@@ -341,19 +340,6 @@ it.skipIf(!goAvailable)(
       throw new Error(`Go tests failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     expect(result.stdout).toContain('ok')
-  },
-  300_000,
-)
-
-it.skipIf(!goAvailable)(
-  'ships the evaluator files the numeric value reaches as the asset build prunes them',
-  async () => {
-    expect(
-      await readFile(
-        new URL('../../src/codegen/go/assets/go-numeric.json', import.meta.url),
-        'utf8',
-      ),
-    ).toBe(buildGoNumericAsset())
   },
   300_000,
 )

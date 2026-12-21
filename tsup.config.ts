@@ -1,8 +1,9 @@
 import { cp, mkdir, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { defineConfig } from 'tsup'
 
 const goAssets = 'src/codegen/go/assets'
+const packageSources = new Set(['typescript.txt.gz', 'go.txt.gz'])
 
 export default defineConfig((overrides) => {
   const outDir = overrides.outDir ?? 'dist'
@@ -17,8 +18,13 @@ export default defineConfig((overrides) => {
     platform: 'node',
     outDir,
     async onSuccess() {
-      // The assets sit beside the bundle, where the generators look for them.
-      await cp(goAssets, outDir, { recursive: true, filter: (source) => !source.endsWith('.go') })
+      // The assets sit beside the bundle, where the generators look for them. The translated
+      // evaluator's text in TypeScript and in Go is what the runtime packages are written from, in
+      // a checkout; a generator names the evaluator's declarations and writes none of them.
+      await cp(goAssets, outDir, {
+        recursive: true,
+        filter: (source) => !source.endsWith('.go') && !packageSources.has(basename(source)),
+      })
       // The Go files written into a project go to `_go`, a directory the go tool skips, since a module whose
       // directory holds node_modules builds every package beneath it with `go build ./...`.
       await mkdir(join(outDir, '_go'), { recursive: true })
