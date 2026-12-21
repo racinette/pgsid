@@ -98,7 +98,6 @@ const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImpo
   macaddr8: { type: 'string' },
   money: { type: 'string' },
   name: { type: 'string' },
-  oid: { type: 'uint32' },
   refcursor: { type: 'string' },
   text: { type: 'string' },
   uuid: { type: 'string' },
@@ -124,21 +123,20 @@ const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImpo
   regprocedure: { type: 'string' },
   regrole: { type: 'string' },
   regtype: { type: 'string' },
-  cid: { type: 'uint32' },
-  xid: { type: 'uint32' },
-  xid8: { type: 'uint64' },
 }
 
 // Types the pgsid package owns, so that every value PostgreSQL holds, infinities included, has
 // one.
 const pgsidTypes: Readonly<Record<string, string>> = {
   box: 'Box',
+  cid: 'CID',
   circle: 'Circle',
   date: 'Date',
   interval: 'Interval',
   line: 'Line',
   lseg: 'Lseg',
   numeric: 'Numeric',
+  oid: 'OID',
   oidvector: 'Oidvector',
   int2vector: 'Int2vector',
   path: 'Path',
@@ -149,6 +147,8 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   timestamptz: 'Timestamptz',
   timetz: 'Timetz',
   tsvector: 'Tsvector',
+  xid: 'XID',
+  xid8: 'XID8',
 }
 
 const aliases: Readonly<Record<string, string>> = {

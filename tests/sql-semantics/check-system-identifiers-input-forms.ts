@@ -1,6 +1,6 @@
-import { oidInputForms, deferredOidPlatformForms } from './check-oid-input-forms.js'
+import { oidInputForms, oidServerForms } from './check-oid-input-forms.js'
 export const identifier32InputForms = oidInputForms
-export const deferredIdentifier32PlatformForms = deferredOidPlatformForms
+export const identifier32ServerForms = oidServerForms
 export const xid8InputForms = [
   ...oidInputForms,
   '9223372036854775807',
@@ -16,4 +16,9 @@ export const xid8InputForms = [
   '0xFFFFFFFFFFFFFFFF',
   '4294967296x',
 ]
-export const deferredXid8PlatformForms = ['0x', '0b101']
+// As for the 32-bit identifiers, the forms PGlite reads otherwise than PostgreSQL 18.1 on x86-64
+// glibc, with that server's answer.
+export const xid8ServerForms: Record<string, { wire: string } | { code: string }> = {
+  '0x': { code: '22P02' },
+  '0b101': { wire: '0000000000000005' },
+}

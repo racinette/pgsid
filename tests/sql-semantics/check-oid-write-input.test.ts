@@ -89,8 +89,8 @@ func (db *recordingOidDB) Exec(ctx context.Context, sql string, arguments ...any
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingOidDB{}
  queries:=New(db)
- var position uint32=125
- var domainPosition schema.NestedEdge=125
+ position:=values.NewOID(125)
+ domainPosition:=schema.NestedEdge(values.NewOID(125))
  wire:=[]byte{0,0,0,125}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -100,14 +100,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,125}
- var position uint32=125
- var domainPosition schema.NestedEdge=125
+ position:=values.NewOID(125)
+ domainPosition:=schema.NestedEdge(values.NewOID(125))
  input:=pgsidcheck.PublicOidWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicOidWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicOidWritesChecks(input);err==nil {t.Fatal("public oid CHECK did not reject wrong wire bytes")}
- var changed uint32=126
+ changed:=values.NewOID(126)
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(changed)
  if err:=pgsidcheck.ValidatePublicOidWritesChecks(input);err==nil {t.Fatal("changed oid value kept the old wire bytes")}

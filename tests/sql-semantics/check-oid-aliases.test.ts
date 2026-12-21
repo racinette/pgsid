@@ -278,8 +278,16 @@ describe('catalog OID aliases', () => {
           }
         }
       }
+      for (const [text, wire] of Object.entries(forms.serverNumbers))
+        for (const operation of functionsFor(name) ? ['input', 'lookup'] : ['input'])
+          add(
+            name + '_' + operation,
+            { ...base, source: known(text), expected: known(wire) },
+            // The text-to-regclass function reads digits as a relation name.
+            { kind: name === 'regclass' && operation === 'input' ? 'Unknown' : 'True' },
+          )
       for (const [texts, kind] of [
-        [[...forms.contextRequired, ...forms.platformDependent], 'Unknown'],
+        [forms.contextRequired, 'Unknown'],
         [forms.unimplementedGrammar, 'Unimplemented'],
       ] as const)
         for (const text of texts) {

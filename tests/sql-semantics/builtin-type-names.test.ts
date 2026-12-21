@@ -318,10 +318,10 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
 `,
     )
     const tables = await read('ts/public/tables.ts')
-    expect(field(tables, 'export type Bigint', 'n')).toBe('"n": bigint;')
+    expect(field(tables, 'export type Bigint', 'n')).toBe('"n": _PgsidPg.Int8;')
     expect(field(tables, 'export type Date', 'd')).toBe('"d": string;')
     expect(field(tables, 'export type Text', 't')).toBe('"t": string;')
-    expect(field(tables, 'export type Int4', 'i')).toBe('"i": number;')
+    expect(field(tables, 'export type Int4', 'i')).toBe('"i": _PgsidPg.Int4;')
     expect(field(tables, 'export type Uses', 'ds')).toBe('"ds": (string | null)[];')
     expect(field(tables, 'export type Uses', 'rowd')).toBe('"rowd": {')
     const query = await read('tsq/q/Q.ts')
@@ -329,13 +329,13 @@ SELECT d, ds, t, i, n, dd, p, rowd, '2020-01-01'::date AS c1, 'x'::text AS c2, 1
       ['d', 'string'],
       ['ds', '(string | null)[]'],
       ['t', 'string'],
-      ['i', 'number'],
-      ['n', 'bigint'],
+      ['i', '_PgsidPg.Int4'],
+      ['n', '_PgsidPg.Int8'],
       ['c1', 'string'],
       ['c2', 'string'],
-      ['c3', 'number'],
-      ['c4', 'bigint'],
-      ['c5', 'number'],
+      ['c3', '_PgsidPg.Int4'],
+      ['c4', '_PgsidPg.Int8'],
+      ['c5', '_PgsidPg.Int4'],
     ])
       expect(field(query, 'export type QRow', name!)).toBe(`"${name}": ${type};`)
     expect(field(query, 'export type QRow', 'rowd')).toBe('"rowd": {')

@@ -3,9 +3,10 @@ import { z } from "zod/v4";
 import type { GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
 export type { GetEventLinuxParams, GetEventLinuxRow } from "../../../../types/queries/admin/events/GetEvent_linux.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventLinuxRowSchema = z.object({
-    "value": z.int()
+    "value": z.custom<globalThis.NonNullable<GetEventLinuxRow["value"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt4(value, "value")), { error: "Expected a value for value" })
 });
 export const getEventLinuxSql = "SELECT 1 AS value;";
 export async function getEventLinux(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetEventLinuxRow | undefined, pgsid.QueryError>> {
@@ -17,6 +18,6 @@ export async function getEventLinux(db: pgsid.Queryable): globalThis.Promise<pgs
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "value": _pgsidCodecs.decodeInt(values[0]) };
+    const row = { "value": _pgsidCodecs.decodeInt4(values[0]) };
     return { ok: true, value: row as GetEventLinuxRow };
 }

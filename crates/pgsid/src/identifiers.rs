@@ -51,18 +51,64 @@ impl fmt::Display for Uuid {
 }
 fixed!(Uuid, Type::UUID, 16, |raw| { let mut bytes = [0; 16]; raw.copy_to_slice(&mut bytes); Uuid(bytes) }, |value, out| out.put_slice(&value.0));
 
+// An identifier number: a distinct type over its unsigned width, so that one kind cannot be passed
+// for another, with the number behind a private field.
+macro_rules! identifier {
+    ($type:ident($int:ty), $to:ident, $sql:expr, $width:expr, $get:ident, $put:ident) => {
+        impl $type {
+            /// The identifier with this number.
+            pub const fn new(value: $int) -> Self {
+                Self(value)
+            }
+            /// Its number.
+            pub const fn $to(self) -> $int {
+                self.0
+            }
+        }
+        impl From<$int> for $type {
+            fn from(value: $int) -> Self {
+                Self(value)
+            }
+        }
+        impl From<$type> for $int {
+            fn from(value: $type) -> Self {
+                value.0
+            }
+        }
+        impl fmt::Display for $type {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(formatter, "{}", self.0)
+            }
+        }
+        fixed!($type, $sql, $width, |raw| $type(raw.$get()), |value, out| out.$put(value.0));
+    };
+}
+
+/// An object identifier. Its number is behind a private field:
+///
+/// ```compile_fail
+/// let number: u32 = pgsid::Oid::new(1).0;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Oid(u32);
+identifier!(Oid(u32), to_u32, Type::OID, 4, get_u32, put_u32);
 /// A transaction identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Xid(pub u32);
-fixed!(Xid, Type::XID, 4, |raw| Xid(raw.get_u32()), |value, out| out.put_u32(value.0));
-/// A command identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Cid(pub u32);
-fixed!(Cid, Type::CID, 4, |raw| Cid(raw.get_u32()), |value, out| out.put_u32(value.0));
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Xid(u32);
+identifier!(Xid(u32), to_u32, Type::XID, 4, get_u32, put_u32);
+/// A command identifier. A transaction identifier, of the same width, is not one:
+///
+/// ```compile_fail
+/// fn command(_: pgsid::Cid) {}
+/// command(pgsid::Xid::new(1));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cid(u32);
+identifier!(Cid(u32), to_u32, Type::CID, 4, get_u32, put_u32);
 /// A full transaction identifier, with its epoch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Xid8(pub u64);
-fixed!(Xid8, Type::XID8, 8, |raw| Xid8(raw.get_u64()), |value, out| out.put_u64(value.0));
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Xid8(u64);
+identifier!(Xid8(u64), to_u64, Type::XID8, 8, get_u64, put_u64);
 /// A money amount in the currency's smallest unit, as the server stores it; its text depends on
 /// the session's monetary locale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

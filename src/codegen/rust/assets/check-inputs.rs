@@ -783,17 +783,15 @@ fn read_message(error: SqlError) -> String {
 }
 
 /// The server converts text from the session's UTF8 client encoding before any input function
-/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the server
-/// encoding, which may refuse one it lacks unless it is UTF8 too: the text is then undecided.
-fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+/// reads it, refusing a NUL byte there as the text's wrap does. Characters beyond ASCII ahead of it
+/// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too: the text
+/// is then undecided.
+fn encoding_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
     let converted = match value.find('\0') {
         Some(nul) => &value[..nul],
         None => value,
     };
-    if !server_utf8 && !converted.is_ascii() {
-        return Some(TextValue::Unknown);
-    }
-    value.find('\0').map(|_| TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
+    (!server_utf8 && !converted.is_ascii()).then_some(TextValue::Unknown)
 }
 
 /// A given text's reading: undecided only where the server encoding decides its conversion.
@@ -806,16 +804,18 @@ pub fn text_fault(value: &TextValue) -> Option<Fault> {
     }
 }
 pub fn text(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
+    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
+    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 pub fn name_text(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_name_text_value(value))
+    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::name(value))
 }
 pub fn refcursor_text(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_refcursor_text_value(value))
+    encoding_refusal(value, server_utf8)
+        .or_else(|| value.contains('\0').then(|| ::pgsid::wrap::text(value)))
+        .unwrap_or_else(|| make_refcursor_text_value(value))
 }
 
 /// Text conversion under a declared non-UTF8 server encoding: mode 2 is SQL_ASCII, mode 3 is
@@ -844,13 +844,13 @@ fn encoded_refusal(value: &str, mode: u8) -> Option<TextValue> {
 }
 
 pub fn text_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| make_text_value(value))
+    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 pub fn text_value_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| make_text_value(value))
+    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 pub fn name_text_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| make_name_text_value(value))
+    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::name(value))
 }
 pub fn refcursor_text_encoded(value: &str, mode: u8) -> TextValue {
     encoded_refusal(value, mode).unwrap_or_else(|| make_refcursor_text_value(value))
@@ -886,33 +886,9 @@ pub fn latin1_part<T>(text: &str, part: Result<T, Fault>) -> Result<T, Fault> {
     }
 }
 
-pub fn int2(value: &i16) -> Int2Value {
-    make_int2_value(i32::from(*value))
-}
-pub fn int4(value: &i32) -> Int4Value {
-    make_int4_value(*value)
-}
-pub fn int8(value: &i64) -> Int8Value {
-    make_int8_value(*value)
-}
-pub fn boolean(value: &bool) -> BoolValue {
-    make_bool_value(*value)
-}
-/// Floats keep their exact bits.
-pub fn float4(value: &f32) -> Float4Value {
-    make_float4_bits(value.to_bits() as i32)
-}
-pub fn float8(value: &f64) -> Float8Value {
-    make_float8_bits(value.to_bits() as i64)
-}
-
 /// A numeric holds numeric output, which numeric input reads back unchanged.
 pub fn numeric(value: &::pgsid::Numeric) -> NumericValue {
     make_numeric_value(&value.to_string())
-}
-
-pub fn bytea(value: &[u8]) -> ByteaValue {
-    ByteaValue::Value(value.to_vec())
 }
 
 pub fn uuid(value: &::pgsid::Uuid) -> UuidValue {
@@ -1063,24 +1039,11 @@ pub fn circle(value: &::pgsid::Circle) -> CircleValue {
     make_circle_bits(bits(value.center.x), bits(value.center.y), bits(value.radius))
 }
 
-pub fn xid(value: &::pgsid::Xid) -> XidValue {
-    make_xid_value(i64::from(value.0))
-}
-pub fn cid(value: &::pgsid::Cid) -> CidValue {
-    make_cid_value(i64::from(value.0))
-}
-/// The evaluator keeps the unsigned identifier's bits as a signed integer.
-pub fn xid8(value: &::pgsid::Xid8) -> Xid8Value {
-    make_xid8_bits(value.0 as i64)
-}
 pub fn pg_lsn(value: &::pgsid::PgLsn) -> PgLsnValue {
     make_pg_lsn_bits(value.0 as i64)
 }
 pub fn tid(value: &::pgsid::Tid) -> TidValue {
     make_tid_parts(i64::from(value.block), i32::from(value.offset))
-}
-pub fn oid(value: &u32) -> OidValue {
-    make_oid_value(i64::from(*value))
 }
 pub fn oid_alias(value: &::pgsid::OidAlias) -> OidValue {
     make_oid_value(i64::from(value.0))

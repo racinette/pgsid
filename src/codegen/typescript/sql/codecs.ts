@@ -1,4 +1,8 @@
-import { typescriptNumericModule, typescriptQueryableModule } from '../runtime-package.js'
+import {
+  typescriptNumericModule,
+  typescriptQueryableModule,
+  typescriptRuntimePackage,
+} from '../runtime-package.js'
 import { factory, printNode } from '../ast.js'
 import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
@@ -25,8 +29,13 @@ export type TypescriptCodec =
 
 export type TypescriptScalarCodec =
   | 'Bool'
-  | 'Int'
-  | 'Bigint'
+  | 'Int2'
+  | 'Int4'
+  | 'Int8'
+  | 'Oid'
+  | 'Xid'
+  | 'Cid'
+  | 'Xid8'
   | 'Float'
   | 'Float4'
   | 'Numeric'
@@ -51,10 +60,15 @@ const point = '{ readonly x: number; readonly y: number }'
 
 export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, string>> = {
   Bool: 'boolean',
-  Int: 'number',
-  Bigint: 'bigint',
+  Int2: '_PgsidPg.Int2',
+  Int4: '_PgsidPg.Int4',
+  Int8: '_PgsidPg.Int8',
+  Oid: '_PgsidPg.Oid',
+  Xid: '_PgsidPg.Xid',
+  Cid: '_PgsidPg.Cid',
+  Xid8: '_PgsidPg.Xid8',
   Float: 'number',
-  Float4: 'number',
+  Float4: '_PgsidPg.Float4',
   Numeric: '_PgsidNumeric',
   Text: 'string',
   Bytea: 'globalThis.Uint8Array',
@@ -77,8 +91,10 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
 
 // The value types generated declarations name are the runtime package's, imported under names that
 // start with an underscore, which no name of a table, enum or domain does: the JSON value, the
-// JSON container, which keeps the server's text and parses it on demand, and the numeric.
+// JSON container, which keeps the server's text and parses it on demand, the numeric, and the
+// namespace of the native types, imported for its types alone so that it loads nothing.
 const helperTypes = [
+  { local: '_PgsidPg', name: 'pg', module: typescriptRuntimePackage },
   { local: '_PgsidJsonValue', name: 'PgsidJsonValue', module: typescriptQueryableModule },
   { local: '_PgsidJson', name: 'PgsidJson', module: typescriptQueryableModule },
   { local: '_PgsidNumeric', name: 'PgsidNumeric', module: typescriptNumericModule },
@@ -123,13 +139,13 @@ export const withTypescriptJsonValue = (source: string): string => {
 
 const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   bool: 'Bool',
-  int2: 'Int',
-  int4: 'Int',
-  oid: 'Int',
-  xid: 'Int',
-  cid: 'Int',
-  int8: 'Bigint',
-  xid8: 'Bigint',
+  int2: 'Int2',
+  int4: 'Int4',
+  oid: 'Oid',
+  xid: 'Xid',
+  cid: 'Cid',
+  int8: 'Int8',
+  xid8: 'Xid8',
   float4: 'Float4',
   float8: 'Float',
   numeric: 'Numeric',
@@ -248,6 +264,34 @@ export const typescriptPublicCheckInput = (type: string | undefined): boolean =>
   if (type === undefined) return false
   const name = typescriptBuiltinName(type)
   return publicCheckTypes.has(builtinCodecs[name] ? (aliasNames[name] ?? name) : name)
+}
+
+// The SQL name of the typed value a parameter of a native type also takes, beside its plain value,
+// and the plain value it holds; none for a type with no typed value of its own in a parameter.
+export function typescriptTypedParameter(
+  type: string | undefined,
+): { readonly name: string; readonly value: string } | null {
+  if (type === undefined || type.endsWith('[]')) return null
+  const name = typescriptBuiltinName(type)
+  const codec = builtinCodecs[name]
+  if (['text', 'varchar', 'bpchar', 'name'].includes(name)) return { name, value: 'string' }
+  switch (codec) {
+    case 'Bool':
+      return { name: 'bool', value: 'boolean' }
+    case 'Float':
+      return { name: 'float8', value: 'number' }
+    case 'Int2':
+    case 'Int4':
+    case 'Int8':
+    case 'Oid':
+    case 'Xid':
+    case 'Cid':
+    case 'Xid8':
+    case 'Float4':
+      return { name, value: typescriptScalarTypes[codec] }
+    default:
+      return null
+  }
 }
 
 export function typescriptScalarCodec(type: string): TypescriptScalarCodec {
@@ -376,15 +420,12 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
 }
 
 // How the server's input reads the text the generated code sends for a parameter of a described
-// type: refusing nothing that encoder sends; refusing an integer outside a range, with the type the
-// message names; as an identifier, which uint32in_subr reads; as a float4 or a uuid; as an enum's
-// label, of which a captured one is read and another may have been added since; or undecided. A
-// domain's input reads its base type's under the domain's type modifier, which may refuse more.
+// type: refusing nothing that encoder sends; by the type's own rules where the generated code ports
+// them, such as a uuid's; as an enum's label, of which a captured one is read and another may have
+// been added since; or undecided. A domain's input reads its base type's under the domain's type
+// modifier, which may refuse more.
 export type ParameterInputReading =
   | { readonly kind: 'accepts' }
-  | { readonly kind: 'integer'; readonly low: bigint; readonly high: bigint; readonly type: string }
-  | { readonly kind: 'identifier'; readonly type: string }
-  | { readonly kind: 'real' }
   | { readonly kind: 'uuid' }
   | { readonly kind: 'numeric' }
   | { readonly kind: 'date' }
@@ -415,14 +456,16 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   point_in: { kind: 'accepts' },
   lseg_in: { kind: 'accepts' },
   box_in: { kind: 'accepts' },
-  int2in: { kind: 'integer', low: -32768n, high: 32767n, type: 'smallint' },
-  int4in: { kind: 'integer', low: -2147483648n, high: 2147483647n, type: 'integer' },
-  int8in: { kind: 'integer', low: -(2n ** 63n), high: 2n ** 63n - 1n, type: 'bigint' },
-  xid8in: { kind: 'integer', low: -(2n ** 64n - 1n), high: 2n ** 64n - 1n, type: 'xid8' },
-  oidin: { kind: 'identifier', type: 'oid' },
-  xidin: { kind: 'identifier', type: 'xid' },
-  cidin: { kind: 'identifier', type: 'cid' },
-  float4in: { kind: 'real' },
+  // The numbers of a native type are in its range by their type, which its constructor checked,
+  // so their text is not read again.
+  int2in: { kind: 'accepts' },
+  int4in: { kind: 'accepts' },
+  int8in: { kind: 'accepts' },
+  xid8in: { kind: 'accepts' },
+  oidin: { kind: 'accepts' },
+  xidin: { kind: 'accepts' },
+  cidin: { kind: 'accepts' },
+  float4in: { kind: 'accepts' },
   uuid_in: { kind: 'uuid' },
   numeric_in: { kind: 'numeric' },
   date_in: { kind: 'date' },

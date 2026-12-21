@@ -91,8 +91,8 @@ func (db *recordingOidDB) Exec(ctx context.Context, sql string, arguments ...any
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingOidDB{}
  queries:=New(db)
- var position ${type === 'xid8' ? 'uint64' : 'uint32'}=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
- var domainPosition schema.NestedEdge=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
+ position:=values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'})
+ domainPosition:=schema.NestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -102,14 +102,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
- var position ${type === 'xid8' ? 'uint64' : 'uint32'}=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
- var domainPosition schema.NestedEdge=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
+ position:=values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'})
+ domainPosition:=schema.NestedEdge(values.New${type.toUpperCase()}(${type === 'xid8' ? '18446744073709551615' : '4294967295'}))
  input:=pgsidcheck.PublicIdentifierWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("public identifier CHECK did not reject wrong wire bytes")}
- var changed ${type === 'xid8' ? 'uint64' : 'uint32'}=126
+ changed:=values.New${type.toUpperCase()}(126)
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(changed)
  if err:=pgsidcheck.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("changed identifier kept the old wire bytes")}

@@ -63,13 +63,13 @@ describe('array dimensions', () => {
     ).type
     // Several counts are told apart by the count, since nesting cannot tell a dimension from a list.
     expect(printNode(type).replace(/\s+/gu, ' ')).toBe(
-      '{ readonly dimensions: 1; readonly elements: (number | null)[]; } | { readonly dimensions: 2; readonly elements: (number | null)[][]; }',
+      '{ readonly dimensions: 1; readonly elements: (_PgsidPg.Int4 | null)[]; } | { readonly dimensions: 2; readonly elements: (_PgsidPg.Int4 | null)[][]; }',
     )
     expect(
       printNode(
         resolveTypescriptPgType('integer[]', config, undefined, undefined, undefined, 2).type,
       ),
-    ).toBe('(number | null)[][]')
+    ).toBe('(_PgsidPg.Int4 | null)[][]')
     // TypeScript owns every value representation, so an element can no longer be remapped.
     expect(() =>
       parseConfigString(

@@ -5,11 +5,11 @@ import type * as tables from "./tables.js";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" }).optional()
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a \"billing.extra\".event_id value" }).optional()
 });

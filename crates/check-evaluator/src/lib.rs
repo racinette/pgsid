@@ -518,6 +518,115 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/array_float_transition.rs");
 
     #[cfg(test)]
+    mod identifier_input_tests {
+        use super::*;
+
+        fn refusal(state: &str, message: &str) -> SqlError {
+            make_sql_error_message(u32::from_str_radix(state, 36).unwrap(), message)
+        }
+
+        #[test]
+        fn identifiers_from_a_number_take_its_range_and_refuse_a_wrap() {
+            for (text, units) in [("0", 0i64), ("4294967295", 4294967295i64), ("2147483648", 2147483648i64)] {
+                assert!(oid_from_integer_text(text) == OidValue::Value(units));
+                assert!(xid_from_integer_text(text) == XidValue::Value(units));
+                assert!(cid_from_integer_text(text) == CidValue::Value(units));
+            }
+            for (name, text) in [("oid", "4294967296"), ("xid", "-1"), ("cid", "1000000000000000000000")] {
+                let expected = refusal("22003", &format!("value \"{text}\" is out of range for type {name}"));
+                let decided = match name {
+                    "oid" => oid_from_integer_text(text) == OidValue::Error(expected),
+                    "xid" => xid_from_integer_text(text) == XidValue::Error(expected),
+                    _ => cid_from_integer_text(text) == CidValue::Error(expected),
+                };
+                assert!(decided, "{name} {text}");
+            }
+            for text in ["1.5", "NaN", "Infinity", "-Infinity", "1e-7", "", "-"] {
+                assert!(
+                    oid_from_integer_text(text)
+                        == OidValue::Error(refusal("22P02", &format!("invalid input syntax for type oid: \"{text}\"")))
+                );
+            }
+            assert!(xid8_from_integer_text("0") == Xid8Value::Value(0));
+            assert!(xid8_from_integer_text("18446744073709551615") == Xid8Value::Value(-1));
+            assert!(xid8_from_integer_text("9223372036854775808") == Xid8Value::Value(i64::MIN));
+            for text in ["18446744073709551616", "-1"] {
+                assert!(
+                    xid8_from_integer_text(text)
+                        == Xid8Value::Error(refusal("22003", &format!("value \"{text}\" is out of range for type xid8")))
+                );
+            }
+        }
+
+        // Each answer is PostgreSQL 18.1's on x86-64 glibc, whose strtoul reads a 0b prefix and
+        // whose unsigned long is 64 bits wide.
+        #[test]
+        fn identifier_text_is_read_as_the_server_reads_it() {
+            for (text, units) in [
+                ("0b11", 3i64),
+                ("0B101", 5),
+                ("-0b1", 4294967295),
+                ("0x1F", 31),
+                ("+0x10", 16),
+                ("010", 8),
+                ("-1", 4294967295),
+                ("-2147483648", 2147483648),
+                ("-18446744073709551615", 1),
+                ("-18446744069414584321", 4294967295),
+                ("18446744073709551615", 4294967295),
+                ("18446744071562067968", 2147483648),
+            ] {
+                assert!(oid_from_text(make_text_value(text)) == OidValue::Value(units), "{text}");
+            }
+            for text in ["0x", "0x ", "0b", "0b2", "0x1g", " ", "4294967296abc", "4294967296x", "08"] {
+                assert!(
+                    oid_from_text(make_text_value(text))
+                        == OidValue::Error(refusal("22P02", &format!("invalid input syntax for type oid: \"{text}\""))),
+                    "{text}"
+                );
+            }
+            for text in [
+                "-2147483649",
+                "-4294967295",
+                "18446744071562067967",
+                "18446744073709551616",
+                "99999999999999999999999abc",
+            ] {
+                assert!(
+                    oid_from_text(make_text_value(text))
+                        == OidValue::Error(refusal("22003", &format!("value \"{text}\" is out of range for type oid"))),
+                    "{text}"
+                );
+            }
+            for (text, bits) in [
+                ("0b101", 5i64),
+                ("-1", -1),
+                ("-2147483649", -2147483649),
+                ("-4294967295", -4294967295),
+                ("-18446744069414584321", 4294967295),
+                ("-18446744073709551615", 1),
+                ("18446744073709551615", -1),
+            ] {
+                assert!(xid8_from_text(make_text_value(text)) == Xid8Value::Value(bits), "{text}");
+            }
+            for text in ["0x", "0b", "4294967296x"] {
+                assert!(
+                    xid8_from_text(make_text_value(text))
+                        == Xid8Value::Error(refusal("22P02", &format!("invalid input syntax for type xid8: \"{text}\""))),
+                    "{text}"
+                );
+            }
+            assert!(
+                xid8_from_text(make_text_value("99999999999999999999abc"))
+                    == Xid8Value::Error(refusal(
+                        "22003",
+                        "value \"99999999999999999999abc\" is out of range for type xid8"
+                    ))
+            );
+        }
+    }
+
+    #[cfg(test)]
     mod binary_limit_tests {
         use super::*;
 

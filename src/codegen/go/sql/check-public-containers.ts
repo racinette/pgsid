@@ -263,10 +263,18 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       helpers.add('checkPublicCell')
       return steps.checked(go.call(go.ident('checkPublicString'), [cell]))
     }
-    const unsigned = (width: 'uint32' | 'uint64') => {
+    // An identifier of pgsid's type for it; any other value is malformed.
+    const identifier = (converter: string, name: string) => {
+      if (options.mapped(type, valueType)) return null
       helpers.add('checkPublicCell')
-      return go.call(go.ident(width), [
-        steps.checked(go.call(go.ident('checkPublicUnsigned'), [cell])),
+      helpers.add(converter)
+      values = true
+      return go.call(go.ident(converter), [
+        steps.checked(
+          go.call(go.index(go.ident('checkPublicAs'), go.selector(go.ident('pgsid'), name)), [
+            cell,
+          ]),
+        ),
       ])
     }
     // jsonpath's input compiles like_regex patterns, so it needs the regex engine in the evaluator.
@@ -328,14 +336,11 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     }
     switch (valueType) {
       case 'XidValue':
-        helpers.add('checkPublicXid')
-        return wrap(go.call(go.ident('checkPublicXid'), [unsigned('uint32')]))
+        return wrap(identifier('checkPublicXid', 'XID'))
       case 'CidValue':
-        helpers.add('checkPublicCid')
-        return wrap(go.call(go.ident('checkPublicCid'), [unsigned('uint32')]))
+        return wrap(identifier('checkPublicCid', 'CID'))
       case 'Xid8Value':
-        helpers.add('checkPublicXid8')
-        return wrap(go.call(go.ident('checkPublicXid8'), [unsigned('uint64')]))
+        return wrap(identifier('checkPublicXid8', 'XID8'))
       case 'InternalCharValue':
         helpers.add('checkPublicInternalChar')
         return wrap(
@@ -348,8 +353,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         )
       case 'OidValue':
         if (type !== 'pg_catalog.oid') return null
-        helpers.add('checkPublicOid')
-        return wrap(go.call(go.ident('checkPublicOid'), [unsigned('uint32')]))
+        return wrap(identifier('checkPublicOid', 'OID'))
       case 'TextValue': {
         const textAdapter =
           type === 'pg_catalog.name'

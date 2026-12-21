@@ -2918,27 +2918,29 @@ function checkRustUndecidedFault(name: string, kind: 'database' | 'unsupported')
     ? { kind: 'database', waits: [], message: 'How the server reads the value given for ' + name + ' depends on the database or the session.' }
     : { kind: 'unsupported', message: 'The evaluator does not read the value given for ' + name + '.' })
 }
+// A typed value, made by any copy of the runtime package, is read as the value it holds.
+function checkRustPlain(value: unknown): unknown {
+  return typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[Symbol.for('pgsid.typed')] === true ? (value as { readonly value: unknown }).value : value
+}
 // The driver sends an identifier as its decimal text, which the type's input reads as
-// uint32in_subr does: a negative number down to -2^31 wraps around, and one past 2^32 - 1 or
-// below -(2^32 - 1) is out of range. Between those, strtoul wraps a negative number around where
-// it is 32 bits wide and the server refuses it where it is 64, so the platform decides. A number
-// that is no safe integer is none a driver sends as one.
+// uint32in_subr does with a 64-bit strtoul: a negative number down to -2^31 wraps around, and one
+// past 2^32 - 1 or below -2^31 is out of range. A value of the identifier's own type is in range;
+// a number that is no safe integer is none a driver sends as one.
 function checkRustUnsigned32(value: unknown, name: string, type: string): bigint | CheckReadFault {
   if (typeof value !== 'number') return checkRustInvalid(name)
   if (!Number.isSafeInteger(value)) return checkRustMalformed(name)
-  if (value < -4294967295 || value > 4294967295) return checkRustOutOfRange(BigInt(value), type)
-  if (value < -2147483648) return checkRustUndecidedFault(name, 'database')
+  if (value < -2147483648 || value > 4294967295) return checkRustOutOfRange(BigInt(value), type)
   return BigInt(value < 0 ? value + 4294967296 : value)
 }
 function checkRustXid(row: object, name: string): _checkRust.XidValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xidUnknown()
   if (value === null) return _checkRust.xidNull()
   const read = checkRustUnsigned32(value, name, 'xid')
   return read instanceof CheckReadFault ? read : _checkRust.makeXidValue(read)
 }
 function checkRustCid(row: object, name: string): _checkRust.CidValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.cidUnknown()
   if (value === null) return _checkRust.cidNull()
   const read = checkRustUnsigned32(value, name, 'cid')
@@ -3283,7 +3285,7 @@ function checkRustFloat8Lt(left: number, right: number): boolean {
   return !Number.isNaN(left) && (Number.isNaN(right) || left < right)
 }
 function checkRustXid8(row: object, name: string): _checkRust.Xid8Value | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xid8Unknown()
   if (value === null) return _checkRust.xid8Null()
   if (typeof value !== 'bigint') return checkRustInvalid(name)
@@ -3294,7 +3296,7 @@ function checkRustXid8(row: object, name: string): _checkRust.Xid8Value | CheckR
   return _checkRust.makeXid8Bits(BigInt.asIntN(64, value))
 }
 function checkRustOid(row: object, name: string): _checkRust.OidValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.oidUnknown()
   if (value === null) return _checkRust.oidNull()
   const read = checkRustUnsigned32(value, name, 'oid')
@@ -3400,7 +3402,7 @@ function checkRustTimestamptz(row: object, name: string): _checkRust.Timestamptz
   return checkRustInvalid(name)
 }
 function checkRustFloat4(row: object, name: string): _checkRust.Float4Value {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.float4Unknown()
   if (value === null) return _checkRust.float4Null()
   if (typeof value !== 'number') return checkRustInvalid(name)
@@ -3409,7 +3411,7 @@ function checkRustFloat4(row: object, name: string): _checkRust.Float4Value {
   return Math.fround(value) === value ? _checkRust.makeFloat4Value(value) : _checkRustOperations.float4FromText(_checkRust.makeTextValue(String(value)))
 }
 function checkRustFloat8(row: object, name: string): _checkRust.Float8Value {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.float8Unknown()
   if (value === null) return _checkRust.float8Null()
   if (typeof value === 'number') return Number.isNaN(value) ? { kind: 'UnspecifiedNan' } : _checkRust.makeFloat8Value(value)
@@ -3423,7 +3425,7 @@ function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8
   return checkRustInvalid(name)
 }
 function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.byteaUnknown()
   if (value === null) return _checkRust.byteaNull()
   if (!(value instanceof Uint8Array)) return checkRustInvalid(name)
@@ -4091,7 +4093,9 @@ const checkInputHelpers: Record<string, { dependencies: readonly string[]; sourc
   checkRawInput: {
     dependencies: [],
     source: `function checkRawInput(row: object, name: string): unknown {
-  return Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined
+  const value = Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined
+  // A typed value, made by any copy of the runtime package, is read as the value it holds.
+  return typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[Symbol.for('pgsid.typed')] === true ? (value as { readonly value: unknown }).value : value
 }`,
   },
   checkTextKnown: {

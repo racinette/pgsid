@@ -5516,9 +5516,7 @@ func checkRustBytea[T any](field checkOptional[T]) checkruntime.ByteaValue {
   raw := any(field.value)
   if primitive, ok := checkPrimitive(raw); ok { raw = primitive }
   if raw == nil { return checkruntime.ByteaNull() }
-  if bytes, ok := raw.([]byte); ok {
-    return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: bytes}
-  }
+  if bytes, ok := raw.([]byte); ok { return pgsid.WrapBytea(bytes) }
   return checkruntime.ByteaUnresolved(2)
 }
 func checkRustNetwork[T any](field checkOptional[T]) (checkruntime.NetworkValue, bool) {
@@ -5728,7 +5726,7 @@ func checkRustName[T any](field checkOptional[T], clientUtf8 bool, serverEncodin
   }
   if !value.Value.Valid { return checkruntime.TextNull(), "", true }
   if text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverEncoding); text.Kind != checkruntime.TextValueValue { return text, message, true }
-  return checkruntime.MakeNameTextValue(value.Value.Value), "", true
+  return pgsid.WrapName(value.Value.Value), "", true
 }
 func checkRustRefcursor[T any](field checkOptional[T], clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string, bool) {
   if !field.set { return checkruntime.TextUnknown(), "", true }

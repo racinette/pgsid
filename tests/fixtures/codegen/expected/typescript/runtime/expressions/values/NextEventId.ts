@@ -7,7 +7,7 @@ import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/ev
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventIdValue, NextEventIdError> {
-    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeBigint(params["id"], "id"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeInt8(params["id"], "id"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
@@ -17,7 +17,7 @@ export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventId
     const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = _pgsidExpression.expressionValue<NextEventIdValue>(text.value, value => _pgsidCodecs.decodeBigint(value), "nullable");
+    const result = _pgsidExpression.expressionValue<NextEventIdValue>(text.value, value => _pgsidCodecs.decodeInt8(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

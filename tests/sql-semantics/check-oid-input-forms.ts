@@ -32,15 +32,18 @@ export const oidInputForms: string[] = [
   '18446744073709551616x',
   '99999999999999999999999999',
 ]
-export const deferredOidPlatformForms = [
-  '-2147483649',
-  '-4294967295',
-  '0b101',
-  '0x',
-  '4294967296x',
-  '-18446744069414584321',
-  '-18446744073709551615',
-  '18446744071562067968',
-  '18446744073709551614',
-  '18446744073709551615',
-]
+// The forms PGlite reads otherwise than PostgreSQL 18.1 on x86-64 glibc, whose strtoul reads a
+// 0b prefix and whose unsigned long is 64 bits wide, each with that server's answer: the value's
+// wire form in hexadecimal, or the SQLSTATE refusing it.
+export const oidServerForms: Record<string, { wire: string } | { code: string }> = {
+  '-2147483649': { code: '22003' },
+  '-4294967295': { code: '22003' },
+  '0b101': { wire: '00000005' },
+  '0x': { code: '22P02' },
+  '4294967296x': { code: '22P02' },
+  '-18446744069414584321': { wire: 'ffffffff' },
+  '-18446744073709551615': { wire: '00000001' },
+  '18446744071562067968': { wire: '80000000' },
+  '18446744073709551614': { wire: 'fffffffe' },
+  '18446744073709551615': { wire: 'ffffffff' },
+}

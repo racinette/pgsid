@@ -5,6 +5,7 @@ import type { GetAccessRow } from './generated/typescript/types/queries/arrays/G
 import type { GetChoiceRow } from './generated/typescript/types/queries/arrays/GetChoice.js'
 import type { InsertFromCteParams } from './generated/typescript/types/queries/arrays/InsertFromCte.js'
 import type { UserId } from './generated/typescript/types/schema/public/domains.js'
+import { pg } from '@pgsid/runtime'
 
 declare function expectType<T>(value: T): void
 declare const row: GetArraysRow
@@ -32,18 +33,20 @@ type FlexibleInput =
   | { readonly dimensions: 1; readonly elements: readonly (number | null)[] }
   | { readonly dimensions: 2; readonly elements: readonly (readonly (number | null)[])[] }
 expectType<FlexibleInput | null>(input.flexible)
+// An int4 is a number its type object has checked.
+const [one, two, three] = [1, 2, 3].map((value) => pg.int4.must(value).value)
 // A parameter only reads its array, so a frozen one is accepted.
-const frozen: readonly (readonly number[])[] = Object.freeze([Object.freeze([1])])
+const frozen: readonly (readonly pg.Int4[])[] = Object.freeze([Object.freeze([one!])])
 const accepted: InsertFromCteParams['matrix'] = frozen
 void accepted
 
 // Several declared dimension counts are told apart by the count, never by nesting.
-const vector: GetArraysRow['flexible'] = { dimensions: 1, elements: [1, null] }
+const vector: GetArraysRow['flexible'] = { dimensions: 1, elements: [one!, null] }
 const matrix: GetArraysRow['flexible'] = {
   dimensions: 2,
   elements: [
-    [1, null],
-    [2, 3],
+    [one!, null],
+    [two!, three!],
   ],
 }
 void vector

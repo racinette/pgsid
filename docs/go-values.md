@@ -64,8 +64,7 @@ in binary, and over the simple protocol as the text pgx writes for them.
 ## Text values
 
 Types whose public value is the server's text, such as network addresses, text
-search queries, ACL items and log sequence numbers, are strings, and the small
-transaction and command identifiers are unsigned integers. A text search vector
+search queries, ACL items and log sequence numbers, are strings. A text search vector
 is a string type of its own, since pgx reads that type in binary, which only
 its own value takes: the text is rendered from it, and parsed back to be sent.
 
@@ -74,6 +73,23 @@ of OIDs and of smallints. pgx has no codec for them, so it sends and reads
 them as their text, the numbers separated by spaces, which the types' input
 and output functions read and write. A nil vector is the empty one, never
 NULL: a nullable column holds one in the null wrapper.
+
+## Native values and identifiers
+
+The integer types, the two floats, booleans, the four text types and bytea are
+Go's own integers, floats, booleans, strings and byte slices. Object,
+transaction and command identifiers and the full transaction identifier with
+its epoch are each a struct of their own around the unsigned number, in an
+unexported field: one cannot be passed for another though they share a width,
+`<` does not compile on them, and `==` compares the numbers. Each is made from
+any number of its width and gives the number back, prints the decimal digits
+the server prints, writes a JSON number, and moves through pgx's unsigned
+integer codec of its width, refusing to scan a NULL, which goes through the
+null wrapper.
+
+A CHECK reads a string the server cannot store as the server refuses it: a NUL
+or bytes that are no UTF-8 fail with the server's error naming the bytes, under
+no setting.
 
 ## Numerics
 

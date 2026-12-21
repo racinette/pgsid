@@ -23,22 +23,11 @@ const property = (name: string, value: ts.Expression): ts.PropertyAssignment =>
 const object = (properties: readonly ts.PropertyAssignment[]): ts.ObjectLiteralExpression =>
   factory.createObjectLiteralExpression(properties)
 
-const bigintLiteral = (value: bigint): ts.Expression =>
-  value < 0n
-    ? factory.createPrefixUnaryExpression(
-        ts.SyntaxKind.MinusToken,
-        factory.createBigIntLiteral(`${-value}n`),
-      )
-    : factory.createBigIntLiteral(`${value}n`)
-
 const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []): ts.Expression =>
   object([property('kind', factory.createStringLiteral(kind)), ...extra])
 
 const scalarCallback = (
   reader:
-    | 'encodedIntegerRefusal'
-    | 'encodedIdentifierRefusal'
-    | 'encodedRealRefusal'
     | 'encodedUuidRefusal'
     | 'encodedNumericRefusal'
     | 'encodedDateRefusal'
@@ -73,32 +62,14 @@ const scalarCallback = (
           factory.createLiteralTypeNode(factory.createNull()),
         ]),
       )
-    : reader === 'encodedRealRefusal'
-      ? factory.createConditionalExpression(
-          factory.createCallExpression(
-            factory.createPropertyAccessExpression(factory.createIdentifier('Object'), 'is'),
-            undefined,
-            [
-              value,
-              factory.createPrefixUnaryExpression(
-                ts.SyntaxKind.MinusToken,
-                factory.createNumericLiteral(0),
-              ),
-            ],
-          ),
-          factory.createToken(ts.SyntaxKind.QuestionToken),
-          factory.createStringLiteral('-0'),
-          factory.createToken(ts.SyntaxKind.ColonToken),
-          factory.createCallExpression(factory.createIdentifier('String'), undefined, [value]),
+    : reader === 'encodedUuidRefusal' ||
+        reader === 'encodedNetworkRefusal' ||
+        reader === 'encodedMacaddrRefusal'
+      ? factory.createAsExpression(
+          value,
+          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
         )
-      : reader === 'encodedUuidRefusal' ||
-          reader === 'encodedNetworkRefusal' ||
-          reader === 'encodedMacaddrRefusal'
-        ? factory.createAsExpression(
-            value,
-            factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-          )
-        : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
+      : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
   const sqlResult =
     code === null
       ? object([
@@ -395,21 +366,6 @@ export function typescriptParameterParts(
         switch (reading.kind) {
           case 'accepts':
             return kindObject('accepts')
-          case 'integer':
-            readers.add('encodedIntegerRefusal')
-            return scalarCallback('encodedIntegerRefusal', '22003', [
-              bigintLiteral(reading.low),
-              bigintLiteral(reading.high),
-              factory.createStringLiteral(reading.type),
-            ])
-          case 'identifier':
-            readers.add('encodedIdentifierRefusal')
-            return scalarCallback('encodedIdentifierRefusal', '22003', [
-              factory.createStringLiteral(reading.type),
-            ])
-          case 'real':
-            readers.add('encodedRealRefusal')
-            return scalarCallback('encodedRealRefusal', '22003', [])
           case 'uuid':
             readers.add('encodedUuidRefusal')
             return scalarCallback('encodedUuidRefusal', '22P02', [])

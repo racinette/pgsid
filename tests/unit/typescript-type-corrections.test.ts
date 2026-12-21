@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import type { JsonSchemaDocument } from '../../src/config/schema.js'
@@ -14,14 +15,31 @@ const config = parseConfigString(
   'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript: {}',
 )
 
+// Generated types name the runtime's native number types through this namespace import.
+const nativeTypes = fileURLToPath(
+  new URL('../../packages/runtime/src/pg/typed.js', import.meta.url),
+)
+
 const errors = (source: string) => {
   const path = '/tmp/pgsid-typescript-type-corrections.ts'
-  const options = { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ES2022 }
+  const options = {
+    strict: true,
+    noEmit: true,
+    types: [],
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+  }
   const host = ts.createCompilerHost(options)
   const original = host.getSourceFile.bind(host)
   host.getSourceFile = (name, languageVersion, onError, createNew) =>
     name === path
-      ? ts.createSourceFile(name, 'export {};\n' + source, languageVersion, true)
+      ? ts.createSourceFile(
+          name,
+          `import type * as _PgsidPg from ${JSON.stringify(nativeTypes)};\nexport {};\n${source}`,
+          languageVersion,
+          true,
+        )
       : original(name, languageVersion, onError, createNew)
   return ts
     .getPreEmitDiagnostics(ts.createProgram([path], options, host))
@@ -32,7 +50,13 @@ const errors = (source: string) => {
 describe('TypeScript type correctness', () => {
   it('allows SQL NULL array elements without making the whole array nullable', () => {
     const type = printNode(resolveTypescriptPgType('int4[]', config).type)
-    expect(errors(`type Values = ${type}; const values: Values = [1, null];`)).toEqual([])
+    // An integer is the runtime's native number of its type; a bare number is not one.
+    expect(
+      errors(
+        `type Values = ${type}; declare const one: _PgsidPg.Int4; const values: Values = [one, null];`,
+      ),
+    ).toEqual([])
+    expect(errors(`type Values = ${type}; const values: Values = [1, null];`)).not.toEqual([])
     expect(errors(`type Values = ${type}; const values: Values = null;`)).not.toEqual([])
   })
 

@@ -7,9 +7,9 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import {
   identifier32InputForms,
-  deferredIdentifier32PlatformForms,
+  identifier32ServerForms,
   xid8InputForms,
-  deferredXid8PlatformForms,
+  xid8ServerForms,
 } from './check-system-identifiers-input-forms.js'
 import { callableBoundary } from '../../scripts/check-measurements/catalog.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -304,7 +304,7 @@ describe('portable transaction and command identifiers', () => {
       fixtures,
     )
   }, 600_000)
-  it('preserves portable xid/cid input and full unsigned64 text, overflow precedence and platform deferrals', async () => {
+  it('reads xid/cid input as the x86-64 glibc server does, with full unsigned64 text and overflow precedence', async () => {
     const expressions = {
       xid_input: 'xidsend(source::xid)=expected',
       cid_input: 'cidsend(source::cid)=expected',
@@ -354,10 +354,14 @@ describe('portable transaction and command identifiers', () => {
           add(known(text), known('00'), error((e as { code: string }).code))
         }
       }
-      for (const text of type === 'xid8'
-        ? deferredXid8PlatformForms
-        : deferredIdentifier32PlatformForms)
-        add(known(text), known('00'), { kind: 'Unknown' })
+      for (const [text, answer] of Object.entries(
+        type === 'xid8' ? xid8ServerForms : identifier32ServerForms,
+      ))
+        add(
+          known(text),
+          known('wire' in answer ? answer.wire : '00'),
+          'wire' in answer ? { kind: 'True' } : error(answer.code),
+        )
       add(known(null), known('00'), { kind: 'Null' })
       add({ kind: 'Unknown' }, known('00'), { kind: 'Unknown' })
       add(error('22012'), known('00'), error('22012'))

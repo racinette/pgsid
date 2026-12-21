@@ -5,10 +5,10 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertFromCteSql = "WITH input AS (SELECT $1::integer[] AS matrix, $2::integer[] AS flexible)\nINSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nSELECT 1, ARRAY[1], matrix, flexible, ARRAY[1]::user_id[] FROM input;";
 export async function insertFromCte(db: pgsid.Queryable, params: InsertFromCteParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeArray(params["matrix"], _pgsidCodecs.encodeInt, ",", [2], "matrix");
+    const input1 = _pgsidCodecs.encodeArray(params["matrix"], _pgsidCodecs.encodeInt4, ",", [2], "matrix");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const input2 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt, ",", [1, 2], "flexible");
+    const input2 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const result = await pgsid.queryResult(db, insertFromCteSql, [input1, input2]);

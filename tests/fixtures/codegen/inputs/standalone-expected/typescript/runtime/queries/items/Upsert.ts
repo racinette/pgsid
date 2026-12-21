@@ -54,7 +54,7 @@ export async function upsert(db: pgsid.Queryable, params: UpsertParams): globalT
         if (!isUpsertParamsSecondPublicItemsPayload(jsonInput3Value))
             return { ok: false, error: new pgsid.QueryValidationError("Upsert", "second", validateUpsertParamsSecondPublicItemsPayload(jsonInput3Value).issues) };
     }
-    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryResult(db, upsertSql, [input1, jsonInput2, jsonInput3]);

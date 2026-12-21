@@ -166,13 +166,69 @@ afterAll(() => {
 
 describe('the modules of the package that need no evaluation', () => {
   it.each([
-    ['index.js', ['index.js', 'settings.js', 'version.js']],
     ['queryable.js', ['queryable.js']],
     ['codecs.js', ['codecs.js']],
     ['parameter-parts.js', ['parameter-parts.js']],
     ['check-refinements.js', ['check-refinements.js']],
   ])('%s loads no module of the evaluator', (entry, expected) => {
     expect(loaded(join(built, entry)).runtime).toEqual(expected)
+  })
+})
+
+const groups = ['boolean', 'integers', 'floats', 'text', 'bytes', 'identifiers']
+
+describe('the native values', () => {
+  // A group's own modules: the group, the typed value's class, and for a group whose constructor
+  // can refuse, the reading of the evaluator's refusal and the error it is.
+  const own = (group: string): string[] =>
+    loaded(join(built, `pg/${group}.js`)).runtime.filter((path) => !path.startsWith('evaluator/'))
+
+  it.each(groups)(
+    '%s loads no other group, and of the evaluator what its constructors reach',
+    (group) => {
+      const graph = moduleGraph()
+      const { runtime } = loaded(join(built, `pg/${group}.js`))
+      for (const other of groups.filter((item) => item !== group))
+        expect(runtime).not.toContain(`pg/${other}.js`)
+      expect(
+        own(group).filter(
+          (path) =>
+            !['pg/typed.js', 'pg/refusal.js', 'queryable.js', `pg/${group}.js`].includes(path),
+        ),
+      ).toEqual([])
+      const named = [`pg/${group}.js`, 'pg/refusal.js'].flatMap((path) =>
+        runtime.includes(path) ? evaluatorModules(imports(path)) : [],
+      )
+      const reached = graph.reaches(named)
+      expect(evaluatorModules(runtime).filter((path) => !reached.has(path))).toEqual([])
+      for (const table of tables) expect(runtime).not.toContain(table)
+      for (const module of whole) expect(runtime).not.toContain(module)
+    },
+  )
+
+  it('needs no evaluator for the types that cannot refuse', () => {
+    for (const group of ['boolean', 'text', 'bytes'])
+      expect(loaded(join(built, `pg/${group}.js`)).runtime).toEqual(
+        [`pg/${group}.js`, 'pg/typed.js'].sort(),
+      )
+  })
+
+  it('are wrapped for the evaluator by a module that loads its values alone', () => {
+    const graph = moduleGraph()
+    const { runtime } = loaded(join(built, 'wraps.js'))
+    const reached = graph.reaches(evaluatorModules(imports('wraps.js')))
+    expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual(['wraps.js'])
+    expect(evaluatorModules(runtime).filter((path) => !reached.has(path))).toEqual([])
+    expect(evaluatorModules(runtime).filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
+  })
+
+  it('are all the root export pg, which loads every group and no table', () => {
+    const { runtime } = loaded(join(built, 'index.js'))
+    for (const group of groups) expect(runtime).toContain(`pg/${group}.js`)
+    expect(runtime).toContain('settings.js')
+    expect(runtime).toContain('version.js')
+    for (const table of tables) expect(runtime).not.toContain(table)
+    for (const module of whole) expect(runtime).not.toContain(module)
   })
 })
 
@@ -291,12 +347,10 @@ describe('generated modules', () => {
     expect(loaded(entry).runtime).toEqual(['check-refinements.js', 'codecs.js', 'queryable.js'])
   })
 
-  it("load for the settings module the settings' types and the version alone", () => {
-    expect(loaded(join(project, 'types/schema/pgsid/settings.js')).runtime).toEqual([
-      'index.js',
-      'settings.js',
-      'version.js',
-    ])
+  it("load for the settings module the package's root and nothing beyond it", () => {
+    expect(loaded(join(project, 'types/schema/pgsid/settings.js')).runtime).toEqual(
+      loaded(join(built, 'index.js')).runtime,
+    )
   })
 
   it('load for an expression the evaluator modules its project evaluations name and reach', () => {

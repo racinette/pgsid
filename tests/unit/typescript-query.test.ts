@@ -137,7 +137,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(rendered.diagnostics).toEqual([])
     const types = compact(rendered.types!)
     expect(types).toContain(
-      'export type TouchParams = { "ids": readonly (bigint | null)[] | null; };',
+      'export type TouchParams = { "ids": readonly (_PgsidPg.Int8 | null)[] | null; };',
     )
     expect(types).toContain('export type TouchRow = Record<string, never>;')
   })
@@ -187,12 +187,14 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(rendered.diagnostics).toEqual([])
     const types = compact(rendered.types!)
     const runtime = compact(rendered.runtime!)
-    expect(types).toContain('export type GetEventParams = { "id": bigint; };')
+    expect(types).toContain(
+      'export type GetEventParams = { "id": _PgsidPg.Int8 | _PgsidPg.Typed<"int8", _PgsidPg.Int8>; };',
+    )
     expect(types).toContain(
       'import type { PgsidJson as _PgsidJson } from "@pgsid/runtime/queryable";',
     )
     expect(types).toContain(
-      'export type GetEventRow = { "id": bigint; "actor": _PgsidJson<number> | null; };',
+      'export type GetEventRow = { "id": _PgsidPg.Int8; "actor": _PgsidJson<number> | null; };',
     )
     expect(runtime).toContain('export function isGetEventActor(value: unknown): value is ')
     expect(runtime).toContain('export function validateGetEventActor(value: unknown)')
@@ -203,10 +205,10 @@ describe('renderTypescriptQueryArtifacts', () => {
       'export async function getEvent(db: pgsid.Queryable, params: GetEventParams)',
     )
     expect(runtime).toContain(
-      'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 2)',
+      'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 2)',
     )
     expect(runtime).toContain(
-      'const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "actor": _pgsidCodecs.decodeJson(values[1]) };',
+      'const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "actor": _pgsidCodecs.decodeJson(values[1]) };',
     )
     // The schema is checked when the column's value is read, not when the row is.
     expect(runtime).toContain(
@@ -308,10 +310,14 @@ describe('renderTypescriptQueryArtifacts', () => {
 
     const types = compact(rendered.types!)
     expect(types).toContain('export type GroupedParams =')
-    expect(types).toContain('"left": string; "right": string | null;')
-    expect(types).toContain('"left": string | null; "right": string;')
+    expect(types).toContain(
+      `"left": string | _PgsidPg.Typed<"text", string>; "right": string | _PgsidPg.Typed<"text", string> | null | _PgsidPg.Typed<"text", null>;`,
+    )
+    expect(types).toContain(
+      `"left": string | _PgsidPg.Typed<"text", string> | null | _PgsidPg.Typed<"text", null>; "right": string | _PgsidPg.Typed<"text", string>;`,
+    )
     expect(types).toContain('export type GroupedRow =')
-    expect(types).toContain('"child_id": number; "child_note": string | null;')
+    expect(types).toContain('"child_id": _PgsidPg.Int4; "child_note": string | null;')
     expect(types).toContain('"child_id": null; "child_note": null;')
     expect(compact(rendered.runtime!)).toContain(
       'Promise<pgsid.Result<GroupedRow[], pgsid.QueryError>>',
@@ -359,10 +365,10 @@ describe('renderTypescriptQueryArtifacts', () => {
     const types = compact(rendered.types!)
     const runtime = compact(rendered.runtime!)
     expect(types).toContain(
-      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; }, string | null ]',
+      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; }, string | _PgsidPg.Typed<"text", string> | null | _PgsidPg.Typed<"text", null> ]',
     )
     expect(types).toContain(
-      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string ]',
+      'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string | _PgsidPg.Typed<"text", string> ]',
     )
     expect(runtime).toContain('db: pgsid.Queryable, ...params: DeleteOldParams')
     expect(runtime).toContain('return { ok: true, value: result.value.rowCount ?? 0 }')

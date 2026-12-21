@@ -86,7 +86,13 @@ export const oidAliasInputForms = oidAliasTypes.map((type) => {
             ...(single ? ['a.b', 'a.b.c'] : []),
           ]),
     ],
-    platformDependent: ['18446744071562067968', '18446744073709551614', '18446744073709551615'],
+    // The numbers PGlite reads otherwise than PostgreSQL 18.1 on x86-64 glibc, whose unsigned long
+    // is 64 bits wide, each with the OID that server reads, in hexadecimal.
+    serverNumbers: {
+      '18446744071562067968': '80000000',
+      '18446744073709551614': 'fffffffe',
+      '18446744073709551615': 'ffffffff',
+    } as Record<string, string>,
     contextRequired: signature
       ? [
           'pgsid_runtime_object(integer,integer)',

@@ -13,6 +13,6 @@ export async function getChoice(db: pgsid.Queryable): globalThis.Promise<pgsid.R
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "mixed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1, 2], "the array dimensions declared for its source columns") };
+    const row = { "mixed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt4, ",", [1, 2], "the array dimensions declared for its source columns") };
     return { ok: true, value: row as GetChoiceRow };
 }

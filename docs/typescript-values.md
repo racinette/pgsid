@@ -21,7 +21,9 @@ value.
 Shapes keep the server's value exactly. Integers that do not fit a JavaScript
 number are bigints, numerics are exact decimal values, bytea is a byte array, and
 a real is the single-precision value the server stored, not the nearest double
-of its printed text. A range is either `{ empty: true }` or has a lower and
+of its printed text. The four text types, text, varchar, bpchar and name, share
+the string, and a double-precision float, a boolean and bytea are the plain
+language values. A range is either `{ empty: true }` or has a lower and
 an upper bound, each `{ value, inclusive }` or `null` when unbounded, so an
 unbounded side has no inclusivity to state. An empty range is a value without
 points, distinct from SQL NULL, and a null bound is unbounded, unlike an
@@ -45,6 +47,46 @@ runtime's `pgsid` module; a parameter's JSON Schema is checked before it is
 sent. Money, bit strings, network addresses, UUIDs, XML and text search values are the server's canonical text,
 as client libraries already return them; money's text depends on the server's
 monetary locale, so it is not reinterpreted.
+
+## Native numbers and typed values
+
+Each integer type, the single-precision real and each identifier number is the
+JavaScript number or bigint itself, carrying at compile time a brand named for
+its SQL type. A branded value is usable wherever its primitive is, and
+arithmetic on it gives a plain number, but no plain number, and no value of
+another of these types, passes for it: a smallint is not an integer, an object
+identifier is not a transaction identifier. A domain over one of these types is
+its brand together with the domain's own, so it stays usable as its base type.
+Values the server sends carry the brand with no check, since the server's
+output is of its type already.
+
+A value of a branded type is made by the type's own object, called with the
+plain number. The call reads the number as the type's input reads its decimal
+text and returns a result: the value, or the SQLSTATE and message the server
+gives that text, so an integer outside its type's range fails as out of range
+and a fraction, NaN or an infinity as invalid input. An identifier number refuses a
+negative number, which the server's text input would turn into another
+identifier. A real holds the single its number rounds to, and refuses only a
+number that rounds to an infinity or, from a nonzero number, to zero. A form of
+the same call throws instead, for values known to be valid. Nothing else checks
+the range again: a value forced into the type by a cast is sent as it is, and
+the server judges it.
+
+What a call returns is a typed value: a frozen object holding the SQL type's
+name and the plain value, with no other members and no public constructor, so
+a typed value always holds a valid value. Every native type has such an
+object; the double-precision float, the boolean and the text types tag their
+value without checking it, and bytea, whose byte array already says its type,
+has no call. Each type's object also holds that type's NULL, a typed value
+holding null, the same object on every read. Each native type has a class of
+its own, and the types are grouped into modules, so a program loads the code of
+the groups it names: importing the integers loads none of the text types. The
+package's root also exports them all as one namespace.
+
+A query parameter of a native type takes either form, the plain value or the
+typed value of its own type, and a nullable one also null or that type's NULL.
+A text parameter takes a plain string. A typed value of another type does not
+compile.
 
 ## Numerics
 
@@ -82,7 +124,7 @@ rule it out, so it signals a defect in the calling code rather than a failure
 to handle. A parameter its type allows that no driver sends, such as a
 fractional integer, text holding a lone surrogate, which UTF-8 has no form for,
 or a date in another spelling, is returned as a failure instead, and nothing is
-sent.
+sent. A typed value is sent as the value it holds, and its NULL as NULL.
 
 Results are the server's output text, decoded by the shape of the column's
 type. Where the server offers more than one output format for a type, as for
@@ -149,6 +191,7 @@ cannot be decided, such as an enum label the captured catalog does not list,
 leaves each check that reads it undecided for the same reason. A column left
 out stays undecided only where a check actually reaches it. A value of the
 wrong shape is a type error, also where a check only tests the value for NULL.
+A typed value is read as the value it holds, and a typed NULL as NULL.
 A value its type allows that no driver sends, such as a fractional integer or
 text holding a lone surrogate, leaves no statement for the server to check, so
 evaluating and validating return a conversion failure naming the input instead

@@ -9,7 +9,7 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const listEventsRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
     "payload": z.custom<globalThis.NonNullable<ListEventsRow["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
@@ -39,7 +39,7 @@ export async function listEvents(db: pgsid.Queryable): globalThis.Promise<pgsid.
         return result;
     const rows: ListEventsRow[] = [];
     for (const values of result.value) {
-        const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "note": _pgsidCodecs.decodeText(values[2]) };
+        const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "note": _pgsidCodecs.decodeText(values[2]) };
         row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isListEventsPayload(value) ? null : new pgsid.QueryValidationError("ListEvents", "payload", validateListEventsPayload(value).issues));
         rows.push(row as ListEventsRow);
     }

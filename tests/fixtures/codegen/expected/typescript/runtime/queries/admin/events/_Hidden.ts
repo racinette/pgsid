@@ -3,9 +3,10 @@ import { z } from "zod/v4";
 import type { HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 export type { HiddenParams, HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const hiddenRowSchema = z.object({
-    "value": z.int()
+    "value": z.custom<globalThis.NonNullable<HiddenRow["value"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt4(value, "value")), { error: "Expected a value for value" })
 });
 export const hiddenSql = "SELECT 3 AS value;";
 export async function hidden(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<HiddenRow | undefined, pgsid.QueryError>> {
@@ -17,6 +18,6 @@ export async function hidden(db: pgsid.Queryable): globalThis.Promise<pgsid.Resu
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "value": _pgsidCodecs.decodeInt(values[0]) };
+    const row = { "value": _pgsidCodecs.decodeInt4(values[0]) };
     return { ok: true, value: row as HiddenRow };
 }

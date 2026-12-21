@@ -6,14 +6,14 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventTypesParamsSchema = z.object({
-    "id": z.bigint().nullable()
+    "id": z.custom<globalThis.NonNullable<GetEventTypesParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const getEventTypesRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
+    "id": z.custom<globalThis.NonNullable<GetEventTypesRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
+    "default_id": z.custom<globalThis.NonNullable<GetEventTypesRow["default_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")), { error: "Expected a value for default_id" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
     "states": z.custom<globalThis.NonNullable<GetEventTypesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable(),
-    "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeInt, ",", [1], "numbers")), { error: "Expected a value for numbers" })
+    "numbers": z.custom<globalThis.NonNullable<GetEventTypesRow["numbers"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeInt4, ",", [1], "numbers")), { error: "Expected a value for numbers" })
 });
 export const getEventTypesSql = "SELECT id, default_id, state, states, ARRAY[1, NULL]::int4[] AS numbers\nFROM public.events WHERE id = $1;";
 export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesParams): globalThis.Promise<pgsid.Result<GetEventTypesRow | undefined, pgsid.QueryError>> {
@@ -23,12 +23,12 @@ export async function getEventTypes(db: pgsid.Queryable, params: GetEventTypesPa
         string | null,
         string | null,
         string | null
-    ]>(db, getEventTypesSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 5);
+    ]>(db, getEventTypesSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 5);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "default_id": _pgsidCodecs.decodeBigint(values[1]), "state": _pgsidCodecs.decodeText(values[2]), "states": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeText, ",", [1], "the default of one array dimension"), "numbers": _pgsidCodecs.decodeArray(values[4], _pgsidCodecs.decodeInt, ",", [1], "the default of one array dimension") };
+    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "default_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidCodecs.decodeText(values[2]), "states": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeText, ",", [1], "the default of one array dimension"), "numbers": _pgsidCodecs.decodeArray(values[4], _pgsidCodecs.decodeInt4, ",", [1], "the default of one array dimension") };
     return { ok: true, value: row as GetEventTypesRow };
 }

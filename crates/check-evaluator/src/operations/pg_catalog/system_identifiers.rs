@@ -18,6 +18,12 @@ fn xid_from_oid(input: OidValue) -> XidValue {
 }
 pub fn xid_from_text(input: TextValue) -> XidValue { xid_from_oid(oid_from_text(input)) }
 pub fn xid_to_text(input: XidValue) -> TextValue { oid_to_text(xid_to_oid(input)) }
+pub fn xid_from_integer_text(text: &str) -> XidValue {
+    let number = read_identifier_number(text);
+    if number.integer == false { return XidValue::Error(sql_error_invalid_input("xid", text)); };
+    if identifier32_number_fits(number) == false { return XidValue::Error(identifier_number_range_error(text, "xid")); };
+    make_xid_value(number.low)
+}
 
 fn cid_to_oid(input: CidValue) -> OidValue {
     let mut unresolved_flavor: i32 = 0;
@@ -39,6 +45,12 @@ fn cid_from_oid(input: OidValue) -> CidValue {
 }
 pub fn cid_from_text(input: TextValue) -> CidValue { cid_from_oid(oid_from_text(input)) }
 pub fn cid_to_text(input: CidValue) -> TextValue { oid_to_text(cid_to_oid(input)) }
+pub fn cid_from_integer_text(text: &str) -> CidValue {
+    let number = read_identifier_number(text);
+    if number.integer == false { return CidValue::Error(sql_error_invalid_input("cid", text)); };
+    if identifier32_number_fits(number) == false { return CidValue::Error(identifier_number_range_error(text, "cid")); };
+    make_cid_value(number.low)
+}
 
 fn xid8_compare(left: Xid8Value, right: Xid8Value) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;

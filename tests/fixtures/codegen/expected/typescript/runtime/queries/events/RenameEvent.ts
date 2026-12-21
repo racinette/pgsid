@@ -3,17 +3,18 @@ import { z } from "zod/v4";
 import type { RenameEventParams } from "../../../types/queries/events/RenameEvent.js";
 export type { RenameEventParams } from "../../../types/queries/events/RenameEvent.js";
 import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const renameEventParamsSchema = z.object({
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
-    "id": z.bigint().nullable()
+    "id": z.custom<globalThis.NonNullable<RenameEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const renameEventSql = "UPDATE public.events SET note = $1 WHERE id = $2;";
 export async function renameEvent(db: pgsid.Queryable, params: RenameEventParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeText(params["note"], "note");
+    const input1 = _pgsidCodecs.encodeText(_pgsidCodecs.plainValue(params["note"]), "note");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const result = await pgsid.queryResult(db, renameEventSql, [input1, _pgsidCodecs.encodeBigint(params["id"], "id")]);
+    const result = await pgsid.queryResult(db, renameEventSql, [input1, _pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")]);
     if (!result.ok)
         return result;
     return { ok: true, value: undefined };

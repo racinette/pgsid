@@ -360,6 +360,8 @@ export function payload(
     path(...subject.values, 'evaluator', module, name)
   const checks = (name: string, ...args: RustExpression[]) =>
     rust.call(path(...subject.checks, name), ...args)
+  const wrap = (name: string, ...args: RustExpression[]) =>
+    rust.call(path(...subject.values, 'wrap', name), ...args)
   const reference = rust.borrow(base)
   const serverEncoding = context.serverEncoding
   const encodedMode = serverEncoding === 'SQL_ASCII' ? 2 : serverEncoding === 'LATIN1' ? 3 : null
@@ -382,17 +384,17 @@ export function payload(
       : null
   switch (rustType) {
     case 'BoolValue':
-      return checks('boolean', reference)
+      return wrap('boolean', reference)
     case 'Int2Value':
-      return checks('int2', reference)
+      return wrap('int2', reference)
     case 'Int4Value':
-      return checks('int4', reference)
+      return wrap('int4', reference)
     case 'Int8Value':
-      return checks('int8', reference)
+      return wrap('int8', reference)
     case 'Float4Value':
-      return checks('float4', reference)
+      return wrap('float4', reference)
     case 'Float8Value':
-      return checks('float8', reference)
+      return wrap('float8', reference)
     case 'TextValue':
       if (encodedMode !== null) {
         if (input.type === 'pg_catalog.name')
@@ -426,7 +428,7 @@ export function payload(
     case 'UuidValue':
       return checks('uuid', reference)
     case 'ByteaValue':
-      return checks('bytea', reference)
+      return wrap('bytea', reference)
     case 'PointValue':
       return checks('point', reference)
     case 'LineValue':
@@ -442,11 +444,11 @@ export function payload(
     case 'CircleValue':
       return checks('circle', reference)
     case 'XidValue':
-      return checks('xid', reference)
+      return wrap('xid', reference)
     case 'CidValue':
-      return checks('cid', reference)
+      return wrap('cid', reference)
     case 'Xid8Value':
-      return checks('xid8', reference)
+      return wrap('xid8', reference)
     case 'PgLsnValue':
       return checks('pg_lsn', reference)
     case 'TidValue':
@@ -456,7 +458,11 @@ export function payload(
     case 'InternalCharValue':
       return checks('internal_char', reference)
     case 'OidValue':
-      return checks(baseOid === 26 ? 'oid' : 'oid_alias', reference)
+      // An oid, standalone or as a container's element, is the runtime's own type; an alias's
+      // value carries its alias.
+      return baseOid === 26 || input.type === 'pg_catalog.oid'
+        ? wrap('oid', reference)
+        : checks('oid_alias', reference)
     case 'NetworkValue':
       return rust.call(
         evaluator(

@@ -6,13 +6,13 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventParamsSchema = z.object({
-    "id": z.bigint().nullable()
+    "id": z.custom<globalThis.NonNullable<GetEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const getEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<globalThis.NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeBigint]], "metadata")), { error: "Expected a value for metadata" }).nullable()
+    "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeInt8]], "metadata")), { error: "Expected a value for metadata" }).nullable()
 });
 export const getEventSql = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
 export async function getEvent(db: pgsid.Queryable, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
@@ -21,12 +21,12 @@ export async function getEvent(db: pgsid.Queryable, params: GetEventParams): glo
         string | null,
         string | null,
         string | null
-    ]>(db, getEventSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 4);
+    ]>(db, getEventSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 4);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "source_id": _pgsidCodecs.decodeBigint(values[1]), "state": _pgsidCodecs.decodeText(values[2]), "metadata": _pgsidCodecs.decodeComposite(values[3], [["event", _pgsidCodecs.decodeBigint]]) };
+    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "source_id": _pgsidCodecs.decodeInt8(values[1]), "state": _pgsidCodecs.decodeText(values[2]), "metadata": _pgsidCodecs.decodeComposite(values[3], [["event", _pgsidCodecs.decodeInt8]]) };
     return { ok: true, value: row as GetEventRow };
 }

@@ -134,7 +134,7 @@ func checkPublicTextValue(value string, clientUtf8 bool, serverEncoding string) 
 			}
 		}
 	}
-	return checkruntime.MakeTextValue(value), ""
+	return pgsid.WrapText(value), ""
 }
 func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
 	if discardZone {
@@ -216,14 +216,6 @@ func checkPublicString(cell any) (string, bool) {
 		return "", false
 	}
 	return native.String(), true
-}
-func checkPublicUnsigned(cell any) (uint64, bool) {
-	native := reflect.ValueOf(cell)
-	switch native.Kind() {
-	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uint:
-		return native.Uint(), true
-	}
-	return 0, false
 }
 
 type checkPublicParts struct {

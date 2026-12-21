@@ -587,8 +587,10 @@ import them. Keep schema-only helpers with their callables.
 - OID payloads retain unsigned 32-bit values in signed 64-bit carriers. Binary
   int4 casts reinterpret the low word; bigint casts validate the unsigned range.
   Comparisons use unsigned order and hashing preserves the low word. Text output
-  is decimal; input accepts portable decimal, octal and hexadecimal spellings.
-  Unsigned-long-width and libc-dependent forms defer. Name resolution requires
+  is decimal; input reads as the server's strtoul does on x86-64 glibc: decimal,
+  octal, hexadecimal and binary spellings, a 64-bit unsigned long and its
+  negative wrap. A constructor from a number refuses a negative one instead of
+  wrapping it. Name resolution requires
   database context. Run the OID parity and raw write suites.
 
 - Catalog OID aliases retain nominal SQL types over the unsigned OID carrier.

@@ -14,6 +14,6 @@ export async function getNested(db: pgsid.Queryable): globalThis.Promise<pgsid.R
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "renamed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "flexible": _pgsidCodecs.decodeArray(values[1], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+    const row = { "renamed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt4, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "flexible": _pgsidCodecs.decodeArray(values[1], _pgsidCodecs.decodeInt4, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
     return { ok: true, value: row as GetNestedRow };
 }

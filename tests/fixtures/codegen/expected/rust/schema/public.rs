@@ -153,7 +153,7 @@ impl postgres_types::ToSql for DefaultEventId {
 impl DefaultEventId {
     pub(crate) fn decide_checks(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
         super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
-            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::checks::int8(&value.0.0));
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::Int8Value::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
@@ -218,7 +218,7 @@ impl postgres_types::ToSql for EventId {
 impl EventId {
     pub(crate) fn decide_checks(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
         super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
-            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::checks::int8(&value.0));
+            let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::Int8Value::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),

@@ -74,8 +74,14 @@ named apart from the standard library's box.
 
 ## Identifiers and positions
 
-A UUID is its sixteen bytes. Transaction and command identifiers, the full
-transaction identifier with its epoch, a row's physical position, a
+A UUID is its sixteen bytes. The integer types, the two floats, booleans, the
+four text types and bytea are Rust's own integers, floats, booleans, strings and
+byte vectors. Object, transaction and command identifiers and the full
+transaction identifier with its epoch are each a type of their own around its
+unsigned number, kept in a private field, so one cannot be passed for another
+though they share a width. Each is made from any number of its width and gives
+the number back, prints the decimal digits the server prints, and is sent and
+read in the binary format as its unsigned bytes. A row's physical position, a
 write-ahead log position, a visibility snapshot and the single-byte char type
 are each a small type of their own, and a money amount is the integer count of
 the currency's smallest unit the server stores, since its text depends on the

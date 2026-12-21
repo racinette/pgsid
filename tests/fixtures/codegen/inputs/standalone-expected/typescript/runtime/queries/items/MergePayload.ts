@@ -31,7 +31,7 @@ export async function mergePayload(db: pgsid.Queryable, params: MergePayloadPara
         if (!isMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value))
             return { ok: false, error: new pgsid.QueryValidationError("MergePayload", "payload", validateMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value).issues) };
     }
-    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryResult(db, mergePayloadSql, [input1, jsonInput2]);

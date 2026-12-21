@@ -453,7 +453,7 @@ export function renderRustExpressionModule(
       'pg_catalog.float4:f32',
       'pg_catalog.float8:f64',
       'pg_catalog.bytea:Vec<u8>',
-      'pg_catalog.oid:u32',
+      'pg_catalog.oid:::pgsid::Oid',
       'pg_catalog."char":i8',
       'pg_catalog.uuid:uuid::Uuid',
     ])

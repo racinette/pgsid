@@ -23,6 +23,34 @@
       "types": "./dist/numeric.d.ts",
       "default": "./dist/numeric.js"
     },
+    "./pg": {
+      "types": "./dist/pg/index.d.ts",
+      "default": "./dist/pg/index.js"
+    },
+    "./pg/boolean": {
+      "types": "./dist/pg/boolean.d.ts",
+      "default": "./dist/pg/boolean.js"
+    },
+    "./pg/integers": {
+      "types": "./dist/pg/integers.d.ts",
+      "default": "./dist/pg/integers.js"
+    },
+    "./pg/floats": {
+      "types": "./dist/pg/floats.d.ts",
+      "default": "./dist/pg/floats.js"
+    },
+    "./pg/text": {
+      "types": "./dist/pg/text.d.ts",
+      "default": "./dist/pg/text.js"
+    },
+    "./pg/bytes": {
+      "types": "./dist/pg/bytes.d.ts",
+      "default": "./dist/pg/bytes.js"
+    },
+    "./pg/identifiers": {
+      "types": "./dist/pg/identifiers.d.ts",
+      "default": "./dist/pg/identifiers.js"
+    },
     "./internal/*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"

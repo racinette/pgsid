@@ -6,7 +6,7 @@ import { evaluatePublicEventsConstraints, evaluatePublicDefaultEventIdDomainCons
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const accountsSelectSchema = z.object({
-    "id": z.bigint(),
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Accounts>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a bigint value" }),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u)
 });
 export const accountsInsertSchema = z.object({
@@ -16,9 +16,9 @@ export const accountsUpdateSchema = z.object({
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u).optional()
 });
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
-    "default_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }),
-    "account_id": z.bigint().nullable(),
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "default_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }),
+    "account_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
     "states": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable(),
     "payload": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a jsonb value" }),
@@ -28,9 +28,9 @@ export const eventsSelectSchema = z.object({
     "created_at": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" })
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
-    "default_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }).optional(),
-    "account_id": z.bigint().nullable().optional(),
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "default_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }).optional(),
+    "account_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable().optional(),
     "state": z.enum(["ready", "in-progress", "done"]).optional(),
     "states": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
     "payload": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a jsonb value" }),
@@ -40,9 +40,9 @@ export const eventsInsertSchema = z.object({
     "created_at": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
-    "default_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }).optional(),
-    "account_id": z.bigint().nullable().optional(),
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
+    "default_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["default_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "default_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicDefaultEventIdDomainConstraints, value)), { error: "Expected a public.default_event_id value" }).optional(),
+    "account_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["account_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "account_id")), { error: "Expected a bigint value" }).nullable().optional(),
     "state": z.enum(["ready", "in-progress", "done"]).optional(),
     "states": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a public.event_state[] value" }).nullable().optional(),
     "payload": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a jsonb value" }).optional(),

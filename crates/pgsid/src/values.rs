@@ -14,7 +14,13 @@ mod network;
 mod range;
 mod settings;
 mod temporal;
+/// Each type's public value from its evaluator value, for generated code.
+#[doc(hidden)]
+pub mod unwrap;
 mod version;
+/// Each type's evaluator value from its public value, for generated code.
+#[doc(hidden)]
+pub mod wrap;
 
 pub use bits::BitString;
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
@@ -24,7 +30,7 @@ pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
 pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
-pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
+pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};

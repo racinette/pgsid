@@ -1,4 +1,5 @@
 import type { PgsidJson } from './queryable.js'
+import type { Cid, Float4, Int2, Int4, Int8, Oid, Xid, Xid8 } from './pg/typed.js'
 
 // Values sent are chosen so the server reads them the same way under every session setting: hex
 // bytea, shortest exact floats, quoted array elements.
@@ -62,48 +63,6 @@ export function encodedBytesRefusal(
     return undefined
   if (nul < 0) return null
   return clientUtf8 ? 'invalid byte sequence for encoding "UTF8": 0x00' : undefined
-}
-// The server's input reads a parameter's text, which it refuses by the type's own rules. An integer
-// type's reads the decimal text a driver sends, refusing one outside the type's range with this
-// message; null where it is read, undefined where the text is no integer a driver sends as one.
-export function encodedIntegerRefusal(
-  text: string | null,
-  low: bigint,
-  high: bigint,
-  type: string,
-): string | null | undefined {
-  if (text === null) return null
-  if (!/^-?[0-9]+$/u.test(text)) return undefined
-  const value = BigInt(text)
-  return value < low || value > high
-    ? 'value "' + text + '" is out of range for type ' + type
-    : null
-}
-// An identifier's input reads the decimal text as uint32in_subr does: a number past 2^32 - 1 or
-// below -(2^32 - 1) is out of range, and one between that and -2^31 wraps around where strtoul is
-// 32 bits wide, which the platform decides: undefined.
-export function encodedIdentifierRefusal(
-  text: string | null,
-  type: string,
-): string | null | undefined {
-  const refused = encodedIntegerRefusal(text, -4294967295n, 4294967295n, type)
-  if (refused !== null || text === null) return refused
-  return BigInt(text) < -2147483648n ? undefined : null
-}
-// float4 input reads the shortest text of a double as strtof does, rounding it to the nearest
-// float4: one that rounds to infinity, or to zero from a number that is not, is out of range. The
-// text lies on the side of a bound the double does, unless the double is the bound, where the
-// text decides: undefined.
-export function encodedRealRefusal(text: string | null): string | null | undefined {
-  if (text === null) return null
-  const value = Math.abs(Number(text))
-  if (Number.isNaN(value) || value === Infinity || value === 0) return null
-  const overflow = 2 ** 128 - 2 ** 103,
-    underflow = 2 ** -150
-  if (value === overflow || value === underflow) return undefined
-  return value > overflow || value < underflow
-    ? '"' + text + '" is out of range for type real'
-    : null
 }
 // uuid input reads 32 hex digits, a hyphen allowed after each group of four but the last, all in
 // braces or none, as string_to_uuid does.
@@ -512,47 +471,114 @@ export function encodedMacaddrRefusal(
     new RegExp('^' + h + '{12}$', 'u').test(trimmed)
   return ok ? null : invalid()
 }
+// A typed value, made by the type object of any copy of the runtime package, is sent as the value
+// it holds, and its NULL as NULL. The encoder does not ask its type again: the parameter's type
+// admits the typed value of its own type alone.
+export function plainValue(value: unknown): unknown {
+  return typeof value === 'object' &&
+    value !== null &&
+    (value as Record<symbol, unknown>)[Symbol.for('pgsid.typed')] === true
+    ? (value as { readonly value: unknown }).value
+    : value
+}
 export function decodeBool(value: string | null): boolean | null {
   return value === null ? null : value === 't'
 }
 export function encodeBool(value: unknown, name: string): string | null {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'boolean') return encodeInvalid(name, 'boolean')
   return value ? 't' : 'f'
 }
-export function decodeInt(value: string | null): number | null {
-  return value === null ? null : Number(value)
+// A value the server sent is of its type: each decoder gives it that type's brand, which is the
+// number or bigint itself at run time.
+export function decodeInt2(value: string | null): Int2 | null {
+  return value === null ? null : (Number(value) as Int2)
 }
-export function encodeInt(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
+export function decodeInt4(value: string | null): Int4 | null {
+  return value === null ? null : (Number(value) as Int4)
+}
+export function decodeOid(value: string | null): Oid | null {
+  return value === null ? null : (Number(value) as Oid)
+}
+export function decodeXid(value: string | null): Xid | null {
+  return value === null ? null : (Number(value) as Xid)
+}
+export function decodeCid(value: string | null): Cid | null {
+  return value === null ? null : (Number(value) as Cid)
+}
+export function decodeInt8(value: string | null): Int8 | null {
+  return value === null ? null : (BigInt(value) as Int8)
+}
+export function decodeXid8(value: string | null): Xid8 | null {
+  return value === null ? null : (BigInt(value) as Xid8)
+}
+// A number is sent as its decimal text. Its type's constructor has checked its range; a number no
+// driver sends as an integer is refused.
+function encodeNumber(value: unknown, name: string): string | null | { readonly refused: string } {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'number') return encodeInvalid(name, 'integer')
   if (!Number.isSafeInteger(value)) return encodeRefused(name, 'integer')
   return String(value)
 }
-export function decodeBigint(value: string | null): bigint | null {
-  return value === null ? null : BigInt(value)
+export function encodeInt2(
+  value: unknown,
+  name: string,
+): string | null | { readonly refused: string } {
+  return encodeNumber(value, name)
 }
-export function encodeBigint(value: unknown, name: string): string | null {
+export function encodeInt4(
+  value: unknown,
+  name: string,
+): string | null | { readonly refused: string } {
+  return encodeNumber(value, name)
+}
+export function encodeOid(
+  value: unknown,
+  name: string,
+): string | null | { readonly refused: string } {
+  return encodeNumber(value, name)
+}
+export function encodeXid(
+  value: unknown,
+  name: string,
+): string | null | { readonly refused: string } {
+  return encodeNumber(value, name)
+}
+export function encodeCid(
+  value: unknown,
+  name: string,
+): string | null | { readonly refused: string } {
+  return encodeNumber(value, name)
+}
+function encodeBigintText(value: unknown, name: string): string | null {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'bigint') return encodeInvalid(name, 'bigint')
   return String(value)
+}
+export function encodeInt8(value: unknown, name: string): string | null {
+  return encodeBigintText(value, name)
+}
+export function encodeXid8(value: unknown, name: string): string | null {
+  return encodeBigintText(value, name)
 }
 export function decodeFloat(value: string | null): number | null {
   return value === null ? null : Number(value)
 }
 export function encodeFloat(value: unknown, name: string): string | null {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'number') return encodeInvalid(name, 'floating-point')
   return Object.is(value, -0) ? '-0' : String(value)
 }
-export function decodeFloat4(value: string | null): number | null {
+export function decodeFloat4(value: string | null): Float4 | null {
   // The shortest real text names one float4; rounding it through a double cannot change it.
-  return value === null ? null : Math.fround(Number(value))
+  return value === null ? null : (Math.fround(Number(value)) as Float4)
 }
 export function encodeFloat4(value: unknown, name: string): string | null {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'number') return encodeInvalid(name, 'floating-point')
   return Object.is(value, -0) ? '-0' : String(value)
@@ -575,6 +601,7 @@ export function encodeText(
   value: unknown,
   name: string,
 ): string | null | { readonly refused: string } {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (typeof value !== 'string') return encodeInvalid(name, 'text')
   if (/[\uD800-\uDFFF]/u.test(value)) return encodeRefused(name, 'text')
@@ -602,6 +629,7 @@ export function decodeBytea(value: string | null): Uint8Array | null {
   return Uint8Array.from(bytes)
 }
 export function encodeBytea(value: unknown, name: string): string | null {
+  value = plainValue(value)
   if (value === null || value === undefined) return null
   if (!(value instanceof Uint8Array)) return encodeInvalid(name, 'bytea')
   let text = '\\x'

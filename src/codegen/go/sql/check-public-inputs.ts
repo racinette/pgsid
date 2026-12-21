@@ -183,7 +183,7 @@ func checkPublicTextValue(value string, clientUtf8 bool, serverEncoding string) 
       if value[i] >= 0x80 { return checkruntime.TextUnresolved(2), "" }
     }
   }
-  return checkruntime.MakeTextValue(value), ""
+  return pgsid.WrapText(value), ""
 }`,
   },
   checkPublicCivilDays: {
@@ -397,21 +397,24 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
 }`,
   },
   checkPublicXid: {
+    values: ['XID'],
     dependencies: [],
-    source: `func checkPublicXid[V ~uint32](value V) checkruntime.XidValue { return checkruntime.MakeXidValue(int64(value)) }`,
+    source: `func checkPublicXid(value pgsid.XID) checkruntime.XidValue { return pgsid.WrapXID(value) }`,
   },
   checkPublicCid: {
+    values: ['CID'],
     dependencies: [],
-    source: `func checkPublicCid[V ~uint32](value V) checkruntime.CidValue { return checkruntime.MakeCidValue(int64(value)) }`,
+    source: `func checkPublicCid(value pgsid.CID) checkruntime.CidValue { return pgsid.WrapCID(value) }`,
   },
   checkPublicOid: {
+    values: ['OID'],
     dependencies: [],
-    source: `func checkPublicOid[V ~uint32](value V) checkruntime.OidValue { return checkruntime.MakeOidValue(int64(value)) }`,
+    source: `func checkPublicOid(value pgsid.OID) checkruntime.OidValue { return pgsid.WrapOID(value) }`,
   },
   checkPublicXid8: {
+    values: ['XID8'],
     dependencies: [],
-    source: `// The runtime keeps the unsigned identifier's 64 bits as a signed integer.
-func checkPublicXid8[V ~uint64](value V) checkruntime.Xid8Value { return checkruntime.MakeXid8Bits(int64(value)) }`,
+    source: `func checkPublicXid8(value pgsid.XID8) checkruntime.Xid8Value { return pgsid.WrapXID8(value) }`,
   },
   checkPublicNumeric: {
     values: ['Numeric'],
@@ -463,14 +466,6 @@ func checkPublicString(cell any) (string, bool) {
   native := reflect.ValueOf(cell)
   if native.Kind() != reflect.String { return "", false }
   return native.String(), true
-}
-// An unsigned identifier of any unsigned integer type.
-func checkPublicUnsigned(cell any) (uint64, bool) {
-  native := reflect.ValueOf(cell)
-  switch native.Kind() {
-  case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uint: return native.Uint(), true
-  }
-  return 0, false
 }`,
   },
   checkPublicParts: {
@@ -877,9 +872,9 @@ const ownTypeFamilies: Readonly<
     type: { package: 'pgsid', name: 'Numeric' },
     input: { callable: 'scalar_numeric_from_text', args: [] },
   },
-  XidValue: { type: { package: null, name: 'uint32' }, input: null },
-  CidValue: { type: { package: null, name: 'uint32' }, input: null },
-  Xid8Value: { type: { package: null, name: 'uint64' }, input: null },
+  XidValue: { type: { package: 'pgsid', name: 'XID' }, input: null },
+  CidValue: { type: { package: 'pgsid', name: 'CID' }, input: null },
+  Xid8Value: { type: { package: 'pgsid', name: 'XID8' }, input: null },
   InternalCharValue: { type: { package: null, name: 'string' }, input: null },
 }
 
@@ -1023,11 +1018,6 @@ export function goCheckPublicConversion(
     name: string,
     packages: GoCheckPublicConversion['packages'] = [],
   ): GoCheckPublicConversion => ({ convert: go.ident(name), converters: [name], packages })
-  const generic = (name: string, packages: GoCheckPublicConversion['packages'] = []) => ({
-    convert: go.index(go.ident(name), goBase),
-    converters: [name],
-    packages,
-  })
   const text = (
     read: (value: GoExpression) => GoExpression,
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
@@ -1094,7 +1084,7 @@ export function goCheckPublicConversion(
   const oid = runtimeType === 'OidValue' && baseType === undefined
   if (
     (family && !isGoType(publicBase, family.type)) ||
-    (oid && !isGoType(publicBase, { package: null, name: 'uint32' }))
+    (oid && !isGoType(publicBase, { package: 'pgsid', name: 'OID' }))
   ) {
     if (family?.input && isGoType(publicBase, { package: null, name: 'string' }))
       return text(asString, { module: 'operations', ...family.input })
@@ -1146,11 +1136,11 @@ export function goCheckPublicConversion(
     case 'CircleValue':
       return named('checkPublicCircle', ['math'])
     case 'XidValue':
-      return generic('checkPublicXid')
+      return named('checkPublicXid')
     case 'CidValue':
-      return generic('checkPublicCid')
+      return named('checkPublicCid')
     case 'Xid8Value':
-      return generic('checkPublicXid8')
+      return named('checkPublicXid8')
     case 'NumericValue':
       return named('checkPublicNumeric')
     case 'InternalCharValue':
@@ -1180,6 +1170,6 @@ export function goCheckPublicConversion(
   }
   const input = baseType ? checkRustTextInput(baseType, context) : null
   if (input) return text(asString, input)
-  if (runtimeType === 'OidValue') return generic('checkPublicOid')
+  if (runtimeType === 'OidValue') return named('checkPublicOid')
   return null
 }

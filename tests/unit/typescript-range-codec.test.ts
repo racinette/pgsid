@@ -30,7 +30,7 @@ it('reads the bounds of a range over an array as lists', () => {
     )
   }
   expect(typescriptCodecType(typescriptCodec('public.int_span', catalog))).toContain(
-    'lower: { readonly value: (number | null)[]; readonly inclusive: boolean } | null',
+    'lower: { readonly value: (_PgsidPg.Int4 | null)[]; readonly inclusive: boolean } | null',
   )
 })
 

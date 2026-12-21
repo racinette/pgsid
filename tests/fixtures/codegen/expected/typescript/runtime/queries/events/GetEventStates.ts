@@ -6,7 +6,7 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventStatesParamsSchema = z.object({
-    "id": z.bigint().nullable()
+    "id": z.custom<globalThis.NonNullable<GetEventStatesParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const getEventStatesRowSchema = z.object({
     "states": z.custom<globalThis.NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
@@ -15,7 +15,7 @@ export const getEventStatesSql = "SELECT states FROM public.events WHERE id = $1
 export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): globalThis.Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
-    ]>(db, getEventStatesSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 1);
+    ]>(db, getEventStatesSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 1);
     if (!result.ok)
         return result;
     const values = result.value[0];

@@ -573,17 +573,15 @@ fn read_message(error: SqlError) -> String {
 }
 
 /// The server converts text from the session's UTF8 client encoding before any input function
-/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the server
-/// encoding, which may refuse one it lacks unless it is UTF8 too: the text is then undecided.
-fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+/// reads it, refusing a NUL byte there as the text's wrap does. Characters beyond ASCII ahead of it
+/// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too: the text
+/// is then undecided.
+fn encoding_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
     let converted = match value.find('\0') {
         Some(nul) => &value[..nul],
         None => value,
     };
-    if !server_utf8 && !converted.is_ascii() {
-        return Some(TextValue::Unknown);
-    }
-    value.find('\0').map(|_| TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
+    (!server_utf8 && !converted.is_ascii()).then_some(TextValue::Unknown)
 }
 
 /// A given text's reading: undecided only where the server encoding decides its conversion.
@@ -597,15 +595,11 @@ pub fn text_fault(value: &TextValue) -> Option<Fault> {
 }
 
 pub fn text(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
+    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 
 pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
-    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
-}
-
-pub fn int8(value: &i64) -> Int8Value {
-    make_int8_value(*value)
+    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 
 /// A numeric holds numeric output, which numeric input reads back unchanged.
@@ -767,7 +761,7 @@ fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided
 }
 
 fn part_2(value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(self::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(::pgsid::CheckValue::from(value)), 0)
+    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(::pgsid::CheckValue::from(value)), 0)
 }
 
 fn part_1(value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {

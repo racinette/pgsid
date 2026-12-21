@@ -7,7 +7,10 @@ export type EvalValue<T> = {
     readonly value: T | null;
 };
 function checkRawInput(row: object, name: string): unknown {
-    return Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined;
+    const value = Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined;
+    return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.typed")] === true ? (value as {
+        readonly value: unknown;
+    }).value : value;
 }
 function checkInputInt8(row: object, name: string): EvalValue<bigint> {
     const value = checkRawInput(row, name);

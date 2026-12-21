@@ -6,9 +6,10 @@ import type { TypescriptCodec } from './sql/codecs.js'
 import { literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
-// codec sends: a value of a CHECK literal set, a boolean, safe integer, bigint or text without a
-// lone surrogate natively where the field's type is that plain type, and every other shape
-// through the codec's own encoder, typed as the field of the generated parameters or row.
+// codec sends: a value of a CHECK literal set, a boolean or text without a lone surrogate natively
+// where the field's type is that plain type, and every other shape, a native number's brand
+// included, through the codec's own encoder, typed as the field of the generated parameters or
+// row.
 
 export interface QueryZodField {
   // The parameter's or column's key: a name, or a position in a parameter list.
@@ -22,8 +23,6 @@ export interface QueryZodField {
 
 const native: Readonly<Record<string, { codec: string; kind: ts.SyntaxKind; schema: string }>> = {
   Bool: { codec: 'Bool', kind: ts.SyntaxKind.BooleanKeyword, schema: 'boolean' },
-  Int: { codec: 'Int', kind: ts.SyntaxKind.NumberKeyword, schema: 'int' },
-  Bigint: { codec: 'Bigint', kind: ts.SyntaxKind.BigIntKeyword, schema: 'bigint' },
   Text: { codec: 'Text', kind: ts.SyntaxKind.StringKeyword, schema: 'string' },
 }
 

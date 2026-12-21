@@ -38,7 +38,6 @@ const builtin: Readonly<Record<string, RustType>> = {
   bpchar: rust.std('String'),
   name: rust.std('String'),
   bytea: rust.vec(rust.path('u8')),
-  oid: rust.path('u32'),
   int2vector: rust.vec(rust.path('i16')),
   oidvector: rust.vec(rust.path('u32')),
 }
@@ -54,6 +53,7 @@ const values: Readonly<Record<string, string>> = {
   polygon: 'Polygon',
   circle: 'Circle',
   uuid: 'Uuid',
+  oid: 'Oid',
   xid: 'Xid',
   cid: 'Cid',
   xid8: 'Xid8',
@@ -104,6 +104,7 @@ export const rustCopyValues: ReadonlySet<string> = new Set([
   'Date',
   'Interval',
   'Uuid',
+  'Oid',
   'Xid',
   'Cid',
   'Xid8',

@@ -128,14 +128,6 @@ func checkPublicString(cell any) (string, bool) {
 	}
 	return native.String(), true
 }
-func checkPublicUnsigned(cell any) (uint64, bool) {
-	native := reflect.ValueOf(cell)
-	switch native.Kind() {
-	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uint:
-		return native.Uint(), true
-	}
-	return 0, false
-}
 
 type checkPublicParts struct {
 	failed  bool

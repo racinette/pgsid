@@ -31,7 +31,7 @@ export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadPa
         if (!isUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("UpdatePayload", "payload", validateUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const input2 = _pgsidCodecs.encodeInt(params["id"], "id");
+    const input2 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const result = await pgsid.queryResult(db, updatePayloadSql, [jsonInput1, input2]);

@@ -16,6 +16,6 @@ export async function getAccess(db: pgsid.Queryable): globalThis.Promise<pgsid.R
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "element": _pgsidCodecs.decodeInt(values[0]), "incomplete": _pgsidCodecs.decodeInt(values[1]), "sliced": _pgsidCodecs.decodeArray(values[2], _pgsidCodecs.decodeInt, ",", [2], "the array dimensions declared for its source columns"), "flexible_slice": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeInt, ",", [1, 2], "the array dimensions declared for its source columns") };
+    const row = { "element": _pgsidCodecs.decodeInt4(values[0]), "incomplete": _pgsidCodecs.decodeInt4(values[1]), "sliced": _pgsidCodecs.decodeArray(values[2], _pgsidCodecs.decodeInt4, ",", [2], "the array dimensions declared for its source columns"), "flexible_slice": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeInt4, ",", [1, 2], "the array dimensions declared for its source columns") };
     return { ok: true, value: row as GetAccessRow };
 }

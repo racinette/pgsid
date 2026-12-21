@@ -13,6 +13,6 @@ export async function optionalFlexible(db: pgsid.Queryable): globalThis.Promise<
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "optional_flexible": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions") };
+    const row = { "optional_flexible": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt4, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions") };
     return { ok: true, value: row as OptionalFlexibleRow };
 }

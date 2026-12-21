@@ -45,13 +45,13 @@ import {
 import { pgLsnInputForms } from '../../tests/sql-semantics/check-pg-lsn-input-forms.js'
 import {
   identifier32InputForms,
-  deferredIdentifier32PlatformForms,
+  identifier32ServerForms,
   xid8InputForms,
-  deferredXid8PlatformForms,
+  xid8ServerForms,
 } from '../../tests/sql-semantics/check-system-identifiers-input-forms.js'
 import {
   oidInputForms,
-  deferredOidPlatformForms,
+  oidServerForms,
 } from '../../tests/sql-semantics/check-oid-input-forms.js'
 import {
   moneyInputForms,
@@ -434,7 +434,8 @@ const inputForms = [
   ...oidAliasInputForms.map((forms) => ({
     ...forms,
     suite: 'tests/sql-semantics/check-oid-aliases.test.ts',
-    deferred: [...forms.contextRequired, ...forms.platformDependent, ...forms.unimplementedGrammar],
+    platformDependent: [],
+    deferred: [...forms.contextRequired, ...forms.unimplementedGrammar],
     ...(forms.type === 'pg_catalog.regclass'
       ? {
           textCastRequirement:
@@ -469,36 +470,36 @@ const inputForms = [
   {
     type: 'pg_catalog.xid',
     suite: 'tests/sql-semantics/check-system-identifiers.test.ts',
-    handled: identifier32InputForms,
-    deferred: deferredIdentifier32PlatformForms,
-    platformDependent: deferredIdentifier32PlatformForms,
+    handled: [...identifier32InputForms, ...Object.keys(identifier32ServerForms)],
+    deferred: [],
+    platformDependent: [],
     contextRequired: [],
     unimplementedGrammar: [],
   },
   {
     type: 'pg_catalog.cid',
     suite: 'tests/sql-semantics/check-system-identifiers.test.ts',
-    handled: identifier32InputForms,
-    deferred: deferredIdentifier32PlatformForms,
-    platformDependent: deferredIdentifier32PlatformForms,
+    handled: [...identifier32InputForms, ...Object.keys(identifier32ServerForms)],
+    deferred: [],
+    platformDependent: [],
     contextRequired: [],
     unimplementedGrammar: [],
   },
   {
     type: 'pg_catalog.xid8',
     suite: 'tests/sql-semantics/check-system-identifiers.test.ts',
-    handled: xid8InputForms,
-    deferred: deferredXid8PlatformForms,
-    platformDependent: deferredXid8PlatformForms,
+    handled: [...xid8InputForms, ...Object.keys(xid8ServerForms)],
+    deferred: [],
+    platformDependent: [],
     contextRequired: [],
     unimplementedGrammar: [],
   },
   {
     type: 'pg_catalog.oid',
     suite: 'tests/sql-semantics/check-oid.test.ts',
-    handled: oidInputForms,
-    deferred: deferredOidPlatformForms,
-    platformDependent: deferredOidPlatformForms,
+    handled: [...oidInputForms, ...Object.keys(oidServerForms)],
+    deferred: [],
+    platformDependent: [],
     contextRequired: [],
     unimplementedGrammar: [],
   },

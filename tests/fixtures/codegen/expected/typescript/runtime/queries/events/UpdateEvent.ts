@@ -12,10 +12,10 @@ import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const updateEventParamsSchema = z.object({
     "payload": z.custom<globalThis.NonNullable<UpdateEventParams["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
-    "id": z.bigint().nullable()
+    "id": z.custom<globalThis.NonNullable<UpdateEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const updateEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<UpdateEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "id": z.custom<globalThis.NonNullable<UpdateEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }),
     "payload": z.custom<globalThis.NonNullable<UpdateEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "score": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
@@ -79,10 +79,10 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
-    const input2 = _pgsidCodecs.encodeText(params["note"], "note");
+    const input2 = _pgsidCodecs.encodeText(_pgsidCodecs.plainValue(params["note"]), "note");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
-    const input3 = _pgsidCodecs.encodeBigint(params["id"], "id");
+    const input3 = _pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id");
     const refused1 = _pgsidCodecs.encodedBytesRefusal(jsonInput1, false, false);
     if (refused1 !== null && refused1 !== undefined)
         return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
@@ -95,9 +95,6 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     const refused3 = _pgsidCodecs.encodedBytesRefusal(input3, false, false);
     if (refused3 !== null && refused3 !== undefined)
         return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
-    const input3Refused = _pgsidCodecs.encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
-    if (input3Refused !== null && input3Refused !== undefined)
-        return { ok: false, error: new pgsid.SqlError("22003", input3Refused), parameter: "id" };
     const checked1 = _pgsidChecks.evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
     {
         const validation = _pgsidChecks.checkFirstFailure(checked1);
@@ -132,7 +129,7 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "score": _pgsidCodecs.decodeText(values[2]), "note": _pgsidCodecs.decodeText(values[3]) };
+    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "score": _pgsidCodecs.decodeText(values[2]), "note": _pgsidCodecs.decodeText(values[3]) };
     row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isUpdateEventPayload(value) ? null : new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventPayload(value).issues));
     if (!isUpdateEventScore(row["score"]))
         return { ok: false, error: new pgsid.QueryValidationError("UpdateEvent", "score", validateUpdateEventScore(row["score"]).issues) };

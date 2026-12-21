@@ -82,14 +82,19 @@ function typescriptParameterInputFact(
           canInputConversion: false,
           canInputUnsupported: false,
         }
-      case 'Int':
+      case 'Int2':
+      case 'Int4':
+      case 'Oid':
+      case 'Xid':
+      case 'Cid':
         return {
           nullable,
           textFact: 'ascii-safe-int',
           canInputConversion: true,
           canInputUnsupported: false,
         }
-      case 'Bigint':
+      case 'Int8':
+      case 'Xid8':
         return {
           nullable,
           textFact: 'ascii-bigint',
@@ -125,7 +130,20 @@ function typescriptParameterInputFact(
 const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
   !(
     codec.kind === 'scalar' &&
-    ['Bool', 'Int', 'Bigint', 'Float', 'Float4', 'Text', 'Bytea'].includes(codec.name)
+    [
+      'Bool',
+      'Int2',
+      'Int4',
+      'Int8',
+      'Oid',
+      'Xid',
+      'Cid',
+      'Xid8',
+      'Float',
+      'Float4',
+      'Text',
+      'Bytea',
+    ].includes(codec.name)
   )
 
 function typescriptErrorTypeNode(outcome: ExpressionOutcomeSummary): ts.TypeNode {

@@ -144,12 +144,17 @@ describe('public OID payloads', () => {
     // and refusing one past its range; a fraction is no number a driver sends as an integer.
     for (const amount of [4294967296, -1, -2147483648, -4294967296])
       expect(evaluate(amount), String(amount)).toEqual(await server(amount))
-    // Further below, a 32-bit server wraps the number around and a 64-bit one refuses it.
+    // Further below, PGlite's 32-bit strtoul wraps the number around, and PostgreSQL 18.1 on
+    // x86-64 glibc, whose is 64 bits wide, refuses it: the reading follows that server.
     for (const amount of [-2147483649, -4294967295])
       for (const [name, result] of Object.entries(evaluate(amount)))
         expect(result, `${amount} ${name}`).toEqual({
           ok: false,
-          error: expect.objectContaining({ kind: 'database' }),
+          error: expect.objectContaining({
+            kind: 'sql',
+            code: '22003',
+            message: `value "${amount}" is out of range for type oid`,
+          }),
         })
     expect(
       module.evaluatePublicOidPayloadsChecks({

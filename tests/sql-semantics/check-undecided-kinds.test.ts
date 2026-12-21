@@ -436,7 +436,7 @@ func TestReasons(t *testing.T) {
 }
 
 func TestGrantReasons(t *testing.T) {
-	grantee, grantor := uint32(0), uint32(4294967295)
+	grantee, grantor := pgsid.NewOID(0), pgsid.NewOID(4294967295)
 	listing, keying := ${JSON.stringify(JSON.stringify(['=r/4294967295']))}, ${JSON.stringify(JSON.stringify({ entry: '=r/4294967295' }))}
 	input := PublicGrantsCheckInput{Grantee: pgsid.KnownCheckValue(grantee), Grantor: pgsid.KnownCheckValue(grantor), Listing: pgsid.KnownCheckValue(listing), Keying: pgsid.KnownCheckValue(keying)}
 	given := reasons(t, func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
@@ -444,7 +444,7 @@ func TestGrantReasons(t *testing.T) {
 	if !reflect.DeepEqual(given, want) {
 		t.Errorf("given: %v", given)
 	}
-	input.Grantor = pgsid.CheckValue[uint32]{}
+	input.Grantor = pgsid.CheckValue[pgsid.OID]{}
 	omitted := reasons(t, func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
 	want = map[string][2]any{"listed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}, "keyed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}}
 	if !reflect.DeepEqual(omitted, want) {
@@ -515,10 +515,10 @@ fn main() {
         .evaluate(),
     );
     show(ThirdsCheckInput { n: CheckValue::Value(3) }.evaluate());
-    for grantor in [CheckValue::Value(4294967295), CheckValue::Omitted] {
+    for grantor in [CheckValue::Value(::pgsid::Oid::new(4294967295)), CheckValue::Omitted] {
         show(
             GrantsCheckInput {
-                grantee: CheckValue::Value(0),
+                grantee: CheckValue::Value(::pgsid::Oid::new(0)),
                 grantor,
                 listing: CheckValue::Value(r#"["=r/4294967295"]"#.to_owned()),
                 keying: CheckValue::Value(r#"{"entry": "=r/4294967295"}"#.to_owned()),

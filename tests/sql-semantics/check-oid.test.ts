@@ -1,4 +1,4 @@
-import { oidInputForms, deferredOidPlatformForms } from './check-oid-input-forms.js'
+import { oidInputForms, oidServerForms } from './check-oid-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -233,7 +233,7 @@ describe('portable OID values', () => {
       fixtures,
     )
   }, 600_000)
-  it('decodes portable unsigned input while deferring platform-dependent forms and retaining cast errors', async () => {
+  it('decodes unsigned input as the x86-64 glibc server does and retains cast errors', async () => {
     await pg.exec(
       'CREATE TABLE oid_inputs(source text, expected bytea, CONSTRAINT parsed CHECK(oidsend(source::oid)=expected))',
     )
@@ -267,11 +267,11 @@ describe('portable OID values', () => {
         })
       }
     }
-    for (const text of deferredOidPlatformForms)
+    for (const [text, answer] of Object.entries(oidServerForms))
       fixtures.push({
         name: 'parsed',
-        row: { source: known(text), expected: known('00') },
-        expected: { kind: 'Unknown' },
+        row: { source: known(text), expected: known('wire' in answer ? answer.wire : '00') },
+        expected: 'wire' in answer ? { kind: 'True' } : error(answer.code),
       })
     fixtures.push(
       {

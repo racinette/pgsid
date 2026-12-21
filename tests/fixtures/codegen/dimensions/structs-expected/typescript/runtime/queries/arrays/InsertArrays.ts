@@ -5,19 +5,19 @@ import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertArraysSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES ($1, $2, $3, $4, $5);";
 export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
-    const input2 = _pgsidCodecs.encodeArray(params["ordinary"], _pgsidCodecs.encodeInt, ",", [1], "ordinary");
+    const input2 = _pgsidCodecs.encodeArray(params["ordinary"], _pgsidCodecs.encodeInt4, ",", [1], "ordinary");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
-    const input3 = _pgsidCodecs.encodeArray(params["matrix"], _pgsidCodecs.encodeInt, ",", [2], "matrix");
+    const input3 = _pgsidCodecs.encodeArray(params["matrix"], _pgsidCodecs.encodeInt4, ",", [2], "matrix");
     if (input3 !== null && typeof input3 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input3.refused) };
-    const input4 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt, ",", [1, 2], "flexible");
+    const input4 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
     if (input4 !== null && typeof input4 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input4.refused) };
-    const input5 = _pgsidCodecs.encodeArray(params["owners"], _pgsidCodecs.encodeInt, ",", [2], "owners");
+    const input5 = _pgsidCodecs.encodeArray(params["owners"], _pgsidCodecs.encodeInt4, ",", [2], "owners");
     if (input5 !== null && typeof input5 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input5.refused) };
     const result = await pgsid.queryResult(db, insertArraysSql, [input1, input2, input3, input4, input5]);

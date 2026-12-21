@@ -37,6 +37,7 @@ import {
   typescriptPublicCheckInput,
   typescriptArrayDimensions,
   typescriptCodec,
+  typescriptTypedParameter,
   withTypescriptJsonValue,
   type TypescriptCodec,
 } from './sql/codecs.js'
@@ -52,6 +53,7 @@ import {
   nullableType,
   parseType,
   printFile,
+  printNode,
   printSharedFile,
   printUsedFile,
   propertyName,
@@ -818,6 +820,8 @@ const renderQuery = (
     ? checkInputCases(checkInputs, options.checkCases, analysis.contract.params.length)
     : undefined
   const parameterBases: ts.TypeNode[] = []
+  // The parameters that take a typed value, by number.
+  const typedParameters = new Set<number>()
   const paramTypes = analysis.contract.params.map((param, index) => {
     const declared = declaredDimensions(
       analysis.query.definition,
@@ -854,7 +858,24 @@ const renderQuery = (
     imports.push(...resolved.imports)
     const base = checkLiteralType(resolved.type, parameterCases?.literals[index])
     parameterBases.push(base)
-    return nullableType(base, param.notNull)
+    // A parameter of a native type takes its plain value or the typed value of its own type, and
+    // a nullable one also that type's NULL; one of a domain or a literal set takes its own values.
+    const typed = typescriptTypedParameter(parameterTypes[index])
+    if (!typed || printNode(base) !== typed.value) return nullableType(base, param.notNull)
+    typedParameters.add(index + 1)
+    const typedValue = (value: ts.TypeNode) =>
+      factory.createTypeReferenceNode(
+        factory.createQualifiedName(factory.createIdentifier('_PgsidPg'), 'Typed'),
+        [factory.createLiteralTypeNode(factory.createStringLiteral(typed.name)), value],
+      )
+    return param.notNull
+      ? unionType([base, typedValue(base)])
+      : unionType([
+          base,
+          typedValue(base),
+          factory.createLiteralTypeNode(factory.createNull()),
+          typedValue(factory.createLiteralTypeNode(factory.createNull())),
+        ])
   })
   const inputValidators: RenderedValidator[] = []
   for (const unsupported of inputPlan.unsupported)
@@ -1068,6 +1089,7 @@ const renderQuery = (
       serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
       serverEncoding: config.sql.codegen?.checks?.serverEncoding,
     },
+    typedParameters,
   )
   const runtimeDeclarations: ts.Statement[] = [
     ...zodSchemas.map((schema) => schema.statement),
@@ -1260,6 +1282,8 @@ const renderWrapper = (
     readonly serverUtf8: boolean
     readonly serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
   },
+  // The parameters that take a typed value, which every reading of them reads the value of.
+  typedParameters: ReadonlySet<number>,
 ): {
   declaration: ts.FunctionDeclaration
   readers: ReadonlySet<string>
@@ -1398,12 +1422,15 @@ const renderWrapper = (
   }
   const raw = (parameter: number) => {
     const parameterName = named.find((item) => item.index === parameter)?.name
-    return factory.createElementAccessExpression(
+    const access = factory.createElementAccessExpression(
       factory.createIdentifier('params'),
       parameterName
         ? factory.createStringLiteral(parameterName)
         : factory.createNumericLiteral(parameter - 1),
     )
+    return typedParameters.has(parameter)
+      ? factory.createCallExpression(factory.createIdentifier('plainValue'), undefined, [access])
+      : access
   }
   // A rejection as the server reports it: a false check as a violation naming the domain the
   // value is read as, qualified, or the relation the row is checked in, unqualified, and the check;
@@ -1818,77 +1845,52 @@ const renderWrapper = (
     )
     if (reading.kind === 'accepts' || reading.kind === 'label' || reading.kind === 'undecided')
       return []
-    const bigint = (value: bigint): ts.Expression =>
-      value < 0n
-        ? factory.createPrefixUnaryExpression(
-            ts.SyntaxKind.MinusToken,
-            factory.createBigIntLiteral(`${-value}n`),
-          )
-        : factory.createBigIntLiteral(`${value}n`)
     const [reader, code, args]: readonly [string, string | null, readonly ts.Expression[]] =
-      reading.kind === 'integer'
-        ? [
-            'encodedIntegerRefusal',
-            '22003',
-            [bigint(reading.low), bigint(reading.high), factory.createStringLiteral(reading.type)],
-          ]
-        : reading.kind === 'identifier'
-          ? ['encodedIdentifierRefusal', '22003', [factory.createStringLiteral(reading.type)]]
-          : reading.kind === 'real'
-            ? ['encodedRealRefusal', '22003', []]
-            : reading.kind === 'uuid'
-              ? ['encodedUuidRefusal', '22P02', []]
-              : reading.kind === 'numeric'
-                ? ['encodedNumericRefusal', '22003', []]
-                : reading.kind === 'date'
-                  ? ['encodedDateRefusal', '22008', []]
-                  : reading.kind === 'timestamp'
-                    ? ['encodedTimestampRefusal', '22008', []]
-                    : reading.kind === 'time'
-                      ? ['encodedTimeRefusal', '22008', []]
-                      : reading.kind === 'timetz'
-                        ? ['encodedTimetzRefusal', null, []]
-                        : reading.kind === 'interval'
-                          ? ['encodedIntervalRefusal', '22008', []]
-                          : reading.kind === 'line'
-                            ? ['encodedLineRefusal', '22P02', []]
-                            : reading.kind === 'circle'
-                              ? ['encodedCircleRefusal', '22P02', []]
-                              : reading.kind === 'path'
-                                ? ['encodedPathRefusal', '22P02', []]
-                                : reading.kind === 'polygon'
-                                  ? ['encodedPolygonRefusal', '22P02', []]
-                                  : reading.kind === 'json'
-                                    ? reading.binary
-                                      ? [
-                                          'encodedJsonbRefusal',
-                                          null,
-                                          [
-                                            encodings.serverUtf8
-                                              ? factory.createTrue()
-                                              : factory.createFalse(),
-                                          ],
-                                        ]
-                                      : ['encodedJsonRefusal', '22P02', []]
-                                    : reading.kind === 'network'
-                                      ? [
-                                          'encodedNetworkRefusal',
-                                          '22P02',
-                                          [
-                                            reading.cidr
-                                              ? factory.createTrue()
-                                              : factory.createFalse(),
-                                          ],
-                                        ]
-                                      : [
-                                          'encodedMacaddrRefusal',
-                                          '22P02',
-                                          [
-                                            reading.eight
-                                              ? factory.createTrue()
-                                              : factory.createFalse(),
-                                          ],
-                                        ]
+      reading.kind === 'uuid'
+        ? ['encodedUuidRefusal', '22P02', []]
+        : reading.kind === 'numeric'
+          ? ['encodedNumericRefusal', '22003', []]
+          : reading.kind === 'date'
+            ? ['encodedDateRefusal', '22008', []]
+            : reading.kind === 'timestamp'
+              ? ['encodedTimestampRefusal', '22008', []]
+              : reading.kind === 'time'
+                ? ['encodedTimeRefusal', '22008', []]
+                : reading.kind === 'timetz'
+                  ? ['encodedTimetzRefusal', null, []]
+                  : reading.kind === 'interval'
+                    ? ['encodedIntervalRefusal', '22008', []]
+                    : reading.kind === 'line'
+                      ? ['encodedLineRefusal', '22P02', []]
+                      : reading.kind === 'circle'
+                        ? ['encodedCircleRefusal', '22P02', []]
+                        : reading.kind === 'path'
+                          ? ['encodedPathRefusal', '22P02', []]
+                          : reading.kind === 'polygon'
+                            ? ['encodedPolygonRefusal', '22P02', []]
+                            : reading.kind === 'json'
+                              ? reading.binary
+                                ? [
+                                    'encodedJsonbRefusal',
+                                    null,
+                                    [
+                                      encodings.serverUtf8
+                                        ? factory.createTrue()
+                                        : factory.createFalse(),
+                                    ],
+                                  ]
+                                : ['encodedJsonRefusal', '22P02', []]
+                              : reading.kind === 'network'
+                                ? [
+                                    'encodedNetworkRefusal',
+                                    '22P02',
+                                    [reading.cidr ? factory.createTrue() : factory.createFalse()],
+                                  ]
+                                : [
+                                    'encodedMacaddrRefusal',
+                                    '22P02',
+                                    [reading.eight ? factory.createTrue() : factory.createFalse()],
+                                  ]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
@@ -2657,9 +2659,19 @@ export const objectType = (fields: readonly (readonly [string, ts.TypeNode])[]):
 
 const withoutNull = (type: ts.TypeNode): ts.TypeNode => {
   if (!ts.isUnionTypeNode(type)) return type
+  const isNull = (member: ts.TypeNode) =>
+    ts.isLiteralTypeNode(member) && member.literal.kind === ts.SyntaxKind.NullKeyword
+  // A typed NULL is NULL too.
   const members = type.types.filter(
     (member) =>
-      !(ts.isLiteralTypeNode(member) && member.literal.kind === ts.SyntaxKind.NullKeyword),
+      !isNull(member) &&
+      !(
+        ts.isTypeReferenceNode(member) &&
+        ts.isQualifiedName(member.typeName) &&
+        member.typeName.right.text === 'Typed' &&
+        member.typeArguments?.length === 2 &&
+        isNull(member.typeArguments[1]!)
+      ),
   )
   return members.length
     ? unionType(members)
