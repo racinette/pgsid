@@ -199,7 +199,13 @@ export function invalidScalarRangeBounds(input: RangeInputCell, cidr = false): R
     return [root, cycle, span]
   }
   if (input.kind === 'Int2') return [{ kind: 'Int2', value: 32768 }]
-  if (input.kind === 'Bit') return [{ kind: 'Bit', value: 'not binary' }]
+  // Bits set past the count, and bytes the count does not fill exactly.
+  if (input.kind === 'Bit')
+    return [
+      { kind: 'Bit', value: { bytes: new Uint8Array([0xbf]), length: 3 } },
+      { kind: 'Bit', value: { bytes: new Uint8Array([0xb5]), length: 9 } },
+      { kind: 'Bit', value: { bytes: new Uint8Array([0xa0, 0]), length: 3 } },
+    ]
   if (input.kind === 'Time') return [{ kind: 'Time', value: -1n }]
   if (input.kind === 'Timetz')
     return [{ kind: 'Timetz', value: { ...input.value, time: 86400000001n } }]

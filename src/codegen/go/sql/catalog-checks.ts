@@ -5094,7 +5094,8 @@ func checkRustArrayElement(input checkruntime.ArrayElement,family int,depth int,
   if input.Network.Word7 < -2147483648 || input.Network.Word7 > 2147483647 { return false }
   }
   if input.Kind==checkruntime.ArrayElementBit {
-  if !utf8.ValidString(input.Bit) || strings.IndexByte(input.Bit,0)>=0 { return false }
+  if input.Bit.Length < -2147483648 || input.Bit.Length > 2147483647 { return false }
+  if !checkruntime.BitPayloadValid(&input.Bit) { return false }
   }
   if input.Kind==checkruntime.ArrayElementMacaddr {
   if input.Macaddr.Word0 < -2147483648 || input.Macaddr.Word0 > 2147483647 { return false }

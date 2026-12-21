@@ -806,7 +806,7 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
         return numeric_var_valid(&value);
     };
     if let ArrayElement::Bit(value) = input {
-        return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;
+        return bit_payload_valid(&value);
     };
     if let ArrayElement::Bytea(_) = input {
         return true;

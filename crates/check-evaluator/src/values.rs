@@ -2127,7 +2127,7 @@ pub enum BitValue {
     Unknown,
     Unimplemented,
     Null,
-    Value(String),
+    Value(BitPayload),
     Error(SqlError),
 }
 
@@ -2156,20 +2156,42 @@ pub fn bit_from_case_guard(value: CheckOutcome) -> BitValue {
     }
     bit_unresolved(unresolved_flavor)
 }
+// A bit string from its digits alone, without a prefix.
 pub fn make_bit_value(value: &str) -> BitValue {
     let unresolved_flavor: i32 = 0;
     let chars: Vec<char> = value.chars().collect();
     if chars.len() > 2147483640 {
         return bit_unresolved(unresolved_flavor);
     }
+    let mut output = bytea_empty();
+    let mut length: i32 = 0;
+    let mut pending: i32 = 0;
+    let mut held: i32 = 0;
     let mut index: usize = 0;
     while index < chars.len() {
         if chars[index] != '0' && chars[index] != '1' {
             return bit_unresolved(unresolved_flavor);
         }
+        pending = pending * 2;
+        if chars[index] == '1' {
+            pending = pending + 1;
+        }
+        held = held + 1;
+        length = length + 1;
+        if held == 8 {
+            output.push(pending as u8);
+            pending = 0;
+            held = 0;
+        }
         index += 1;
     }
-    BitValue::Value(value.to_owned())
+    if held > 0 {
+        output.push((pending * bit_power(8 - held)) as u8);
+    }
+    BitValue::Value(BitPayload {
+        bytes: output,
+        length: length,
+    })
 }
 
 #[derive(Clone, PartialEq, Eq)]

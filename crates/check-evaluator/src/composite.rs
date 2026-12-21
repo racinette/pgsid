@@ -373,6 +373,12 @@ pub(crate) fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayEleme
         };
         return ArrayElement::Numeric(value);
     };
+    if let ArrayElement::Bit(value) = checked {
+        if bit_payload_valid(&value) == false {
+            return array_element_unresolved(unresolved_flavor);
+        };
+        return ArrayElement::Bit(value);
+    };
     if let ArrayElement::Json(payload) = checked {
         let value = make_json_value(payload.source.as_str());
         if let JsonValue::Value(actual) = value {

@@ -100,6 +100,36 @@ export function numericInputText(value: NumericInputVar): string {
   )
 }
 
+export type BitInputPayload = { bytes: Uint8Array; length: number }
+
+// The payload PostgreSQL stores for the digits bit output prints: the bits packed from the high
+// bit of the first byte, the last byte padded with zeros.
+export function bitInputPayload(digits: string): BitInputPayload {
+  if (!/^[01]*$/u.test(digits)) throw new Error('Not bit output text: ' + digits)
+  const bytes = new Uint8Array(Math.ceil(digits.length / 8))
+  for (let index = 0; index < digits.length; index++)
+    if (digits[index] === '1') bytes[index >> 3]! |= 0x80 >> (index & 7)
+  return { bytes, length: digits.length }
+}
+
+// The digits bit output prints for a stored payload.
+export function bitInputText(value: BitInputPayload): string {
+  let digits = ''
+  for (let index = 0; index < value.length; index++)
+    digits += (value.bytes[index >> 3]! >> (7 - (index & 7))) & 1
+  return digits
+}
+
+// Whether a payload is one PostgreSQL stores: the bytes its count fills, and zero past the count.
+export function bitInputStored(value: BitInputPayload): boolean {
+  if (!Number.isInteger(value.length) || value.length < 0 || value.length > 2147483640) return false
+  const stored = bitInputPayload(bitInputText(value))
+  return (
+    stored.bytes.length === value.bytes.length &&
+    stored.bytes.every((byte, index) => byte === value.bytes[index])
+  )
+}
+
 export type RangeInputCell =
   | { kind: 'Tsquery'; value: TsqueryInputPayload }
   | { kind: 'Tsvector'; value: TsvectorInputPayload }
@@ -128,7 +158,8 @@ export type RangeInputCell =
       value: bigint
     }
   | { kind: 'Numeric'; value: NumericInputVar }
-  | { kind: 'Text' | 'Bit' | 'Xml' | 'XmlRenderedText'; value: string }
+  | { kind: 'Text' | 'Xml' | 'XmlRenderedText'; value: string }
+  | { kind: 'Bit'; value: BitInputPayload }
   | { kind: 'Bytea'; value: Uint8Array }
   | { kind: 'Bool'; value: boolean }
   | {
@@ -198,6 +229,11 @@ export function rangeRustCell(cell: RangeInputCell): string {
   // Translated probes take this text, and a struct literal there cannot hold a vector.
   if (cell.kind === 'Numeric')
     return `array_element_from_numeric(make_numeric_value(${rustStringLiteral(numericInputText(cell.value))}))`
+  // A payload PostgreSQL never stores has no text, so it is written out.
+  if (cell.kind === 'Bit')
+    return bitInputStored(cell.value)
+      ? `array_element_from_bit(make_bit_value(${rustStringLiteral(bitInputText(cell.value))}))`
+      : `ArrayElement::Bit(BitPayload {bytes:vec![${cell.value.bytes.join(',')}],length:${cell.value.length}})`
   if (cell.kind === 'Jsonb') {
     const nodes = cell.value.nodes.map(
       (node) =>
@@ -293,6 +329,23 @@ export function rangeGoCell(cell: RangeInputCell): GoExpression {
               cell.value.digits.map((digit) => go.number(digit)),
             ),
           ),
+        ]),
+      ),
+    ])
+  if (cell.kind === 'Bit')
+    return go.composite(runtime('ArrayElement'), [
+      go.keyValue('Kind', runtime('ArrayElementBit')),
+      go.keyValue(
+        'Bit',
+        go.composite(runtime('BitPayload'), [
+          go.keyValue(
+            'Bytes',
+            go.composite(
+              go.slice(go.ident('byte')),
+              [...cell.value.bytes].map((byte) => go.number(byte)),
+            ),
+          ),
+          go.keyValue('Length', go.number(cell.value.length)),
         ]),
       ),
     ])

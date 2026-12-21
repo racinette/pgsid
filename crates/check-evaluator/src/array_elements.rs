@@ -19,7 +19,7 @@ pub enum ArrayElement {
     Jsonb(JsonbPayload),
     JsonbNonNull(JsonbKnowledge),
     Network(NetworkAddress),
-    Bit(String),
+    Bit(BitPayload),
     Bytea(Vec<u8>),
     Macaddr(MacAddress),
     Macaddr8(MacAddress),

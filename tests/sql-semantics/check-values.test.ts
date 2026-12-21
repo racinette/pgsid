@@ -738,7 +738,6 @@ it('leaves a text past the engine’s longest string to the database, as a value
     "octet_length(repeat('a', 536870912))",
     "bpchar('a'::bpchar, 536870916, true) IS NULL",
     "octet_length(rpad('', 268435454, '😀'))",
-    'length(pg_catalog."bit"(1, 536870912))',
     "octet_length(format('%536870912s', 'a'))",
   ]
   // Run, an evaluation names the engine's length; folded, its unknown is marked as met there.
@@ -749,6 +748,10 @@ it('leaves a text past the engine’s longest string to the database, as a value
     ]),
   )
   expect(folded(held)).toEqual(held.map((sql) => [sql, { kind: 'Unknown', engineLength: true }]))
+  // A bit string is held packed, so one of 2^29 bits is 64 MiB of bytes and is computed.
+  const packed = 'length(pg_catalog."bit"(1, 536870912))'
+  expect(run([packed])).toEqual([[packed, { kind: 'value', text: '536870912' }]])
+  expect(folded([packed])).toEqual([[packed, { kind: 'Value', value: 536870912 }]])
   // Past 1 GB: repeat and the padding functions refuse the length, and a blank-padded text past it
   // is an allocation the server refuses.
   // The server's message, but where it names the size it refused, which the error does not carry.

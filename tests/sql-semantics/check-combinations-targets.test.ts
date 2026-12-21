@@ -95,6 +95,7 @@ function inputOf(cell: RangeInputCell, text: string): Input {
       return { kind: 'Value', value: cell.value.ordinal }
     // Their inputs are made from the text.
     case 'Numeric':
+    case 'Bit':
     case 'Json':
     case 'Jsonb':
     case 'Network':

@@ -1,44 +1,26 @@
 // memcmp over the bytes both values fill, each padded with zero bits.
-fn bit_byte_difference(left: &str, right: &str) -> i32 {
-    let a: Vec<char> = left.chars().collect();
-    let b: Vec<char> = right.chars().collect();
+fn bit_byte_difference(left: &BitPayload, right: &BitPayload) -> i32 {
     let mut index: usize = 0;
-    while index < a.len() && index < b.len() {
-        let mut left_byte: i32 = 0;
-        let mut right_byte: i32 = 0;
-        let mut weight: i32 = 128;
-        while weight > 0 {
-            if index < a.len() {
-                if a[index] == '1' {
-                    left_byte = left_byte + weight;
-                }
-            }
-            if index < b.len() {
-                if b[index] == '1' {
-                    right_byte = right_byte + weight;
-                }
-            }
-            weight = weight / 2;
-            index += 1;
-        }
+    while index < left.bytes.len() && index < right.bytes.len() {
+        let left_byte = left.bytes[index] as i32;
+        let right_byte = right.bytes[index] as i32;
         if left_byte != right_byte {
             return left_byte - right_byte;
         }
+        index += 1;
     }
     0
 }
 
-fn bit_compare_payload(left: &str, right: &str) -> i32 {
+fn bit_compare_payload(left: &BitPayload, right: &BitPayload) -> i32 {
     let difference = bit_byte_difference(left, right);
     if difference != 0 {
         return difference;
     }
-    let a: Vec<char> = left.chars().collect();
-    let b: Vec<char> = right.chars().collect();
-    if a.len() < b.len() {
+    if left.length < right.length {
         return -1;
     }
-    if a.len() > b.len() {
+    if left.length > right.length {
         return 1;
     }
     0
@@ -65,13 +47,11 @@ fn bit_compare(left: BitValue, right: BitValue, musl: bool) -> Int4Value {
     }
     if let BitValue::Value(a) = left {
         if let BitValue::Value(b) = right {
-            let borrowed_a = a.as_str();
-            let borrowed_b = b.as_str();
-            let difference = bit_byte_difference(borrowed_a, borrowed_b);
+            let difference = bit_byte_difference(&a, &b);
             if difference != 0 {
                 return memcmp_result(difference, musl);
             }
-            let result = bit_compare_payload(borrowed_a, borrowed_b);
+            let result = bit_compare_payload(&a, &b);
             return Int4Value::Value(result);
         }
     }
@@ -92,9 +72,7 @@ fn bit_length(input: BitValue) -> Int4Value {
         return Int4Value::Null;
     }
     if let BitValue::Value(value) = input {
-        let borrowed = value.as_str();
-        let result = bit_payload_length(borrowed);
-        return Int4Value::Value(result);
+        return Int4Value::Value(value.length);
     }
     int4_unresolved(unresolved_flavor)
 }

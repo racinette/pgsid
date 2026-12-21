@@ -26,7 +26,7 @@ fn bit_coerce(input: BitValue, width: Int4Value, explicit: BoolValue, varying: b
     if let BitValue::Value(value) = input {
         if let Int4Value::Value(length) = width {
             if let BoolValue::Value(is_explicit) = explicit {
-                let current = bit_payload_length(value.as_str());
+                let current = value.length;
                 if length <= 0 || length > BIT_MAX_LENGTH || length == current {
                     return BitValue::Value(value);
                 }
@@ -52,20 +52,10 @@ fn bit_coerce(input: BitValue, width: Int4Value, explicit: BoolValue, varying: b
                     ));
                 }
                 if length > current {
-                    let mut output = value;
-                    output.push_str(text_repeated("0", length - current).as_str());
-                    return BitValue::Value(output);
+                    let zeros = bit_payload_zeros(length - current);
+                    return BitValue::Value(bit_payload_concat(&value, &zeros));
                 }
-                let chars: Vec<char> = value.chars().collect();
-                let mut output = String::new();
-                let mut index: usize = 0;
-                let mut count: i32 = 0;
-                while count < length {
-                    output.push(chars[index]);
-                    index += 1;
-                    count = count + 1;
-                }
-                return BitValue::Value(output);
+                return BitValue::Value(bit_payload_slice(&value, 0, length));
             }
         }
     }

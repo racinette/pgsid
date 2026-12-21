@@ -1329,49 +1329,6 @@ export interface NetworkAddress {
     readonly word6: number;
     readonly word7: number;
 }
-export type BitValue = {
-    readonly kind: "Unknown";
-} | {
-    readonly kind: "Unimplemented";
-} | {
-    readonly kind: "Null";
-} | {
-    readonly kind: "Value";
-    readonly value: string;
-} | {
-    readonly kind: "Error";
-    readonly value: SqlError;
-};
-export function equalBitValue(left: BitValue, right: BitValue): boolean {
-    if (left.kind !== right.kind)
-        return false;
-    if (left.kind === "Value" && right.kind === "Value")
-        return left.value === right.value;
-    if (left.kind === "Error" && right.kind === "Error")
-        return equalSqlError(left.value, right.value);
-    return true;
-}
-export function makeBitValue(value: string): BitValue {
-    try {
-        value = langruntime.checkedString(value);
-        const unresolvedFlavor: number = 0;
-        const chars = langruntime.textView(value);
-        if (chars.length > 2147483640) {
-            return bitUnresolved(unresolvedFlavor);
-        }
-        let index: number = 0;
-        while (index < chars.length) {
-            if (!(langruntime.indexView(chars, langruntime.checkedIndex(index)) === "0") && !(langruntime.indexView(chars, langruntime.checkedIndex(index)) === "1")) {
-                return bitUnresolved(unresolvedFlavor);
-            }
-            index = langruntime.checkedAdd(index, 1);
-        }
-        return { kind: "Value", value: value };
-    }
-    catch (cause) {
-        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
-    }
-}
 export type ByteaValue = {
     readonly kind: "Unknown";
 } | {
@@ -2449,13 +2406,6 @@ export function aclitemUnresolved(flavor: number): AclitemValue {
     return { kind: "Unimplemented" };
 }
 export function arrayUnresolved(flavor: number): ArrayValue {
-    flavor = langruntime.checkedI32(flavor);
-    if (flavor === 1) {
-        return { kind: "Unknown" };
-    }
-    return { kind: "Unimplemented" };
-}
-export function bitUnresolved(flavor: number): BitValue {
     flavor = langruntime.checkedI32(flavor);
     if (flavor === 1) {
         return { kind: "Unknown" };
@@ -4975,7 +4925,7 @@ export type ArrayElement = {
     readonly value: NetworkAddress;
 } | {
     readonly kind: "Bit";
-    readonly value: string;
+    readonly value: BitPayload;
 } | {
     readonly kind: "Bytea";
     readonly value: Uint8Array;
@@ -5123,7 +5073,7 @@ export function copyArrayElement(value: ArrayElement): ArrayElement {
         case "Jsonb": return { kind: "Jsonb", value: copyJsonbPayload(value.value) };
         case "JsonbNonNull": return { kind: "JsonbNonNull", value: copyJsonbKnowledge(value.value) };
         case "Network": return { kind: "Network", value: value.value };
-        case "Bit": return { kind: "Bit", value: langruntime.checkedString(value.value) };
+        case "Bit": return { kind: "Bit", value: copyBitPayload(value.value) };
         case "Bytea": return { kind: "Bytea", value: langruntime.checkedBytes(value.value) };
         case "Macaddr": return { kind: "Macaddr", value: value.value };
         case "Macaddr8": return { kind: "Macaddr8", value: value.value };
@@ -6293,6 +6243,13 @@ export function compositePrepareScalarCell(checked: ArrayElement): ArrayElement 
             }
             return { kind: "Numeric", value: value };
         }
+        if (checked.kind === "Bit") {
+            const value: BitPayload = copyBitPayload(checked.value);
+            if (bitPayloadValid(value) === false) {
+                return arrayElementUnresolved(unresolvedFlavor);
+            }
+            return { kind: "Bit", value: value };
+        }
         if (checked.kind === "Json") {
             const payload: JsonPayload = checked.value;
             const value: JsonValue = makeJsonValue(payload.source);
@@ -6956,8 +6913,8 @@ function rangeBoundValueValid(input: ArrayElement, cidr: boolean): boolean {
         return numericVarValid(value);
     }
     if (input.kind === "Bit") {
-        const value: string = langruntime.checkedString(input.value);
-        return !(equalBitValue(makeBitValue(value), { kind: "Unknown" })) && !(equalBitValue(makeBitValue(value), { kind: "Unimplemented" }));
+        const value: BitPayload = copyBitPayload(input.value);
+        return bitPayloadValid(value);
     }
     if (input.kind === "Bytea") {
         return true;
@@ -7694,6 +7651,38 @@ export function arrayElementBitmap(input: ArrayElement): BoolValue {
         return { kind: "Error", value: error };
     }
     return { kind: "Value", value: false };
+}
+export interface BitPayload {
+    readonly bytes: Uint8Array;
+    readonly length: number;
+}
+export function copyBitPayload(value: BitPayload): BitPayload {
+    return { bytes: langruntime.checkedBytes(value.bytes), length: langruntime.checkedI32(value.length) };
+}
+const bitPowers: ReadonlyArray<number> = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+export function bitPower(exponent: number): number {
+    return langruntime.indexStatic(bitPowers, langruntime.checkedIndex(langruntime.indexFromI32(exponent, 0)));
+}
+export function bitPayloadValid(value: BitPayload): boolean {
+    value = copyBitPayload(value);
+    if (value.length < 0 || value.length > 2147483640) {
+        return false;
+    }
+    const spare: number = langruntime.checkedSignedRemainder(value.length, 8);
+    let filled: number = langruntime.checkedSignedDivide(value.length, 8);
+    if (!(spare === 0)) {
+        filled = langruntime.checkedI32(langruntime.checkedSignedAdd(filled, 1));
+    }
+    if (!(value.bytes.length === langruntime.indexFromI32(filled, 0))) {
+        return false;
+    }
+    if (!(spare === 0)) {
+        const last: number = langruntime.indexBytes(value.bytes, langruntime.checkedIndex(langruntime.checkedSubtract(value.bytes.length, 1)));
+        if (!(langruntime.checkedSignedRemainder(last, bitPower(langruntime.checkedSignedSubtract(8, spare))) === 0)) {
+            return false;
+        }
+    }
+    return true;
 }
 export function textNumber(value: number, base: number): string {
     value = langruntime.checkedI32(value);

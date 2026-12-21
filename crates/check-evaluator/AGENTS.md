@@ -329,9 +329,14 @@ import them. Keep schema-only helpers with their callables.
   and JSON. Escape output quotes every control/high byte separately from the encode
   codec. Missing context preserves bounded scalar non-NULL state and defers bytes.
   Run `tests/sql-semantics/check-bytea*.test.ts` and the feature masks world.
-- Bit and varbit share an owned binary string in BitValue, preserving leading
-  zeros, trailing zeros, and empty values. Public inputs are already SQL-coerced
-  strings; nonbinary spellings defer. Literals accept binary and hexadecimal
+- Bit and varbit share one payload in BitValue, standalone and as an array
+  element alike: the bits packed into bytes from the high bit of the first, and
+  their count, as PostgreSQL stores them. The bits of the last byte past the
+  count are zero; every function that builds a payload keeps them so, and a
+  range or composite refuses an element that does not (`bit_payload_valid`).
+  Leading zeros, trailing zeros, and empty values are preserved. Public inputs
+  are already SQL-coerced strings, which `make_bit_value` packs; nonbinary
+  spellings defer. Literals accept binary and hexadecimal
   notation through the Rust decoder. Comparisons inspect padded bytes before
   bit length, and direct comparators preserve the first unequal byte difference.
   Length returns bits; octet length rounds up. Both types implicitly relabel

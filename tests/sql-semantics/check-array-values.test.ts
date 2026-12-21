@@ -664,7 +664,7 @@ fn array_fixture_storage(input:ArrayElement)->usize {
  if let ArrayElement::Numeric(value)=input {return value.digits.len();};
  if let ArrayElement::Text(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
  if let ArrayElement::Bytea(value)=input {return value.len();};
- if let ArrayElement::Bit(value)=input {let chars:Vec<char>=value.chars().collect();return chars.len();};
+ if let ArrayElement::Bit(value)=input {return value.bytes.len();};
  if let ArrayElement::Json(value)=input {let chars:Vec<char>=value.source.chars().collect();return chars.len();};
  if let ArrayElement::Jsonb(value)=input {return value.characters.len();};
  if let ArrayElement::Jsonpath(value)=input {return value.characters.len();};
@@ -686,7 +686,7 @@ fn array_fixture_extend(input:ArrayElement)->ArrayElement {
  if let ArrayElement::Numeric(value)=input {let mut digits=value.digits;if digits.len()>0 {digits[0]=7;};digits.push(1);return ArrayElement::Numeric(NumericVar{sign:value.sign,weight:value.weight,dscale:value.dscale,digits:digits});};
  if let ArrayElement::Text(value)=input {let mut text=value;text.push('X');return ArrayElement::Text(text);};
  if let ArrayElement::Bytea(value)=input {let mut bytes=value;bytes.push(0 as u8);return ArrayElement::Bytea(bytes);};
- if let ArrayElement::Bit(value)=input {let mut text=value;text.push('1');return ArrayElement::Bit(text);};
+ if let ArrayElement::Bit(value)=input {let mut bytes=value.bytes;bytes.push(0 as u8);return ArrayElement::Bit(BitPayload{bytes:bytes,length:value.length+8});};
  if let ArrayElement::Json(value)=input {let mut text=value.source;text.push(' ');return ArrayElement::Json(JsonPayload{source:text,kind:value.kind,depth:value.depth});};
  if let ArrayElement::Jsonb(value)=input {let mut chars=value.characters;if chars.len()>0 {chars[0]='Z';};chars.push('X');return ArrayElement::Jsonb(JsonbPayload{characters:chars,nodes:value.nodes,root:value.root});};
  if let ArrayElement::Jsonpath(value)=input {let mut chars=value.characters;if chars.len()>0 {chars[0]='Z';};chars.push('X');return ArrayElement::Jsonpath(JsonpathPayload{characters:chars,nodes:value.nodes,root:value.root,lax:value.lax});};

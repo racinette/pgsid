@@ -1,28 +1,41 @@
-fn bit_integer_encode(input: i64, requested: i32) -> String {
+fn bit_integer_encode(input: i64, requested: i32) -> BitPayload {
     let mut width: i32 = requested;
     if width <= 0 || width > BIT_MAX_LENGTH {
         width = 1;
     }
+    let length = width;
+    let mut output = bytea_empty();
+    let mut pending: i32 = 0;
+    let mut held: i32 = 0;
     // Past the integer's own 64 bits every bit is its sign, so a long width is mostly one run of
-    // it, appended at once.
-    let mut filled = String::new();
+    // it, written a byte at a time.
     if width > 64 {
+        let mut sign: i32 = 0;
         if input < 0i64 {
-            filled = text_repeated("1", width - 64);
-        } else {
-            filled = text_repeated("0", width - 64);
+            sign = 1;
+        }
+        let mut fill = width - 64;
+        while fill >= 8 {
+            output.push((sign * 255) as u8);
+            fill = fill - 8;
+        }
+        while fill > 0 {
+            pending = pending * 2 + sign;
+            held = held + 1;
+            fill = fill - 1;
         }
         width = 64;
     }
+    // The integer's low bits, lowest first.
     let mut remaining: i64 = input;
-    let mut reversed = String::new();
+    let mut reversed = bytea_empty();
     let mut count: i32 = 0;
     while count < width {
         let odd = remaining % 2i64 != 0i64;
         if odd {
-            reversed.push('1');
+            reversed.push(1 as u8);
         } else {
-            reversed.push('0');
+            reversed.push(0 as u8);
         }
         let negative = remaining < 0i64;
         remaining = remaining / 2i64;
@@ -31,32 +44,41 @@ fn bit_integer_encode(input: i64, requested: i32) -> String {
         }
         count = count + 1;
     }
-    let chars: Vec<char> = reversed.chars().collect();
-    let mut index: usize = chars.len();
-    let mut output = filled;
+    let mut index: usize = reversed.len();
     while index > 0 {
         index = index - 1;
-        output.push(chars[index]);
+        pending = pending * 2 + reversed[index] as i32;
+        held = held + 1;
+        if held == 8 {
+            output.push(pending as u8);
+            pending = 0;
+            held = 0;
+        }
     }
-    output
+    if held > 0 {
+        output.push((pending * bit_power(8 - held)) as u8);
+    }
+    BitPayload {
+        bytes: output,
+        length: length,
+    }
 }
 
-fn bit_integer_decode(input: &str, signed_width: usize) -> i64 {
-    let chars: Vec<char> = input.chars().collect();
+fn bit_integer_decode(input: &BitPayload, signed_width: i32) -> i64 {
     let mut result: i64 = 0i64;
-    let mut index: usize = 0;
-    if chars.len() == signed_width {
-        if chars[0] == '1' {
+    let mut index: i32 = 0;
+    if input.length == signed_width {
+        if bit_payload_bit(input, 0) {
             result = -1i64;
         }
         index = 1;
     }
-    while index < chars.len() {
+    while index < input.length {
         result = result * 2i64;
-        if chars[index] == '1' {
+        if bit_payload_bit(input, index) {
             result = result + 1i64;
         }
-        index += 1;
+        index = index + 1;
     }
     result
 }
@@ -128,13 +150,13 @@ pub fn sql__pg_catalog__int4__lp2l(input: BitValue) -> Int4Value {
         return Int4Value::Null;
     }
     if let BitValue::Value(value) = input {
-        if bit_payload_length(value.as_str()) > 32 {
+        if value.length > 32 {
             return Int4Value::Error(make_sql_error_message(
                 SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
                 "integer out of range",
             ));
         }
-        let result: i64 = bit_integer_decode(value.as_str(), 32);
+        let result: i64 = bit_integer_decode(&value, 32);
         return Int4Value::Value(result as i32);
     }
     int4_unresolved(unresolved_flavor)
@@ -154,13 +176,13 @@ pub fn sql__pg_catalog__int8__09r6(input: BitValue) -> Int8Value {
         return Int8Value::Null;
     }
     if let BitValue::Value(value) = input {
-        if bit_payload_length(value.as_str()) > 64 {
+        if value.length > 64 {
             return Int8Value::Error(make_sql_error_message(
                 SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
                 "bigint out of range",
             ));
         }
-        return Int8Value::Value(bit_integer_decode(value.as_str(), 64));
+        return Int8Value::Value(bit_integer_decode(&value, 64));
     }
     int8_unresolved(unresolved_flavor)
 }

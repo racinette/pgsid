@@ -18,33 +18,29 @@ pub fn sql__pg_catalog__position__93b9(input: BitValue, pattern: BitValue) -> In
     }
     if let BitValue::Value(value) = input {
         if let BitValue::Value(needle) = pattern {
-            let length = bit_payload_length(value.as_str());
-            let pattern_length = bit_payload_length(needle.as_str());
+            let length = value.length;
+            let pattern_length = needle.length;
             if length == 0 || pattern_length > length {
                 return Int4Value::Value(0);
             }
             if pattern_length == 0 {
                 return Int4Value::Value(1);
             }
-            let chars: Vec<char> = value.chars().collect();
-            let pattern_chars: Vec<char> = needle.chars().collect();
-            let last = chars.len() - pattern_chars.len();
-            let mut start: usize = 0;
-            let mut position: i32 = 1;
+            let last = length - pattern_length;
+            let mut start: i32 = 0;
             while start <= last {
-                let mut index: usize = 0;
+                let mut index: i32 = 0;
                 let mut matches = true;
-                while index < pattern_chars.len() && matches {
-                    if chars[start + index] != pattern_chars[index] {
+                while index < pattern_length && matches {
+                    if bit_payload_bit(&value, start + index) != bit_payload_bit(&needle, index) {
                         matches = false;
                     }
-                    index += 1;
+                    index = index + 1;
                 }
                 if matches {
-                    return Int4Value::Value(position);
+                    return Int4Value::Value(start + 1);
                 }
-                start += 1;
-                position = position + 1;
+                start = start + 1;
             }
             return Int4Value::Value(0);
         }

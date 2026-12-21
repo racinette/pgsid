@@ -31,15 +31,11 @@ pub fn sql__pg_catalog__bitcat__t5mn(left: BitValue, right: BitValue) -> BitValu
     }
     if let BitValue::Value(a) = left {
         if let BitValue::Value(b) = right {
-            let first = bit_payload_length(a.as_str());
-            let second = bit_payload_length(b.as_str());
-            let length = bit_concat_length(first, second);
+            let length = bit_concat_length(a.length, b.length);
             if let Int4Value::Error(error) = length {
                 return BitValue::Error(error);
             }
-            let mut output = a;
-            output.push_str(b.as_str());
-            return BitValue::Value(output);
+            return BitValue::Value(bit_payload_concat(&a, &b));
         }
     }
     bit_unresolved(unresolved_flavor)
@@ -65,8 +61,7 @@ pub fn sql__pg_catalog__get_bit__ygqy(input: BitValue, position: Int4Value) -> I
     }
     if let BitValue::Value(value) = input {
         if let Int4Value::Value(offset) = position {
-            let chars: Vec<char> = value.chars().collect();
-            let upper = ((chars.len() as i32) as i64) - 1i64;
+            let upper = (value.length as i64) - 1i64;
             if offset < 0 {
                 return Int4Value::Error(sql_error_with_two_i64(
                     BIT_ARRAY_SUBSCRIPT_ERROR,
@@ -77,17 +72,11 @@ pub fn sql__pg_catalog__get_bit__ygqy(input: BitValue, position: Int4Value) -> I
                     ")",
                 ));
             }
-            let mut index: usize = 0;
-            let mut current: i32 = 0;
-            while index < chars.len() {
-                if current == offset {
-                    if chars[index] == '1' {
-                        return Int4Value::Value(1);
-                    }
-                    return Int4Value::Value(0);
+            if offset < value.length {
+                if bit_payload_bit(&value, offset) {
+                    return Int4Value::Value(1);
                 }
-                index += 1;
-                current = current + 1;
+                return Int4Value::Value(0);
             }
             return Int4Value::Error(sql_error_with_two_i64(
                 BIT_ARRAY_SUBSCRIPT_ERROR,
@@ -135,7 +124,7 @@ pub fn sql__pg_catalog__set_bit__2mfa(
     if let BitValue::Value(value) = input {
         if let Int4Value::Value(offset) = position {
             if let Int4Value::Value(bit) = replacement {
-                let length = bit_payload_length(value.as_str());
+                let length = value.length;
                 if offset < 0 || offset >= length {
                     return BitValue::Error(sql_error_with_two_i64(
                         BIT_ARRAY_SUBSCRIPT_ERROR,
@@ -152,23 +141,28 @@ pub fn sql__pg_catalog__set_bit__2mfa(
                         "new bit must be 0 or 1",
                     ));
                 }
-                let chars: Vec<char> = value.chars().collect();
-                let mut output = String::new();
+                let target = usize::try_from(offset / 8).unwrap_or(0);
+                let place = bit_power(7 - offset % 8);
+                let mut output = bytea_empty();
                 let mut index: usize = 0;
-                let mut current: i32 = 0;
-                while index < chars.len() {
-                    let mut ch = chars[index];
-                    if current == offset {
-                        ch = '0';
-                        if bit == 1 {
-                            ch = '1';
+                while index < value.bytes.len() {
+                    let mut byte = value.bytes[index] as i32;
+                    if index == target {
+                        let set = byte / place % 2 == 1;
+                        if set && bit == 0 {
+                            byte = byte - place;
+                        }
+                        if set == false && bit == 1 {
+                            byte = byte + place;
                         }
                     }
-                    output.push(ch);
+                    output.push(byte as u8);
                     index += 1;
-                    current = current + 1;
                 }
-                return BitValue::Value(output);
+                return BitValue::Value(BitPayload {
+                    bytes: output,
+                    length: length,
+                });
             }
         }
     }

@@ -1124,7 +1124,10 @@ func checkRustArrayElement(input checkruntime.ArrayElement, family int, depth in
 		}
 	}
 	if input.Kind == checkruntime.ArrayElementBit {
-		if !utf8.ValidString(input.Bit) || strings.IndexByte(input.Bit, 0) >= 0 {
+		if input.Bit.Length < -2147483648 || input.Bit.Length > 2147483647 {
+			return false
+		}
+		if !checkruntime.BitPayloadValid(&input.Bit) {
 			return false
 		}
 	}

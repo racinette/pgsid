@@ -4,6 +4,27 @@ const BIT_COMBINE_AND: i32 = 0;
 const BIT_COMBINE_OR: i32 = 1;
 const BIT_COMBINE_XOR: i32 = 2;
 
+fn bit_combine_byte(left: i32, right: i32, operation: i32) -> i32 {
+    let mut result: i32 = 0;
+    let mut place: i32 = 128;
+    while place > 0 {
+        let left_set = left / place % 2 == 1;
+        let right_set = right / place % 2 == 1;
+        let mut set = left_set && right_set;
+        if operation == BIT_COMBINE_OR {
+            set = left_set || right_set;
+        }
+        if operation == BIT_COMBINE_XOR {
+            set = left_set != right_set;
+        }
+        if set {
+            result = result + place;
+        }
+        place = place / 2;
+    }
+    result
+}
+
 fn bit_combine(left: BitValue, right: BitValue, operation: i32) -> BitValue {
     let mut unresolved_flavor: i32 = 0;
     if let BitValue::Unknown = left { unresolved_flavor = 1; };
@@ -24,9 +45,7 @@ fn bit_combine(left: BitValue, right: BitValue, operation: i32) -> BitValue {
     }
     if let BitValue::Value(a) = left {
         if let BitValue::Value(b) = right {
-            let first: Vec<char> = a.chars().collect();
-            let second: Vec<char> = b.chars().collect();
-            if first.len() != second.len() {
+            if a.length != b.length {
                 if operation == BIT_COMBINE_OR {
                     return BitValue::Error(make_sql_error_message(
                         BIT_STRING_LENGTH_MISMATCH,
@@ -44,26 +63,18 @@ fn bit_combine(left: BitValue, right: BitValue, operation: i32) -> BitValue {
                     "cannot AND bit strings of different sizes",
                 ));
             }
-            let mut output = String::new();
+            let mut output = bytea_empty();
             let mut index: usize = 0;
-            while index < first.len() {
-                let left_set = first[index] == '1';
-                let right_set = second[index] == '1';
-                let mut set = left_set && right_set;
-                if operation == BIT_COMBINE_OR {
-                    set = left_set || right_set;
-                }
-                if operation == BIT_COMBINE_XOR {
-                    set = left_set != right_set;
-                }
-                if set {
-                    output.push('1');
-                } else {
-                    output.push('0');
-                }
+            while index < a.bytes.len() {
+                let left_byte = a.bytes[index] as i32;
+                let right_byte = b.bytes[index] as i32;
+                output.push(bit_combine_byte(left_byte, right_byte, operation) as u8);
                 index += 1;
             }
-            return BitValue::Value(output);
+            return BitValue::Value(BitPayload {
+                bytes: output,
+                length: a.length,
+            });
         }
     }
     bit_unresolved(unresolved_flavor)
@@ -89,7 +100,6 @@ fn bit_shift(input: BitValue, distance: Int4Value, leftwards: bool) -> BitValue 
     }
     if let BitValue::Value(value) = input {
         if let Int4Value::Value(amount) = distance {
-            let chars: Vec<char> = value.chars().collect();
             let mut magnitude: i32 = amount;
             let mut towards_left = leftwards;
             if magnitude < 0 {
@@ -99,29 +109,17 @@ fn bit_shift(input: BitValue, distance: Int4Value, leftwards: bool) -> BitValue 
                 }
                 magnitude = 0 - magnitude;
             }
-            let mut offset: usize = 0;
-            let mut counted: i32 = 0;
-            while offset < chars.len() && counted < magnitude {
-                offset += 1;
-                counted = counted + 1;
+            let mut offset = magnitude;
+            if offset > value.length {
+                offset = value.length;
             }
-            let mut output = String::new();
-            let mut index: usize = 0;
-            while index < chars.len() {
-                let mut ch = '0';
-                if towards_left {
-                    if offset < chars.len() - index {
-                        ch = chars[index + offset];
-                    }
-                } else {
-                    if index >= offset {
-                        ch = chars[index - offset];
-                    }
-                }
-                output.push(ch);
-                index += 1;
+            let zeros = bit_payload_zeros(offset);
+            if towards_left {
+                let kept = bit_payload_slice(&value, offset, value.length - offset);
+                return BitValue::Value(bit_payload_concat(&kept, &zeros));
             }
-            return BitValue::Value(output);
+            let kept = bit_payload_slice(&value, 0, value.length - offset);
+            return BitValue::Value(bit_payload_concat(&zeros, &kept));
         }
     }
     bit_unresolved(unresolved_flavor)
@@ -141,18 +139,22 @@ pub fn sql__pg_catalog__bitxor__al74(left: BitValue, right: BitValue) -> BitValu
 
 pub fn sql__pg_catalog__bitnot__xgta(input: BitValue) -> BitValue {
     if let BitValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
-        let mut output = String::new();
+        let mut output = bytea_empty();
+        let spare = value.length % 8;
         let mut index: usize = 0;
-        while index < chars.len() {
-            if chars[index] == '1' {
-                output.push('0');
-            } else {
-                output.push('1');
+        while index < value.bytes.len() {
+            let mut byte = 255 - value.bytes[index] as i32;
+            if spare != 0 && index + 1 == value.bytes.len() {
+                let unused = bit_power(8 - spare);
+                byte = byte / unused * unused;
             }
+            output.push(byte as u8);
             index += 1;
         }
-        return BitValue::Value(output);
+        return BitValue::Value(BitPayload {
+            bytes: output,
+            length: value.length,
+        });
     }
     input
 }

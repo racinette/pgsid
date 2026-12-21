@@ -1245,25 +1245,21 @@ fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool, wh
         if receive_unread(&message, whole) {
             return BitValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
         };
-        let mut bits = String::new();
+        let mut bits = bytea_empty();
         let start = message.cursor - usize::try_from(narrow_bytes).unwrap_or(0);
-        let mut written: i64 = 0i64;
+        let count = length as i32;
+        let spare = count % 8;
         let mut index = start;
         while index < message.cursor {
-            let byte = message.bytes[index] as i32;
-            let mut place: i32 = 128;
-            while place > 0 && written < length {
-                if byte / place % 2 == 1 {
-                    bits.push('1');
-                } else {
-                    bits.push('0');
-                };
-                written = written + 1i64;
-                place = place / 2;
-            }
+            let mut byte = message.bytes[index] as i32;
+            if spare != 0 && index + 1 == message.cursor {
+                let unused = bit_power(8 - spare);
+                byte = byte / unused * unused;
+            };
+            bits.push(byte as u8);
             index += 1;
         }
-        return BitValue::Value(bits);
+        return BitValue::Value(BitPayload { bytes: bits, length: count });
     };
     bit_unresolved(flavor)
 }

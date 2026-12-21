@@ -38,7 +38,7 @@ fn bit_substring(
                         "negative substring length not allowed",
                     ));
                 }
-                let bitlen = bit_payload_length(value.as_str());
+                let bitlen = value.length;
                 let mut first = start;
                 if first < 1 {
                     first = 1;
@@ -50,21 +50,10 @@ fn bit_substring(
                         end = bitlen + 1;
                     }
                 }
-                let mut output = String::new();
                 if first > bitlen || end <= first {
-                    return BitValue::Value(output);
+                    return BitValue::Value(bit_payload_empty());
                 }
-                let chars: Vec<char> = value.chars().collect();
-                let mut index: usize = 0;
-                let mut current: i32 = 1;
-                while index < chars.len() && current < end {
-                    if current >= first {
-                        output.push(chars[index]);
-                    }
-                    index += 1;
-                    current = current + 1;
-                }
-                return BitValue::Value(output);
+                return BitValue::Value(bit_payload_slice(&value, first - 1, end - first));
             }
         }
     }

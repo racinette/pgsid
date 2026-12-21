@@ -21,6 +21,8 @@ import {
   rangeBoundProfiles,
 } from '../../src/codegen/shared/check-array-types.js'
 import {
+  bitInputPayload,
+  bitInputText,
   numericInputText,
   numericInputVar,
   type RangeInputCell,
@@ -428,8 +430,10 @@ export function rangeBoundProjection(bound: string, subtype: string): string {
   return `${bound}::text`
 }
 
-// A cell as a scalar input of its type reads it: a numeric by its text, any other unchanged.
+// A cell as a scalar input of its type reads it: a numeric or a bit string by its text, any other
+// unchanged.
 export function rangeCellScalar(cell: RangeInputCell): RangeInputCell {
+  if (cell.kind === 'Bit') return { kind: 'Text', value: bitInputText(cell.value) }
   return cell.kind === 'Numeric' ? { kind: 'Text', value: numericInputText(cell.value) } : cell
 }
 
@@ -475,7 +479,7 @@ export function rangeBoundCell(subtype: string, value: string | null): RangeInpu
   if (subtype === 'pg_catalog.int2') return { kind: 'Int2', value: Number(value) }
   if (subtype === 'pg_catalog.bool') return { kind: 'Bool', value: value === 'true' }
   if (subtype === 'pg_catalog."bit"' || subtype === 'pg_catalog.varbit')
-    return { kind: 'Bit', value }
+    return { kind: 'Bit', value: bitInputPayload(value) }
   if (subtype === 'pg_catalog.bytea')
     return { kind: 'Bytea', value: new Uint8Array(Buffer.from(value, 'hex')) }
   if (subtype === 'pg_catalog.float4') return { kind: 'Float4', value: Number(value) }

@@ -1050,39 +1050,6 @@ type NetworkAddress struct {
 	Word7  int
 }
 
-type BitValueKind uint8
-
-const (
-	BitValueUnknown BitValueKind = iota
-	BitValueUnimplemented
-	BitValueNull
-	BitValueValue
-	BitValueError
-)
-
-type BitValue struct {
-	Kind  BitValueKind
-	Value string
-	Error SqlError
-}
-
-func MakeBitValue(value string) BitValue {
-	value = langruntime.CheckedString(value)
-	unresolvedFlavor := 0
-	chars := []rune(value)
-	if len(chars) > 2147483640 {
-		return BitUnresolved(unresolvedFlavor)
-	}
-	index := 0
-	for index < len(chars) {
-		if chars[index] != '0' && chars[index] != '1' {
-			return BitUnresolved(unresolvedFlavor)
-		}
-		index = langruntime.CheckedAdd(index, 1)
-	}
-	return BitValue{Kind: BitValueValue, Value: value}
-}
-
 type MacAddress struct {
 	Word0 int
 	Word1 int
@@ -2145,14 +2112,6 @@ func ArrayUnresolved(flavor int) ArrayValue {
 		return ArrayValue{Kind: ArrayValueUnknown}
 	}
 	return ArrayValue{Kind: ArrayValueUnimplemented}
-}
-
-func BitUnresolved(flavor int) BitValue {
-	flavor = langruntime.CheckedI32(flavor)
-	if flavor == 1 {
-		return BitValue{Kind: BitValueUnknown}
-	}
-	return BitValue{Kind: BitValueUnimplemented}
 }
 
 func BoolUnresolved(flavor int) BoolValue {
@@ -4697,7 +4656,7 @@ type ArrayElement struct {
 	Jsonb              JsonbPayload
 	JsonbNonNull       JsonbKnowledge
 	Network            NetworkAddress
-	Bit                string
+	Bit                BitPayload
 	Bytea              []byte
 	Macaddr            MacAddress
 	Macaddr8           MacAddress
@@ -4780,7 +4739,7 @@ func CopyArrayElement(value ArrayElement) ArrayElement {
 	case ArrayElementNetwork:
 		return ArrayElement{Kind: ArrayElementNetwork, Network: value.Network}
 	case ArrayElementBit:
-		return ArrayElement{Kind: ArrayElementBit, Bit: langruntime.CheckedString(value.Bit)}
+		return ArrayElement{Kind: ArrayElementBit, Bit: CopyBitPayload(value.Bit)}
 	case ArrayElementBytea:
 		return ArrayElement{Kind: ArrayElementBytea, Bytea: value.Bytea}
 	case ArrayElementMacaddr:
@@ -6038,6 +5997,13 @@ func CompositePrepareScalarCell(checked ArrayElement) ArrayElement {
 		}
 		return ArrayElement{Kind: ArrayElementNumeric, Numeric: value}
 	}
+	if checked.Kind == ArrayElementBit {
+		value := CopyBitPayload(checked.Bit)
+		if BitPayloadValid(&value) == false {
+			return ArrayElementUnresolved(unresolvedFlavor)
+		}
+		return ArrayElement{Kind: ArrayElementBit, Bit: value}
+	}
 	if checked.Kind == ArrayElementJson {
 		payload := checked.Json
 		value := MakeJsonValue(payload.Source)
@@ -6740,8 +6706,8 @@ func rangeBoundValueValid(input ArrayElement, cidr bool) bool {
 		return NumericVarValid(&value)
 	}
 	if input.Kind == ArrayElementBit {
-		value := langruntime.CheckedString(input.Bit)
-		return MakeBitValue(value) != (BitValue{Kind: BitValueUnknown}) && MakeBitValue(value) != (BitValue{Kind: BitValueUnimplemented})
+		value := CopyBitPayload(input.Bit)
+		return BitPayloadValid(&value)
 	}
 	if input.Kind == ArrayElementBytea {
 		return true
@@ -8115,6 +8081,43 @@ func ArrayElementBitmap(input ArrayElement) BoolValue {
 		return BoolValue{Kind: BoolValueError, Error: error}
 	}
 	return BoolValue{Kind: BoolValueValue, Value: false}
+}
+
+type BitPayload struct {
+	Bytes  []byte
+	Length int
+}
+
+func CopyBitPayload(value BitPayload) BitPayload {
+	return BitPayload{Bytes: value.Bytes, Length: langruntime.CheckedI32(value.Length)}
+}
+
+var bitPowers = []int{1, 2, 4, 8, 16, 32, 64, 128, 256}
+
+func BitPower(exponent int) int {
+	return bitPowers[langruntime.IndexFromI32(exponent, 0)]
+}
+
+func BitPayloadValid(value *BitPayload) bool {
+	value = langruntime.CheckedBorrowed(value, CopyBitPayload)
+	if value.Length < 0 || value.Length > 2147483640 {
+		return false
+	}
+	spare := langruntime.CheckedSignedRemainder(value.Length, 8)
+	filled := langruntime.CheckedSignedDivide(value.Length, 8)
+	if spare != 0 {
+		filled = langruntime.CheckedI32(langruntime.CheckedSignedAdd(filled, 1))
+	}
+	if len(value.Bytes) != langruntime.IndexFromI32(filled, 0) {
+		return false
+	}
+	if spare != 0 {
+		last := int(int32(value.Bytes[langruntime.CheckedSubtract(len(value.Bytes), 1)]))
+		if langruntime.CheckedSignedRemainder(last, BitPower(langruntime.CheckedSignedSubtract(8, spare))) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 const dateFieldOverflow = 3452552

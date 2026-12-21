@@ -944,31 +944,6 @@ pub struct NetworkAddress {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub enum BitValue {
-    Unknown,
-    Unimplemented,
-    Null,
-    Value(String),
-    Error(SqlError),
-}
-
-pub fn make_bit_value(value: &str) -> BitValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 2147483640 {
-        return bit_unresolved(unresolved_flavor);
-    }
-    let mut index: usize = 0;
-    while index < chars.len() {
-        if chars[index] != '0' && chars[index] != '1' {
-            return bit_unresolved(unresolved_flavor);
-        }
-        index += 1;
-    }
-    BitValue::Value(value.to_owned())
-}
-
-#[derive(Clone, PartialEq, Eq)]
 pub enum ByteaValue {
     Unknown,
     Unimplemented,
@@ -1793,11 +1768,6 @@ pub fn aclitem_unresolved(flavor: i32) -> AclitemValue {
 pub fn array_unresolved(flavor: i32) -> ArrayValue {
     if flavor == 1 { return ArrayValue::Unknown; };
     ArrayValue::Unimplemented
-}
-
-pub fn bit_unresolved(flavor: i32) -> BitValue {
-    if flavor == 1 { return BitValue::Unknown; };
-    BitValue::Unimplemented
 }
 
 pub fn bool_unresolved(flavor: i32) -> BoolValue {
@@ -4533,7 +4503,7 @@ pub enum ArrayElement {
     Jsonb(JsonbPayload),
     JsonbNonNull(JsonbKnowledge),
     Network(NetworkAddress),
-    Bit(String),
+    Bit(BitPayload),
     Bytea(Vec<u8>),
     Macaddr(MacAddress),
     Macaddr8(MacAddress),
@@ -5331,6 +5301,12 @@ pub(crate) fn composite_prepare_scalar_cell(checked: ArrayElement) -> ArrayEleme
         };
         return ArrayElement::Numeric(value);
     };
+    if let ArrayElement::Bit(value) = checked {
+        if bit_payload_valid(&value) == false {
+            return array_element_unresolved(unresolved_flavor);
+        };
+        return ArrayElement::Bit(value);
+    };
     if let ArrayElement::Json(payload) = checked {
         let value = make_json_value(payload.source.as_str());
         if let JsonValue::Value(actual) = value {
@@ -6037,7 +6013,7 @@ fn range_bound_value_valid(input: ArrayElement, cidr: bool) -> bool {
         return numeric_var_valid(&value);
     };
     if let ArrayElement::Bit(value) = input {
-        return make_bit_value(value.as_str()) != BitValue::Unknown && make_bit_value(value.as_str()) != BitValue::Unimplemented;
+        return bit_payload_valid(&value);
     };
     if let ArrayElement::Bytea(_) = input {
         return true;
@@ -6640,6 +6616,45 @@ pub fn array_element_bitmap(input: ArrayElement) -> BoolValue {
         return BoolValue::Error(error);
     };
     BoolValue::Value(false)
+}
+
+// A bit string as PostgreSQL stores it: its bits packed into bytes, the first bit the high bit
+// of the first byte, and how many bits there are. The bits of the last byte past the count are
+// zero, so two bit strings are equal exactly when their payloads are.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BitPayload {
+    pub bytes: Vec<u8>,
+    pub length: i32,
+}
+
+// Two to the power of an exponent from 0 through 8.
+const BIT_POWERS: &[i32] = &[1, 2, 4, 8, 16, 32, 64, 128, 256];
+
+pub(crate) fn bit_power(exponent: i32) -> i32 {
+    BIT_POWERS[usize::try_from(exponent).unwrap_or(0)]
+}
+
+// The form PostgreSQL stores: a count the type holds, the bytes that many bits fill and no
+// more, and zero in the bits of the last byte past the count.
+pub fn bit_payload_valid(value: &BitPayload) -> bool {
+    if value.length < 0 || value.length > 2147483640 {
+        return false;
+    }
+    let spare = value.length % 8;
+    let mut filled = value.length / 8;
+    if spare != 0 {
+        filled = filled + 1;
+    }
+    if value.bytes.len() != usize::try_from(filled).unwrap_or(0) {
+        return false;
+    }
+    if spare != 0 {
+        let last = value.bytes[value.bytes.len() - 1] as i32;
+        if last % bit_power(8 - spare) != 0 {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn text_number(value: i32, base: i32) -> String {

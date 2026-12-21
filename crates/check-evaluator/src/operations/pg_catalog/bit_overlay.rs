@@ -51,7 +51,7 @@ fn bit_overlay(
                 }
                 let mut count = supplied;
                 if has_length == false {
-                    count = bit_payload_length(bits.as_str());
+                    count = bits.length;
                 }
                 if count > 0 && start > 2147483647 - count {
                     return BitValue::Error(make_sql_error_message(
