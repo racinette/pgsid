@@ -2,7 +2,10 @@
 
 package events
 
-import "context"
+import (
+	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
+)
 
 const HiddenSQL = "SELECT 3 AS value;"
 
@@ -14,6 +17,6 @@ type HiddenRow struct {
 
 func (q *Queries) Hidden(ctx context.Context) (HiddenRow, error) {
 	var row HiddenRow
-	err := q.db.QueryRow(ctx, HiddenSQL).Scan(&row.Value)
+	err := q.db.QueryRow(ctx, HiddenSQL).Scan(pgsidpgx.ScanTargets(&row.Value))
 	return row, err
 }

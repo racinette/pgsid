@@ -26,7 +26,7 @@ func (q *Queries) ListDocuments(ctx context.Context) ([]ListDocumentsRow, error)
 	items := make([]ListDocumentsRow, 0)
 	for rows.Next() {
 		var row ListDocumentsRow
-		if err := rows.Scan(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "ListDocuments", "payload", false)); err != nil {
+		if err := rows.Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "ListDocuments", "payload", false))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

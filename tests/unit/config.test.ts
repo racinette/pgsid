@@ -1,4 +1,3 @@
-import { goJsonNulls } from '../../src/codegen/go/nulls.js'
 import { describe, it, expect } from 'vitest'
 import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 
@@ -401,7 +400,6 @@ describe('config schema', () => {
     `)
     expect(cfg.sql.codegen?.go).toEqual({
       domains: true,
-      nulls: 'pointers',
       jsonSchemas: {},
       mappings: { pgType: {}, column: {} },
       queries: { exclude: [], out: {} },
@@ -410,36 +408,37 @@ describe('config schema', () => {
   })
 
   it.each([
-    ['pointers', undefined, 'pointers'],
-    ['structs', undefined, 'structs'],
-    ['pointers', 'structs', 'structs'],
-    ['structs', 'pointers', 'pointers'],
-  ] as const)('inherits Go nulls %s with JSON override %s', (nulls, override, expected) => {
-    const config = parseConfigString(`
-      migrations: [{ tool: sql, paths: [schema.sql] }]
-      sql:
-        codegen:
-          go:
-            nulls: ${nulls}
-            ${override ? `jsonSchemas: {nulls: ${override}}` : ''}
-    `)
-    expect(goJsonNulls(config)).toBe(expected)
-  })
-
-  it.each(['nulls: unions', 'jsonSchemas: {nulls: sql.Null}'])(
-    'rejects invalid Go null policy %s',
-    (option) => {
-      expect(() =>
-        parseConfigString(`
+    ['nulls: pointers', 'sql.codegen.go.nulls'],
+    ['nulls: structs', 'sql.codegen.go.nulls'],
+    ['jsonSchemas: {nulls: pointers}', 'sql.codegen.go.jsonSchemas.nulls'],
+    ['jsonSchemas: {nulls: structs}', 'sql.codegen.go.jsonSchemas.nulls'],
+  ])('refuses the removed Go setting %s, saying it is gone', (option, path) => {
+    const parse = (): unknown =>
+      parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
       sql:
         codegen:
           go:
             ${option}
+    `)
+    expect(parse).toThrow(
+      `Invalid config in <string>:\n  at ${path}: The nulls setting is removed: a nullable value is always a pgsid.Null[T], whose Ptr method gives the pointer; delete the setting`,
+    )
+    expect(parse).not.toThrow(/Unrecognized/u)
+  })
+
+  it('still reports a key it does not know beside a removed one', () => {
+    expect(() =>
+      parseConfigString(`
+      migrations: [{ tool: sql, paths: [schema.sql] }]
+      sql:
+        codegen:
+          go: { nulls: structs, nils: true }
     `),
-      ).toThrow()
-    },
-  )
+    ).toThrow(
+      /at sql\.codegen\.go\.nulls: The nulls setting is removed[^\n]*\n {2}at sql\.codegen\.go: Unrecognized key/u,
+    )
+  })
 
   it.each(['driver: postgres', 'executor: false'])(
     'rejects unsupported Go options: %s',

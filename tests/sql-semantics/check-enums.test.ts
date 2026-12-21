@@ -332,11 +332,11 @@ describe('catalog enum CHECKs', () => {
         targetState(item.expected),
       )
     }
-    for (const nulls of ['pointers', 'structs']) {
+    for (const nulls of ['structs']) {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,

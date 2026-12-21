@@ -103,6 +103,8 @@ func checkPublicJsonText(value any, binary bool) (string, bool) {
 			}
 			return text.String, true
 		}
+	} else if document, ok := value.(interface{ Text() string }); ok {
+		return document.Text(), true
 	}
 	switch raw := value.(type) {
 	case string:
@@ -3062,6 +3064,8 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
 				}
 				raw, got = t.String, true
 			}
+		} else if document, ok := rawVal.(interface{ Text() string }); ok {
+			raw, got = document.Text(), true
 		}
 		if !got {
 			switch v := rawVal.(type) {
@@ -3640,7 +3644,7 @@ type PublicEventsCheckInput struct {
 	DefaultId pgsid.CheckValue[public.DefaultEventId]
 	AccountId pgsid.CheckValue[int64]
 	State     pgsid.CheckValue[public.EventState]
-	States    pgsid.CheckValue[[]public.EventState]
+	States    pgsid.CheckValue[[]pgsid.Null[public.EventState]]
 	Payload   pgsid.CheckValue[pgsid.JSON[jsonschemas.EventPayload]]
 	Audit     pgsid.CheckValue[pgsid.JSON[jsonschemas.EventAudit]]
 	Metadata  pgsid.CheckValue[public.EventMetadata]
@@ -3732,7 +3736,7 @@ func evaluatePublicEventsConstraintsFrom(input PublicEventsCheckInput) ([]checkE
 	checkGiven(nulls, "state", checkFrom(input.State))
 	checkGiven(nulls, "payload", checkFrom(input.Payload))
 	checkGiven(nulls, "created_at", checkFrom(input.CreatedAt))
-	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value []public.EventState) (checkruntime.ArrayValue, checkReadNote, bool) {
+	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value []pgsid.Null[public.EventState]) (checkruntime.ArrayValue, checkReadNote, bool) {
 		return checkPublicArray3(value)
 	})
 	if !ok {
@@ -4029,7 +4033,7 @@ func ReadBillingEventsChecks(input BillingEventsCheckInput, filled []string, kep
 	}})
 }
 func ValidateBillingEventsRow(row billing.Events) pgsid.CheckValidationFailure {
-	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOf(row.Metadata)})
+	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOfNull(row.Metadata)})
 }
 func ValidatePublicEventsChecks(input PublicEventsCheckInput) pgsid.CheckValidationFailure {
 	return checkRowFailure([]string{"id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"}, checkStage{domain: "event_id", column: "id", evaluate: func() ([]checkEvaluation, error) {
@@ -4052,7 +4056,7 @@ func ReadPublicEventsChecks(input PublicEventsCheckInput, filled []string, kept 
 	}})
 }
 func ValidatePublicEventsRow(row public.Events) pgsid.CheckValidationFailure {
-	return ValidatePublicEventsChecks(PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.KnownCheckValue(row.DefaultId), AccountId: pgsid.CheckValueOf(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.KnownCheckValue(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOf(row.Audit), Metadata: pgsid.CheckValueOf(row.Metadata), Note: pgsid.CheckValueOf(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
+	return ValidatePublicEventsChecks(PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.KnownCheckValue(row.DefaultId), AccountId: pgsid.CheckValueOfNull(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.CheckValueOfNull(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOfNull(row.Audit), Metadata: pgsid.CheckValueOfNull(row.Metadata), Note: pgsid.CheckValueOfNull(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: "default_event_id", evaluate: func() ([]checkEvaluation, error) {

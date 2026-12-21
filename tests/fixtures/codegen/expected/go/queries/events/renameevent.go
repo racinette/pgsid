@@ -2,16 +2,20 @@
 
 package events
 
-import "context"
+import (
+	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
+	pgsid "github.com/racinette/pgsid/go"
+)
 
 const RenameEventSQL = "UPDATE public.events SET note = $1 WHERE id = $2;"
 
 type RenameEventParams struct {
-	Note *string `db:"note"`
-	Id   *int64  `db:"id"`
+	Note pgsid.Null[string] `db:"note"`
+	Id   pgsid.Null[int64]  `db:"id"`
 }
 
 func (q *Queries) RenameEvent(ctx context.Context, params RenameEventParams) error {
-	_, err := q.db.Exec(ctx, RenameEventSQL, params.Note, params.Id)
+	_, err := q.db.Exec(ctx, RenameEventSQL, pgsidpgx.Value(params.Note), pgsidpgx.Value(params.Id))
 	return err
 }

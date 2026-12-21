@@ -111,28 +111,28 @@ sql:
     }
     expect(declared).toEqual({
       echo: [
-        'F *pgsiddb.Mood `db:"f"`',
-        'Fs []pgsiddb.Mood `db:"fs"`',
-        'P *pgsiddb.Pair `db:"p"`',
-        'Feeling *pgsiddb.Mood `db:"feeling"`',
-        'Feelings []pgsiddb.Mood `db:"feelings"`',
-        'BothSides *pgsiddb.Pair `db:"both_sides"`',
+        'F pgsid.Null[pgsiddb.Mood] `db:"f"`',
+        'Fs pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"fs"`',
+        'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
+        'Feeling pgsid.Null[pgsiddb.Mood] `db:"feeling"`',
+        'Feelings pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"feelings"`',
+        'BothSides pgsid.Null[pgsiddb.Pair] `db:"both_sides"`',
       ],
       addFeeling: [
         'Id int32 `db:"id"`',
         'Feeling pgsiddb.Mood `db:"feeling"`',
-        'BothSides *pgsiddb.Pair `db:"both_sides"`',
+        'BothSides pgsid.Null[pgsiddb.Pair] `db:"both_sides"`',
         'Feeling pgsiddb.Mood `db:"feeling"`',
-        'BothSides *pgsiddb.Pair `db:"both_sides"`',
+        'BothSides pgsid.Null[pgsiddb.Pair] `db:"both_sides"`',
       ],
       expressions: [
-        'M *pgsiddb.Mood `db:"m"`',
-        'func Calmer(params CalmerParams) (value *bool, err CalmerFailure) {',
-        'Ms []pgsiddb.Mood `db:"ms"`',
-        'func FirstMood(params FirstMoodParams) (value *pgsiddb.Mood, err FirstMoodFailure) {',
-        'P *pgsiddb.Pair `db:"p"`',
-        'func PairLeft(params PairLeftParams) (value *int32, err PairLeftFailure) {',
-        'P *pgsiddb.Pair `db:"p"`',
+        'M pgsid.Null[pgsiddb.Mood] `db:"m"`',
+        'func Calmer(params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
+        'Ms pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
+        'func FirstMood(params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
+        'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
+        'func PairLeft(params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
+        'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
         'func Bumped(params BumpedParams) (value pgsiddb.Pair, err BumpedFailure) {',
       ],
       checkInput: [
@@ -153,14 +153,16 @@ sql:
 
 package db
 
+import pgsid "github.com/racinette/pgsid/go"
+
 type Mood string
 
 const MoodCalm Mood = "calm"
 const MoodLoud Mood = "loud"
 
 type Pair struct {
-\tLeftSide  *int32 \`db:"left_side"\`
-\tRightSide *Mood  \`db:"right_side"\`
+\tLeftSide  pgsid.Null[int32] \`db:"left_side"\`
+\tRightSide pgsid.Null[Mood]  \`db:"right_side"\`
 }
 `,
     )
@@ -195,34 +197,34 @@ func code(err error) string {
 func main() {
 	calm, loud, one, zero := pgsiddb.MoodCalm, pgsiddb.MoodLoud, int32(1), int32(0)
 	row := feelings.EchoRow{
-		Feeling:   &calm,
-		Feelings:  []pgsiddb.Mood{loud, calm},
-		BothSides: &pgsiddb.Pair{LeftSide: &one, RightSide: &loud},
+		Feeling:   pgsid.NullFromPtr(&calm),
+		Feelings:  pgsid.NullFromPtr(&[]pgsid.Null[pgsiddb.Mood]{pgsid.NullFromPtr(&loud), pgsid.NullFromPtr(&calm)}),
+		BothSides: pgsid.NullFromPtr(&pgsiddb.Pair{LeftSide: pgsid.NullFromPtr(&one), RightSide: pgsid.NullFromPtr(&loud)}),
 	}
 	_ = feelings.EchoParams{F: row.Feeling, Fs: row.Feelings, P: row.BothSides}
-	_ = feelings.AddFeelingParams{Id: one, Feeling: *row.Feeling, BothSides: row.BothSides}
+	_ = feelings.AddFeelingParams{Id: one, Feeling: row.Feeling.V, BothSides: row.BothSides}
 	input := pgsidcheck.PublicFeelingsCheckInput{
 		Id:        pgsid.KnownCheckValue(one),
-		Feeling:   pgsid.KnownCheckValue(*row.Feeling),
-		BothSides: pgsid.CheckValueOf(row.BothSides),
+		Feeling:   pgsid.KnownCheckValue(row.Feeling.V),
+		BothSides: pgsid.CheckValueOfNull(row.BothSides),
 	}
 	fmt.Println(pgsidcheck.ValidatePublicFeelingsChecks(input) == nil)
-	input.Feeling = pgsid.KnownCheckValue(row.Feelings[0])
+	input.Feeling = pgsid.KnownCheckValue(row.Feelings.V[0].V)
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
-	input.Feeling = pgsid.KnownCheckValue(*row.Feeling)
-	input.BothSides = pgsid.KnownCheckValue(pgsiddb.Pair{LeftSide: &zero, RightSide: row.Feeling})
+	input.Feeling = pgsid.KnownCheckValue(row.Feeling.V)
+	input.BothSides = pgsid.KnownCheckValue(pgsiddb.Pair{LeftSide: pgsid.NullFromPtr(&zero), RightSide: row.Feeling})
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
 	if calmer, err := values.Calmer(values.CalmerParams{M: row.Feeling}); err == nil {
-		fmt.Println(*calmer)
+		fmt.Println(calmer.V)
 	}
 	if first, err := values.FirstMood(values.FirstMoodParams{Ms: row.Feelings}); err == nil {
-		fmt.Println(*first)
+		fmt.Println(first.V)
 	}
 	if left, err := values.PairLeft(values.PairLeftParams{P: row.BothSides}); err == nil {
-		fmt.Println(*left)
+		fmt.Println(left.V)
 	}
 	if bumped, err := values.Bumped(values.BumpedParams{P: row.BothSides}); err == nil {
-		fmt.Println(*bumped.LeftSide, *bumped.RightSide)
+		fmt.Println(bumped.LeftSide.V, bumped.RightSide.V)
 	}
 }
 `,
@@ -245,7 +247,6 @@ sql:
   expressions: [expressions/*.sql]
   codegen:
     go:
-      nulls: structs
       queries:
         out:
           queries: app/generated

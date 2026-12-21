@@ -51,6 +51,7 @@ sql:
       join(root, 'generated/queries/documents/json_input_test.go'),
       `package documents
 import (
+ "reflect"
  "context"
  "errors"
  "testing"
@@ -60,6 +61,18 @@ import (
  values "github.com/racinette/pgsid/go"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
@@ -68,13 +81,13 @@ func(db *recordingJSONDB)Exec(ctx context.Context,sql string,arguments ...any)(p
 func TestRawJSONReachesDatabase(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db)
  document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NestedDocument(document);kind:="object";source:=document.Text()
- params:=InsertDocumentParams{Document:document,DomainDocument:&domainDocument,ExpectedKind:&kind,ExpectedSource:&source}
- if err:=queries.InsertDocument(context.Background(),params);err!=nil{t.Fatal(err)}
- if db.calls!=1 || len(db.arguments)!=4 || db.arguments[0]!=params.Document || db.arguments[1]!=params.DomainDocument || db.arguments[2]!=params.ExpectedKind || db.arguments[3]!=params.ExpectedSource{t.Fatal("raw JSON parameters changed")}
- invalid:=params;invalid.Document=documentText(t,"[1]")
+ given:=func() InsertDocumentParams { return InsertDocumentParams{Document:document,DomainDocument:values.NullFromPtr(&domainDocument),ExpectedKind:values.NullFromPtr(&kind),ExpectedSource:values.NullFromPtr(&source)} }
+ if err:=queries.InsertDocument(context.Background(),given());err!=nil{t.Fatal(err)}
+ if db.calls!=1 || len(db.arguments)!=4 || !same(db.arguments[0], given().Document) || !same(db.arguments[1], given().DomainDocument) || !same(db.arguments[2], given().ExpectedKind) || !same(db.arguments[3], given().ExpectedSource){t.Fatal("raw JSON parameters changed")}
+ invalid:=given();invalid.Document=documentText(t,"[1]")
  if err:=queries.InsertDocument(context.Background(),invalid);err==nil || db.calls!=1{t.Fatal("violating JSON query reached database",err)}
  db.failure=errors.New("database JSON input rejection")
- if err:=queries.InsertDocument(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database JSON error lost",err)}
+ if err:=queries.InsertDocument(context.Background(),given());!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database JSON error lost",err)}
 }
 func TestPublicJSONInputs(t *testing.T){
  source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";document:=documentText(t,source);domainDocument:=schema.NestedDocument(document)
@@ -93,17 +106,17 @@ func TestPublicJSONInputs(t *testing.T){
 }
 func TestJSONTextCastsBeforeWrites(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db);source:="[1, 2]";expected:=source;bypass:=false
- params:=InsertDocumentTextParams{SourceText:&source,ExpectedText:&expected,Bypass:&bypass}
- if err:=queries.InsertDocumentText(context.Background(),params);err!=nil || db.calls!=1{t.Fatal("valid JSON text failed",err)}
- if db.arguments[0]!=params.SourceText || db.arguments[1]!=params.ExpectedText || db.arguments[2]!=params.Bypass{t.Fatal("raw text parameters changed")}
+ given:=func() InsertDocumentTextParams { return InsertDocumentTextParams{SourceText:values.NullFromPtr(&source),ExpectedText:values.NullFromPtr(&expected),Bypass:values.NullFromPtr(&bypass)} }
+ if err:=queries.InsertDocumentText(context.Background(),given());err!=nil || db.calls!=1{t.Fatal("valid JSON text failed",err)}
+ if !same(db.arguments[0], given().SourceText) || !same(db.arguments[1], given().ExpectedText) || !same(db.arguments[2], given().Bypass){t.Fatal("raw text parameters changed")}
  expected="[]"
- if err:=queries.InsertDocumentText(context.Background(),params);err==nil || db.calls!=1{t.Fatal("wrong JSON source reached database",err)}
+ if err:=queries.InsertDocumentText(context.Background(),given());err==nil || db.calls!=1{t.Fatal("wrong JSON source reached database",err)}
  source="[1,]";expected=source
- if err:=queries.InsertDocumentText(context.Background(),params);err==nil || db.calls!=1{t.Fatal("JSON syntax error reached database",err)}
+ if err:=queries.InsertDocumentText(context.Background(),given());err==nil || db.calls!=1{t.Fatal("JSON syntax error reached database",err)}
  bypass=true
- if err:=queries.InsertDocumentText(context.Background(),params);err!=nil || db.calls!=2{t.Fatal("skipped JSON cast failed",err)}
+ if err:=queries.InsertDocumentText(context.Background(),given());err!=nil || db.calls!=2{t.Fatal("skipped JSON cast failed",err)}
  bypass=false;db.failure=&pgconn.PgError{Code:"22021",Message:"invalid input encoding"}
- for _,invalid:=range []string{string([]byte{0}),string([]byte{255})}{source=invalid;before:=db.calls;if err:=queries.InsertDocumentText(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=before+1{t.Fatal("raw encoding error replaced locally",err)}}
+ for _,invalid:=range []string{string([]byte{0}),string([]byte{255})}{source=invalid;before:=db.calls;if err:=queries.InsertDocumentText(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=before+1{t.Fatal("raw encoding error replaced locally",err)}}
 }
 func TestJSONFieldValues(t *testing.T){
  key:="a";expected:="last";bypass:=false;source:=${JSON.stringify('{"a":"first","a":"last"}')}
@@ -125,11 +138,11 @@ func TestJSONFieldValues(t *testing.T){
  bypass=true;input.Bypass=values.KnownCheckValue(bypass)
  if err:=pgsidcheck.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
  db:=&recordingJSONDB{};queries:=New(db);raw:=schema.NestedDocument(documentText(t,source));bypass=false
- params:=InsertDocumentFieldParams{Document:&raw,FieldName:&key,ExpectedText:&expected,Bypass:&bypass}
- if err:=queries.InsertDocumentField(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSON field reached database",err)}
+ given:=func() InsertDocumentFieldParams { return InsertDocumentFieldParams{Document:values.NullFromPtr(&raw),FieldName:values.NullFromPtr(&key),ExpectedText:values.NullFromPtr(&expected),Bypass:values.NullFromPtr(&bypass)} }
+ if err:=queries.InsertDocumentField(context.Background(),given());err==nil||db.calls!=0{t.Fatal("violating JSON field reached database",err)}
  expected="last"
- if err:=queries.InsertDocumentField(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid JSON field input failed",err)}
- if db.arguments[0]!=params.Document||db.arguments[1]!=params.FieldName||db.arguments[2]!=params.ExpectedText||db.arguments[3]!=params.Bypass{t.Fatal("raw JSON extraction parameters changed")}
+ if err:=queries.InsertDocumentField(context.Background(),given());err!=nil||db.calls!=1{t.Fatal("valid JSON field input failed",err)}
+ if !same(db.arguments[0], given().Document)||!same(db.arguments[1], given().FieldName)||!same(db.arguments[2], given().ExpectedText)||!same(db.arguments[3], given().Bypass){t.Fatal("raw JSON extraction parameters changed")}
 }
 `,
     )

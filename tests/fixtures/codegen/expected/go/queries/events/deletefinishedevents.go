@@ -4,17 +4,19 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const DeleteFinishedEventsSQL = "DELETE FROM public.events\nWHERE state = $1;"
 
 type DeleteFinishedEventsParams struct {
-	State *public.EventState `db:"state"`
+	State pgsid.Null[public.EventState] `db:"state"`
 }
 
 func (q *Queries) DeleteFinishedEvents(ctx context.Context, params DeleteFinishedEventsParams) (int64, error) {
-	tag, err := q.db.Exec(ctx, DeleteFinishedEventsSQL, params.State)
+	tag, err := q.db.Exec(ctx, DeleteFinishedEventsSQL, pgsidpgx.Value(params.State))
 	if err != nil {
 		return 0, err
 	}

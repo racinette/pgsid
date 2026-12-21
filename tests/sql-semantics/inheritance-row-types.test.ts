@@ -67,11 +67,15 @@ it("holds a child's NULL in the table's Go row type", async () => {
     join(root, 'generated/go/schema/public/rows_test.go'),
     `package public
 
-import "testing"
+import (
+	"testing"
+
+	pgsid "github.com/racinette/pgsid/go"
+)
 
 func TestTreeRow(t *testing.T) {
-	row := P{Id: 1, K: nil, V: 2}
-	if row.K != nil {
+	row := P{Id: 1, K: pgsid.Null[string]{}, V: 2}
+	if row.K.Valid {
 		t.Fatal("a child's NULL is lost")
 	}
 }

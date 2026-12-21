@@ -261,7 +261,6 @@ describe('Go codegen target', () => {
       sql:
         codegen:
           go:
-            nulls: structs
             mappings:
               column:
                 public.events.payload: {jsonSchema: Payload}
@@ -341,7 +340,6 @@ describe('Go codegen target', () => {
       sql:
         codegen:
           go:
-            nulls: structs
             mappings:
               column:
                 public.events.a: {jsonSchema: PayloadA}

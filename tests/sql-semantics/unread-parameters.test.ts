@@ -152,6 +152,21 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 type counting struct {
 	pgsidpgx.DBTX
 	sent int
@@ -257,8 +272,8 @@ func TestUnreadParameters(t *testing.T) {
 	netHostBits := strPtr("192.168.1.1/24")
 	macOk := strPtr("08:00:2b:01:02:03")
 	mac8Ok := strPtr("08:00:2b:01:02:03:04:05")
-	prOk := schema.Pair{D: &dOk, N: &badX}
-	prBad := schema.Pair{D: &dBad, N: &badX}
+	prOk := schema.Pair{D: pgsid.NullFromPtr(&dOk), N: pgsid.NullFromPtr(&badX)}
+	prBad := schema.Pair{D: pgsid.NullFromPtr(&dBad), N: pgsid.NullFromPtr(&badX)}
 	irOk := pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Exclusive(int32(5)))
 	irRev := pgsid.RangeOf(pgsid.Inclusive(int32(5)), pgsid.Inclusive(int32(1)))
 	drOk := pgsid.RangeOf(pgsid.Inclusive(dOk), pgsid.Unbounded[pgsid.Date]())
@@ -278,103 +293,103 @@ func TestUnreadParameters(t *testing.T) {
 		generated func(q *Queries) error
 	}{
 		{"numeric valid", "INSERT INTO items (num, x) VALUES ($1, $2)", mustNumeric("123.45"),
-			func(q *Queries) error { return q.InsertNum(ctx, InsertNumParams{Num: mustNumeric("123.45"), X: &badX}) }},
+			func(q *Queries) error { return q.InsertNum(ctx, InsertNumParams{Num: pgsid.NullFromPtr(mustNumeric("123.45")), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date valid", "INSERT INTO items (d, x) VALUES ($1, $2)", &dOk,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: &dOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date wrap inf", "INSERT INTO items (d, x) VALUES ($1, $2)", &dWrapInf,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: &dWrapInf, X: &badX}) }},
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dWrapInf), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date out of range", "INSERT INTO items (d, x) VALUES ($1, $2)", &dBad,
-			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: &dBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: pgsid.NullFromPtr(&dBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timestamp valid", "INSERT INTO items (ts, x) VALUES ($1, $2)", &tsOk,
-			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: &tsOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(&tsOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timestamp out of range", "INSERT INTO items (ts, x) VALUES ($1, $2)", &tsBad,
-			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: &tsBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: pgsid.NullFromPtr(&tsBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timestamptz valid", "INSERT INTO items (tstz, x) VALUES ($1, $2)", &tstzOk,
-			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: &tstzOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(&tstzOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timestamptz out of range", "INSERT INTO items (tstz, x) VALUES ($1, $2)", &tstzBad,
-			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: &tstzBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(&tstzBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"time valid", "INSERT INTO items (tm, x) VALUES ($1, $2)", mustTime(3600000000),
-			func(q *Queries) error { return q.InsertTm(ctx, InsertTmParams{Tm: mustTime(3600000000), X: &badX}) }},
+			func(q *Queries) error { return q.InsertTm(ctx, InsertTmParams{Tm: pgsid.NullFromPtr(mustTime(3600000000)), X: pgsid.NullFromPtr(&badX)}) }},
 		{"timetz valid", "INSERT INTO items (tz, x) VALUES ($1, $2)", mustTimetz(3600000000, 3600),
-			func(q *Queries) error { return q.InsertTz(ctx, InsertTzParams{Tz: mustTimetz(3600000000, 3600), X: &badX}) }},
+			func(q *Queries) error { return q.InsertTz(ctx, InsertTzParams{Tz: pgsid.NullFromPtr(mustTimetz(3600000000, 3600)), X: pgsid.NullFromPtr(&badX)}) }},
 		{"interval valid", "INSERT INTO items (iv, x) VALUES ($1, $2)", &ivOk,
-			func(q *Queries) error { return q.InsertIv(ctx, InsertIvParams{Iv: &ivOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertIv(ctx, InsertIvParams{Iv: pgsid.NullFromPtr(&ivOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"point valid", "INSERT INTO items (pt, x) VALUES ($1, $2)", &pt,
-			func(q *Queries) error { return q.InsertPt(ctx, InsertPtParams{Pt: &pt, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPt(ctx, InsertPtParams{Pt: pgsid.NullFromPtr(&pt), X: pgsid.NullFromPtr(&badX)}) }},
 		{"lseg valid", "INSERT INTO items (ls, x) VALUES ($1, $2)", &ls,
-			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: &ls, X: &badX}) }},
+			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: pgsid.NullFromPtr(&ls), X: pgsid.NullFromPtr(&badX)}) }},
 		{"box valid", "INSERT INTO items (bx, x) VALUES ($1, $2)", &bx,
-			func(q *Queries) error { return q.InsertBx(ctx, InsertBxParams{Bx: &bx, X: &badX}) }},
+			func(q *Queries) error { return q.InsertBx(ctx, InsertBxParams{Bx: pgsid.NullFromPtr(&bx), X: pgsid.NullFromPtr(&badX)}) }},
 		{"line valid", "INSERT INTO items (ln, x) VALUES ($1, $2)", &lnOk,
-			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: &lnOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: pgsid.NullFromPtr(&lnOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"line zero AB", "INSERT INTO items (ln, x) VALUES ($1, $2)", &lnBad,
-			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: &lnBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: pgsid.NullFromPtr(&lnBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"circle valid", "INSERT INTO items (ci, x) VALUES ($1, $2)", &ciOk,
-			func(q *Queries) error { return q.InsertCi(ctx, InsertCiParams{Ci: &ciOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertCi(ctx, InsertCiParams{Ci: pgsid.NullFromPtr(&ciOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"circle negative radius", "INSERT INTO items (ci, x) VALUES ($1, $2)", &ciBad,
-			func(q *Queries) error { return q.InsertCi(ctx, InsertCiParams{Ci: &ciBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertCi(ctx, InsertCiParams{Ci: pgsid.NullFromPtr(&ciBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"path valid", "INSERT INTO items (pa, x) VALUES ($1, $2)", &paOk,
-			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: &paOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pgsid.NullFromPtr(&paOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"path empty", "INSERT INTO items (pa, x) VALUES ($1, $2)", &paBad,
-			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: &paBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pgsid.NullFromPtr(&paBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"polygon valid", "INSERT INTO items (po, x) VALUES ($1, $2)", &poOk,
-			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: &poOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: pgsid.NullFromPtr(&poOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"polygon empty", "INSERT INTO items (po, x) VALUES ($1, $2)", &poBad,
-			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: &poBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: pgsid.NullFromPtr(&poBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"json valid", "INSERT INTO items (j, x) VALUES ($1, $2)", jOk,
-			func(q *Queries) error { return q.InsertJ(ctx, InsertJParams{J: jOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertJ(ctx, InsertJParams{J: pgsid.NullFromPtr(jOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"jsonb valid", "INSERT INTO items (jb, x) VALUES ($1, $2)", jbOk,
-			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: jbOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jbOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"jsonb nul escape", "INSERT INTO items (jb, x) VALUES ($1, $2)", jbNul,
-			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: jbNul, X: &badX}) }},
+			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jbNul), X: pgsid.NullFromPtr(&badX)}) }},
 		{"uuid valid", "INSERT INTO items (u, x) VALUES ($1, $2)", uOk,
-			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: uOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"uuid invalid", "INSERT INTO items (u, x) VALUES ($1, $2)", uBad,
-			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: uBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet valid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipOk,
-			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: ipOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(ipOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet invalid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipBad,
-			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: ipBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(ipBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"cidr valid", "INSERT INTO items (net, x) VALUES ($1, $2)", netOk,
-			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: netOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: pgsid.NullFromPtr(netOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"cidr host bits", "INSERT INTO items (net, x) VALUES ($1, $2)", netHostBits,
-			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: netHostBits, X: &badX}) }},
+			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: pgsid.NullFromPtr(netHostBits), X: pgsid.NullFromPtr(&badX)}) }},
 		{"macaddr valid", "INSERT INTO items (mac, x) VALUES ($1, $2)", macOk,
-			func(q *Queries) error { return q.InsertMac(ctx, InsertMacParams{Mac: macOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertMac(ctx, InsertMacParams{Mac: pgsid.NullFromPtr(macOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"macaddr8 valid", "INSERT INTO items (mac8, x) VALUES ($1, $2)", mac8Ok,
-			func(q *Queries) error { return q.InsertMac8(ctx, InsertMac8Params{Mac8: mac8Ok, X: &badX}) }},
+			func(q *Queries) error { return q.InsertMac8(ctx, InsertMac8Params{Mac8: pgsid.NullFromPtr(mac8Ok), X: pgsid.NullFromPtr(&badX)}) }},
 		{"int4 array valid", "INSERT INTO items (ia, x) VALUES ($1, $2)", []int32{1, 2},
-			func(q *Queries) error { return q.InsertIa(ctx, InsertIaParams{Ia: []int32{1, 2}, X: &badX}) }},
+			func(q *Queries) error { return q.InsertIa(ctx, InsertIaParams{Ia: array([]int32{1, 2}), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date array valid", "INSERT INTO items (da, x) VALUES ($1, $2)", []pgsid.Date{dOk},
-			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: []pgsid.Date{dOk}, X: &badX}) }},
+			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: array([]pgsid.Date{dOk}), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date array out of range", "INSERT INTO items (da, x) VALUES ($1, $2)", []pgsid.Date{dBad},
-			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: []pgsid.Date{dBad}, X: &badX}) }},
+			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: array([]pgsid.Date{dBad}), X: pgsid.NullFromPtr(&badX)}) }},
 		{"composite valid", "INSERT INTO items (pr, x) VALUES ($1, $2)", &prOk,
-			func(q *Queries) error { return q.InsertPr(ctx, InsertPrParams{Pr: &prOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPr(ctx, InsertPrParams{Pr: pgsid.NullFromPtr(&prOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"composite bad field", "INSERT INTO items (pr, x) VALUES ($1, $2)", &prBad,
-			func(q *Queries) error { return q.InsertPr(ctx, InsertPrParams{Pr: &prBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertPr(ctx, InsertPrParams{Pr: pgsid.NullFromPtr(&prBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"int4range valid", "INSERT INTO items (ir, x) VALUES ($1, $2)", &irOk,
-			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irOk, X: &badX}) }},
-		{"int4range reversed", "INSERT INTO items (ir, x) VALUES ($1, $2)", &irRev,
-			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irRev, X: &badX}) }},
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: pgsid.NullFromPtr(&irOk), X: pgsid.NullFromPtr(&badX)}) }},
+		{"int4range reversed", "INSERT INTO items (ir, x) VALUES ($1, $2)", pgsid.NullFromPtr(&irRev),
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: pgsid.NullFromPtr(&irRev), X: pgsid.NullFromPtr(&badX)}) }},
 		{"daterange valid", "INSERT INTO items (dr, x) VALUES ($1, $2)", &drOk,
-			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: &drOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: pgsid.NullFromPtr(&drOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"daterange bad bound", "INSERT INTO items (dr, x) VALUES ($1, $2)", &drBad,
-			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: &drBad, X: &badX}) }},
+			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: pgsid.NullFromPtr(&drBad), X: pgsid.NullFromPtr(&badX)}) }},
 		{"numrange valid", "INSERT INTO items (nr, x) VALUES ($1, $2)", &nrOk,
-			func(q *Queries) error { return q.InsertNr(ctx, InsertNrParams{Nr: &nrOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertNr(ctx, InsertNrParams{Nr: pgsid.NullFromPtr(&nrOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"numrange reversed", "INSERT INTO items (nr, x) VALUES ($1, $2)", &nrRev,
-			func(q *Queries) error { return q.InsertNr(ctx, InsertNrParams{Nr: &nrRev, X: &badX}) }},
+			func(q *Queries) error { return q.InsertNr(ctx, InsertNrParams{Nr: pgsid.NullFromPtr(&nrRev), X: pgsid.NullFromPtr(&badX)}) }},
 		{"tstzrange valid", "INSERT INTO items (trr, x) VALUES ($1, $2)", &trrOk,
-			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: &trrOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: pgsid.NullFromPtr(&trrOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"tstzrange bad bound", "INSERT INTO items (trr, x) VALUES ($1, $2)", &trrBad,
-			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: &trrBad, X: &badX}) }},
-		{"int4multirange valid", "INSERT INTO items (imr, x) VALUES ($1, $2)", &imrOk,
-			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrOk, X: &badX}) }},
+			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: pgsid.NullFromPtr(&trrBad), X: pgsid.NullFromPtr(&badX)}) }},
+		{"int4multirange valid", "INSERT INTO items (imr, x) VALUES ($1, $2)", pgsid.NullFromPtr(&imrOk),
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: pgsid.NullFromPtr(&imrOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"int4multirange nil empty", "INSERT INTO items (imr, x) VALUES ($1, $2)", &imrNil,
-			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrNil, X: &badX}) }},
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: pgsid.NullFromPtr(&imrNil), X: pgsid.NullFromPtr(&badX)}) }},
 		{"int4multirange reversed", "INSERT INTO items (imr, x) VALUES ($1, $2)", &imrRev,
-			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrRev, X: &badX}) }},
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: pgsid.NullFromPtr(&imrRev), X: pgsid.NullFromPtr(&badX)}) }},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.arg, &badX)
 		server := describe(err)

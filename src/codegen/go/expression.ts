@@ -10,7 +10,7 @@ import {
   goProjectAlias,
   goProjectImportPath,
 } from './nulls.js'
-import { goRuntimeModule } from './runtime-source.js'
+import { goRuntimeModule, runtimeSourceBody } from './runtime-source.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -81,6 +81,8 @@ export interface GoExpressionPackage {
 const supportSource = (packageName: string) => `package ${packageName}
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -445,7 +447,6 @@ export function renderGoExpressionPackage(
   // The names the expressions' files declare, which share the package's scope.
   const packageNames: { source: string; generated: string }[] = []
 
-  const structs = config.sql.codegen?.go?.nulls === 'structs'
   const values = new Set<string>(supportValues)
   const failures = new Map<string, readonly string[]>()
   const files: { path: string; content: string }[] = []
@@ -483,12 +484,12 @@ export function renderGoExpressionPackage(
       )
       imports.push(...resolved.imports)
       const source = named.get(position + 1) ?? `param_${position + 1}`
-      const type = nullableGoType(resolved.type, parameter.notNull, config)
-      addGoNullImport(imports, config, options.context, type)
+      const type = nullableGoType(resolved.type, parameter.notNull)
+      addGoNullImport(imports, options.context, type)
       return {
         source,
         field: goName(source),
-        nullStruct: structs && !parameter.notNull,
+        nullStruct: !parameter.notNull,
         oid: parameterOids[position]!,
         type,
         // An array of declared dimensions is checked against them as a query's input is.
@@ -519,8 +520,8 @@ export function renderGoExpressionPackage(
     imports.push(...valueType.imports)
     if (valueType.arrayDimensions || fields.some((field) => field.array)) arrays = true
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
-    const result = nullableGoType(valueType.type, notNull, config)
-    addGoNullImport(imports, config, options.context, result)
+    const result = nullableGoType(valueType.type, notNull)
+    addGoNullImport(imports, options.context, result)
     const readings = (bindEntries.get(index) ?? []).flatMap((item) =>
       item.kind === 'supported' ? [item] : [],
     )
@@ -725,17 +726,12 @@ export function renderGoExpressionPackage(
               ]),
             ),
           ]
-        : notNull || result.kind === 'slice' || result.kind === 'map'
+        : notNull
           ? [scan(go.address(id('value')))]
-          : structs
-            ? [
-                go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
-                scan(go.address(go.selector(id('value'), 'V'))),
-              ]
-            : [
-                go.assign([id('value')], [go.call(id('new'), [valueType.type])], '='),
-                scan(id('value')),
-              ]),
+          : [
+              go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
+              scan(go.address(go.selector(id('value'), 'V'))),
+            ]),
       go.return(),
     ]
     const declarations: GoDeclaration[] = [
@@ -851,12 +847,15 @@ export function renderGoExpressionPackage(
         [{ type: go.pointer(go.selector(id('pgtype'), 'Map')) }],
         [
           go.assign([id('m')], [go.call(go.selector(id('pgtype'), 'NewMap'))]),
+          go.expression(go.call(id('registerNulls'), [id('m')])),
           ...registrations,
           go.return(id('m')),
         ],
       ),
     ],
-    source: supportSource(options.packageName),
+    // The null wrappers inside an array or a composite are read and written by the same plans a
+    // query's connection is given.
+    source: `${supportSource(options.packageName)}\n${runtimeSourceBody('null-plans.go')}`,
   })
   // The package's support, and the array dimension checks queries use for entries that declare
   // dimensions.

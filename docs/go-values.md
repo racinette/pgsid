@@ -35,8 +35,8 @@ PostgreSQL types, so pgx moves them in its binary format without any
 registration on the connection or pool, and in the text format of the simple
 protocol. That text follows the session's interval style, and an interval is
 read from the server's default style and from the ISO 8601 style; the other
-styles are refused rather than misread. A NULL needs a pointer to the value; scanning one into the value
-itself is an error. PostgreSQL stores an infinite interval as every field at its
+styles are refused rather than misread. A NULL needs the null wrapper around
+the value; scanning one into the value itself is an error. PostgreSQL stores an infinite interval as every field at its
 extreme, so a finite interval holding exactly those fields is refused before it
 is sent rather than read back as infinity.
 
@@ -73,7 +73,7 @@ The catalog vectors, oidvector and int2vector, are slice types of their own,
 of OIDs and of smallints. pgx has no codec for them, so it sends and reads
 them as their text, the numbers separated by spaces, which the types' input
 and output functions read and write. A nil vector is the empty one, never
-NULL: a nullable column holds a pointer to one.
+NULL: a nullable column holds one in the null wrapper.
 
 ## Numerics
 
@@ -96,8 +96,8 @@ A range is generic over the Go type of its subtype's values and holds either
 the empty range or two bounds. A bound is built as including its value,
 excluding it, or as no bound at all, so an unbounded end never carries a value
 or an inclusivity that would mean nothing. A multirange is a slice of ranges;
-with no ranges it is the empty multirange, and NULL needs a pointer, as for
-every value of the package.
+with no ranges it is the empty multirange, and NULL needs the null wrapper, as
+for every value of the package.
 
 What is written is sent as written; the server canonicalizes it, so a discrete
 range reads back in its canonical bounds and a multirange as its merged,
@@ -126,17 +126,18 @@ either failure with the query and column it came from. A document sent as a
 parameter is checked before the statement runs.
 
 The JSON null document is the container's zero value and a value of its own;
-SQL NULL needs a pointer, or a null wrapper. pgx alone reads the null document
-into a pointer as nil, so generated queries read a nullable document through the
-package's own scan target, which keeps the two apart. Building a document from
-a Go value encodes it without escaping HTML characters, and building one from
-text accepts only a single JSON document.
+SQL NULL needs the null wrapper, and generated queries read a nullable document
+through a scan target of their own, which keeps the two apart. A document in an
+array or a composite is sent as written too. Building a document from a Go
+value encodes it without escaping HTML characters, and building one from text
+accepts only a single JSON document.
 
 ## Arrays
 
 An array has the number of dimensions its column declares, one unless a
 mapping declares another, and is never read for it from the value. One
-declared count is a nested slice of that depth. Several counts are a sealed
+declared count is a nested slice of that depth, whose elements lie in the null
+wrapper, since any element may be NULL. Several counts are a sealed
 interface over the element type, which the array of each declared count, a
 nested slice of that depth, implements; an array of any other count, or of
 other elements, is not a value of the interface, so the compiler refuses it.
@@ -182,7 +183,7 @@ value, each a value, SQL NULL, or omitted; it is made only as a value or as
 NULL, and its zero value is omitted. It takes the column's Go type, not the
 nullable form a row holds it in, so each state has one spelling: a nil slice,
 map, pointer or interface given as a value is NULL, as pgx sends it, and a
-nullable value converts from its pointer or null wrapper. Each check's result names the table or domain that owns it and its
+nullable value converts from its null wrapper, or from a pointer. Each check's result names the table or domain that owns it and its
 constraint, and is either its value, true, false or NULL in the null wrapper,
 with a failure that is nil and compares equal to nil, or no value and one
 failure of the first three expression failure kinds: the SQL error the server
@@ -232,6 +233,17 @@ than its domain's meets only the table's checks, and its parameter only the
 row's.
 
 ## Null wrappers
+
+A column, parameter, attribute or array element that may be NULL is its type in
+the null wrapper, `pgsid.Null[T]`: a value and whether it is one. Its zero
+value is NULL, and it is the only nullable form: there is no setting that
+chooses a pointer, and a configuration that still names one is refused with a
+message saying the setting is gone. A wrapper gives a pointer, nil for NULL and
+otherwise to a copy of its value, and is made from one the same way, so code
+that holds pointers converts at the call. In JSON a NULL is `null` and a value
+is the value's own encoding. A JSON Schema type states a property that may be
+absent, or absent or null, with the wrappers for those, which are omitted from
+an object when unset.
 
 The null wrappers that JSON Schema types and rows share live in a package of
 their own beneath the runtime package, which names the same types. JSON Schema

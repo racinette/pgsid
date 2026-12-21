@@ -38,6 +38,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -65,41 +80,41 @@ func TestTemporalRoundTrip(t *testing.T) {
 	cases := []moment{
 		{InsertMomentParams{
 			Id:          1,
-			Day:         pointer(pgsid.DateOf(time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("x", -3600)))),
-			Local:       pointer(pgsid.TimestampOf(time.Date(2026, 10, 26, 7, 33, 20, 123456000, time.FixedZone("y", 7200)))),
-			Instant:     pointer(pgsid.TimestamptzOf(time.Unix(0, 0))),
-			Span:        pointer(pgsid.IntervalOf(14, -3, 14706000007)),
-			Instants:    []pgsid.Timestamptz{pgsid.TimestamptzOf(time.UnixMicro(-1)), pgsid.TimestamptzInfinity},
+			Day:         pgsid.NullFromPtr(pointer(pgsid.DateOf(time.Date(2026, 11, 7, 23, 0, 0, 0, time.FixedZone("x", -3600))))),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(2026, 10, 26, 7, 33, 20, 123456000, time.FixedZone("y", 7200))))),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Unix(0, 0)))),
+			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(14, -3, 14706000007))),
+			Instants:    array([]pgsid.Timestamptz{pgsid.TimestamptzOf(time.UnixMicro(-1)), pgsid.TimestamptzInfinity}),
 			RequiredDay: pgsid.DateOf(time.Date(2000, 2, 29, 0, 0, 0, 0, utc)),
 		}, [6]*string{text("2026-11-07"), text("2026-10-26 07:33:20.123456"), text("1970-01-01 00:00:00+00"), text("P1Y2M-3DT4H5M6.000007S"), text("{\\"1969-12-31 23:59:59.999999+00\\",infinity}"), text("2000-02-29")}},
 		{InsertMomentParams{
 			Id:          2,
-			Day:         pointer(pgsid.DateOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc))),
-			Local:       pointer(pgsid.TimestampOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc))),
-			Instant:     pointer(pgsid.TimestamptzOf(time.Date(294276, 12, 31, 23, 59, 59, 999999000, utc))),
-			Span:        pointer(pgsid.IntervalOf(0, 0, -math.MaxInt64)),
-			Instants:    []pgsid.Timestamptz{},
+			Day:         pgsid.NullFromPtr(pointer(pgsid.DateOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampOf(time.Date(-4713, 11, 24, 0, 0, 0, 0, utc)))),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzOf(time.Date(294276, 12, 31, 23, 59, 59, 999999000, utc)))),
+			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(0, 0, -math.MaxInt64))),
+			Instants:    array([]pgsid.Timestamptz{}),
 			RequiredDay: pgsid.DateOf(time.Date(5874897, 12, 31, 0, 0, 0, 0, utc)),
 		}, [6]*string{text("4714-11-24 BC"), text("4714-11-24 00:00:00 BC"), text("294276-12-31 23:59:59.999999+00"), text("PT-2562047788H-54.775807S"), text("{}"), text("5874897-12-31")}},
 		{InsertMomentParams{
 			Id:          3,
-			Day:         pointer(pgsid.DateNegInfinity),
-			Local:       pointer(pgsid.TimestampNegInfinity),
-			Instant:     pointer(pgsid.TimestamptzNegInfinity),
-			Span:        pointer(pgsid.IntervalNegInfinity),
-			Instants:    nil,
+			Day:         pgsid.NullFromPtr(pointer(pgsid.DateNegInfinity)),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampNegInfinity)),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzNegInfinity)),
+			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalNegInfinity)),
+			Instants:    pgsid.Null[[]pgsid.Null[pgsid.Timestamptz]]{},
 			RequiredDay: pgsid.DateInfinity,
 		}, [6]*string{text("-infinity"), text("-infinity"), text("-infinity"), text("-infinity"), nil, text("infinity")}},
 		{InsertMomentParams{
 			Id:          4,
-			Local:       pointer(pgsid.TimestampInfinity),
-			Instant:     pointer(pgsid.TimestamptzInfinity),
-			Span:        pointer(pgsid.IntervalInfinity),
+			Local:       pgsid.NullFromPtr(pointer(pgsid.TimestampInfinity)),
+			Instant:     pgsid.NullFromPtr(pointer(pgsid.TimestamptzInfinity)),
+			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalInfinity)),
 			RequiredDay: pgsid.Date{},
 		}, [6]*string{nil, text("infinity"), text("infinity"), text("infinity"), nil, text("0001-01-01")}},
 		{InsertMomentParams{
 			Id:          5,
-			Span:        pointer(pgsid.IntervalOf(-2147483647, 2147483647, 1)),
+			Span:        pgsid.NullFromPtr(pointer(pgsid.IntervalOf(-2147483647, 2147483647, 1))),
 			RequiredDay: pgsid.DateOf(time.Date(0, 2, 29, 0, 0, 0, 0, utc)),
 		}, [6]*string{nil, nil, nil, text("P-178956970Y-7M2147483647DT0.000001S"), nil, text("0001-02-29 BC")}},
 	}
@@ -117,7 +132,7 @@ func TestTemporalRoundTrip(t *testing.T) {
 				t.Errorf("%d: column %d stored %v, want %v", c.params.Id, i, deref(texts[i]), deref(c.texts[i]))
 			}
 		}
-		row, err := queries.GetMoment(ctx, GetMomentParams{Id: &c.params.Id})
+		row, err := queries.GetMoment(ctx, GetMomentParams{Id: pgsid.NullFromPtr(&c.params.Id)})
 		if err != nil {
 			t.Fatalf("%d: %v", c.params.Id, err)
 		}
@@ -126,17 +141,17 @@ func TestTemporalRoundTrip(t *testing.T) {
 				t.Errorf("%d: %s read %v, want %v", c.params.Id, name, got, want)
 			}
 		}
-		same("day", show(row.Day), show(c.params.Day))
-		same("local", show(row.Local), show(c.params.Local))
-		same("instant", showInstant(row.Instant), showInstant(c.params.Instant))
-		same("span", show(row.Span), show(c.params.Span))
-		same("instants", len(row.Instants), len(c.params.Instants))
-		same("instants nil", row.Instants == nil, c.params.Instants == nil)
-		for i := range row.Instants {
-			same("instant element", showInstant(&row.Instants[i]), showInstant(&c.params.Instants[i]))
+		same("day", show(row.Day.Ptr()), show(c.params.Day.Ptr()))
+		same("local", show(row.Local.Ptr()), show(c.params.Local.Ptr()))
+		same("instant", showInstant(row.Instant.Ptr()), showInstant(c.params.Instant.Ptr()))
+		same("span", show(row.Span.Ptr()), show(c.params.Span.Ptr()))
+		same("instants", len(row.Instants.V), len(c.params.Instants.V))
+		same("instants nil", !row.Instants.Valid, !c.params.Instants.Valid)
+		for i := range row.Instants.V {
+			same("instant element", showInstant(row.Instants.V[i].Ptr()), showInstant(c.params.Instants.V[i].Ptr()))
 		}
 		same("required day", row.RequiredDay.String(), c.params.RequiredDay.String())
-		if span := row.Span; span != nil {
+		if span := row.Span.Ptr(); span != nil {
 			if *c.texts[3] != span.String() {
 				t.Errorf("%d: span writes %s, the server %s", c.params.Id, span.String(), *c.texts[3])
 			}

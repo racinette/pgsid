@@ -724,10 +724,22 @@ sql:
     await writeFile(
       join(root, 'generated/queries/acls/acl_input_test.go'),
       `package acls
-import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";values "github.com/racinette/pgsid/go";schema "example.com/pgsid-fixture/generated/schema/public";"github.com/jackc/pgx/v5/pgconn")
+import("reflect";"context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";values "github.com/racinette/pgsid/go";schema "example.com/pgsid-fixture/generated/schema/public";"github.com/jackc/pgx/v5/pgconn")
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type recordingACLDB struct{pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingACLDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
-func TestRawACLInputs(t *testing.T){db:=&recordingACLDB{};queries:=New(db);entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);reference:=entry;params:=InsertEntryParams{Entry:&entry,DomainEntry:&domain,Reference:&reference};if err:=queries.InsertEntry(context.Background(),params);err!=nil{t.Fatal(err)};if db.calls!=1||len(db.arguments)!=3||db.arguments[0]!=params.Entry||db.arguments[1]!=params.DomainEntry||db.arguments[2]!=params.Reference{t.Fatal("raw ACL parameters changed",db.arguments)};db.failure=errors.New("database ACL rejection");if err:=queries.InsertEntry(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)};if db.calls!=2{t.Fatal("raw ACL was rejected before database validation")}}
+func TestRawACLInputs(t *testing.T){db:=&recordingACLDB{};queries:=New(db);entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);reference:=entry;params:=InsertEntryParams{Entry:values.NullFromPtr(&entry),DomainEntry:values.NullFromPtr(&domain),Reference:values.NullFromPtr(&reference)};if err:=queries.InsertEntry(context.Background(),params);err!=nil{t.Fatal(err)};if db.calls!=1||len(db.arguments)!=3||!same(db.arguments[0], params.Entry)||!same(db.arguments[1], params.DomainEntry)||!same(db.arguments[2], params.Reference){t.Fatal("raw ACL parameters changed",db.arguments)};db.failure=errors.New("database ACL rejection");if err:=queries.InsertEntry(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)};if db.calls!=2{t.Fatal("raw ACL was rejected before database validation")}}
 func TestPublicACLInputs(t *testing.T){entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);input:=pgsidcheck.PublicAclWritesCheckInput{Entry:values.KnownCheckValue(entry),DomainEntry:values.KnownCheckValue(domain),Reference:values.KnownCheckValue(entry)};if err:=pgsidcheck.ValidatePublicAclWritesChecks(input);err!=nil{t.Fatal(err)};checks,e:=pgsidcheck.EvaluatePublicAclWritesChecks(input);if e!=nil{panic(e)};for _,c:=range checks{_,failure:=c.Result();_,sql:=failure.(interface{SQLState() string});if failure==nil||sql{t.Fatalf("ACL text naming roles was decided without the database: %+v",c)}}}
 `,
     )

@@ -40,6 +40,21 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -175,19 +190,19 @@ func TestQueries(t *testing.T) {
 	for index, text := range []string{"1.500", "NaN", "Infinity", "-Infinity", "123456789012345678901234567890.000000000000001", "0"} {
 		value := numeric(t, text)
 		id := int32(index + 1)
-		params := InsertAmountParams{Id: id, Exact: &value, Scaled: pointer(numeric(t, "1.2")), Cost: pointer(numeric(t, "3")), List: []pgsid.Numeric{value, numeric(t, "2.50")}}
+		params := InsertAmountParams{Id: id, Exact: pgsid.NullFromPtr(&value), Scaled: pgsid.NullFromPtr(pointer(numeric(t, "1.2"))), Cost: pgsid.NullFromPtr(pointer(numeric(t, "3"))), List: array([]pgsid.Numeric{value, numeric(t, "2.50")})}
 		if err := queries.InsertAmount(ctx, params); err != nil {
 			t.Fatal(text, err)
 		}
-		row, err := queries.GetAmount(ctx, GetAmountParams{Id: &id})
+		row, err := queries.GetAmount(ctx, GetAmountParams{Id: pgsid.NullFromPtr(&id)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.Exact.String() != server(t, ctx, conn, "SELECT exact FROM amounts WHERE id = $1", id) || row.Scaled.String() != "1.200" || row.Cost.String() != "3.00" || len(row.List) != 2 || row.List[1].String() != "2.50" {
+		if row.Exact.V.String() != server(t, ctx, conn, "SELECT exact FROM amounts WHERE id = $1", id) || row.Scaled.V.String() != "1.200" || row.Cost.V.String() != "3.00" || len(row.List.V) != 2 || row.List.V[1].V.String() != "2.50" {
 			t.Errorf("%s read back as %v %v %v %v", text, row.Exact, row.Scaled, row.Cost, row.List)
 		}
 		var echoed string
-		if err := conn.QueryRow(ctx, "SELECT $1::numeric::text", pgx.QueryExecModeSimpleProtocol, value).Scan(&echoed); err != nil || echoed != row.Exact.String() {
+		if err := conn.QueryRow(ctx, "SELECT $1::numeric::text", pgx.QueryExecModeSimpleProtocol, value).Scan(&echoed); err != nil || echoed != row.Exact.V.String() {
 			t.Errorf("%s over the simple protocol: %s, %v", text, echoed, err)
 		}
 	}
@@ -204,7 +219,7 @@ func TestQueries(t *testing.T) {
 	for _, c := range [][2]string{{"999.9994", "1"}, {"999.9995", "1"}, {"1", "-0.004"}, {"1", "-0.005"}, {"NaN", "1"}} {
 		evaluations, err := public.EvaluatePublicAmountsChecks(public.PublicAmountsCheckInput{
 			Id: pgsid.KnownCheckValue(int32(100)), Exact: pgsid.NullCheckValue[pgsid.Numeric](), Scaled: pgsid.KnownCheckValue(numeric(t, c[0])),
-			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[[]pgsid.Numeric](),
+			Cost: pgsid.KnownCheckValue(numeric(t, c[1])), List: pgsid.NullCheckValue[[]pgsid.Null[pgsid.Numeric]](),
 		})
 		if err != nil {
 			t.Fatal(err)

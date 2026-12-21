@@ -222,6 +222,7 @@ func TestRoutingReadings(t *testing.T) {
 const goQueries = `package rows
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"testing"
 
@@ -252,13 +253,13 @@ func TestRows(t *testing.T) {
 	}
 	read := ${JSON.stringify(`${nulByte} (SQLSTATE 22021)`)}
 	db := &recordingDB{}
-	expect("no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pointer(int32(5)), T: pointer("a\\x00b")}), db, read, 0)
+	expect("no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pgsid.NullFromPtr(pointer(int32(5))), T: pgsid.NullFromPtr(pointer("a\\x00b"))}), db, read, 0)
 	db = &recordingDB{}
-	expect("a partition not reading the value", New(db).InsertRr(context.Background(), InsertRrParams{K: pointer(int32(2)), T: pointer("a\\x00b")}), db, read, 0)
+	expect("a partition not reading the value", New(db).InsertRr(context.Background(), InsertRrParams{K: pgsid.NullFromPtr(pointer(int32(2))), T: pgsid.NullFromPtr(pointer("a\\x00b"))}), db, read, 0)
 	db = &recordingDB{}
-	expect("a key failing", New(db).InsertRk(context.Background(), InsertRkParams{K: pointer(int32(0)), T: pointer("a\\x00b")}), db, read, 0)
+	expect("a key failing", New(db).InsertRk(context.Background(), InsertRkParams{K: pgsid.NullFromPtr(pointer(int32(0))), T: pgsid.NullFromPtr(pointer("a\\x00b"))}), db, read, 0)
 	db = &recordingDB{}
-	expect("an undecided reading before no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pointer(int32(5)), T: pointer("é")}), db, ${JSON.stringify(noPartition)}, 0)
+	expect("an undecided reading before no partition", New(db).InsertRr(context.Background(), InsertRrParams{K: pgsid.NullFromPtr(pointer(int32(5))), T: pgsid.NullFromPtr(pointer("é"))}), db, ${JSON.stringify(noPartition)}, 0)
 }
 `
 

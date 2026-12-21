@@ -10,12 +10,12 @@ import (
 
 // Oidvector is a PostgreSQL oidvector, the OIDs it lists in order. pgx has no codec for the type,
 // so it sends and reads it as text, the OIDs separated by spaces, which oidvectorin reads and
-// oidvectorout writes. A nil Oidvector is the empty vector; NULL is a nil pointer to one.
+// oidvectorout writes. A nil Oidvector is the empty vector; NULL needs the null wrapper.
 type Oidvector []uint32
 
 // Int2vector is a PostgreSQL int2vector, the smallints it lists in order. pgx has no codec for the
 // type, so it sends and reads it as text, the numbers separated by spaces, which int2vectorin reads
-// and int2vectorout writes. A nil Int2vector is the empty vector; NULL is a nil pointer to one.
+// and int2vectorout writes. A nil Int2vector is the empty vector; NULL needs the null wrapper.
 type Int2vector []int16
 
 // String is the vector's text, as the server writes it.

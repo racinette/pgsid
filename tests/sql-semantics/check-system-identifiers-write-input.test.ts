@@ -55,6 +55,7 @@ sql:
         join(root, 'generated/queries/oids/oid_input_test.go'),
         `package oids
 import (
+ "reflect"
  "context"
  "errors"
  "testing"
@@ -64,6 +65,18 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsid.Value(nullable)) || reflect.DeepEqual(sent, pgsid.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type recordingOidDB struct {
  pgsid.DBTX
  arguments []any
@@ -81,9 +94,9 @@ func TestRawParametersReachDatabase(t *testing.T) {
  var position ${type === 'xid8' ? 'uint64' : 'uint32'}=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
  var domainPosition schema.NestedEdge=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
  wire:=[]byte{${type === 'xid8' ? '255,255,255,255,255,255,255,255' : '255,255,255,255'}}
- params:=InsertPositionParams{Position:&position,DomainPosition:&domainPosition,Expected:&wire}
+ params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
- if db.calls!=1 || len(db.arguments)!=3 || db.arguments[0]!=params.Position || db.arguments[1]!=params.DomainPosition || db.arguments[2]!=params.Expected {t.Fatal("raw parameters changed before database execution")}
+ if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], params.Position) || !same(db.arguments[1], params.DomainPosition) || !same(db.arguments[2], params.Expected) {t.Fatal("raw parameters changed before database execution")}
  db.failure=errors.New("database CHECK rejection")
  if err:=queries.InsertPosition(context.Background(),params);!errors.Is(err,db.failure) {t.Fatal("database rejection was not preserved",err)}
 }

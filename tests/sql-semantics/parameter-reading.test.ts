@@ -186,6 +186,21 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 type counting struct {
 	pgsidpgx.DBTX
 	sent int
@@ -255,14 +270,14 @@ func TestParameterReading(t *testing.T) {
 	// A finite interval of the infinity's own fields, which pgx refuses to send.
 	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
 	one := int32(1)
-	spanned := public.Spanned{Span: &infinite, N: &one}
-	labelled := func(label string) public.Labelled { return public.Labelled{Label: &label, N: &one} }
+	spanned := public.Spanned{Span: pgsid.NullFromPtr(&infinite), N: pgsid.NullFromPtr(&one)}
+	labelled := func(label string) public.Labelled { return public.Labelled{Label: pgsid.NullFromPtr(&label), N: pgsid.NullFromPtr(&one)} }
 	bundle := func(items []public.Labelled, note string) public.Bundle {
 		data, err := pgsid.JSONText[any]("{}")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return public.Bundle{Items: items, Note: &note, Data: &data}
+		return public.Bundle{Items: array(items), Note: pgsid.NullFromPtr(&note), Data: pgsid.NullFromPtr(&data)}
 	}
 	negative := pgsid.IntervalOf(0, -1, 0)
 	for _, c := range []struct {
@@ -274,47 +289,47 @@ func TestParameterReading(t *testing.T) {
 		want      string
 	}{
 		{"domain NUL", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("x\\x00"), text("ok")},
-			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("x\\x00"), B: text("ok")}) }, ""},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: pgsid.NullFromPtr(tag("x\\x00")), B: pgsid.NullFromPtr(text("ok"))}) }, ""},
 		{"domain first", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag(long), text("\\x00")},
-			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag(long), B: text("\\x00")}) }, ""},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: pgsid.NullFromPtr(tag(long)), B: pgsid.NullFromPtr(text("\\x00"))}) }, ""},
 		{"table input first", "INSERT INTO notes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{text("\\xff"), tag(long)},
-			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("\\xff"), A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: pgsid.NullFromPtr(text("\\xff")), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"unchecked first", "INSERT INTO notes (c, a) VALUES ($1, $2)", []string{"c", "a"}, []any{text("a\\xe9"), tag(long)},
-			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("a\\xe9"), A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: pgsid.NullFromPtr(text("a\\xe9")), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"domain before the table", "INSERT INTO notes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{text("x"), tag("\\x00")},
-			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("x"), A: tag("\\x00")}) }, ""},
+			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: pgsid.NullFromPtr(text("x")), A: pgsid.NullFromPtr(tag("\\x00"))}) }, ""},
 		{"positional", "INSERT INTO notes (c, a) VALUES ($1, $2)", []string{"$1", "$2"}, []any{text("\\x00"), tag(long)},
-			func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: text("\\x00"), Param2: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: pgsid.NullFromPtr(text("\\x00")), Param2: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []string{"s", "a"}, []any{&spanned, tag(long)},
-			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: &spanned, A: tag(long)}) }, "malformed s"},
+			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: pgsid.NullFromPtr(&spanned), A: pgsid.NullFromPtr(tag(long))}) }, "malformed s"},
 		{"table check", "INSERT INTO notes (e, d) VALUES ($1, $2)", []string{"e", "d"}, []any{int2(0), small(1)},
-			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: int2(0), D: small(1)}) }, ""},
+			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: pgsid.NullFromPtr(int2(0)), D: pgsid.NullFromPtr(small(1))}) }, ""},
 		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []string{"a", "b"}, []any{tag("ok"), text("ok")},
-			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("ok"), B: text("ok")}) }, ""},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: pgsid.NullFromPtr(tag("ok")), B: pgsid.NullFromPtr(text("ok"))}) }, ""},
 		{"array element", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "x\\x00"}, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"array element's bytes", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"a\\xe9"}, tag(long)},
-			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"a\\xe9"}, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"a\\xe9"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []string{"words", "a"}, []any{[]string{"ok", "é"}, tag(long)},
-			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "é"}, A: tag(long)}) }, ""},
-		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{public.Labelled{Label: text("\\xff"), N: &one}, tag(long)},
-			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: &l, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: array([]string{"ok", "é"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
+		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []string{"l", "a"}, []any{public.Labelled{Label: pgsid.NullFromPtr(text("\\xff")), N: pgsid.NullFromPtr(&one)}, tag(long)},
+			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: pgsid.NullFromPtr(&l), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []string{"b", "a"}, []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
-			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, ""},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: array([]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}), A: pgsid.NullFromPtr(tag("ok"))}) }, ""},
 		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []string{"tags", "a"}, []any{[]public.Tag{"x\\x00"}, tag(long)},
-			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: []public.Tag{"x\\x00"}, A: tag(long)}) }, ""},
+			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: array([]public.Tag{"x\\x00"}), A: pgsid.NullFromPtr(tag(long))}) }, ""},
 		{"domain element violated through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{public.Tag(long)}},
-			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: []public.Tag{public.Tag(long)}}) }, ""},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]public.Tag{public.Tag(long)})}) }, ""},
 		{"domain element's bytes through the table", "INSERT INTO tagged (tags) VALUES ($1)", []string{"tags"}, []any{[]public.Tag{"ok", "x\\x00"}},
-			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: []public.Tag{"ok", "x\\x00"}}) }, ""},
+			func(q *Queries) error { return q.InsertTagged(ctx, InsertTaggedParams{Tags: array([]public.Tag{"ok", "x\\x00"})}) }, ""},
 		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []string{"i"}, []any{&negative},
-			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: &negative}) }, ""},
+			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: pgsid.NullFromPtr(&negative)}) }, ""},
 		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []string{"sp"}, []any{&negative},
-			func(q *Queries) error { return q.InsertSpan(ctx, InsertSpanParams{Sp: &negative}) }, ""},
+			func(q *Queries) error { return q.InsertSpan(ctx, InsertSpanParams{Sp: pgsid.NullFromPtr(&negative)}) }, ""},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.args...)
 		server := describe(err, c.names)

@@ -1035,7 +1035,7 @@ export function renderGoSchemaCheckArtifacts(
       }
       const use = (item: ReturnType<typeof publicField>) => {
         imports.push(...item.resolved.imports)
-        addGoNullImport(imports, config, context, item.type)
+        addGoNullImport(imports, context, item.type)
       }
       if (rustGroup.source && portable) {
         const internal = {
@@ -2105,7 +2105,7 @@ export function renderGoSchemaCheckArtifacts(
         config,
         context,
       ).type
-      return { type, held: nullableGoType(type, storedGoColumnNotNull(column, catalog), config) }
+      return { type, held: nullableGoType(type, storedGoColumnNotNull(column, catalog)) }
     })
     const complete = table.columns.every((column, index) => {
       const field = group.fields.find((item) => item.name === column.name)
@@ -4323,6 +4323,9 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
         if err != nil || !t.Valid { return nil, false }
         raw, got = t.String, true
       }
+    } else if document, ok := rawVal.(interface{ Text() string }); ok {
+      // In a container the value lies in a null wrapper, which sends a document's text as written.
+      raw, got = document.Text(), true
     }
     if !got {
       switch v := rawVal.(type) {

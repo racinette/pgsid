@@ -30,7 +30,6 @@ import {
   goProjectPackage,
   goValueArtifacts,
   goNullsOutDir,
-  goJsonNulls,
   goNullsImportPath,
 } from './nulls.js'
 import { normalizeGoImports } from './imports.js'
@@ -107,10 +106,10 @@ export const goCompositeDeclaration = (
       context,
     )
     imports.push(...resolved.imports)
-    addGoNullImport(imports, config, context, nullableGoType(resolved.type, false, config))
+    addGoNullImport(imports, context, nullableGoType(resolved.type, false))
     return {
       names: [goName(attribute.name)],
-      type: nullableGoType(resolved.type, false, config),
+      type: nullableGoType(resolved.type, false),
       tag: `db:${JSON.stringify(attribute.name)}`,
     }
   })
@@ -311,7 +310,6 @@ export function renderGoSchemaArtifacts(
       schemas,
       goJsonSchemasOutDir(outDir),
       {
-        nulls: goJsonNulls(config),
         nullsImportPath: goNullsImportPath(importPath),
         validationNames: runtimeGoJsonSchemas(config),
         validationImportPath: `${goJsonSchemasImportPath(importPath)}/pgsid`,
@@ -386,7 +384,7 @@ export function renderGoSchemaArtifacts(
         )) {
           const resolved = resolveGoDomainBase(domain, catalog, config, context)
           imports.push(...resolved.imports)
-          addGoNullImport(imports, config, context, resolved.type)
+          addGoNullImport(imports, context, resolved.type)
           // A defined type drops the methods pgx moves a pgsid value with; an alias keeps them.
           declare(`domain ${domain.schema}.${domain.name}`, [
             (ownsGoValue(domain, catalog, config, context) ? go.alias : go.type)(
@@ -525,11 +523,10 @@ const tableFields = (
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
-      config,
       context,
-      nullableGoType(resolved.type, storedGoColumnNotNull(column, catalog), config),
+      nullableGoType(resolved.type, storedGoColumnNotNull(column, catalog)),
     )
-    return field(column, resolved, storedGoColumnNotNull(column, catalog), config)
+    return field(column, resolved, storedGoColumnNotNull(column, catalog))
   })
 }
 
@@ -562,22 +559,16 @@ const viewFields = (
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
-      config,
       context,
-      nullableGoType(resolved.type, analysis?.columns[index]?.notNull ?? column.notNull, config),
+      nullableGoType(resolved.type, analysis?.columns[index]?.notNull ?? column.notNull),
     )
-    return field(column, resolved, analysis?.columns[index]?.notNull ?? column.notNull, config)
+    return field(column, resolved, analysis?.columns[index]?.notNull ?? column.notNull)
   })
 }
 
-const field = (
-  column: ColumnInfo,
-  resolved: ResolvedGoType,
-  notNull: boolean,
-  config: Config,
-): GoField => ({
+const field = (column: ColumnInfo, resolved: ResolvedGoType, notNull: boolean): GoField => ({
   names: [goName(column.name)],
-  type: nullableGoType(resolved.type, notNull, config),
+  type: nullableGoType(resolved.type, notNull),
   tag: `db:${JSON.stringify(column.name)}`,
 })
 

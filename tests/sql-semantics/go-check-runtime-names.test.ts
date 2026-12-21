@@ -61,7 +61,7 @@ func TestNamedAsTheRuntime(t *testing.T) {
 		results["null"] = "passes"
 	}
 	n, text := int32(1), ""
-	results["row"] = ValidatePublicCheckValueRow(CheckValue{Id: 1, N: &n, T: &text}).Error()
+	results["row"] = ValidatePublicCheckValueRow(CheckValue{Id: 1, N: pgsid.NullFromPtr(&n), T: pgsid.NullFromPtr(&text)}).Error()
 	evaluations, err := EvaluatePublicKnownCheckValueChecks(PublicKnownCheckValueCheckInput{N: pgsid.KnownCheckValue(int32(2))})
 	if err != nil {
 		t.Fatal(err)

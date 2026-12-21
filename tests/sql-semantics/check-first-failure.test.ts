@@ -335,6 +335,7 @@ func TestFirstFailure(t *testing.T) {
 const goQueries = `package rows
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"testing"
 
@@ -356,15 +357,15 @@ func pointer[T any](value T) *T { return &value }
 
 func TestRows(t *testing.T) {
 	db := &recordingDB{}
-	if err := New(db).InsertTwoW(context.Background(), InsertTwoWParams{T1: pointer("postgres"), N1: pointer(int32(1)), T2: pointer("x"), N2: pointer(int32(0))}); err == nil || err.Error() != "new row for relation \\"w\\" violates check constraint \\"b_positive\\"" || db.calls != 0 {
+	if err := New(db).InsertTwoW(context.Background(), InsertTwoWParams{T1: pgsid.NullFromPtr(pointer("postgres")), N1: pgsid.NullFromPtr(pointer(int32(1))), T2: pgsid.NullFromPtr(pointer("x")), N2: pgsid.NullFromPtr(pointer(int32(0)))}); err == nil || err.Error() != "new row for relation \\"w\\" violates check constraint \\"b_positive\\"" || db.calls != 0 {
 		t.Errorf("a later row's false check after an undecided one: %v, sent %d", err, db.calls)
 	}
 	db = &recordingDB{}
-	if err := New(db).InsertTwoW(context.Background(), InsertTwoWParams{T1: pointer("postgres"), N1: pointer(int32(1)), T2: pointer("x"), N2: pointer(int32(1))}); err != nil || db.calls != 1 {
+	if err := New(db).InsertTwoW(context.Background(), InsertTwoWParams{T1: pgsid.NullFromPtr(pointer("postgres")), N1: pgsid.NullFromPtr(pointer(int32(1))), T2: pgsid.NullFromPtr(pointer("x")), N2: pgsid.NullFromPtr(pointer(int32(1)))}); err != nil || db.calls != 1 {
 		t.Errorf("only undecided check: %v, sent %d", err, db.calls)
 	}
 	db = &recordingDB{}
-	err := New(db).InsertTwoX(context.Background(), InsertTwoXParams{S1: pointer("ab"), S2: pointer("abcd")})
+	err := New(db).InsertTwoX(context.Background(), InsertTwoXParams{S1: pgsid.NullFromPtr(pointer("ab")), S2: pgsid.NullFromPtr(pointer("abcd"))})
 	if err == nil || err.Error() != "new row for relation \\"x\\" violates check constraint \\"s_short\\"" || db.calls != 0 {
 		t.Errorf("decided rows: %v, sent %d", err, db.calls)
 	}

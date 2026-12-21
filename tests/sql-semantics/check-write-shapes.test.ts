@@ -385,37 +385,37 @@ func TestWriteShapes(t *testing.T) {
  empty, label := "", "x"
  missing := int32(99)
  expectRejected(t, "second VALUES row", "positive_amount", func(q *Queries) error {
-  return q.InsertMany(ctx, InsertManyParams{FirstId: 10, FirstAmount: 1, FirstLabel: &label, SecondId: 11, SecondAmount: -1, SecondLabel: &label})
+  return q.InsertMany(ctx, InsertManyParams{FirstId: 10, FirstAmount: 1, FirstLabel: values.NullFromPtr(&label), SecondId: 11, SecondAmount: -1, SecondLabel: values.NullFromPtr(&label)})
  })
  expectRejected(t, "INSERT SELECT", "positive_amount", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 0}) })
  expectRejected(t, "conflict update", "filled_label", func(q *Queries) error {
-  return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: &label, Replacement: &empty})
+  return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: values.NullFromPtr(&label), Replacement: values.NullFromPtr(&empty)})
  })
  expectRejected(t, "zero-row update", "positive_amount", func(q *Queries) error {
-  return q.UpdateAmount(ctx, UpdateAmountParams{Amount: 0, Id: &missing})
+  return q.UpdateAmount(ctx, UpdateAmountParams{Amount: 0, Id: values.NullFromPtr(&missing)})
  })
  expectRejected(t, "multiple assignment", "filled_label", func(q *Queries) error {
-  return q.UpdatePair(ctx, UpdatePairParams{Amount: 2, Label: &empty, Id: &missing})
+  return q.UpdatePair(ctx, UpdatePairParams{Amount: 2, Label: values.NullFromPtr(&empty), Id: values.NullFromPtr(&missing)})
  })
  zero := int32(0)
  expectRejected(t, "omitted domain column update", "positive_amount", func(q *Queries) error {
-  return q.UpdateDomainLedgerAmount(ctx, UpdateDomainLedgerAmountParams{Amount: &zero, Id: &missing})
+  return q.UpdateDomainLedgerAmount(ctx, UpdateDomainLedgerAmountParams{Amount: values.NullFromPtr(&zero), Id: values.NullFromPtr(&missing)})
  })
  expectRejected(t, "unvalidated unchanged check update", "positive_amount", func(q *Queries) error {
-  return q.UpdateUnvalidatedLedgerAmount(ctx, UpdateUnvalidatedLedgerAmountParams{Amount: &zero, Id: &missing})
+  return q.UpdateUnvalidatedLedgerAmount(ctx, UpdateUnvalidatedLedgerAmountParams{Amount: values.NullFromPtr(&zero), Id: values.NullFromPtr(&missing)})
  })
  expectRejected(t, "session-dependent unchanged check update", "positive_amount", func(q *Queries) error {
-  return q.UpdateSessionLedgerAmount(ctx, UpdateSessionLedgerAmountParams{Amount: &zero, Id: &missing})
+  return q.UpdateSessionLedgerAmount(ctx, UpdateSessionLedgerAmountParams{Amount: values.NullFromPtr(&zero), Id: values.NullFromPtr(&missing)})
  })
  expectRejected(t, "merge update", "positive_amount", func(q *Queries) error {
-  return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: -1, InsertedAmount: 1, Label: &label})
+  return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: -1, InsertedAmount: 1, Label: values.NullFromPtr(&label)})
  })
  expectRejected(t, "merge insert", "positive_amount", func(q *Queries) error {
-  return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: 1, InsertedAmount: 0, Label: &label})
+  return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: 1, InsertedAmount: 0, Label: values.NullFromPtr(&label)})
  })
  expectSent(t, "valid INSERT SELECT", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 3}) })
  db := &recordingDB{}
- if err := New(db).AddAmount(ctx, AddAmountParams{Delta: -100, Id: &missing}); err != nil || db.calls != 1 {
+ if err := New(db).AddAmount(ctx, AddAmountParams{Delta: -100, Id: values.NullFromPtr(&missing)}); err != nil || db.calls != 1 {
   t.Fatalf("an expression over the previous row must reach the database: %v after %d calls", err, db.calls)
  }
 }

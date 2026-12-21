@@ -250,6 +250,14 @@ import (
   "testing"
   pgsid "github.com/racinette/pgsid/go"
 )
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
 func describe(evals []pgsid.CheckEvaluation) []string {
   out := make([]string, 0, len(evals))
   for _, e := range evals {
@@ -303,7 +311,7 @@ func TestRuntimePlan(t *testing.T) {
   res["d_nul_first"] = describe(edNul)[0]
   res["d_empty_valid"] = ValidatePublicDPlanDomainChecks(PublicDPlanCheckInput{Value: pgsid.KnownCheckValue(dEmpty)}) == nil
 
-  res["arr_nul_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: pgsid.KnownCheckValue([]DPlan{dNul})}) == nil
+  res["arr_nul_valid"] = ValidatePublicTArrChecks(PublicTArrCheckInput{Items: pgsid.KnownCheckValue(elements([]DPlan{dNul}))}) == nil
 
   ep, err := EvaluatePublicPRootChecks(PublicPRootCheckInput{K: pgsid.KnownCheckValue(one), N: pgsid.KnownCheckValue(neg)})
   if err != nil { t.Fatal(err) }

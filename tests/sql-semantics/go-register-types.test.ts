@@ -46,6 +46,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func num(text string) public.Amount {
 	value, err := pgsid.NumericOf(text)
 	if err != nil {
@@ -73,15 +88,15 @@ func TestRegisterTypes(t *testing.T) {
 	later := pgsid.RangeOf(pgsid.Inclusive(num("6.5")), pgsid.Unbounded[public.Amount]())
 	params := InsertLedgerParams{
 		Id:    1,
-		Span:  &span,
-		Spans: &pgsid.Multirange[public.Amount]{span, later},
-		Item:  &public.Abox{Label: ptr("one"), Span: &span},
-		Items: []public.Abox{{Label: ptr("two"), Span: &later}, {Label: ptr("three")}},
+		Span:  pgsid.NullFromPtr(&span),
+		Spans: pgsid.NullFromPtr(&pgsid.Multirange[public.Amount]{span, later}),
+		Item:  pgsid.NullFromPtr(&public.Abox{Label: pgsid.NullFromPtr(ptr("one")), Span: pgsid.NullFromPtr(&span)}),
+		Items: array([]public.Abox{{Label: pgsid.NullFromPtr(ptr("two")), Span: pgsid.NullFromPtr(&later)}, {Label: pgsid.NullFromPtr(ptr("three"))}}),
 	}
 	if err := New(conn).InsertLedger(ctx, params); err != nil {
 		t.Fatal(err)
 	}
-	row, err := New(conn).GetLedger(ctx, GetLedgerParams{Id: ptr(int32(1))})
+	row, err := New(conn).GetLedger(ctx, GetLedgerParams{Id: pgsid.NullFromPtr(ptr(int32(1)))})
 	if err != nil {
 		t.Fatal(err)
 	}

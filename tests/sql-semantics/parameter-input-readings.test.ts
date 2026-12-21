@@ -270,7 +270,7 @@ const goCase = (
 ): string => {
   const query = `Insert${pascal(column)}`
   return `		{${JSON.stringify(name)}, "INSERT INTO r (${column}, a) VALUES ($1, $2)", []any{${value}, ${a}},
-			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: ${value}, A: ${a}}) }, ${sends}, ${JSON.stringify(local)}},`
+			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: pgsid.NullFromPtr(${value}), A: pgsid.NullFromPtr(${a})}) }, ${sends}, ${JSON.stringify(local)}},`
 }
 // pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
 // enum's label and text as text; a time as microseconds, which the server checks against its range;

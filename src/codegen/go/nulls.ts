@@ -1,17 +1,11 @@
 import { createHash } from 'node:crypto'
 import { dirname, join, posix } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
-import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
 import { goBindingPackage } from './binding.js'
 import { goRuntimeModule, runtimeSource } from './runtime-source.js'
 import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
-export type GoNulls = 'pointers' | 'structs'
-export const goJsonNulls = (config: Config): GoNulls =>
-  config.sql.codegen?.go?.jsonSchemas.nulls ?? config.sql.codegen?.go?.nulls ?? 'pointers'
-export const usesGoNullStructs = (config: Config): boolean =>
-  config.sql.codegen?.go?.nulls === 'structs' || goJsonNulls(config) === 'structs'
 export const goNullsOutDir = (schemaOutDir: string): string => join(schemaOutDir, 'pgsid')
 export const goNullsImportPath = (schemaImportPath: string): string =>
   posix.join(schemaImportPath.replace(/\/$/u, ''), 'pgsid')

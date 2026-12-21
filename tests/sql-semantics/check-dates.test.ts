@@ -415,11 +415,11 @@ describe('portable Rust CHECK dates', () => {
         kind: 'Error',
         value: { state: Number.parseInt('22008', 36), message: 'date out of range' },
       })
-    for (const nulls of ['pointers', 'structs']) {
+    for (const nulls of ['structs']) {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,

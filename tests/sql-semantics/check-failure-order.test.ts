@@ -403,6 +403,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 func TestFailureOrder(t *testing.T) {
 	var sql *pgsid.SQLError
 	if failure := ValidatePublicR1Checks(PublicR1CheckInput{T: pgsid.KnownCheckValue("a\\x00b"), D: pgsid.KnownCheckValue(Dpos(-1))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
@@ -433,7 +441,7 @@ func TestFailureOrder(t *testing.T) {
 	if domain, ok := ValidatePublicDnChecks(PublicDnCheckInput{X: pgsid.NullCheckValue[Dnn](), K: pgsid.KnownCheckValue(int32(0))}).(*pgsid.NotNullViolation); !ok || domain.Error() != ${JSON.stringify(nullDomain)} || domain.Owner() != "public.dnn" {
 		t.Errorf("a NULL a domain refuses: %v", domain)
 	}
-	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: pgsid.KnownCheckValue([]Dshort{"long"})}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
+	if element, ok := ValidatePublicTgChecks(PublicTgCheckInput{Tags: pgsid.KnownCheckValue(elements([]Dshort{"long"}))}).(*pgsid.CheckViolation); !ok || element.Error() != ${JSON.stringify(elementViolation)} || element.Owner() != "public.dshort" || element.Constraint() != "dshort_short" {
 		t.Errorf("a domain's check false for an element: %v", element)
 	}
 	if partition, ok := ValidatePublicPnChecks(PublicPnCheckInput{K: pgsid.KnownCheckValue(int32(1)), V: pgsid.NullCheckValue[int32]()}).(*pgsid.NotNullViolation); !ok || partition.Error() != ${JSON.stringify(nullV)} {
@@ -500,41 +508,41 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
+	expect("a reading first", New(db).InsertR1(context.Background(), InsertR1Params{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(public.Dpos(-1)))}), db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	aPos := "new row for relation \\"pl\\" violates check constraint \\"a_pos\\""
 	db = &recordingDB{}
-	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pointer(int32(0))}), db, aPos, 0)
+	expect("an undecided planning", New(db).InsertPl(context.Background(), InsertPlParams{N: pgsid.NullFromPtr(pointer(int32(0)))}), db, aPos, 0)
 	db = &recordingDB{}
-	expect("a check after NOT NULL", New(db).InsertNn(context.Background(), InsertNnParams{A: 1, K: pointer(int32(0))}), db, "new row for relation \\"nn\\" violates check constraint \\"k_pos\\"", 0)
+	expect("a check after NOT NULL", New(db).InsertNn(context.Background(), InsertNnParams{A: 1, K: pgsid.NullFromPtr(pointer(int32(0)))}), db, "new row for relation \\"nn\\" violates check constraint \\"k_pos\\"", 0)
 	db = &recordingDB{}
-	expect("a NULL written", New(db).InsertNnNull(context.Background(), InsertNnNullParams{K: pointer(int32(5))}), db, ${JSON.stringify(nullA)}, 0)
+	expect("a NULL written", New(db).InsertNnNull(context.Background(), InsertNnNullParams{K: pgsid.NullFromPtr(pointer(int32(5)))}), db, ${JSON.stringify(nullA)}, 0)
 	db = &recordingDB{}
-	expect("an UPDATE keeping NOT NULL columns", New(db).UpdateNn(context.Background(), UpdateNnParams{K: pointer(int32(0)), Key: pointer(int32(1))}), db, "new row for relation \\"nn\\" violates check constraint \\"k_pos\\"", 0)
+	expect("an UPDATE keeping NOT NULL columns", New(db).UpdateNn(context.Background(), UpdateNnParams{K: pgsid.NullFromPtr(pointer(int32(0))), Key: pgsid.NullFromPtr(pointer(int32(1)))}), db, "new row for relation \\"nn\\" violates check constraint \\"k_pos\\"", 0)
 	db = &recordingDB{}
-	expect("a NULL the partition refuses", New(db).InsertPn(context.Background(), InsertPnParams{K: pointer(int32(1))}), db, ${JSON.stringify(nullV)}, 0)
+	expect("a NULL the partition refuses", New(db).InsertPn(context.Background(), InsertPnParams{K: pgsid.NullFromPtr(pointer(int32(1)))}), db, ${JSON.stringify(nullV)}, 0)
 	db = &recordingDB{}
-	expect("a NULL the partition holds", New(db).InsertPn(context.Background(), InsertPnParams{K: pointer(int32(2))}), db, "", 1)
+	expect("a NULL the partition holds", New(db).InsertPn(context.Background(), InsertPnParams{K: pgsid.NullFromPtr(pointer(int32(2)))}), db, "", 1)
 	kPos := "new row for relation \\"nn\\" violates check constraint \\"k_pos\\""
 	db = &recordingDB{}
-	_, err := New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pointer(int32(0))})
+	_, err := New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pgsid.NullFromPtr(pointer(int32(0)))})
 	expect("a check of a row returned", err, db, kPos, 0)
 	db = &recordingDB{}
-	_, err = New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pointer(int32(5))})
+	_, err = New(db).InsertNnReturning(context.Background(), InsertNnReturningParams{A: 1, K: pgsid.NullFromPtr(pointer(int32(5)))})
 	expect("a row returned that passes", err, db, "", 1)
 	db = &recordingDB{}
-	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pointer(int32(0)), Key: pointer(int32(1))})
+	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pgsid.NullFromPtr(pointer(int32(0))), Key: pgsid.NullFromPtr(pointer(int32(1)))})
 	expect("an UPDATE returning rows", err, db, kPos, 0)
 	db = &recordingDB{}
-	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pointer(int32(5)), Key: pointer(int32(1))})
+	_, err = New(db).UpdateNnReturning(context.Background(), UpdateNnReturningParams{K: pgsid.NullFromPtr(pointer(int32(5))), Key: pgsid.NullFromPtr(pointer(int32(1)))})
 	expect("an UPDATE returning rows that pass", err, db, "sent", 1)
 	db = &recordingDB{}
-	_, err = New(db).UpdateNnRows(context.Background(), UpdateNnRowsParams{K: pointer(int32(0)), Key: pointer(int32(1))})
+	_, err = New(db).UpdateNnRows(context.Background(), UpdateNnRowsParams{K: pgsid.NullFromPtr(pointer(int32(0))), Key: pgsid.NullFromPtr(pointer(int32(1)))})
 	expect("an UPDATE counting rows", err, db, kPos, 0)
 	db = &recordingDB{}
-	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pointer("a\\x00b"), D: pointer(public.Dpos(-1))})
+	_, err = New(db).InsertR1Returning(context.Background(), InsertR1ReturningParams{T: pgsid.NullFromPtr(pointer("a\\x00b")), D: pgsid.NullFromPtr(pointer(public.Dpos(-1)))})
 	expect("a reading first, returning rows", err, db, ${JSON.stringify(`${nulByte} (SQLSTATE 22021) @t`)}, 0)
 	db = &recordingDB{}
-	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pointer(int32(0))})
+	_, err = New(db).InsertPlReturning(context.Background(), InsertPlReturningParams{N: pgsid.NullFromPtr(pointer(int32(0)))})
 	expect("an undecided planning, returning a row", err, db, aPos, 0)
 }
 `

@@ -3,7 +3,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { parse } from 'libpg-query'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -33,6 +33,7 @@ import {
 import { checkEntryCalls } from '../support/check-entries.js'
 import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
+import { renderGoExecutorInterface } from '../../src/codegen/go/executor.js'
 import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
 import { planCheckInputs, serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -1054,7 +1055,7 @@ func main() {
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'regulated')!
     const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      nulls: structs\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
     )
     const context = createGoTypeContext('example.com/typed', config, catalog, 'public')
     const checks = renderGoSchemaCheckArtifacts(
@@ -1342,10 +1343,15 @@ func TestPartialCheckInputs(t *testing.T) {
       await rm(rustDirectory, { recursive: true, force: true })
     }
 
-    const goQuery = renderGoQueryArtifacts([item], config, {}, catalog, 'checks', undefined, {
-      executor: true,
-      helperImportPath: 'example.com/checks/pgsid/pgx',
-    })
+    const goQuery = renderGoQueryArtifacts(
+      [item],
+      config,
+      {},
+      catalog,
+      'checks',
+      { importPath: 'example.com/checks/pgsid/pgx', nullsImportPath: 'example.com/checks/pgsid' },
+      { executor: true, helperImportPath: 'example.com/checks/pgsid/pgx' },
+    )
     expect(goQuery.diagnostics).toEqual([])
     const [queryDeclarations] = await goDeclarations([goQuery.types!])
     expect(queryDeclarations!.qualified).toContain('pgsidcheck.ReadPublicRegulatedChecks')
@@ -1377,6 +1383,10 @@ func TestPartialCheckInputs(t *testing.T) {
       await mkdir(join(helperDir, 'evaluator'), { recursive: true })
       await writeFile(join(helperDir, 'evaluator', 'checks.go'), goSupport.rustFiles!.checks)
       await writeFile(join(directory, 'query.go'), goQuery.types!)
+      // The helpers a nullable parameter is sent through.
+      await mkdir(join(directory, 'pgsid', 'pgx'), { recursive: true })
+      await writeFile(join(directory, 'pgsid', 'pgx', 'db.go'), renderGoExecutorInterface())
+      await copyFile('tests/fixtures/codegen/project/go.sum', join(directory, 'go.sum'))
       await writeFile(
         join(directory, 'query_test.go'),
         `package checks
@@ -1399,7 +1409,7 @@ func TestCheckBeforeExec(t *testing.T) {
   // The statement leaves the primary key NULL, which the server refuses before any check.
   good := "a"
   negative := int32(-1)
-  for _, params := range []InsertRegulatedParams{{Email: &bad, Amount: &positive}, {Email: &good, Amount: &negative}, {Email: &good, Amount: &positive}, {}} {
+  for _, params := range []InsertRegulatedParams{{Email: pgsid.NullFromPtr(&bad), Amount: pgsid.NullFromPtr(&positive)}, {Email: pgsid.NullFromPtr(&good), Amount: pgsid.NullFromPtr(&negative)}, {Email: pgsid.NullFromPtr(&good), Amount: pgsid.NullFromPtr(&positive)}, {}} {
     err := queries.InsertRegulated(context.Background(), params)
     if null, ok := err.(*pgsid.NotNullViolation); !ok || null.SQLState() != "23502" || null.Column() != "id" || null.Error() != "null value in column \\"id\\" of relation \\"regulated\\" violates not-null constraint" {
       t.Fatalf("params %v: %T %v", params, err, err)

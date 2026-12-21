@@ -10,7 +10,7 @@ import (
 )
 
 // JSON is a json or jsonb value: the document's text, decoded into T only when asked. Its zero
-// value is the JSON null document; SQL NULL needs a pointer.
+// value is the JSON null document; SQL NULL needs the null wrapper.
 type JSON[T any] struct {
 	// The null document is held as no text, so that every way of writing it is the same value.
 	text  string

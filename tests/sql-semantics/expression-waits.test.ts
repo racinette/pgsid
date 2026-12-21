@@ -152,7 +152,7 @@ func shown(name string, err error) string {
 func TestWaits(t *testing.T) {
 	three := int32(3)
 	_, planned := PlannedThird(PlannedThirdParams{})
-	_, row := RowThird(RowThirdParams{N: &three})
+	_, row := RowThird(RowThirdParams{N: pgsid.NullFromPtr(&three)})
 	_, choice := PlannedChoice(PlannedChoiceParams{})
 	got := []string{shown("planned_third", planned), shown("row_third", row), shown("planned_choice", choice)}
 	want := []string{${expressionsExpected.map((line) => JSON.stringify(line)).join(', ')}}

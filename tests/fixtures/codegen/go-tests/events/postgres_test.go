@@ -12,6 +12,7 @@ import (
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestPostgresExecutor(t *testing.T) {
@@ -35,22 +36,22 @@ func TestPostgresExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	queries, id := New(conn), int64(7)
-	row, err := queries.GetEvent(ctx, GetEventParams{Id: &id})
-	if err != nil || row.Actor == nil || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, *row.Actor).Id != 42 || row.State != public.EventStateReady || row.Accounts != (GetEventAccountsAbsent{}) {
+	row, err := queries.GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)})
+	if err != nil || !row.Actor.Valid || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, row.Actor.V).Id != 42 || row.State != public.EventStateReady || row.Accounts != (GetEventAccountsAbsent{}) {
 		t.Fatalf("got %#v, %v", row, err)
 	}
-	states, err := queries.GetEventStates(ctx, GetEventStatesParams{Id: &id})
-	if err != nil || len(states.States) != 2 || states.States[0] != public.EventStateReady || states.States[1] != public.EventStateDone {
+	states, err := queries.GetEventStates(ctx, GetEventStatesParams{Id: pgsid.NullFromPtr(&id)})
+	if err != nil || len(states.States.V) != 2 || states.States.V[0].V != public.EventStateReady || states.States.V[1].V != public.EventStateDone {
 		t.Fatalf("array got %#v, %v", states, err)
 	}
 
 	billingID := int64(9)
-	billingRow, err := admin.New(conn).GetEvent(ctx, admin.GetEventParams{Id: &billingID})
-	if err != nil || billingRow.Metadata == nil || billingRow.Metadata.Event == nil || *billingRow.Metadata.Event != 7 {
+	billingRow, err := admin.New(conn).GetEvent(ctx, admin.GetEventParams{Id: pgsid.NullFromPtr(&billingID)})
+	if err != nil || billingRow.Metadata.V.Event != (pgsid.Null[public.EventId]{V: 7, Valid: true}) {
 		t.Fatalf("composite got %#v, %v", billingRow, err)
 	}
 	missing := int64(999)
-	if _, err := queries.GetEvent(ctx, GetEventParams{Id: &missing}); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := queries.GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&missing)}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("got %v", err)
 	}
 	config, err := pgxpool.ParseConfig(dsn)
@@ -63,7 +64,7 @@ func TestPostgresExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := New(pool).GetEvent(ctx, GetEventParams{Id: &id}); err != nil {
+	if _, err := New(pool).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)}); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := conn.Begin(ctx)
@@ -72,30 +73,30 @@ func TestPostgresExecutor(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	note := "transaction"
-	if err := New(tx).RenameEvent(ctx, RenameEventParams{Id: &id, Note: &note}); err != nil {
+	if err := New(tx).RenameEvent(ctx, RenameEventParams{Id: pgsid.NullFromPtr(&id), Note: pgsid.NullFromPtr(&note)}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := New(tx).ListEvents(ctx)
-	if err != nil || len(rows) != 1 || rows[0].Note == nil || *rows[0].Note != note {
+	if err != nil || len(rows) != 1 || rows[0].Note != pgsid.NullFromPtr(&note) {
 		t.Fatalf("got %#v, %v", rows, err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = queries.ListEvents(ctx)
-	if err != nil || len(rows) != 1 || rows[0].Note != nil {
+	if err != nil || len(rows) != 1 || rows[0].Note.Valid {
 		t.Fatalf("rollback got %#v, %v", rows, err)
 	}
-	params := UpdateEventParams{Id: &id, Note: &note}
+	params := UpdateEventParams{Id: pgsid.NullFromPtr(&id), Note: pgsid.NullFromPtr(&note)}
 	if err := json.Unmarshal([]byte(`{"actor":{"id":43},"flags":[],"score":2.5}`), &params.Payload); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := queries.UpdateEvent(ctx, params)
-	if err != nil || decoded(t, updated.Payload).Actor.Id != 43 || updated.Score == nil || *updated.Score != "2.5" {
+	if err != nil || decoded(t, updated.Payload).Actor.Id != 43 || updated.Score != (pgsid.Null[string]{V: "2.5", Valid: true}) {
 		t.Fatalf("got %#v, %v", updated, err)
 	}
 	state := public.EventStateReady
-	affected, err := queries.DeleteFinishedEvents(ctx, DeleteFinishedEventsParams{State: &state})
+	affected, err := queries.DeleteFinishedEvents(ctx, DeleteFinishedEventsParams{State: pgsid.NullFromPtr(&state)})
 	if err != nil || affected != 1 {
 		t.Fatalf("got %d, %v", affected, err)
 	}

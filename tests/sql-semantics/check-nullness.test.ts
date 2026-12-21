@@ -232,11 +232,11 @@ describe('CHECK input nullness', () => {
     internal = internalCheckRows(ts.checks, runtime)
     ;({ numeric } = await publicValueConstructors())
 
-    for (const nulls of ['pointers', 'structs']) {
+    for (const nulls of ['structs']) {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n`,
       )
       const go = renderGoSchemaArtifacts(
         catalog,

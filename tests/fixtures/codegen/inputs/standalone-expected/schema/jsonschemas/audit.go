@@ -2,14 +2,28 @@
 
 package jsonschemas
 
-import validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+import (
+	json "encoding/json"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+	pgsid "github.com/racinette/pgsid/go/null"
+)
 
 type Audit struct {
-	Actor int64  `json:"actor"`
-	Label string `json:"label"`
-	Next  *Audit `json:"next,omitempty"`
+	Actor int64                   `json:"actor"`
+	Label string                  `json:"label"`
+	Next  pgsid.Undefined[*Audit] `json:"next,omitzero"`
 }
 
+func (value *Audit) UnmarshalJSON(data []byte) error {
+	type decoded Audit
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = Audit(next)
+	return nil
+}
 func ValidateAudit(value any) error {
 	return validation.ValidateValue(value, "pgsid:///jsonschemas/Audit.json#")
 }

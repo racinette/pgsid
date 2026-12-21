@@ -48,17 +48,42 @@ type datum struct {
 	value []byte
 }
 
-func scanValues(dest []any, values []datum) error {
-	if len(dest) != len(values) {
+// A row of the values, as the generated scan reads one: it describes its columns and scans them.
+type scannedRow struct {
+	pgx.Rows
+	values []datum
+}
+
+func (row scannedRow) Conn() *pgx.Conn { return nil }
+func (row scannedRow) FieldDescriptions() []pgconn.FieldDescription {
+	fields := make([]pgconn.FieldDescription, len(row.values))
+	for i, value := range row.values {
+		fields[i].DataTypeOID = value.oid
+	}
+	return fields
+}
+func (row scannedRow) Scan(dest ...any) error {
+	if len(dest) != len(row.values) {
 		return errors.New("wrong scan arity")
 	}
 	m := pgtype.NewMap()
-	for i, value := range values {
+	support.RegisterNulls(m)
+	for i, value := range row.values {
 		if err := m.Scan(value.oid, pgx.TextFormatCode, value.value, dest[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func scanValues(dest []any, values []datum) error {
+	row := scannedRow{values: values}
+	if len(dest) == 1 {
+		if scanner, ok := dest[0].(pgx.RowScanner); ok {
+			return scanner.ScanRow(row)
+		}
+	}
+	return row.Scan(dest...)
 }
 func payload(id string) datum {
 	return datum{pgtype.JSONBOID, []byte(`{"actor":{"id":` + id + `},"flags":["active"],"score":1.5}`)}
@@ -102,7 +127,7 @@ func TestOneDecodesValuesAndNulls(t *testing.T) {
 	ctx := context.Background()
 	id := int64(7)
 	db := &stubDB{queryRow: func(actual context.Context, sql string, args ...any) pgx.Row {
-		if actual != ctx || sql != GetEventSQL || !reflect.DeepEqual(args, []any{&id}) {
+		if actual != ctx || sql != GetEventSQL || !reflect.DeepEqual(args, []any{id}) {
 			t.Fatalf("wrong request: %q %#v", sql, args)
 		}
 		return stubRow{func(dest ...any) error {
@@ -113,15 +138,15 @@ func TestOneDecodesValuesAndNulls(t *testing.T) {
 			})
 		}}
 	}}
-	row, err := New(db).GetEvent(ctx, GetEventParams{Id: &id})
+	row, err := New(db).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	createdAt, finite := row.CreatedAt.Time()
-	if row.Actor == nil {
+	if !row.Actor.Valid {
 		t.Fatalf("wrong decoded row: %#v", row)
 	}
-	if row.Id != public.EventId(7) || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, *row.Actor).Id != 42 || row.State != public.EventStateReady || !finite || !createdAt.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || row.Accounts != (GetEventAccountsAbsent{}) {
+	if row.Id != public.EventId(7) || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, row.Actor.V).Id != 42 || row.State != public.EventStateReady || !finite || !createdAt.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || row.Accounts != (GetEventAccountsAbsent{}) {
 		t.Fatalf("wrong decoded row: %#v", row)
 	}
 }
@@ -149,12 +174,12 @@ func TestOnePropagatesDriverErrors(t *testing.T) {
 func TestUpdateBindsParametersInSqlOrder(t *testing.T) {
 	ctx := context.Background()
 	id, note := int64(9), "changed"
-	params := UpdateEventParams{Id: &id, Note: &note}
+	params := UpdateEventParams{Id: pgsid.NullFromPtr(&id), Note: pgsid.NullFromPtr(&note)}
 	if err := json.Unmarshal(payload("9").value, &params.Payload); err != nil {
 		t.Fatal(err)
 	}
 	db := &stubDB{queryRow: func(actual context.Context, sql string, args ...any) pgx.Row {
-		if actual != ctx || sql != UpdateEventSQL || !reflect.DeepEqual(args, []any{params.Payload, params.Note, params.Id}) {
+		if actual != ctx || sql != UpdateEventSQL || !reflect.DeepEqual(args, []any{params.Payload, note, id}) {
 			t.Fatalf("wrong request: %q %#v", sql, args)
 		}
 		return stubRow{func(dest ...any) error {
@@ -162,7 +187,7 @@ func TestUpdateBindsParametersInSqlOrder(t *testing.T) {
 		}}
 	}}
 	row, err := New(db).UpdateEvent(ctx, params)
-	if err != nil || row.Note == nil || *row.Note != note || row.Score == nil || *row.Score != "1.5" {
+	if err != nil || row.Note != pgsid.NullFromPtr(&note) || row.Score.Ptr() == nil || *row.Score.Ptr() != "1.5" {
 		t.Fatalf("got %#v, %v", row, err)
 	}
 }
@@ -203,7 +228,7 @@ func TestManyLifecycle(t *testing.T) {
 			if test.rows != nil && !test.rows.closed {
 				t.Fatal("rows leaked")
 			}
-			if len(rows) == 2 && (rows[0].Id != 1 || rows[1].Id != 2 || rows[0].Note != nil || rows[1].Note == nil || *rows[1].Note != "note") {
+			if len(rows) == 2 && (rows[0].Id != 1 || rows[1].Id != 2 || rows[0].Note.Valid || rows[1].Note != (pgsid.Null[string]{V: "note", Valid: true})) {
 				t.Fatalf("wrong row ordering or nulls: %#v", rows)
 			}
 		})
@@ -214,26 +239,25 @@ func TestExecAndAffectedRows(t *testing.T) {
 	failure := errors.New("exec failed")
 	for _, expected := range []error{nil, failure, context.Canceled} {
 		var state public.EventState = public.EventStateReady
-		statePtr := &state
 		db := &stubDB{exec: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-			if sql != DeleteFinishedEventsSQL || !reflect.DeepEqual(args, []any{statePtr}) {
+			if sql != DeleteFinishedEventsSQL || !reflect.DeepEqual(args, []any{state}) {
 				t.Fatalf("wrong request: %q %#v", sql, args)
 			}
 			return pgconn.NewCommandTag("DELETE 3"), expected
 		}}
-		affected, err := New(db).DeleteFinishedEvents(context.Background(), DeleteFinishedEventsParams{State: statePtr})
+		affected, err := New(db).DeleteFinishedEvents(context.Background(), DeleteFinishedEventsParams{State: pgsid.NullFromPtr(&state)})
 		if !errors.Is(err, expected) || (err == nil && affected != 3) || (err != nil && affected != 0) {
 			t.Fatalf("got %d, %v", affected, err)
 		}
 	}
 	note, id := "note", int64(11)
 	db := &stubDB{exec: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		if sql != RenameEventSQL || !reflect.DeepEqual(args, []any{&note, &id}) {
+		if sql != RenameEventSQL || !reflect.DeepEqual(args, []any{note, id}) {
 			t.Fatalf("wrong request: %q %#v", sql, args)
 		}
 		return pgconn.NewCommandTag("UPDATE 1"), failure
 	}}
-	if err := New(db).RenameEvent(context.Background(), RenameEventParams{Note: &note, Id: &id}); !errors.Is(err, failure) {
+	if err := New(db).RenameEvent(context.Background(), RenameEventParams{Note: pgsid.NullFromPtr(&note), Id: pgsid.NullFromPtr(&id)}); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 }

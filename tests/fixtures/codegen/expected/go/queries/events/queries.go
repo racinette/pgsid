@@ -9,5 +9,6 @@ type Queries struct {
 }
 
 func New(db pgsid.DBTX) *Queries {
+	pgsid.Prepare(db)
 	return &Queries{db: db}
 }

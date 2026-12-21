@@ -62,7 +62,7 @@ type Case = {
 }
 
 const goCode = (codes: readonly string[]) =>
-  `[]Code{${codes.map((code) => JSON.stringify(code)).join(', ')}}`
+  `elements([]Code{${codes.map((code) => JSON.stringify(code)).join(', ')}})`
 const rustCode = (code: string | null) =>
   code === null ? 'None' : `Some(Code(${JSON.stringify(code)}.to_owned()))`
 const rustStrict = (code: string | null) =>
@@ -103,42 +103,42 @@ const cases: Case[] = [
     label: 'element too long for the domain beneath',
     text: { id: '1', stricts: '{abcd}' },
     row: { id: 1, stricts: ['abcd'] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Stricts: pgsid.KnownCheckValue([]StrictCode{"abcd"})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"abcd"}))`,
     rust: `id: CheckValue::Value(1), stricts: CheckValue::Value(vec![${rustStrict('abcd')}])`,
   },
   {
     label: 'valid arrays',
     text: { id: '1', codes: '{ok,"ab "}', stricts: '{ok}', grid: '{{ok},{no}}' },
     row: { id: 1, codes: ['ok', 'ab '], stricts: ['ok'], grid: [['ok'], ['no']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue([]StrictCode{"ok"}), Grid: pgsid.KnownCheckValue([][]Code{{"ok"}, {"no"}})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Codes: pgsid.KnownCheckValue(${goCode(['ok', 'ab '])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"})), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"no"})})`,
     rust: `id: CheckValue::Value(1), codes: CheckValue::Value(vec![${rustCode('ok')}, ${rustCode('ab ')}]), stricts: CheckValue::Value(vec![${rustStrict('ok')}]), grid: CheckValue::Value(D2(vec![vec![${rustCode('ok')}], vec![${rustCode('no')}]]))`,
   },
   {
     label: 'valid elements and another CHECK false',
     text: { id: '-1', codes: '{ok}', stricts: '{ok}' },
     row: { id: -1, codes: ['ok'], stricts: ['ok'] },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), Codes: pgsid.KnownCheckValue(${goCode(['ok'])}), Stricts: pgsid.KnownCheckValue([]StrictCode{"ok"})`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), Codes: pgsid.KnownCheckValue(${goCode(['ok'])}), Stricts: pgsid.KnownCheckValue(elements([]StrictCode{"ok"}))`,
     rust: `id: CheckValue::Value(-1), codes: CheckValue::Value(vec![${rustCode('ok')}]), stricts: CheckValue::Value(vec![${rustStrict('ok')}])`,
   },
   {
     label: 'element too long in a two-dimensional array',
     text: { id: '1', grid: '{{ok},{abcd}}' },
     row: { id: 1, grid: [['ok'], ['abcd']] },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue([][]Code{{"ok"}, {"abcd"}})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), Grid: pgsid.KnownCheckValue([][]pgsid.Null[Code]{elements([]Code{"ok"}), elements([]Code{"abcd"})})`,
     rust: `id: CheckValue::Value(1), grid: CheckValue::Value(D2(vec![vec![${rustCode('ok')}], vec![${rustCode('abcd')}]]))`,
   },
   {
     label: 'record field too long',
     text: { id: '1', h: '(abcd,{})' },
     row: { id: 1, h: { c: 'abcd', cs: [] } },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: ptr(Code("abcd")), Cs: []StrictCode{}})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("abcd"))), Cs: array([]StrictCode{})})`,
     rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('abcd')}, cs: Some(vec![]) })`,
   },
   {
     label: 'element of a record field failing the domain CHECK',
     text: { id: '1', h: '(ok,{bad})' },
     row: { id: 1, h: { c: 'ok', cs: ['bad'] } },
-    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: ptr(Code("ok")), Cs: []StrictCode{"bad"}})`,
+    go: `Id: pgsid.KnownCheckValue(int32(1)), H: pgsid.KnownCheckValue(Holder{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"bad"})})`,
     rust: `id: CheckValue::Value(1), h: CheckValue::Value(Holder { c: ${rustCode('ok')}, cs: Some(vec![${rustStrict('bad')}]) })`,
   },
   {
@@ -151,7 +151,7 @@ const cases: Case[] = [
     label: 'valid array of records and another CHECK false',
     text: { id: '-1', hs: '{"(ok,{ok})"}' },
     row: { id: -1, hs: [{ c: 'ok', cs: ['ok'] }] },
-    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue([]Holder{{C: ptr(Code("ok")), Cs: []StrictCode{"ok"}}})`,
+    go: `Id: pgsid.KnownCheckValue(int32(-1)), Hs: pgsid.KnownCheckValue(elements([]Holder{{C: pgsid.NullFromPtr(ptr(Code("ok"))), Cs: array([]StrictCode{"ok"})}}))`,
     rust: `id: CheckValue::Value(-1), hs: CheckValue::Value(vec![Some(Holder { c: ${rustCode('ok')}, cs: Some(vec![${rustStrict('ok')}]) })])`,
   },
   {
@@ -530,6 +530,21 @@ import (
 
 func ptr[T any](value T) *T { return &value }
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func num(text string) Amount {
 	value, err := pgsid.NumericOf(text)
 	if err != nil {
@@ -589,49 +604,58 @@ ${lines.join('\n')}
   // stores the row.
   it('send or refuse a Go query writing such columns as the server answers', async () => {
     const queryCases: [string, string][] = [
-      ['written varchar(3)[] element too long', 'Id: ptr(int32(1)), Vs: []string{"abcd"}'],
+      [
+        'written varchar(3)[] element too long',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"abcd"})',
+      ],
       [
         'written varchar(3)[] element cut to the modifier',
-        'Id: ptr(int32(1)), Vs: []string{"ab  "}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"ab  "})',
       ],
       [
         'written numeric(4,1)[] element beyond the modifier',
-        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("1000")}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Ns: array([]pgsid.Numeric{num("1000")})',
       ],
       [
         "written numeric(4,1)[] element rounded onto the CHECK's value",
-        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("4.96")}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Ns: array([]pgsid.Numeric{num("4.96")})',
       ],
-      ['written domain element too long', 'Id: ptr(int32(1)), Codes: []public.Code{"abcd"}'],
+      [
+        'written domain element too long',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Codes: array([]public.Code{"abcd"})',
+      ],
       [
         'written domain element failing its CHECK',
-        'Id: ptr(int32(1)), Codes: []public.Code{"bad"}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Codes: array([]public.Code{"bad"})',
       ],
       [
         "a later parameter's input before an earlier column's modifier",
-        'Id: ptr(int32(1)), Ns: []pgsid.Numeric{num("1000")}, Codes: []public.Code{"abcd"}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Ns: array([]pgsid.Numeric{num("1000")}), Codes: array([]public.Code{"abcd"})',
       ],
       [
         "an earlier column's modifier before a later one's",
-        'Id: ptr(int32(1)), Vs: []string{"abcd"}, Ns: []pgsid.Numeric{num("1000")}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"abcd"}), Ns: array([]pgsid.Numeric{num("1000")})',
       ],
       [
         'valid arrays and a later CHECK false',
-        'Id: ptr(int32(-1)), Vs: []string{"ok"}, Ns: []pgsid.Numeric{num("1.25")}, Codes: []public.Code{"ok"}',
+        'Id: pgsid.NullFromPtr(ptr(int32(-1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), Codes: array([]public.Code{"ok"})',
       ],
       [
         'valid row',
-        'Id: ptr(int32(1)), Vs: []string{"ok"}, Ns: []pgsid.Numeric{num("1.25")}, Codes: []public.Code{"ok"}',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), Vs: array([]string{"ok"}), Ns: array([]pgsid.Numeric{num("1.25")}), Codes: array([]public.Code{"ok"})',
       ],
       [
         'written modifier-domain column too long',
-        'Id: ptr(int32(1)), S: ptr(public.Short("abcd"))',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), S: pgsid.NullFromPtr(ptr(public.Short("abcd")))',
       ],
       [
         'valid modifier-domain column and a later CHECK false',
-        'Id: ptr(int32(-1)), S: ptr(public.Short("ok  "))',
+        'Id: pgsid.NullFromPtr(ptr(int32(-1))), S: pgsid.NullFromPtr(ptr(public.Short("ok  ")))',
       ],
-      ['valid modifier-domain column', 'Id: ptr(int32(1)), S: ptr(public.Short("ok  "))'],
+      [
+        'valid modifier-domain column',
+        'Id: pgsid.NullFromPtr(ptr(int32(1))), S: pgsid.NullFromPtr(ptr(public.Short("ok  ")))',
+      ],
     ]
     const served = await PGlite.create()
     await served.exec(schema)
@@ -667,6 +691,21 @@ func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 }
 
 func ptr[T any](value T) *T { return &value }
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
 
 func num(text string) pgsid.Numeric {
 	value, err := pgsid.NumericOf(text)

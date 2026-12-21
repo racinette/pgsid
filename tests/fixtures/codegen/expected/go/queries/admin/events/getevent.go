@@ -4,24 +4,26 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	billing "example.com/pgsid-fixture/generated/go/schema/billing"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetEventSQL = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;"
 
 type GetEventParams struct {
-	Id *int64 `db:"id"`
+	Id pgsid.Null[int64] `db:"id"`
 }
 type GetEventRow struct {
-	Id       billing.EventId        `db:"id"`
-	SourceId public.EventId         `db:"source_id"`
-	State    billing.EventState     `db:"state"`
-	Metadata *billing.EventMetadata `db:"metadata"`
+	Id       billing.EventId                   `db:"id"`
+	SourceId public.EventId                    `db:"source_id"`
+	State    billing.EventState                `db:"state"`
+	Metadata pgsid.Null[billing.EventMetadata] `db:"metadata"`
 }
 
 func (q *Queries) GetEvent(ctx context.Context, params GetEventParams) (GetEventRow, error) {
 	var row GetEventRow
-	err := q.db.QueryRow(ctx, GetEventSQL, params.Id).Scan(&row.Id, &row.SourceId, &row.State, &row.Metadata)
+	err := q.db.QueryRow(ctx, GetEventSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, &row.SourceId, &row.State, pgsidpgx.Nullable(&row.Metadata)))
 	return row, err
 }

@@ -42,9 +42,8 @@ values. Required properties and additional properties remain visible at this
 point. Defaults are annotations; validation does not insert them into results.
 Integer bounds are checked without converting numbers to floating point.
 
-SQL NULL bypasses JSON validation and retains the configured SQL null behavior.
-The JSON literal `null` is a JSON value and must satisfy the mapped schema.
-The distinction is preserved when SQL and JSON nulls use validity wrappers.
+SQL NULL bypasses JSON validation. The JSON literal `null` is a JSON value and
+must satisfy the mapped schema. The null wrappers keep the two apart.
 
 A JSON projection is checked against the selected part of its source schema.
 References resolve within the original document, including recursive definitions.

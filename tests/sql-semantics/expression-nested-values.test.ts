@@ -15,9 +15,8 @@ const run = promisify(execFile)
 
 // The values an expression function returns hold NULL below the top level: an array element, a
 // record's field, a record in an array and an enum label in an array inside a record. TypeScript's
-// type of each such part admits NULL, as Rust's does, so the value is read as the server answers
-// it; only Go's slices of values hold no NULL element, and reading one fails as scanning the
-// query's column would.
+// type of each such part admits NULL, as Rust's does and as Go's null wrapper does, so the value
+// is read as the server answers it.
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE TYPE pair AS (left_side integer, right_side text);
 CREATE TYPE holder AS (pairs pair[], moods mood[]);
@@ -139,13 +138,12 @@ void [held, listed, moods, pairs]
   expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
 }, 120_000)
 
-it('reads them in Rust, and fails reading a NULL element into a slice of values in Go', async () => {
+it('reads them in Go and in Rust', async () => {
   await writeFile(
     join(root, 'generated/go/expressions/values/nested_test.go'),
     `package values
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 
@@ -154,30 +152,18 @@ import (
 
 func ptr[T any](value T) *T { return &value }
 
-// The runtime package's failure an expression's failure is or unwraps to.
-func show(label string, err pgsid.ExpressionFailure) {
-	var conversion *pgsid.ConversionError
-	if !errors.As(err, &conversion) {
-		fmt.Printf("case %s: %T\\n", label, err)
-		return
-	}
-	fmt.Printf("case %s: %T\\n", label, conversion)
-}
-
 func TestNested(t *testing.T) {
-	var err pgsid.ExpressionFailure
-	_, err = Listed(ListedParams{A: ptr(int32(1))})
-	show("Listed", err)
-	paired, pairedErr := Paired(PairedParams{N: ptr(int32(1))})
-	if pairedErr != nil || len(paired) != 1 || *paired[0].LeftSide != 1 || paired[0].RightSide != nil {
-		t.Fatalf("Paired: %v %v", paired, pairedErr)
-	}
-	_, err = Pairs(PairsParams{N: ptr(int32(1))})
-	show("Pairs", err)
-	_, err = Held(HeldParams{N: ptr(int32(1))})
-	show("Held", err)
-	_, err = Moods(MoodsParams{Mood: ptr("calm")})
-	show("Moods", err)
+	one := pgsid.NullFromPtr(ptr(int32(1)))
+	listed, err := Listed(ListedParams{A: one})
+	fmt.Printf("case Listed: %v %v\\n", listed, err)
+	paired, pairedErr := Paired(PairedParams{N: one})
+	fmt.Printf("case Paired: %v %v\\n", paired, pairedErr)
+	pairs, pairsErr := Pairs(PairsParams{N: one})
+	fmt.Printf("case Pairs: %v %v\\n", pairs, pairsErr)
+	held, heldErr := Held(HeldParams{N: one})
+	fmt.Printf("case Held: %v %v\\n", held, heldErr)
+	moods, moodsErr := Moods(MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
+	fmt.Printf("case Moods: %v %v\\n", moods, moodsErr)
 }
 `,
   )
@@ -199,11 +185,13 @@ func TestNested(t *testing.T) {
   ).catch((error: { stdout?: string; stderr?: string }) => {
     throw new Error(`${error.stdout}${error.stderr}`)
   })
+  // A null wrapper prints as its value and whether it holds one.
   expect(go.stdout.split('\n').filter((line) => line.startsWith('case '))).toEqual([
-    'case Listed: *pgsid.ConversionError',
-    'case Pairs: *pgsid.ConversionError',
-    'case Held: *pgsid.ConversionError',
-    'case Moods: *pgsid.ConversionError',
+    'case Listed: [{1 true} {0 false}] <nil>',
+    'case Paired: [{{{1 true} { false}} true}] <nil>',
+    'case Pairs: [{{{1 true} { false}} true} {{{0 false} { false}} false}] <nil>',
+    'case Held: {{[{{{1 true} { false}} true} {{{0 false} { false}} false}] true} {[{calm true} { false}] true}} <nil>',
+    'case Moods: [{loud true} { false} {calm true}] <nil>',
   ])
   const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
   if (spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0) return

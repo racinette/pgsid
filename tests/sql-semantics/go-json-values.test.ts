@@ -36,6 +36,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -69,10 +84,10 @@ func TestJSONRoundTrip(t *testing.T) {
 	}
 	params := InsertDocumentParams{
 		Id:       1,
-		Exact:    &exact,
-		Normal:   &exact,
-		Typed:    &typed,
-		List:     []pgsid.JSON[any]{text[any](t, "[1,2]"), {}, text[any](t, \`"x"\`)},
+		Exact:    pgsid.NullFromPtr(&exact),
+		Normal:   pgsid.NullFromPtr(&exact),
+		Typed:    pgsid.NullFromPtr(&typed),
+		List:     array([]pgsid.JSON[any]{text[any](t, "[1,2]"), {}, text[any](t, \`"x"\`)}),
 		Required: pgsid.JSON[any]{},
 	}
 	if err := queries.InsertDocument(ctx, params); err != nil {
@@ -90,37 +105,37 @@ func TestJSONRoundTrip(t *testing.T) {
 	if stored.required != "null" || nullRequired {
 		t.Fatalf("the null document stored as %q, SQL NULL %v", stored.required, nullRequired)
 	}
-	row, err := queries.GetDocument(ctx, GetDocumentParams{Id: &params.Id})
+	row, err := queries.GetDocument(ctx, GetDocumentParams{Id: pgsid.NullFromPtr(&params.Id)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Exact.Text() != exact.Text() || row.Normal.Text() != stored.normal || row.Required != (pgsid.JSON[any]{}) || row.Required.Text() != "null" {
-		t.Fatalf("read %s %s %s", row.Exact.Text(), row.Normal.Text(), row.Required.Text())
+	if row.Exact.V.Text() != exact.Text() || row.Normal.V.Text() != stored.normal || row.Required != (pgsid.JSON[any]{}) || row.Required.Text() != "null" {
+		t.Fatalf("read %s %s %s", row.Exact.V.Text(), row.Normal.V.Text(), row.Required.Text())
 	}
-	doc, err := row.Typed.Value()
+	doc, err := row.Typed.V.Value()
 	if err != nil || doc.Id != 5 || doc.Label != "<a&b>" {
 		t.Fatalf("typed read as %+v, %v", doc, err)
 	}
-	value, err := row.Exact.Value()
+	value, err := row.Exact.V.Value()
 	if object, ok := value.(map[string]any); err != nil || !ok || object["b"] != float64(2) {
 		t.Fatalf("exact decodes as %#v, %v", value, err)
 	}
-	if len(row.List) != 3 || row.List[0].Text() != "[1, 2]" || row.List[1].Text() != "null" || row.List[2].Text() != \`"x"\` {
+	if len(row.List.V) != 3 || row.List.V[0].V.Text() != "[1, 2]" || row.List.V[1].V.Text() != "null" || row.List.V[2].V.Text() != \`"x"\` {
 		t.Fatalf("list read as %v", row.List)
 	}
 	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 2}); err != nil {
 		t.Fatal(err)
 	}
-	row, err = queries.GetDocument(ctx, GetDocumentParams{Id: pointer(int32(2))})
-	if err != nil || row.Exact != nil || row.Normal != nil || row.Typed != nil || row.List != nil {
+	row, err = queries.GetDocument(ctx, GetDocumentParams{Id: pgsid.NullFromPtr(pointer(int32(2)))})
+	if err != nil || row.Exact.Valid || row.Normal.Valid || row.Typed.Valid || row.List.Valid {
 		t.Fatalf("SQL NULL read as %+v, %v", row, err)
 	}
 	// In a nullable column the null document is a document, not SQL NULL.
-	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 3, Exact: &pgsid.JSON[any]{}, Normal: &pgsid.JSON[any]{}}); err != nil {
+	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 3, Exact: pgsid.NullFromPtr(&pgsid.JSON[any]{}), Normal: pgsid.NullFromPtr(&pgsid.JSON[any]{})}); err != nil {
 		t.Fatal(err)
 	}
-	row, err = queries.GetDocument(ctx, GetDocumentParams{Id: pointer(int32(3))})
-	if err != nil || row.Exact == nil || row.Exact.Text() != "null" || row.Normal == nil || *row.Normal != (pgsid.JSON[any]{}) {
+	row, err = queries.GetDocument(ctx, GetDocumentParams{Id: pgsid.NullFromPtr(pointer(int32(3)))})
+	if err != nil || !row.Exact.Valid || row.Exact.V.Text() != "null" || !row.Normal.Valid || row.Normal.V != (pgsid.JSON[any]{}) {
 		t.Fatalf("the null document read as %+v, %v", row, err)
 	}
 	// The simple protocol sends the text as written too.

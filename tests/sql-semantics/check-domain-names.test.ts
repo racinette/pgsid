@@ -53,6 +53,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 // NULL as the input field given takes it.
 func null[T any](pgsid.CheckValue[T]) pgsid.CheckValue[T] { return pgsid.NullCheckValue[T]() }
 
@@ -65,7 +73,7 @@ func TestMessages(t *testing.T) {
 	failures["publicCode"] = ValidatePublicCodeDomainChecks(PublicCodeCheckInput{Value: pgsid.KnownCheckValue(long)})
 	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: pgsid.KnownCheckValue(none)})
 	// The domain columns the server checks first are NULL, leaving the array's reading to decide.
-	items := PublicItemsCheckInput{Codes: pgsid.KnownCheckValue([]Code{"long"})}
+	items := PublicItemsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"long"}))}
 	items.A, items.C, items.D = null(items.A), null(items.C), null(items.D)
 	failures["element"] = ValidatePublicItemsChecks(items)`
       : `long := Code("long")
@@ -98,6 +106,7 @@ func TestMessages(t *testing.T) {
 const goQueries = `package items
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"encoding/json"
 	"os"
@@ -126,8 +135,8 @@ func TestPrevalidation(t *testing.T) {
 	none := public.Int4(0)
 	messages := map[string]string{}
 	for name, params := range map[string]InsertItemParams{
-		"level":      {C: &zero},
-		"int4":       {D: &none},
+		"level":      {C: pgsid.NullFromPtr(&zero)},
+		"int4":       {D: pgsid.NullFromPtr(&none)},
 	} {
 		err := queries.InsertItem(context.Background(), params)
 		if err == nil {

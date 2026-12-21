@@ -13,66 +13,72 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+type element = pgsid.Null[int32]
+
+func e(value int32) element { return element{V: value, Valid: true} }
+
+func present[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Valid: true} }
+
 // An array of a dimension count the column does not declare is not a value of its type; what is
 // left to refuse is a nested list that is no rectangle.
 func TestRaggedInputsRejectBeforeEveryExecutor(t *testing.T) {
 	db := &arrayDB{}
 	q := New(db)
 	ctx := context.Background()
-	ragged := pgsid.D2[int32]{{1, 2}, {3}}
-	raggedError(t, q.InsertFromCte(ctx, InsertFromCteParams{Matrix: [][]int32{{1}}, Flexible: ragged}))
-	_, err := q.UpdateFlexible(ctx, UpdateFlexibleParams{Flexible: ragged, Id: pointer(int32(1))})
+	ragged := pgsid.D2[element]{{e(1), e(2)}, {e(3)}}
+	raggedError(t, q.InsertFromCte(ctx, InsertFromCteParams{Matrix: present([][]element{{e(1)}}), Flexible: present[pgsid.Array1Or2[element]](ragged)}))
+	_, err := q.UpdateFlexible(ctx, UpdateFlexibleParams{Flexible: ragged, Id: e(1)})
 	raggedError(t, err)
-	_, err = q.ReturnFlexible(ctx, ReturnFlexibleParams{Flexible: ragged, Id: pointer(int32(1))})
+	_, err = q.ReturnFlexible(ctx, ReturnFlexibleParams{Flexible: ragged, Id: e(1)})
 	raggedError(t, err)
 	_, err = q.ReturnMany(ctx, ReturnManyParams{Flexible: ragged})
 	raggedError(t, err)
-	raggedError(t, q.InsertFromCte(ctx, InsertFromCteParams{Matrix: [][]int32{{1, 2}, {}}, Flexible: pgsid.D1[int32]{1}}))
+	raggedError(t, q.InsertFromCte(ctx, InsertFromCteParams{Matrix: present([][]element{{e(1), e(2)}, {}}), Flexible: present[pgsid.Array1Or2[element]](pgsid.D1[element]{e(1)})}))
 	if db.calls != 0 {
 		t.Fatal("invalid dimensions reached the driver")
 	}
 }
 
-func TestValidInputIsSentAsItself(t *testing.T) {
+func TestValidInputIsSentByItsDimensions(t *testing.T) {
 	db := &arrayDB{}
 	q := New(db)
-	input := InsertFromCteParams{Matrix: [][]int32{{1, 2}}, Flexible: pgsid.D2[int32]{{1, 2}, {3, 4}}}
+	matrix := [][]element{{e(1), e(2)}}
+	flexible := pgsid.D2[element]{{e(1), e(2)}, {e(3), e(4)}}
+	input := InsertFromCteParams{Matrix: present(matrix), Flexible: present[pgsid.Array1Or2[element]](flexible)}
 	if err := q.InsertFromCte(context.Background(), input); err != nil {
 		t.Fatal(err)
 	}
-	var matrix any = input.Matrix
-	if nullable, ok := matrix.(interface{ SQLValue() any }); ok {
-		matrix = nullable.SQLValue()
-	}
-	if !reflect.DeepEqual(db.args[0], matrix) || !reflect.DeepEqual(db.args[1], input.Flexible) {
-		t.Fatalf("parameters changed: %#v", db.args)
-	}
-	// pgx encodes an array of a declared count as the nested list it is.
-	data, err := newCodecMap().Encode(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, db.args[1], nil)
-	if err != nil {
+	// pgx plans an array of one dimension first, whose plan an array of several is not to take.
+	codecs := newCodecMap()
+	if _, err := codecs.Encode(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, []element{e(1)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	var decoded [][]int32
-	if err := newCodecMap().Scan(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, data, &decoded); err != nil || !reflect.DeepEqual(decoded, [][]int32{{1, 2}, {3, 4}}) {
-		t.Fatalf("encoded as %v, %v", decoded, err)
+	for index, want := range [][][]int32{{{1, 2}}, {{1, 2}, {3, 4}}} {
+		data, err := codecs.Encode(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, db.args[index], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded [][]int32
+		if err := newCodecMap().Scan(pgtype.Int4ArrayOID, pgtype.BinaryFormatCode, data, &decoded); err != nil || !reflect.DeepEqual(decoded, want) {
+			t.Fatalf("parameter %d encoded as %v, %v", index, decoded, err)
+		}
 	}
 	// An empty array of any count is the empty array, never NULL.
-	input.Flexible = pgsid.D2[int32](nil)
-	if err := q.InsertFromCte(context.Background(), input); err != nil {
+	if err := q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: nil}); err != nil {
 		t.Fatal(err)
 	}
-	if empty, ok := db.args[1].(pgsid.D2[int32]); !ok || empty == nil || len(empty) != 0 {
-		t.Fatalf("empty array sent as %#v", db.args[1])
+	if empty, ok := db.args[0].([][]element); !ok || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty array sent as %#v", db.args[0])
 	}
 }
 
 func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 	db := &arrayDB{row: encoded(t, []int32{1, 2}, [][]int32{{1, 2}, {3, 4}}, [][][]int32{{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}}, [][]int32{{1, 2}, {3, 4}}, nil, [][]int32{{1, 2}})}
-	row, err := New(db).GetArrays(context.Background(), GetArraysParams{Id: pointer(int32(1))})
+	row, err := New(db).GetArrays(context.Background(), GetArraysParams{Id: e(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(row.Flexible, pgsid.D2[int32]{{1, 2}, {3, 4}}) || row.OptionalFlexible != nil {
+	if !reflect.DeepEqual(row.Flexible, pgsid.D2[element]{{e(1), e(2)}, {e(3), e(4)}}) || row.OptionalFlexible.Valid {
 		t.Fatalf("union read as %#v", row)
 	}
 	if len(row.Matrix) != 2 || len(row.Matrix[0]) != 2 || len(row.Ordinary) != 2 {
@@ -87,7 +93,7 @@ func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 		t.Fatalf("cube was reshaped incorrectly: %s", raw)
 	}
 	db.row = encoded(t, [][][]int32{{{1}}})
-	_, err = New(db).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[int32]{1}, Id: pointer(int32(1))})
+	_, err = New(db).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{e(1)}, Id: e(1)})
 	depthError(t, err, "ReturnFlexible", "flexible")
 	if !strings.Contains(err.Error(), `sql.codegen.go.mappings.column["public.arrays.flexible"].dimensions allows 1 or 2`) {
 		t.Fatalf("the error does not name the setting: %v", err)
@@ -97,17 +103,17 @@ func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 func TestEmptyAndSQLNullAreSeparate(t *testing.T) {
 	db := &arrayDB{row: encoded(t, []int32{})}
 	q := New(db)
-	row, err := q.ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[int32]{}, Id: pointer(int32(1))})
-	if empty, ok := row.Flexible.(pgsid.D1[int32]); err != nil || !ok || empty == nil || len(empty) != 0 {
+	row, err := q.ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{}, Id: e(1)})
+	if empty, ok := row.Flexible.(pgsid.D1[element]); err != nil || !ok || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty array read as %#v, %v", row, err)
 	}
 	db.row = encoded(t, nil)
-	_, err = q.ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[int32]{1}, Id: pointer(int32(1))})
+	_, err = q.ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{e(1)}, Id: e(1)})
 	if err == nil {
 		t.Fatal("SQL NULL accepted for nonnullable array")
 	}
 	optional, err := q.OptionalFlexible(context.Background())
-	if err != nil || optional.OptionalFlexible != nil {
+	if err != nil || optional.OptionalFlexible.Valid {
 		t.Fatalf("SQL NULL read as %#v, %v", optional, err)
 	}
 	_, err = support.ValidateArrayInput[int32](nil, []int{1, 2}, "the setting", "Input", "value", false)
@@ -124,10 +130,10 @@ func TestSharedParameterIntersectsDestinationDimensions(t *testing.T) {
 	db := &arrayDB{}
 	q := New(db)
 	// The destinations share two dimensions alone, so the parameter is that nested list.
-	if err := q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: [][]int32{{1, 2}, {3, 4}}}); err != nil {
+	if err := q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: [][]element{{e(1), e(2)}, {e(3), e(4)}}}); err != nil {
 		t.Fatal(err)
 	}
-	raggedError(t, q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: [][]int32{{1, 2}, {3}}}))
+	raggedError(t, q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: [][]element{{e(1), e(2)}, {e(3)}}}))
 	if db.calls != 1 {
 		t.Fatal("incompatible shared parameter reached driver")
 	}

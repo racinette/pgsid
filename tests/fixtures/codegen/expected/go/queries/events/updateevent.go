@@ -5,6 +5,7 @@ package events
 import (
 	"context"
 	pgsidcheck "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	pgsid "github.com/racinette/pgsid/go"
@@ -14,14 +15,14 @@ const UpdateEventSQL = "UPDATE public.events\nSET payload = $1, note = $2\nWHERE
 
 type UpdateEventParams struct {
 	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Note    *string                              `db:"note"`
-	Id      *int64                               `db:"id"`
+	Note    pgsid.Null[string]                   `db:"note"`
+	Id      pgsid.Null[int64]                    `db:"id"`
 }
 type UpdateEventRow struct {
 	Id      public.EventId                       `db:"id"`
 	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Score   *string                              `db:"score"`
-	Note    *string                              `db:"note"`
+	Score   pgsid.Null[string]                   `db:"score"`
+	Note    pgsid.Null[string]                   `db:"note"`
 }
 
 func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (UpdateEventRow, error) {
@@ -39,6 +40,6 @@ func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (Up
 		return UpdateEventRow{}, err
 	}
 	var row UpdateEventRow
-	err := q.db.QueryRow(ctx, UpdateEventSQL, params.Payload, params.Note, params.Id).Scan(&row.Id, &row.Payload, &row.Score, &row.Note)
+	err := q.db.QueryRow(ctx, UpdateEventSQL, params.Payload, pgsidpgx.Value(params.Note), pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, &row.Payload, pgsidpgx.Nullable(&row.Score), pgsidpgx.Nullable(&row.Note)))
 	return row, err
 }

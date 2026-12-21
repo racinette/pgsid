@@ -1,13 +1,12 @@
 import type { JsonSchemaDocument, JsonValue } from '../../config/schema.js'
 import { go, type GoExpression, type GoField } from './ast.js'
-import { nullStruct, type GoNulls } from './nulls.js'
+import { nullStruct } from './nulls.js'
 import { assertUniqueGoNames, goName } from './names.js'
 
 export interface GoJsonSchemaOptions {
   document?: JsonSchemaDocument
   rootName?: string
   rootType?: () => GoExpression
-  nulls?: GoNulls
   objectType?: (
     schema: JsonSchemaDocument,
     path: readonly string[],
@@ -20,15 +19,7 @@ export function goTypeFromJsonSchema(
   schema: JsonSchemaDocument,
   options: GoJsonSchemaOptions = {},
 ): GoExpression {
-  return compile(
-    schema,
-    options.document ?? schema,
-    options.rootName,
-    new Set(),
-    options.nulls ?? 'pointers',
-    [],
-    options,
-  )
+  return compile(schema, options.document ?? schema, options.rootName, new Set(), [], options)
 }
 
 const compile = (
@@ -36,12 +27,10 @@ const compile = (
   document: JsonSchemaDocument,
   rootName: string | undefined,
   seen: ReadonlySet<string>,
-  policy: GoNulls,
   path: readonly string[],
   options: GoJsonSchemaOptions,
 ): GoExpression => {
-  if (typeof schema === 'boolean')
-    return policy === 'structs' && schema ? nullStruct('Null', go.any()) : go.any()
+  if (typeof schema === 'boolean') return schema ? nullStruct('Null', go.any()) : go.any()
   const reference = typeof schema['$ref'] === 'string' ? schema['$ref'] : undefined
   if (reference) {
     if (reference === '#' && rootName) return go.pointer(options.rootType?.() ?? go.ident(rootName))
@@ -54,7 +43,6 @@ const compile = (
         document,
         rootName,
         new Set([...seen, reference]),
-        policy,
         reference === '#'
           ? []
           : reference
@@ -70,11 +58,11 @@ const compile = (
     ? schemaArray(schema['oneOf'])
     : schemaArray(schema['anyOf'])
   if (alternatives.length)
-    return compileAlternatives(alternatives, document, rootName, seen, policy, path, options)
+    return compileAlternatives(alternatives, document, rootName, seen, path, options)
 
   const all = schemaArray(schema['allOf'])
   if (all.length === 1 && directKind(schema) === undefined) {
-    return compile(all[0]!, document, rootName, seen, policy, [...path, 'allOf', '0'], options)
+    return compile(all[0]!, document, rootName, seen, [...path, 'allOf', '0'], options)
   }
   if (all.length > 0) return go.any()
 
@@ -82,30 +70,18 @@ const compile = (
   if (Array.isArray(declared)) {
     const types = declared.filter((item): item is string => typeof item === 'string')
     const nonNull = [...new Set(types.filter((item) => item !== 'null'))]
-    if (nonNull.length !== 1)
-      return policy === 'structs' && types.includes('null') ? nullable(go.any(), policy) : go.any()
-    const type = compileDeclared(
-      nonNull[0]!,
-      schema,
-      document,
-      rootName,
-      seen,
-      policy,
-      path,
-      options,
-    )
-    return types.includes('null') ? nullable(type, policy) : type
+    if (nonNull.length !== 1) return types.includes('null') ? nullable(go.any()) : go.any()
+    const type = compileDeclared(nonNull[0]!, schema, document, rootName, seen, path, options)
+    return types.includes('null') ? nullable(type) : type
   }
   if (typeof declared === 'string') {
-    return compileDeclared(declared, schema, document, rootName, seen, policy, path, options)
+    return compileDeclared(declared, schema, document, rootName, seen, path, options)
   }
   const inferred = directKind(schema)
   const result = inferred
-    ? compileDeclared(inferred, schema, document, rootName, seen, policy, path, options)
+    ? compileDeclared(inferred, schema, document, rootName, seen, path, options)
     : literal(schema)
-  return policy === 'structs' && allowsNull(schema, document, new Set())
-    ? nullable(result, policy)
-    : result
+  return allowsNull(schema, document, new Set()) ? nullable(result) : result
 }
 
 const compileAlternatives = (
@@ -113,25 +89,21 @@ const compileAlternatives = (
   document: JsonSchemaDocument,
   rootName: string | undefined,
   seen: ReadonlySet<string>,
-  policy: GoNulls,
   path: readonly string[],
   options: GoJsonSchemaOptions,
 ): GoExpression => {
   const nonNull = alternatives.filter((item) => !isNullSchema(item))
   if (nonNull.length !== 1)
-    return policy === 'structs' && nonNull.length !== alternatives.length
-      ? nullable(go.any(), policy)
-      : go.any()
+    return nonNull.length !== alternatives.length ? nullable(go.any()) : go.any()
   const type = compile(
     nonNull[0]!,
     document,
     rootName,
     seen,
-    policy,
     [...path, 'alternatives', String(alternatives.indexOf(nonNull[0]!))],
     options,
   )
-  return nonNull.length !== alternatives.length ? nullable(type, policy) : type
+  return nonNull.length !== alternatives.length ? nullable(type) : type
 }
 
 const compileDeclared = (
@@ -140,18 +112,17 @@ const compileDeclared = (
   document: JsonSchemaDocument,
   rootName: string | undefined,
   seen: ReadonlySet<string>,
-  policy: GoNulls,
   path: readonly string[],
   options: GoJsonSchemaOptions,
 ): GoExpression => {
-  if (type === 'null' && policy === 'structs') return nullStruct('Null', go.any())
+  if (type === 'null') return nullStruct('Null', go.any())
   if (type === 'boolean') return go.ident('bool')
   if (type === 'integer') return go.ident('int64')
   if (type === 'number') return go.ident('float64')
   if (type === 'string') return go.ident('string')
-  if (type === 'array') return compileArray(schema, document, rootName, seen, policy, path, options)
+  if (type === 'array') return compileArray(schema, document, rootName, seen, path, options)
   if (type === 'object') {
-    const build = () => compileObject(schema, document, rootName, seen, policy, path, options)
+    const build = () => compileObject(schema, document, rootName, seen, path, options)
     return options.objectType?.(schema, path, build) ?? build()
   }
   return go.any()
@@ -162,7 +133,6 @@ const compileArray = (
   document: JsonSchemaDocument,
   rootName: string | undefined,
   seen: ReadonlySet<string>,
-  policy: GoNulls,
   path: readonly string[],
   options: GoJsonSchemaOptions,
 ): GoExpression => {
@@ -171,7 +141,7 @@ const compileArray = (
   const items = schema['items']
   return go.slice(
     typeof items === 'boolean' || isRecord(items)
-      ? compile(items, document, rootName, new Set(seen), policy, [...path, 'items'], options)
+      ? compile(items, document, rootName, new Set(seen), [...path, 'items'], options)
       : go.any(),
   )
 }
@@ -181,7 +151,6 @@ const compileObject = (
   document: JsonSchemaDocument,
   rootName: string | undefined,
   seen: ReadonlySet<string>,
-  policy: GoNulls,
   path: readonly string[],
   options: GoJsonSchemaOptions,
 ): GoExpression => {
@@ -199,7 +168,6 @@ const compileObject = (
             document,
             rootName,
             new Set(seen),
-            policy,
             [...path, 'additionalProperties'],
             options,
           )
@@ -223,11 +191,10 @@ const compileObject = (
       document,
       rootName,
       new Set(seen),
-      policy,
       [...path, 'properties', name],
       options,
     )
-    if (!isRequired && policy === 'structs') {
+    if (!isRequired) {
       const isNullable = allowsNull(property, document, new Set())
       if (type.kind === 'index' && type.left.kind === 'selector' && type.left.name === 'Null')
         type = type.right
@@ -235,22 +202,14 @@ const compileObject = (
     }
     return {
       names: [goName(name)],
-      type: isRequired || policy === 'structs' ? type : nullable(type, policy),
-      tag: `json:${JSON.stringify(`${name}${isRequired ? '' : policy === 'structs' ? ',omitzero' : ',omitempty'}`)}`,
+      type,
+      tag: `json:${JSON.stringify(`${name}${isRequired ? '' : ',omitzero'}`)}`,
     }
   })
   return go.struct(fields)
 }
 
-const nullable = (type: GoExpression, policy: GoNulls): GoExpression =>
-  policy === 'structs'
-    ? nullStruct('Null', type)
-    : type.kind === 'pointer' ||
-        type.kind === 'slice' ||
-        type.kind === 'map' ||
-        type.kind === 'interface'
-      ? type
-      : go.pointer(type)
+const nullable = (type: GoExpression): GoExpression => nullStruct('Null', type)
 
 const literal = (schema: { [key: string]: JsonValue }): GoExpression => {
   const value = schema['const'] ?? (Array.isArray(schema['enum']) ? schema['enum'][0] : undefined)

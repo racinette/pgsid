@@ -700,11 +700,11 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
         ),
       })[0].result,
     ).toEqual({ ok: true, value: false })
-    for (const nulls of ['pointers', 'structs']) {
+    for (const nulls of ['structs']) {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63, serverEncoding: UTF8 }\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,

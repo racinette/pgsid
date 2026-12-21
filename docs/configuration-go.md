@@ -14,7 +14,6 @@ module needs `github.com/jackc/pgx/v5`; JSON Schema validation also needs
 sql:
   codegen:
     go:
-      nulls: pointers
       schema: { outDir: internal/db/schema }
       queries:
         out:
@@ -53,26 +52,11 @@ Type: boolean. Default: `true`.
 Whether each domain becomes a named Go type that its columns use. `false`
 types those columns as the domain's base type. Example: `domains: false`.
 
-### `sql.codegen.go.nulls`
-
-Values: `pointers`, `structs`. Default: `pointers`.
-
-How a nullable column, parameter or array element is typed: a pointer (`*T`),
-or the generated `pgsid.Null[T]`. Example: `nulls: structs`.
-
 ### `sql.codegen.go.jsonSchemas`
 
 Type: object. Optional.
 
 The JSON Schema types and validators.
-
-### `sql.codegen.go.jsonSchemas.nulls`
-
-Values: `pointers`, `structs`. Optional.
-
-How the generated JSON Schema types express a nullable or absent property:
-pointers with `omitempty`, or `pgsid.Null`, `pgsid.Undefined` and
-`pgsid.NullOrUndefined`. Unset, it follows `nulls`. Example: `nulls: structs`.
 
 ### `sql.codegen.go.jsonSchemas.runtime`
 

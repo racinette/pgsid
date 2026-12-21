@@ -721,10 +721,13 @@ export function constMatchesRuntime(node: PgNode, type: string, value: unknown):
   if (type === 'pg_catalog."bit"' || type === 'pg_catalog.varbit') {
     const data = varlenaData(bytes)
     const length = Number(readSigned(data, 0, 4))
-    const bits = Array.from({ length }, (_, index) =>
-      (data[4 + (index >> 3)]! >> (7 - (index & 7))) & 1 ? '1' : '0',
-    ).join('')
-    return bits === value
+    const ours = value as { bytes: Uint8Array; length: number }
+    const stored = data.slice(4, 4 + Math.ceil(length / 8))
+    return (
+      ours.length === length &&
+      ours.bytes.length === stored.length &&
+      stored.every((byte, index) => byte === ours.bytes[index])
+    )
   }
   if (type === 'array:pg_catalog.text') {
     const ours = value as {

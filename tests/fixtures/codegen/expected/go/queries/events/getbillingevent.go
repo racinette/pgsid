@@ -4,14 +4,16 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	billing "example.com/pgsid-fixture/generated/go/schema/billing"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetBillingEventSQL = "SELECT id, source_id, state FROM billing.events WHERE id = $1;"
 
 type GetBillingEventParams struct {
-	Id *int64 `db:"id"`
+	Id pgsid.Null[int64] `db:"id"`
 }
 type GetBillingEventRow struct {
 	Id       billing.EventId    `db:"id"`
@@ -21,6 +23,6 @@ type GetBillingEventRow struct {
 
 func (q *Queries) GetBillingEvent(ctx context.Context, params GetBillingEventParams) (GetBillingEventRow, error) {
 	var row GetBillingEventRow
-	err := q.db.QueryRow(ctx, GetBillingEventSQL, params.Id).Scan(&row.Id, &row.SourceId, &row.State)
+	err := q.db.QueryRow(ctx, GetBillingEventSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, &row.SourceId, &row.State))
 	return row, err
 }

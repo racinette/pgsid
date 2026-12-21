@@ -263,6 +263,7 @@ func TestPartitionKeyErrors(t *testing.T) {
 const goQueries = `package rows
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"testing"
 
@@ -293,11 +294,11 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a key that raises", New(db).InsertEk(context.Background(), InsertEkParams{A: pointer(int32(0)), B: 50, D: pointer(public.Dpos(5))}), db, ${JSON.stringify(division)}, 0)
+	expect("a key that raises", New(db).InsertEk(context.Background(), InsertEkParams{A: pgsid.NullFromPtr(pointer(int32(0))), B: 50, D: pgsid.NullFromPtr(pointer(public.Dpos(5)))}), db, ${JSON.stringify(division)}, 0)
 	db = &recordingDB{}
-	expect("a range key", New(db).InsertEo(context.Background(), InsertEoParams{A: pointer(int32(0)), B: pointer(int32(50))}), db, ${JSON.stringify(division)}, 0)
+	expect("a range key", New(db).InsertEo(context.Background(), InsertEoParams{A: pgsid.NullFromPtr(pointer(int32(0))), B: pgsid.NullFromPtr(pointer(int32(50)))}), db, ${JSON.stringify(division)}, 0)
 	db = &recordingDB{}
-	expect("a key that computes", New(db).InsertEo(context.Background(), InsertEoParams{A: pointer(int32(5)), B: pointer(int32(1))}), db, "", 1)
+	expect("a key that computes", New(db).InsertEo(context.Background(), InsertEoParams{A: pgsid.NullFromPtr(pointer(int32(5))), B: pgsid.NullFromPtr(pointer(int32(1)))}), db, "", 1)
 }
 `
 

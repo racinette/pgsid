@@ -4,20 +4,22 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetEventStatesSQL = "SELECT states FROM public.events WHERE id = $1;"
 
 type GetEventStatesParams struct {
-	Id *int64 `db:"id"`
+	Id pgsid.Null[int64] `db:"id"`
 }
 type GetEventStatesRow struct {
-	States []public.EventState `db:"states"`
+	States pgsid.Null[[]pgsid.Null[public.EventState]] `db:"states"`
 }
 
 func (q *Queries) GetEventStates(ctx context.Context, params GetEventStatesParams) (GetEventStatesRow, error) {
 	var row GetEventStatesRow
-	err := q.db.QueryRow(ctx, GetEventStatesSQL, params.Id).Scan(&row.States)
+	err := q.db.QueryRow(ctx, GetEventStatesSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.States)))
 	return row, err
 }

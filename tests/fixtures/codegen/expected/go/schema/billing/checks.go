@@ -1904,7 +1904,7 @@ func ValidateBillingEventsChecks(input BillingEventsCheckInput) pgsid.CheckValid
 	}})
 }
 func ValidateBillingEventsRow(row Events) pgsid.CheckValidationFailure {
-	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOf(row.Metadata)})
+	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOfNull(row.Metadata)})
 }
 func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]checkEvaluation, error) {

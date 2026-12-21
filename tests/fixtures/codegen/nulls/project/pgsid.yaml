@@ -54,7 +54,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      nulls: structs
       mappings:
         column:
           public.items.payload: { jsonSchema: Document }

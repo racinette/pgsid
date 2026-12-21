@@ -171,13 +171,11 @@ describe('renderGoQueryArtifacts', () => {
     expect(result.types).toContain('type GetEventParams struct {')
     expect(result.types).toContain('Id EventId `db:"id"`')
     expect(result.types).toContain('type GetEventRow struct {')
-    expect(result.types).toMatch(/Actor\s+\*pgsid\.JSON\[int64\]\s+`db:"actor"`/u)
+    expect(result.types).toMatch(/Actor\s+pgsid\.Null\[pgsid\.JSON\[int64\]\]\s+`db:"actor"`/u)
   })
 
-  it.each(['pointers', 'structs'] as const)(
-    'reuses named JSON schemas through direct columns, row absence, casts, and choices: %s',
-    (nulls) => {
-      const config = parseConfigString(`
+  it('reuses named JSON schemas through direct columns, row absence, casts, and choices', () => {
+    const config = parseConfigString(`
         migrations: [{ tool: sql, paths: [schema.sql] }]
         types:
           jsonSchemas:
@@ -185,95 +183,86 @@ describe('renderGoQueryArtifacts', () => {
         sql:
           codegen:
             go:
-              nulls: ${nulls}
               mappings:
                 column:
                   public.events.payload: {jsonSchema: Payload}
                   public.events.copy: {jsonSchema: Payload}
       `)
-      const payload = column('payload', 'jsonb')
-      const values: OutputValueLineage[] = [
-        { name: 'payload', value: payload },
-        {
-          name: 'joined',
-          value: { kind: 'row-absence', image: 'source', origin: payload, resolvedType: 'jsonb' },
+    const payload = column('payload', 'jsonb')
+    const values: OutputValueLineage[] = [
+      { name: 'payload', value: payload },
+      {
+        name: 'joined',
+        value: { kind: 'row-absence', image: 'source', origin: payload, resolvedType: 'jsonb' },
+      },
+      {
+        name: 'casted',
+        value: {
+          kind: 'transform',
+          operation: { kind: 'cast', target: { schema: 'pg_catalog', name: 'json' } },
+          inputs: [payload],
+          resolvedType: 'json',
         },
-        {
-          name: 'casted',
-          value: {
-            kind: 'transform',
-            operation: { kind: 'cast', target: { schema: 'pg_catalog', name: 'json' } },
-            inputs: [payload],
-            resolvedType: 'json',
-          },
+      },
+      {
+        name: 'chosen',
+        value: {
+          kind: 'transform',
+          operation: { kind: 'choice', form: 'coalesce' },
+          inputs: [payload, column('copy', 'jsonb')],
+          resolvedType: 'jsonb',
         },
-        {
-          name: 'chosen',
-          value: {
-            kind: 'transform',
-            operation: { kind: 'choice', form: 'coalesce' },
-            inputs: [payload, column('copy', 'jsonb')],
-            resolvedType: 'jsonb',
-          },
-        },
-      ]
-      const result = renderGoQueryArtifacts(
-        [
-          analysis({
-            columns: values.map((value) => value.name),
-            columnTypes: ['jsonb', 'jsonb', 'json', 'jsonb'],
-            notNull: [false, false, true, false],
-            lineage: values,
-          }),
-        ],
-        config,
-        { Payload: { type: 'object', properties: { name: { type: 'string' } } } },
-        undefined,
-        'events',
-        createGoTypeContext('example.com/app/schema', config),
+      },
+    ]
+    const result = renderGoQueryArtifacts(
+      [
+        analysis({
+          columns: values.map((value) => value.name),
+          columnTypes: ['jsonb', 'jsonb', 'json', 'jsonb'],
+          notNull: [false, false, true, false],
+          lineage: values,
+        }),
+      ],
+      config,
+      { Payload: { type: 'object', properties: { name: { type: 'string' } } } },
+      undefined,
+      'events',
+      createGoTypeContext('example.com/app/schema', config),
+    )
+    expect(result.diagnostics).toEqual([])
+    expect(result.types).toContain('jsonschemas "example.com/app/schema/jsonschemas"')
+    expect(result.types).toMatch(/Casted\s+pgsid\.JSON\[jsonschemas\.Payload\]\s+`db:"casted"`/u)
+    for (const name of ['Payload', 'Joined', 'Chosen']) {
+      expect(result.types).toMatch(
+        new RegExp(`${name}\\s+pgsid\\.Null\\[pgsid\\.JSON\\[jsonschemas\\.Payload\\]\\]`),
       )
-      expect(result.diagnostics).toEqual([])
-      expect(result.types).toContain('jsonschemas "example.com/app/schema/jsonschemas"')
-      expect(result.types).toMatch(/Casted\s+pgsid\.JSON\[jsonschemas\.Payload\]\s+`db:"casted"`/u)
-      for (const name of ['Payload', 'Joined', 'Chosen']) {
-        if (nulls === 'structs')
-          expect(result.types).toMatch(
-            new RegExp(`${name}\\s+pgsid\\.Null\\[pgsid\\.JSON\\[jsonschemas\\.Payload\\]\\]`),
-          )
-        else
-          expect(result.types).toMatch(
-            new RegExp(`${name}\\s+\\*pgsid\\.JSON\\[jsonschemas\\.Payload\\]`),
-          )
-      }
-      expect(result.types).not.toContain('json:"name')
-    },
-  )
+    }
+    expect(result.types).not.toContain('json:"name')
+  })
 
-  it.each(['pointers', 'structs'] as const)(
-    'reuses nested object types through JSON extractions and choices: %s',
-    (nulls) => {
-      const schema: JsonSchemaDocument = {
-        type: 'object',
-        required: ['actor', 'members', 'lookup'],
-        properties: {
-          actor: {
-            type: 'object',
-            required: ['profile'],
-            properties: { profile: { type: 'object', properties: { id: { type: 'integer' } } } },
-          },
-          members: {
-            type: 'array',
-            items: { type: 'object', properties: { id: { type: 'integer' } } },
-          },
-          lookup: {
-            type: 'object',
-            additionalProperties: { type: 'object', properties: { id: { type: 'integer' } } },
-          },
-          node: { $ref: '#/$defs/Node' },
+  it('reuses nested object types through JSON extractions and choices', () => {
+    const schema: JsonSchemaDocument = {
+      type: 'object',
+      required: ['actor', 'members', 'lookup'],
+      properties: {
+        actor: {
+          type: 'object',
+          required: ['profile'],
+          properties: { profile: { type: 'object', properties: { id: { type: 'integer' } } } },
         },
-        $defs: { Node: { type: 'object', properties: { next: { $ref: '#/$defs/Node' } } } },
-      }
-      const config = parseConfigString(`
+        members: {
+          type: 'array',
+          items: { type: 'object', properties: { id: { type: 'integer' } } },
+        },
+        lookup: {
+          type: 'object',
+          additionalProperties: { type: 'object', properties: { id: { type: 'integer' } } },
+        },
+        node: { $ref: '#/$defs/Node' },
+      },
+      $defs: { Node: { type: 'object', properties: { next: { $ref: '#/$defs/Node' } } } },
+    }
+    const config = parseConfigString(`
       migrations: [{ tool: sql, paths: [schema.sql] }]
       types:
         jsonSchemas:
@@ -281,75 +270,73 @@ describe('renderGoQueryArtifacts', () => {
       sql:
         codegen:
           go:
-            nulls: ${nulls}
             mappings:
               column:
                 public.events.payload: {jsonSchema: Payload}
                 public.events.copy: {jsonSchema: Payload}
     `)
-      const access = (
-        path: readonly (string | number)[],
-        source = 'payload',
-        result: 'json' | 'text' = 'json',
-      ): OutputValueLineage['value'] => ({
-        kind: 'transform',
-        operation: { kind: 'json-access', path, result, syntax: 'operator' },
-        inputs: [column(source, 'jsonb')],
-        resolvedType: result === 'json' ? 'jsonb' : 'text',
-      })
-      const values: OutputValueLineage[] = [
-        { name: 'actor', value: access(['actor']) },
-        { name: 'profile', value: access(['actor', 'profile']) },
-        { name: 'member', value: access(['members', 0]) },
-        { name: 'lastMember', value: access(['members', -1]) },
-        { name: 'members', value: access(['members']) },
-        { name: 'lookup', value: access(['lookup']) },
-        { name: 'lookupValue', value: access(['lookup', 'key']) },
-        { name: 'node', value: access(['node']) },
-        { name: 'nextNode', value: access(['node', 'next']) },
-        { name: 'textActor', value: access(['actor'], 'payload', 'text') },
-        {
-          name: 'chosen',
-          value: {
-            kind: 'transform',
-            operation: { kind: 'choice', form: 'coalesce' },
-            inputs: [access(['actor']), access(['actor'], 'copy')],
-            resolvedType: 'jsonb',
-          },
+    const access = (
+      path: readonly (string | number)[],
+      source = 'payload',
+      result: 'json' | 'text' = 'json',
+    ): OutputValueLineage['value'] => ({
+      kind: 'transform',
+      operation: { kind: 'json-access', path, result, syntax: 'operator' },
+      inputs: [column(source, 'jsonb')],
+      resolvedType: result === 'json' ? 'jsonb' : 'text',
+    })
+    const values: OutputValueLineage[] = [
+      { name: 'actor', value: access(['actor']) },
+      { name: 'profile', value: access(['actor', 'profile']) },
+      { name: 'member', value: access(['members', 0]) },
+      { name: 'lastMember', value: access(['members', -1]) },
+      { name: 'members', value: access(['members']) },
+      { name: 'lookup', value: access(['lookup']) },
+      { name: 'lookupValue', value: access(['lookup', 'key']) },
+      { name: 'node', value: access(['node']) },
+      { name: 'nextNode', value: access(['node', 'next']) },
+      { name: 'textActor', value: access(['actor'], 'payload', 'text') },
+      {
+        name: 'chosen',
+        value: {
+          kind: 'transform',
+          operation: { kind: 'choice', form: 'coalesce' },
+          inputs: [access(['actor']), access(['actor'], 'copy')],
+          resolvedType: 'jsonb',
         },
-      ]
-      const result = renderGoQueryArtifacts(
-        [
-          analysis({
-            columns: values.map((value) => value.name),
-            columnTypes: values.map((value) => value.value.resolvedType!),
-            lineage: values,
-          }),
-        ],
-        config,
-        { Payload: schema },
-        undefined,
-        'events',
-        createGoTypeContext('example.com/app/schema', config),
-      )
-      expect(result.diagnostics).toEqual([])
-      for (const name of [
-        'PayloadActor',
-        'PayloadActorProfile',
-        'PayloadMembersItem',
-        'PayloadLookup',
-        'PayloadLookupValue',
-        'PayloadNode',
-      ])
-        expect(result.types).toContain(`jsonschemas.${name}`)
-      expect(result.types).not.toContain('struct {\n\t\t')
-      expect(result.types).toMatch(/TextActor\s+(?:\*string|pgsid.Null\[string\])/u)
-      expect(result.types).toMatch(
-        /Chosen\s+(?:\*pgsid\.JSON\[jsonschemas\.PayloadActor\]|pgsid\.Null\[pgsid\.JSON\[jsonschemas\.PayloadActor\]\])/u,
-      )
-      expect(result.types).toContain('pgsid.JSON[[]jsonschemas.PayloadMembersItem]')
-    },
-  )
+      },
+    ]
+    const result = renderGoQueryArtifacts(
+      [
+        analysis({
+          columns: values.map((value) => value.name),
+          columnTypes: values.map((value) => value.value.resolvedType!),
+          lineage: values,
+        }),
+      ],
+      config,
+      { Payload: schema },
+      undefined,
+      'events',
+      createGoTypeContext('example.com/app/schema', config),
+    )
+    expect(result.diagnostics).toEqual([])
+    for (const name of [
+      'PayloadActor',
+      'PayloadActorProfile',
+      'PayloadMembersItem',
+      'PayloadLookup',
+      'PayloadLookupValue',
+      'PayloadNode',
+    ])
+      expect(result.types).toContain(`jsonschemas.${name}`)
+    expect(result.types).not.toContain('struct {\n\t\t')
+    expect(result.types).toMatch(/TextActor\s+pgsid\.Null\[string\]/u)
+    expect(result.types).toMatch(
+      /Chosen\s+pgsid\.Null\[pgsid\.JSON\[jsonschemas\.PayloadActor\]\]/u,
+    )
+    expect(result.types).toContain('pgsid.JSON[[]jsonschemas.PayloadMembersItem]')
+  })
 
   it('rejects duplicate output fields after Go name conversion', () => {
     const config = parseConfigString(

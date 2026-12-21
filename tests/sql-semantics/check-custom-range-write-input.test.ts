@@ -43,14 +43,26 @@ sql:
     await writeFile(
       join(root, 'generated/queries/windows/custom_test.go'),
       `package windows
-import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "github.com/racinette/pgsid/go";"github.com/jackc/pgx/v5/pgconn")
+import("reflect";"context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "github.com/racinette/pgsid/go";"github.com/jackc/pgx/v5/pgconn")
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type customDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *customDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestCustomWrites(t *testing.T){
  db:=&customDB{};queries:=New(db);v:=values.RangeOf(values.Inclusive[int32](1),values.Exclusive[int32](10));var w schema.SavedWrite=v;m:=values.Multirange[int32]{v};expected:=false
- params:=InsertWindowParams{V:&v,W:&w,M:&m,Expected:&expected}
+ params:=InsertWindowParams{V:values.NullFromPtr(&v),W:values.NullFromPtr(&w),M:values.NullFromPtr(&m),Expected:values.NullFromPtr(&expected)}
  if err:=queries.InsertWindow(context.Background(),params);err!=nil{t.Fatal(err)}
- if db.calls!=1||len(db.args)!=4||db.args[0]!=params.V||db.args[1]!=params.W||db.args[2]!=params.M||db.args[3]!=params.Expected{t.Fatal("raw parameters changed")}
+ if db.calls!=1||len(db.args)!=4||!same(db.args[0], params.V)||!same(db.args[1], params.W)||!same(db.args[2], params.M)||!same(db.args[3], params.Expected){t.Fatal("raw parameters changed")}
  db.failure=errors.New("database custom range conversion failure");if err:=queries.InsertWindow(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database error lost",err)}
  input:=pgsidcheck.PublicCustomWritesCheckInput{V:values.KnownCheckValue(v),W:values.KnownCheckValue(w),M:values.KnownCheckValue(m),Expected:values.KnownCheckValue(expected)}
  if err:=pgsidcheck.ValidatePublicCustomWritesChecks(input);err!=nil{t.Fatal("SQL-coerced custom values",err)}

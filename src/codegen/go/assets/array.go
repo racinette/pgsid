@@ -113,7 +113,46 @@ func ValidateArrayInput[T any](value any, allowed []int, setting, query, column 
 	if err := rectangular(array, depth); err != nil {
 		return nil, err
 	}
-	return array.Interface(), nil
+	if depth < 2 {
+		return array.Interface(), nil
+	}
+	// An array of several dimensions is sent by its dimensions and elements. pgx plans nested
+	// slices by the type it wraps every slice in, so a plan made for an array of one dimension
+	// would be taken for this one.
+	input := multidimensionalInput[T]{dimensions: make([]pgtype.ArrayDimension, depth)}
+	for level, index := array, 0; index < depth; level, index = level.Index(0), index+1 {
+		input.dimensions[index] = pgtype.ArrayDimension{Length: int32(level.Len()), LowerBound: 1}
+	}
+	var flatten func(reflect.Value, int) error
+	flatten = func(level reflect.Value, index int) error {
+		if level.Len() != int(input.dimensions[index].Length) {
+			return fmt.Errorf("%s.%s: array dimensions must have equal, positive lengths", query, column)
+		}
+		for item := 0; item < level.Len(); item++ {
+			if index == depth-1 {
+				input.flat = append(input.flat, level.Index(item).Interface().(T))
+			} else if err := flatten(level.Index(item), index+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := flatten(array, 0); err != nil {
+		return nil, err
+	}
+	return input, nil
+}
+
+type multidimensionalInput[T any] struct {
+	dimensions []pgtype.ArrayDimension
+	flat       []T
+}
+
+func (a multidimensionalInput[T]) Dimensions() []pgtype.ArrayDimension { return a.dimensions }
+func (a multidimensionalInput[T]) Index(index int) any                 { return a.flat[index] }
+func (a multidimensionalInput[T]) IndexType() any {
+	var element T
+	return element
 }
 
 type arrayDimensionTarget[T any] struct {

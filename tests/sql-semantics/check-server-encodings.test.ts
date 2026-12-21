@@ -214,6 +214,14 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
         join(root, 'go', label, 'public', 'encodings_test.go'),
         `package public
 import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
 func TestEncodings(t *testing.T) {
   inputs := map[string]string{
     "ascii": "hello",
@@ -232,7 +240,7 @@ func TestEncodings(t *testing.T) {
     checks, err := EvaluatePublicEncNotesChecks(PublicEncNotesCheckInput{
       T: pgsid.KnownCheckValue(v),
       N: pgsid.KnownCheckValue(v),
-      Ts: pgsid.KnownCheckValue([]string{"ok", v}),
+      Ts: pgsid.KnownCheckValue(elements([]string{"ok", v})),
     })
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {
@@ -414,8 +422,8 @@ func (f *fakeExec) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 
 func probe(note, tag string, n int32) map[string]any {
   exec := &fakeExec{}
-  box := schema.TagBox{Tag: &tag}
-  err := New(exec).InsertItem(context.Background(), InsertItemParams{Id: 1, Note: &note, Box: &box, N: &n})
+  box := schema.TagBox{Tag: pgsid.NullFromPtr(&tag)}
+  err := New(exec).InsertItem(context.Background(), InsertItemParams{Id: 1, Note: pgsid.NullFromPtr(&note), Box: pgsid.NullFromPtr(&box), N: pgsid.NullFromPtr(&n)})
   if err == nil { return map[string]any{"sent": exec.sent, "code": nil, "message": nil} }
   var code, msg string
   var sqlErr *pgsid.SQLError

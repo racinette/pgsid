@@ -24,6 +24,6 @@ func (q *Queries) UpdateDocument(ctx context.Context, params UpdateDocumentParam
 		return UpdateDocumentRow{}, err
 	}
 	var row UpdateDocumentRow
-	err = q.db.QueryRow(ctx, UpdateDocumentSQL, jsonInput1).Scan(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "UpdateDocument", "payload", false))
+	err = q.db.QueryRow(ctx, UpdateDocumentSQL, jsonInput1).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "UpdateDocument", "payload", false)))
 	return row, err
 }

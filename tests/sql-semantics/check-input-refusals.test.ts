@@ -176,11 +176,19 @@ it('refuses text holding a NUL byte as the server does in every target, where th
         join(root, 'go', label, 'public', 'refusals_test.go'),
         `package public
 import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
 func TestRefusals(t *testing.T) {
   results := map[string]map[string]any{}
   for name, value := range map[string]string{"ascii": "a\\x00b", "wide": "\\u00e9\\x00", "plain": "\\u00e9"} {
     text, other := value, "ok"
-    checks, err := EvaluatePublicNulTextChecks(PublicNulTextCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue([]string{other, text})})
+    checks, err := EvaluatePublicNulTextChecks(PublicNulTextCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue(elements([]string{other, text}))})
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {
       // Each result in the shape of the TypeScript one it is compared with.

@@ -230,11 +230,19 @@ it('gives the server message for refused bytes in Go', async () => {
     join(package_, 'messages_test.go'),
     `package public
 import ("encoding/json";"os";"strings";"testing";pgsid "github.com/racinette/pgsid/go")
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
 func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {
     text, one := item.text, int32(1)
-    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue([]string{"ok", text}), P: pgsid.KnownCheckValue(Pair{N: &one, T: &text})}
+    input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue(elements([]string{"ok", text})), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
       document, err := pgsid.JSONText[any]("\\"" + text + "\\"")

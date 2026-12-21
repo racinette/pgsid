@@ -82,7 +82,7 @@ func TestDomainParameters(t *testing.T) {
 		{"infinite interval", 1, nil, &infinite, "unsent"},
 	} {
 		number := c.number
-		value := public.Numbered{Number: &number, Area: c.area, Span: c.span}
+		value := public.Numbered{Number: pgsid.NullFromPtr(&number), Area: pgsid.NullFromPtr(c.area), Span: pgsid.NullFromPtr(c.span)}
 		_, err := conn.Exec(ctx, "INSERT INTO people (id, mail) VALUES ($1, $2)", int32(1), value)
 		var pgErr *pgconn.PgError
 		got := "stored"
@@ -95,8 +95,8 @@ func TestDomainParameters(t *testing.T) {
 			t.Errorf("%s: the server and pgx give %s (%v), not %s", c.name, got, err, c.server)
 		}
 		for parameter, send := range map[string]func(*Queries) error{
-			"mail": func(q *Queries) error { return q.InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: &value}) },
-			"$2": func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: 1, Param2: &value}) },
+			"mail": func(q *Queries) error { return q.InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&value)}) },
+			"$2": func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: 1, Param2: pgsid.NullFromPtr(&value)}) },
 		} {
 			db := &counting{DBTX: conn}
 			err := send(New(db))
@@ -119,13 +119,13 @@ func TestDomainParameters(t *testing.T) {
 	// A value the base type reads meets the domain's check, as before.
 	number := int32(0)
 	db := &counting{DBTX: conn}
-	err = New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: &public.Numbered{Number: &number}})
+	err = New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&public.Numbered{Number: pgsid.NullFromPtr(&number)})})
 	var violation *pgsid.CheckViolation
 	if !errors.As(err, &violation) || violation.Constraint() != "numbered_check" || db.sent != 0 {
 		t.Errorf("failing check: %T %v, sent %d", err, err, db.sent)
 	}
 	number = 1
-	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: &public.Numbered{Number: &number}}); err != nil || db.sent != 1 {
+	if err := New(db).InsertPerson(ctx, InsertPersonParams{Id: 1, Mail: pgsid.NullFromPtr(&public.Numbered{Number: pgsid.NullFromPtr(&number)})}); err != nil || db.sent != 1 {
 		t.Errorf("passing check: %v, sent %d", err, db.sent)
 	}
 }

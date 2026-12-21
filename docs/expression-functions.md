@@ -95,9 +95,10 @@ the expression reaches from the catalog row the generator read: enums, domains
 over their base types, arrays, composites by their fields, ranges and
 multiranges. A built-in type the driver has no codec for is registered as
 text, as the driver registers its own text-only types, and its value passes
-through the Go type's own text reading and writing. A value its Go type cannot
-hold, such as an array with a NULL element read into a slice of values, fails
-with the driver's error, as reading the query's column would.
+through the Go type's own text reading and writing. An array's elements and a
+composite's fields lie in the null wrapper, so a NULL among them is read as
+one. A value its Go type cannot hold fails with the driver's error, as reading
+the query's column would.
 
 The expression is computed as the server computes it under its generic plan,
 the plan made without the parameters' values: the function holds for every

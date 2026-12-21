@@ -4,6 +4,7 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	pgsid "github.com/racinette/pgsid/go"
@@ -16,7 +17,7 @@ type ListEventsParams struct {
 type ListEventsRow struct {
 	Id      public.EventId                       `db:"id"`
 	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Note    *string                              `db:"note"`
+	Note    pgsid.Null[string]                   `db:"note"`
 }
 
 func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
@@ -28,7 +29,7 @@ func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
 	items := make([]ListEventsRow, 0)
 	for rows.Next() {
 		var row ListEventsRow
-		if err := rows.Scan(&row.Id, &row.Payload, &row.Note); err != nil {
+		if err := rows.Scan(pgsidpgx.ScanTargets(&row.Id, &row.Payload, pgsidpgx.Nullable(&row.Note))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

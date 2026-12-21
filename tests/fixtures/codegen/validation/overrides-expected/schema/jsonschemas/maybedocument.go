@@ -2,13 +2,35 @@
 
 package jsonschemas
 
-import validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+import (
+	json "encoding/json"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+	pgsid "github.com/racinette/pgsid/go/null"
+)
 
-type MaybeDocument *MaybeDocumentValue
-type MaybeDocumentValue struct {
-	Value *int64 `json:"value,omitempty"`
+type MaybeDocument pgsid.Null[MaybeDocumentValue]
+
+func (value MaybeDocument) MarshalJSON() ([]byte, error) {
+	return pgsid.Null[MaybeDocumentValue](value).MarshalJSON()
+}
+func (value *MaybeDocument) UnmarshalJSON(data []byte) error {
+	return (*pgsid.Null[MaybeDocumentValue])(value).UnmarshalJSON(data)
 }
 
+type MaybeDocumentValue struct {
+	Value pgsid.Undefined[int64] `json:"value,omitzero"`
+}
+
+func (value *MaybeDocumentValue) UnmarshalJSON(data []byte) error {
+	type decoded MaybeDocumentValue
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = MaybeDocumentValue(next)
+	return nil
+}
 func ValidateMaybeDocument(value any) error {
 	return validation.ValidateValue(value, "pgsid:///jsonschemas/MaybeDocument.json#")
 }

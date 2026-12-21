@@ -266,8 +266,8 @@ ${answers.join('\n')}
 		}
 	}
 	for name, short := range map[string]bool{"Ann": true, "Anna": false} {
-		value, failure := expressions.IsShort(expressions.IsShortParams{Name: &name})
-		if failure != nil || value == nil || *value != short {
+		value, failure := expressions.IsShort(expressions.IsShortParams{Name: pgsid.NullFromPtr(&name)})
+		if failure != nil || !value.Valid || value.V != short {
 			t.Errorf("IsShort %s: %v %v", name, value, failure)
 		}
 	}

@@ -16,7 +16,6 @@ import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { go, type GoExpression } from './ast.js'
 import {
-  goJsonNulls,
   nullStruct,
   goNullsImportPath,
   hasNullStruct,
@@ -238,7 +237,7 @@ export function resolveGoPgType(
   if (mapping) {
     const resolved = mapped(mapping)
     return array
-      ? arrayType(resolved, config, dimensions ?? 1, dimensions !== undefined, context)
+      ? arrayType(resolved, dimensions ?? 1, dimensions !== undefined, context)
       : resolved
   }
   const named = (item: { schema: string; name: string }) =>
@@ -298,20 +297,16 @@ export function resolveGoPgType(
   } else {
     resolved = mapped(defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' })
   }
-  return array
-    ? arrayType(resolved, config, dimensions ?? 1, dimensions !== undefined, context)
-    : resolved
+  return array ? arrayType(resolved, dimensions ?? 1, dimensions !== undefined, context) : resolved
 }
 
 function arrayType(
   resolved: ResolvedGoType,
-  config: Config,
   dimensions: number | readonly number[],
   explicit: boolean,
   context: GoTypeContext | undefined,
 ): ResolvedGoType {
-  const element =
-    config.sql.codegen?.go?.nulls === 'structs' ? nullStruct('Null', resolved.type) : resolved.type
+  const element = nullStruct('Null', resolved.type)
   if (typeof dimensions !== 'number') {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(
@@ -410,11 +405,7 @@ export function resolveGoValueType(
   ) {
     if (lineage.alternatives.every((alternative) => alternative.representation === 'text'))
       return { type: go.ident('string'), imports: [] }
-    const types = createGoJsonSchemaTypes(
-      root.document,
-      goName(root.schemaName),
-      goJsonNulls(config),
-    )
+    const types = createGoJsonSchemaTypes(root.document, goName(root.schemaName))
     const imports: GoTypeImport[] = []
     const candidates = lineage.alternatives.map((alternative) => {
       if (alternative.representation === 'text') return go.ident('string')
@@ -447,33 +438,15 @@ export function resolveGoValueType(
     : null
 }
 
-export const nullableGoType = (
-  type: GoExpression,
-  notNull: boolean,
-  config?: Config,
-): GoExpression =>
-  notNull
-    ? type
-    : config?.sql.codegen?.go?.nulls === 'structs'
-      ? nullStruct('Null', type)
-      : isNilable(type)
-        ? type
-        : go.pointer(type)
+export const nullableGoType = (type: GoExpression, notNull: boolean): GoExpression =>
+  notNull ? type : nullStruct('Null', type)
 
 // A value of a type as the value of that type made nullable, as nullableGoType makes it.
-export const nullableGoValue = (
-  value: GoExpression,
-  type: GoExpression,
-  config?: Config,
-): GoExpression =>
-  config?.sql.codegen?.go?.nulls === 'structs'
-    ? go.composite(nullStruct('Null', type), [
-        go.keyValue('V', value),
-        go.keyValue('Valid', go.ident('true')),
-      ])
-    : isNilable(type)
-      ? value
-      : go.address(value)
+export const nullableGoValue = (value: GoExpression, type: GoExpression): GoExpression =>
+  go.composite(nullStruct('Null', type), [
+    go.keyValue('V', value),
+    go.keyValue('Valid', go.ident('true')),
+  ])
 
 // A read of a table reads every row of its inheritance tree, which holds a column NOT NULL only
 // where every relation of the tree does.
@@ -504,12 +477,10 @@ export const storedGoDomainNotNull = (domain: DomainInfo, catalog: CatalogSnapsh
 
 export const addGoNullImport = (
   imports: GoTypeImport[],
-  config: Config,
   context?: GoTypeContext,
   type?: GoExpression,
 ): void => {
   if (type && !hasNullStruct(type)) return
-  if (config.sql.codegen?.go?.nulls !== 'structs' && goJsonNulls(config) !== 'structs') return
   if (!context?.nullsImportPath)
     throw new GoValuePackageError('Go struct nulls require an import path context')
   imports.push({ path: goRuntimeModule, as: 'pgsid' })
@@ -545,13 +516,6 @@ const directColumn = (value: ValueLineage): DatabaseColumn | null =>
 
 const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`
-
-const isNilable = (type: GoExpression): boolean =>
-  type.kind === 'pointer' ||
-  type.kind === 'slice' ||
-  type.kind === 'map' ||
-  type.kind === 'interface' ||
-  goArrayUnion(type) !== null
 
 // The name of the pgsid interface an array of several declared dimension counts takes.
 export const goArrayUnionName = (dimensions: readonly number[]): string =>

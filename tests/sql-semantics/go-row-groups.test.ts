@@ -174,27 +174,27 @@ func TestDiscriminants(t *testing.T) {
 	if payments[0].Payments != (ListPaymentsPaymentsPaid{PaidAt: day(2026, 1, 2)}) || payments[2].Payments != (ListPaymentsPaymentsOther{Kind: public.PayKindRefunded}) {
 		t.Errorf("payments read as %#v", payments)
 	}
-	email, err := q.GetContact(ctx, GetContactParams{Id: pointer(int32(1))})
+	email, err := q.GetContact(ctx, GetContactParams{Id: pgsid.NullFromPtr(pointer(int32(1)))})
 	if err != nil || email.Contacts != (GetContactContactsEmail{Email: "a@x"}) {
 		t.Errorf("contact 1 read as %#v, %v", email, err)
 	}
-	phone, err := q.GetContact(ctx, GetContactParams{Id: pointer(int32(2))})
+	phone, err := q.GetContact(ctx, GetContactParams{Id: pgsid.NullFromPtr(pointer(int32(2)))})
 	if err != nil || phone.Contacts != (GetContactContactsPhone{Phone: "555"}) {
 		t.Errorf("contact 2 read as %#v, %v", phone, err)
 	}
-	banned, err := q.GetLevel(ctx, GetLevelParams{Id: pointer(int32(1))})
+	banned, err := q.GetLevel(ctx, GetLevelParams{Id: pgsid.NullFromPtr(pointer(int32(1)))})
 	if err != nil || banned.Levels != (GetLevelLevelsLevelMinus1{Reason: "banned"}) {
 		t.Errorf("level 1 read as %#v, %v", banned, err)
 	}
-	other, err := q.GetLevel(ctx, GetLevelParams{Id: pointer(int32(2))})
+	other, err := q.GetLevel(ctx, GetLevelParams{Id: pgsid.NullFromPtr(pointer(int32(2)))})
 	if err != nil || other.Levels != (GetLevelLevelsOther{Level: 3}) {
 		t.Errorf("level 2 read as %#v, %v", other, err)
 	}
-	active, err := q.GetFlag(ctx, GetFlagParams{Id: pointer(int32(1))})
+	active, err := q.GetFlag(ctx, GetFlagParams{Id: pgsid.NullFromPtr(pointer(int32(1)))})
 	if err != nil || active.Flags != (GetFlagFlagsActiveTrue{Since: day(2026, 1, 1)}) {
 		t.Errorf("flag 1 read as %#v, %v", active, err)
 	}
-	inactive, err := q.GetFlag(ctx, GetFlagParams{Id: pointer(int32(2))})
+	inactive, err := q.GetFlag(ctx, GetFlagParams{Id: pgsid.NullFromPtr(pointer(int32(2)))})
 	if err != nil || inactive.Flags != (GetFlagFlagsActiveFalse{}) {
 		t.Errorf("flag 2 read as %#v, %v", inactive, err)
 	}

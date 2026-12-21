@@ -16,30 +16,30 @@ const EventStateDone EventState = "done"
 type EventId int64
 type DefaultEventId EventId
 type EventMetadata struct {
-	Source     *string        `db:"source"`
-	Confidence *pgsid.Numeric `db:"confidence"`
+	Source     pgsid.Null[string]        `db:"source"`
+	Confidence pgsid.Null[pgsid.Numeric] `db:"confidence"`
 }
 type Accounts struct {
 	Id          int64  `db:"id"`
 	DisplayName string `db:"display_name"`
 }
 type Events struct {
-	Id        EventId                              `db:"id"`
-	DefaultId DefaultEventId                       `db:"default_id"`
-	AccountId *int64                               `db:"account_id"`
-	State     EventState                           `db:"state"`
-	States    []EventState                         `db:"states"`
-	Payload   pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Audit     *pgsid.JSON[jsonschemas.EventAudit]  `db:"audit"`
-	Metadata  *EventMetadata                       `db:"metadata"`
-	Note      *string                              `db:"note"`
-	CreatedAt pgsid.Timestamptz                    `db:"created_at"`
+	Id        EventId                                        `db:"id"`
+	DefaultId DefaultEventId                                 `db:"default_id"`
+	AccountId pgsid.Null[int64]                              `db:"account_id"`
+	State     EventState                                     `db:"state"`
+	States    pgsid.Null[[]pgsid.Null[EventState]]           `db:"states"`
+	Payload   pgsid.JSON[jsonschemas.EventPayload]           `db:"payload"`
+	Audit     pgsid.Null[pgsid.JSON[jsonschemas.EventAudit]] `db:"audit"`
+	Metadata  pgsid.Null[EventMetadata]                      `db:"metadata"`
+	Note      pgsid.Null[string]                             `db:"note"`
+	CreatedAt pgsid.Timestamptz                              `db:"created_at"`
 }
 type EventDetails struct {
-	Id          EventId                                    `db:"id"`
-	Actor       *pgsid.JSON[jsonschemas.EventPayloadActor] `db:"actor"`
-	AccountId   *int64                                     `db:"account_id"`
-	DisplayName *string                                    `db:"display_name"`
+	Id          EventId                                               `db:"id"`
+	Actor       pgsid.Null[pgsid.JSON[jsonschemas.EventPayloadActor]] `db:"actor"`
+	AccountId   pgsid.Null[int64]                                     `db:"account_id"`
+	DisplayName pgsid.Null[string]                                    `db:"display_name"`
 }
 type EventTotals struct {
 	State EventState `db:"state"`

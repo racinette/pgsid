@@ -2,22 +2,48 @@
 
 package jsonschemas
 
-import validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+import (
+	json "encoding/json"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
+	pgsid "github.com/racinette/pgsid/go/null"
+)
 
 type Document struct {
-	Id    int64        `json:"id"`
-	Name  string       `json:"name"`
-	Flags []string     `json:"flags"`
-	Node  DocumentNode `json:"node"`
-	Mode  string       `json:"mode"`
-	Extra *string      `json:"extra,omitempty"`
-	Count *int64       `json:"count,omitempty"`
-}
-type DocumentNode struct {
-	Id   int64         `json:"id"`
-	Next *DocumentNode `json:"next,omitempty"`
+	Id    int64                   `json:"id"`
+	Name  string                  `json:"name"`
+	Flags []string                `json:"flags"`
+	Node  DocumentNode            `json:"node"`
+	Mode  string                  `json:"mode"`
+	Extra pgsid.Undefined[string] `json:"extra,omitzero"`
+	Count pgsid.Undefined[int64]  `json:"count,omitzero"`
 }
 
+func (value *Document) UnmarshalJSON(data []byte) error {
+	type decoded Document
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = Document(next)
+	return nil
+}
+
+type DocumentNode struct {
+	Id   int64                          `json:"id"`
+	Next pgsid.Undefined[*DocumentNode] `json:"next,omitzero"`
+}
+
+func (value *DocumentNode) UnmarshalJSON(data []byte) error {
+	type decoded DocumentNode
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = DocumentNode(next)
+	return nil
+}
 func ValidateDocument(value any) error {
 	return validation.ValidateValue(value, "pgsid:///jsonschemas/Document.json#")
 }

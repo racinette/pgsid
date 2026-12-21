@@ -48,6 +48,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
+
 func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
 	if err != nil {
@@ -113,19 +128,19 @@ func TestRangeRoundTrip(t *testing.T) {
 	}{
 		{InsertSpanParams{
 			Id:        1,
-			Ints:      pointer(ints(pgsid.Inclusive[int32](1), pgsid.Inclusive[int32](9))),
-			Bigs:      pointer(pgsid.RangeOf(pgsid.Unbounded[int64](), pgsid.Exclusive[int64](math.MaxInt64))),
-			Exact:     pointer(pgsid.RangeOf(pgsid.Inclusive(numeric("1.50")), pgsid.Unbounded[pgsid.Numeric]())),
-			Days:      pointer(pgsid.RangeOf(pgsid.Exclusive(day(2026, 1, 1)), pgsid.Inclusive(day(2026, 1, 31)))),
-			Local:     pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.TimestampNegInfinity), pgsid.Exclusive(pgsid.TimestampOf(time.Date(2026, 1, 1, 12, 0, 0, 1000, time.UTC))))),
-			Instant:   pointer(pgsid.RangeOf(pgsid.Exclusive(pgsid.TimestamptzOf(time.Unix(0, 0))), pgsid.Inclusive(pgsid.TimestamptzInfinity))),
-			Floats:    pointer(pgsid.RangeOf(pgsid.Inclusive(-0.5), pgsid.Exclusive(math.Inf(1)))),
-			Short:     pointer(ints(pgsid.Exclusive[int32](math.MinInt32), pgsid.Unbounded[int32]())),
-			Words:     pointer(pgsid.RangeOf(pgsid.Inclusive(""), pgsid.Exclusive("a \\"quoted\\", \\\\ (value)"))),
-			Many:      pointer(pgsid.Multirange[int32]{ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](3)), ints(pgsid.Inclusive[int32](2), pgsid.Exclusive[int32](6)), pgsid.EmptyRange[int32]()}),
-			ManyDays:  pointer(pgsid.Multirange[pgsid.Date]{}),
-			FloatMany: pointer[pgsid.Multirange[float64]](nil),
-			List:      []pgsid.Range[int32]{pgsid.EmptyRange[int32](), {}, ints(pgsid.Exclusive[int32](0), pgsid.Inclusive[int32](0))},
+			Ints:      pgsid.NullFromPtr(pointer(ints(pgsid.Inclusive[int32](1), pgsid.Inclusive[int32](9)))),
+			Bigs:      pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Unbounded[int64](), pgsid.Exclusive[int64](math.MaxInt64)))),
+			Exact:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(numeric("1.50")), pgsid.Unbounded[pgsid.Numeric]()))),
+			Days:      pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Exclusive(day(2026, 1, 1)), pgsid.Inclusive(day(2026, 1, 31))))),
+			Local:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.TimestampNegInfinity), pgsid.Exclusive(pgsid.TimestampOf(time.Date(2026, 1, 1, 12, 0, 0, 1000, time.UTC)))))),
+			Instant:   pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Exclusive(pgsid.TimestamptzOf(time.Unix(0, 0))), pgsid.Inclusive(pgsid.TimestamptzInfinity)))),
+			Floats:    pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(-0.5), pgsid.Exclusive(math.Inf(1))))),
+			Short:     pgsid.NullFromPtr(pointer(ints(pgsid.Exclusive[int32](math.MinInt32), pgsid.Unbounded[int32]()))),
+			Words:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(""), pgsid.Exclusive("a \\"quoted\\", \\\\ (value)")))),
+			Many:      pgsid.NullFromPtr(pointer(pgsid.Multirange[int32]{ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](3)), ints(pgsid.Inclusive[int32](2), pgsid.Exclusive[int32](6)), pgsid.EmptyRange[int32]()})),
+			ManyDays:  pgsid.NullFromPtr(pointer(pgsid.Multirange[pgsid.Date]{})),
+			FloatMany: pgsid.NullFromPtr(pointer[pgsid.Multirange[float64]](nil)),
+			List:      array([]pgsid.Range[int32]{pgsid.EmptyRange[int32](), {}, ints(pgsid.Exclusive[int32](0), pgsid.Inclusive[int32](0))}),
 			Required:  pgsid.Range[int32]{},
 		}, [14]*string{
 			text("[1,10)"), text("(,9223372036854775807)"), text("[1.50,)"), text("[2026-01-02,2026-02-01)"),
@@ -135,10 +150,10 @@ func TestRangeRoundTrip(t *testing.T) {
 		}},
 		{InsertSpanParams{
 			Id:       2,
-			Ints:     pointer(pgsid.EmptyRange[int32]()),
-			Days:     pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.DateNegInfinity), pgsid.Inclusive(pgsid.DateInfinity))),
-			Instant:  pointer(pgsid.RangeOf(pgsid.Unbounded[pgsid.Timestamptz](), pgsid.Unbounded[pgsid.Timestamptz]())),
-			List:     []pgsid.Range[int32]{},
+			Ints:     pgsid.NullFromPtr(pointer(pgsid.EmptyRange[int32]())),
+			Days:     pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Inclusive(pgsid.DateNegInfinity), pgsid.Inclusive(pgsid.DateInfinity)))),
+			Instant:  pgsid.NullFromPtr(pointer(pgsid.RangeOf(pgsid.Unbounded[pgsid.Timestamptz](), pgsid.Unbounded[pgsid.Timestamptz]()))),
+			List:     array([]pgsid.Range[int32]{}),
 			Required: pgsid.EmptyRange[int32](),
 		}, [14]*string{
 			text("empty"), nil, nil, text("[-infinity,infinity]"), nil, text("(,)"), nil, nil, nil, nil, nil, nil, text("{}"), text("empty"),
@@ -154,7 +169,7 @@ func TestRangeRoundTrip(t *testing.T) {
 				t.Errorf("%d: column %d stored %v, want %v", c.params.Id, i, show(texts)[i], show(c.texts)[i])
 			}
 		}
-		row, err := queries.GetSpan(ctx, GetSpanParams{Id: &c.params.Id})
+		row, err := queries.GetSpan(ctx, GetSpanParams{Id: pgsid.NullFromPtr(&c.params.Id)})
 		if err != nil {
 			t.Fatalf("%d: %v", c.params.Id, err)
 		}
@@ -193,28 +208,28 @@ func TestRangeRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	row, err := queries.GetSpan(ctx, GetSpanParams{Id: pointer(int32(1))})
+	row, err := queries.GetSpan(ctx, GetSpanParams{Id: pgsid.NullFromPtr(pointer(int32(1)))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Reads are the server's canonical form.
-	if *row.Ints != ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10)) || *row.Short != ints(pgsid.Inclusive[int32](math.MinInt32+1), pgsid.Unbounded[int32]()) {
-		t.Errorf("canonical ranges read as %v %v", *row.Ints, *row.Short)
+	if row.Ints.V != ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10)) || row.Short.V != ints(pgsid.Inclusive[int32](math.MinInt32+1), pgsid.Unbounded[int32]()) {
+		t.Errorf("canonical ranges read as %v %v", row.Ints.V, row.Short.V)
 	}
-	if len(*row.Many) != 1 || (*row.Many)[0] != ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](6)) {
-		t.Errorf("multirange read as %v", *row.Many)
+	if len(row.Many.V) != 1 || (row.Many.V)[0] != ints(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](6)) {
+		t.Errorf("multirange read as %v", row.Many.V)
 	}
-	if len(row.List) != 3 || !row.List[0].IsEmpty() || row.List[1] != (pgsid.Range[int32]{}) || !row.List[2].IsEmpty() {
+	if len(row.List.V) != 3 || !row.List.V[0].V.IsEmpty() || row.List.V[1].V != (pgsid.Range[int32]{}) || !row.List.V[2].V.IsEmpty() {
 		t.Errorf("list read as %v", row.List)
 	}
-	if row.FloatMany == nil || *row.FloatMany == nil || len(*row.FloatMany) != 0 {
+	if !row.FloatMany.Valid || row.FloatMany.V == nil || len(row.FloatMany.V) != 0 {
 		t.Errorf("an empty multirange read as %v", row.FloatMany)
 	}
-	if lower, ok := row.Local.Lower().Value(); !ok || lower.Infinity() != -1 || !row.Local.Lower().Inclusive() {
-		t.Errorf("an infinite bound read as %v", row.Local.Lower())
+	if lower, ok := row.Local.V.Lower().Value(); !ok || lower.Infinity() != -1 || !row.Local.V.Lower().Inclusive() {
+		t.Errorf("an infinite bound read as %v", row.Local.V.Lower())
 	}
-	if value, ok := row.Bigs.Lower().Value(); ok || value != 0 || row.Bigs.Lower().Inclusive() {
-		t.Errorf("an unbounded end read as %v", row.Bigs.Lower())
+	if value, ok := row.Bigs.V.Lower().Value(); ok || value != 0 || row.Bigs.V.Lower().Inclusive() {
+		t.Errorf("an unbounded end read as %v", row.Bigs.V.Lower())
 	}
 }
 

@@ -428,6 +428,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 func fmtFailure(f pgsid.CheckValidationFailure) string {
 	if f == nil { return "undecided" }
 	var sql *pgsid.SQLError
@@ -478,10 +486,10 @@ func TestUnreadValidatorInputs(t *testing.T) {
 		S: pgsid.KnownCheckValue("ok"), D: pgsid.KnownCheckValue(Dpos(5)), T: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
 	check("containerFail", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: pgsid.KnownCheckValue([]Dpos{1, -1}), K: pgsid.KnownCheckValue(int32(-1)),
+		Xs: pgsid.KnownCheckValue(elements([]Dpos{1, -1})), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(domainPos)})
 	check("containerOk", fmtFailure(ValidatePublicUnreadContainerChecks(PublicUnreadContainerCheckInput{
-		Xs: pgsid.KnownCheckValue([]Dpos{1, 2}), K: pgsid.KnownCheckValue(int32(-1)),
+		Xs: pgsid.KnownCheckValue(elements([]Dpos{1, 2})), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_container'))})
 	check("nnDomNull", fmtFailure(ValidatePublicUnreadNnDomChecks(PublicUnreadNnDomCheckInput{
 		X: pgsid.NullCheckValue[NnInt](), Y: pgsid.KnownCheckValue(NnDef(1)), K: pgsid.KnownCheckValue(int32(-1)),

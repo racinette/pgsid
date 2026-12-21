@@ -149,6 +149,7 @@ func TestParseErrorMessages(t *testing.T) {
 const goQueries = `package rows
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"errors"
 	"testing"
@@ -182,9 +183,9 @@ func TestRows(t *testing.T) {
 		}
 	}
 	db := &recordingDB{}
-	expect("a table's check", New(db).InsertFolded(context.Background(), InsertFoldedParams{N: pointer(int32(5))}), db, "${code}", ${JSON.stringify(failure)})
+	expect("a table's check", New(db).InsertFolded(context.Background(), InsertFoldedParams{N: pgsid.NullFromPtr(pointer(int32(5)))}), db, "${code}", ${JSON.stringify(failure)})
 	db = &recordingDB{}
-	expect("a domain's check", New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pointer(public.Small(5))}), db, "${code}", ${JSON.stringify(failure)})
+	expect("a domain's check", New(db).InsertDomained(context.Background(), InsertDomainedParams{D: pgsid.NullFromPtr(pointer(public.Small(5)))}), db, "${code}", ${JSON.stringify(failure)})
 }
 `
 

@@ -61,6 +61,7 @@ func TestMessages(t *testing.T) {
 const goExecutor = `package rows
 
 import (
+	pgsid "github.com/racinette/pgsid/go"
 	"context"
 	"encoding/json"
 	"os"
@@ -85,8 +86,8 @@ func TestPrevalidation(t *testing.T) {
 	queries := New(db)
 	zero := int32(0)
 	document, err := json.Marshal(map[string]string{
-		"plain": queries.InsertPlain(context.Background(), InsertPlainParams{N: &zero}).Error(),
-		"odd":   queries.InsertOdd(context.Background(), InsertOddParams{N: &zero}).Error(),
+		"plain": queries.InsertPlain(context.Background(), InsertPlainParams{N: pgsid.NullFromPtr(&zero)}).Error(),
+		"odd":   queries.InsertOdd(context.Background(), InsertOddParams{N: pgsid.NullFromPtr(&zero)}).Error(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -73,6 +73,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 // One constraint's result for an input: true, false or NULL, or why it has none.
 func result(t *testing.T, input PublicMappedCheckInput, constraint string) string {
 	evaluations, err := EvaluatePublicMappedConstraints(input)
@@ -119,7 +127,7 @@ func TestMapped(t *testing.T) {
 		"total abc":  result(t, PublicMappedCheckInput{Id: id, Total: text("abc")}, "mapped_total_check"),
 		"total NULL": result(t, PublicMappedCheckInput{Id: id, Total: pgsid.NullCheckValue[string]()}, "mapped_total_check"),
 		"raw":        result(t, PublicMappedCheckInput{Id: id, Raw: bytes("5")}, "mapped_raw_check"),
-		"totals":     result(t, PublicMappedCheckInput{Id: id, Totals: pgsid.KnownCheckValue([]string{"1"})}, "mapped_totals_check"),
+		"totals":     result(t, PublicMappedCheckInput{Id: id, Totals: pgsid.KnownCheckValue(elements([]string{"1"}))}, "mapped_totals_check"),
 		"day":        result(t, PublicMappedCheckInput{Id: id, Day: pgsid.KnownCheckValue(day)}, "mapped_day_check"),
 		"spot (1,2)": result(t, PublicMappedCheckInput{Id: id, Spot: text("(1,2)")}, "mapped_spot_check"),
 		"spot (0,0)": result(t, PublicMappedCheckInput{Id: id, Spot: text(" ( 0 , 0 ) ")}, "mapped_spot_check"),

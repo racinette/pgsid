@@ -31,9 +31,7 @@ import { renderGoExpressionPackage } from './expression.js'
 import {
   goNullsImportPath,
   goNullsOutDir,
-  usesGoNullStructs,
   goValueArtifacts,
-  goJsonNulls,
   goArrayRuntimeFile,
   goCheckReadingDirectory,
   goCheckReadingImportPath,
@@ -48,12 +46,7 @@ import {
   runtimeGoJsonSchemas,
   goJsonSchemasImportPath,
 } from './jsonschemas.js'
-import {
-  createGoTypeContext,
-  localGoTypeContext,
-  type GoTypeContext,
-  type GoValueTypes,
-} from './type-mapping.js'
+import { createGoTypeContext, type GoTypeContext, type GoValueTypes } from './type-mapping.js'
 import {
   goValueTypesUse,
   renderGoSchemaArtifacts,
@@ -266,9 +259,7 @@ export function createGoCodegenTarget(
           ? goNullsImportPath(schemaImportPath)
           : `${rootImportPath}/pgsid`
         const localContext = createGoTypeContext(rootImportPath, config)
-        const outsideContext = usesGoNullStructs(config)
-          ? localContext
-          : localGoTypeContext(localContext)
+        const outsideContext = localContext
         // Without a schema output a domain is written as its base type, as a query's is, and the
         // project's package declares the enums and composites the package names.
         const types = valueTypes()
@@ -417,10 +408,7 @@ export function createGoCodegenTarget(
                     {
                       kind: 'helpers',
                       path: helper.path,
-                      content: renderGoExecutorInterface(
-                        options.catalog,
-                        target.nulls === 'structs',
-                      ),
+                      content: renderGoExecutorInterface(options.catalog),
                     },
                     ...(goRegisteredTypeNames(options.catalog).length
                       ? [
@@ -469,7 +457,6 @@ export function createGoCodegenTarget(
                           schemas,
                           join(dirname(dirname(dirname(helper.path))), 'jsonschemas'),
                           {
-                            nulls: goJsonNulls(config),
                             nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
                             validationNames: runtimeGoJsonSchemas(config),
                             validationImportPath: `${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/jsonschemas/pgsid`,
@@ -588,10 +575,7 @@ export function createGoCodegenTarget(
       const helperContext = helper
         ? createGoTypeContext(helper.importPath.replace(/\/pgsid\/pgx$/u, ''), config)
         : undefined
-      const outsideContext =
-        usesGoNullStructs(config) || referencedGoJsonSchemas(config).length > 0
-          ? helperContext
-          : localGoTypeContext(helperContext)
+      const outsideContext = helperContext
       const types = helper ? valueTypes() : undefined
       const queryContext =
         typeContext ??
@@ -663,7 +647,6 @@ export function createGoCodegenTarget(
                   content: renderGoExecutorBundle(
                     target.package ?? goPackageName(basename(directory)),
                     helpers.get(routeRoot!)!.importPath,
-                    target.nulls === 'structs',
                   ),
                 },
               ]

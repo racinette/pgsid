@@ -13,7 +13,6 @@ export interface GoRowGroupColumns {
   /** The column's type when set. */
   set: readonly GoExpression[]
   notNull: readonly boolean[]
-  structs: boolean
 }
 
 export interface GoRowGroupField {
@@ -48,16 +47,9 @@ export function renderGoRowGroups(
   }
   const local = (column: number) => go.ident(goRowGroupLocal(column))
   const nullable = (column: number) => !columns.notNull[column]
-  const isNull = (column: number): GoExpression =>
-    columns.structs
-      ? go.not(go.selector(local(column), 'Valid'))
-      : go.equal(local(column), go.ident('nil'))
+  const isNull = (column: number): GoExpression => go.not(go.selector(local(column), 'Valid'))
   const value = (column: number): GoExpression => {
-    if (!nullable(column)) return local(column)
-    if (columns.structs) return go.selector(local(column), 'V')
-    return columns.scanned[column]!.kind === 'pointer'
-      ? go.dereference(local(column))
-      : local(column)
+    return nullable(column) ? go.selector(local(column), 'V') : local(column)
   }
   const literal = (test: Extract<RowGroupTest, { kind: 'value' }>): GoExpression =>
     test.literal === 'string'

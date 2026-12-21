@@ -2,13 +2,41 @@
 
 package jsonschemas
 
+import (
+	json "encoding/json"
+	pgsid "github.com/racinette/pgsid/go/null"
+)
+
 type EventPayload struct {
-	Actor EventPayloadActor `json:"actor"`
-	Flags []string          `json:"flags"`
-	Score *float64          `json:"score,omitempty"`
-	Next  *EventPayload     `json:"next,omitempty"`
+	Actor EventPayloadActor              `json:"actor"`
+	Flags []string                       `json:"flags"`
+	Score pgsid.NullOrUndefined[float64] `json:"score,omitzero"`
+	Next  pgsid.Undefined[*EventPayload] `json:"next,omitzero"`
 }
+
+func (value *EventPayload) UnmarshalJSON(data []byte) error {
+	type decoded EventPayload
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = EventPayload(next)
+	return nil
+}
+
 type EventPayloadActor struct {
-	Id          int64   `json:"id"`
-	DisplayName *string `json:"displayName,omitempty"`
+	Id          int64                   `json:"id"`
+	DisplayName pgsid.Undefined[string] `json:"displayName,omitzero"`
+}
+
+func (value *EventPayloadActor) UnmarshalJSON(data []byte) error {
+	type decoded EventPayloadActor
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = EventPayloadActor(next)
+	return nil
 }

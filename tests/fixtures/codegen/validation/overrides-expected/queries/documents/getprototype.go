@@ -19,6 +19,6 @@ type GetPrototypeRow struct {
 
 func (q *Queries) GetPrototype(ctx context.Context) (GetPrototypeRow, error) {
 	var row GetPrototypeRow
-	err := q.db.QueryRow(ctx, GetPrototypeSQL).Scan(pgsidpgx.ValidatedJSON(&row.Proto, "pgsid:///jsonschemas/Document.json#", "GetPrototype", "__proto__", false))
+	err := q.db.QueryRow(ctx, GetPrototypeSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Proto, "pgsid:///jsonschemas/Document.json#", "GetPrototype", "__proto__", false)))
 	return row, err
 }

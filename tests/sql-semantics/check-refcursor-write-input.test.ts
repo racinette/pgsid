@@ -39,6 +39,7 @@ sql:
       join(root, 'generated/queries/cursors/cursor_input_test.go'),
       `package cursors
 import (
+ "reflect"
  "context"
  "errors"
  "strings"
@@ -49,6 +50,18 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsid.Value(nullable)) || reflect.DeepEqual(sent, pgsid.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type recordingCursorDB struct { pgsid.DBTX; arguments []any; calls int; failure error }
 func (db *recordingCursorDB) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag,error) {
  db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure
@@ -56,12 +69,12 @@ func (db *recordingCursorDB) Exec(ctx context.Context, sql string, arguments ...
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingCursorDB{};queries:=New(db)
  position:=strings.Repeat("a",256);domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
- params:=InsertCursorParams{Position:&position,DomainPosition:&domainPosition,Expected:&wire}
+ params:=InsertCursorParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertCursor(context.Background(),params);err!=nil {t.Fatal(err)}
- if db.calls!=1 || len(db.arguments)!=3 || db.arguments[0]!=params.Position || db.arguments[1]!=params.DomainPosition || db.arguments[2]!=params.Expected {t.Fatal("raw cursor parameters changed")}
- wrong:=[]byte("wrong");params.Expected=&wrong
+ if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], params.Position) || !same(db.arguments[1], params.DomainPosition) || !same(db.arguments[2], params.Expected) {t.Fatal("raw cursor parameters changed")}
+ wrong:=[]byte("wrong");params.Expected=values.NullFromPtr(&wrong)
  if err:=queries.InsertCursor(context.Background(),params);err==nil || db.calls!=1 {t.Fatal("portable wrong cursor wire reached database",err)}
- params.Expected=&wire;position=string([]byte{0})
+ params.Expected=values.NullFromPtr(&wire);position=string([]byte{0})
  db.failure=errors.New("database cursor encoding rejection")
  if err:=queries.InsertCursor(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2 {t.Fatal("database rejection lost",err)}
 }

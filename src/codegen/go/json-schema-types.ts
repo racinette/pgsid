@@ -2,7 +2,6 @@ import type { JsonSchemaDocument } from '../../config/schema.js'
 import { go, type GoExpression } from './ast.js'
 import { goTypeFromJsonSchema, type GoJsonSchemaOptions } from './json-schema.js'
 import { goName, assertUniqueGoNames } from './names.js'
-import type { GoNulls } from './nulls.js'
 
 export interface GoJsonSchemaTypeDeclaration {
   name: string
@@ -10,12 +9,8 @@ export interface GoJsonSchemaTypeDeclaration {
   type: GoExpression
 }
 
-export function createGoJsonSchemaTypes(
-  document: JsonSchemaDocument,
-  rootName: string,
-  nulls: GoNulls = 'pointers',
-) {
-  const plain = goTypeFromJsonSchema(document, { document, rootName, nulls })
+export function createGoJsonSchemaTypes(document: JsonSchemaDocument, rootName: string) {
+  const plain = goTypeFromJsonSchema(document, { document, rootName })
   const rootObjectName =
     plain.kind === 'struct' || plain.kind === 'map' ? rootName : `${rootName}Value`
   const objects = new Map<JsonSchemaDocument, GoJsonSchemaTypeDeclaration & { building: boolean }>()
@@ -23,7 +18,6 @@ export function createGoJsonSchemaTypes(
   const options: GoJsonSchemaOptions = {
     document,
     rootName,
-    nulls,
     objectType(schema, path, build) {
       const existing = objects.get(schema)
       if (existing)
@@ -71,7 +65,6 @@ export function createGoJsonSchemaTypes(
     resolve(schema: JsonSchemaDocument, reference: (name: string) => GoExpression) {
       return goTypeFromJsonSchema(schema, {
         document,
-        nulls,
         rootName,
         rootType: () => reference(rootName),
         objectType(value, _path, build) {

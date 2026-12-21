@@ -275,6 +275,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 // Each check's result as certain, unsupported or the database's, told by the failure's own type.
 func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 	results, err := EvaluatePublicKindsChecks(input)
@@ -300,11 +308,11 @@ func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 
 func TestKinds(t *testing.T) {
 	one := int32(1)
-	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue([]Code{"ab"}), Moods: pgsid.KnownCheckValue([]Mood{"calm"}), N: pgsid.KnownCheckValue(one)})
+	given := kinds(t, PublicKindsCheckInput{Codes: pgsid.KnownCheckValue(elements([]Code{"ab"})), Moods: pgsid.KnownCheckValue(elements([]Mood{"calm"})), N: pgsid.KnownCheckValue(one)})
 	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
 		t.Errorf("given: %v", given)
 	}
-	unlisted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue([]Mood{"calm", "sad"})})
+	unlisted := kinds(t, PublicKindsCheckInput{Moods: pgsid.KnownCheckValue(elements([]Mood{"calm", "sad"}))})
 	if unlisted["moods_present"] != "database" || unlisted["n_positive"] != "database" {
 		t.Errorf("unlisted label and omitted column: %v", unlisted)
 	}
@@ -389,6 +397,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map[string][2]any {
 	t.Helper()
 	results, err := evaluate()
@@ -406,7 +422,7 @@ func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map
 }
 
 func TestReasons(t *testing.T) {
-	calm := pgsid.KnownCheckValue([]Mood{"calm"})
+	calm := pgsid.KnownCheckValue(elements([]Mood{"calm"}))
 	omitted := func() ([]pgsid.CheckEvaluation, error) { return EvaluatePublicKindsChecks(PublicKindsCheckInput{Moods: calm}) }
 	if got := reasons(t, omitted)["n_positive"]; got[0] != ${JSON.stringify(omitted.message)} || len(got[1].([]string)) != 0 {
 		t.Errorf("omitted n: %v", got)

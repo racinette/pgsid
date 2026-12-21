@@ -45,6 +45,7 @@ sql:
       join(root, 'generated/queries/paths/jsonpath_input_test.go'),
       `package paths
 import (
+ "reflect"
  "context"
  "errors"
  "testing"
@@ -53,29 +54,41 @@ import (
  values "github.com/racinette/pgsid/go"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 type recordingPathDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingPathDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawPathAssignment(t *testing.T){
  db:=&recordingPathDB{};queries:=New(db);raw:="$.a";expected:="deliberately wrong"
- params:=InsertPathParams{Path:raw,Expected:&expected}
- if err:=queries.InsertPath(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
- if len(db.arguments)!=2||db.arguments[0]!=params.Path||db.arguments[1]!=params.Expected{t.Fatal("raw path parameters changed")}
- db.failure=&pgconn.PgError{Code:"42601",Message:"invalid path"};raw="(";params.Path=raw
- if err:=queries.InsertPath(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
+ given:=func() InsertPathParams { return InsertPathParams{Path:raw,Expected:values.NullFromPtr(&expected)} }
+ if err:=queries.InsertPath(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
+ if len(db.arguments)!=2||!same(db.arguments[0], given().Path)||!same(db.arguments[1], given().Expected){t.Fatal("raw path parameters changed")}
+ db.failure=&pgconn.PgError{Code:"42601",Message:"invalid path"};raw="("
+ if err:=queries.InsertPath(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestExplicitPathTextCast(t *testing.T){
  db:=&recordingPathDB{};queries:=New(db);source:="lax $";expected:="$";bypass:=false
- params:=InsertPathTextParams{Source:&source,Expected:&expected,Bypass:&bypass}
- if err:=queries.InsertPathText(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
+ given:=func() InsertPathTextParams { return InsertPathTextParams{Source:values.NullFromPtr(&source),Expected:values.NullFromPtr(&expected),Bypass:values.NullFromPtr(&bypass)} }
+ if err:=queries.InsertPathText(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
  for _,c:=range []struct{source,state string}{{"(","42601"},{"1e131072","22003"}}{
   source=c.source;input:=pgsidcheck.PublicPathTextWritesCheckInput{Source:values.KnownCheckValue(source),Expected:values.KnownCheckValue(expected),Bypass:values.KnownCheckValue(bypass)}
   result:=checksOf(pgsidcheck.EvaluatePublicPathTextWritesChecks(input))[0]
   _,failure:=result.Result();sql,_:=failure.(interface{SQLState() string})
   if sql==nil||sql.SQLState()!=c.state{t.Fatal("path cast error lost",c,result)}
-  before:=db.calls;if err:=queries.InsertPathText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}
-  bypass=true;if err:=queries.InsertPathText(context.Background(),params);err!=nil||db.calls!=before+1{t.Fatal("skipped cast failed",err)};bypass=false
+  before:=db.calls;if err:=queries.InsertPathText(context.Background(),given());err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}
+  bypass=true;if err:=queries.InsertPathText(context.Background(),given());err!=nil||db.calls!=before+1{t.Fatal("skipped cast failed",err)};bypass=false
  }
 }
 `,

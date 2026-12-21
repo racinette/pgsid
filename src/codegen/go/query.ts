@@ -99,15 +99,12 @@ export function renderGoQueryArtifacts(
     checkContext?: GoTypeContext
   } = {},
 ): GoQueryArtifacts {
-  if (options.executor && config.sql.codegen?.go?.nulls === 'structs') {
-    if (!options.helperImportPath)
-      throw new Error('Go struct null executors require a helper import path')
-  }
+  if (options.executor && !options.helperImportPath)
+    throw new Error('Go executors require a helper import path')
   const diagnostics: GoQueryArtifacts['diagnostics'][number][] = []
   const declarations: GoDeclaration[] = []
   const imports: GoTypeImport[] = []
-  if (options.executor && config.sql.codegen?.go?.nulls === 'structs')
-    imports.push({ path: options.helperImportPath!, as: 'pgsidpgx' })
+  if (options.executor) imports.push({ path: options.helperImportPath!, as: 'pgsidpgx' })
   const ordered = [...analyses].sort(
     (left, right) => left.query.definition.sourceStart - right.query.definition.sourceStart,
   )
@@ -422,12 +419,7 @@ const renderQuery = (
       )
     }
     imports.push(...resolved.imports)
-    addGoNullImport(
-      imports,
-      config,
-      context,
-      nullableGoType(resolved.type, parameter.notNull, config),
-    )
+    addGoNullImport(imports, context, nullableGoType(resolved.type, parameter.notNull))
     const sourceName = named.get(index + 1) ?? `param_${index + 1}`
     const validations =
       executor && inputPlan.parameters.has(index + 1)
@@ -473,11 +465,11 @@ const renderQuery = (
           }
         : {}),
       names: [goName(sourceName)],
-      sqlNullable: !parameter.notNull && config.sql.codegen?.go?.nulls === 'structs',
+      sqlNullable: !parameter.notNull,
       sqlJson:
         inputPlan.parameters.has(index + 1) ||
         /(?:^|\.)(?:json|jsonb)$/u.test(parameterTypes[index] ?? ''),
-      type: nullableGoType(resolved.type, parameter.notNull, config),
+      type: nullableGoType(resolved.type, parameter.notNull),
       tag: `db:${JSON.stringify(sourceName)}`,
     }
   })
@@ -510,7 +502,7 @@ const renderQuery = (
         const parameterValue = go.selector(go.ident('params'), target.name)
         const parameterName = named.get(parameter) ?? `$${parameter}`
         return JSON.stringify(inputType) === JSON.stringify(target.type) ||
-          JSON.stringify(nullableGoType(inputType, false, config)) === JSON.stringify(target.type)
+          JSON.stringify(nullableGoType(inputType, false)) === JSON.stringify(target.type)
           ? [{ name, parameter, parameterName, value: parameterValue }]
           : []
       })
@@ -532,7 +524,7 @@ const renderQuery = (
       const parameterValue = go.selector(go.ident('params'), target.name)
       const name = named.get(parameter) ?? `$${parameter}`
       return JSON.stringify(domainType) === JSON.stringify(target.type) ||
-        JSON.stringify(nullableGoType(domainType, false, config)) === JSON.stringify(target.type)
+        JSON.stringify(nullableGoType(domainType, false)) === JSON.stringify(target.type)
         ? [{ domain, parameter, name, value: parameterValue }]
         : []
     })
@@ -595,15 +587,7 @@ const renderQuery = (
   if (command === 'exec' || command === 'execrows') {
     if (executor)
       declarations.push(
-        goExecutorDeclaration(
-          analysis,
-          parameterFields,
-          [],
-          config.sql.codegen?.go?.nulls === 'structs',
-          checkPlans,
-          [],
-          encodings,
-        ),
+        goExecutorDeclaration(analysis, parameterFields, [], checkPlans, [], encodings),
       )
     return
   }
@@ -647,9 +631,8 @@ const renderQuery = (
     imports.push(...resolved.imports)
     addGoNullImport(
       imports,
-      config,
       context,
-      nullableGoType(resolved.type, analysis.contract.outputs[index]?.notNull ?? false, config),
+      nullableGoType(resolved.type, analysis.contract.outputs[index]?.notNull ?? false),
     )
     const validation = executor ? goValidationSchema(lineage?.[index], bindings) : undefined
     return {
@@ -682,14 +665,8 @@ const renderQuery = (
           }
         : {}),
       names: [goName(name)],
-      sqlNullable:
-        !(analysis.contract.outputs[index]?.notNull ?? false) &&
-        config.sql.codegen?.go?.nulls === 'structs',
-      type: nullableGoType(
-        resolved.type,
-        analysis.contract.outputs[index]?.notNull ?? false,
-        config,
-      ),
+      sqlNullable: !(analysis.contract.outputs[index]?.notNull ?? false),
+      type: nullableGoType(resolved.type, analysis.contract.outputs[index]?.notNull ?? false),
       tag: `db:${JSON.stringify(name)}`,
     }
   })
@@ -725,7 +702,6 @@ const renderQuery = (
       scanned: outputFields.map((field) => field.type),
       set: setTypes,
       notNull: outputNames.map((_, index) => outputs[index]?.notNull ?? false),
-      structs: config.sql.codegen?.go?.nulls === 'structs',
     },
   )
   // A group's field takes the place of its first column.
@@ -742,7 +718,6 @@ const renderQuery = (
         analysis,
         parameterFields,
         outputFields,
-        config.sql.codegen?.go?.nulls === 'structs',
         checkPlans,
         groups.fields.map(({ group, field, builder }) => ({
           field: field.names![0]!,

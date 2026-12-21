@@ -175,7 +175,7 @@ describe('domain parameter checks', () => {
         .map(([name, value]) => {
           const field = name[0]!.toUpperCase() + name.slice(1)
           const domain = name.startsWith('a') ? 'Da' : name.startsWith('b') ? 'Db' : null
-          return `${field}: ptr(${domain ? `public.${domain}` : 'int32'}(${value}))`
+          return `${field}: pgsid.NullFromPtr(ptr(${domain ? `public.${domain}` : 'int32'}(${value})))`
         })
         .join(', ')}})`
     const test = `package pairs

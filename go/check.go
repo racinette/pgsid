@@ -31,7 +31,7 @@ func KnownCheckValue[T any](value T) CheckValue[T] {
 // NullCheckValue is NULL.
 func NullCheckValue[T any]() CheckValue[T] { return CheckValue[T]{state: checkValueNull} }
 
-// CheckValueOf is the value a nullable column holds as a pointer: NULL where it is nil.
+// CheckValueOf is the value a pointer holds: NULL where it is nil.
 func CheckValueOf[T any](value *T) CheckValue[T] {
 	if value == nil {
 		return NullCheckValue[T]()
@@ -39,7 +39,7 @@ func CheckValueOf[T any](value *T) CheckValue[T] {
 	return KnownCheckValue(*value)
 }
 
-// CheckValueOfNull is the value a nullable column holds as a Null: NULL where it is not valid.
+// CheckValueOfNull is the value a null wrapper holds: NULL where it is not valid.
 func CheckValueOfNull[T any](value Null[T]) CheckValue[T] {
 	if !value.Valid {
 		return NullCheckValue[T]()

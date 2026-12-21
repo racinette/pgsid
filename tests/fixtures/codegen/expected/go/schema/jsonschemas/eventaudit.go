@@ -2,6 +2,22 @@
 
 package jsonschemas
 
+import (
+	json "encoding/json"
+	pgsid "github.com/racinette/pgsid/go/null"
+)
+
 type EventAudit struct {
-	Source *string `json:"source,omitempty"`
+	Source pgsid.Undefined[string] `json:"source,omitzero"`
+}
+
+func (value *EventAudit) UnmarshalJSON(data []byte) error {
+	type decoded EventAudit
+	var next decoded
+	err := json.Unmarshal(data, &next)
+	if err != nil {
+		return err
+	}
+	*value = EventAudit(next)
+	return nil
 }

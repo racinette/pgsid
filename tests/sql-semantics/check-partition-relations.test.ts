@@ -606,15 +606,16 @@ type queryCase struct {
 	Params    map[string]any
 }
 
-// A parameter set from a case's value: NULL only where its type has one.
+// A parameter set from a case's value: NULL only where its type has one, the null wrapper.
 func set(field reflect.Value, value any) bool {
+	nullable := field.Kind() == reflect.Struct
 	if value == nil {
-		return field.Kind() == reflect.Pointer
+		return nullable
 	}
 	target := field
-	if field.Kind() == reflect.Pointer {
-		field.Set(reflect.New(field.Type().Elem()))
-		target = field.Elem()
+	if nullable {
+		field.FieldByName("Valid").SetBool(true)
+		target = field.FieldByName("V")
 	}
 	switch given := value.(type) {
 	case string:

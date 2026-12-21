@@ -20,6 +20,23 @@ type NullOrUndefined[T any] struct {
 	Valid bool
 }
 
+// NullFromPtr is the value a pointer holds: NULL for nil, else a copy of what it points to.
+func NullFromPtr[T any](pointer *T) Null[T] {
+	if pointer == nil {
+		return Null[T]{}
+	}
+	return Null[T]{V: *pointer, Valid: true}
+}
+
+// Ptr is nil for NULL, else a pointer to a copy of the value.
+func (n Null[T]) Ptr() *T {
+	if !n.Valid {
+		return nil
+	}
+	value := n.V
+	return &value
+}
+
 func (n Null[T]) MarshalJSON() ([]byte, error) {
 	if !n.Valid {
 		return []byte("null"), nil

@@ -13,15 +13,6 @@ import (
 	"reflect"
 )
 
-type nullableTarget interface {
-	SQLTarget() any
-	SetSQLValid(bool)
-}
-type nullableValue interface {
-	SQLValue() any
-	SQLValid() bool
-	SQLUnderlying() any
-}
 type nullTarget struct{ value nullableTarget }
 type scanTargets struct{ targets []any }
 
@@ -92,21 +83,7 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 	return nil
 }
 func Value(value nullableValue) any {
-	if !value.SQLValid() {
-		return nil
-	}
-	v := value.SQLValue()
-	rv := reflect.ValueOf(v)
-	if !rv.IsValid() || ((rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Slice || rv.Kind() == reflect.Map || rv.Kind() == reflect.Interface) && rv.IsNil()) {
-		return invalidNullValue{}
-	}
-	return v
-}
-
-type invalidNullValue struct{}
-
-func (invalidNullValue) Value() (driver.Value, error) {
-	return nil, fmt.Errorf("a valid SQL value cannot be nil")
+	return nullValue(value)
 }
 func JSONValue(value nullableValue) any {
 	return jsonValue{value: value}
@@ -123,9 +100,6 @@ func (v jsonValue) Value() (driver.Value, error) {
 	}
 	return json.Marshal(v.value.SQLValue())
 }
-
-type jsonDocument interface{ Text() string }
-
 func Prepare(db DBTX) {
 	if conn, ok := db.(interface{ TypeMap() *pgtype.Map }); ok {
 		RegisterNulls(conn.TypeMap())
@@ -136,6 +110,52 @@ func Prepare(db DBTX) {
 	}
 }
 func RegisterNulls(m *pgtype.Map) {
+	registerNulls(m)
+}
+
+type nullableTarget interface {
+	SQLTarget() any
+	SetSQLValid(bool)
+}
+type nullableValue interface {
+	SQLValue() any
+	SQLValid() bool
+	SQLUnderlying() any
+}
+
+func nullValue(value nullableValue) any {
+	if !value.SQLValid() {
+		return nil
+	}
+	v := value.SQLValue()
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return invalidNullValue{}
+	}
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Slice, reflect.Map, reflect.Interface:
+		if !rv.IsNil() {
+			return v
+		}
+		if kept, ok := v.(interface{ IsNull() bool }); ok && !kept.IsNull() {
+			pointer := reflect.New(rv.Type())
+			pointer.Elem().Set(rv)
+			return pointer.Interface()
+		}
+		return invalidNullValue{}
+	}
+	return v
+}
+
+type invalidNullValue struct{}
+
+func (invalidNullValue) Value() (driver.Value, error) {
+	return nil, fmt.Errorf("a valid SQL value cannot be nil")
+}
+
+type jsonDocument interface{ Text() string }
+
+func registerNulls(m *pgtype.Map) {
 	typ, _ := m.TypeForOID(pgtype.JSONOID)
 	if _, ok := typ.Codec.(*nullableJSONCodec); ok {
 		return
@@ -146,6 +166,69 @@ func RegisterNulls(m *pgtype.Map) {
 		typ, _ := m.TypeForOID(oid)
 		m.RegisterType(&pgtype.Type{OID: typ.OID, Name: typ.Name, Codec: &nullableJSONCodec{Codec: typ.Codec}})
 	}
+	if typ, ok := m.TypeForOID(pgtype.XMLOID); ok {
+		m.RegisterType(&pgtype.Type{OID: typ.OID, Name: typ.Name, Codec: &nullableXMLCodec{Codec: typ.Codec}})
+	}
+}
+
+type nullableXMLCodec struct{ pgtype.Codec }
+
+func (c *nullableXMLCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target any) pgtype.ScanPlan {
+	if _, ok := target.(nullableTarget); ok {
+		return &xmlNullScanPlan{codec: c.Codec, m: m, oid: oid, format: format}
+	}
+	return c.Codec.PlanScan(m, oid, format, target)
+}
+func (c *nullableXMLCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
+	if _, ok := value.(nullableValue); ok {
+		return &xmlNullEncodePlan{codec: c.Codec, m: m, oid: oid, format: format}
+	}
+	return c.Codec.PlanEncode(m, oid, format, value)
+}
+
+type xmlNullScanPlan struct {
+	codec  pgtype.Codec
+	m      *pgtype.Map
+	oid    uint32
+	format int16
+}
+
+func (p *xmlNullScanPlan) Scan(src []byte, target any) error {
+	n := target.(nullableTarget)
+	if src == nil {
+		n.SetSQLValid(false)
+		return nil
+	}
+	inner := n.SQLTarget()
+	plan := p.codec.PlanScan(p.m, p.oid, p.format, inner)
+	if plan == nil {
+		return fmt.Errorf("cannot scan xml into %T", inner)
+	}
+	if err := plan.Scan(src, inner); err != nil {
+		return err
+	}
+	n.SetSQLValid(true)
+	return nil
+}
+
+type xmlNullEncodePlan struct {
+	codec  pgtype.Codec
+	m      *pgtype.Map
+	oid    uint32
+	format int16
+}
+
+func (p *xmlNullEncodePlan) Encode(value any, buf []byte) ([]byte, error) {
+	n := value.(nullableValue)
+	if !n.SQLValid() {
+		return nil, nil
+	}
+	inner := n.SQLUnderlying()
+	plan := p.codec.PlanEncode(p.m, p.oid, p.format, inner)
+	if plan == nil {
+		return nil, fmt.Errorf("cannot send %T as xml", inner)
+	}
+	return plan.Encode(inner, buf)
 }
 
 type nullScanPlan struct{ next pgtype.ScanPlan }
@@ -183,7 +266,7 @@ func (p *nullEncodePlan) Encode(value any, buf []byte) ([]byte, error) {
 	if !n.SQLValid() {
 		return nil, nil
 	}
-	if _, invalid := Value(n).(invalidNullValue); invalid {
+	if _, invalid := nullValue(n).(invalidNullValue); invalid {
 		return nil, fmt.Errorf("a valid SQL value cannot be nil")
 	}
 	return p.next.Encode(n.SQLUnderlying(), buf)

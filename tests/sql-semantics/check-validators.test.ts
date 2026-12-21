@@ -503,10 +503,10 @@ const goLedger = (row: Record<string, unknown>, input: boolean): string => {
     label: { base: 'string', pointer: true, value: (value) => JSON.stringify(value) },
     divisor: { base: 'int32', pointer: true, value: (value) => `int32(${String(value)})` },
     codes: {
-      base: '[]Code',
-      pointer: false,
+      base: '[]pgsid.Null[Code]',
+      pointer: true,
       value: (value) =>
-        `[]Code{${(value as string[]).map((code) => JSON.stringify(code)).join(', ')}}`,
+        `elements([]Code{${(value as string[]).map((code) => JSON.stringify(code)).join(', ')}})`,
     },
     n: { base: 'int32', pointer: true, value: (value) => `int32(${String(value)})` },
     tiny: { base: 'other.Tiny', pointer: true, value: (value) => `other.Tiny(${String(value)})` },
@@ -516,9 +516,11 @@ const goLedger = (row: Record<string, unknown>, input: boolean): string => {
     const field = `${name[0]!.toUpperCase()}${name.slice(1)}`
     if (input)
       return `${field}: ${value === null ? `pgsid.NullCheckValue[${base}]()` : `pgsid.KnownCheckValue(${literal(value)})`}`
-    const type = pointer ? `*${base}` : base
-    const given =
-      value === null ? `(${type})(nil)` : pointer ? `ptr(${literal(value)})` : literal(value)
+    const given = !pointer
+      ? literal(value)
+      : value === null
+        ? `pgsid.Null[${base}]{}`
+        : `pgsid.Null[${base}]{V: ${literal(value)}, Valid: true}`
     return `${field}: ${given}`
   })
   return `${input ? 'PublicLedgerCheckInput' : 'Ledger'}{${fields.join(', ')}}`
@@ -536,6 +538,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 	other "example.com/pgsid-check-validators/generated/go/schema/other"
 )
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
 
 func ptr[T any](value T) *T { return &value }
 
@@ -733,7 +743,7 @@ func TestPrevalidation(t *testing.T) {
 	queries := New(db)
 	ctx := context.Background()
 	ledger := func(amount, divisor int32) error {
-		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(public.Negative(amount)), Label: ptr("x"), Divisor: ptr(divisor)})
+		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: pgsid.NullFromPtr(ptr(public.Negative(amount))), Label: pgsid.NullFromPtr(ptr("x")), Divisor: pgsid.NullFromPtr(ptr(divisor))})
 	}
 	rejections := map[string]any{
 		"domain":     plain(ledger(0, 1)),
@@ -741,11 +751,11 @@ func TestPrevalidation(t *testing.T) {
 		"evaluation": plain(ledger(-10, 0)),
 		"debtDomain": plain(queries.InsertDebt(ctx, InsertDebtParams{Amount: 0})),
 		"debtTable":  plain(queries.InsertDebt(ctx, InsertDebtParams{Amount: -200})),
-		"ratio":      plain(queries.InsertRatio(ctx, InsertRatioParams{R: ptr(public.Ratio(0))})),
-		"tiny":       plain(queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: ptr(other.Tiny(10))})),
-		"tally":      plain(queries.InsertTally(ctx, InsertTallyParams{Count: ptr(public.Negative(0)), Note: ptr("x")})),
-		"odd":        plain(queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(0))})),
-		"oddTable":   plain(queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(200))})),
+		"ratio":      plain(queries.InsertRatio(ctx, InsertRatioParams{R: pgsid.NullFromPtr(ptr(public.Ratio(0)))})),
+		"tiny":       plain(queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: pgsid.NullFromPtr(ptr(other.Tiny(10)))})),
+		"tally":      plain(queries.InsertTally(ctx, InsertTallyParams{Count: pgsid.NullFromPtr(ptr(public.Negative(0))), Note: pgsid.NullFromPtr(ptr("x"))})),
+		"odd":        plain(queries.InsertOdd(ctx, InsertOddParams{O: pgsid.NullFromPtr(ptr(public.OddDom(0)))})),
+		"oddTable":   plain(queries.InsertOdd(ctx, InsertOddParams{O: pgsid.NullFromPtr(ptr(public.OddDom(200)))})),
 	}
 	if db.calls != 0 {
 		t.Fatalf("a rejected write was sent: %d", db.calls)
@@ -756,13 +766,13 @@ func TestPrevalidation(t *testing.T) {
 	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: -3}); err != nil {
 		t.Fatal(err)
 	}
-	if err := queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: ptr(other.Tiny(9))}); err != nil {
+	if err := queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: pgsid.NullFromPtr(ptr(other.Tiny(9)))}); err != nil {
 		t.Fatal(err)
 	}
-	if err := queries.InsertTally(ctx, InsertTallyParams{Count: ptr(public.Negative(-3)), Note: ptr("x")}); err != nil {
+	if err := queries.InsertTally(ctx, InsertTallyParams{Count: pgsid.NullFromPtr(ptr(public.Negative(-3))), Note: pgsid.NullFromPtr(ptr("x"))}); err != nil {
 		t.Fatal(err)
 	}
-	if err := queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(5))}); err != nil {
+	if err := queries.InsertOdd(ctx, InsertOddParams{O: pgsid.NullFromPtr(ptr(public.OddDom(5)))}); err != nil {
 		t.Fatal(err)
 	}
 	if db.calls != 5 {
@@ -1084,7 +1094,6 @@ sql:
   typecheck: { plpgsql: false }
   codegen:
     go:
-      nulls: structs
       schema: { outDir: generated/go/schema }
       queries:
         out:
@@ -1141,10 +1150,10 @@ func TestMappedDomainColumn(t *testing.T) {
 	queries := New(db)
 	ctx := context.Background()
 	// The schema's row holds the column as the type it is mapped to.
-	var mapped *int64 = public.Ledger{}.Amount
+	var mapped *int64 = public.Ledger{}.Amount.Ptr()
 	_ = mapped
 	ledger := func(amount int32, label string) error {
-		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(public.Negative(amount)), Label: ptr(label), Divisor: ptr(int32(1))})
+		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: pgsid.NullFromPtr(ptr(public.Negative(amount))), Label: pgsid.NullFromPtr(ptr(label)), Divisor: pgsid.NullFromPtr(ptr(int32(1)))})
 	}
 	message := "value for domain negative violates check constraint \\"z_nonzero\\""
 	var violation *pgsid.CheckViolation
@@ -1197,7 +1206,7 @@ func TestQueryOnlyDomainColumn(t *testing.T) {
 	queries := New(db)
 	ctx := context.Background()
 	ledger := func(amount int32) error {
-		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(amount), Label: ptr("x"), Divisor: ptr(int32(1))})
+		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: pgsid.NullFromPtr(ptr(amount)), Label: pgsid.NullFromPtr(ptr("x")), Divisor: pgsid.NullFromPtr(ptr(int32(1)))})
 	}
 	message := "value for domain negative violates check constraint \\"z_nonzero\\""
 	var violation *pgsid.CheckViolation
@@ -1211,7 +1220,7 @@ func TestQueryOnlyDomainColumn(t *testing.T) {
 	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: 0}); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || err.Error() != message {
 		t.Fatalf("debt domain: %v", err)
 	}
-	if err := queries.InsertRatio(ctx, InsertRatioParams{R: ptr(int32(0))}); !errors.As(err, &evaluation) || evaluation.Owner() != "public.ratio" || evaluation.Constraint() != "r_divides" {
+	if err := queries.InsertRatio(ctx, InsertRatioParams{R: pgsid.NullFromPtr(ptr(int32(0)))}); !errors.As(err, &evaluation) || evaluation.Owner() != "public.ratio" || evaluation.Constraint() != "r_divides" {
 		t.Fatalf("ratio domain: %v", err)
 	}
 	if db.calls != 0 {

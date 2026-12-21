@@ -41,14 +41,26 @@ sql:
     await writeFile(
       join(root, 'generated/queries/windows/range_test.go'),
       `package windows
-import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "github.com/racinette/pgsid/go";"github.com/jackc/pgx/v5/pgconn")
+import("reflect";"context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "github.com/racinette/pgsid/go";"github.com/jackc/pgx/v5/pgconn")
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type rangeDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *rangeDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestMultirangeWrites(t *testing.T){
  db:=&rangeDB{};queries:=New(db);span:=values.Multirange[int32]{values.RangeOf(values.Inclusive[int32](1),values.Exclusive[int32](10))};var domain schema.NestedSpan=span;expected:=false
- params:=InsertWindowParams{Span:&span,DomainSpan:&domain,Expected:&expected}
+ params:=InsertWindowParams{Span:values.NullFromPtr(&span),DomainSpan:values.NullFromPtr(&domain),Expected:values.NullFromPtr(&expected)}
  if err:=queries.InsertWindow(context.Background(),params);err!=nil{t.Fatal(err)}
- if db.calls!=1||len(db.args)!=3||db.args[0]!=params.Span||db.args[1]!=params.DomainSpan||db.args[2]!=params.Expected{t.Fatal("raw parameters changed")}
+ if db.calls!=1||len(db.args)!=3||!same(db.args[0], params.Span)||!same(db.args[1], params.DomainSpan)||!same(db.args[2], params.Expected){t.Fatal("raw parameters changed")}
  db.failure=errors.New("database range input failure");if err:=queries.InsertWindow(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database error lost",err)}
  input:=pgsidcheck.PublicMultirangeWritesCheckInput{Span:values.KnownCheckValue(span),DomainSpan:values.KnownCheckValue(domain),Expected:values.KnownCheckValue(expected)}
  if err:=pgsidcheck.ValidatePublicMultirangeWritesChecks(input);err!=nil{t.Fatal("typed range",err)}

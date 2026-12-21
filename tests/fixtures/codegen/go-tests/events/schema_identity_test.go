@@ -19,10 +19,10 @@ func TestNamedSchemaIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := public.Events{Payload: payload}
-	one := GetEventRow{Payload: table.Payload, Actor: &actor}
+	one := GetEventRow{Payload: table.Payload, Actor: pgsid.NullFromPtr(&actor)}
 	// A member read out of the document has the type of the document's own field.
 	document := decoded(t, one.Payload)
-	document.Actor = decoded(t, *one.Actor)
+	document.Actor = decoded(t, one.Actor.V)
 	if one.Payload, err = pgsid.JSONOf(document); err != nil {
 		t.Fatal(err)
 	}

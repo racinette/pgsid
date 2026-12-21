@@ -2,7 +2,10 @@
 
 package events
 
-import "context"
+import (
+	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
+)
 
 const GetEventLinuxSQL = "SELECT 1 AS value;"
 
@@ -14,6 +17,6 @@ type GetEventLinuxRow struct {
 
 func (q *Queries) GetEventLinux(ctx context.Context) (GetEventLinuxRow, error) {
 	var row GetEventLinuxRow
-	err := q.db.QueryRow(ctx, GetEventLinuxSQL).Scan(&row.Value)
+	err := q.db.QueryRow(ctx, GetEventLinuxSQL).Scan(pgsidpgx.ScanTargets(&row.Value))
 	return row, err
 }

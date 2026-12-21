@@ -252,16 +252,16 @@ func TestDefaultOnlyPartition(t *testing.T) {
     return describe(exec.sent, fn(New(exec)))
   }
   out := map[string]any{
-    "list_ok": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: i32(42), V: i32(10)}) }),
-    "list_null_key_violates_leaf": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: nil, V: i32(200)}) }),
-    "list_null_v": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: i32(1), V: nil}) }),
-    "list_parent_check": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: i32(1), V: i32(-1)}) }),
-    "range_null_key_violates": run(func(q *Queries) error { return q.InsertRangeRoot(context.Background(), InsertRangeRootParams{K: nil, V: i32(-1)}) }),
-    "range_ok": run(func(q *Queries) error { return q.InsertRangeRoot(context.Background(), InsertRangeRootParams{K: i32(5), V: i32(1)}) }),
-    "expr_key_fails": run(func(q *Queries) error { return q.InsertExprRoot(context.Background(), InsertExprRootParams{K: i32(0), V: i32(-1)}) }),
-    "expr_check_fails": run(func(q *Queries) error { return q.InsertExprRoot(context.Background(), InsertExprRootParams{K: i32(1), V: i32(-1)}) }),
-    "nested_leaf_check": run(func(q *Queries) error { return q.InsertNestedRoot(context.Background(), InsertNestedRootParams{K: i32(99), M: i32(5), V: i32(-1)}) }),
-    "nested_no_subpartition": run(func(q *Queries) error { return q.InsertNestedRoot(context.Background(), InsertNestedRootParams{K: i32(99), M: i32(20), V: i32(5)}) }),
+    "list_ok": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: pgsid.NullFromPtr(i32(42)), V: pgsid.NullFromPtr(i32(10))}) }),
+    "list_null_key_violates_leaf": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: pgsid.Null[int32]{}, V: pgsid.NullFromPtr(i32(200))}) }),
+    "list_null_v": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: pgsid.NullFromPtr(i32(1)), V: pgsid.Null[int32]{}}) }),
+    "list_parent_check": run(func(q *Queries) error { return q.InsertListRoot(context.Background(), InsertListRootParams{K: pgsid.NullFromPtr(i32(1)), V: pgsid.NullFromPtr(i32(-1))}) }),
+    "range_null_key_violates": run(func(q *Queries) error { return q.InsertRangeRoot(context.Background(), InsertRangeRootParams{K: pgsid.Null[int32]{}, V: pgsid.NullFromPtr(i32(-1))}) }),
+    "range_ok": run(func(q *Queries) error { return q.InsertRangeRoot(context.Background(), InsertRangeRootParams{K: pgsid.NullFromPtr(i32(5)), V: pgsid.NullFromPtr(i32(1))}) }),
+    "expr_key_fails": run(func(q *Queries) error { return q.InsertExprRoot(context.Background(), InsertExprRootParams{K: pgsid.NullFromPtr(i32(0)), V: pgsid.NullFromPtr(i32(-1))}) }),
+    "expr_check_fails": run(func(q *Queries) error { return q.InsertExprRoot(context.Background(), InsertExprRootParams{K: pgsid.NullFromPtr(i32(1)), V: pgsid.NullFromPtr(i32(-1))}) }),
+    "nested_leaf_check": run(func(q *Queries) error { return q.InsertNestedRoot(context.Background(), InsertNestedRootParams{K: pgsid.NullFromPtr(i32(99)), M: pgsid.NullFromPtr(i32(5)), V: pgsid.NullFromPtr(i32(-1))}) }),
+    "nested_no_subpartition": run(func(q *Queries) error { return q.InsertNestedRoot(context.Background(), InsertNestedRootParams{K: pgsid.NullFromPtr(i32(99)), M: pgsid.NullFromPtr(i32(20)), V: pgsid.NullFromPtr(i32(5))}) }),
   }
   encoded, _ := json.Marshal(out)
   if err := os.WriteFile(os.Getenv("DEF_OUT"), encoded, 0o644); err != nil { t.Fatal(err) }

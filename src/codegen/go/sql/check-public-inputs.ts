@@ -137,9 +137,9 @@ func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, 
     dependencies: [],
     packages: ['json', 'pgtype'],
     source: `// Top-level json/jsonb uses pgx's preferred text format, where pgtype.TextValuer (such as
-// pgsid.JSON) sends its raw text verbatim; binary containers (arrays, composites) bypass
-// TextValuer and go through JSONCodec, which sends string/[]byte/json.RawMessage verbatim and
-// marshals every other value through encoding/json.Marshal.
+// pgsid.JSON) sends its raw text verbatim. Inside a binary container (an array, a composite) a
+// value lies in a null wrapper, which sends a document's text as written; string, []byte and
+// json.RawMessage go verbatim too, and every other value through encoding/json.Marshal.
 func checkPublicJsonText(value any, binary bool) (string, bool) {
   if !binary {
     if raw, ok := value.(string); ok { return raw, true }
@@ -148,6 +148,8 @@ func checkPublicJsonText(value any, binary bool) (string, bool) {
       if err != nil || !text.Valid { return "", false }
       return text.String, true
     }
+  } else if document, ok := value.(interface{ Text() string }); ok {
+    return document.Text(), true
   }
   switch raw := value.(type) {
   case string:

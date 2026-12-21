@@ -93,8 +93,8 @@ describe('array dimensions', () => {
       imports: union.imports.map((item) => ({ path: item.path, alias: item.as })),
       declarations: [go.type('Cube', fixed.type), go.type('Flexible', union.type)],
     })
-    expect(source).toContain('type Cube [][][]int32')
-    expect(source).toContain('type Flexible pgsid.Array1Or2[int32]')
+    expect(source).toContain('type Cube [][][]pgsid.Null[int32]')
+    expect(source).toContain('type Flexible pgsid.Array1Or2[pgsid.Null[int32]]')
     expect(union.arrayDimensions).toEqual([1, 2])
   })
 

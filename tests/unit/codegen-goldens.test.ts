@@ -31,15 +31,14 @@ const projects: {
   dimensionTests?: boolean
   typescriptTests?: boolean
 }[] = [
-  ...[undefined, 'structs.yaml'].map((config) => ({
-    name: `array dimensions ${config ?? 'pointers'}`,
+  {
+    name: 'array dimensions',
     source: 'dimensions/project',
-    expected: `dimensions/${config?.replace('.yaml', '') ?? 'pointers'}-expected`,
+    expected: 'dimensions/structs-expected',
     nativeTests: false,
-    config,
     dimensionTests: true,
     typescriptTests: true,
-  })),
+  },
   {
     name: 'standalone Go validators without executors',
     source: 'inputs/project',
@@ -48,31 +47,23 @@ const projects: {
     config: 'standalone.yaml',
     standaloneTests: true,
   },
-  ...[undefined, 'structs.yaml'].map((config) => ({
-    name: `JSON write inputs ${config ?? 'pointers'}`,
+  {
+    name: 'JSON write inputs',
     source: 'inputs/project',
-    expected: `inputs/${config?.replace('.yaml', '') ?? 'pointers'}-expected`,
+    expected: 'inputs/structs-expected',
     nativeTests: false,
-    config,
     inputTests: true,
-  })),
-  ...[undefined, 'structs.yaml', 'overrides.yaml'].map((config) => ({
-    name: `Go runtime validation ${config ?? 'pointers'}`,
+  },
+  ...[undefined, 'overrides.yaml'].map((config) => ({
+    name: `Go runtime validation ${config ?? 'for every mapping'}`,
     source: 'validation/project',
-    expected: `validation/${config?.replace('.yaml', '') ?? 'pointers'}-expected`,
+    expected: `validation/${config?.replace('.yaml', '') ?? 'structs'}-expected`,
     nativeTests: false,
     config,
     validationTests: true,
   })),
   {
-    name: 'Go null pointers without schema output',
-    source: 'nulls/project',
-    expected: 'nulls/query-only-pointers-expected',
-    nativeTests: false,
-    config: 'query-only-pointers.yaml',
-  },
-  {
-    name: 'Go null structs without schema output',
+    name: 'Go nulls without schema output',
     source: 'nulls/project',
     expected: 'nulls/query-only-expected',
     nativeTests: false,
@@ -86,32 +77,11 @@ const projects: {
     nativeTests: false,
   },
   {
-    name: 'Go null structs',
+    name: 'Go nulls',
     source: 'nulls/project',
     expected: 'nulls/expected',
     nativeTests: false,
     nullTests: true,
-  },
-  {
-    name: 'Go null pointers',
-    source: 'nulls/project',
-    expected: 'nulls/pointers-expected',
-    nativeTests: false,
-    config: 'pointers.yaml',
-  },
-  {
-    name: 'Go structs with JSON pointers',
-    source: 'nulls/project',
-    expected: 'nulls/json-pointers-expected',
-    nativeTests: false,
-    config: 'json-pointers.yaml',
-  },
-  {
-    name: 'Go pointers with JSON structs',
-    source: 'nulls/project',
-    expected: 'nulls/json-structs-expected',
-    nativeTests: false,
-    config: 'json-structs.yaml',
     jsonTests: true,
   },
 ]
@@ -203,10 +173,7 @@ func TestQueryDeclarations(t *testing.T) {
         )
       if (project.dimensionTests)
         await cp(
-          join(
-            fixtureRoot,
-            `dimensions/go-tests/${project.config === 'structs.yaml' ? 'structs' : 'pointers'}`,
-          ),
+          join(fixtureRoot, 'dimensions/go-tests/structs'),
           join(root, 'generated/queries/arrays'),
           { recursive: true },
         )
@@ -382,6 +349,17 @@ fn main() {}
         expect(strictestDiagnostics(typescriptFiles)).toEqual([])
       }
       const actual = await fileTree(join(root, 'generated'))
+      // A Go column, parameter or attribute that may be NULL is the null wrapper, never a pointer.
+      expect(
+        Object.entries(actual).flatMap(([path, content]) =>
+          path.endsWith('.go')
+            ? content
+                .split('\n')
+                .filter((line) => /^\t\w+\s+\*.*`db:"/u.test(line))
+                .map((line) => `${path}: ${line.trim()}`)
+            : [],
+        ),
+      ).toEqual([])
       if (process.env['UPDATE_CODEGEN_GOLDENS'] === '1') {
         await rm(join(fixtureRoot, project.expected), { recursive: true, force: true })
         await cp(join(root, 'generated'), join(fixtureRoot, project.expected), { recursive: true })

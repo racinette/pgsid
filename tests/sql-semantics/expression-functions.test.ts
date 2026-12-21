@@ -745,6 +745,8 @@ const goCases: [string, (string | null)[]][] = [
   ['Positives', ['{1,2}']],
   ['Positives', ['{1,-2}']],
   ['Listed', ['1', '2']],
+  // A NULL element is read into the element's null wrapper.
+  ['Listed', ['1', null]],
   ['Appended', ['{1,2}', '3']],
   ['Appended', ['{}', '3']],
   ['Counted', ['{}']],
@@ -863,8 +865,6 @@ const goCases: [string, (string | null)[]][] = [
   ['Truthy', ['f']],
   ['Truthy', [null]],
 ]
-// A NULL element has no place in a slice of values, as reading the query's column would fail.
-const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
 const goUndecided: [string, (string | null)[]][] = [
   ['Ordered', ['a', 'b']],
   ['Upper', ['straße']],
@@ -902,14 +902,6 @@ describe('expression functions in Go', () => {
         ...expected,
       })
     }
-    for (const [name, params] of goUnrepresentable)
-      cases.push({
-        name,
-        params,
-        parameterOids: oids[name]!.parameters,
-        valueOid: oids[name]!.value,
-        unrepresentable: true,
-      })
     for (const [name, params] of goUndecided)
       cases.push({
         name,
@@ -918,7 +910,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 110, errors: 40 })
+    expect(outcomes).toEqual({ values: 111, errors: 40 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,
@@ -955,6 +947,14 @@ import (
 	pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 type expressionCase struct {
 	Name          string
 	Params        []*string
@@ -964,7 +964,6 @@ type expressionCase struct {
 	Code          string
 	Undecided     bool
 	Unsupported   bool
-	Unrepresentable bool
 }
 
 var functions = map[string]any{
@@ -975,7 +974,7 @@ ${names.map((name) => `\t${JSON.stringify(name)}: ${name},`).join('\n')}
 func unionTarget(name string, target any) any {
 	switch name {
 	case "Either":
-		return ArrayTarget[int32](target, []any{pgsid.D1[int32](nil), pgsid.D2[int32](nil)}, []int{1, 2}, "", name, "", true)
+		return ArrayTarget[pgsid.Null[int32]](target, []any{pgsid.D1[pgsid.Null[int32]](nil), pgsid.D2[pgsid.Null[int32]](nil)}, []int{1, 2}, "", name, "", true)
 	}
 	return target
 }
@@ -1047,11 +1046,6 @@ func TestExpressions(t *testing.T) {
 			err, _ = results[1].Interface().(error)
 		}
 		switch {
-		case c.Unrepresentable:
-			var conversion *pgsid.ConversionError
-			if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil {
-				t.Errorf("%s %v: got %v, %v; want the scan error", c.Name, texts(c.Params), value, err)
-			}
 		case c.Undecided:
 			var database *pgsid.UndecidedDatabase
 			if kind(err) != "database" || !errors.As(err, &database) || database.Reason() == "" || len(database.Waits()) != 0 || err.Error() != "pgsid: "+database.Reason() {
@@ -1091,12 +1085,12 @@ func TestSuccessIsNil(t *testing.T) {
 	two := int32(2)
 	zero := int32(0)
 	// Infallible expressions return their value directly without an error.
-	if pos := Positive(PositiveParams{N: &one}); pos == nil || !*pos {
+	if pos := Positive(PositiveParams{N: pgsid.NullFromPtr(&one)}); !pos.Valid || !pos.V {
 		t.Errorf("Positive(1) = %v", pos)
 	}
 	// Fallible expressions return an untyped nil interface on success.
-	value, err := Sum(SumParams{A: &one, B: &two})
-	if err != nil || value == nil || *value != 3 {
+	value, err := Sum(SumParams{A: pgsid.NullFromPtr(&one), B: pgsid.NullFromPtr(&two)})
+	if err != nil || !value.Valid || value.V != 3 {
 		t.Errorf("Sum(1, 2) = %v, %v", value, err)
 	}
 	var asError error = err
@@ -1105,7 +1099,7 @@ func TestSuccessIsNil(t *testing.T) {
 	}
 	// A SQL error of one code is its own type of the project's package, and errors.As finds the
 	// runtime package's SQL error in it.
-	_, qErr := Quotient(QuotientParams{A: &one, B: &zero})
+	_, qErr := Quotient(QuotientParams{A: pgsid.NullFromPtr(&one), B: pgsid.NullFromPtr(&zero)})
 	switch typed := qErr.(type) {
 	case *pgsiddb.SQLError22012:
 		if typed.SQLState() != "22012" {
@@ -1118,7 +1112,7 @@ func TestSuccessIsNil(t *testing.T) {
 	if !errors.As(qErr, &sqlErr) || sqlErr.SQLState() != "22012" {
 		t.Errorf("errors.As(*pgsid.SQLError) failed for %v", qErr)
 	}
-	if value, err := readPositive(nil); err != nil || value != nil {
+	if value, err := readPositive(nil); err != nil || value.Valid {
 		t.Errorf("a NULL where the value may be NULL: %v, %v", value, err)
 	}
 }
@@ -1142,7 +1136,7 @@ func TestConversion(t *testing.T) {
 		t.Errorf("an array of one dimension where two are declared: %v", err)
 	}
 	// A parameter its declared dimensions refuse is never sent.
-	if _, err := Extended(ExtendedParams{Grid: [][]int32{{1, 2}, {3}}}); kind(err) != "conversion" {
+	if _, err := Extended(ExtendedParams{Grid: pgsid.Null[[][]pgsid.Null[int32]]{V: [][]pgsid.Null[int32]{elements([]int32{1, 2}), elements([]int32{3})}, Valid: true}}); kind(err) != "conversion" {
 		t.Errorf("a ragged array parameter: %v", err)
 	}
 }
@@ -1277,7 +1271,6 @@ sql:
   expressions: [expressions/**/*.sql]
   codegen:
     go:
-      nulls: structs
 ${schemaOutput}      expressions:
         out:
           expressions: generated/expressions

@@ -100,7 +100,7 @@ const cases: Case[] = [
     table: 'planned_arrays',
     text: { arr: '{-1}' },
     row: { arr: [-1] },
-    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue([]OuterD{-1})})',
+    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{-1}))})',
     rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![Some(OuterD(BaseD(-1)))]) }.validate()',
   },
   {
@@ -108,7 +108,7 @@ const cases: Case[] = [
     table: 'planned_arrays',
     text: { arr: '{}' },
     row: { arr: [] },
-    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue([]OuterD{})})',
+    go: 'ValidatePublicPlannedArraysChecks(PublicPlannedArraysCheckInput{Arr: pgsid.KnownCheckValue(elements([]OuterD{}))})',
     rust: 'PlannedArraysCheckInput { arr: CheckValue::Value(vec![]) }.validate()',
   },
   {
@@ -116,7 +116,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(-1,1)' },
     row: { p: { x: -1, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{X: ptr(OuterD(-1)), Y: ptr(int32(1))})})',
+    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{X: pgsid.NullFromPtr(ptr(OuterD(-1))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
     rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: Some(OuterD(BaseD(-1))), y: Some(1) }) }.validate()',
   },
   {
@@ -124,7 +124,7 @@ const cases: Case[] = [
     table: 'planned_records',
     text: { p: '(,1)' },
     row: { p: { x: null, y: 1 } },
-    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{Y: ptr(int32(1))})})',
+    go: 'ValidatePublicPlannedRecordsChecks(PublicPlannedRecordsCheckInput{P: pgsid.KnownCheckValue(Pair{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
     rust: 'PlannedRecordsCheckInput { p: CheckValue::Value(Pair { x: None, y: Some(1) }) }.validate()',
   },
   // A slice of values holds no NULL element.
@@ -140,7 +140,7 @@ const cases: Case[] = [
     table: 'planned_strict',
     text: { arr: '{1}' },
     row: { arr: [1] },
-    go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue([]StrictD{1})})',
+    go: 'ValidatePublicPlannedStrictChecks(PublicPlannedStrictCheckInput{Arr: pgsid.KnownCheckValue(elements([]StrictD{1}))})',
     rust: 'PlannedStrictCheckInput { arr: CheckValue::Value(vec![Some(StrictD(1))]) }.validate()',
   },
   {
@@ -206,7 +206,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', odds: '{0}' },
     row: { id: 1, odd: 1, odds: [0] },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue([]OddDom{0})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Odds: pgsid.KnownCheckValue(elements([]OddDom{0}))})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), odds: CheckValue::Value(vec![Some(OddDom(0))]), ..Default::default() }.validate()',
   },
   {
@@ -214,7 +214,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', op: '(0,1)' },
     row: { id: 1, odd: 1, op: { x: 0, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(OddPair{X: ptr(OddDom(0)), Y: ptr(int32(1))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Op: pgsid.KnownCheckValue(OddPair{X: pgsid.NullFromPtr(ptr(OddDom(0))), Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), op: CheckValue::Value(OddPair { x: Some(OddDom(0)), y: Some(1) }), ..Default::default() }.validate()',
   },
   {
@@ -229,7 +229,7 @@ const cases: Case[] = [
     table: 'odd_values',
     text: { id: '1', odd: '1', pick: '(,1)' },
     row: { id: 1, odd: 1, pick: { x: null, y: 1 } },
-    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Pick: pgsid.KnownCheckValue(Picked{Y: ptr(int32(1))})})',
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: pgsid.KnownCheckValue(int32(1)), Odd: pgsid.KnownCheckValue(OddDom(1)), Pick: pgsid.KnownCheckValue(Picked{Y: pgsid.NullFromPtr(ptr(int32(1)))})})',
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), odd: CheckValue::Value(OddDom(1)), pick: CheckValue::Value(Picked { x: None, y: Some(1) }), ..Default::default() }.validate()',
   },
   {
@@ -466,6 +466,21 @@ import (
 )
 
 func ptr[T any](value T) *T { return &value }
+
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
+func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
+	if values == nil {
+		return pgsid.Null[[]pgsid.Null[T]]{}
+	}
+	return pgsid.Null[[]pgsid.Null[T]]{V: elements(values), Valid: true}
+}
 
 // Each case's violation of its table's own CHECK, or its error's SQLSTATE and message.
 func show(label, table string, failure pgsid.CheckValidationFailure) {

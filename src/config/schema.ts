@@ -275,14 +275,21 @@ const goPackageSchema = z
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/u)
   .refine((name) => !goKeywords.has(name), 'Go package name cannot be a keyword')
 
+// The settings that are gone, by path, each with what a configuration still naming it is told.
+// Both chose between a pointer and the null wrapper.
+const removedGoNulls =
+  'The nulls setting is removed: a nullable value is always a pgsid.Null[T], whose Ptr method gives the pointer; delete the setting'
+export const removedSettings: Readonly<Record<string, string>> = {
+  'sql.codegen.go.nulls': removedGoNulls,
+  'sql.codegen.go.jsonSchemas.nulls': removedGoNulls,
+}
+
 export const goCodegenSchema = z
   .object({
     package: goPackageSchema.optional(),
     domains: z.boolean().default(true),
-    nulls: z.enum(['pointers', 'structs']).default('pointers'),
     jsonSchemas: z
       .object({
-        nulls: z.enum(['pointers', 'structs']).optional(),
         runtime: z
           .object({ validate: z.boolean().default(true) })
           .strict()

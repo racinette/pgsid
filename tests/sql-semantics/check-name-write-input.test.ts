@@ -39,6 +39,7 @@ sql:
       join(root, 'generated/queries/names/name_input_test.go'),
       `package names
 import (
+ "reflect"
  "context"
  "errors"
  "strings"
@@ -49,6 +50,18 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 func checkResultDecided(check interface{ Result() (values.Null[bool], values.CheckFailure) }) bool {
@@ -64,9 +77,9 @@ func (db *recordingNameDB) Exec(ctx context.Context, sql string, arguments ...an
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingNameDB{};queries:=New(db)
  position:=strings.Repeat("a",256);domainPosition:=schema.NestedNameEdge(position);wire:=[]byte("x")
- params:=InsertNameParams{Position:&position,DomainPosition:&domainPosition,Expected:&wire}
+ params:=InsertNameParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertName(context.Background(),params);err!=nil {t.Fatal(err)}
- if db.calls!=1 || len(db.arguments)!=3 || db.arguments[0]!=params.Position || db.arguments[1]!=params.DomainPosition || db.arguments[2]!=params.Expected {t.Fatal("raw name parameters changed")}
+ if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], params.Position) || !same(db.arguments[1], params.DomainPosition) || !same(db.arguments[2], params.Expected) {t.Fatal("raw name parameters changed")}
  db.failure=errors.New("database name CHECK rejection")
  if err:=queries.InsertName(context.Background(),params);!errors.Is(err,db.failure) {t.Fatal("database rejection lost",err)}
 }

@@ -8,7 +8,7 @@ import {
   type GoField,
   type GoStatement,
 } from './ast.js'
-import { runtimeSource } from './runtime-source.js'
+import { runtimeSource, runtimeSourceBody } from './runtime-source.js'
 import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
@@ -67,7 +67,7 @@ export function goRegisteredTypeNames(catalog?: CatalogSnapshot): string[] {
 export const goRegisterRuntimeFile = (): string =>
   withGeneratedHeader('go', runtimeSource('register.go'))
 
-export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = false): string {
+export function renderGoExecutorInterface(catalog?: CatalogSnapshot): string {
   const parameters = [
     field('ctx', member('context', 'Context')),
     field('sql', id('string')),
@@ -87,7 +87,7 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = f
     : [go.return(id('nil'))]
   return printGoFile({
     package: 'pgsidpgx',
-    ...(structs ? { source: runtimeSource('null-pgx.go') } : {}),
+    source: `${runtimeSource('null-pgx.go')}\n${runtimeSourceBody('null-plans.go')}`,
     imports: [
       { path: 'context' },
       { path: 'github.com/jackc/pgx/v5' },
@@ -102,9 +102,7 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = f
         ],
         [result(id('error'))],
         [
-          ...(structs
-            ? [go.expression(go.call(id('RegisterNulls'), [go.call(member('conn', 'TypeMap'))]))]
-            : []),
+          go.expression(go.call(id('RegisterNulls'), [go.call(member('conn', 'TypeMap'))])),
           ...registration,
         ],
       ),
@@ -129,11 +127,7 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot, structs = f
   })
 }
 
-export function renderGoExecutorBundle(
-  packageName: string,
-  helperImportPath: string,
-  structs = false,
-): string {
+export function renderGoExecutorBundle(packageName: string, helperImportPath: string): string {
   return printGoFile({
     package: packageName,
     imports: [{ path: helperImportPath, alias: 'pgsid' }],
@@ -144,7 +138,7 @@ export function renderGoExecutorBundle(
         [field('db', member('pgsid', 'DBTX'))],
         [result(go.pointer(id('Queries')))],
         [
-          ...(structs ? [go.expression(go.call(member('pgsid', 'Prepare'), [id('db')]))] : []),
+          go.expression(go.call(member('pgsid', 'Prepare'), [id('db')])),
           go.return(go.address(go.composite(id('Queries'), [go.keyValue('db', id('db'))]))),
         ],
       ),
@@ -152,19 +146,10 @@ export function renderGoExecutorBundle(
   })
 }
 
-const nullableDocument = (type: GoExpression): boolean =>
-  type.kind === 'pointer' &&
-  type.type.kind === 'index' &&
-  type.type.left.kind === 'selector' &&
-  type.type.left.name === 'JSON' &&
-  type.type.left.left.kind === 'ident' &&
-  type.type.left.left.name === 'pgsid'
-
 export function goExecutorDeclaration(
   analysis: QueryAnalysisItem,
   parameterFields: readonly GoField[],
   outputFields: readonly GoField[],
-  structs = false,
   checkInputs: readonly GoCheckInputPlan[] = [],
   // The row's groups: each field is built from its columns, which are scanned into locals.
   groups: readonly { field: string; builder: string; columns: readonly number[] }[] = [],
@@ -234,17 +219,12 @@ export function goExecutorDeclaration(
         go.string(item.jsonValidation.column),
         id(item.sqlNullable ? 'true' : 'false'),
       ])
-    if (item.sqlNullable) return go.call(member('pgsidpgx', 'Nullable'), [target])
-    // pgx reads the null document into a pointer as nil, which would make it SQL NULL.
-    return nullableDocument(item.type) ? go.call(member('pgsid', 'NullableJSON'), [target]) : target
+    return item.sqlNullable ? go.call(member('pgsidpgx', 'Nullable'), [target]) : target
   }
   const scan = (value: ReturnType<typeof id>) =>
-    go.call(
-      go.selector(value, 'Scan'),
-      structs
-        ? [go.call(member('pgsidpgx', 'ScanTargets'), outputFields.map(scanTarget))]
-        : outputFields.map(scanTarget),
-    )
+    go.call(go.selector(value, 'Scan'), [
+      go.call(member('pgsidpgx', 'ScanTargets'), outputFields.map(scanTarget)),
+    ])
   const locals: GoStatement[] = outputFields.flatMap((item, index) =>
     grouped.has(index) ? [go.variable(goRowGroupLocal(index), item.type)] : [],
   )

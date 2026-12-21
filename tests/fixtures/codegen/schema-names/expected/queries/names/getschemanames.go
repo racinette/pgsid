@@ -4,6 +4,7 @@ package names
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-schema-names/generated/queries/pgsid/pgx"
 	schema_123billing2 "example.com/pgsid-schema-names/generated/schema/123billing"
 	billing "example.com/pgsid-schema-names/generated/schema/billing"
 	billing_extra2 "example.com/pgsid-schema-names/generated/schema/billing-extra"
@@ -59,6 +60,6 @@ type GetSchemaNamesRow struct {
 
 func (q *Queries) GetSchemaNames(ctx context.Context) (GetSchemaNamesRow, error) {
 	var row GetSchemaNamesRow
-	err := q.db.QueryRow(ctx, GetSchemaNamesSQL).Scan(&row.OrdinaryId, &row.DottedId, &row.UnderscoredId, &row.DashedId, &row.NumericId, &row.UnicodeId, &row.AccentedId, &row.CombiningId, &row.UppercaseId, &row.LowercaseId, &row.KeywordId, &row.PunctuationId, &row.HiddenId, &row.PrefixId, &row.LiteralId, &row.OverriddenId, &row.SlashId, &row.SpaceId, &row.TrailingDotId, &row.DeviceId, &row.PrototypeId, &row.NumericLiteralId)
+	err := q.db.QueryRow(ctx, GetSchemaNamesSQL).Scan(pgsidpgx.ScanTargets(&row.OrdinaryId, &row.DottedId, &row.UnderscoredId, &row.DashedId, &row.NumericId, &row.UnicodeId, &row.AccentedId, &row.CombiningId, &row.UppercaseId, &row.LowercaseId, &row.KeywordId, &row.PunctuationId, &row.HiddenId, &row.PrefixId, &row.LiteralId, &row.OverriddenId, &row.SlashId, &row.SpaceId, &row.TrailingDotId, &row.DeviceId, &row.PrototypeId, &row.NumericLiteralId))
 	return row, err
 }

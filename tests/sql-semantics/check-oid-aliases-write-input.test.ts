@@ -76,6 +76,7 @@ sql:
 import (
  "context"
  "errors"
+ "reflect"
  "testing"
  pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
@@ -83,6 +84,18 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
 type recordingAliasDB struct {pgsidpgx.DBTX;arguments []any;calls int;failure error}
@@ -93,13 +106,13 @@ func TestRawNamesReachDatabase(t *testing.T) {
  db:=&recordingAliasDB{};queries:=New(db);wire:=[]byte{0,0,0,125}
  ${names.map((name) => `var position${capital(name)} string="alias_target";var domainPosition${capital(name)} schema.NestedEdge${capital(name)}="alias_target"`).join('\n')}
  params:=InsertAliasesParams{
- ${names.map((name) => `Position${capital(name)}:&position${capital(name)},DomainPosition${capital(name)}:&domainPosition${capital(name)},`).join('\n')}
- Expected:&wire,
+ ${names.map((name) => `Position${capital(name)}:values.NullFromPtr(&position${capital(name)}),DomainPosition${capital(name)}:values.NullFromPtr(&domainPosition${capital(name)}),`).join('\n')}
+ Expected:values.NullFromPtr(&wire),
  }
  if err:=queries.InsertAliases(context.Background(),params);err!=nil {t.Fatal(err)}
  expected:=[]any{${names.flatMap((name) => [`params.Position${capital(name)}`, `params.DomainPosition${capital(name)}`]).join(',')},params.Expected}
  if db.calls!=1 || len(db.arguments)!=len(expected) {t.Fatal("missing raw parameters")}
- for index,value:=range expected {if db.arguments[index]!=value {t.Fatal("raw parameter changed",index)}}
+ for index,value:=range expected {if !same(db.arguments[index], value) {t.Fatal("raw parameter changed",index)}}
  db.failure=errors.New("database CHECK rejection")
  if err:=queries.InsertAliases(context.Background(),params);!errors.Is(err,db.failure) {t.Fatal("database rejection lost",err)}
 }

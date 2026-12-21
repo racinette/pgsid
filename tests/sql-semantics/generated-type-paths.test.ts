@@ -192,40 +192,37 @@ it('finds the Go value package types in the type mapping', () => {
 
 const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
 
-describe.each([
-  { schema: true, nulls: 'pointers' },
-  { schema: true, nulls: 'structs' },
-  { schema: false, nulls: 'pointers' },
-  { schema: false, nulls: 'structs' },
-])('Go with schema output $schema and $nulls nulls', ({ schema, nulls }) => {
-  it('generates code that builds', async () => {
-    const directory = join(root, `go-${schema}-${nulls}`)
-    const input = project(types)
-    await writeProject(
-      directory,
-      input,
-      config(
+describe.each([{ schema: true }, { schema: false }])(
+  'Go with schema output $schema',
+  ({ schema }) => {
+    it('generates code that builds', async () => {
+      const directory = join(root, `go-${schema}`)
+      const input = project(types)
+      await writeProject(
+        directory,
         input,
-        'go',
-        `      nulls: ${nulls}
-${schema ? '      schema: { outDir: go/schema }\n' : ''}      queries:
+        config(
+          input,
+          'go',
+          `${schema ? '      schema: { outDir: go/schema }\n' : ''}      queries:
         out:
           queries: go/queries
       expressions:
         out:
           expressions: go/expressions
 `,
-      ),
-    )
-    await writeGoModule(directory, 'example.com/pgsid-generated-type-paths')
-    const built = await buildProject({ baseDirectory: directory })
-    expect(built.state.diagnostics).toEqual([])
-    await run(goBinary, ['vet', '-mod=readonly', './...'], directory, {
-      GOTOOLCHAIN: 'local',
-      GOPROXY: 'off',
-    })
-  }, 900_000)
-})
+        ),
+      )
+      await writeGoModule(directory, 'example.com/pgsid-generated-type-paths')
+      const built = await buildProject({ baseDirectory: directory })
+      expect(built.state.diagnostics).toEqual([])
+      await run(goBinary, ['vet', '-mod=readonly', './...'], directory, {
+        GOTOOLCHAIN: 'local',
+        GOPROXY: 'off',
+      })
+    }, 900_000)
+  },
+)
 
 describe.each([
   { schema: true, runtime: true },

@@ -461,8 +461,6 @@ const settings: Change[] = [
   setting([...typescript, 'expressions', 'out', 'expressions', 'types'], 'ts/values'),
   setting([...go, 'package'], 'db'),
   setting([...go, 'domains'], false),
-  setting([...go, 'nulls'], 'structs'),
-  setting([...go, 'jsonSchemas', 'nulls'], 'structs'),
   setting([...go, 'jsonSchemas', 'runtime', 'validate'], false),
   setting([...go, 'mappings', 'pgType'], { 'pg_catalog.int8': 'int' }),
   setting([...go, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),

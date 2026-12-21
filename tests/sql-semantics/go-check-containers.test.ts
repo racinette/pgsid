@@ -94,6 +94,14 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+func elements[T any](values []T) []pgsid.Null[T] {
+	out := make([]pgsid.Null[T], len(values))
+	for index, value := range values {
+		out[index] = pgsid.Null[T]{V: value, Valid: true}
+	}
+	return out
+}
+
 func ptr[T any](value T) *T { return &value }
 // Each check's failure by its constraint, nil where the check has a value.
 func failures(t *testing.T, input PublicContainersCheckInput) map[string]pgsid.CheckFailure {
@@ -116,13 +124,13 @@ func valid() PublicContainersCheckInput {
 		Stamps:    pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(start), pgsid.Exclusive(end))),
 		Moods:     pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("tense")))),
 		Many:      pgsid.KnownCheckValue(pgsid.Multirange[int32]{pgsid.RangeOf(pgsid.Inclusive[int32](1), pgsid.Exclusive[int32](10))}),
-		Items:     pgsid.KnownCheckValue([]int32{1, 2}),
-		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.D2[int32]{{1, 2}, {3, 4}}),
-		Positives: pgsid.KnownCheckValue([]Positive{1, 2}),
-		Pairs:     pgsid.KnownCheckValue([]Pair{{LeftSide: ptr[int32](1), RightSide: ptr[Positive](2), Label: ptr("abc")}}),
-		One:       pgsid.KnownCheckValue(Pair{LeftSide: ptr[int32](1), RightSide: ptr[Positive](2), Label: ptr("ab")}),
+		Items:     pgsid.KnownCheckValue(elements([]int32{1, 2})),
+		Grid:      pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D2[pgsid.Null[int32]]{elements([]int32{1, 2}), elements([]int32{3, 4})}),
+		Positives: pgsid.KnownCheckValue(elements([]Positive{1, 2})),
+		Pairs:     pgsid.KnownCheckValue(elements([]Pair{{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("abc"))}})),
+		One:       pgsid.KnownCheckValue(Pair{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("ab"))}),
 		Short:     pgsid.KnownCheckValue("abc"),
-		Labels:    pgsid.KnownCheckValue([]string{"abc"}),
+		Labels:    pgsid.KnownCheckValue(elements([]string{"abc"})),
 		Bypass:    pgsid.KnownCheckValue(false),
 	}
 }
@@ -170,12 +178,12 @@ func TestServerOutcomes(t *testing.T) {
 		"unbounded stamps": func(input *PublicContainersCheckInput) {
 			input.Stamps = pgsid.KnownCheckValue(pgsid.RangeOf(pgsid.Inclusive(start), pgsid.Unbounded[pgsid.Timestamptz]()))
 		},
-		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue([]Positive{1, -1}) },
+		"domain element": func(input *PublicContainersCheckInput) { input.Positives = pgsid.KnownCheckValue(elements([]Positive{1, -1})) },
 		"domain field": func(input *PublicContainersCheckInput) {
-			input.Pairs = pgsid.KnownCheckValue([]Pair{{LeftSide: ptr[int32](1), RightSide: ptr[Positive](-1)}})
+			input.Pairs = pgsid.KnownCheckValue(elements([]Pair{{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](-1))}}))
 		},
 		"long label": func(input *PublicContainersCheckInput) {
-			input.One = pgsid.KnownCheckValue(Pair{LeftSide: ptr[int32](1), RightSide: ptr[Positive](2), Label: ptr("abcd")})
+			input.One = pgsid.KnownCheckValue(Pair{LeftSide: pgsid.NullFromPtr(ptr[int32](1)), RightSide: pgsid.NullFromPtr(ptr[Positive](2)), Label: pgsid.NullFromPtr(ptr("abcd"))})
 		},
 		"long short past CASE": func(input *PublicContainersCheckInput) {
 			input.Short = pgsid.KnownCheckValue("abcd")
@@ -183,20 +191,20 @@ func TestServerOutcomes(t *testing.T) {
 		},
 		"trailing spaces": func(input *PublicContainersCheckInput) { input.Short = pgsid.KnownCheckValue("abc   ") },
 		"long label element past CASE": func(input *PublicContainersCheckInput) {
-			input.Labels = pgsid.KnownCheckValue([]string{"abc", "abcd"})
+			input.Labels = pgsid.KnownCheckValue(elements([]string{"abc", "abcd"}))
 			input.Bypass = pgsid.KnownCheckValue(true)
 		},
-		"trailing spaces element": func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue([]string{"abc   "}) },
-		"short label element":     func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue([]string{"ab"}) },
-		"NULL items":      func(input *PublicContainersCheckInput) { input.Items = pgsid.NullCheckValue[[]int32]() },
+		"trailing spaces element": func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue(elements([]string{"abc   "})) },
+		"short label element":     func(input *PublicContainersCheckInput) { input.Labels = pgsid.KnownCheckValue(elements([]string{"ab"})) },
+		"NULL items":      func(input *PublicContainersCheckInput) { input.Items = pgsid.NullCheckValue[[]pgsid.Null[int32]]() },
 		"empty multirange": func(input *PublicContainersCheckInput) {
 			input.Many = pgsid.KnownCheckValue(pgsid.Multirange[int32]{})
 		},
 		"ragged grid": func(input *PublicContainersCheckInput) {
-			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.D2[int32]{{1, 2}, {3}})
+			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D2[pgsid.Null[int32]]{elements([]int32{1, 2}), elements([]int32{3})})
 		},
 		"one-dimensional grid": func(input *PublicContainersCheckInput) {
-			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[int32]](pgsid.D1[int32]{1, 2, 3})
+			input.Grid = pgsid.KnownCheckValue[pgsid.Array1Or2[pgsid.Null[int32]]](pgsid.D1[pgsid.Null[int32]](elements([]int32{1, 2, 3})))
 		},
 	}
 	expected := map[string]string{EXPECTED}

@@ -39,8 +39,10 @@ const goVector = (kind: 'Oidvector' | 'Int2vector', text: string): string =>
     .filter(Boolean)
     .map((item) => (kind === 'Int2vector' ? `int16(${item})` : item))
     .join(', ')}}`
-const goPointer = (kind: 'Oidvector' | 'Int2vector', text: string | null): string =>
-  text === null ? 'nil' : `ptr(${goVector(kind, text)})`
+const goNullable = (kind: 'Oidvector' | 'Int2vector', text: string | null): string =>
+  text === null
+    ? `pgsid.Null[pgsid.${kind}]{}`
+    : `pgsid.Null[pgsid.${kind}]{V: ${goVector(kind, text)}, Valid: true}`
 
 const goTest = `package vectors
 
@@ -76,7 +78,7 @@ func TestVectors(t *testing.T) {
 ${rows
   .map(
     (row, index) =>
-      `		{Id: ${index + 1}, Oids: ${goPointer('Oidvector', row.oids)}, Shorts: ${goPointer('Int2vector', row.shorts)}, Required: ${goVector('Int2vector', row.required)}},`,
+      `		{Id: ${index + 1}, Oids: ${goNullable('Oidvector', row.oids)}, Shorts: ${goNullable('Int2vector', row.shorts)}, Required: ${goVector('Int2vector', row.required)}},`,
   )
   .join('\n')}
 	}
@@ -108,7 +110,7 @@ ${rows
 		if err := queries.InsertVectors(ctx, params); err != nil {
 			t.Fatalf("row %d: %v", index, err)
 		}
-		read, err := queries.GetVectors(ctx, GetVectorsParams{Id: &row.Id})
+		read, err := queries.GetVectors(ctx, GetVectorsParams{Id: pgsid.NullFromPtr(&row.Id)})
 		if err != nil {
 			t.Fatalf("row %d: %v", index, err)
 		}
@@ -117,7 +119,7 @@ ${rows
 		}
 	}
 	// A row the checks reject is not sent: the query returns the violation.
-	failing := InsertVectorsParams{Id: 100, Oids: ptr(pgsid.Oidvector{1, 2, 3}), Required: pgsid.Int2vector{}}
+	failing := InsertVectorsParams{Id: 100, Oids: pgsid.NullFromPtr(ptr(pgsid.Oidvector{1, 2, 3})), Required: pgsid.Int2vector{}}
 	var violation *pgsid.CheckViolation
 	if err := queries.InsertVectors(ctx, failing); !errors.As(err, &violation) || violation.Constraint() != "few_oids" {
 		t.Fatalf("failing row gave %v", err)

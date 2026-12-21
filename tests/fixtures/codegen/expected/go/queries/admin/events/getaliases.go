@@ -4,6 +4,7 @@ package events
 
 import (
 	"context"
+	pgsidpgx "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	billing_extra2 "example.com/pgsid-fixture/generated/go/schema/billing.extra"
 	billing_extra "example.com/pgsid-fixture/generated/go/schema/billing_extra"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
@@ -21,6 +22,6 @@ type GetAliasesRow struct {
 
 func (q *Queries) GetAliases(ctx context.Context) (GetAliasesRow, error) {
 	var row GetAliasesRow
-	err := q.db.QueryRow(ctx, GetAliasesSQL).Scan(&row.PublicId, &row.DottedId, &row.UnderscoredId)
+	err := q.db.QueryRow(ctx, GetAliasesSQL).Scan(pgsidpgx.ScanTargets(&row.PublicId, &row.DottedId, &row.UnderscoredId))
 	return row, err
 }

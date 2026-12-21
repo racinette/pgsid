@@ -2,18 +2,22 @@
 
 package documents
 
-import "context"
+import (
+	"context"
+	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "github.com/racinette/pgsid/go"
+)
 
 const GetNameSQL = "SELECT payload ->> 'name' AS name FROM documents;"
 
 type GetNameParams struct {
 }
 type GetNameRow struct {
-	Name *string `db:"name"`
+	Name pgsid.Null[string] `db:"name"`
 }
 
 func (q *Queries) GetName(ctx context.Context) (GetNameRow, error) {
 	var row GetNameRow
-	err := q.db.QueryRow(ctx, GetNameSQL).Scan(&row.Name)
+	err := q.db.QueryRow(ctx, GetNameSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.Name)))
 	return row, err
 }

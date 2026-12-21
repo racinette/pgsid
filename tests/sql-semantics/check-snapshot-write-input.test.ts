@@ -48,6 +48,7 @@ sql:
         join(root, 'generated/queries/snapshots/snapshot_input_test.go'),
         `package snapshots
 import (
+ "reflect"
  "context"
  "encoding/hex"
  "errors"
@@ -58,28 +59,40 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsid.Value(nullable)) || reflect.DeepEqual(sent, pgsid.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type recordingSnapshotDB struct {pgsid.DBTX;arguments []any;calls int;failure error}
 func (db *recordingSnapshotDB) Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawParametersReachDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db)
  var position string="1:9:3,5";var domainPosition schema.NestedSnapshotEdge="1:9:3,5";wire:=[]byte{0}
- params:=InsertSnapshotParams{Position:position,DomainPosition:&domainPosition,Expected:&wire}
- if err:=queries.InsertSnapshot(context.Background(),params);err!=nil{t.Fatal(err)}
- if db.calls!=1 || len(db.arguments)!=3 || db.arguments[0]!=params.Position || db.arguments[1]!=params.DomainPosition || db.arguments[2]!=params.Expected{t.Fatal("raw snapshot parameters changed")}
+ given:=func() InsertSnapshotParams { return InsertSnapshotParams{Position:position,DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)} }
+ if err:=queries.InsertSnapshot(context.Background(),given());err!=nil{t.Fatal(err)}
+ if db.calls!=1 || len(db.arguments)!=3 || !same(db.arguments[0], given().Position) || !same(db.arguments[1], given().DomainPosition) || !same(db.arguments[2], given().Expected){t.Fatal("raw snapshot parameters changed")}
  position="invalid";db.failure=errors.New("database snapshot input rejection")
- if err:=queries.InsertSnapshot(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database error not preserved",err)}
+ if err:=queries.InsertSnapshot(context.Background(),given());!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database error not preserved",err)}
 }
 func TestRawTextEncodingDefersToDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db);source:="1:9:";expected:="1:9:"
- params:=InsertSnapshotTextParams{SourceText:&source,ExpectedText:&expected}
- if err:=queries.InsertSnapshotText(context.Background(),params);err!=nil || db.calls!=1{t.Fatal("valid text cast failed",err)}
+ given:=func() InsertSnapshotTextParams { return InsertSnapshotTextParams{SourceText:values.NullFromPtr(&source),ExpectedText:values.NullFromPtr(&expected)} }
+ if err:=queries.InsertSnapshotText(context.Background(),given());err!=nil || db.calls!=1{t.Fatal("valid text cast failed",err)}
  expected="wrong"
- if err:=queries.InsertSnapshotText(context.Background(),params);err==nil || db.calls!=1{t.Fatal("known bad canonical text reached database",err)}
+ if err:=queries.InsertSnapshotText(context.Background(),given());err==nil || db.calls!=1{t.Fatal("known bad canonical text reached database",err)}
  expected="1:9:";db.failure=&pgconn.PgError{Code:"22021",Message:"invalid input encoding"}
  for _,invalid:=range []string{string([]byte{0}),string([]byte{255})}{
   source=invalid;before:=db.calls
-  if err:=queries.InsertSnapshotText(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=before+1{t.Fatal("raw text encoding error was replaced locally",err)}
-  if db.arguments[0]!=params.SourceText || db.arguments[1]!=params.ExpectedText{t.Fatal("raw text parameters changed")}
+  if err:=queries.InsertSnapshotText(context.Background(),given());!errors.Is(err,db.failure) || db.calls!=before+1{t.Fatal("raw text encoding error was replaced locally",err)}
+  if !same(db.arguments[0], given().SourceText) || !same(db.arguments[1], given().ExpectedText){t.Fatal("raw text parameters changed")}
  }
 }
 func TestPublicSnapshotInputs(t *testing.T){

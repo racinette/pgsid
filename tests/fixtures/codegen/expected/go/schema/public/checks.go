@@ -98,6 +98,8 @@ func checkPublicJsonText(value any, binary bool) (string, bool) {
 			}
 			return text.String, true
 		}
+	} else if document, ok := value.(interface{ Text() string }); ok {
+		return document.Text(), true
 	}
 	switch raw := value.(type) {
 	case string:
@@ -1992,7 +1994,7 @@ type PublicEventsCheckInput struct {
 	DefaultId pgsid.CheckValue[DefaultEventId]
 	AccountId pgsid.CheckValue[int64]
 	State     pgsid.CheckValue[EventState]
-	States    pgsid.CheckValue[[]EventState]
+	States    pgsid.CheckValue[[]pgsid.Null[EventState]]
 	Payload   pgsid.CheckValue[pgsid.JSON[jsonschemas.EventPayload]]
 	Audit     pgsid.CheckValue[pgsid.JSON[jsonschemas.EventAudit]]
 	Metadata  pgsid.CheckValue[EventMetadata]
@@ -2061,7 +2063,7 @@ func evaluatePublicEventsConstraintsFrom(input PublicEventsCheckInput) ([]checkE
 	checkGiven(nulls, "state", checkFrom(input.State))
 	checkGiven(nulls, "payload", checkFrom(input.Payload))
 	checkGiven(nulls, "created_at", checkFrom(input.CreatedAt))
-	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value []EventState) (checkruntime.ArrayValue, checkReadNote, bool) {
+	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.States)), func(value []pgsid.Null[EventState]) (checkruntime.ArrayValue, checkReadNote, bool) {
 		return checkPublicArray0(value)
 	})
 	if !ok {
@@ -2309,7 +2311,7 @@ func ValidatePublicEventsChecks(input PublicEventsCheckInput) pgsid.CheckValidat
 	}})
 }
 func ValidatePublicEventsRow(row Events) pgsid.CheckValidationFailure {
-	return ValidatePublicEventsChecks(PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.KnownCheckValue(row.DefaultId), AccountId: pgsid.CheckValueOf(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.KnownCheckValue(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOf(row.Audit), Metadata: pgsid.CheckValueOf(row.Metadata), Note: pgsid.CheckValueOf(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
+	return ValidatePublicEventsChecks(PublicEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), DefaultId: pgsid.KnownCheckValue(row.DefaultId), AccountId: pgsid.CheckValueOfNull(row.AccountId), State: pgsid.KnownCheckValue(row.State), States: pgsid.CheckValueOfNull(row.States), Payload: pgsid.KnownCheckValue(row.Payload), Audit: pgsid.CheckValueOfNull(row.Audit), Metadata: pgsid.CheckValueOfNull(row.Metadata), Note: pgsid.CheckValueOfNull(row.Note), CreatedAt: pgsid.KnownCheckValue(row.CreatedAt)})
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: "default_event_id", evaluate: func() ([]checkEvaluation, error) {

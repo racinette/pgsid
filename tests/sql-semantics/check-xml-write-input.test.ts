@@ -45,6 +45,7 @@ sql:
       join(root, 'generated/queries/xmls/xml_input_test.go'),
       `package xmls
 import (
+ "reflect"
  "context"
  "errors"
  "testing"
@@ -53,27 +54,39 @@ import (
  pgsid "github.com/racinette/pgsid/go"
  "github.com/jackc/pgx/v5/pgconn"
 )
+
+// Whether an argument sent is the parameter given, which a nullable one is sent through the helpers.
+func same(sent any, param any) bool {
+	if nullable, ok := param.(interface {
+		SQLValue() any
+		SQLValid() bool
+		SQLUnderlying() any
+	}); ok {
+		return reflect.DeepEqual(sent, pgsidpgx.Value(nullable)) || reflect.DeepEqual(sent, pgsidpgx.JSONValue(nullable))
+	}
+	return reflect.DeepEqual(sent, param)
+}
 type recordingXmlDB struct { pgsidpgx.DBTX; arguments []any; calls int; failure error }
 func(db *recordingXmlDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawXmlAssignment(t *testing.T){
  db:=&recordingXmlDB{};queries:=New(db);raw:="<r/>";expected:="deliberately wrong"
- params:=InsertXmlParams{Xml:raw,Expected:&expected}
- if err:=queries.InsertXml(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
- if len(db.arguments)!=2||db.arguments[0]!=params.Xml||db.arguments[1]!=params.Expected{t.Fatal("raw xml parameters changed")}
- db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw="<r>";params.Xml=raw
- if err:=queries.InsertXml(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
+ given:=func() InsertXmlParams { return InsertXmlParams{Xml:raw,Expected:pgsid.NullFromPtr(&expected)} }
+ if err:=queries.InsertXml(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
+ if len(db.arguments)!=2||!same(db.arguments[0], given().Xml)||!same(db.arguments[1], given().Expected){t.Fatal("raw xml parameters changed")}
+ db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw="<r>"
+ if err:=queries.InsertXml(context.Background(),given());!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestExplicitXmlTextCast(t *testing.T){
  db:=&recordingXmlDB{};queries:=New(db);source:="<r/>";expected:="<r/>";bypass:=false
- params:=InsertXmlTextParams{Source:&source,Expected:&expected,Bypass:&bypass}
- if err:=queries.InsertXmlText(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
+ given:=func() InsertXmlTextParams { return InsertXmlTextParams{Source:pgsid.NullFromPtr(&source),Expected:pgsid.NullFromPtr(&expected),Bypass:pgsid.NullFromPtr(&bypass)} }
+ if err:=queries.InsertXmlText(context.Background(),given());err!=nil||db.calls!=1{t.Fatal(err)}
  for _,c:=range []struct{source,state string}{{"<r>","2200N"},{"<!--bad--->","2200N"}}{
   source=c.source;input:=pgsidcheck.PublicXmlTextWritesCheckInput{Source:pgsid.KnownCheckValue(source),Expected:pgsid.KnownCheckValue(expected),Bypass:pgsid.KnownCheckValue(bypass)}
   results,e:=pgsidcheck.EvaluatePublicXmlTextWritesChecks(input);if e!=nil{panic(e)}
   _,failure:=results[0].Result()
   if sql,ok:=failure.(interface{ SQLState() string });!ok||sql.SQLState()!=c.state{t.Fatal("xml cast error lost",c,failure)}
-  before:=db.calls;if err:=queries.InsertXmlText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}
-  bypass=true;if err:=queries.InsertXmlText(context.Background(),params);err!=nil||db.calls!=before+1{t.Fatal("skipped cast failed",err)};bypass=false
+  before:=db.calls;if err:=queries.InsertXmlText(context.Background(),given());err==nil||db.calls!=before{t.Fatal("invalid cast reached database",err)}
+  bypass=true;if err:=queries.InsertXmlText(context.Background(),given());err!=nil||db.calls!=before+1{t.Fatal("skipped cast failed",err)};bypass=false
  }
 }
 `,

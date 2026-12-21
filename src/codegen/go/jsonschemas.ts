@@ -3,7 +3,7 @@ import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoExpression } from './ast.js'
 import { createGoJsonSchemaTypes } from './json-schema-types.js'
-import { goNullWrappersImportPath, hasNullStruct, type GoNulls } from './nulls.js'
+import { goNullWrappersImportPath, hasNullStruct } from './nulls.js'
 import { assertUniqueGoNames, goName, goSchemaDirectory } from './names.js'
 import { goJsonSchemaResourceUri, renderGoValidationRuntime } from './json-schema-validation.js'
 
@@ -42,7 +42,6 @@ export function renderGoJsonSchemaArtifacts(
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   outDir: string,
   options: {
-    nulls?: GoNulls
     nullsImportPath?: string
     validationNames?: readonly string[]
     validationImportPath?: string
@@ -63,7 +62,7 @@ export function renderGoJsonSchemaArtifacts(
   )
   const compiled = definitions.map((definition) => ({
     ...definition,
-    types: createGoJsonSchemaTypes(schemas[definition.name]!, definition.typeName, options.nulls),
+    types: createGoJsonSchemaTypes(schemas[definition.name]!, definition.typeName),
   }))
   assertUniqueGoNames(
     compiled.flatMap((definition) => [
@@ -90,11 +89,9 @@ export function renderGoJsonSchemaArtifacts(
       let needsJson = false
       for (const { name, type } of types.declarations) {
         declarations.push(go.type(name, type))
-        if (options.nulls === 'structs') {
-          const methods = jsonMethods(name, type)
-          declarations.push(...methods)
-          if (type.kind !== 'index' && methods.length) needsJson = true
-        }
+        const methods = jsonMethods(name, type)
+        declarations.push(...methods)
+        if (type.kind !== 'index' && methods.length) needsJson = true
       }
       if (options.validationNames?.includes(schemaName)) {
         if (!options.validationImportPath)
