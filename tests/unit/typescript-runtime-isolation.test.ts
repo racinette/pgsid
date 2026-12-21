@@ -1,0 +1,324 @@
+import { execFileSync } from 'node:child_process'
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, posix, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  typescriptEvaluator,
+  typescriptEvaluatorSplit,
+} from '../../src/codegen/typescript/evaluator-modules.js'
+import {
+  buildTypescriptRuntime,
+  typescriptRuntimeDirectory,
+} from '../support/typescript-runtime.js'
+
+// What Node loads of the runtime package, unbundled, when a module is imported: a module that
+// needs no evaluation loads none of the evaluator, and one that needs some loads the evaluator's
+// modules that hold what it calls and what those reach, and no other. A bundler drops what is not
+// called whatever the modules are, so only the modules Node itself loads show the division.
+const repository = fileURLToPath(new URL('../../', import.meta.url))
+const built = join(typescriptRuntimeDirectory, 'dist')
+const goldens = join(repository, 'tests/fixtures/codegen/expected/typescript')
+
+// Run in a process of its own, since a process loads a module once: it reports every module the
+// import of its argument loads, in the order Node loads them.
+const recorder = `import { register } from 'node:module'
+import { MessageChannel, receiveMessageOnPort } from 'node:worker_threads'
+const { port1, port2 } = new MessageChannel()
+const hooks = 'let port\\n' +
+  'export function initialize(data) { port = data.port }\\n' +
+  'export async function load(url, context, next) { port.postMessage(url); return next(url, context) }\\n'
+register('data:text/javascript,' + encodeURIComponent(hooks), { data: { port: port2 }, transferList: [port2] })
+await import(process.argv[2])
+const loaded = []
+for (let message; (message = receiveMessageOnPort(port1)); ) loaded.push(message.message)
+console.log(JSON.stringify(loaded))
+`
+
+let scratch: string
+let project: string
+
+// The files a module's import loads, as paths: the package's from its built directory, any other
+// file from the given root, and a dependency by its specifier's URL.
+function loaded(entry: string): { runtime: string[]; other: string[] } {
+  const urls = JSON.parse(
+    execFileSync(process.execPath, [join(scratch, 'recorder.mjs'), pathToFileURL(entry).href], {
+      encoding: 'utf8',
+    }),
+  ) as string[]
+  const runtime: string[] = []
+  const other: string[] = []
+  for (const url of urls) {
+    if (!url.startsWith('file:')) continue
+    const path = fileURLToPath(url)
+    if (path.startsWith(`${built}/`)) runtime.push(relative(built, path))
+    else if (path !== entry) other.push(path)
+  }
+  return { runtime: runtime.sort(), other }
+}
+
+const evaluatorModules = (paths: readonly string[]): string[] =>
+  paths.flatMap((path) =>
+    path.startsWith('evaluator/') ? [path.slice('evaluator/'.length).replace(/\.js$/u, '.ts')] : [],
+  )
+
+// The modules of the evaluator and what each names of the others, from the declarations the
+// package was written from: the graph the package's modules were divided by.
+function moduleGraph(): { modules: Set<string>; reaches: (from: Iterable<string>) => Set<string> } {
+  const split = typescriptEvaluatorSplit()
+  const home = (path: string, name: string): string =>
+    split.files.has(path) ? split.moduleOf(path, name)! : path
+  const edges = new Map<string, Set<string>>()
+  for (const file of typescriptEvaluator())
+    for (const statement of file.statements) {
+      if (statement.kind !== 'declaration') continue
+      const from = home(file.path, statement.name)
+      const targets = edges.get(from) ?? new Set()
+      edges.set(from, targets)
+      for (const [path, name] of statement.references) targets.add(home(path, name))
+    }
+  return {
+    modules: new Set(edges.keys()),
+    reaches: (from) => {
+      const reached = new Set(from)
+      const pending = [...reached]
+      while (pending.length)
+        for (const target of edges.get(pending.pop()!) ?? [])
+          if (!reached.has(target)) {
+            reached.add(target)
+            pending.push(target)
+          }
+      return reached
+    },
+  }
+}
+
+// The files of the package a built module imports, as paths in the built directory.
+function imports(path: string): string[] {
+  const source = ts.createSourceFile(
+    path,
+    readFileSync(join(built, path), 'utf8'),
+    ts.ScriptTarget.ES2022,
+  )
+  return source.statements.flatMap((statement) =>
+    (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
+    statement.moduleSpecifier &&
+    ts.isStringLiteral(statement.moduleSpecifier)
+      ? [posix.join(posix.dirname(path), statement.moduleSpecifier.text)]
+      : [],
+  )
+}
+
+const builtModules = (): string[] =>
+  readdirSync(built, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => relative(built, join(entry.parentPath, entry.name)))
+    .sort()
+
+// The modules that export every name of the evaluator or of the helpers. Nothing the generator
+// writes and no other module of the package imports one, since it loads all it exports.
+const whole = [
+  'runtime.js',
+  'evaluator/checkruntime/runtime.js',
+  'evaluator/pg_catalog/operations.js',
+]
+const tables = [
+  'evaluator/pg_catalog/timezone_tables.js',
+  'evaluator/checkruntime/unicode_tables.js',
+  'evaluator/regexengine/regex.js',
+]
+
+beforeAll(() => {
+  buildTypescriptRuntime()
+  scratch = mkdtempSync(join(tmpdir(), 'pgsid-isolation-'))
+  writeFileSync(join(scratch, 'recorder.mjs'), recorder)
+  // The golden project as JavaScript, each module compiled alone as a project without a bundler
+  // compiles it, with the dependencies of this checkout.
+  project = join(scratch, 'project')
+  cpSync(goldens, project, { recursive: true })
+  for (const entry of readdirSync(project, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue
+    const path = join(entry.parentPath, entry.name)
+    writeFileSync(
+      path.replace(/\.ts$/u, '.js'),
+      ts.transpileModule(readFileSync(path, 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText,
+    )
+  }
+  symlinkSync(join(repository, 'node_modules'), join(scratch, 'node_modules'))
+})
+
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+describe('the modules of the package that need no evaluation', () => {
+  it.each([
+    ['index.js', ['index.js', 'pg.js', 'version.js']],
+    ['queryable.js', ['queryable.js']],
+    ['codecs.js', ['codecs.js']],
+    ['parameter-parts.js', ['parameter-parts.js']],
+    ['check-refinements.js', ['check-refinements.js']],
+  ])('%s loads no module of the evaluator', (entry, expected) => {
+    expect(loaded(join(built, entry)).runtime).toEqual(expected)
+  })
+})
+
+describe('the modules of the package that evaluate', () => {
+  it('loads for a numeric the evaluator modules its functions reach, and no table', () => {
+    const graph = moduleGraph()
+    const { runtime } = loaded(join(built, 'numeric.js'))
+    const named = evaluatorModules(imports('numeric.js'))
+    expect(named.length).toBeGreaterThan(0)
+    const reached = graph.reaches(named)
+    const evaluator = evaluatorModules(runtime)
+    expect(evaluator.filter((path) => !reached.has(path))).toEqual([])
+    for (const path of named) expect(evaluator).toContain(path)
+    for (const table of tables) expect(runtime).not.toContain(table)
+    for (const module of whole) expect(runtime).not.toContain(module)
+    // What a numeric loads, as a share of every module of the package.
+    const size = (paths: readonly string[]): number =>
+      paths.reduce((total, path) => total + statSync(join(built, path)).size, 0)
+    expect(
+      size(runtime) / size(builtModules().filter((path) => !whole.includes(path))),
+    ).toBeLessThan(0.25)
+    // The numeric codec is the numeric module and nothing more of the evaluator.
+    expect(loaded(join(built, 'numeric-codec.js')).runtime).toEqual(
+      [...runtime, 'numeric-codec.js'].sort(),
+    )
+  })
+
+  it('loads for the functions of one source file what they reach, and no table they do not call', () => {
+    const graph = moduleGraph()
+    const { runtime } = loaded(join(built, 'evaluator/pg_catalog/uuid.js'))
+    expect(evaluatorModules(runtime).sort()).toEqual(
+      [...graph.reaches(['pg_catalog/uuid.ts'])].sort(),
+    )
+    for (const table of tables) expect(runtime).not.toContain(table)
+    expect(runtime.filter((path) => path.startsWith('evaluator/pg_catalog/'))).toEqual([
+      'evaluator/pg_catalog/uuid.js',
+    ])
+  })
+})
+
+describe('the evaluator as the package holds it', () => {
+  it('is a module for each source file or cycle of them, importing as the declarations name', () => {
+    const graph = moduleGraph()
+    const modules = builtModules().filter((path) => path.startsWith('evaluator/'))
+    const paths = modules.map((path) => path.slice('evaluator/'.length).replace(/\.js$/u, '.ts'))
+    const files = typescriptEvaluator().map((file) => file.path)
+    const divided = [...typescriptEvaluatorSplit().files]
+    // Every module of the division is built, with each divided file's own module beside them.
+    expect(paths.sort()).toEqual([...new Set([...graph.modules, ...files])].sort())
+    for (const path of modules) {
+      const own = path.slice('evaluator/'.length).replace(/\.js$/u, '.ts')
+      if (divided.includes(own)) continue
+      const reached = graph.reaches([own])
+      // A module imports only what its declarations name, so loading it loads no more than they
+      // reach: an import of a type alone is not in the built module.
+      for (const target of evaluatorModules(imports(path))) expect(reached.has(target)).toBe(true)
+    }
+  })
+
+  it('has no module that imports a module of every name', () => {
+    for (const path of builtModules())
+      for (const target of imports(path))
+        expect([path, whole.includes(target)]).toEqual([path, false])
+  })
+
+  it('has no cycle among its modules', () => {
+    const state = new Map<string, 'open' | 'done'>()
+    const visit = (path: string, trail: readonly string[]): void => {
+      if (state.get(path) === 'done') return
+      if (state.get(path) === 'open')
+        throw new Error(`The package's modules import in a cycle: ${[...trail, path].join(' -> ')}`)
+      state.set(path, 'open')
+      for (const target of imports(path)) visit(target, [...trail, path])
+      state.set(path, 'done')
+    }
+    for (const path of builtModules()) visit(path, [])
+  })
+
+  it('keeps the time zone tables, the Unicode tables and the regular expression engine apart', () => {
+    const importers = (table: string): string[] =>
+      builtModules()
+        .filter((path) => !whole.includes(path) && imports(path).includes(table))
+        .map((path) => posix.basename(path, '.js'))
+    for (const name of importers('evaluator/pg_catalog/timezone_tables.js'))
+      expect(name).toMatch(/^timezone_/u)
+    expect(importers('evaluator/checkruntime/unicode_tables.js')).toEqual(['unicode'])
+    for (const name of importers('evaluator/regexengine/regex.js'))
+      expect(name).toMatch(/^(?:regex|jsonpath)(?:_|$)/u)
+  })
+})
+
+describe('generated modules', () => {
+  const runtimeSpecifiers = (directory: string): Map<string, string[]> => {
+    const found = new Map<string, string[]>()
+    for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.ts')) continue
+      const path = join(entry.parentPath, entry.name)
+      for (const match of readFileSync(path, 'utf8').matchAll(/"(@pgsid\/runtime[^"]*)"/gu))
+        found.set(match[1]!, [...(found.get(match[1]!) ?? []), path])
+    }
+    return found
+  }
+
+  it('name no module of every name, in any golden project', () => {
+    const specifiers = runtimeSpecifiers(join(repository, 'tests/fixtures'))
+    expect(specifiers.size).toBeGreaterThan(0)
+    for (const module of whole)
+      expect(
+        specifiers.get(`@pgsid/runtime/internal/${module.replace(/\.js$/u, '')}`),
+      ).toBeUndefined()
+  })
+
+  it("load for a query that evaluates nothing the query support, the codecs and zod's acceptance alone", () => {
+    const entry = join(project, 'runtime/queries/events/GetEvent.js')
+    expect(readFileSync(entry, 'utf8')).toContain('decodeTimestamptz')
+    expect(loaded(entry).runtime).toEqual(['check-refinements.js', 'codecs.js', 'queryable.js'])
+  })
+
+  it('load for the binding the settings type and the version alone', () => {
+    expect(loaded(join(project, 'types/schema/pgsid/settings.js')).runtime).toEqual([
+      'index.js',
+      'pg.js',
+      'version.js',
+    ])
+  })
+
+  it('load for an expression the evaluator modules its project evaluations name and reach', () => {
+    const graph = moduleGraph()
+    const entry = join(project, 'runtime/expressions/values/RoundedScore.js')
+    const { runtime, other } = loaded(entry)
+    const named = other
+      .filter((path) => path.startsWith(`${project}/`))
+      .concat(entry)
+      .flatMap((path) =>
+        [
+          ...readFileSync(path, 'utf8').matchAll(
+            /"@pgsid\/runtime\/internal\/evaluator\/([^"]+)"/gu,
+          ),
+        ].map((match) => `${match[1]!}.ts`),
+      )
+    expect(named.length).toBeGreaterThan(0)
+    const numeric = graph.reaches(evaluatorModules(imports('numeric.js')))
+    const reached = graph.reaches(named)
+    for (const path of evaluatorModules(runtime))
+      expect([path, reached.has(path) || numeric.has(path)]).toEqual([path, true])
+    for (const module of whole) expect(runtime).not.toContain(module)
+    expect(runtime).not.toContain('evaluator/regexengine/regex.js')
+  })
+})

@@ -2,7 +2,7 @@
 import type { GetNestedRow } from "../../../types/queries/arrays/GetNested.js";
 export type { GetNestedParams, GetNestedRow } from "../../../types/queries/arrays/GetNested.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getNestedSql = "WITH first AS (SELECT matrix, flexible FROM arrays),\nsecond AS (SELECT matrix AS renamed, flexible FROM first)\nSELECT renamed, flexible FROM second;";
 export async function getNested(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetNestedRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
@@ -14,6 +14,6 @@ export async function getNested(db: pgsid.Queryable): globalThis.Promise<pgsid.R
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "renamed": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "flexible": _pgsidRuntime.decodeArray(values[1], _pgsidRuntime.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+    const row = { "renamed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "flexible": _pgsidCodecs.decodeArray(values[1], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
     return { ok: true, value: row as GetNestedRow };
 }

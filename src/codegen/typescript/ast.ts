@@ -1,6 +1,7 @@
 import ts from 'typescript'
 import type { TypeImport } from '../../config/schema.js'
 import { generatedHeader } from '../generated-header.js'
+import { withTypescriptEvaluatorModules } from './evaluator-modules.js'
 
 export const factory = ts.factory
 
@@ -16,14 +17,15 @@ const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed })
 export const printNode = (node: ts.Node): string =>
   printer.printNode(ts.EmitHint.Unspecified, node, sourceFile)
 
-// A generated module, opening with pgsid's header; no statements make no module.
+// A generated module, opening with pgsid's header; no statements make no module. Where it names the
+// evaluator, it names the modules of the package that hold what it uses.
 export const printFile = (statements: readonly ts.Statement[]): string => {
   if (statements.length === 0) return ''
   const file = factory.updateSourceFile(
     sourceFile,
     factory.createNodeArray([generatedHeaderStatement(), ...statements]),
   )
-  return `${printer.printFile(file).trimEnd()}\n`
+  return withTypescriptEvaluatorModules(`${printer.printFile(file).trimEnd()}\n`)
 }
 
 const generatedHeaderStatement = (): ts.Statement =>
@@ -356,8 +358,11 @@ export const namespaceMembers = (source: string, namespace: string): string[] =>
 export const qualifiedThrough = (
   statements: readonly ts.Statement[],
   names: ReadonlySet<string>,
-  namespace: string,
+  // The namespace, or the namespace of each name where several hold them.
+  through: string | ((name: string) => string),
 ): ts.Statement[] => {
+  const namespace = (name: string): string =>
+    typeof through === 'string' ? through : through(name)
   const shadow = (node: ts.Node, topLevel: boolean): void => {
     const name =
       ts.isVariableDeclaration(node) ||
@@ -370,13 +375,18 @@ export const qualifiedThrough = (
         ? node.name
         : undefined
     if (name && ts.isIdentifier(name) && names.has(name.text) && !topLevel)
-      throw new Error(`A generated module binds ${name.text}, which it names through ${namespace}`)
+      throw new Error(
+        `A generated module binds ${name.text}, which it names through ${namespace(name.text)}`,
+      )
     // A top-level variable statement declares top-level names.
     const passes = topLevel && (ts.isVariableStatement(node) || ts.isVariableDeclarationList(node))
     ts.forEachChild(node, (child) => shadow(child, passes))
   }
   const member = (name: ts.Identifier) =>
-    factory.createPropertyAccessExpression(factory.createIdentifier(namespace), name.text)
+    factory.createPropertyAccessExpression(
+      factory.createIdentifier(namespace(name.text)),
+      name.text,
+    )
   let context!: ts.TransformationContext
   const visit = (node: ts.Node): ts.Node => {
     if (ts.isIdentifier(node)) return names.has(node.text) ? member(node) : node
@@ -396,7 +406,10 @@ export const qualifiedThrough = (
       return factory.updateTypeReferenceNode(
         node,
         names.has(node.typeName.text)
-          ? factory.createQualifiedName(factory.createIdentifier(namespace), node.typeName.text)
+          ? factory.createQualifiedName(
+              factory.createIdentifier(namespace(node.typeName.text)),
+              node.typeName.text,
+            )
           : node.typeName,
         node.typeArguments && ts.visitNodes(node.typeArguments, visit, ts.isTypeNode),
       )
@@ -404,7 +417,10 @@ export const qualifiedThrough = (
       return names.has(node.exprName.text)
         ? factory.updateTypeQueryNode(
             node,
-            factory.createQualifiedName(factory.createIdentifier(namespace), node.exprName.text),
+            factory.createQualifiedName(
+              factory.createIdentifier(namespace(node.exprName.text)),
+              node.exprName.text,
+            ),
             node.typeArguments,
           )
         : node

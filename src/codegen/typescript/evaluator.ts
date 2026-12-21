@@ -9,7 +9,6 @@ import {
 import {
   checkEvaluatorRuntime,
   checkEvaluatorTextAssets,
-  readCheckEvaluatorTexts,
 } from '../shared/check-evaluator-assets.js'
 import type { CheckRustParts, CheckRustSource } from '../shared/check-rust-source.js'
 import {
@@ -21,13 +20,14 @@ import {
 } from '../shared/check-rust-transpile.js'
 import { withGeneratedHeader } from '../generated-header.js'
 import { factory, printNode } from './ast.js'
+import {
+  typescriptEvaluator,
+  typescriptEvaluatorModules,
+  withTypescriptEvaluatorModules,
+  type TypescriptEvaluatorIndex,
+} from './evaluator-modules.js'
 import { typescriptEvaluatorModule } from './runtime-package.js'
 import { combineCheckRustParts } from './sql/check-rust-parts.js'
-
-// The evaluator's TypeScript files as pruning reads them, described when the package is built. A
-// file's notices are those of the sources a project's checks select, so they are added then.
-type Untexted<T> = T extends unknown ? Omit<T, 'text'> : never
-type EvaluatorIndex = { path: string; statements: Untexted<DescribedStatement>[] }[]
 
 const checksPath = 'checks.ts'
 
@@ -47,30 +47,9 @@ export function typescriptEvaluatorAssets(
     files.map(({ path, statements }) => ({
       path,
       statements: statements.map(({ text: _text, ...statement }) => statement),
-    })) satisfies EvaluatorIndex,
+    })) satisfies TypescriptEvaluatorIndex,
     files.flatMap((file) => file.statements.map((statement) => statement.text)),
   )
-}
-
-let evaluator: readonly Omit<DescribedCheckTypescript, 'header'>[] | undefined
-export function typescriptEvaluator(): readonly Omit<DescribedCheckTypescript, 'header'>[] {
-  if (!evaluator) {
-    const { index, text } = readCheckEvaluatorTexts<EvaluatorIndex>('typescript')
-    let position = 0
-    evaluator = index.map((file) => ({
-      path: file.path,
-      statements: file.statements.map((statement): DescribedStatement => {
-        const own = position++
-        return {
-          ...statement,
-          get text() {
-            return text(own)
-          },
-        }
-      }),
-    }))
-  }
-  return evaluator
 }
 
 const headed = (
@@ -82,20 +61,13 @@ const headed = (
 })
 
 /**
- * The whole evaluator as the runtime package holds it: each file under its path, with the notices
- * of its sources.
+ * The whole evaluator as the runtime package holds it: each module under its path, with the
+ * notices of its sources.
  */
 export function typescriptPackageEvaluator(): { path: string; content: string }[] {
-  const files = typescriptEvaluator()
   const notices = checkTypescriptNotices(combineCheckRustParts([]))
-  return pruneDescribedCheckTypescript(
-    files.map((file) => headed(file, notices)),
-    [
-      {
-        source: files.map((file) => printNode(wholeExport(file.path))).join('\n'),
-        modules: new Map(files.map((file) => [file.path, file.path])),
-      },
-    ],
+  return typescriptEvaluatorModules((path) =>
+    withGeneratedHeader('typescript', notices.get(path) ?? '').trimEnd(),
   )
 }
 
@@ -186,5 +158,9 @@ export function renderTypescriptEvaluations(
           },
         ],
   )
-  return pruned.find((file) => file.path === checksPath)?.content ?? ''
+  return withTypescriptEvaluatorModules(
+    pruned.find((file) => file.path === checksPath)?.content ?? '',
+  )
 }
+
+export { typescriptEvaluator } from './evaluator-modules.js'

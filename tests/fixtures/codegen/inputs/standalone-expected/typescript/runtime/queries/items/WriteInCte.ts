@@ -5,7 +5,7 @@ export type { WriteInCteParams, WriteInCteRow } from "../../../types/queries/ite
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const writeInCteSql = "WITH written AS (INSERT INTO items (payload) VALUES ($1) RETURNING payload)\nSELECT payload FROM written;";
 export function isWriteInCtePayload(value: unknown): value is globalThis.NonNullable<WriteInCteRow["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -38,7 +38,7 @@ export function validateWriteInCteParamsPayloadPublicItemsPayload(value: unknown
     return _jsonSchemas.validateEvent(value);
 }
 export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams): globalThis.Promise<pgsid.Result<WriteInCteRow | undefined, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
@@ -54,7 +54,7 @@ export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams):
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "payload": _pgsidRuntime.decodeJson(values[0]) };
-    row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isWriteInCtePayload(value) ? null : new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCtePayload(value).issues));
+    const row = { "payload": _pgsidCodecs.decodeJson(values[0]) };
+    row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isWriteInCtePayload(value) ? null : new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCtePayload(value).issues));
     return { ok: true, value: row as WriteInCteRow };
 }

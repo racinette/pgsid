@@ -5,7 +5,7 @@ export type { ReturningPayloadParams, ReturningPayloadRow } from "../../../types
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const returningPayloadSql = "UPDATE items SET payload = $1 RETURNING payload;";
 export function isReturningPayloadPayload(value: unknown): value is globalThis.NonNullable<ReturningPayloadRow["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -38,7 +38,7 @@ export function validateReturningPayloadParamsPayloadPublicItemsPayload(value: u
     return _jsonSchemas.validateEvent(value);
 }
 export async function returningPayload(db: pgsid.Queryable, params: ReturningPayloadParams): globalThis.Promise<pgsid.Result<ReturningPayloadRow | undefined, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
@@ -54,7 +54,7 @@ export async function returningPayload(db: pgsid.Queryable, params: ReturningPay
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "payload": _pgsidRuntime.decodeJson(values[0]) };
-    row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isReturningPayloadPayload(value) ? null : new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadPayload(value).issues));
+    const row = { "payload": _pgsidCodecs.decodeJson(values[0]) };
+    row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isReturningPayloadPayload(value) ? null : new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadPayload(value).issues));
     return { ok: true, value: row as ReturningPayloadRow };
 }

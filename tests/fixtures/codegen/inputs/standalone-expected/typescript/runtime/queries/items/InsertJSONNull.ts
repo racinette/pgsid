@@ -5,7 +5,7 @@ export type { InsertJSONNullParams } from "../../../types/queries/items/InsertJS
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertJSONNullSql = "INSERT INTO items (payload, literal) VALUES ('{\"actor\":1}', $1);";
 export function isInsertJSONNullParamsPayloadPublicItemsLiteral(value: unknown): value is globalThis.NonNullable<InsertJSONNullParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isMaybe(value);
@@ -23,7 +23,7 @@ export function validateInsertJSONNullParamsPayloadPublicItemsLiteral(value: unk
     return _jsonSchemas.validateMaybe(value);
 }
 export async function insertJSONNull(db: pgsid.Queryable, params: InsertJSONNullParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

@@ -55,9 +55,9 @@ export const check = (value: _checkRust.ArrayValue) => _checkRust.evaluateCheckC
       },
     ],
   )
-  expect(evaluations).toContain('checkruntime.copyArraySortPayload(plan)')
+  expect(evaluations).toContain('checkruntime_values.copyArraySortPayload(plan)')
   expect(
-    readFileSync(join(typescriptRuntimeDirectory, 'src/evaluator/checkruntime/runtime.ts'), 'utf8'),
+    readFileSync(join(typescriptRuntimeDirectory, 'src/evaluator/checkruntime/values.ts'), 'utf8'),
   ).toContain('export function copyArraySortPayload(')
   const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-copies-'))
   try {

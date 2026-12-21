@@ -3,20 +3,22 @@ import type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from ".
 export type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from "../../../types/expressions/values/RoundedScore.js";
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
-import * as _checkRustOperations from "@pgsid/runtime/internal/evaluator/pg_catalog/operations";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
+import * as _pgsidNumericCodec from "@pgsid/runtime/internal/numeric-codec";
 export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedScoreValue, RoundedScoreError> {
-    const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeNumeric(params["score"], "score"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeNumeric(params["score"], "score"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
-    const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const read1 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesRoundedscore0H0acg(received1));
+    const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
+    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesRoundedscore0H0acg(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const text = _pgsidRuntime.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(received1));
+    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesRoundedscoreH6ev2(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = _pgsidRuntime.expressionValue<RoundedScoreValue>(text.value, value => _pgsidRuntime.decodeNumeric(value), "nullable");
+    const result = _pgsidExpression.expressionValue<RoundedScoreValue>(text.value, value => _pgsidNumericCodec.decodeNumeric(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

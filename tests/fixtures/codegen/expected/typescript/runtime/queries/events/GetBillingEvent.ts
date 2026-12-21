@@ -3,13 +3,14 @@ import { z } from "zod/v4";
 import type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
 export type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getBillingEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getBillingEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
+    "id": z.custom<globalThis.NonNullable<GetBillingEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "source_id": z.custom<globalThis.NonNullable<GetBillingEventRow["source_id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "source_id")), { error: "Expected a value for source_id" }),
     "state": z.enum(["pending", "paid"])
 });
 export const getBillingEventSql = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
@@ -18,12 +19,12 @@ export async function getBillingEvent(db: pgsid.Queryable, params: GetBillingEve
         string | null,
         string | null,
         string | null
-    ]>(db, getBillingEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 3);
+    ]>(db, getBillingEventSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 3);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "source_id": _pgsidRuntime.decodeBigint(values[1]), "state": _pgsidRuntime.decodeText(values[2]) };
+    const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "source_id": _pgsidCodecs.decodeBigint(values[1]), "state": _pgsidCodecs.decodeText(values[2]) };
     return { ok: true, value: row as GetBillingEventRow };
 }

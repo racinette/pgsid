@@ -3,20 +3,21 @@ import type { NextEventIdParams, NextEventIdValue, NextEventIdError } from "../.
 export type { NextEventIdParams, NextEventIdValue, NextEventIdError } from "../../../types/expressions/values/NextEventId.js";
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
-import * as _checkRustOperations from "@pgsid/runtime/internal/evaluator/pg_catalog/operations";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 export function nextEventId(params: NextEventIdParams): pgsid.Result<NextEventIdValue, NextEventIdError> {
-    const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeBigint(params["id"], "id"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeBigint(params["id"], "id"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
-    const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const read1 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesNexteventid0Hjke3(received1));
+    const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
+    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesNexteventid0Hjke3(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const text = _pgsidRuntime.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
+    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesNexteventidHfs9r(received1));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = _pgsidRuntime.expressionValue<NextEventIdValue>(text.value, value => _pgsidRuntime.decodeBigint(value), "nullable");
+    const result = _pgsidExpression.expressionValue<NextEventIdValue>(text.value, value => _pgsidCodecs.decodeBigint(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

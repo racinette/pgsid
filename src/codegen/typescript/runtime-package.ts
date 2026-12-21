@@ -10,19 +10,14 @@ export const typescriptQueryableModule = `${typescriptRuntimePackage}/queryable`
 // The numeric value.
 export const typescriptNumericModule = `${typescriptRuntimePackage}/numeric`
 
-// The codecs, parameter readers, CHECK refinements and expression conversions generated modules
-// call.
-export const typescriptRuntimeHelpersModule = `${typescriptRuntimePackage}/internal/runtime`
+// A module of the helpers generated modules call: the codecs, the parameter readers, the CHECK
+// refinements, an expression's conversions. Each is imported by the modules that call it, so a
+// module that reads no numeric and evaluates nothing loads none of the evaluator.
+export const typescriptRuntimeHelpersModule = (module: string): string =>
+  `${typescriptRuntimePackage}/internal/${module}`
 
-// The evaluator's files, each by its path in the evaluator.
-export const typescriptEvaluatorFiles = [
-  'checkruntime/runtime.ts',
-  'pg_catalog/operations.ts',
-  'regexengine/regex.ts',
-  'langruntime/runtime.ts',
-] as const
-
-// An evaluator file's module in the package.
+// A file of the evaluator's translation, or a module the package holds a file as, by its path in
+// the evaluator.
 export const typescriptEvaluatorModule = (path: string): string =>
   `${typescriptRuntimePackage}/internal/evaluator/${path.replace(/\.[jt]s$/u, '')}`
 

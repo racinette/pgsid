@@ -2,7 +2,7 @@
 import type { GetChoiceRow } from "../../../types/queries/arrays/GetChoice.js";
 export type { GetChoiceParams, GetChoiceRow } from "../../../types/queries/arrays/GetChoice.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getChoiceSql = "SELECT CASE WHEN id > 0 THEN matrix ELSE ordinary END AS mixed FROM arrays;";
 export async function getChoice(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
@@ -13,6 +13,6 @@ export async function getChoice(db: pgsid.Queryable): globalThis.Promise<pgsid.R
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "mixed": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeInt, ",", [1, 2], "the array dimensions declared for its source columns") };
+    const row = { "mixed": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1, 2], "the array dimensions declared for its source columns") };
     return { ok: true, value: row as GetChoiceRow };
 }

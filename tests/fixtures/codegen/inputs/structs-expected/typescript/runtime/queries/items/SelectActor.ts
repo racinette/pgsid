@@ -5,7 +5,7 @@ export type { SelectActorParams, SelectActorRow } from "../../../types/queries/i
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const selectActorSql = "SELECT payload -> 'actor' AS actor FROM items WHERE id = $1;";
 export function isSelectActorActor(value: unknown): value is globalThis.NonNullable<SelectActorRow["actor"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].is(value);
@@ -23,7 +23,7 @@ export function validateSelectActorActor(value: unknown): {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].validate(value);
 }
 export async function selectActor(db: pgsid.Queryable, params: SelectActorParams): globalThis.Promise<pgsid.Result<SelectActorRow | undefined, pgsid.QueryError>> {
-    const input1 = _pgsidRuntime.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryRows<readonly [
@@ -34,7 +34,7 @@ export async function selectActor(db: pgsid.Queryable, params: SelectActorParams
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "actor": _pgsidRuntime.decodeJson(values[0]) };
-    row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isSelectActorActor(value) ? null : new pgsid.QueryValidationError("SelectActor", "actor", validateSelectActorActor(value).issues));
+    const row = { "actor": _pgsidCodecs.decodeJson(values[0]) };
+    row["actor"] = _pgsidCodecs.checkedJson(row["actor"], (value: unknown) => isSelectActorActor(value) ? null : new pgsid.QueryValidationError("SelectActor", "actor", validateSelectActorActor(value).issues));
     return { ok: true, value: row as SelectActorRow };
 }

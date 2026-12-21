@@ -153,7 +153,9 @@ it("shares one module of a table's checks between the queries that write it", as
   for (const path of [...writers, reader]) {
     const source = await readFile(path, 'utf8')
     expect(imports(path, source).get('_pgsidChecks')).toBe(path === reader ? undefined : checks)
-    expect(imports(path, source).get('_pgsidRuntime')).toBe('@pgsid/runtime/internal/runtime')
+    expect(imports(path, source).get('_pgsidCodecs')).toBe('@pgsid/runtime/internal/codecs')
+    // No query names the module of every helper, which loads the numeric module's evaluator.
+    expect([...imports(path, source).values()]).not.toContain('@pgsid/runtime/internal/runtime')
     // The module declares only its own query's function, which it exports.
     const { declared, exported } = declarations(source)
     expect(declared).toEqual(exported)

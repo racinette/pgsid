@@ -88,9 +88,10 @@ const helperModules = (): string[] => {
 }
 
 // What the generator reads of the TypeScript package's helpers, from their sources: generated
-// modules name a helper through a namespace, and ask of an encoder whether it may refuse a value.
+// modules name a helper through the namespace of its module, and ask of an encoder whether it may
+// refuse a value.
 export function typescriptRuntimeHelperFacts(): TypescriptRuntimeHelperFacts {
-  const names = new Set<string>()
+  const modules = new Map<string, string>()
   const refusing = new Set<string>()
   for (const path of helperModules()) {
     const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
@@ -108,13 +109,21 @@ export function typescriptRuntimeHelperFacts(): TypescriptRuntimeHelperFacts {
           ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
       )
         continue
-      names.add(statement.name.text)
+      const module = basename(path, '.ts')
+      if ((modules.get(statement.name.text) ?? module) !== module)
+        throw new Error(
+          `Two helper modules of the TypeScript package export ${statement.name.text}`,
+        )
+      modules.set(statement.name.text, module)
       const result = ts.isFunctionDeclaration(statement) ? statement.type : undefined
       if (result && ts.isUnionTypeNode(result) && result.types.some(ts.isTypeLiteralNode))
         refusing.add(statement.name.text)
     }
   }
-  return { names: [...names].sort(), refusing: [...refusing].sort() }
+  return {
+    modules: Object.fromEntries([...modules].sort(([left], [right]) => (left < right ? -1 : 1))),
+    refusing: [...refusing].sort(),
+  }
 }
 
 const notices = [

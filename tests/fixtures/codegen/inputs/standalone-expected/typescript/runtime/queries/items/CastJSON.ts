@@ -5,7 +5,7 @@ export type { CastJSONParams } from "../../../types/queries/items/CastJSON.js";
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const castJSONSql = "INSERT INTO items (payload) VALUES ($1::json::jsonb);";
 export function isCastJSONParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<CastJSONParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -23,7 +23,7 @@ export function validateCastJSONParamsPayloadPublicItemsPayload(value: unknown):
     return _jsonSchemas.validateEvent(value);
 }
 export async function castJSON(db: pgsid.Queryable, params: CastJSONParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

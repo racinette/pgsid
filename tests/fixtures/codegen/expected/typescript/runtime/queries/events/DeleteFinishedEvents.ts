@@ -3,13 +3,13 @@ import { z } from "zod/v4";
 import type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
 export type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const deleteFinishedEventsParamsSchema = z.object({
     "state": z.enum(["ready", "in-progress", "done"]).nullable()
 });
 export const deleteFinishedEventsSql = "DELETE FROM public.events\nWHERE state = $1;";
 export async function deleteFinishedEvents(db: pgsid.Queryable, params: DeleteFinishedEventsParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
-    const input1 = _pgsidRuntime.encodeText(params["state"], "state");
+    const input1 = _pgsidCodecs.encodeText(params["state"], "state");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryResult(db, deleteFinishedEventsSql, [input1]);

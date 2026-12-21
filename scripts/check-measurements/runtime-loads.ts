@@ -1,0 +1,128 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { gzipSync } from 'node:zlib'
+import { build } from 'tsup'
+
+// What importing each module of the built TypeScript runtime package costs: the modules Node loads
+// for it unbundled and how long that takes, and its size bundled. Run after the package is built
+// (`pnpm --dir packages/runtime build`); the times are of the machine that runs it.
+const built = fileURLToPath(new URL('../../packages/runtime/dist/', import.meta.url))
+
+const entries: readonly (readonly [string, string])[] = [
+  [
+    'the package root (the settings type and the version, which a generated binding imports)',
+    'index.js',
+  ],
+  ['query support', 'queryable.js'],
+  ['codecs', 'codecs.js'],
+  ['parameter readers', 'parameter-parts.js'],
+  ['CHECK refinements', 'check-refinements.js'],
+  ['numeric', 'numeric.js'],
+  ['numeric codec', 'numeric-codec.js'],
+  ['expression conversions', 'expression.js'],
+  ['every helper', 'runtime.js'],
+  ['the evaluator values alone', 'evaluator/checkruntime/values.js'],
+  ['the evaluator functions of one source file (uuid)', 'evaluator/pg_catalog/uuid.js'],
+  ['time zone tables', 'evaluator/pg_catalog/timezone_tables.js'],
+  ['Unicode tables', 'evaluator/checkruntime/unicode_tables.js'],
+  ['regular expression engine', 'evaluator/regexengine/regex.js'],
+  ['every evaluator value (checkruntime)', 'evaluator/checkruntime/runtime.js'],
+  ['the whole evaluator', 'evaluator/pg_catalog/operations.js'],
+]
+
+const recorder = `import { register } from 'node:module'
+import { MessageChannel, receiveMessageOnPort } from 'node:worker_threads'
+const { port1, port2 } = new MessageChannel()
+const hooks = 'let port\\n' +
+  'export function initialize(data) { port = data.port }\\n' +
+  'export async function load(url, context, next) { port.postMessage(url); return next(url, context) }\\n'
+register('data:text/javascript,' + encodeURIComponent(hooks), { data: { port: port2 }, transferList: [port2] })
+await import(process.argv[2])
+const loaded = []
+for (let message; (message = receiveMessageOnPort(port1)); ) loaded.push(message.message)
+console.log(JSON.stringify(loaded))
+`
+
+const runs = 15
+const loadOnce = (entry: string): number =>
+  Number(
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const start = performance.now(); await import(${JSON.stringify(entry)}); console.log(performance.now() - start)`,
+      ],
+      { encoding: 'utf8' },
+    ),
+  )
+const median = (times: number[]): number =>
+  times.sort((left, right) => left - right)[Math.floor(times.length / 2)]!
+
+async function bundledSize(entry: string, directory: string): Promise<[number, number]> {
+  const outDir = join(directory, 'bundle')
+  await build({
+    entry: { bundle: entry },
+    outDir,
+    format: ['esm'],
+    platform: 'node',
+    target: 'es2022',
+    bundle: true,
+    splitting: false,
+    minify: true,
+    treeshake: true,
+    dts: false,
+    sourcemap: false,
+    clean: true,
+    silent: true,
+    config: false,
+  })
+  const content = readFileSync(join(outDir, 'bundle.js'))
+  return [content.length, gzipSync(content).length]
+}
+
+const kilobytes = (bytes: number): string => (bytes / 1000).toFixed(1)
+
+const directory = mkdtempSync(join(tmpdir(), 'pgsid-runtime-loads-'))
+try {
+  const recorderPath = join(directory, 'recorder.mjs')
+  writeFileSync(recorderPath, recorder)
+  const rows: string[] = []
+  // Each module timed in turn, so that what else the machine is doing falls on each alike.
+  const times = entries.map((): number[] => [])
+  for (let run = 0; run < runs; run++)
+    entries.forEach(([, path], index) =>
+      times[index]!.push(loadOnce(pathToFileURL(join(built, path)).href)),
+    )
+  for (const [index, [name, path]] of entries.entries()) {
+    const loaded = (
+      JSON.parse(
+        execFileSync(process.execPath, [recorderPath, pathToFileURL(join(built, path)).href], {
+          encoding: 'utf8',
+        }),
+      ) as string[]
+    )
+      .filter((url) => url.startsWith('file:'))
+      .map((url) => fileURLToPath(url))
+    const bytes = loaded.reduce((total, file) => total + statSync(file).size, 0)
+    const evaluator = loaded.filter((file) => relative(built, file).startsWith('evaluator/')).length
+    const [minified, gzipped] = await bundledSize(join(built, path), directory)
+    rows.push(
+      `| ${name} | \`${path}\` | ${loaded.length} | ${evaluator} | ${kilobytes(bytes)} | ${median(times[index]!).toFixed(1)} | ${kilobytes(minified)} | ${kilobytes(gzipped)} |`,
+    )
+  }
+  console.log(
+    [
+      `Median of ${runs} loads each, in a process of its own; sizes in kB (1 kB = 1,000 bytes).`,
+      '',
+      '| Import | Module | Modules loaded | Of the evaluator | Loaded, kB | Load, ms | Bundled and minified, kB | and gzipped, kB |',
+      '|---|---|---:|---:|---:|---:|---:|---:|',
+      ...rows,
+    ].join('\n'),
+  )
+} finally {
+  rmSync(directory, { recursive: true, force: true })
+}

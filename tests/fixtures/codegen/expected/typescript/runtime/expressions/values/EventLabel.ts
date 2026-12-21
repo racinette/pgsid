@@ -3,27 +3,28 @@ import type { EventLabelParams, EventLabelValue, EventLabelError } from "../../.
 export type { EventLabelParams, EventLabelValue, EventLabelError } from "../../../types/expressions/values/EventLabel.js";
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
-import * as _checkRustOperations from "@pgsid/runtime/internal/evaluator/pg_catalog/operations";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 export function eventLabel(params: EventLabelParams): pgsid.Result<EventLabelValue, EventLabelError> {
-    const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeText(params["state"], "state"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeText(params["state"], "state"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
-    const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const input2 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeText(params["note"], "note"));
+    const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
+    const input2 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeText(params["note"], "note"));
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
-    const received2 = _checkRustOperations.textrecvDf5v(input2.value, false, false);
-    const read1 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
+    const received2 = _checkRustOperations_binary_receive.textrecvDf5v(input2.value, false, false);
+    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel0Hm9s5(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const read2 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
+    const read2 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesEventlabel1H4gmf(received2));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidRuntime.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
+    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesEventlabelHfxa6(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = _pgsidRuntime.expressionValue<EventLabelValue>(text.value, value => _pgsidRuntime.decodeText(value), "nullable");
+    const result = _pgsidExpression.expressionValue<EventLabelValue>(text.value, value => _pgsidCodecs.decodeText(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

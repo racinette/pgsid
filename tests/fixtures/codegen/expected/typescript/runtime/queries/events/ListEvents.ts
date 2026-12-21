@@ -6,10 +6,11 @@ export type { ListEventsParams, ListEventsRow } from "../../../types/queries/eve
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const listEventsRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "payload": z.custom<globalThis.NonNullable<ListEventsRow["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "id": z.custom<globalThis.NonNullable<ListEventsRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "payload": z.custom<globalThis.NonNullable<ListEventsRow["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
 export const listEventsSql = "WITH selected AS (SELECT id, payload, note FROM public.events)\nSELECT id, payload, note FROM selected ORDER BY id;";
@@ -38,8 +39,8 @@ export async function listEvents(db: pgsid.Queryable): globalThis.Promise<pgsid.
         return result;
     const rows: ListEventsRow[] = [];
     for (const values of result.value) {
-        const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "payload": _pgsidRuntime.decodeJson(values[1]), "note": _pgsidRuntime.decodeText(values[2]) };
-        row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isListEventsPayload(value) ? null : new pgsid.QueryValidationError("ListEvents", "payload", validateListEventsPayload(value).issues));
+        const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "note": _pgsidCodecs.decodeText(values[2]) };
+        row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isListEventsPayload(value) ? null : new pgsid.QueryValidationError("ListEvents", "payload", validateListEventsPayload(value).issues));
         rows.push(row as ListEventsRow);
     }
     return { ok: true, value: rows };

@@ -2,10 +2,10 @@
 import type { ReturnManyParams, ReturnManyRow } from "../../../types/queries/arrays/ReturnMany.js";
 export type { ReturnManyParams, ReturnManyRow } from "../../../types/queries/arrays/ReturnMany.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const returnManySql = "UPDATE arrays SET flexible = $1 RETURNING flexible;";
 export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): globalThis.Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
-    const input1 = _pgsidRuntime.encodeArray(params["flexible"], _pgsidRuntime.encodeInt, ",", [1, 2], "flexible");
+    const input1 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryRows<readonly [
@@ -15,7 +15,7 @@ export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams):
         return result;
     const rows: ReturnManyRow[] = [];
     for (const values of result.value) {
-        const row = { "flexible": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
+        const row = { "flexible": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
         rows.push(row as ReturnManyRow);
     }
     return { ok: true, value: rows };

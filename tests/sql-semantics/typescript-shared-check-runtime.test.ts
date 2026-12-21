@@ -128,8 +128,8 @@ it('writes one support directory per runtime output root, shared by its query an
     }
     expect(shout({ value: 'a' }), file).toEqual({ ok: true, value: `a${file}` })
   }
-  // The evaluations call the package's evaluator.
-  expect(checks).toContain('from "@pgsid/runtime/internal/evaluator/checkruntime/runtime"')
+  // The evaluations call the package's evaluator, by the modules that hold what they call.
+  expect(checks).toContain('from "@pgsid/runtime/internal/evaluator/checkruntime/values"')
   // Another root has its own support directory, with only what its files use.
   const admin = await files(join(root, 'generated/admin-runtime'))
   expect(admin).toEqual(

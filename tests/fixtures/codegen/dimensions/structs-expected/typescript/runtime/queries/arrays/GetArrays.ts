@@ -2,10 +2,10 @@
 import type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
 export type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getArraysSql = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;";
 export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): globalThis.Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
-    const input1 = _pgsidRuntime.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryRows<readonly [
@@ -21,6 +21,6 @@ export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): g
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "ordinary": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeInt, ",", [1], "the default of one array dimension"), "matrix": _pgsidRuntime.decodeArray(values[1], _pgsidRuntime.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": _pgsidRuntime.decodeArray(values[2], _pgsidRuntime.decodeInt, ",", [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": _pgsidRuntime.decodeArray(values[3], _pgsidRuntime.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": _pgsidRuntime.decodeArray(values[4], _pgsidRuntime.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": _pgsidRuntime.decodeArray(values[5], _pgsidRuntime.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };
+    const row = { "ordinary": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1], "the default of one array dimension"), "matrix": _pgsidCodecs.decodeArray(values[1], _pgsidCodecs.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": _pgsidCodecs.decodeArray(values[2], _pgsidCodecs.decodeInt, ",", [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": _pgsidCodecs.decodeArray(values[3], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": _pgsidCodecs.decodeArray(values[4], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": _pgsidCodecs.decodeArray(values[5], _pgsidCodecs.decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };
     return { ok: true, value: row as GetArraysRow };
 }

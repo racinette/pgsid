@@ -1,5 +1,30 @@
-import * as operations from './evaluator/pg_catalog/operations.js'
-import * as runtime from './evaluator/checkruntime/runtime.js'
+import { numericText } from './evaluator/checkruntime/numeric.js'
+import {
+  makeInt4Value,
+  makeNumericValue,
+  makeTextValue,
+  sqlErrorMessage,
+  type Int4Value,
+  type NumericValue,
+} from './evaluator/checkruntime/values.js'
+import { numericEqFw7r } from './evaluator/pg_catalog/numeric.js'
+import {
+  numericAddO3d7,
+  numericMulBj4l,
+  numericSubYs09,
+} from './evaluator/pg_catalog/numeric_arithmetic.js'
+import { numericDivPnzm, numericMod8ywz } from './evaluator/pg_catalog/numeric_division.js'
+import {
+  numericAbs6g5e,
+  numericCmp6h4s,
+  numericUminusWcmy,
+  sign2rsu,
+} from './evaluator/pg_catalog/numeric_inspection.js'
+import { roundMmpo, roundOtcq, truncDghz, truncHay3 } from './evaluator/pg_catalog/numeric_round.js'
+import { scalarNumericFromText } from './evaluator/pg_catalog/scalar_input.js'
+
+// The evaluator is one module for each of its source files, and this one names those that hold
+// what a numeric calls, so that reading a numeric loads no other part of the evaluator.
 export interface PgsidNumeric {
   readonly [Symbol.toStringTag]: 'PgsidNumeric'
   toString(): string
@@ -38,34 +63,33 @@ class NumericSqlError extends Error implements PgsidNumericError {
     this.code = code
   }
 }
-function numericResult(value: runtime.NumericValue): PgsidNumericResult {
-  if (value.kind === 'Value')
-    return { ok: true, value: numericOf(runtime.numericText(value.value)) }
+function numericResult(value: NumericValue): PgsidNumericResult {
+  if (value.kind === 'Value') return { ok: true, value: numericOf(numericText(value.value)) }
   if (value.kind === 'Error')
     return {
       ok: false,
       error: new NumericSqlError(
         value.value.state.toString(36).toUpperCase().padStart(5, '0'),
-        runtime.sqlErrorMessage(value.value).message,
+        sqlErrorMessage(value.value).message,
       ),
     }
   throw new Error('The numeric operation has no result')
 }
 // An operation PostgreSQL never refuses; an error from it is the evaluator's fault.
-function numericValue(value: runtime.NumericValue): PgsidNumeric {
+function numericValue(value: NumericValue): PgsidNumeric {
   const result = numericResult(value)
   if (!result.ok) throw result.error
   return result.value
 }
-function numericOperand(value: unknown): runtime.NumericValue {
-  const operand = isNumeric(value) ? runtime.makeNumericValue(value.toString()) : null
+function numericOperand(value: unknown): NumericValue {
+  const operand = isNumeric(value) ? makeNumericValue(value.toString()) : null
   if (operand?.kind !== 'Value') throw new TypeError('A numeric operand must be a numeric value')
   return operand
 }
-function numericScale(scale: number): runtime.Int4Value {
+function numericScale(scale: number): Int4Value {
   if (!Number.isInteger(scale) || scale < -2147483648 || scale > 2147483647)
     throw new TypeError('A numeric scale must be a 32-bit integer')
-  return runtime.makeInt4Value(scale)
+  return makeInt4Value(scale)
 }
 class Numeric implements PgsidNumeric {
   constructor(text: string) {
@@ -91,48 +115,48 @@ class Numeric implements PgsidNumeric {
     return Number(this.toString())
   }
   add(other: PgsidNumeric): PgsidNumericResult {
-    return numericResult(operations.numericAddO3d7(numericOperand(this), numericOperand(other)))
+    return numericResult(numericAddO3d7(numericOperand(this), numericOperand(other)))
   }
   sub(other: PgsidNumeric): PgsidNumericResult {
-    return numericResult(operations.numericSubYs09(numericOperand(this), numericOperand(other)))
+    return numericResult(numericSubYs09(numericOperand(this), numericOperand(other)))
   }
   mul(other: PgsidNumeric): PgsidNumericResult {
-    return numericResult(operations.numericMulBj4l(numericOperand(this), numericOperand(other)))
+    return numericResult(numericMulBj4l(numericOperand(this), numericOperand(other)))
   }
   div(other: PgsidNumeric): PgsidNumericResult {
-    return numericResult(operations.numericDivPnzm(numericOperand(this), numericOperand(other)))
+    return numericResult(numericDivPnzm(numericOperand(this), numericOperand(other)))
   }
   mod(other: PgsidNumeric): PgsidNumericResult {
-    return numericResult(operations.numericMod8ywz(numericOperand(this), numericOperand(other)))
+    return numericResult(numericMod8ywz(numericOperand(this), numericOperand(other)))
   }
   neg(): PgsidNumeric {
-    return numericValue(operations.numericUminusWcmy(numericOperand(this)))
+    return numericValue(numericUminusWcmy(numericOperand(this)))
   }
   abs(): PgsidNumeric {
-    return numericValue(operations.numericAbs6g5e(numericOperand(this)))
+    return numericValue(numericAbs6g5e(numericOperand(this)))
   }
   round(scale?: number): PgsidNumericResult {
     return numericResult(
       scale === undefined
-        ? operations.roundMmpo(numericOperand(this))
-        : operations.roundOtcq(numericOperand(this), numericScale(scale)),
+        ? roundMmpo(numericOperand(this))
+        : roundOtcq(numericOperand(this), numericScale(scale)),
     )
   }
   trunc(scale?: number): PgsidNumeric {
     return numericValue(
       scale === undefined
-        ? operations.truncDghz(numericOperand(this))
-        : operations.truncHay3(numericOperand(this), numericScale(scale)),
+        ? truncDghz(numericOperand(this))
+        : truncHay3(numericOperand(this), numericScale(scale)),
     )
   }
   // PostgreSQL's order, in which NaN equals itself and follows every other value.
   compare(other: PgsidNumeric): -1 | 0 | 1 {
-    const result = operations.numericCmp6h4s(numericOperand(this), numericOperand(other))
+    const result = numericCmp6h4s(numericOperand(this), numericOperand(other))
     if (result.kind !== 'Value') throw new Error('The numeric comparison has no result')
     return Math.sign(result.value) as -1 | 0 | 1
   }
   equals(other: PgsidNumeric): boolean {
-    const result = operations.numericEqFw7r(numericOperand(this), numericOperand(other))
+    const result = numericEqFw7r(numericOperand(this), numericOperand(other))
     if (result.kind !== 'Value') throw new Error('The numeric comparison has no result')
     return result.value
   }
@@ -144,7 +168,7 @@ class Numeric implements PgsidNumeric {
   }
   // -1, 0 or 1, or NaN for NaN.
   sign(): number {
-    return Number(numericValue(operations.sign2rsu(numericOperand(this))).toString())
+    return Number(numericValue(sign2rsu(numericOperand(this))).toString())
   }
 }
 Object.defineProperty(Numeric.prototype, numericBrand, { value: true })
@@ -165,7 +189,7 @@ export function numeric(value: string): PgsidNumericResult
 export function numeric(value: string | bigint): PgsidNumeric | PgsidNumericResult {
   if (typeof value === 'bigint') return numericOf(value.toString())
   if (typeof value !== 'string') throw new TypeError('A numeric is made from a string or a bigint')
-  return numericResult(operations.scalarNumericFromText(runtime.makeTextValue(value)))
+  return numericResult(scalarNumericFromText(makeTextValue(value)))
 }
 // A numeric the server sent, whose text is already numeric output.
 export function numericFromServer(text: string): PgsidNumeric {

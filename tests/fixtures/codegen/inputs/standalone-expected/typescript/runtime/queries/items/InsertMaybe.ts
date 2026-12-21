@@ -5,7 +5,7 @@ export type { InsertMaybeParams } from "../../../types/queries/items/InsertMaybe
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertMaybeSql = "INSERT INTO items (payload, maybe) VALUES ('{\"actor\":1}', $1);";
 export function isInsertMaybeParamsPayloadPublicItemsMaybe(value: unknown): value is globalThis.NonNullable<InsertMaybeParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isMaybe(value);
@@ -23,7 +23,7 @@ export function validateInsertMaybeParamsPayloadPublicItemsMaybe(value: unknown)
     return _jsonSchemas.validateMaybe(value);
 }
 export async function insertMaybe(db: pgsid.Queryable, params: InsertMaybeParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = params["payload"] === null ? null : _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = params["payload"] === null ? null : _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

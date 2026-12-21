@@ -1,4 +1,3 @@
-import { numericFromServer, type PgsidNumeric } from './numeric.js'
 import type { PgsidJson } from './queryable.js'
 
 // Values sent are chosen so the server reads them the same way under every session setting: hex
@@ -557,10 +556,6 @@ export function encodeFloat4(value: unknown, name: string): string | null {
   if (value === null || value === undefined) return null
   if (typeof value !== 'number') return encodeInvalid(name, 'floating-point')
   return Object.is(value, -0) ? '-0' : String(value)
-}
-// A numeric is read into the numeric module's value, whose arithmetic is PostgreSQL's.
-export function decodeNumeric(value: string | null): PgsidNumeric | null {
-  return value === null ? null : numericFromServer(value)
 }
 // Any copy of the numeric module makes a value this recognises; it is sent as its exact text.
 export function encodeNumeric(value: unknown, name: string): string | null {

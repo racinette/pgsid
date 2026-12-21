@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import type { GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
 export type { GetEventTestParams, GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventTestRowSchema = z.object({
     "value": z.int()
 });
@@ -17,6 +17,6 @@ export async function getEventTest(db: pgsid.Queryable): globalThis.Promise<pgsi
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "value": _pgsidRuntime.decodeInt(values[0]) };
+    const row = { "value": _pgsidCodecs.decodeInt(values[0]) };
     return { ok: true, value: row as GetEventTestRow };
 }

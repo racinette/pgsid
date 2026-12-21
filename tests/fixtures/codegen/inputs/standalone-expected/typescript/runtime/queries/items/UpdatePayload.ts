@@ -5,7 +5,7 @@ export type { UpdatePayloadParams } from "../../../types/queries/items/UpdatePay
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const updatePayloadSql = "UPDATE items SET payload = $1 WHERE id = $2;";
 export function isUpdatePayloadParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<UpdatePayloadParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -23,7 +23,7 @@ export function validateUpdatePayloadParamsPayloadPublicItemsPayload(value: unkn
     return _jsonSchemas.validateEvent(value);
 }
 export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
@@ -31,7 +31,7 @@ export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadPa
         if (!isUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("UpdatePayload", "payload", validateUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const input2 = _pgsidRuntime.encodeInt(params["id"], "id");
+    const input2 = _pgsidCodecs.encodeInt(params["id"], "id");
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const result = await pgsid.queryResult(db, updatePayloadSql, [jsonInput1, input2]);

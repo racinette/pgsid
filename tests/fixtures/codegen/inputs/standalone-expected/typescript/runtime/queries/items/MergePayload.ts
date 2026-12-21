@@ -5,7 +5,7 @@ export type { MergePayloadParams } from "../../../types/queries/items/MergePaylo
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const mergePayloadSql = "MERGE INTO items USING (SELECT $1::integer AS id, $2::jsonb AS payload) AS source\nON items.id = source.id\nWHEN MATCHED THEN UPDATE SET payload = source.payload\nWHEN NOT MATCHED THEN INSERT (id, payload) VALUES (source.id, source.payload);";
 export function isMergePayloadParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<MergePayloadParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -23,7 +23,7 @@ export function validateMergePayloadParamsPayloadPublicItemsPayload(value: unkno
     return _jsonSchemas.validateEvent(value);
 }
 export async function mergePayload(db: pgsid.Queryable, params: MergePayloadParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput2 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput2 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput2 !== null && typeof jsonInput2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput2.refused) };
     const jsonInput2Value = jsonInput2 === null ? null : JSON.parse(jsonInput2);
@@ -31,7 +31,7 @@ export async function mergePayload(db: pgsid.Queryable, params: MergePayloadPara
         if (!isMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value))
             return { ok: false, error: new pgsid.QueryValidationError("MergePayload", "payload", validateMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value).issues) };
     }
-    const input1 = _pgsidRuntime.encodeInt(params["id"], "id");
+    const input1 = _pgsidCodecs.encodeInt(params["id"], "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };
     const result = await pgsid.queryResult(db, mergePayloadSql, [input1, jsonInput2]);

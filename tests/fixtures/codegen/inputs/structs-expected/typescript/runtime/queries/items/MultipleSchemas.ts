@@ -5,7 +5,7 @@ export type { MultipleSchemasParams } from "../../../types/queries/items/Multipl
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const multipleSchemasSql = "INSERT INTO items (payload, audit) VALUES ($1, $1);";
 export function isMultipleSchemasParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<MultipleSchemasParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -38,7 +38,7 @@ export function validateMultipleSchemasParamsPayloadPublicItemsAudit(value: unkn
     return _jsonSchemas.validateAudit(value);
 }
 export async function multipleSchemas(db: pgsid.Queryable, params: MultipleSchemasParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

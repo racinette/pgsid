@@ -203,14 +203,14 @@ describe('renderTypescriptQueryArtifacts', () => {
       'export async function getEvent(db: pgsid.Queryable, params: GetEventParams)',
     )
     expect(runtime).toContain(
-      'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 2)',
+      'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 2)',
     )
     expect(runtime).toContain(
-      'const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "actor": _pgsidRuntime.decodeJson(values[1]) };',
+      'const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "actor": _pgsidCodecs.decodeJson(values[1]) };',
     )
     // The schema is checked when the column's value is read, not when the row is.
     expect(runtime).toContain(
-      'row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));',
+      'row["actor"] = _pgsidCodecs.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));',
     )
     expect(runtime).not.toContain('if (!isGetEventActor(')
     // The codecs are the runtime package's, which the module declares none of.

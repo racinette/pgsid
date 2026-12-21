@@ -3,27 +3,28 @@ import type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expr
 export type { IsLateParams, IsLateValue, IsLateError } from "../../../types/expressions/values/IsLate.js";
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
-import * as _checkRustOperations from "@pgsid/runtime/internal/evaluator/pg_catalog/operations";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 export function isLate(params: IsLateParams): pgsid.Result<IsLateValue, IsLateError> {
-    const input1 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeTimestamptz(params["created"], "created"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeTimestamptz(params["created"], "created"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
-    const received1 = _checkRustOperations.textrecvDf5v(input1.value, false, false);
-    const input2 = _pgsidRuntime.expressionInput(_pgsidRuntime.encodeTimestamptz(params["deadline"], "deadline"));
+    const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);
+    const input2 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeTimestamptz(params["deadline"], "deadline"));
     if (!input2.ok)
         return { ok: false, error: declaredFailure(input2.error) };
-    const received2 = _checkRustOperations.textrecvDf5v(input2.value, false, false);
-    const read1 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate0H3qb0(received1));
+    const received2 = _checkRustOperations_binary_receive.textrecvDf5v(input2.value, false, false);
+    const read1 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate0H3qb0(received1));
     if (!read1.ok)
         return { ok: false, error: declaredFailure(read1.error) };
-    const read2 = _pgsidRuntime.expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate1H8qoi(received2));
+    const read2 = _pgsidExpression.expressionText(_checkRust.evaluateValueBindExpressionsValuesIslate1H8qoi(received2));
     if (!read2.ok)
         return { ok: false, error: declaredFailure(read2.error) };
-    const text = _pgsidRuntime.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesIslateH5gmy(received1, received2));
+    const text = _pgsidExpression.expressionText(_checkRust.evaluateValueExpressionExpressionsValuesIslateH5gmy(received1, received2));
     if (!text.ok)
         return { ok: false, error: declaredFailure(text.error) };
-    const result = _pgsidRuntime.expressionValue<IsLateValue>(text.value, value => _pgsidRuntime.decodeBool(value), "nullable");
+    const result = _pgsidExpression.expressionValue<IsLateValue>(text.value, value => _pgsidCodecs.decodeBool(value), "nullable");
     if (!result.ok)
         return { ok: false, error: declaredFailure(result.error) };
     return result;

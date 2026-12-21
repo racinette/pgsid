@@ -6,16 +6,17 @@ export type { GetEventParams, GetEventRow } from "../../../types/queries/events/
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventRowSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a value for id" }),
-    "payload": z.custom<globalThis.NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
-    "actor": z.custom<globalThis.NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeJson(value, "actor")), { error: "Expected a value for actor" }).nullable(),
+    "id": z.custom<globalThis.NonNullable<GetEventRow["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a value for id" }),
+    "payload": z.custom<globalThis.NonNullable<GetEventRow["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
+    "actor": z.custom<globalThis.NonNullable<GetEventRow["actor"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "actor")), { error: "Expected a value for actor" }).nullable(),
     "state": z.enum(["ready", "in-progress", "done"]),
-    "created_at": z.custom<globalThis.NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
+    "created_at": z.custom<globalThis.NonNullable<GetEventRow["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a value for created_at" }),
     "joined_account_id": z.bigint().nullable(),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable()
 });
@@ -59,14 +60,14 @@ export async function getEvent(db: pgsid.Queryable, params: GetEventParams): glo
         string | null,
         string | null,
         string | null
-    ]>(db, getEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 7);
+    ]>(db, getEventSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 7);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "payload": _pgsidRuntime.decodeJson(values[1]), "actor": _pgsidRuntime.decodeJson(values[2]), "state": _pgsidRuntime.decodeText(values[3]), "created_at": _pgsidRuntime.decodeTimestamptz(values[4]), "joined_account_id": _pgsidRuntime.decodeBigint(values[5]), "display_name": _pgsidRuntime.decodeText(values[6]) };
-    row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
-    row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
+    const row = { "id": _pgsidCodecs.decodeBigint(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "actor": _pgsidCodecs.decodeJson(values[2]), "state": _pgsidCodecs.decodeText(values[3]), "created_at": _pgsidCodecs.decodeTimestamptz(values[4]), "joined_account_id": _pgsidCodecs.decodeBigint(values[5]), "display_name": _pgsidCodecs.decodeText(values[6]) };
+    row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
+    row["actor"] = _pgsidCodecs.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
     return { ok: true, value: row as GetEventRow };
 }

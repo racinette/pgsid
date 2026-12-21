@@ -5,7 +5,7 @@ export type { ReturningManyParams, ReturningManyRow } from "../../../types/queri
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const returningManySql = "UPDATE items SET payload = $1 RETURNING payload;";
 export function isReturningManyPayload(value: unknown): value is globalThis.NonNullable<ReturningManyRow["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -38,7 +38,7 @@ export function validateReturningManyParamsPayloadPublicItemsPayload(value: unkn
     return _jsonSchemas.validateEvent(value);
 }
 export async function returningMany(db: pgsid.Queryable, params: ReturningManyParams): globalThis.Promise<pgsid.Result<ReturningManyRow[], pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
@@ -53,8 +53,8 @@ export async function returningMany(db: pgsid.Queryable, params: ReturningManyPa
         return result;
     const rows: ReturningManyRow[] = [];
     for (const values of result.value) {
-        const row = { "payload": _pgsidRuntime.decodeJson(values[0]) };
-        row["payload"] = _pgsidRuntime.checkedJson(row["payload"], (value: unknown) => isReturningManyPayload(value) ? null : new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyPayload(value).issues));
+        const row = { "payload": _pgsidCodecs.decodeJson(values[0]) };
+        row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isReturningManyPayload(value) ? null : new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyPayload(value).issues));
         rows.push(row as ReturningManyRow);
     }
     return { ok: true, value: rows };

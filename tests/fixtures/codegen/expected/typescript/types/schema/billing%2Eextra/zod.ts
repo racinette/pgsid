@@ -2,13 +2,14 @@
 import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" })
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" }).optional()
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a \"billing.extra\".event_id value" }).optional()
 });

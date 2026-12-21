@@ -3,23 +3,24 @@ import { z } from "zod/v4";
 import type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
 export type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getEventStatesParamsSchema = z.object({
     "id": z.bigint().nullable()
 });
 export const getEventStatesRowSchema = z.object({
-    "states": z.custom<globalThis.NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeArray(value, _pgsidRuntime.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
+    "states": z.custom<globalThis.NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
 });
 export const getEventStatesSql = "SELECT states FROM public.events WHERE id = $1;";
 export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): globalThis.Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
-    ]>(db, getEventStatesSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 1);
+    ]>(db, getEventStatesSql, [_pgsidCodecs.encodeBigint(params["id"], "id")], 1);
     if (!result.ok)
         return result;
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "states": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeText, ",", [1], "the default of one array dimension") };
+    const row = { "states": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeText, ",", [1], "the default of one array dimension") };
     return { ok: true, value: row as GetEventStatesRow };
 }

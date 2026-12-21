@@ -5,7 +5,7 @@ export type { InsertPayloadParams } from "../../../types/queries/items/InsertPay
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertPayloadSql = "INSERT INTO items (payload) VALUES ($1);";
 export function isInsertPayloadParamsPayloadPublicItemsPayload(value: unknown): value is globalThis.NonNullable<InsertPayloadParams["payload"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -23,7 +23,7 @@ export function validateInsertPayloadParamsPayloadPublicItemsPayload(value: unkn
     return _jsonSchemas.validateEvent(value);
 }
 export async function insertPayload(db: pgsid.Queryable, params: InsertPayloadParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["payload"], "payload");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);

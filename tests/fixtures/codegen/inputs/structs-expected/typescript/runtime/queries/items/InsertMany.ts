@@ -5,7 +5,7 @@ export type { InsertManyParams } from "../../../types/queries/items/InsertMany.j
 import * as pgsid from "@pgsid/runtime/queryable";
 export { QueryValidationError } from "@pgsid/runtime/queryable";
 import * as _jsonSchemas from "../../jsonschemas/index.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertManySql = "INSERT INTO items (payload) VALUES ($1), ($2);";
 export function isInsertManyParamsFirstPublicItemsPayload(value: unknown): value is globalThis.NonNullable<InsertManyParams["first"]> extends _PgsidJson<infer T> ? T : never {
     return _jsonSchemas.isEvent(value);
@@ -38,11 +38,11 @@ export function validateInsertManyParamsSecondPublicItemsPayload(value: unknown)
     return _jsonSchemas.validateEvent(value);
 }
 export async function insertMany(db: pgsid.Queryable, params: InsertManyParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = _pgsidRuntime.encodeJson(params["first"], "first");
+    const jsonInput1 = _pgsidCodecs.encodeJson(params["first"], "first");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
-    const jsonInput2 = _pgsidRuntime.encodeJson(params["second"], "second");
+    const jsonInput2 = _pgsidCodecs.encodeJson(params["second"], "second");
     if (jsonInput2 !== null && typeof jsonInput2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput2.refused) };
     const jsonInput2Value = jsonInput2 === null ? null : JSON.parse(jsonInput2);

@@ -3,23 +3,24 @@ import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
 import { evaluateBillingEventsConstraints, evaluatePublicEventIdDomainConstraints } from "./checks.js";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const eventsSelectSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
-    "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
+    "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable()
+    "metadata": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable()
 });
 export const eventsInsertSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
-    "source_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
+    "id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
+    "source_id": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),
     "state": z.enum(["pending", "paid"]),
-    "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
+    "metadata": z.custom<globalThis.NonNullable<InferInsert<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
 export const eventsUpdateSchema = z.object({
-    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }).optional(),
-    "source_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
+    "id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }).optional(),
+    "source_id": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeBigint(value, "source_id")) && _pgsidCheckRefinements.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }).optional(),
     "state": z.enum(["pending", "paid"]).optional(),
-    "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeComposite(value, [["event", _pgsidRuntime.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
+    "metadata": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeBigint]], "metadata")), { error: "Expected a billing.event_metadata value" }).nullable().optional()
 });
-export function withEventsChecks<S extends z.ZodType<object>>(schema: S): S { return _pgsidRuntime.pgsidChecked(schema, evaluateBillingEventsConstraints); }
+export function withEventsChecks<S extends z.ZodType<object>>(schema: S): S { return _pgsidCheckRefinements.pgsidChecked(schema, evaluateBillingEventsConstraints); }

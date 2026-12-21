@@ -2,7 +2,7 @@
 import type { OptionalFlexibleRow } from "../../../types/queries/arrays/OptionalFlexible.js";
 export type { OptionalFlexibleParams, OptionalFlexibleRow } from "../../../types/queries/arrays/OptionalFlexible.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const optionalFlexibleSql = "SELECT optional_flexible FROM arrays;";
 export async function optionalFlexible(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<OptionalFlexibleRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
@@ -13,6 +13,6 @@ export async function optionalFlexible(db: pgsid.Queryable): globalThis.Promise<
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "optional_flexible": _pgsidRuntime.decodeArray(values[0], _pgsidRuntime.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions") };
+    const row = { "optional_flexible": _pgsidCodecs.decodeArray(values[0], _pgsidCodecs.decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions") };
     return { ok: true, value: row as OptionalFlexibleRow };
 }

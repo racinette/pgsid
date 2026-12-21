@@ -668,8 +668,8 @@ void numeric
       'utf8',
     )
     const replaced = generated.replace(
-      /const text = _pgsidRuntime\.expressionText\(_checkRust\.\w+\(.*\)\);/u,
-      `const text = _pgsidRuntime.expressionText(${text});`,
+      /const text = _pgsidExpression\.expressionText\(_checkRust\.\w+\(.*\)\);/u,
+      `const text = _pgsidExpression.expressionText(${text});`,
     )
     expect(replaced).not.toBe(generated)
     const path = join(root, `generated/expressions/runtime/values/${name}Fed${fedCount++}.ts`)

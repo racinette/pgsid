@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import type { HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 export type { HiddenParams, HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
+import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const hiddenRowSchema = z.object({
     "value": z.int()
 });
@@ -17,6 +17,6 @@ export async function hidden(db: pgsid.Queryable): globalThis.Promise<pgsid.Resu
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "value": _pgsidRuntime.decodeInt(values[0]) };
+    const row = { "value": _pgsidCodecs.decodeInt(values[0]) };
     return { ok: true, value: row as HiddenRow };
 }
