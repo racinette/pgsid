@@ -6,7 +6,7 @@ import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const MergePayloadSQL = "MERGE INTO items USING (SELECT $1::integer AS id, $2::jsonb AS payload) AS source\nON items.id = source.id\nWHEN MATCHED THEN UPDATE SET payload = source.payload\nWHEN NOT MATCHED THEN INSERT (id, payload) VALUES (source.id, source.payload);"

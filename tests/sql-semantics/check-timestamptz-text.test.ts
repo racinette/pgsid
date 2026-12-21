@@ -39,6 +39,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const expressions = {
   equal: 'raw::timestamptz = anchor',
@@ -501,10 +502,7 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    await writeFile(
-      join(goRoot, 'go.mod'),
-      'module timestamptztextrows\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-    )
+    await writeGoModule(goRoot, 'timestamptztextrows')
     await writeFile(
       join(goRoot, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -512,8 +510,8 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
     await writeFile(
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
-        values: 'timestamptztextrows/schema/pgsid',
-        dateRuntime: 'timestamptztextrows/schema/public/internal/evaluator/checkruntime',
+        values: 'github.com/racinette/pgsid/go',
+        dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

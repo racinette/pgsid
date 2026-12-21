@@ -5,8 +5,8 @@ package events
 import (
 	"context"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const ListEventsSQL = "WITH selected AS (SELECT id, payload, note FROM public.events)\nSELECT id, payload, note FROM selected ORDER BY id;"

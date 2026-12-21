@@ -1,14 +1,12 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import {
-  pruneGoEvaluator,
-  renderGoEvaluators,
-  shippedGoEvaluator,
-} from '../../src/codegen/go/evaluator.js'
+import { goRuntimeModule } from '../../src/codegen/go/runtime-source.js'
+import { goRuntimeDirectory, writeGoModule } from '../support/go-module.js'
+import { renderGoEvaluators, shippedGoEvaluator } from '../../src/codegen/go/evaluator.js'
 import {
   Block,
   bool,
@@ -24,14 +22,13 @@ import {
 
 const run = promisify(execFile)
 const goModule = 'example.com/copies'
-const importPath = `${goModule}/evaluator`
 
 // Writes the files into a module of their own and builds and vets it, as a project's `go build`
 // would; nothing is fetched.
 async function buildGo(files: (root: string) => { path: string; content: string }[]) {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-go-copies-'))
   try {
-    await writeFile(join(root, 'go.mod'), `module ${goModule}\n\ngo 1.25\n`)
+    await writeGoModule(root, goModule)
     const written = files(root)
     for (const file of written) {
       await mkdir(dirname(file.path), { recursive: true })
@@ -74,12 +71,11 @@ const check = entryFunction(
   invoke('check_from_bool', both),
 )
 
-it("keeps the copy helper a project's check reaches in the evaluator written beside it", async () => {
+it("calls the copy helper a project's check reaches in the runtime module's evaluator", async () => {
   const written = await buildGo((root) =>
     renderGoEvaluators([
       {
         kind: 'evaluator',
-        location: { directory: join(root, 'evaluator'), importPath },
         checks: {
           path: join(root, 'evaluator', 'checks.go'),
           parts: {
@@ -95,7 +91,9 @@ it("keeps the copy helper a project's check reaches in the evaluator written bes
   )
   const content = (path: string) => written.find((file) => file.path.endsWith(path))?.content
   expect(content('/evaluator/checks.go')).toContain('checkruntime.CopyArraySortPayload(plan)')
-  expect(content('/checkruntime/runtime.go')).toContain('func CopyArraySortPayload(')
+  expect(await readFile(join(goRuntimeDirectory, 'checkruntime/runtime.go'), 'utf8')).toContain(
+    'func CopyArraySortPayload(',
+  )
 }, 300_000)
 
 // A check function borrowing an immutable record, which has no copy helper, shares it as it shares
@@ -108,14 +106,10 @@ pub fn borrowed_box_probe(value:&BoxPayload)->BoolValue {BoolValue::Unknown}`,
     callables: [],
   })
   const evaluator = shippedGoEvaluator()
-  const translated = translateGoEvaluatorChecks(source, evaluator, importPath, 'evaluator')
+  const translated = translateGoEvaluatorChecks(source, evaluator, goRuntimeModule, 'evaluator')
   expect(translated.checks).not.toContain('CopyBoxPayload')
   await buildGo((root) => [
     { path: join(root, 'evaluator', 'checks.go'), content: translated.checks },
-    ...pruneGoEvaluator(evaluator, translated.references, importPath).map((file) => ({
-      path: join(root, 'evaluator', file.path),
-      content: file.content,
-    })),
   ])
 }, 300_000)
 

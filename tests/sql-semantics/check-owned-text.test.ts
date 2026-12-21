@@ -11,6 +11,7 @@ import {
   transpileCheckRustFiles,
   transpileCheckRustTypescriptFiles,
 } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `#[derive(Clone, PartialEq, Eq)]
 pub enum TextValue { Null, Value(String) }
@@ -65,7 +66,7 @@ describe('CHECK owned text dialect', () => {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module ownedtext\n\ngo 1.25\n')
+      await writeGoModule(directory, 'ownedtext')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated
@@ -141,7 +142,7 @@ pub fn evaluate_check_snapshots(reset: bool) -> bool {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module textbuffer\n\ngo 1.25\n')
+      await writeGoModule(directory, 'textbuffer')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated
@@ -389,7 +390,7 @@ pub fn evaluate_check_arena(value: &str, letters: i64, size: usize) -> i64 {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module publiccharacters\n\ngo 1.25\n')
+      await writeGoModule(directory, 'publiccharacters')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

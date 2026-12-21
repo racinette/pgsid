@@ -3,9 +3,8 @@ import { dirname, join, posix } from 'node:path'
 import { withGeneratedHeader } from '../generated-header.js'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
-import { goNumericArtifacts } from './numeric.js'
+import { goBindingPackage } from './binding.js'
 import { goRuntimeModule, runtimeSource } from './runtime-source.js'
-import { goArrayUnionDimensions } from './type-mapping.js'
 import type { ExpressionOutcomeSummary } from '../shared/expression-outcomes.js'
 
 export type GoNulls = 'pointers' | 'structs'
@@ -32,35 +31,16 @@ export const goArrayRuntimeFile = (packageName: string): string =>
     'go',
     runtimeSource('array.go').replace(/^package pgsidpgx\b/u, `package ${packageName}`),
   )
-// The null wrappers' own package, beneath the pgsid package, which names the same types.
-export const goNullWrappersImportPath = (nullsImportPath: string): string =>
-  `${nullsImportPath}/null`
-export const goNullArtifacts = (
-  directory: string,
-  nullsImportPath: string,
-): { path: string; content: string }[] => [
-  {
-    path: join(directory, 'null', 'null.go'),
-    content: printGoFile({
-      package: 'null',
-      imports: [],
-      declarations: [],
-      source: runtimeSource('null.go'),
-    }),
-  },
-  {
-    path: join(directory, 'null.go'),
-    content: printGoFile({
-      package: 'pgsid',
-      imports: [],
-      declarations: [],
-      source: runtimeSource('null-alias.go').replaceAll(
-        `"${goRuntimeModule}/null"`,
-        `"${goNullWrappersImportPath(nullsImportPath)}"`,
-      ),
-    }),
-  },
-]
+// The null wrappers' own package in the runtime module, which names no driver.
+export const goNullWrappersImportPath = `${goRuntimeModule}/null`
+// The package of a project's own declarations, beneath its value directory, and the name
+// generated files import it by: the binding's package, whose own name a query's executor takes.
+export const goProjectPackage = goBindingPackage
+export const goProjectAlias = 'pgsiddb'
+export const goProjectDirectory = (valueDirectory: string): string =>
+  join(valueDirectory, goProjectPackage)
+export const goProjectImportPath = (valueImportPath: string): string =>
+  `${valueImportPath}/${goProjectPackage}`
 // The CHECK validators' inputs, results and the errors reading them reports.
 export const goCheckValueTypes = [
   'CheckValue',
@@ -76,43 +56,6 @@ export const goCheckValueTypes = [
   'ParameterReadingError',
   'NewParameterReadingError',
 ] as const
-const goValueFiles = [
-  { name: 'temporal.go', types: ['Timestamptz', 'Timestamp', 'Date', 'Interval'] },
-  { name: 'check.go', types: goCheckValueTypes },
-  { name: 'vectors.go', types: ['Oidvector', 'Int2vector'] },
-  { name: 'range.go', types: ['Range', 'Multirange', 'Bound'] },
-  { name: 'json.go', types: ['JSON'] },
-  { name: 'time.go', types: ['Time', 'Timetz'] },
-  { name: 'geometry.go', types: ['Point', 'Line', 'Lseg', 'Box', 'Path', 'Polygon', 'Circle'] },
-  { name: 'tsvector.go', types: ['Tsvector'] },
-  { name: 'dimensions.go', types: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6'] },
-  {
-    name: 'expression.go',
-    types: [
-      'CheckFailure',
-      'ExpressionFailure',
-      'SQLError',
-      'NewSQLError',
-      'UndecidedDatabase',
-      'NewUndecidedDatabase',
-      'Unsupported',
-      'NewUnsupported',
-      'ConversionError',
-      'NewConversionError',
-      'CheckValidationFailure',
-      'CheckViolation',
-      'NewCheckViolation',
-      'CheckEvaluationFailure',
-      'NewCheckEvaluationFailure',
-      'NotNullViolation',
-      'NewNotNullViolation',
-    ],
-  },
-] as const
-// The pgsid package's value files holding the types generated Go names, each written once, and a
-// file of its own for each set of array dimension counts named, so that renders naming different
-// sets never write one file differently. An array interface is built from the dimension types.
-// The null wrappers come with them where a name needs them, or where the caller asks for them.
 const goSqlErrorCode = (name: string): string | null => {
   const match = /^(?:New)?SQLError([0-9A-Z]{5})$/u.exec(name)
   return match ? match[1]! : null
@@ -147,72 +90,50 @@ export function goFailureInterfaceName(outcome: ExpressionOutcomeSummary): strin
   return `FailureSet_${digest}`
 }
 
+// The runtime package's failures an expression's failure can be other than an error of one
+// SQLSTATE, each of which a project's package wraps under the runtime's name for it.
+const goFailureKinds = ['SQLError', 'UndecidedDatabase', 'Unsupported', 'ConversionError'] as const
+const isFailureKind = (name: string): boolean =>
+  (goFailureKinds as readonly string[]).includes(name)
+
+const runtimeMember = (name: string): GoExpression => go.selector(go.ident('pgsid'), name)
+const projectFile = (declarations: GoDeclaration[]): string =>
+  printGoFile({
+    package: goProjectPackage,
+    imports: [{ alias: 'pgsid', path: goRuntimeModule }],
+    declarations,
+  })
+
+/**
+ * The files of a project's package that declare what generated Go names there, each written once
+ * and the same by every render that names it: the error of one SQLSTATE, the failures of the
+ * runtime package as the project's interfaces hold them, and each sealed interface of an
+ * expression's failures.
+ */
 export const goValueArtifacts = (
-  directory: string,
+  valueDirectory: string,
   given: ReadonlySet<string>,
-  importPath: string,
-  nullWrappers = false,
   failures?: ReadonlyMap<string, readonly string[]>,
 ): { path: string; content: string }[] => {
-  // The CHECK types name a result's value and failure.
-  const names = goCheckValueTypes.some((name) => given.has(name))
-    ? new Set([...given, 'Null', 'CheckFailure'])
-    : given
-  const unions = [...names].filter((name) => goArrayUnionDimensions(name) !== null).sort()
+  const directory = goProjectDirectory(valueDirectory)
+  const members = [...(failures?.values() ?? [])].flat()
   const sqlCodes = [
-    ...new Set([
-      ...[...names].map(goSqlErrorCode).filter((c): c is string => c !== null),
-      ...[...(failures?.values() ?? [])].flatMap((members) =>
-        members.map(goSqlErrorCode).filter((c): c is string => c !== null),
-      ),
-    ]),
+    ...new Set([...given, ...members].map(goSqlErrorCode).filter((c): c is string => c !== null)),
   ].sort()
+  const kinds = goFailureKinds.filter((kind) => members.includes(kind))
   const failureEntries = [...(failures?.entries() ?? [])].sort(([a], [b]) => a.localeCompare(b))
-  const needsExpressionBase = sqlCodes.length > 0 || failureEntries.length > 0
   return [
-    ...(nullWrappers || ['Null', 'Undefined', 'NullOrUndefined'].some((name) => names.has(name))
-      ? goNullArtifacts(directory, importPath)
-      : []),
-    ...(names.has('Numeric') ? goNumericArtifacts(directory, importPath) : []),
-    ...goValueFiles
-      .filter(
-        (file) =>
-          file.types.some((type) => names.has(type)) ||
-          (file.name === 'dimensions.go' && unions.length > 0) ||
-          (file.name === 'expression.go' && needsExpressionBase),
-      )
-      .map((file) => ({
-        path: join(directory, file.name),
-        content: printGoFile({
-          package: 'pgsid',
-          imports: [],
-          declarations: [],
-          source: runtimeSource(file.name),
-        }),
-      })),
-    ...unions.map((name) => ({
-      path: join(directory, `${name.toLowerCase()}.go`),
-      content: printGoFile({
-        package: 'pgsid',
-        imports: [],
-        declarations: goArrayUnionDeclarations(name),
-      }),
-    })),
     ...sqlCodes.map((code) => ({
       path: join(directory, `sql_error_${code.toLowerCase()}.go`),
-      content: printGoFile({
-        package: 'pgsid',
-        imports: [],
-        declarations: goSqlErrorDeclarations(code),
-      }),
+      content: projectFile(goSqlErrorDeclarations(code)),
     })),
-    ...failureEntries.map(([name, members]) => ({
+    ...kinds.map((kind) => ({
+      path: join(directory, `failure_kind_${kind.toLowerCase()}.go`),
+      content: projectFile(goFailureKindDeclarations(kind)),
+    })),
+    ...failureEntries.map(([name, own]) => ({
       path: join(directory, `${name.toLowerCase()}.go`),
-      content: printGoFile({
-        package: 'pgsid',
-        imports: [],
-        declarations: goFailureInterfaceDeclarations(name, members),
-      }),
+      content: projectFile(goFailureInterfaceDeclarations(name, own)),
     })),
   ]
 }
@@ -220,7 +141,7 @@ export const goValueArtifacts = (
 const goSqlErrorDeclarations = (code: string): GoDeclaration[] => {
   const typeName = `SQLError${code}`
   return [
-    go.type(typeName, go.struct([{ type: go.pointer(go.ident('SQLError')) }])),
+    go.type(typeName, go.struct([{ type: go.pointer(runtimeMember('SQLError')) }])),
     go.function(
       `New${typeName}`,
       [{ names: ['message'], type: go.ident('string') }],
@@ -231,7 +152,7 @@ const goSqlErrorDeclarations = (code: string): GoDeclaration[] => {
             go.composite(go.ident(typeName), [
               go.keyValue(
                 'SQLError',
-                go.call(go.ident('NewSQLError'), [go.string(code), go.ident('message')]),
+                go.call(runtimeMember('NewSQLError'), [go.string(code), go.ident('message')]),
               ),
             ]),
           ),
@@ -248,50 +169,66 @@ const goSqlErrorDeclarations = (code: string): GoDeclaration[] => {
   ]
 }
 
+// A failure of the runtime package as a project's sealed interfaces hold it: Go lets a package
+// give a method to its own types only, and each interface is sealed by a method of its own.
+const goFailureKindDeclarations = (kind: string): GoDeclaration[] => [
+  go.type(kind, go.struct([{ type: go.pointer(runtimeMember(kind)) }])),
+  // Unwraps to the runtime package's failure, which unwraps on to whatever error it holds.
+  go.function(
+    'Unwrap',
+    [],
+    [{ type: go.ident('error') }],
+    [go.return(go.selector(go.ident('e'), kind))],
+    [{ names: ['e'], type: go.pointer(go.ident(kind)) }],
+  ),
+]
+
 const goFailureInterfaceDeclarations = (
   name: string,
   members: readonly string[],
 ): GoDeclaration[] => {
   const marker = `is${name}`
   const closedCodes = members.map(goSqlErrorCode).filter((code): code is string => code !== null)
-  const narrowBody: GoStatement[] = [
-    go.if(go.equal(go.ident('err'), go.ident('nil')), [go.return(go.ident('nil'))]),
-    ...(closedCodes.length > 0
-      ? [
-          go.if(
-            go.ident('ok'),
-            closedCodes.map((code) =>
-              go.if(
-                go.equal(go.call(go.selector(go.ident('sqlErr'), 'SQLState')), go.string(code)),
-                [
-                  go.return(
-                    go.call(go.ident(`NewSQLError${code}`), [
-                      go.call(go.selector(go.ident('sqlErr'), 'Message')),
-                    ]),
-                  ),
-                ],
-              ),
-            ),
-            go.assign([go.ident('sqlErr'), go.ident('ok')], [go.parsed('err.(*SQLError)')]),
-          ),
-        ]
-      : []),
+  const wrapped = (kind: string): GoStatement =>
+    go.return(go.address(go.composite(go.ident(kind), [go.keyValue(kind, go.ident('failure'))])))
+  const sqlArms: GoStatement[] = [
+    ...closedCodes.map((code) =>
+      go.if(go.equal(go.call(go.selector(go.ident('failure'), 'SQLState')), go.string(code)), [
+        go.return(
+          go.call(go.ident(`NewSQLError${code}`), [
+            go.call(go.selector(go.ident('failure'), 'Message')),
+          ]),
+        ),
+      ]),
+    ),
+    ...(members.includes('SQLError') ? [wrapped('SQLError')] : []),
+  ]
+  const kindArm = (kind: string, body: GoStatement[]): GoStatement =>
     go.if(
       go.ident('ok'),
-      [go.return(go.ident('narrowed'))],
-      go.assign([go.ident('narrowed'), go.ident('ok')], [go.parsed(`err.(${name})`)]),
-    ),
+      body,
+      go.assign([go.ident('failure'), go.ident('ok')], [go.parsed(`err.(*pgsid.${kind})`)]),
+    )
+  const narrowBody: GoStatement[] = [
+    go.if(go.equal(go.ident('err'), go.ident('nil')), [go.return(go.ident('nil'))]),
+    ...(sqlArms.length ? [kindArm('SQLError', sqlArms)] : []),
+    ...goFailureKinds
+      .filter((kind) => kind !== 'SQLError' && members.includes(kind))
+      .map((kind) => kindArm(kind, [wrapped(kind)])),
     go.expression(
       go.call(go.ident('panic'), [
         go.parsed('"pgsid: unexpected expression failure: " + err.Error()'),
       ]),
     ),
   ]
+  for (const member of members)
+    if (goSqlErrorCode(member) === null && !isFailureKind(member))
+      throw new Error(`pgsid: ${member} is no failure a Go interface holds`)
   return [
     go.type(
       name,
       go.interface([
-        { type: go.ident('ExpressionFailure') },
+        { type: runtimeMember('ExpressionFailure') },
         { names: [marker], type: go.functionType([], []) },
       ]),
     ),
@@ -300,7 +237,7 @@ const goFailureInterfaceDeclarations = (
     ),
     go.function(
       `Narrow${name}`,
-      [{ names: ['err'], type: go.ident('ExpressionFailure') }],
+      [{ names: ['err'], type: runtimeMember('ExpressionFailure') }],
       [{ type: go.ident(name) }],
       narrowBody,
     ),
@@ -310,7 +247,7 @@ const goFailureInterfaceDeclarations = (
 // An array of one of several dimension counts: a sealed interface over its element type that the
 // array of each count implements. Its method takes the element type, so that an array of other
 // elements is not one.
-const goArrayUnionDeclarations = (name: string): GoDeclaration[] => {
+export const goArrayUnionDeclarations = (name: string): GoDeclaration[] => {
   const element = go.ident('T')
   const typeParams = [{ names: ['T'], type: go.any() }]
   const method = `${name[0]!.toLowerCase()}${name.slice(1)}`

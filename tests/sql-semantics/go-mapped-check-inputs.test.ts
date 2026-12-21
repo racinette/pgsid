@@ -70,7 +70,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/mapped/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 // One constraint's result for an input: true, false or NULL, or why it has none.

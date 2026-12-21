@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
   'preserves raw %s query parameters and validates SQL-coerced Go snapshot wrappers',
@@ -40,11 +41,7 @@ sql:
           queries: generated/queries
 `,
       )
-      for (const file of ['go.mod', 'go.sum'])
-        await writeFile(
-          join(root, file),
-          await readFile('tests/fixtures/codegen/project/' + file, 'utf8'),
-        )
+      await writeGoModule(root, 'example.com/pgsid-fixture')
       const built = await buildProject({ baseDirectory: root })
       expect(built.state.diagnostics).toEqual([])
       await writeFile(
@@ -57,7 +54,7 @@ import (
  "testing"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
- values "example.com/pgsid-fixture/generated/schema/pgsid"
+ values "github.com/racinette/pgsid/go"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -114,7 +111,7 @@ func TestPublicSnapshotInputs(t *testing.T){
 import (
  "encoding/hex"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime"
+ checkruntime "github.com/racinette/pgsid/go/checkruntime"
 )
 func TestCoercedSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}

@@ -26,6 +26,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
@@ -624,7 +625,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     await writeFile(
       join(root, 'schema/public/composite_arrays_test.go'),
       `package public
-import("testing";"reflect";checkruntime "compositearrayspublic/schema/public/internal/evaluator/checkruntime")
+import("testing";"reflect";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestPublicCompositeArrays(t *testing.T){
  value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"public.leaf",ElementKind:44,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementComposite,Composite:checkruntime.CompositePayload{TypeName:"public.leaf",Fields:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt2,Int2:2},{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:0,LabelOid:999}},{Kind:checkruntime.ArrayElementText,Text:"hi"}}}}},NullBitmap:checkruntime.BoolValue{Kind:checkruntime.BoolValueValue,Value:false}}}
  evaluate:=func(value checkruntime.ArrayValue,bypass bool)[]checkEvaluation{return func() []checkEvaluation {r, e := evaluatePublicBundlesChecks(publicBundlesCheckInput{A:checkKnownValue(value),Bypass:checkKnownValue(bypass)}); if e != nil {panic(e)}; return r}()}
@@ -644,7 +645,7 @@ func TestPublicCompositeArrays(t *testing.T){
       goCheckResultHelpers('public'),
     )
     // The module holds the schema's packages and, beside them, the value package they import.
-    await writeFile(join(root, 'go.mod'), 'module compositearrayspublic\n\ngo 1.23\n')
+    await writeGoModule(root, 'compositearrayspublic')
     await run('go', ['test', './...'], { cwd: join(root, 'schema') }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

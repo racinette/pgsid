@@ -2,7 +2,7 @@
 
 package db
 
-import pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid/runtime"
+import pgsid "github.com/racinette/pgsid/go"
 
 var Settings = declared()
 

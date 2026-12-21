@@ -23,6 +23,7 @@ import {
   validationCases,
   shapes,
 } from './jsonpath-grammar-cases.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const projection = String.raw`
 const PARSE_PROBE_NAMES: &[&str] = &["none","root","current","last","string","number","variable","null","true","false","key","any_key","any_array","index","subscript","descendant","filter","exists","not","is_unknown","plus","minus","add","sub","mul","div","mod","eq","ne","lt","le","gt","ge","and","or","starts","regex"];
@@ -264,7 +265,7 @@ pub fn make_sql_error_owned(state: u32, message: String) -> SqlError { SqlError 
           )
           .join('\n')
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module jsonpathparse\n\ngo 1.25\n')
+      await writeGoModule(directory, 'jsonpathparse')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

@@ -8,6 +8,7 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { go, printGoFile, type GoStatement } from '../../src/codegen/go/ast.js'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 
@@ -61,7 +62,7 @@ describe('CHECK numeric precision estimates', () => {
         ),
       ]
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module precisionestimates\n\ngo 1.25\n')
+      await writeGoModule(directory, 'precisionestimates')
       await writeFile(
         join(directory, 'runtime_test.go'),
         printGoFile({

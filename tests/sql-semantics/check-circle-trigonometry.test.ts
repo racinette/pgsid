@@ -10,6 +10,7 @@ import ts from 'typescript'
 import { go, printGoFile, type GoStatement } from '../../src/codegen/go/ast.js'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { CheckRustSource } from '../../src/codegen/shared/check-rust-source.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const path = 'crates/check-evaluator/src/operations/pg_catalog/circle_polygon_math.rs'
@@ -226,7 +227,7 @@ fn main() {
         ],
       }),
     )
-    await writeFile(join(root, 'go.mod'), 'module circlemath\n\ngo 1.25\n')
+    await writeGoModule(root, 'circlemath')
     await run('go', ['test', './...'], {
       cwd: root,
       env: process.env,

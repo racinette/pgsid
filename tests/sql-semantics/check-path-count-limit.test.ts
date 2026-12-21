@@ -1,5 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
+import { writeGoModule } from '../support/go-module.js'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,7 +73,7 @@ it('checks path concatenation count limits before allocation and avoids unsigned
       expect(api.concatAllocationProbe(left, right), `allocates ${left}+${right}`).toBe(allocates)
     }
     await mkdir(join(root, 'go'))
-    await writeFile(join(root, 'go/go.mod'), 'module concatlimit\n\ngo 1.25\n')
+    await writeGoModule(join(root, 'go'), 'concatlimit')
     await writeFile(join(root, 'go/runtime.go'), generated.go)
     await writeFile(
       join(root, 'go/runtime_test.go'),

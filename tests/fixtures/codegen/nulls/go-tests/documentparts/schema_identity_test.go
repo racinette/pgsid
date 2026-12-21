@@ -2,12 +2,12 @@ package documentparts
 
 import (
 	"context"
-	"example.com/pgsid-nulls/generated/schema/jsonschemas"
-	"example.com/pgsid-nulls/generated/schema/pgsid"
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
+	"example.com/pgsid-nulls/generated/schema/jsonschemas"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"testing"
 )
 

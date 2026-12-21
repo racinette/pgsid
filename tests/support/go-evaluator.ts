@@ -8,12 +8,7 @@ const goTarget = 'go'
 // A part the Go target's renders leave for its shared files, which is a use of the evaluator.
 function goEvaluatorUse(part: unknown): GoEvaluatorUse {
   const use = part as Partial<GoEvaluatorUse> | null
-  if (
-    typeof use?.location?.directory !== 'string' ||
-    typeof use.location.importPath !== 'string' ||
-    typeof use.checks?.path !== 'string' ||
-    !Array.isArray(use.sources)
-  )
+  if (typeof use?.checks?.path !== 'string' || !Array.isArray(use.sources))
     throw new Error(`The Go target left a shared part that is no evaluator use: ${String(part)}`)
   return use as GoEvaluatorUse
 }
@@ -32,8 +27,8 @@ export const goEvaluatorUses = ({ state }: ProjectBuildUpdate): GoEvaluatorUse[]
   return renders.flatMap((rendered) => (rendered?.shared ?? []).map(goEvaluatorUse))
 }
 
-// Rewrites a built project's evaluator to hold what a Go test file beside its checks calls too: a
-// project's own evaluator holds only what the generated code reaches.
+// Holds a Go test file beside a built project's checks to the names the runtime module's
+// evaluator declares, as the project's own files are held.
 export async function writeGoEvaluatorFor(
   built: ProjectBuildUpdate,
   testFile: string,

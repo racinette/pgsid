@@ -15,6 +15,7 @@ import {
   transpileCheckRustFiles,
   checkTypescriptArtifacts,
 } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 const declarations = `
 #[derive(Clone,Copy)] pub struct Vertex { pub x:i64, pub y:i64 }
 #[derive(Clone)] pub struct PathPayload { pub closed:bool, pub points:Vec<Vertex> }
@@ -92,7 +93,7 @@ it('copies exported point-list value payloads at construction, calls, extraction
     run = promisify(execFile)
   try {
     await writeFile(join(root, 'runtime.go'), generated.go)
-    await writeFile(join(root, 'go.mod'), 'module ownedvalue\n\ngo 1.25\n')
+    await writeGoModule(root, 'ownedvalue')
     await writeFile(
       join(root, 'runtime_test.go'),
       `package generated

@@ -15,6 +15,7 @@ import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 type Evaluation = {
   constraint: string
@@ -162,14 +163,7 @@ it('refuses text holding a NUL byte as the server does in every target, where th
       Object.keys(contexts).flatMap((label) => Object.entries(want(label))),
     )
     expect(typescript).toEqual(all)
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, 'go', file),
-        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-          /^module .+$/mu,
-          'module inputrefusals',
-        ),
-      )
+    await writeGoModule(join(root, 'go'), 'inputrefusals')
     const out = join(root, 'go-results')
     await mkdir(out, { recursive: true })
     for (const label of goPackages)
@@ -181,7 +175,7 @@ it('refuses text holding a NUL byte as the server does in every target, where th
       await writeFile(
         join(root, 'go', label, 'public', 'refusals_test.go'),
         `package public
-import ("encoding/json";"os";"path/filepath";"testing";pgsid "inputrefusals/${label}/pgsid")
+import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
 func TestRefusals(t *testing.T) {
   results := map[string]map[string]any{}
   for name, value := range map[string]string{"ascii": "a\\x00b", "wide": "\\u00e9\\x00", "plain": "\\u00e9"} {

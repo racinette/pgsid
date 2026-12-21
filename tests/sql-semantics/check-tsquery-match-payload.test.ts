@@ -25,6 +25,7 @@ import {
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('matches owned vectors and binary-origin queries through Rust and public Go and TypeScript validators without storage or encoding context', async () => {
   const pg = await PGlite.create(),
@@ -672,7 +673,7 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
         'tsvector-public',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module tsvector-public\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'tsvector-public')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
     await writeGoCheckValues(goRoot, 'tsvector-public', goBundle.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -758,7 +759,7 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsvector-public/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 

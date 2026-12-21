@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('preserves raw multirange query arguments and database rejection while exposing typed SQL-coerced CHECK inputs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-multirange-write-'))
@@ -34,14 +35,13 @@ sql:
           queries: generated/queries
 `,
     )
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(join(root, file), await readFile('tests/fixtures/codegen/project/' + file))
+    await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(
       join(root, 'generated/queries/windows/range_test.go'),
       `package windows
-import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "example.com/pgsid-fixture/generated/schema/pgsid";"github.com/jackc/pgx/v5/pgconn")
+import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";schema "example.com/pgsid-fixture/generated/schema/public";values "github.com/racinette/pgsid/go";"github.com/jackc/pgx/v5/pgconn")
 type rangeDB struct{pgsidpgx.DBTX;args []any;calls int;failure error}
 func(db *rangeDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.args=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestMultirangeWrites(t *testing.T){

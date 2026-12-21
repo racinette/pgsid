@@ -400,7 +400,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-failure-order/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestFailureOrder(t *testing.T) {
@@ -456,7 +456,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	public "example.com/pgsid-check-failure-order/generated/go/schema/public"
 	pgsidpgx "example.com/pgsid-check-failure-order/generated/go/queries/pgsid/pgx"
-	pgsid "example.com/pgsid-check-failure-order/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 type recordingDB struct {

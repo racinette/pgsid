@@ -28,6 +28,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const schema = `CREATE TYPE leaf AS(n int2,label varchar(3) COLLATE "C");
 CREATE DOMAIN approved AS leaf CHECK((VALUE).n>0);
@@ -489,7 +490,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
     await writeFile(
       join(root, 'schema/public/nested_test.go'),
       `package public
-import("testing";"reflect";r "nestedcompositepublic/schema/public/internal/evaluator/checkruntime")
+import("testing";"reflect";r "github.com/racinette/pgsid/go/checkruntime")
 func TestNestedPayloads(t *testing.T){
  inner:=r.ArrayPayload{ElementType:${JSON.stringify('"public"."approved"')},ElementKind:44,Dimensions:[]r.ArrayDimension{{Lower:1,Length:1}},Elements:[]r.ArrayElement{{Kind:r.ArrayElementComposite,Composite:r.CompositePayload{TypeName:"public.leaf",Fields:[]r.ArrayElement{{Kind:r.ArrayElementInt2,Int2:2},{Kind:r.ArrayElementText,Text:"abc"}}}}}}
  value:=r.ArrayValue{Kind:r.ArrayValueValue,Value:r.ArrayPayload{ElementType:${JSON.stringify('"public"."required_batch"')},ElementKind:41,Dimensions:[]r.ArrayDimension{{Lower:1,Length:1}},Elements:[]r.ArrayElement{{Kind:r.ArrayElementArray,Array:inner}}}}
@@ -506,7 +507,7 @@ func TestNestedPayloads(t *testing.T){
 `,
     )
     // The module holds the schema's packages and, beside them, the value package they import.
-    await writeFile(join(root, 'go.mod'), 'module nestedcompositepublic\n\ngo 1.23\n')
+    await writeGoModule(root, 'nestedcompositepublic')
     await run('go', ['test', './...'], { cwd: join(root, 'schema') }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

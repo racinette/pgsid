@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const goString = (value: string) => JSON.stringify(value).replaceAll('\ufeff', '\\ufeff')
@@ -534,7 +535,7 @@ pub fn evaluate_check_dtd_declaration(input: &str) -> bool {
       ).evaluateCheckDtdDeclaration
       for (const row of dtdRows) expect(evaluateDtd(row.input), row.input).toBe(row.valid)
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module xmlmarkup\n\ngo 1.25\n')
+      await writeGoModule(directory, 'xmlmarkup')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

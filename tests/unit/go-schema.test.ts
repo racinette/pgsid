@@ -77,30 +77,20 @@ describe('renderGoSchemaArtifacts', () => {
     const result = renderGoSchemaArtifacts(catalog, config, schemas, '/generated', 'db', relations)
 
     expect(result.diagnostics).toEqual([])
-    // The int8 domain CHECK compiles through the shared Rust evaluator, so its translated
-    // modules ship beside the schema; its inputs and results name the value package's CHECK
-    // types, null wrapper and failures.
+    // The int8 domain CHECK compiles through the evaluator of the runtime module, which its
+    // inputs and results name too, so only the package's own translated checks are written.
     expect(result.artifacts.map((artifact) => artifact.path)).toEqual([
       '/generated/public/schema.go',
       '/generated/public/checks.go',
-      '/generated/public/internal/evaluator/checks.go',
-      '/generated/public/internal/evaluator/checkruntime/runtime.go',
-      '/generated/public/internal/evaluator/langruntime/runtime.go',
-      '/generated/public/internal/evaluator/pg_catalog/operations.go',
       '/generated/jsonschemas/eventpayload.go',
-      '/generated/pgsid/null/null.go',
-      '/generated/pgsid/null.go',
-      '/generated/pgsid/temporal.go',
-      '/generated/pgsid/check.go',
-      '/generated/pgsid/json.go',
-      '/generated/pgsid/expression.go',
+      '/generated/public/internal/evaluator/checks.go',
     ])
     const source = result.artifacts.map((artifact) => artifact.content).join('\n')
     expect(source).toContain('"github.com/shopspring/decimal"')
     expect(
       result.artifacts.find((artifact) => artifact.path === '/generated/public/schema.go')!.content,
     ).not.toContain('"time"')
-    expect(source).toContain('pgsid "db/pgsid"')
+    expect(source).toContain('pgsid "github.com/racinette/pgsid/go"')
     expect(source).toContain('type EventPayload struct {')
     expect(source).not.toContain('type UnusedPayload')
     expect(source).toContain('Actor int64')

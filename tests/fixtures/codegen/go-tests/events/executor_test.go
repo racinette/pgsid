@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	support "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 var (

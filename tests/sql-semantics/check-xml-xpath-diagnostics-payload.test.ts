@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -15,6 +15,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('exposes precise reached XPath requirements through the stable public Go and TypeScript result shape', async () => {
   const pg = await PGlite.create(),
@@ -226,14 +227,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
         ).rejects.toMatchObject({ code: '10608' })
       reference.push({ name: 'prepared_' + sample.name, results })
     }
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-          /^module .+$/mu,
-          'module xpathreason',
-        ),
-      )
+    await writeGoModule(root, 'xpathreason')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
       goCheckResultHelpers('public'),
@@ -241,7 +235,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     await writeFile(
       join(root, 'schema/public/xpath_reason_test.go'),
       `package public
-import("testing";"strings";runtime "xpathreason/schema/public/internal/evaluator/checkruntime")
+import("testing";"strings";runtime "github.com/racinette/pgsid/go/checkruntime")
 func TestXPathReasons(t *testing.T){
  path:="1 div 3"; expected:="0.3333333333333333";flag:=true;bypass:=false
  base:=publicXpathReasonPayloadsCheckInput{V:checkKnownValue(runtime.MakeXmlValue("<r/>")),Path:checkKnownValue(path),Expected:checkKnownValue(expected),Flag:checkKnownValue(flag),Bypass:checkKnownValue(bypass)}

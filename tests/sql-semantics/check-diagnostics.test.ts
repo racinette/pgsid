@@ -8,6 +8,7 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { PGlite } from '@electric-sql/pglite'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const conditions = [
   ['2200F', 'zero-length character string'],
@@ -102,7 +103,7 @@ describe('CHECK SQL error diagnostics', () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-check-diagnostics-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
-      await writeFile(join(root, 'go.mod'), 'module diagnostics\n\ngo 1.25\n')
+      await writeGoModule(root, 'diagnostics')
       await writeFile(
         join(root, 'diagnostics_test.go'),
         `package generated

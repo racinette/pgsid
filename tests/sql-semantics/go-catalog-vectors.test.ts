@@ -52,7 +52,7 @@ import (
 	"reflect"
 	"testing"
 
-	pgsid "example.com/vectors/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	public "example.com/vectors/generated/schema/public"
 	"github.com/jackc/pgx/v5"
 )

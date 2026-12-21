@@ -3,8 +3,8 @@
 package evaluator
 
 import (
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/checkruntime"
-	pg_catalog "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/pg_catalog"
+	checkruntime "github.com/racinette/pgsid/go/checkruntime"
+	pg_catalog "github.com/racinette/pgsid/go/pg_catalog"
 )
 
 func EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(inputValue checkruntime.Int8Value) checkruntime.CheckOutcome {

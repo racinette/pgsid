@@ -330,7 +330,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-parameter-undecided/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-undecided/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-undecided/generated/go/schema/public"
 	app "example.com/pgsid-parameter-undecided/generated/go/schema/app"

@@ -432,7 +432,7 @@ describe('catalog CHECK lowering', () => {
         value: true,
       })
 
-      await writeFile(join(directory, 'go.mod'), 'module check-rust-production\n\ngo 1.24\n')
+      await writeGoModule(directory, 'check-rust-production')
       await writeFile(join(directory, 'checks.go'), go.checks)
       await writeGoCheckValues(directory, 'check-rust-production', go.values)
       await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('mixed'))
@@ -440,35 +440,15 @@ describe('catalog CHECK lowering', () => {
         join(directory, 'check_entries_test.go'),
         goCheckEntryTest('mixed', goEntryConstraints),
       )
-      await mkdir(join(directory, 'evaluator', 'pg_catalog'), { recursive: true })
-      await mkdir(join(directory, 'evaluator', 'regexengine'), { recursive: true })
-      await mkdir(join(directory, 'evaluator', 'checkruntime'), { recursive: true })
-      await mkdir(join(directory, 'evaluator', 'langruntime'), { recursive: true })
-      await writeFile(
-        join(directory, 'evaluator', 'checkruntime', 'runtime.go'),
-        go.rustFiles!.runtime,
-      )
-      await writeFile(
-        join(directory, 'evaluator', 'langruntime', 'runtime.go'),
-        go.rustFiles!.language,
-      )
+      await mkdir(join(directory, 'evaluator'), { recursive: true })
       await writeFile(join(directory, 'evaluator', 'checks.go'), go.rustFiles!.checks)
-      await writeFile(
-        join(directory, 'evaluator', 'pg_catalog', 'operations.go'),
-        go.rustFiles!.operations,
-      )
-      if (go.rustFiles!.regex)
-        await writeFile(
-          join(directory, 'evaluator', 'regexengine', 'regex.go'),
-          go.rustFiles!.regex,
-        )
       await writeFile(
         join(directory, 'checks_test.go'),
         `package mixed
 import (
   "testing"
-  checkruntime "check-rust-production/evaluator/checkruntime"
-  pgsid "check-rust-production/pgsid"
+  checkruntime "github.com/racinette/pgsid/go/checkruntime"
+  pgsid "github.com/racinette/pgsid/go"
 )
 func TestMixedChecks(t *testing.T) {
   checks := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: pgsid.KnownCheckValue("b"), Amount: pgsid.KnownCheckValue(int32(1)), Enabled: pgsid.KnownCheckValue(true)}); if e != nil {panic(e)}; return r}()
@@ -772,11 +752,11 @@ func TestMixedChecks(t *testing.T) {
             `if result := results[${index}]["${name}"]; ${value === undefined ? 'resultDecided(result)' : value === null ? 'resultKind(result) != "value" || resultValid(result)' : `resultKind(result) != "value" || !resultValid(result) || resultTrue(result) != ${value}`} {t.Fatalf("${index} ${name}: %+v", result)}`,
         ),
       )
-      await writeFile(join(goDirectory, 'go.mod'), 'module case-checks\n\ngo 1.24\n')
+      await writeGoModule(goDirectory, 'case-checks')
       await writeFile(join(goDirectory, 'check_results_test.go'), goCheckResultHelpers('cases'))
       await writeFile(
         join(goDirectory, 'checks_test.go'),
-        `package cases\nimport (\n"testing"\npgsid "case-checks/pgsid"\n)\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
+        `package cases\nimport (\n"testing"\npgsid "github.com/racinette/pgsid/go"\n)\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', '.'], {
         cwd: goDirectory,
@@ -904,11 +884,11 @@ func TestMixedChecks(t *testing.T) {
       await writeGoChecks(goDirectory, goCatalog)
       await writeGoCheckValues(goDirectory, 'catalog-check', goCatalog.values)
       await writeFile(join(goDirectory, 'check_results.go'), goCheckResultHelpers('main'))
-      await writeFile(join(goDirectory, 'go.mod'), 'module catalog-check\n\ngo 1.24\n')
+      await writeGoModule(goDirectory, 'catalog-check')
       await writeFile(
         join(goDirectory, 'main.go'),
         `package main
-import ("encoding/json"; "os"; pgsid "catalog-check/pgsid")
+import ("encoding/json"; "os"; pgsid "github.com/racinette/pgsid/go")
 func main() {
   rows := []PublicRegulatedCheckInput{
     {Email: pgsid.KnownCheckValue("a")},
@@ -1017,7 +997,7 @@ func main() {
         LastName: 'pgsid.CheckValue[string]',
       })
       const goSource = `package main
-import ("encoding/json"; "os"; pgsid "entity-check/pgsid")
+import ("encoding/json"; "os"; pgsid "github.com/racinette/pgsid/go")
 func main() {
   rows := []PublicRegulatedCheckInput{
     {},
@@ -1047,7 +1027,7 @@ func main() {
       await writeGoChecks(directory, go)
       await writeGoCheckValues(directory, 'entity-check', go.values)
       await writeFile(join(directory, 'check_results.go'), goCheckResultHelpers('main'))
-      await writeFile(join(directory, 'go.mod'), 'module entity-check\n\ngo 1.24\n')
+      await writeGoModule(directory, 'entity-check')
       await writeFile(join(directory, 'main.go'), goSource)
       const { stdout } = await run(process.env.PGSID_GO_BINARY ?? 'go', ['run', '.'], {
         cwd: directory,
@@ -1129,7 +1109,7 @@ func main() {
     try {
       await mkdir(join(directory, 'pgsid'))
       await mkdir(join(directory, 'standalone'))
-      await writeFile(join(directory, 'go.mod'), 'module example.com/typed\n\ngo 1.24\n')
+      await writeGoModule(directory, 'example.com/typed')
       await writeGoCheckValues(
         directory,
         'example.com/typed',
@@ -1143,7 +1123,7 @@ func main() {
         `package main
 import (
   "testing"
-  pgsid "example.com/typed/pgsid"
+  pgsid "github.com/racinette/pgsid/go"
 )
 func TestPartialCheckInputs(t *testing.T) {
   validate := ValidatePublicRegulatedChecks
@@ -1389,34 +1369,13 @@ func TestPartialCheckInputs(t *testing.T) {
         false,
         [],
         'example.com/checks/pgsid',
-        undefined,
         true,
       )
       expect(goSupport.rust).not.toBeNull()
       await writeFile(join(helperDir, 'checks.go'), goSupport.checks)
       await writeGoCheckValues(directory, 'example.com/checks', goSupport.values)
-      await mkdir(join(helperDir, 'evaluator', 'pg_catalog'), { recursive: true })
-      await mkdir(join(helperDir, 'evaluator', 'regexengine'), { recursive: true })
-      await mkdir(join(helperDir, 'evaluator', 'checkruntime'), { recursive: true })
-      await mkdir(join(helperDir, 'evaluator', 'langruntime'), { recursive: true })
-      await writeFile(
-        join(helperDir, 'evaluator', 'checkruntime', 'runtime.go'),
-        goSupport.rustFiles!.runtime,
-      )
-      await writeFile(
-        join(helperDir, 'evaluator', 'langruntime', 'runtime.go'),
-        goSupport.rustFiles!.language,
-      )
+      await mkdir(join(helperDir, 'evaluator'), { recursive: true })
       await writeFile(join(helperDir, 'evaluator', 'checks.go'), goSupport.rustFiles!.checks)
-      await writeFile(
-        join(helperDir, 'evaluator', 'pg_catalog', 'operations.go'),
-        goSupport.rustFiles!.operations,
-      )
-      if (goSupport.rustFiles!.regex)
-        await writeFile(
-          join(helperDir, 'evaluator', 'regexengine', 'regex.go'),
-          goSupport.rustFiles!.regex,
-        )
       await writeFile(join(directory, 'query.go'), goQuery.types!)
       await writeFile(
         join(directory, 'query_test.go'),
@@ -1424,7 +1383,7 @@ func TestPartialCheckInputs(t *testing.T) {
 import (
   "context"
   "testing"
-  pgsid "example.com/checks/pgsid"
+  pgsid "github.com/racinette/pgsid/go"
 )
 type fakeDB struct { calls int }
 func (db *fakeDB) Exec(context.Context, string, ...any) (struct{}, error) {

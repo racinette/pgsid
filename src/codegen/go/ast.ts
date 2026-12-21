@@ -226,9 +226,13 @@ export const go = {
   }),
 }
 
-// The names declarations select from the pgsid value package, which decide the package's files.
+// The names declarations select from the runtime package and from the project's own, which decide
+// the files of the project's.
 export function goValueNames(declarations: readonly GoDeclaration[]): Set<string> {
-  return goSelectedNames(declarations, 'pgsid')
+  return new Set([
+    ...goSelectedNames(declarations, 'pgsid'),
+    ...goSelectedNames(declarations, 'pgsiddb'),
+  ])
 }
 
 // The names declarations select from the package imported as `alias`.

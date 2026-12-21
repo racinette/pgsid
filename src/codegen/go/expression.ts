@@ -3,7 +3,14 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
-import { goArrayRuntimeFile, goFailureInterfaceName, goFailureMembers } from './nulls.js'
+import {
+  goArrayRuntimeFile,
+  goFailureInterfaceName,
+  goFailureMembers,
+  goProjectAlias,
+  goProjectImportPath,
+} from './nulls.js'
+import { goRuntimeModule } from './runtime-source.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -34,7 +41,7 @@ import {
   type GoExpression,
   type GoStatement,
 } from './ast.js'
-import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
+import type { GoEvaluatorUse } from './evaluator.js'
 import { normalizeGoImports } from './imports.js'
 import { goCallable } from './sql/check-public-inputs.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
@@ -60,9 +67,9 @@ export interface GoExpressionPackage {
   // The expressions' entries, for the caller to write with the evaluator they use; their path is
   // relative to the package directory too.
   evaluatorUse: GoEvaluatorUse | null
-  // The pgsid value package's types the package names.
+  // The names the package's files select from the runtime package and the project's own.
   values: ReadonlySet<string>
-  // Sealed per-expression failure interfaces to emit in the pgsid value package.
+  // Sealed per-expression failure interfaces to emit in the project's own package.
   failures: ReadonlyMap<string, readonly string[]>
   diagnostics: readonly GoExpressionDiagnostic[]
 }
@@ -71,11 +78,7 @@ export interface GoExpressionPackage {
 // the text the server would send, which pgx reads into the type a query would scan. The type map
 // is pgx's own, with the user-defined types the expressions reach registered as a connection
 // would load them; their OIDs only key this map.
-const supportSource = (
-  packageName: string,
-  valueImportPath: string,
-  evaluatorImportPath: string,
-) => `package ${packageName}
+const supportSource = (packageName: string) => `package ${packageName}
 
 import (
 	"errors"
@@ -86,8 +89,8 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	pgsid "${valueImportPath}"
-	checkruntime "${evaluatorImportPath}/checkruntime"
+	pgsid "${goRuntimeModule}"
+	checkruntime "${goRuntimeModule}/checkruntime"
 )
 
 var expressionTypes = expressionTypeMap()
@@ -231,8 +234,8 @@ export function renderGoExpressionPackage(
   options: {
     packageName: string
     importPath: string
+    // The value directory the project's own package lies in.
     valueImportPath: string
-    evaluator: GoEvaluatorLocation
     context: GoTypeContext | undefined
   },
 ): GoExpressionPackage {
@@ -616,7 +619,9 @@ export function renderGoExpressionPackage(
           ? go.return(
               id('value'),
               failureInterfaceName
-                ? go.call(go.selector(id('pgsid'), `Narrow${failureInterfaceName}`), [rawErr])
+                ? go.call(go.selector(id(goProjectAlias), `Narrow${failureInterfaceName}`), [
+                    rawErr,
+                  ])
                 : rawErr,
             )
           : go.expression(go.call(id('panic'), [rawErr])),
@@ -748,7 +753,9 @@ export function renderGoExpressionPackage(
         ? [
             go.alias(
               `${name}Failure`,
-              go.selector(id('pgsid'), failureInterfaceName ?? 'ExpressionFailure'),
+              failureInterfaceName
+                ? go.selector(id(goProjectAlias), failureInterfaceName)
+                : go.selector(id('pgsid'), 'ExpressionFailure'),
             ),
           ]
         : []),
@@ -785,11 +792,12 @@ export function renderGoExpressionPackage(
         package: options.packageName,
         imports: normalizeGoImports([
           ...imports,
-          { path: options.valueImportPath, as: 'pgsid' },
-          { path: `${options.importPath}/internal/evaluator`, as: 'evaluator' },
-          ...(inputs.length
-            ? [{ path: `${options.evaluator.importPath}/pg_catalog`, as: 'pg_catalog' }]
+          { path: goRuntimeModule, as: 'pgsid' },
+          ...(failureInterfaceName
+            ? [{ path: goProjectImportPath(options.valueImportPath), as: goProjectAlias }]
             : []),
+          { path: `${options.importPath}/internal/evaluator`, as: 'evaluator' },
+          ...(inputs.length ? [{ path: `${goRuntimeModule}/pg_catalog`, as: 'pg_catalog' }] : []),
         ]),
         declarations,
       }),
@@ -848,11 +856,7 @@ export function renderGoExpressionPackage(
         ],
       ),
     ],
-    source: supportSource(
-      options.packageName,
-      options.valueImportPath,
-      options.evaluator.importPath,
-    ),
+    source: supportSource(options.packageName),
   })
   // The package's support, and the array dimension checks queries use for entries that declare
   // dimensions.
@@ -888,7 +892,6 @@ export function renderGoExpressionPackage(
     files,
     evaluatorUse: {
       kind: 'evaluator',
-      location: options.evaluator,
       checks: { path: 'internal/evaluator/checks.go', parts: group.parts },
       // The expressions' files convert their parameters' texts through the evaluator too.
       sources: files.map((file) => file.content),

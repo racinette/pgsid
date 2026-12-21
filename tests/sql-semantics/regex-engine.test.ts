@@ -10,6 +10,7 @@ import { checkTypescriptArtifacts } from '../../tools/check-transpiler/typescrip
 import { checkEngine } from './regex-engine/engine-check.js'
 import { checkFixtures } from './regex-engine/fixture-check.js'
 import { checkSmoke } from './regex-engine/smoke-check.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const repository = fileURLToPath(new URL('../../', import.meta.url))
@@ -71,7 +72,7 @@ async function goTest(
   tests: string[],
   data: string[] = [],
 ): Promise<void> {
-  await writeFile(join(directory, 'go.mod'), 'module regexprobe\n\ngo 1.25\n')
+  await writeGoModule(directory, 'regexprobe')
   await mkdir(join(directory, 'regexengine'), { recursive: true })
   await mkdir(join(directory, 'langruntime'), { recursive: true })
   await writeFile(join(directory, 'regexengine/regex.go'), files.regex)

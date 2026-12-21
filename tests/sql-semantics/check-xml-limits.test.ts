@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 
@@ -243,7 +244,7 @@ describe('CHECK XML resource limits', () => {
         ) + '\n',
       )
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module xmllimits\n\ngo 1.25\n')
+      await writeGoModule(directory, 'xmllimits')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

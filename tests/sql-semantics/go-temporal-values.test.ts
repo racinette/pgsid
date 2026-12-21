@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, span interval,
@@ -32,7 +33,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-temporal/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -344,13 +345,7 @@ sql:
 `,
   )
   const fixture = new URL('../fixtures/codegen/project/', import.meta.url)
-  await writeFile(
-    join(root, 'go.mod'),
-    (await readFile(new URL('go.mod', fixture), 'utf8')).replace(
-      'example.com/pgsid-fixture',
-      'example.com/pgsid-temporal',
-    ),
-  )
+  await writeGoModule(root, 'example.com/pgsid-temporal')
   await copyFile(new URL('go.sum', fixture), join(root, 'go.sum'))
   db = await PGlite.create()
   await db.exec(schema)

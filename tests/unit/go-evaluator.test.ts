@@ -1,9 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-  goEvaluatorLocation,
-  pruneGoEvaluator,
-  type GoValuePackage,
-} from '../../src/codegen/go/evaluator.js'
+import { pruneGoEvaluator } from '../../src/codegen/go/evaluator.js'
 import { goEvaluatorReferences } from '../../src/codegen/shared/check-rust-transpile.js'
 import { postgresqlNotice } from '../../src/codegen/shared/source-notices.js'
 
@@ -85,46 +81,4 @@ func use(v runtime.Value) any {
   expect(() =>
     goEvaluatorReferences(['package p\nimport . "example.com/evaluator/checkruntime"\n'], 'e'),
   ).toThrow(/hides which names/u)
-})
-
-const output = (directory: string, importPath: string, module?: string): GoValuePackage => ({
-  directory: `${directory}/pgsid`,
-  importPath: `${importPath}/pgsid`,
-  module,
-})
-const locations = (packages: GoValuePackage[]) =>
-  packages.map((item) => goEvaluatorLocation(item.directory, packages).directory)
-
-it('shares an evaluator among the outputs that can import each other', () => {
-  // One module, whichever output is configured first.
-  const a = output('/app/a', 'example.com/app/a', '/app')
-  const b = output('/app/b', 'example.com/app/b', '/app')
-  expect(locations([a, b])).toEqual(['/app/a/pgsid/evaluator', '/app/a/pgsid/evaluator'])
-  expect(locations([b, a])).toEqual(['/app/a/pgsid/evaluator', '/app/a/pgsid/evaluator'])
-  expect(goEvaluatorLocation(b.directory, [a, b]).importPath).toBe(
-    'example.com/app/a/pgsid/evaluator',
-  )
-  // Another module, or outputs no go.mod is known to enclose.
-  const apart = [
-    [a, output('/lib/b', 'example.com/lib/b', '/lib')],
-    [output('/app/a', 'example.com/app/a'), output('/app/b', 'example.com/app/b')],
-    // An import path that does not follow the directory tells nothing about the module.
-    [a, output('/app/b', 'example.com/elsewhere', '/app')],
-  ]
-  for (const packages of apart)
-    expect(locations(packages)).toEqual(packages.map((item) => `${item.directory}/evaluator`))
-  // An internal directory hides the evaluator from outputs outside its parent, so a visible one
-  // serves them all, and outputs each hidden from the other keep their own.
-  const hidden = output('/app/a/internal/q', 'example.com/app/a/internal/q', '/app')
-  const other = output('/app/c/internal/q', 'example.com/app/c/internal/q', '/app')
-  expect(locations([hidden, b])).toEqual(['/app/b/pgsid/evaluator', '/app/b/pgsid/evaluator'])
-  expect(locations([hidden, other])).toEqual([
-    '/app/a/internal/q/pgsid/evaluator',
-    '/app/c/internal/q/pgsid/evaluator',
-  ])
-  const sibling = output('/app/a/x', 'example.com/app/a/x', '/app')
-  expect(locations([hidden, sibling])).toEqual([
-    '/app/a/internal/q/pgsid/evaluator',
-    '/app/a/internal/q/pgsid/evaluator',
-  ])
 })

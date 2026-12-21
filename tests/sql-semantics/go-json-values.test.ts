@@ -32,7 +32,7 @@ import (
 	"testing"
 
 	"example.com/pgsid-json/generated/go/schema/jsonschemas"
-	pgsid "example.com/pgsid-json/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	"github.com/jackc/pgx/v5"
 )
 

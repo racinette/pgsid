@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeGoModule } from '../support/go-module.js'
 import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectBuildUpdate } from '../../src/project-build.js'
@@ -87,6 +88,7 @@ describe('a project built again after its inputs change', () => {
       const root = await mkdtemp(join(tmpdir(), 'pgsid-rebuild-'))
       roots.push(root)
       await writeRuntimeDependency(root)
+      await writeGoModule(root, 'example.com/app')
       const write = async ({ config, migration }: Inputs): Promise<void> => {
         await Promise.all([
           writeFile(join(root, 'pgsid.yaml'), config),

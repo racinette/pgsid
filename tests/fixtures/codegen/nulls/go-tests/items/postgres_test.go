@@ -3,12 +3,12 @@ package items
 import (
 	"context"
 	"encoding/json"
-	"example.com/pgsid-nulls/generated/schema/pgsid"
 	"example.com/pgsid-nulls/generated/queries/documentparts"
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	"example.com/pgsid-nulls/generated/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	pgsid "github.com/racinette/pgsid/go"
 	"os"
 	"testing"
 )

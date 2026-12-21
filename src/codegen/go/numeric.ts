@@ -1,9 +1,3 @@
-import { join } from 'node:path'
-import { withGeneratedHeader } from '../generated-header.js'
-import { checkRustAsset } from '../shared/check-rust-assets.js'
-import { printGoFile } from './ast.js'
-import { goRuntimeModule, runtimeSource } from './runtime-source.js'
-
 // The CHECK evaluator's callables the Go numeric value calls: its arithmetic, order and input.
 export const goNumericRoots = [
   'pg_catalog.NumericAddO3d7',
@@ -28,32 +22,3 @@ export const goNumericRoots = [
 
 // The import path the evaluator files are translated under, replaced by the package's own.
 export const goNumericPlaceholder = 'pgsid.invalid/numeric'
-
-export type GoNumericFile = { path: string; content: string }
-
-// The evaluator files the numeric value reaches, translated and pruned when the asset is built.
-export function goNumericFiles(): GoNumericFile[] {
-  return (
-    JSON.parse(checkRustAsset('go-numeric.json').toString('utf8')) as { files: GoNumericFile[] }
-  ).files
-}
-
-// The numeric value in the pgsid package, with the evaluator files it calls beneath it, internal
-// to the package.
-export function goNumericArtifacts(
-  directory: string,
-  importPath: string,
-): { path: string; content: string }[] {
-  const evaluator = `${importPath}/internal/numeric`
-  const source = runtimeSource('numeric.go').replaceAll(`"${goRuntimeModule}/`, `"${evaluator}/`)
-  return [
-    {
-      path: join(directory, 'numeric.go'),
-      content: printGoFile({ package: 'pgsid', imports: [], declarations: [], source }),
-    },
-    ...goNumericFiles().map((file) => ({
-      path: join(directory, 'internal', 'numeric', file.path),
-      content: withGeneratedHeader('go', file.content.replaceAll(goNumericPlaceholder, evaluator)),
-    })),
-  ]
-}

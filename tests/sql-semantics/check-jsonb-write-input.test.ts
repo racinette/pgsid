@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { PGlite } from '@electric-sql/pglite'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates SQL-coerced Go JSONB graphs and checks JSONB query parameters before forwarding unchanged', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-jsonb-write-'))
@@ -96,11 +97,7 @@ sql:
           queries: generated/queries
 `,
     )
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        await readFile('tests/fixtures/codegen/project/' + file, 'utf8'),
-      )
+    await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(
@@ -119,7 +116,7 @@ import (
  pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
  schema "example.com/pgsid-fixture/generated/schema/public"
- values "example.com/pgsid-fixture/generated/schema/pgsid"
+ values "github.com/racinette/pgsid/go"
  "github.com/jackc/pgx/v5/pgconn"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
@@ -301,7 +298,7 @@ func TestJSONBRelationWrites(t *testing.T){
 import (
  "encoding/json"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime"
+ checkruntime "github.com/racinette/pgsid/go/checkruntime"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}

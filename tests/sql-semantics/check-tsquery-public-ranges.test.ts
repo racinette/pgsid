@@ -57,6 +57,7 @@ import { readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { readCompositeFixture } from './check-composite-fixtures.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const packet = 'artifacts/goal-checks/tsquery-public-ranges-active'
 const context = {
@@ -618,7 +619,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
         'tsquery-ranges',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module tsquery-ranges\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'tsquery-ranges')
     await writeFile(join(goRoot, 'checks.go'), generatedGo.checks)
     await writeGoCheckValues(goRoot, 'tsquery-ranges', generatedGo.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -717,7 +718,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
         join(goRoot, `rows_${family}_test.go`),
         printGoFile({
           package: 'checks',
-          imports: [{ path: 'tsquery-ranges/evaluator/checkruntime' }],
+          imports: [{ path: 'github.com/racinette/pgsid/go/checkruntime' }],
           declarations: [declaration],
         }),
       )
@@ -742,7 +743,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";"bytes";"encoding/json";checkruntime "tsquery-ranges/evaluator/checkruntime")
+import("testing";"bytes";"encoding/json";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func nullInt()checkOptional[int64]{return checkNullValue[int64]()}
 func nullStr()checkOptional[string]{return checkNullValue[string]()}
 func nullBool()checkOptional[bool]{return checkNullValue[bool]()}

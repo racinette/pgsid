@@ -23,6 +23,7 @@ import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { comparableOutcome, entryResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const forms: Record<string, string> = {
@@ -335,10 +336,7 @@ it('admits projected dates through generated public row adapters and checked rec
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    await writeFile(
-      join(goRoot, 'go.mod'),
-      'module date_storage\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-    )
+    await writeGoModule(goRoot, 'date_storage')
     await writeFile(
       join(goRoot, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -346,8 +344,8 @@ it('admits projected dates through generated public row adapters and checked rec
     await writeFile(
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
-        values: 'date_storage/schema/pgsid',
-        dateRuntime: 'date_storage/schema/public/internal/evaluator/checkruntime',
+        values: 'github.com/racinette/pgsid/go',
+        dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

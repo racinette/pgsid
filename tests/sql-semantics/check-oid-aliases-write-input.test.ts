@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { oidAliasTypes } from '../../src/sql-semantics/expressions.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const roots: string[] = []
@@ -61,11 +62,7 @@ sql:
           queries: generated/queries
 `,
     )
-    for (const name of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, name),
-        await readFile('tests/fixtures/codegen/project/' + name, 'utf8'),
-      )
+    await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     const capital = (name: string) => name[0]!.toUpperCase() + name.slice(1)
@@ -82,7 +79,7 @@ import (
  "testing"
  pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
- values "example.com/pgsid-fixture/generated/schema/pgsid"
+ values "github.com/racinette/pgsid/go"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -142,7 +139,7 @@ func TestPublicAliases(t *testing.T) {
       `package pgsidcheck
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime"
+ checkruntime "github.com/racinette/pgsid/go/checkruntime"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}

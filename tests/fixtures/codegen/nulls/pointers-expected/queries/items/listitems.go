@@ -5,8 +5,8 @@ package items
 import (
 	"context"
 	jsonschemas "example.com/pgsid-nulls/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/schema/pgsid"
 	public "example.com/pgsid-nulls/generated/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const ListItemsSQL = "SELECT id, user_id, state, payload, maybe_payload, numbers, metadata, payload -> 'requiredNullable' AS nullable_value FROM public.items;"

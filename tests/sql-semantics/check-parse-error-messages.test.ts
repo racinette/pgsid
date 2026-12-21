@@ -130,7 +130,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-parse-error-messages/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestParseErrorMessages(t *testing.T) {

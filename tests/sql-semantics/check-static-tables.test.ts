@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `const WIDE_VALUES: &[i64] = &[-9223372036854775808i64, 9007199254740993i64, 9223372036854775807i64];
 const OFFSETS: &[i32] = &[-3600, 0, 3600];
@@ -69,7 +70,7 @@ describe('CHECK static lookup tables', () => {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module statictables\n\ngo 1.25\n')
+      await writeGoModule(directory, 'statictables')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

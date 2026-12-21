@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { writeRuntimeDependency } from '../support/rust-crate.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const { assets, parsed } = vi.hoisted(() => ({
   assets: new Set<string>(),
@@ -61,7 +62,7 @@ async function reads(target: keyof typeof outputs, check: string): Promise<strin
     join(root, 'queries/items.sql'),
     '-- name: AddItem :exec\nINSERT INTO items (id) VALUES (@id);\n',
   )
-  await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.24\n')
+  await writeGoModule(root, 'example.com/app')
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  paths: [queries/*.sql]\n  codegen:\n    ${outputs[target]}\n`,

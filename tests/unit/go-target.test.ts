@@ -7,6 +7,7 @@ import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
+import { writeGoModule } from '../support/go-module.js'
 
 // A defect met reading a module's go.mod, injected while set.
 const injected = vi.hoisted(() => ({ goMod: null as Error | null }))
@@ -280,19 +281,14 @@ describe('Go codegen target', () => {
     expect(support.artifacts.map((item) => item.path)).toEqual([
       '/workspace/internal/queries/pgsid/pgx/db.go',
       '/workspace/internal/queries/pgsid/pgx/array.go',
-      '/workspace/internal/queries/pgsid/null/null.go',
-      '/workspace/internal/queries/pgsid/null.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
-      '/workspace/internal/queries/pgsid/runtime/null.go',
-      '/workspace/internal/queries/pgsid/runtime/settings.go',
-      '/workspace/internal/queries/pgsid/runtime/version.go',
       '/workspace/internal/queries/pgsid/db/settings.go',
     ])
     expect(
       support.artifacts.find(
         (item) => item.path === '/workspace/internal/queries/jsonschemas/payload.go',
       )!.content,
-    ).toContain('pgsid "example.com/app/internal/queries/pgsid/null"')
+    ).toContain('pgsid "github.com/racinette/pgsid/go/null"')
     for (const path of ['pgsid.sql', 'jsonschemas.sql', 'jsonschemas/nested.sql'])
       expect(
         target.renderQueries([], target.routeQuery(`queries/${path}`)!).diagnostics,
@@ -328,10 +324,6 @@ describe('Go codegen target', () => {
       '/workspace/internal/queries/pgsid/pgx/db.go',
       '/workspace/internal/queries/pgsid/pgx/array.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
-      '/workspace/internal/queries/pgsid/null/null.go',
-      '/workspace/internal/queries/pgsid/runtime/null.go',
-      '/workspace/internal/queries/pgsid/runtime/settings.go',
-      '/workspace/internal/queries/pgsid/runtime/version.go',
       '/workspace/internal/queries/pgsid/db/settings.go',
     ])
     expect(
@@ -387,7 +379,7 @@ describe('Go codegen target', () => {
     await writeFile(join(root, 'go.mod'), 'module "example.com/first"\n\ngo 1.25\n')
     const first = createCodegenTargets(config, {}, { baseDirectory: root })[0]!
     expect(first.key).toContain('example.com/first/internal/db')
-    await writeFile(join(root, 'go.mod'), 'module example.com/second\n\ngo 1.25\n')
+    await writeGoModule(root, 'example.com/second')
     const second = createCodegenTargets(config, {}, { baseDirectory: root })[0]!
     expect(second.key).not.toBe(first.key)
     expect(second.key).toContain('example.com/second/internal/db')
@@ -398,7 +390,7 @@ describe('Go codegen target', () => {
     roots.push(root)
     await mkdir(join(root, 'src'), { recursive: true })
     await Promise.all([
-      writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n'),
+      writeGoModule(root, 'example.com/app'),
       writeFile(join(root, 'Cargo.toml'), '[package]\nname = "app"\n'),
     ])
     const config = parseConfigString(`
@@ -459,7 +451,7 @@ describe('Go codegen target', () => {
     // With a go.mod to read, a defect met reading it fails the target.
     const root = await mkdtemp(join(tmpdir(), 'pgsid-go-module-'))
     roots.push(root)
-    await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n')
+    await writeGoModule(root, 'example.com/app')
     expect(
       createCodegenTargets(config, {}, { baseDirectory: root })[0]!.renderSupport!().diagnostics,
     ).toEqual([])
@@ -569,7 +561,7 @@ describe('Go codegen target', () => {
     ])
 
     // A defect met reading the schema's go.mod fails the target.
-    await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n')
+    await writeGoModule(root, 'example.com/app')
     injected.goMod = new Error('injected defect reading go.mod')
     try {
       expect(() => createCodegenTargets(config, {}, { baseDirectory: root })).toThrow(

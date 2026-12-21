@@ -11,6 +11,7 @@ import {
   freshDatabaseOriginFile,
   type FreshDatabaseOrigin,
 } from '../../src/postgres/fresh-database.js'
+import { placeGoRuntimeIn } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const repository = fileURLToPath(new URL('../../', import.meta.url))
@@ -48,6 +49,7 @@ it('generates the codegen project golden from the built command', async () => {
       (await stat(join(root, 'dist/fresh-database', freshDatabaseArchive))).size,
     ).toBeGreaterThan(0)
     await cp(join(fixtureRoot, 'project'), join(root, 'project'), { recursive: true })
+    await placeGoRuntimeIn(join(root, 'project'))
     const { stdout } = await run('node', [join(root, 'dist/bin.js'), 'generate'], {
       cwd: join(root, 'project'),
     }).catch((error: { stdout: string; stderr: string }) => {

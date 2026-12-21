@@ -50,88 +50,13 @@ const values: Record<string, { column: string; type: string; go: string; texts: 
   },
 }
 
-// Every Go package beneath a directory with its top-level names and imports, read by Go's parser.
-const listing = `package main
-
-import (
-	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-)
-
-type packageFacts struct {
-	Names   []string
-	Imports []string
-}
-
-func main() {
-	facts := map[string]*packageFacts{}
-	err := filepath.WalkDir(os.Args[1], func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
-			return err
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		directory, _ := filepath.Rel(os.Args[1], filepath.Dir(path))
-		if facts[directory] == nil {
-			facts[directory] = &packageFacts{Names: []string{}, Imports: []string{}}
-		}
-		found := facts[directory]
-		for _, spec := range file.Imports {
-			value, _ := strconv.Unquote(spec.Path.Value)
-			found.Imports = append(found.Imports, value)
-		}
-		for _, declaration := range file.Decls {
-			switch declaration := declaration.(type) {
-			case *ast.FuncDecl:
-				found.Names = append(found.Names, declaration.Name.Name)
-			case *ast.GenDecl:
-				for _, spec := range declaration.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						found.Names = append(found.Names, spec.Name.Name)
-					case *ast.ValueSpec:
-						for _, name := range spec.Names {
-							found.Names = append(found.Names, name.Name)
-						}
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		panic(err)
-	}
-	if err := json.NewEncoder(os.Stdout).Encode(facts); err != nil {
-		panic(err)
-	}
-}
-`
-
 let root: string
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-go-shared-evaluator-'))
-  await mkdir(join(root, 'listing'))
-  await writeFile(join(root, 'listing/main.go'), listing)
 })
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
-
-const goPackages = async (directory: string) =>
-  JSON.parse(await run('go', ['run', 'main.go', directory], join(root, 'listing'))) as Record<
-    string,
-    { Names: string[]; Imports: string[] }
-  >
 
 type Project = {
   schema?: string
@@ -193,15 +118,16 @@ ${go}`,
   return {
     project,
     built,
-    evaluators: files
-      .filter((path) => path.endsWith('/checkruntime/runtime.go'))
-      .map((path) => dirname(dirname(path))),
+    // The evaluator's packages, wherever a project holds any.
+    evaluators: files.filter((path) =>
+      /(?:^|\/)(?:checkruntime|langruntime|pg_catalog|regexengine)\//u.test(path),
+    ),
     // Each package's translated checks, in an internal package of their own beneath it.
     checks: files.filter((path) => path.endsWith('/evaluator/checks.go')).map(dirname),
   }
 }
 
-it('shares one evaluator among packages whose checks use different parts of it', async () => {
+it("serves packages whose checks use different parts of it from the runtime module's evaluator", async () => {
   const { project, built, evaluators, checks } = await generate({
     schema,
     go: `      schema: { outDir: generated/schema }
@@ -209,8 +135,8 @@ it('shares one evaluator among packages whose checks use different parts of it',
       expressions: { out: { expressions: generated/expressions } }
 `,
   })
-  // One shared evaluator beneath the schema's value package serves every output.
-  expect(evaluators).toEqual(['generated/schema/pgsid/evaluator'])
+  // No output holds an evaluator: each package's checks call the runtime module's.
+  expect(evaluators).toEqual([])
   expect(checks).toEqual([
     'generated/expressions/names/internal/evaluator',
     'generated/queries/internal/pgsidcheck/evaluator',
@@ -219,10 +145,10 @@ it('shares one evaluator among packages whose checks use different parts of it',
     'generated/schema/times/internal/evaluator',
     'generated/schema/words/internal/evaluator',
   ])
-  for (const evaluator of evaluators)
-    expect(await run('gofmt', ['-l', evaluator], project), evaluator).toBe('')
+  for (const directory of checks)
+    expect(await run('gofmt', ['-l', directory], project), directory).toBe('')
 
-  // The evaluator does not depend on the order its users come in.
+  // The translated checks do not depend on the order their users come in.
   const uses = goEvaluatorUses(built)
   expect(uses).toHaveLength(checks.length)
   const inPathOrder = (rendered: { path: string; content: string }[]) =>
@@ -289,7 +215,7 @@ import (
 	"time"
 
 	expressions "example.com/app/generated/expressions/names"
-	"example.com/app/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	helpers "example.com/app/generated/queries/internal/pgsidcheck"
 	"example.com/app/generated/schema/docs"
 	"example.com/app/generated/schema/public"
@@ -372,7 +298,7 @@ func TestExportedApiHasNoEvaluatorTypes(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if strings.Contains(target, "/evaluator/") || strings.HasSuffix(target, "/evaluator") {
+			if strings.HasSuffix(target, "/evaluator") || strings.HasPrefix(target, "github.com/racinette/pgsid/go/") {
 				name := filepath.Base(target)
 				if imp.Name != nil {
 					name = imp.Name.Name
@@ -433,53 +359,24 @@ func TestExportedApiHasNoEvaluatorTypes(t *testing.T) {
 `,
   )
   await run('go', ['test', '-mod=mod', '-count=1', './generated/queries/answers'], project)
-
-  // Each part is there because a check uses it.
-  const packages = await goPackages(join(project, 'generated/schema/pgsid/evaluator'))
-  expect(Object.keys(packages).sort()).toEqual([
-    'checkruntime',
-    'langruntime',
-    'pg_catalog',
-    'regexengine',
-  ])
-  // With the integer check alone the evaluator is far smaller, and none of the regular expression
-  // engine or of what only the other checks use is in it.
-  const integer = await generate({
-    go: `      schema: { outDir: generated/schema }
-`,
-  })
-  const integerPackages = await goPackages(
-    join(integer.project, 'generated/schema/pgsid/evaluator'),
-  )
-  expect(Object.keys(integerPackages).sort()).toEqual(['checkruntime', 'langruntime', 'pg_catalog'])
-  const names = (found: typeof packages) =>
-    new Set(Object.values(found).flatMap((item) => item.Names))
-  const integerNames = names(integerPackages)
-  expect([...integerNames].filter((name) => !names(packages).has(name))).toEqual([])
-  expect(packages['regexengine']!.Names.filter((name) => integerNames.has(name))).toEqual([])
-  expect(integerPackages['pg_catalog']!.Names).toHaveLength(1)
-  expect(packages['pg_catalog']!.Names.length).toBeGreaterThan(100)
 }, 600_000)
 
-describe('places the evaluator in every output layout', () => {
+describe('writes each package its checks and no evaluator in every output layout', () => {
   const schemaOut = '      schema: { outDir: generated/schema }\n'
-  const cases: (Project & { name: string; evaluators: string[]; checks: string[] })[] = [
+  const cases: (Project & { name: string; checks: string[] })[] = [
     {
       name: 'a schema alone',
       go: schemaOut,
-      evaluators: ['generated/schema/pgsid/evaluator'],
       checks: ['generated/schema/public/internal/evaluator'],
     },
     {
       name: 'queries alone',
       go: '      queries: { out: { queries: generated/queries } }\n',
-      evaluators: ['generated/queries/pgsid/evaluator'],
       checks: ['generated/queries/internal/pgsidcheck/evaluator'],
     },
     {
       name: 'expressions alone',
       go: '      expressions: { out: { expressions: generated/expressions } }\n',
-      evaluators: ['generated/expressions/pgsid/evaluator'],
       checks: ['generated/expressions/names/internal/evaluator'],
     },
     {
@@ -487,7 +384,6 @@ describe('places the evaluator in every output layout', () => {
       go: `      schema: { outDir: db/schema }
       queries: { out: { queries: app/queries } }
 `,
-      evaluators: ['db/schema/pgsid/evaluator'],
       checks: ['app/queries/internal/pgsidcheck/evaluator', 'db/schema/public/internal/evaluator'],
     },
     {
@@ -499,7 +395,6 @@ describe('places the evaluator in every output layout', () => {
         'example.com/db': { directory: 'db' },
         'example.com/app': { directory: 'app', requires: ['example.com/db'] },
       },
-      evaluators: ['db/schema/pgsid/evaluator'],
       checks: [
         'app/more/internal/pgsidcheck/evaluator',
         'app/queries/internal/pgsidcheck/evaluator',
@@ -511,7 +406,6 @@ describe('places the evaluator in every output layout', () => {
       go: `      queries: { out: { queries: generated } }
       expressions: { out: { expressions: generated } }
 `,
-      evaluators: ['generated/pgsid/evaluator'],
       checks: ['generated/internal/pgsidcheck/evaluator', 'generated/names/internal/evaluator'],
     },
     {
@@ -519,7 +413,6 @@ describe('places the evaluator in every output layout', () => {
       go: `      queries: { out: { queries: generated/queries, more: generated/more } }
       expressions: { out: { expressions: generated/expressions } }
 `,
-      evaluators: ['generated/expressions/pgsid/evaluator'],
       checks: [
         'generated/expressions/names/internal/evaluator',
         'generated/more/internal/pgsidcheck/evaluator',
@@ -535,7 +428,6 @@ describe('places the evaluator in every output layout', () => {
         'example.com/app': { directory: 'app' },
         'example.com/lib': { directory: 'lib' },
       },
-      evaluators: ['app/more/pgsid/evaluator', 'lib/expressions/pgsid/evaluator'],
       checks: [
         'app/more/internal/pgsidcheck/evaluator',
         'app/queries/internal/pgsidcheck/evaluator',
@@ -546,7 +438,6 @@ describe('places the evaluator in every output layout', () => {
       name: 'queries hidden in internal directories',
       go: `      queries: { out: { queries: a/internal/queries, more: b/internal/more } }
 `,
-      evaluators: ['a/internal/queries/pgsid/evaluator', 'b/internal/more/pgsid/evaluator'],
       checks: [
         'a/internal/queries/internal/pgsidcheck/evaluator',
         'b/internal/more/internal/pgsidcheck/evaluator',
@@ -557,7 +448,6 @@ describe('places the evaluator in every output layout', () => {
       go: `      queries: { out: { queries: a/internal/queries } }
       expressions: { out: { expressions: b/expressions } }
 `,
-      evaluators: ['b/expressions/pgsid/evaluator'],
       checks: [
         'a/internal/queries/internal/pgsidcheck/evaluator',
         'b/expressions/names/internal/evaluator',
@@ -566,9 +456,9 @@ describe('places the evaluator in every output layout', () => {
   ]
   it.each(cases)(
     '$name',
-    async ({ evaluators, checks, ...project }) => {
+    async ({ checks, ...project }) => {
       const generated = await generate(project)
-      expect(generated.evaluators).toEqual(evaluators)
+      expect(generated.evaluators).toEqual([])
       expect(generated.checks).toEqual(checks)
     },
     300_000,

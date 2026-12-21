@@ -76,9 +76,13 @@ describe('the one version number', () => {
       fixtureProject: /^pgsid = "([^"]+)"$/mu.exec(
         read('tests/fixtures/codegen/project/Cargo.toml'),
       )?.[1],
+      fixtureModule: /^\tgithub\.com\/racinette\/pgsid\/go v(\S+)$/mu.exec(
+        read('tests/fixtures/codegen/project/go.mod'),
+      )?.[1],
     }).toEqual({
       generator: version,
       fixtureProject: version,
+      fixtureModule: version,
       typescriptPackage: version,
       typescriptConstant: version,
       checkEvaluator: version,
@@ -626,6 +630,27 @@ describe('the runtime package a project depends on', () => {
     expect(refusal()).toBe('')
   })
 
+  it('must be there for generated Go, in the go.mod that encloses the output', async () => {
+    const root = await temporary()
+    const targets = [{ id: 'go', outputRoots: [join(root, 'internal/db')] }]
+    const refusal = (): string => {
+      try {
+        assertRuntimeVersions(targets, '0.4.0')
+      } catch (error) {
+        expect(error).toBeInstanceOf(RuntimeVersionError)
+        return (error as Error).message
+      }
+      return ''
+    }
+    const missing = `${join(root, 'internal/db')} is in no project that depends on github.com/racinette/pgsid/go, and this is pgsid 0.4.0: generated code imports the runtime package of the generator's version; install it with \`go get github.com/racinette/pgsid/go@v0.4.0\``
+    // An output no go.mod encloses has no manifest to name the module in.
+    expect(refusal()).toBe('')
+    await writeFile(join(root, 'go.mod'), goModule('require github.com/jackc/pgx/v5 v5.10.0'))
+    expect(refusal()).toBe(missing)
+    await writeFile(join(root, 'go.mod'), goModule('require github.com/racinette/pgsid/go v0.4.0'))
+    expect(refusal()).toBe('')
+  })
+
   it("must be of the generator's version", async () => {
     const root = await temporary()
     const targets = [{ id: 'go', outputRoots: [join(root, 'a'), join(root, 'b')] }]
@@ -658,9 +683,12 @@ describe('the runtime package a project depends on', () => {
           exports: { './package.json': './package.json' },
         }),
       )
+      // The fixture's module with the version required in place of this checkout's.
       await writeFile(
         join(root, 'go.mod'),
-        `${readFileSync(join(repository, 'tests/fixtures/codegen/project/go.mod'), 'utf8')}\nrequire github.com/racinette/pgsid/go v${found}\n`,
+        readFileSync(join(repository, 'tests/fixtures/codegen/project/go.mod'), 'utf8')
+          .replace(/^replace .*\n/mu, '')
+          .replace(/(github\.com\/racinette\/pgsid\/go) v\S+/u, `$1 v${found}`),
       )
       await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "project"\nversion = "0.0.0"\n')
       await writeFile(

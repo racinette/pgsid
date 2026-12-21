@@ -34,7 +34,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-shapes/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	public "example.com/pgsid-shapes/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 )

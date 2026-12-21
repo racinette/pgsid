@@ -9,12 +9,12 @@ import (
 	"sync"
 	"testing"
 
-	"example.com/pgsid-validation/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	"example.com/pgsid-validation/generated/schema/jsonschemas"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

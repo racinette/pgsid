@@ -145,7 +145,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-unread-parameters/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-unread-parameters/generated/go/queries/pgsid/pgx"
 	schema "example.com/pgsid-unread-parameters/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

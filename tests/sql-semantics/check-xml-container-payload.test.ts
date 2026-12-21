@@ -15,6 +15,7 @@ import { internalCheckRows, storedOrRejected } from '../support/check-entries.js
 import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -313,13 +314,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     expect(copied.value.dimensions[0].lower).toBe(1)
     expect(recordCopy.value.fields[0].value).toBe(raw)
     expect(recordCopy.value.fields[1].value.elements[0].value).toBe(raw)
-    await writeFile(
-      join(root, 'go.mod'),
-      (await readFile('tests/fixtures/codegen/project/go.mod', 'utf8')).replace(
-        /^module .+$/mu,
-        'module xmlpayload',
-      ),
-    )
+    await writeGoModule(root, 'xmlpayload')
     await writeFile(
       join(root, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -331,7 +326,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     await writeFile(
       join(root, 'schema/public/xml_container_payload_test.go'),
       `package public
-import("testing";runtime "xmlpayload/schema/public/internal/evaluator/checkruntime")
+import("testing";runtime "github.com/racinette/pgsid/go/checkruntime")
 func TestXmlContainerPayload(t *testing.T){
  raw:=${JSON.stringify(raw)};expected:=raw;bypass:=false
  cell:=runtime.ArrayElement{Kind:runtime.ArrayElementXml,Xml:raw}

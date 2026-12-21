@@ -9,12 +9,7 @@ import type {
   CodegenRenderResult,
   CodegenTarget,
 } from '../target.js'
-import {
-  goEvaluatorLocation,
-  renderGoEvaluators,
-  type GoEvaluatorUse,
-  type GoValuePackage,
-} from './evaluator.js'
+import { renderGoEvaluators, type GoEvaluatorUse } from './evaluator.js'
 import { normalizeQueryName } from '../../query-file.js'
 import {
   goPackageName,
@@ -42,6 +37,8 @@ import {
   goArrayRuntimeFile,
   goCheckReadingDirectory,
   goCheckReadingImportPath,
+  goProjectDirectory,
+  goProjectImportPath,
 } from './nulls.js'
 import { goBindingArtifacts } from './binding.js'
 import {
@@ -153,16 +150,15 @@ export function createGoCodegenTarget(
     return typeof importPath === 'string' ? importPath.replace(/\/$/u, '') : null
   }
 
-  // The schema's value package serves every output; without a schema each query or expression
-  // output has its own. An output whose import path is unknown fails where it is rendered.
-  const valuePackages: GoValuePackage[] = schemaOutDir
+  // The schema's value directory serves every output; without a schema each query or expression
+  // output has its own. A project's own package lies in it. An output whose import path is unknown fails where it is rendered.
+  const valuePackages: { directory: string; importPath: string }[] = schemaOutDir
     ? schemaImportPath === undefined
       ? []
       : [
           {
             directory: goNullsOutDir(schemaOutDir),
             importPath: goNullsImportPath(schemaImportPath),
-            module: goModuleDirectory(schemaOutDir, manifests),
           },
         ]
     : [...routes, ...expressionRoutes].flatMap((route) => {
@@ -170,16 +166,10 @@ export function createGoCodegenTarget(
         const importPath = importPathOf(route)
         return importPath === null
           ? []
-          : [
-              {
-                directory: join(root, 'pgsid'),
-                importPath: `${importPath}/pgsid`,
-                module: goModuleDirectory(root, manifests),
-              },
-            ]
+          : [{ directory: join(root, 'pgsid'), importPath: `${importPath}/pgsid` }]
       })
 
-  // Without a schema output the value package of each output declares the catalog's enums and
+  // Without a schema output the project package of each output declares the catalog's enums and
   // composites that the output names, so that a query, a CHECK input and an expression there take
   // one type for each; a render collects the ones it names.
   const valueTypes = (): GoValueTypes | undefined =>
@@ -249,8 +239,8 @@ export function createGoCodegenTarget(
         const rootImportPath = found.replace(/\/$/u, '')
         const tail = relative(root, directory).split(sep).join('/')
         const importPath = tail ? `${rootImportPath}/${tail}` : rootImportPath
-        // Without a schema output the value package sits under the expressions' own root, as a
-        // query root's does.
+        // Without a schema output the project's package sits under the expressions' own root, as
+        // a query root's does.
         const valueDirectory = schemaOutDir ? goNullsOutDir(schemaOutDir) : join(root, 'pgsid')
         // An expression package may not lie in a package pgsid writes beside it.
         const reserved = [
@@ -280,7 +270,7 @@ export function createGoCodegenTarget(
           ? localContext
           : localGoTypeContext(localContext)
         // Without a schema output a domain is written as its base type, as a query's is, and the
-        // value package declares the enums and composites the package names.
+        // project's package declares the enums and composites the package names.
         const types = valueTypes()
         const rendered = renderGoExpressionPackage(
           analyses,
@@ -290,7 +280,6 @@ export function createGoCodegenTarget(
             packageName: target.package ?? goPackageName(basename(directory)),
             importPath,
             valueImportPath,
-            evaluator: goEvaluatorLocation(valueDirectory, valuePackages),
             context:
               typeContext ??
               (outsideContext && options.catalog
@@ -302,16 +291,8 @@ export function createGoCodegenTarget(
                 : outsideContext),
           },
         )
-        // The schema writes the null wrappers where it exists; otherwise the value package
-        // beside the expressions holds them.
         const values = rendered.files.length
-          ? goValueArtifacts(
-              valueDirectory,
-              rendered.values,
-              valueImportPath,
-              !schemaOutDir && usesGoNullStructs(config),
-              rendered.failures,
-            )
+          ? goValueArtifacts(valueDirectory, rendered.values, rendered.failures)
           : []
         return {
           artifacts: [
@@ -336,7 +317,14 @@ export function createGoCodegenTarget(
                 ]
               : []),
             ...(types && rendered.files.length
-              ? [goValueTypesUse(valueDirectory, valueImportPath, types, values)]
+              ? [
+                  goValueTypesUse(
+                    goProjectDirectory(valueDirectory),
+                    goProjectImportPath(valueImportPath),
+                    types,
+                    values,
+                  ),
+                ]
               : []),
           ],
         }
@@ -374,15 +362,14 @@ export function createGoCodegenTarget(
                 artifacts: [...helpers.values()].flatMap((helper) => {
                   const types = valueTypes()
                   const checkContext = helperCheckContext(helper, types)
-                  // The checks' results name the value package: the schema's where it exists,
-                  // else the one above the helpers.
+                  // The project's package sits beside the schema where one exists, else above
+                  // the helpers.
                   const valueDirectory = schemaOutDir
                     ? goNullsOutDir(schemaOutDir)
                     : dirname(dirname(helper.path))
                   const valueImportPath = schemaImportPath
                     ? goNullsImportPath(schemaImportPath)
                     : helper.importPath.replace(/\/pgx$/u, '')
-                  const evaluator = goEvaluatorLocation(valueDirectory, valuePackages)
                   // The checks the output's statements read their parameters and rows through,
                   // which only the output's own packages import.
                   const checkDirectory = goCheckReadingDirectory(helper.path)
@@ -400,7 +387,6 @@ export function createGoCodegenTarget(
                         false,
                         [],
                         valueImportPath,
-                        evaluator.importPath,
                         true,
                       )
                     : { checks: '', parts: null, values: new Set<string>(), names: [] }
@@ -408,18 +394,19 @@ export function createGoCodegenTarget(
                     checkSupport.names,
                     displayPath(baseDirectory, checkDirectory),
                   )
-                  const values = goValueArtifacts(
-                    valueDirectory,
-                    checkSupport.values,
-                    valueImportPath,
-                    !schemaOutDir && usesGoNullStructs(config),
-                  )
+                  const values = goValueArtifacts(valueDirectory, checkSupport.values)
                   if (types)
-                    shared.push(goValueTypesUse(valueDirectory, valueImportPath, types, values))
+                    shared.push(
+                      goValueTypesUse(
+                        goProjectDirectory(valueDirectory),
+                        goProjectImportPath(valueImportPath),
+                        types,
+                        values,
+                      ),
+                    )
                   if (checkSupport.parts)
                     shared.push({
                       kind: 'evaluator',
-                      location: evaluator,
                       checks: {
                         path: join(checkDirectory, 'evaluator', 'checks.go'),
                         parts: checkSupport.parts,
@@ -651,16 +638,19 @@ export function createGoCodegenTarget(
         ? goNullsImportPath(schemaImportPath)
         : helper?.importPath.replace(/\/pgx$/u, '')
       const values = valueDirectory
-        ? goValueArtifacts(
-            valueDirectory,
-            new Set(results.flatMap((result) => [...result.values])),
-            valueImportPath!,
-          )
+        ? goValueArtifacts(valueDirectory, new Set(results.flatMap((result) => [...result.values])))
         : []
       return {
         shared:
           types && valueDirectory
-            ? [goValueTypesUse(valueDirectory, valueImportPath!, types, values)]
+            ? [
+                goValueTypesUse(
+                  goProjectDirectory(valueDirectory),
+                  goProjectImportPath(valueImportPath!),
+                  types,
+                  values,
+                ),
+              ]
             : [],
         artifacts: [
           ...results.flatMap((result) => result.artifacts),
@@ -722,7 +712,7 @@ export function createGoCodegenTarget(
               schemaOutDir,
               schemaImportPath,
               input.relations,
-              goEvaluatorLocation(goNullsOutDir(schemaOutDir), valuePackages),
+              true,
             )
             return {
               shared: rendered.evaluatorUses ?? [],
@@ -739,9 +729,7 @@ export function createGoCodegenTarget(
         }
       : {}),
   }
-  // The binding, in each value package's directory, with the runtime's settings type and version
-  // beside it in a package of their own: the value package also declares a project's types, whose
-  // names the runtime's would meet there. A target that writes no package writes no binding.
+  // The binding, in each value directory. A target that writes no package writes no binding.
   const support = built.renderSupport?.bind(built)
   if (support || schemaOutDir)
     built.renderSupport = () => {
@@ -754,8 +742,8 @@ export function createGoCodegenTarget(
         artifacts: [
           ...rendered.artifacts,
           ...valuePackages
-            .flatMap(({ directory, importPath }) =>
-              goBindingArtifacts(directory, importPath, config.sql.codegen?.checks ?? {}),
+            .flatMap(({ directory }) =>
+              goBindingArtifacts(directory, config.sql.codegen?.checks ?? {}),
             )
             .filter((file) => !written.has(file.path))
             .map((file) => ({ kind: 'helpers', ...file })),

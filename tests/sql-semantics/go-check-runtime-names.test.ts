@@ -45,7 +45,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/runtime-names/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestNamedAsTheRuntime(t *testing.T) {

@@ -1,7 +1,6 @@
 import { cp, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineConfig } from 'tsup'
-import { goRuntimeModuleFiles } from './src/codegen/go/runtime-source.js'
 
 const goAssets = 'src/codegen/go/assets'
 
@@ -20,13 +19,12 @@ export default defineConfig((overrides) => {
     async onSuccess() {
       // The assets sit beside the bundle, where the generators look for them.
       await cp(goAssets, outDir, { recursive: true, filter: (source) => !source.endsWith('.go') })
-      // The Go runtime files go to `_go`, a directory the go tool skips, since a module whose
+      // The Go files written into a project go to `_go`, a directory the go tool skips, since a module whose
       // directory holds node_modules builds every package beneath it with `go build ./...`.
       await mkdir(join(outDir, '_go'), { recursive: true })
       for (const name of await readdir(goAssets)) {
         if (name.endsWith('.go')) await cp(join(goAssets, name), join(outDir, '_go', name))
       }
-      for (const path of goRuntimeModuleFiles) await cp(join('go', path), join(outDir, '_go', path))
     },
   }
 })

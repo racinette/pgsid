@@ -23,6 +23,7 @@ import { serverCheckResults } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('binds public arrays, metadata and owned composition through Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -679,13 +680,7 @@ evaluatePublicFamily2Checks(nested)
       `{for _,dimension:=range []checkruntime.ArrayDimension{{Lower:2147483647,Length:2},{Lower:1,Length:3}} {value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"pg_catalog.int4",ElementKind:2,Dimensions:[]checkruntime.ArrayDimension{dimension},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt4,Int4:1},{Kind:checkruntime.ArrayElementInt4,Int4:2}}}};_,e:=evaluatePublicFamily2Checks(publicFamily2CheckInput{Value:checkKnownValue(value),ExpectedCount:checkKnownValue(int32(1))});if e==nil {t.Fatal("malformed array shape",dimension)}}}`,
     )
     const { readFile } = await import('node:fs/promises')
-    await writeFile(
-      join(root, 'go.mod'),
-      (await readFile('tests/fixtures/codegen/project/go.mod', 'utf8')).replace(
-        /^module .*$/mu,
-        'module arraysql',
-      ),
-    )
+    await writeGoModule(root, 'arraysql')
     await writeFile(
       join(root, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -696,7 +691,7 @@ evaluatePublicFamily2Checks(nested)
     )
     await writeFile(
       join(root, 'schema/public/checks_test.go'),
-      `package public\nimport("testing";"arraysql/schema/public/internal/evaluator/checkruntime";"arraysql/schema/public/internal/evaluator/pg_catalog")\nfunc TestArrayFamilies(t *testing.T){${goCases.join('\n')}}`,
+      `package public\nimport("testing";"github.com/racinette/pgsid/go/checkruntime";"github.com/racinette/pgsid/go/pg_catalog")\nfunc TestArrayFamilies(t *testing.T){${goCases.join('\n')}}`,
     )
     await run('go', ['test', '-p', '1', './...'], {
       cwd: root,

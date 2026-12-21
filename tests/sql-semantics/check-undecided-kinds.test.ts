@@ -272,7 +272,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "kinds/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 // Each check's result as certain, unsupported or the database's, told by the failure's own type.
@@ -386,7 +386,7 @@ import (
 	"reflect"
 	"testing"
 
-	pgsid "kinds/utf8/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func reasons(t *testing.T, evaluate func() ([]pgsid.CheckEvaluation, error)) map[string][2]any {

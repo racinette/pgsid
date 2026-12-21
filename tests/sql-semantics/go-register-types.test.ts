@@ -40,7 +40,7 @@ import (
 	"reflect"
 	"testing"
 
-	pgsid "example.com/pgsid-register-types/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-register-types/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-register-types/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

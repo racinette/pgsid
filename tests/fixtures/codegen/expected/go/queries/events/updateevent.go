@@ -6,8 +6,8 @@ import (
 	"context"
 	pgsidcheck "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const UpdateEventSQL = "UPDATE public.events\nSET payload = $1, note = $2\nWHERE id = $3\nRETURNING id, payload, payload ->> 'score' AS score, note;"

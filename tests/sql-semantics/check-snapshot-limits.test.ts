@@ -1,5 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
+import { writeGoModule } from '../support/go-module.js'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -76,7 +77,7 @@ it('checks snapshot storage and text-buffer limits without allocating oversized 
         current + '+' + digits + '/' + separator,
       ).toBe(expected)
     await mkdir(join(root, 'go'))
-    await writeFile(join(root, 'go/go.mod'), 'module snapshotlimits\n\ngo 1.25\n')
+    await writeGoModule(join(root, 'go'), 'snapshotlimits')
     await writeFile(join(root, 'go/runtime.go'), generated.go)
     await writeFile(
       join(root, 'go/runtime_test.go'),

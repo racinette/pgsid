@@ -20,6 +20,7 @@ import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { lowerDomainCheck, lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 
 // A relation's row type is a type of the relation's name, so a table can be named after a built-in
 // type. The grammar takes a keyword type (bigint, integer, double precision, ...) as pg_catalog's
@@ -265,7 +266,7 @@ describe('generated types for relations named after built-in types', () => {
     await mkdir(join(root, 'queries'))
     await writeFile(join(root, 'schema.sql'), migration)
     await writeFile(join(root, 'queries/q.sql'), queries)
-    await writeFile(join(root, 'go.mod'), 'module example.com/names\n\ngo 1.22\n')
+    await writeGoModule(root, 'example.com/names')
     await writeRuntimeDependency(root)
     await writeFile(
       join(root, 'pgsid.yaml'),

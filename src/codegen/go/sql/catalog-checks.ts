@@ -67,7 +67,10 @@ import {
 import { checkRustValueTypeOrNull } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
-import { goDeclaredNames, transpileCheckRustGoFiles } from '../../shared/check-rust-transpile.js'
+import { goDeclaredNames, translateGoEvaluatorChecks } from '../../shared/check-rust-transpile.js'
+import { combineCheckRustParts } from '../../typescript/sql/check-rust-parts.js'
+import { shippedGoEvaluator } from '../evaluator.js'
+import { goRuntimeModule } from '../runtime-source.js'
 import {
   go,
   goValueNames,
@@ -392,12 +395,9 @@ export function renderGoSchemaCheckArtifacts(
   regex = false,
   // Runtime callables the inputs' reads call, which the checks themselves may not.
   callables: readonly string[] = [],
-  // The pgsid value package the results name: the type context's, else one beneath the check
-  // file's own package.
+  // The value directory the project's own package lies in: the type context's, else one beneath
+  // the check file's own package.
   valueImportPath?: string,
-  // The import path of an evaluator the caller writes for several packages. The checks are then
-  // returned as parts for it; without one the package holds its own whole evaluator.
-  evaluatorImportPath?: string,
   // Whether statements read their parameters' text before running them.
   parameterReads = false,
 ): {
@@ -407,16 +407,12 @@ export function renderGoSchemaCheckArtifacts(
   // The exported names the check file declares for its tables and domains, each with the one it
   // is made from.
   names: readonly GoCheckName[]
-  // What the checks are translated from, where the caller writes the evaluator.
-  parts?: CheckRustParts | null
+  // What the checks are translated from.
+  parts: CheckRustParts | null
   rust: string | null
-  rustFiles: {
-    regex: string
-    operations: string
-    runtime: string
-    language: string
-    checks: string
-  } | null
+  // The checks translated against the runtime module's evaluator, for a caller that writes the
+  // check file on its own.
+  rustFiles: { checks: string } | null
 } {
   const portableValueType = (name: string, oid: number | undefined): string | null => {
     if (catalogCompositeType(name, catalog.compositeTypeGraph, catalog.rangeTypes))
@@ -513,7 +509,7 @@ export function renderGoSchemaCheckArtifacts(
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
   if (!groups.length)
-    return { checks: '', values: new Set(), names: [], rust: null, rustFiles: null }
+    return { checks: '', values: new Set(), names: [], parts: null, rust: null, rustFiles: null }
   // Each group's names are made from its own: two groups whose names are made alike would declare
   // the same validators.
   assertUniqueGoNames(
@@ -661,7 +657,6 @@ export function renderGoSchemaCheckArtifacts(
       regex,
       callables,
       valueImportPath,
-      evaluatorImportPath,
       parameterReads,
     )
   const { group: rustGroup, parts } = prepareCheckRustGroupParts(
@@ -1876,7 +1871,6 @@ export function renderGoSchemaCheckArtifacts(
         regex || containers.jsonpathReached,
         [...callables, ...new Set(missing)],
         valueImportPath,
-        evaluatorImportPath,
         parameterReads,
       )
   }
@@ -1898,7 +1892,7 @@ export function renderGoSchemaCheckArtifacts(
     context?.nullsImportPath ??
     (rustImportPath ? `${rustImportPath}/pgsid` : undefined)
   if (!values) throw new Error('Go CHECK results require the pgsid value package import path')
-  imports.push({ path: values, as: 'pgsid' })
+  imports.push({ path: goRuntimeModule, as: 'pgsid' })
   for (const adapter of containers?.adapters ?? []) {
     rustInputAdapters.add(adapter)
     const helper = /^checkRustInt[248]$/u.test(adapter)
@@ -2186,26 +2180,20 @@ export function renderGoSchemaCheckArtifacts(
   if (readsNulls) inputHelpers.add('checkNullRaw')
   const inputSource = goCheckInputSource(inputHelpers)
   if (inputSource.reflect) imports.push({ path: 'reflect' })
-  const rustFiles =
-    rustGroup.source && evaluatorImportPath === undefined
-      ? (Object.fromEntries(
-          Object.entries(
-            transpileCheckRustGoFiles(rustGroup.source, `${rustImportPath}/evaluator/pg_catalog`),
-          ).map(([name, source]) => [
-            name,
-            name === 'checks'
-              ? source.replace(/^package generated\b/u, 'package evaluator')
-              : source,
-          ]),
-        ) as {
-          regex: string
-          operations: string
-          runtime: string
-          language: string
-          checks: string
-        })
-      : null
-  const evaluator = evaluatorImportPath ?? `${rustImportPath}/evaluator`
+  // The checks are translated on asking: a build translates each package's with the others'.
+  let translated: { checks: string } | null | undefined
+  const rustFiles = (): { checks: string } | null =>
+    (translated ??= parts
+      ? {
+          checks: translateGoEvaluatorChecks(
+            combineCheckRustParts([parts]),
+            shippedGoEvaluator(),
+            goRuntimeModule,
+            'evaluator',
+          ).checks,
+        }
+      : null)
+  const evaluator = goRuntimeModule
   const checkDeclarations: GoDeclaration[] = [
     ...containerDeclarations,
     ...(parameterReads
@@ -3031,9 +3019,13 @@ ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
   })
   return {
     checks,
-    ...(evaluatorImportPath === undefined ? {} : { parts }),
-    rust: rustFiles?.checks ?? null,
-    rustFiles,
+    parts,
+    get rust() {
+      return rustFiles()?.checks ?? null
+    },
+    get rustFiles() {
+      return rustFiles()
+    },
     values: new Set([
       ...goValueNames(checkDeclarations),
       ...publicSource.values,

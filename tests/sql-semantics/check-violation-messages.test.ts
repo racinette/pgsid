@@ -40,7 +40,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-check-violation-messages/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestMessages(t *testing.T) {

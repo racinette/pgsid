@@ -131,7 +131,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-query-column-inputs/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-query-column-inputs/generated/go/queries/pgsid/pgx"
 	schema "example.com/pgsid-query-column-inputs/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

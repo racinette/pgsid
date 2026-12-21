@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 import { go, printGoFile, type GoDeclaration, type GoExpression, type GoStatement } from './ast.js'
-import { goNullArtifacts } from './nulls.js'
-import { goRuntimeModule, runtimeSource } from './runtime-source.js'
+import { goRuntimeModule } from './runtime-source.js'
 import {
   bindingManifest,
   generatorVersion,
@@ -173,7 +172,7 @@ const boundFunction = (item: BindingMember, decides: boolean): GoDeclaration => 
 export interface GoBindingInput {
   readonly version: string
   readonly settings: DeclaredSettings
-  // The import path of the runtime package: the module's, or a project's copy of it.
+  // The import path of the runtime package.
   readonly runtime: string
   readonly members: readonly BindingMember[]
 }
@@ -197,38 +196,17 @@ export function renderGoBinding(input: GoBindingInput): Record<string, string> {
   }
 }
 
-// The binding of a project that copies the runtime, under its value package's directory: the
-// binding's package, and beside it a package of the runtime's settings type and version, which
-// the binding names as it would name the runtime module.
+// A project's binding, in its package beneath the value directory, naming the runtime module.
 export function goBindingArtifacts(
   valueDirectory: string,
-  valueImportPath: string,
   settings: DeclaredSettings,
 ): { path: string; content: string }[] {
-  const copied = (source: string): string =>
-    printGoFile({ package: runtime, imports: [], declarations: [], source })
-  return [
-    goNullArtifacts(valueDirectory, valueImportPath)[0]!,
-    {
-      path: join(valueDirectory, 'runtime', 'null.go'),
-      content: copied(
-        runtimeSource('null-alias.go').replaceAll(
-          `"${goRuntimeModule}/null"`,
-          `"${valueImportPath}/null"`,
-        ),
-      ),
-    },
-    ...(['settings.go', 'version.go'] as const).map((name) => ({
-      path: join(valueDirectory, 'runtime', name),
-      content: copied(runtimeSource(name)),
-    })),
-    ...Object.entries(
-      renderGoBinding({
-        version: generatorVersion(),
-        settings,
-        runtime: `${valueImportPath}/runtime`,
-        members: bindingManifest().members,
-      }),
-    ).map(([name, content]) => ({ path: join(valueDirectory, goBindingPackage, name), content })),
-  ]
+  return Object.entries(
+    renderGoBinding({
+      version: generatorVersion(),
+      settings,
+      runtime: goRuntimeModule,
+      members: bindingManifest().members,
+    }),
+  ).map(([name, content]) => ({ path: join(valueDirectory, goBindingPackage, name), content }))
 }

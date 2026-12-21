@@ -233,7 +233,7 @@ const goValidators = `package public
 import (
 	"testing"
 
-	pgsid "example.com/pgsid-check-execute-privilege/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func refused(t *testing.T, name string, failure error, constraint string) {

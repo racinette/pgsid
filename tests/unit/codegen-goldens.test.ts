@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { placeGoRuntimeIn } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
@@ -133,6 +134,7 @@ describe('codegen project goldens', () => {
       roots.push(root)
       await cp(join(fixtureRoot, project.source), root, { recursive: true })
       if (project.config) await cp(join(root, project.config), join(root, 'pgsid.yaml'))
+      await placeGoRuntimeIn(root)
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])
       // Projects run gofmt -l and linters over generated code too.
@@ -270,6 +272,7 @@ func TestQueryDeclarations(t *testing.T) {
       const root = await mkdtemp(join(tmpdir(), 'pgsid-codegen-rust-'))
       roots.push(root)
       await cp(join(fixtureRoot, 'project'), root, { recursive: true })
+      await placeGoRuntimeIn(root)
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])
       await writeRustCrate(root, `pgsid-rust-goldens-${edition}`)
@@ -358,6 +361,7 @@ fn main() {}
       roots.push(root)
       await cp(join(fixtureRoot, project.source), root, { recursive: true })
       if (project.config) await cp(join(root, project.config), join(root, 'pgsid.yaml'))
+      await placeGoRuntimeIn(root)
 
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])

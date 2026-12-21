@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import type {
   CatalogSnapshot,
   ColumnInfo,
@@ -10,7 +10,6 @@ import type {
 } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
-import { withGeneratedHeader } from '../generated-header.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { checkRustParses, goDeclaredNames } from '../shared/check-rust-transpile.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -23,10 +22,12 @@ import {
   type GoExpression,
   type GoField,
 } from './ast.js'
-import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
+import { renderGoEvaluators, type GoEvaluatorUse } from './evaluator.js'
+import { goBindingArtifacts } from './binding.js'
 import { renderGoSchemaCheckArtifacts, type GoCheckName } from './sql/catalog-checks.js'
 import {
-  usesGoNullStructs,
+  goProjectAlias,
+  goProjectPackage,
   goValueArtifacts,
   goNullsOutDir,
   goJsonNulls,
@@ -116,7 +117,7 @@ export const goCompositeDeclaration = (
   return go.type(goName(composite.name), go.struct(fields))
 }
 
-// What a render without a schema output leaves for the value package it writes into: the
+// What a render without a schema output leaves for the project package it writes into: the
 // catalog's enums and composites its files name, and the names its files there declare.
 export interface GoValueTypesUse {
   kind: 'value-types'
@@ -126,7 +127,8 @@ export interface GoValueTypesUse {
   declared: readonly string[]
 }
 
-// The use of a value package by files written into it, `files` being every file the render writes.
+// The use of a project package by files written into it, `files` being every file the render
+// writes.
 export const goValueTypesUse = (
   directory: string,
   importPath: string,
@@ -153,9 +155,9 @@ export type GoValueTypesResult =
   | { kind: 'failed'; failures: readonly [GoValueTypesFailure, ...GoValueTypesFailure[]] }
 
 /**
- * Without a schema output, each value package's file of the catalog's enums and composites its
- * output names, each declared as a schema package declares it, with the types those name, and the
- * value files the declarations name. A type's or label's name that another declaration of the
+ * Without a schema output, each project package's file of the catalog's enums and composites its
+ * output names, each declared as a schema package declares it, with the types those name. A
+ * type's or label's name that another declaration of the
  * package generates too is a collision.
  */
 export function renderGoValueTypes(
@@ -205,7 +207,7 @@ const renderGoValueTypesFile = (
   }
   const context: GoTypeContext = {
     importPath,
-    nullsImportPath: importPath,
+    nullsImportPath: posix.dirname(importPath),
     localNames: true,
     baseDomains: catalog.domains,
     valueTypes: types,
@@ -229,13 +231,8 @@ const renderGoValueTypesFile = (
     ...catalog.compositeTypes.filter((item) => declarations.has(item)).sort(byQualifiedName),
   ]
   const declared = ordered.flatMap((item) => declarations.get(item)!)
-  // The file is in the value package, whose own types it names without a qualifier.
-  const values = goValueArtifacts(
-    directory,
-    goValueNames(declared),
-    importPath,
-    usesGoNullStructs(config),
-  )
+  // The files the binding writes into the package, whose names the declarations must not take.
+  const binding = goBindingArtifacts(dirname(directory), config.sql.codegen?.checks ?? {})
   assertUniqueGoNames(
     [
       ...ordered.flatMap((item) =>
@@ -248,27 +245,26 @@ const renderGoValueTypesFile = (
         ...new Set([
           ...group.flatMap((use) => use.declared),
           ...goDeclaredNames(
-            values.filter((file) => dirname(file.path) === directory).map((file) => file.content),
+            binding.filter((file) => dirname(file.path) === directory).map((file) => file.content),
           ).flat(),
         ]),
-      ].map((name) => ({ source: 'the pgsid value package', generated: name })),
+      ].map((name) => ({ source: "the project's pgsid package", generated: name })),
     ],
-    'declaration in Go value package',
+    "declaration in the project's Go package",
   )
   return [
     {
       path: join(directory, 'catalog.go'),
       content: printGoFile({
-        package: 'pgsid',
+        package: goProjectPackage,
         imports: normalizeGoImports(imports.filter((item) => item.path !== importPath)),
         declarations: declared.map(unqualified),
       }),
     },
-    ...values,
   ]
 }
 
-// A declaration of the value package, which names the package's own types without a qualifier.
+// A declaration of the project's package, which names the package's own types without a qualifier.
 const unqualified = <T extends GoDeclaration | GoExpression>(node: T): T => {
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(visit)
@@ -277,7 +273,7 @@ const unqualified = <T extends GoDeclaration | GoExpression>(node: T): T => {
     if (
       selector.kind === 'selector' &&
       selector.left?.kind === 'ident' &&
-      selector.left.name === 'pgsid'
+      selector.left.name === goProjectAlias
     )
       return go.ident(selector.name!)
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
@@ -287,7 +283,7 @@ const unqualified = <T extends GoDeclaration | GoExpression>(node: T): T => {
 
 export interface GoSchemaArtifacts {
   artifacts: readonly { path: string; content: string }[]
-  // The packages' checks, for the caller to write with the evaluator they share.
+  // The packages' checks, where the caller translates them.
   evaluatorUses?: readonly GoEvaluatorUse[]
   diagnostics: readonly {
     code: 'generated-name-collision' | 'invalid-type-mapping' | 'check-before-trigger'
@@ -303,9 +299,9 @@ export function renderGoSchemaArtifacts(
   outDir: string,
   importPath: string,
   relations: SchemaRelationAnalyses = {},
-  // Where the evaluator the packages share is written; without one each package with checks holds
-  // its own whole evaluator.
-  evaluator?: GoEvaluatorLocation,
+  // Leaves each package's checks untranslated for a caller that translates them with the checks
+  // of its other renders; otherwise the translated checks are among the artifacts.
+  deferChecks = false,
 ): GoSchemaArtifacts {
   const target = config.sql.codegen?.go
   if (!target?.schema) return { artifacts: [], diagnostics: [] }
@@ -457,17 +453,14 @@ export function renderGoSchemaArtifacts(
         `${currentPath}/internal`,
         false,
         [],
-        undefined,
-        evaluator?.importPath,
       )
       for (const name of checks.values) values.add(name)
       assertUniqueGoPackageNames([...declared, ...checks.names], directory)
       if (checks.checks)
         artifacts.push({ path: join(outDir, directory, 'checks.go'), content: checks.checks })
-      if (evaluator && checks.parts)
+      if (checks.parts)
         evaluatorUses.push({
           kind: 'evaluator',
-          location: evaluator,
           checks: {
             path: join(outDir, directory, 'internal', 'evaluator', 'checks.go'),
             parts: checks.parts,
@@ -475,30 +468,6 @@ export function renderGoSchemaArtifacts(
           },
           sources: [checks.checks],
         })
-      if (checks.rust)
-        artifacts.push({
-          path: join(outDir, directory, 'internal', 'evaluator', 'checks.go'),
-          content: withGeneratedHeader('go', checks.rustFiles?.checks ?? checks.rust),
-        })
-      if (checks.rustFiles) {
-        for (const [module, content] of [
-          ['checkruntime', checks.rustFiles.runtime],
-          ['langruntime', checks.rustFiles.language],
-        ] as const)
-          artifacts.push({
-            path: join(outDir, directory, 'internal', 'evaluator', module, 'runtime.go'),
-            content: withGeneratedHeader('go', content),
-          })
-        artifacts.push({
-          path: join(outDir, directory, 'internal', 'evaluator', 'pg_catalog', 'operations.go'),
-          content: withGeneratedHeader('go', checks.rustFiles.operations),
-        })
-        if (checks.rustFiles.regex)
-          artifacts.push({
-            path: join(outDir, directory, 'internal', 'evaluator', 'regexengine', 'regex.go'),
-            content: withGeneratedHeader('go', checks.rustFiles.regex),
-          })
-      }
     }
     assertAcyclicPackages(dependencies)
     const diagnostics: GoSchemaArtifacts['diagnostics'][number][] = []
@@ -516,11 +485,10 @@ export function renderGoSchemaArtifacts(
             ...values,
             ...jsonArtifacts.flatMap((artifact) => [...(artifact.values ?? [])]),
           ]),
-          goNullsImportPath(importPath),
-          usesGoNullStructs(config),
         ),
+        ...(deferChecks ? [] : renderGoEvaluators(evaluatorUses)),
       ],
-      ...(evaluator ? { evaluatorUses } : {}),
+      ...(deferChecks ? { evaluatorUses } : {}),
       diagnostics,
     }
   } catch (error) {

@@ -22,6 +22,7 @@ import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
 import { internalCheckRows, type InternalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors, type PublicNumeric } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const portableItems = (value: unknown) =>
@@ -249,10 +250,7 @@ describe('CHECK input nullness', () => {
         await mkdir(dirname(artifact.path), { recursive: true })
         await writeFile(artifact.path, artifact.content)
       }
-      await writeFile(
-        join(root, 'go.mod'),
-        'module nullchecks\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-      )
+      await writeGoModule(root, 'nullchecks')
       await writeFile(
         join(root, 'go.sum'),
         await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -323,8 +321,8 @@ describe('CHECK input nullness', () => {
             timetzColumns: ['zoned_clock', 'domain_clock'],
           })),
           {
-            values: 'nullchecks/schema/pgsid',
-            dateRuntime: 'nullchecks/schema/public/internal/evaluator/checkruntime',
+            values: 'github.com/racinette/pgsid/go',
+            dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
           },
         ),
       )

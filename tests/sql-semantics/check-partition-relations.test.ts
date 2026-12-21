@@ -541,7 +541,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-check-partition-relations/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func message(failure error) string {

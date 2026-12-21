@@ -10,6 +10,7 @@ import { enumLabelOid } from '../../src/sql-semantics/expressions.js'
 import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 
@@ -109,7 +110,7 @@ describe('CHECK enum catalog payload', () => {
 }`,
       )
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module enumpayload\n\ngo 1.25\n')
+      await writeGoModule(directory, 'enumpayload')
       await writeFile(
         join(directory, 'runtime_test.go'),
         String.raw`package generated

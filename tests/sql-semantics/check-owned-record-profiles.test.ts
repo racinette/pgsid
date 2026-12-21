@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `
 #[derive(Clone)]
@@ -92,7 +93,7 @@ it('copies nested record-vector profiles across public inputs, transfers and exp
   const run = promisify(execFile)
   try {
     await writeFile(join(directory, 'runtime.go'), generated.go)
-    await writeFile(join(directory, 'go.mod'), 'module ownedprofiles\n\ngo 1.25\n')
+    await writeGoModule(directory, 'ownedprofiles')
     await writeFile(
       join(directory, 'runtime_test.go'),
       `package generated

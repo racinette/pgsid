@@ -2,14 +2,14 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { goValueArtifacts } from '../../src/codegen/go/nulls.js'
 
-// The pgsid value package a check file rendered on its own names, beneath the module root the
-// check file is written to: the results' types, and whatever else its inputs name.
+// What a check file rendered on its own names in the project's own package, beneath the module
+// root the check file is written to. Its values come from the runtime module.
 export async function writeGoCheckValues(
   root: string,
-  module: string,
+  _module: string,
   values: ReadonlySet<string>,
 ): Promise<void> {
-  for (const artifact of goValueArtifacts(join(root, 'pgsid'), values, `${module}/pgsid`)) {
+  for (const artifact of goValueArtifacts(join(root, 'pgsid'), values)) {
     await mkdir(dirname(artifact.path), { recursive: true })
     await writeFile(artifact.path, artifact.content)
   }

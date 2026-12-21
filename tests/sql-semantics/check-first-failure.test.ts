@@ -285,7 +285,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-first-failure/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestFirstFailure(t *testing.T) {

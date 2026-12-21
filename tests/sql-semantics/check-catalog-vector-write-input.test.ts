@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('sends vector and vector-domain text parameters unchanged after reading them as the server does in generated Go writes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-vector-write-'))
@@ -38,11 +39,7 @@ sql:
           queries: generated/queries
 `,
     )
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        await readFile('tests/fixtures/codegen/project/' + file, 'utf8'),
-      )
+    await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(

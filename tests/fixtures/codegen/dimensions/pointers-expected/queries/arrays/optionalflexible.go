@@ -5,7 +5,7 @@ package arrays
 import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const OptionalFlexibleSQL = "SELECT optional_flexible FROM arrays;"

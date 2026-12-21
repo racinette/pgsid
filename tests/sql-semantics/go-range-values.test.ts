@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const schema = `CREATE TYPE floatspan AS RANGE (subtype = float8);
 CREATE TYPE textspan AS RANGE (subtype = text, collation = "C");
@@ -41,7 +42,7 @@ import (
 	"testing"
 	"time"
 
-	pgsid "example.com/pgsid-range/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	support "example.com/pgsid-range/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-range/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
@@ -319,13 +320,7 @@ sql:
 `,
   )
   const fixture = new URL('../fixtures/codegen/project/', import.meta.url)
-  await writeFile(
-    join(root, 'go.mod'),
-    (await readFile(new URL('go.mod', fixture), 'utf8')).replace(
-      'example.com/pgsid-fixture',
-      'example.com/pgsid-range',
-    ),
-  )
+  await writeGoModule(root, 'example.com/pgsid-range')
   await copyFile(new URL('go.sum', fixture), join(root, 'go.sum'))
   db = await PGlite.create()
   await db.exec(schema)

@@ -5,7 +5,7 @@ package items
 import (
 	"context"
 	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const InsertUncheckedSQL = "INSERT INTO items (payload, unchecked) VALUES ('{\"actor\":1}', $1);"

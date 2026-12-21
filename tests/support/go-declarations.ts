@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { writeGoModule } from './go-module.js'
 
 const run = promisify(execFile)
 
@@ -110,7 +111,7 @@ func main() {
 export async function goDeclarations(sources: readonly string[]): Promise<GoDeclarations[]> {
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-go-declarations-'))
   try {
-    await writeFile(join(directory, 'go.mod'), 'module goreader\n\ngo 1.24\n')
+    await writeGoModule(directory, 'goreader')
     await writeFile(join(directory, 'main.go'), reader)
     const paths = await Promise.all(
       sources.map(async (source, index) => {

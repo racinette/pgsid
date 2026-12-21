@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { runCheckParity } from '../../tools/check-rust/parity.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const schema = `CREATE TYPE export_status AS ENUM ('draft','ready');
@@ -141,11 +142,7 @@ sql:
           queries: generated/queries
 `,
       )
-      for (const name of ['go.mod', 'go.sum'])
-        await writeFile(
-          join(root, name),
-          await readFile('tests/fixtures/codegen/project/' + name, 'utf8'),
-        )
+      await writeGoModule(root, 'example.com/pgsid-fixture')
       const built = await buildProject({ baseDirectory: root })
       expect(built.state.diagnostics).toEqual([])
       await writeFile(
@@ -154,7 +151,7 @@ sql:
 import (
  "testing"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
- values "example.com/pgsid-fixture/generated/schema/pgsid"
+ values "github.com/racinette/pgsid/go"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func TestEnumCatalogUnavailable(t *testing.T) {

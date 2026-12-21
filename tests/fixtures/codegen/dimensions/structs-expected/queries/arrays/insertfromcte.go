@@ -5,7 +5,7 @@ package arrays
 import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const InsertFromCteSQL = "WITH input AS (SELECT $1::integer[] AS matrix, $2::integer[] AS flexible)\nINSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nSELECT 1, ARRAY[1], matrix, flexible, ARRAY[1]::user_id[] FROM input;"

@@ -179,7 +179,7 @@ import (
 	"strings"
 	"testing"
 
-	pgsid "example.com/pgsid-parameter-reading/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	pgsidpgx "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/pgx"
 	public "example.com/pgsid-parameter-reading/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"

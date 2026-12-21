@@ -57,6 +57,7 @@ import { readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { readCompositeFixture } from './check-composite-fixtures.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const packet = 'artifacts/goal-checks/tsvector-public-ranges-active'
 const context = {
@@ -612,7 +613,7 @@ it('validates public tsvector range, array, record and nested range inputs with 
         'tsvector-ranges',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module tsvector-ranges\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'tsvector-ranges')
     await writeFile(join(goRoot, 'checks.go'), generatedGo.checks)
     await writeGoCheckValues(goRoot, 'tsvector-ranges', generatedGo.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -713,8 +714,8 @@ it('validates public tsvector range, array, record and nested range inputs with 
         printGoFile({
           package: 'checks',
           imports: [
-            { path: 'tsvector-ranges/evaluator/checkruntime' },
-            { path: 'tsvector-ranges/pgsid' },
+            { path: 'github.com/racinette/pgsid/go/checkruntime' },
+            { path: 'github.com/racinette/pgsid/go' },
           ],
           declarations: [declaration],
         }),
@@ -733,7 +734,7 @@ it('validates public tsvector range, array, record and nested range inputs with 
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";"bytes";"encoding/json";"reflect";checkruntime "tsvector-ranges/evaluator/checkruntime";pgsid "tsvector-ranges/pgsid")
+import("testing";"bytes";"encoding/json";"reflect";checkruntime "github.com/racinette/pgsid/go/checkruntime";pgsid "github.com/racinette/pgsid/go")
 func known[T any](v pgsid.CheckValue[T])T{value,_:=v.Value();return value}
 // Every input field's state and value, to tell whether evaluating a row changed it.
 func snapshot(row any)[]byte{fields:=reflect.ValueOf(row);parts:=[]any{};for i:=0;i<fields.NumField();i++{if !fields.Type().Field(i).IsExported(){continue};field:=fields.Field(i);value:=field.MethodByName("Value").Call(nil);parts=append(parts,[]any{field.MethodByName("Omitted").Call(nil)[0].Interface(),field.MethodByName("Null").Call(nil)[0].Interface(),value[0].Interface(),value[1].Interface()})};out,err:=json.Marshal(parts);if err!=nil{panic(err)};return out}

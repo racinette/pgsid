@@ -5,7 +5,7 @@ package jsonschemas
 import (
 	json "encoding/json"
 	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid/null"
+	pgsid "github.com/racinette/pgsid/go/null"
 )
 
 type Document struct {

@@ -8,6 +8,7 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { PGlite } from '@electric-sql/pglite'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `
 #[derive(Clone)]
@@ -162,7 +163,7 @@ describe('CHECK recursive owned values', () => {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module recursivevalues\n\ngo 1.25\n')
+      await writeGoModule(directory, 'recursivevalues')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated
@@ -243,7 +244,7 @@ CREATE TABLE nested_plans(groups slot_group[], expected int,
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module recursivecheck\n\ngo 1.25\n')
+      await writeGoModule(directory, 'recursivecheck')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

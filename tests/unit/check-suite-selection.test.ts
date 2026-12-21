@@ -479,7 +479,7 @@ describe('recorded calls replayed', () => {
     const directory = mkdtempSync(join(tmpdir(), 'pgsid-replay-'))
     const store = fileStore(directory)
     const recordedCall = (names: string[]): RecordedCall => {
-      const args = ['generated', new Set(names), 'example.com/values'] as const
+      const args = ['generated', new Set(names)] as const
       return {
         entry: 'src/codegen/go/nulls.ts#goValueArtifacts',
         args: storeEncoded(store, encode(args)),
@@ -489,7 +489,10 @@ describe('recorded calls replayed', () => {
         sources: [],
       }
     }
-    const calls = [recordedCall(['Box']), recordedCall(['Box', 'Point', 'Null'])]
+    const calls = [
+      recordedCall(['SQLError22003']),
+      recordedCall(['SQLError22003', 'SQLError22012', 'Null']),
+    ]
     try {
       for (const thread of [replayThread(store), replayThread(store, 0)])
         try {
@@ -515,7 +518,7 @@ describe('recorded calls replayed', () => {
     const carrying = (source: string): RecordedCall => {
       const path = 'crates/carried.rs'
       // The runtime file rides past the parameters, where the call ignores it.
-      const args = ['generated', new Set(['Box']), 'example.com/values', false, new Map()] as const
+      const args = ['generated', new Set(['SQLError22003']), new Map()] as const
       const carried = [...args, { path, source }]
       const outcome = { value: goValueArtifacts(...args) }
       return {

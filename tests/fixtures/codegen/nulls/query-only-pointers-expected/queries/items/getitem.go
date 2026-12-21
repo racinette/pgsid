@@ -5,7 +5,8 @@ package items
 import (
 	"context"
 	jsonschemas "example.com/pgsid-nulls/generated/queries/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/queries/pgsid"
+	pgsiddb "example.com/pgsid-nulls/generated/queries/pgsid/db"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetItemSQL = "SELECT id, user_id, state, payload, maybe_payload, numbers, metadata, payload -> 'requiredNullable' AS nullable_value FROM public.items WHERE id = $1;"
@@ -16,11 +17,11 @@ type GetItemParams struct {
 type GetItemRow struct {
 	Id            int64                                 `db:"id"`
 	UserId        *int64                                `db:"user_id"`
-	State         *pgsid.State                          `db:"state"`
+	State         *pgsiddb.State                        `db:"state"`
 	Payload       *pgsid.JSON[jsonschemas.Document]     `db:"payload"`
 	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument] `db:"maybe_payload"`
 	Numbers       []int64                               `db:"numbers"`
-	Metadata      *pgsid.Profile                        `db:"metadata"`
+	Metadata      *pgsiddb.Profile                      `db:"metadata"`
 	NullableValue *pgsid.JSON[*string]                  `db:"nullable_value"`
 }
 

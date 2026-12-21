@@ -5,17 +5,18 @@ package items
 import (
 	"context"
 	jsonschemas "example.com/pgsid-nulls/generated/queries/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/queries/pgsid"
+	pgsiddb "example.com/pgsid-nulls/generated/queries/pgsid/db"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const SetItemSQL = "UPDATE public.items SET user_id = $1, state = $2, payload = $3, numbers = $4, metadata = $5 WHERE id = $6;"
 
 type SetItemParams struct {
 	UserId   *int64                            `db:"user_id"`
-	State    *pgsid.State                      `db:"state"`
+	State    *pgsiddb.State                    `db:"state"`
 	Payload  *pgsid.JSON[jsonschemas.Document] `db:"payload"`
 	Numbers  []int64                           `db:"numbers"`
-	Metadata *pgsid.Profile                    `db:"metadata"`
+	Metadata *pgsiddb.Profile                  `db:"metadata"`
 	Id       *int64                            `db:"id"`
 }
 

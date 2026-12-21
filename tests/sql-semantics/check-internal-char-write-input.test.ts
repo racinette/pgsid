@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 const run = promisify(execFile)
 const roots: string[] = []
 afterEach(async () => {
@@ -41,10 +42,7 @@ sql:
           queries: generated/queries
 `,
       )
-      await writeFile(
-        join(root, 'go.mod'),
-        await readFile('tests/fixtures/codegen/project/go.mod', 'utf8'),
-      )
+      await writeGoModule(root, 'example.com/pgsid-fixture')
       await writeFile(
         join(root, 'go.sum'),
         await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -60,7 +58,7 @@ import (
  "testing"
  pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck"
- pgsid "example.com/pgsid-fixture/generated/schema/pgsid"
+ pgsid "github.com/racinette/pgsid/go"
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -112,7 +110,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
         `package pgsidcheck
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime"
+ checkruntime "github.com/racinette/pgsid/go/checkruntime"
 )
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{255}

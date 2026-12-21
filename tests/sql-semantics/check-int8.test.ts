@@ -19,6 +19,7 @@ import {
 } from '../support/go-check-results.js'
 import { checkEntryCalls } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -195,7 +196,7 @@ it('preserves exact int8 values through table and domain validators', async () =
       .find((check: { constraint: string }) => check.constraint === 'positive')
     expect(positive.result).toEqual({ ok: true, value: true })
 
-    await writeFile(join(directory, 'go.mod'), 'module int8-production\n\ngo 1.25\n')
+    await writeGoModule(directory, 'int8-production')
     await writeFile(join(directory, 'checks.go'), go.checks)
     await writeGoCheckValues(directory, 'int8-production', go.values)
     await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -251,7 +252,7 @@ it('preserves exact int8 values through table and domain validators', async () =
     await writeFile(
       join(directory, 'checks_test.go'),
       `package checks
-import ("testing";pgsid "int8-production/pgsid")
+import ("testing";pgsid "github.com/racinette/pgsid/go")
 func TestInt8(t *testing.T){
 rows:=[]PublicInt8ChecksCheckInput{${goRows.join(', ')}}
 results:=[]map[string]pgsid.CheckEvaluation{}

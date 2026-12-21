@@ -190,7 +190,7 @@ it('decides a COALESCE of 300 arguments as the server does in Go', async () => {
 import (
 	"fmt"
 
-	"example.com/pgsid-check-long-choices-coalesce/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	"example.com/pgsid-check-long-choices-coalesce/generated/go/schema/public"
 )
 

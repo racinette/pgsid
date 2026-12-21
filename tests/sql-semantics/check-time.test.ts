@@ -24,6 +24,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const families = ['time', 'timetz', 'interval'] as const
 type Family = (typeof families)[number]
@@ -535,10 +536,7 @@ describe('time, timetz and interval CHECK values', () => {
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    await writeFile(
-      join(folder, 'go.mod'),
-      'module clockpublic\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-    )
+    await writeGoModule(folder, 'clockpublic')
     await writeFile(
       join(folder, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -546,8 +544,8 @@ describe('time, timetz and interval CHECK values', () => {
     await writeFile(
       join(folder, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
-        values: 'clockpublic/schema/pgsid',
-        dateRuntime: 'clockpublic/schema/public/internal/evaluator/checkruntime',
+        values: 'github.com/racinette/pgsid/go',
+        dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

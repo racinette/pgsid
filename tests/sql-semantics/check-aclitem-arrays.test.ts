@@ -38,6 +38,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('preserves ACL arrays, generic equality and hashing, privilege containment, shape errors and obsolete update behavior in every target', async () => {
   const pg = await PGlite.create(),
@@ -588,7 +589,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
         'acl-owned',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module acl-owned\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'acl-owned')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
     await writeGoCheckValues(goRoot, 'acl-owned', goBundle.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -627,7 +628,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "acl-owned/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestArrays(t *testing.T){rows:=[]publicOwnedAclsCheckInput{${rows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedAclsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
 base:=rows[0];bad:=base.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);bad.Value.Elements[0].Aclitem.Privileges=-1;base.Items=checkKnownValue(bad);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if(c.Constraint()=="covers"||c.Constraint()=="same")&&resultDecided(c){t.Fatal("malformed ACL array accepted",c)}}

@@ -1,10 +1,15 @@
 # Go values
 
-Generated Go code owns the representation of the PostgreSQL values a Go
-standard type cannot hold whole. These value types live in the generated
-`pgsid` package beside the schema, or beside the query support package when no
-schema is generated, and the package is written only when generated code names
-one of them.
+The PostgreSQL values a Go standard type cannot hold whole are types of the
+runtime module, package `pgsid`, which generated Go imports. The module that
+holds the generated code requires the runtime module at the generator's own
+version: generation refuses a go.mod that does not require it, or requires
+another version, and generated code compiles against no other version. What a
+project declares itself is generated into a package of its own beside the
+schema, or beside the query support package when no schema is generated: its
+declared settings, the error type of each SQLSTATE an expression names, each
+expression's set of failures, and, without a schema output, the enums and
+composites its files name.
 
 ## Temporal values
 
@@ -77,8 +82,8 @@ its scale, NaN and the two infinities. It is made from text, which is read as
 numeric input reads it, so it accepts and refuses what the server does and
 keeps the scale written, or from an integer, and it reads back as numeric
 output writes it. Its arithmetic, rounding, truncation, sign and order are
-PostgreSQL's own, taken from the CHECK evaluator, which the value package
-carries internally for them: a division keeps the scale the server chooses,
+PostgreSQL's own, taken from the CHECK evaluator, which the runtime module
+holds: a division keeps the scale the server chooses,
 NaN equals itself and sorts after every other value, and an operation the
 server refuses, such as a division by zero, returns the server's error with
 its SQLSTATE. Conversion to a Go float is available but loses precision. JSON
@@ -157,7 +162,12 @@ not support, saying what; or a conversion failure, wrapping the error that
 refused the value. A conversion fails as pgx would: a NULL where the analysis
 proves the value present, a text pgx cannot read into the value's type, an
 array whose number of dimensions its declaration does not allow, a ragged
-array parameter, or a parameter pgx cannot send. A failure's fields are unexported and set only by
+array parameter, or a parameter pgx cannot send. The four kinds are the runtime
+package's. An expression that can fail in only some of these ways returns an
+interface of the project's own package that only those failures satisfy: an
+error of one SQLSTATE is a type of that package, and a kind of the runtime
+package is held there in a type of the same name that embeds it and unwraps to
+it, since Go lets a package seal an interface over its own types only. A failure's fields are unexported and set only by
 its constructor, which panics on a value that would mean nothing, such as a
 SQLSTATE that is not five digits or capital letters or an undecided value
 without a reason; the settings it waits on are copied in and out, so a failure
@@ -165,7 +175,7 @@ does not change once made.
 
 ## CHECK results
 
-The types a CHECK validator takes and returns live in the value package, so a
+The types a CHECK validator takes and returns live in the runtime package, so a
 schema package declares only its own objects' types and validators, and a
 table may take any name. A CHECK input holds one value per column or domain
 value, each a value, SQL NULL, or omitted; it is made only as a value or as
@@ -224,7 +234,7 @@ row's.
 ## Null wrappers
 
 The null wrappers that JSON Schema types and rows share live in a package of
-their own beneath the value package, which names the same types. JSON Schema
+their own beneath the runtime package, which names the same types. JSON Schema
 types import only that package, so they can be used without the driver.
 
 ## CHECK inputs

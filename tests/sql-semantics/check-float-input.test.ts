@@ -19,6 +19,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { floatInputForms, deferredFloatInputForms } from './check-float-input-forms.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const value = (value: string | boolean | number | bigint | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -249,10 +250,7 @@ describe('floating-point SQL text input and binary output', () => {
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    await writeFile(
-      join(folder, 'go.mod'),
-      'module floatpublic\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
-    )
+    await writeGoModule(folder, 'floatpublic')
     await writeFile(
       join(folder, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -264,7 +262,7 @@ describe('floating-point SQL text input and binary output', () => {
     await writeFile(
       join(folder, 'schema/public/float_payload_test.go'),
       `package public
-import("testing"; "math"; pgsid "floatpublic/schema/pgsid")
+import("testing"; "math"; pgsid "github.com/racinette/pgsid/go")
 func TestFloatPayloads(t *testing.T) {
   for _, bits := range []uint32{0,0x80000000,1,0x7f800000,0xff800000,0x7fc00001,0x7f800001,0xff800001} {
     native := math.Float32frombits(bits)

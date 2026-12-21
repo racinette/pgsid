@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 describe('CHECK signed Unicode code point primitive', () => {
   it('constructs Unicode characters for chr CHECKs with a scalar fallback', async () => {
@@ -48,7 +49,7 @@ describe('CHECK signed Unicode code point primitive', () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-character-construction-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
-      await writeFile(join(root, 'go.mod'), 'module characterconstruction\n\ngo 1.25\n')
+      await writeGoModule(root, 'characterconstruction')
       await writeFile(
         join(root, 'construction_test.go'),
         `package generated
@@ -126,7 +127,7 @@ func TestInvalidFallback(t *testing.T) {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-codepoints-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
-      await writeFile(join(root, 'go.mod'), 'module codepoints\n\ngo 1.25\n')
+      await writeGoModule(root, 'codepoints')
       await writeFile(
         join(root, 'codepoints_test.go'),
         `package generated

@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +19,7 @@ import {
 } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates partial text cells in public arrays and nested records', async () => {
   const pg = await PGlite.create(),
@@ -212,14 +213,7 @@ it('validates partial text cells in public arrays and nested records', async () 
         TypeError,
       )
     }
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-          /^module .+$/mu,
-          'module textknowledge',
-        ),
-      )
+    await writeGoModule(root, 'textknowledge')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
       goCheckResultHelpers('public'),
@@ -227,7 +221,7 @@ it('validates partial text cells in public arrays and nested records', async () 
     await writeFile(
       join(root, 'schema/public/text_knowledge_test.go'),
       `package public
-import("testing";"strings";runtime "textknowledge/schema/public/internal/evaluator/checkruntime")
+import("testing";"strings";runtime "github.com/racinette/pgsid/go/checkruntime")
 func TestPartialText(t *testing.T){
  expected:="present"
  for _,cell:=range []runtime.ArrayElement{{Kind:runtime.ArrayElementTextNonNull},{Kind:runtime.ArrayElementNull},{Kind:runtime.ArrayElementUnknown},{Kind:runtime.ArrayElementError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})},{Kind:runtime.ArrayElementXml,Xml:"plain"}} {

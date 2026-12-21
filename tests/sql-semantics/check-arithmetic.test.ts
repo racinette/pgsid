@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const context = createContext({})
 runInContext(
@@ -131,7 +132,7 @@ describe('CHECK timestamp arithmetic', () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-check-i64-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
-      await writeFile(join(root, 'go.mod'), 'module arithmetic\n\ngo 1.25\n')
+      await writeGoModule(root, 'arithmetic')
       await writeFile(
         join(root, 'arithmetic_test.go'),
         `package generated
@@ -219,7 +220,7 @@ describe('CHECK bigint narrowing primitive', () => {
     const root = await mkdtemp(join(tmpdir(), 'pgsid-check-narrow-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
-      await writeFile(join(root, 'go.mod'), 'module narrowing\n\ngo 1.25\n')
+      await writeGoModule(root, 'narrowing')
       await writeFile(
         join(root, 'narrow_test.go'),
         `package generated

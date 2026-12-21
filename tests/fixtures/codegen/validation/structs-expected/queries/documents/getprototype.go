@@ -6,7 +6,7 @@ import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	jsonschemas "example.com/pgsid-validation/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetPrototypeSQL = "SELECT payload AS \"__proto__\" FROM documents;"

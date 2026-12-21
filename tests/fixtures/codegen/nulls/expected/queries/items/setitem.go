@@ -6,8 +6,8 @@ import (
 	"context"
 	pgsidpgx "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	jsonschemas "example.com/pgsid-nulls/generated/schema/jsonschemas"
-	pgsid "example.com/pgsid-nulls/generated/schema/pgsid"
 	public "example.com/pgsid-nulls/generated/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const SetItemSQL = "UPDATE public.items SET user_id = $1, state = $2, payload = $3, numbers = $4, metadata = $5 WHERE id = $6;"

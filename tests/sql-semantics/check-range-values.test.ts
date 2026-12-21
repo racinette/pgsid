@@ -1,5 +1,6 @@
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { expect, it } from 'vitest'
+import { writeGoModule } from '../support/go-module.js'
 import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -378,7 +379,7 @@ let partial=make_coerced_range_value(partial);assert!(range_bound_flag(partial.c
       await mkdir(dirname(path), { recursive: true })
       await writeFile(path, content)
     }
-    await writeFile(join(directory, 'go/go.mod'), 'module rangevalues\n\ngo 1.25\n')
+    await writeGoModule(join(directory, 'go'), 'rangevalues')
     const goExpected = (flag: (typeof fixtures)[number]['flags'][number]) =>
       `checkruntime.BoolValue{Kind:checkruntime.BoolValue${flag.kind}${flag.kind === 'Value' ? ',Value:' + flag.value : flag.kind === 'Error' ? ',Error:checkruntime.SqlError{State:' + (flag.value as { state: number }).state + '}' : ''}}`
     const goAssertions = fixtures.flatMap((fixture, i) =>

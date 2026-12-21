@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import type { ZodTypeAny } from 'zod'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { goModuleText } from '../support/go-module.js'
 import { comparableStates, emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { loadConfig, parseConfigString } from '../../src/config/loader.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
@@ -169,7 +170,7 @@ const initial: Inputs = {
     },
   },
   files: {
-    'go.mod': 'module example.com/app\n\ngo 1.22\n',
+    'go.mod': goModuleText('example.com/app'),
     'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\n\n[dependencies]\npgsid = "${generatorVersion()}"\n`,
     'schemas/payload.json': JSON.stringify({ type: 'object', properties: { label: {} } }),
     'migrations/001.sql': core,

@@ -1,4 +1,3 @@
-import { join, posix, relative, sep } from 'node:path'
 import {
   checkEvaluatorRuntime,
   checkEvaluatorTextAssets,
@@ -16,78 +15,11 @@ import {
 import { fileNotices } from '../shared/source-notices.js'
 import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
 import { printGoFile } from './ast.js'
-
-// Where one evaluator is written: its directory, and the import path its packages sit beneath.
-export interface GoEvaluatorLocation {
-  directory: string
-  importPath: string
-}
-
-// A pgsid value package, which everything in its output imports; and the directory of the module
-// the output belongs to, where a go.mod tells it.
-export interface GoValuePackage {
-  directory: string
-  importPath: string
-  module: string | undefined
-}
-
-/**
- * Where the packages using a value package find their evaluator: beneath a value package, which
- * every package with checks or expressions imports already. Outputs with value packages of their
- * own share the evaluator beneath one of them where the packages of one can import the other's:
- * where one go.mod encloses both, their import paths follow their directories from it, and no
- * internal directory hides the evaluator. Anywhere else each output has its own.
- */
-export function goEvaluatorLocation(
-  directory: string,
-  packages: readonly GoValuePackage[],
-): GoEvaluatorLocation {
-  const own = packages.find((item) => item.directory === directory)
-  if (!own) throw new Error(`Go output has no value package in ${directory}`)
-  const root = modulePath(own)
-  const together = packages.filter(
-    (item) =>
-      item.directory === directory ||
-      (root !== undefined && item.module === own.module && modulePath(item) === root),
-  )
-  const serves = (item: GoValuePackage) =>
-    new Set(together.filter((user) => importable(item, user)).map((user) => user.directory)).size
-  const chosen = together
-    .filter((item) => importable(item, own))
-    .sort(
-      (left, right) => serves(right) - serves(left) || (left.directory < right.directory ? -1 : 1),
-    )[0]!
-  return {
-    directory: join(chosen.directory, 'evaluator'),
-    importPath: `${chosen.importPath}/evaluator`,
-  }
-}
-
-// The path of the module an output belongs to, where its import path follows its directory there.
-const modulePath = (item: GoValuePackage): string | undefined => {
-  if (item.module === undefined) return undefined
-  const tail = relative(item.module, item.directory).split(sep).join('/')
-  return item.importPath.endsWith(`/${tail}`)
-    ? item.importPath.slice(0, -tail.length - 1)
-    : undefined
-}
-
-// Whether the packages of the user's output may import one beneath the value package: a package in
-// an internal directory is visible beneath that directory's parent only.
-const importable = (item: GoValuePackage, user: GoValuePackage): boolean => {
-  const segments = item.importPath.split('/')
-  const output = posix.dirname(user.importPath).split('/')
-  return segments.every(
-    (segment, index) =>
-      segment !== 'internal' ||
-      segments.slice(0, index).every((parent, at) => output[at] === parent),
-  )
-}
+import { goRuntimeModule } from './runtime-source.js'
 
 // One package's checks, and the Go files written beside them that call the evaluator too.
 export interface GoEvaluatorUse {
   kind: 'evaluator'
-  location: GoEvaluatorLocation
   // `parses`: where the checks' Rust may already be parsed.
   checks: { path: string; parts: CheckRustParts; parses?: CheckRustParses }
   sources: readonly string[]
@@ -146,54 +78,42 @@ export function shippedGoEvaluator(): GoEvaluatorTranslation {
 }
 
 /**
- * Each use's checks, and at each location one evaluator holding what the uses there reach. The
- * uses' order does not matter.
+ * Each use's checks, translated against the runtime module's evaluator, which every name the
+ * uses' files select from it must declare. The uses' order does not matter.
  */
 export function renderGoEvaluators(
   uses: readonly GoEvaluatorUse[],
 ): { path: string; content: string }[] {
   if (!uses.length) return []
   const evaluator = shippedGoEvaluator()
-  const located = new Map(uses.map((use) => [use.location.directory, use.location]))
-  return [...located.values()].flatMap(({ directory, importPath }) => {
-    const group = uses.filter((use) => use.location.directory === directory)
-    const roots = new Set<string>()
-    const checks = group.map((use) => {
-      const translated = translateGoEvaluatorChecks(
+  const declared = new Map(
+    evaluator.evaluator.flatMap((item) => item.names.map((name) => [name, item.package])),
+  )
+  for (const { package: owner, name } of goEvaluatorReferences(
+    uses.flatMap((use) => use.sources),
+    goRuntimeModule,
+  ))
+    if (declared.get(name) !== owner)
+      throw new Error(`Generated Go names ${owner}.${name}, which the evaluator does not declare`)
+  return uses.map((use) => ({
+    path: use.checks.path,
+    content: withGeneratedHeader(
+      'go',
+      translateGoEvaluatorChecks(
         combineCheckRustParts([use.checks.parts]),
         evaluator,
-        importPath,
+        goRuntimeModule,
         'evaluator',
         undefined,
         use.checks.parses,
-      )
-      for (const name of translated.references) roots.add(name)
-      return { path: use.checks.path, content: withGeneratedHeader('go', translated.checks) }
-    })
-    const declared = new Map(
-      evaluator.evaluator.flatMap((item) => item.names.map((name) => [name, item.package])),
-    )
-    for (const { package: owner, name } of goEvaluatorReferences(
-      group.flatMap((use) => use.sources),
-      importPath,
-    )) {
-      if (declared.get(name) !== owner)
-        throw new Error(`Generated Go names ${owner}.${name}, which the evaluator does not declare`)
-      roots.add(name)
-    }
-    return [
-      ...checks,
-      ...pruneGoEvaluator(evaluator, roots, importPath).map((file) => ({
-        path: join(directory, file.path),
-        content: file.content,
-      })),
-    ]
-  })
+      ).checks,
+    ),
+  }))
 }
 
 /**
- * The evaluator's files holding only the declarations the roots reach through the names each
- * declaration uses, with PostgreSQL's notice where a package derives from it and the notices of the
+ * The evaluator's files as the runtime module holds them, with the declarations the roots reach
+ * through the names each declaration uses, with PostgreSQL's notice where a package derives from it and the notices of the
  * sources those declarations come from.
  */
 export function pruneGoEvaluator(

@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `
 #[derive(Clone, Copy)]
@@ -66,7 +67,7 @@ describe('CHECK private owned state', () => {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module ownedstate\n\ngo 1.25\n')
+      await writeGoModule(directory, 'ownedstate')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

@@ -25,6 +25,7 @@ import { enumEqualityOperation } from '../../src/sql-semantics/expressions.js'
 import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/codegen/go/ast.js'
 import { goName } from '../../src/codegen/go/names.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 type State =
@@ -349,10 +350,7 @@ describe('catalog enum CHECKs', () => {
         await mkdir(dirname(artifact.path), { recursive: true })
         await writeFile(artifact.path, artifact.content)
       }
-      await writeFile(
-        join(root, 'go.mod'),
-        'module enumchecks\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-      )
+      await writeGoModule(root, 'enumchecks')
       await writeFile(
         join(root, 'go.sum'),
         await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -360,13 +358,13 @@ describe('catalog enum CHECKs', () => {
       await writeFile(
         join(root, 'schema/enums_a/checks_test.go'),
         renderGoCheckTests('enums_a', cases, {
-          values: 'enumchecks/schema/pgsid',
-          dateRuntime: 'enumchecks/schema/enums_a/internal/evaluator/checkruntime',
+          values: 'github.com/racinette/pgsid/go',
+          dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
         }),
       )
       await writeFile(
         join(root, 'schema/enums_a/operations_test.go'),
-        operationTests('enumchecks/schema/enums_a/internal/evaluator', fixtures),
+        operationTests('github.com/racinette/pgsid/go', fixtures),
       )
       await run('go', ['test', '-mod=mod', './...'], {
         cwd: root,

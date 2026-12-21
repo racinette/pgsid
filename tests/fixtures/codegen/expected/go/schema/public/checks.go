@@ -5,10 +5,10 @@ package public
 import (
 	"encoding/json"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
-	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/checkruntime"
 	evaluator "example.com/pgsid-fixture/generated/go/schema/public/internal/evaluator"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
+	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 	"reflect"
 	"strconv"
 	"strings"

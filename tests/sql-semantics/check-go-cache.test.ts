@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { writeGoModule } from '../support/go-module.js'
 
 it('reuses identical generated Go packages across fixture directories with trimmed paths', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-go-cache-'))
@@ -14,10 +15,7 @@ it('reuses identical generated Go packages across fixture directories with trimm
       for (const copy of [1, 2]) {
         const directory = join(root, `${trimmed}-${copy}`)
         await mkdir(directory)
-        await writeFile(
-          join(directory, 'go.mod'),
-          'module example.com/pgsid/cacheprobe\n\ngo 1.25\n',
-        )
+        await writeGoModule(directory, 'example.com/pgsid/cacheprobe')
         await writeFile(
           join(directory, 'value.go'),
           'package cacheprobe\n\ntype Value struct { Known bool; Units int64 }\nfunc MakeValue(units int64) Value { return Value{Known:true, Units:units} }\n',

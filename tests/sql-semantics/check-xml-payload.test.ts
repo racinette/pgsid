@@ -15,6 +15,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates public XML storage/rendered profiles in Go and TypeScript without reparsing coerced constructor values', async () => {
   const pg = await PGlite.create(),
@@ -171,13 +172,7 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       stored({ kind: 'Error', value: runtime.makeSqlError(parseInt('22003', 36)) }, ''),
     ))
       expect(c).toMatchObject({ kind: 'Error', value: { state: parseInt('22003', 36) } })
-    await writeFile(
-      join(root, 'go.mod'),
-      (await readFile('tests/fixtures/codegen/project/go.mod', 'utf8')).replace(
-        /^module .+$/mu,
-        'module xmlpayload',
-      ),
-    )
+    await writeGoModule(root, 'xmlpayload')
     await writeFile(
       join(root, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -189,7 +184,7 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     await writeFile(
       join(root, 'schema/public/xml_payload_test.go'),
       `package public
-import("testing";runtime "xmlpayload/schema/public/internal/evaluator/checkruntime")
+import("testing";runtime "github.com/racinette/pgsid/go/checkruntime")
 func TestXmlPayload(t *testing.T){
  expected:=${JSON.stringify(raw)};bypass:=false
  input:=publicXmlPayloadsCheckInput{V:checkKnownValue(runtime.MakeXmlValue(expected))}

@@ -27,6 +27,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const wire = (type: string, sql: string) =>
   `encode(${type === 'float8' ? 'float8send' : type + '_send'}(${sql}),'hex')`
@@ -516,10 +517,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
       await mkdir(dirname(artifact.path), { recursive: true })
       await writeFile(artifact.path, artifact.content)
     }
-    await writeFile(
-      join(goRoot, 'go.mod'),
-      'module timestamp_storage\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-    )
+    await writeGoModule(goRoot, 'timestamp_storage')
     await writeFile(
       join(goRoot, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -527,8 +525,8 @@ it('admits projected and rounded timestamp rows, containers and captured constan
     await writeFile(
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
-        values: 'timestamp_storage/schema/pgsid',
-        dateRuntime: 'timestamp_storage/schema/public/internal/evaluator/checkruntime',
+        values: 'github.com/racinette/pgsid/go',
+        dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
       }),
     )
     await run('go', ['test', '-mod=mod', './...'], {

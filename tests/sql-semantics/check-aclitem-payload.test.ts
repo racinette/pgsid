@@ -26,6 +26,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates SQL-coerced ACL payloads, domains and partial inputs through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -457,7 +458,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
         'aclitem-public',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module aclitem-public\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'aclitem-public')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
     await writeGoCheckValues(goRoot, 'aclitem-public', goBundle.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -523,7 +524,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "aclitem-public/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestPayloads(t *testing.T){rows:=[]publicAclRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicAclRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 base:=rows[0];for _,v:=range []checkruntime.AclitemValue{{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantee:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantor:4294967296}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Privileges:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{GrantOptions:4294967296}},{Kind:checkruntime.AclitemValueKind(99)}}{base.Item=checkKnownValue(v);for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed ACL became certain",c)}}}

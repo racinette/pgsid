@@ -13,6 +13,7 @@ import {
   checkTypescriptArtifacts,
 } from '../../src/codegen/shared/check-rust-transpile.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const source = `
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -190,7 +191,7 @@ describe('CHECK owned value batches', () => {
       }
       await writeFile(join(directory, 'runtime.go'), generated.go)
       await writeFile(join(directory, 'runtime.ts'), generated.typescript)
-      await writeFile(join(directory, 'go.mod'), 'module valuebatches\n\ngo 1.25\n')
+      await writeGoModule(directory, 'valuebatches')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

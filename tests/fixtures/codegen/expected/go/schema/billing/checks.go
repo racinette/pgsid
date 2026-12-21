@@ -4,9 +4,9 @@ package billing
 
 import (
 	evaluator "example.com/pgsid-fixture/generated/go/schema/billing/internal/evaluator"
-	pgsid "example.com/pgsid-fixture/generated/go/schema/pgsid"
-	checkruntime "example.com/pgsid-fixture/generated/go/schema/pgsid/evaluator/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
+	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 	"reflect"
 	"strconv"
 	"strings"

@@ -145,16 +145,23 @@ it('reads them in Rust, and fails reading a NULL element into a slice of values 
     `package values
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
-	pgsid "example.com/pgsid-nested-values/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func ptr[T any](value T) *T { return &value }
 
+// The runtime package's failure an expression's failure is or unwraps to.
 func show(label string, err pgsid.ExpressionFailure) {
-	fmt.Printf("case %s: %T\\n", label, err)
+	var conversion *pgsid.ConversionError
+	if !errors.As(err, &conversion) {
+		fmt.Printf("case %s: %T\\n", label, err)
+		return
+	}
+	fmt.Printf("case %s: %T\\n", label, conversion)
 }
 
 func TestNested(t *testing.T) {

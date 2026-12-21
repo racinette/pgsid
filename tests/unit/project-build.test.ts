@@ -236,12 +236,8 @@ describe('reconcileProjectBuild', () => {
       '/go/events/queries.go',
       '/go/events/updateevent.go',
       '/go/pgsid/db/settings.go',
-      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
-      '/go/pgsid/runtime/null.go',
-      '/go/pgsid/runtime/settings.go',
-      '/go/pgsid/runtime/version.go',
       '/typescript/admin/events/GetEvent.ts',
       '/typescript/events/GetEvent.ts',
       '/typescript/events/UpdateEvent.ts',
@@ -275,12 +271,8 @@ describe('reconcileProjectBuild', () => {
       '/go/admin/events/getevent.go',
       '/go/admin/events/queries.go',
       '/go/pgsid/db/settings.go',
-      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
-      '/go/pgsid/runtime/null.go',
-      '/go/pgsid/runtime/settings.go',
-      '/go/pgsid/runtime/version.go',
       '/typescript/admin/events/GetEvent.ts',
     ])
   })
@@ -321,19 +313,15 @@ describe('reconcileProjectBuild', () => {
       '/go/events/getevent.go',
       '/go/events/queries.go',
       '/go/pgsid/db/settings.go',
-      '/go/pgsid/null/null.go',
       '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
-      '/go/pgsid/runtime/null.go',
-      '/go/pgsid/runtime/settings.go',
-      '/go/pgsid/runtime/version.go',
     ])
     expect(first.state.artifacts['/go/events/getevent.go']?.content).toContain(
       'func (q *Queries) GetEvent',
     )
     const removed = await reconcileProjectBuild([], { ...options, targets: [] }, second.state)
     expect(removed.state.artifacts).toEqual({})
-    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(9)
+    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(5)
   })
 
   it('analyzes check-only files without rendering artifacts', async () => {

@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 const source = String.raw`
 #[derive(Clone)]
 struct Cursor { characters: Vec<char>, position: usize }
@@ -46,7 +47,7 @@ it('moves crate-visible cursors and borrows their buffers without per-step copie
     run = promisify(execFile)
   try {
     await writeFile(join(directory, 'runtime.go'), generated.go)
-    await writeFile(join(directory, 'go.mod'), 'module cratetransfers\n\ngo 1.25\n')
+    await writeGoModule(directory, 'cratetransfers')
     await writeFile(
       join(directory, 'runtime_test.go'),
       `package generated

@@ -5,7 +5,7 @@ package items
 import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const SelectActorSQL = "SELECT payload -> 'actor' AS actor FROM items WHERE id = $1;"

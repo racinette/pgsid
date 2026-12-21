@@ -202,15 +202,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
     expect(tsResults).toEqual(expectedAll)
 
     // Run Go validators against the exact same matrix.
-    for (const file of ['go.mod', 'go.sum']) {
-      await writeFile(
-        join(root, 'go', file),
-        (await readFile(`tests/fixtures/codegen/project/${file}`, 'utf8')).replace(
-          /^module .+$/mu,
-          'module serverenc',
-        ),
-      )
-    }
+    await writeGoModule(join(root, 'go'), 'serverenc')
     const out = join(root, 'go-results')
     await mkdir(out, { recursive: true })
     for (const label of Object.keys(contexts)) {
@@ -221,7 +213,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
       await writeFile(
         join(root, 'go', label, 'public', 'encodings_test.go'),
         `package public
-import ("encoding/json";"os";"path/filepath";"testing";pgsid "serverenc/${label}/pgsid")
+import ("encoding/json";"os";"path/filepath";"testing";pgsid "github.com/racinette/pgsid/go")
 func TestEncodings(t *testing.T) {
   inputs := map[string]string{
     "ascii": "hello",
@@ -409,7 +401,7 @@ import (
   "testing"
   "github.com/jackc/pgx/v5"
   "github.com/jackc/pgx/v5/pgconn"
-  "encquery/${encoding.toLowerCase()}/go/schema/pgsid"
+  pgsid "github.com/racinette/pgsid/go"
   schema "encquery/${encoding.toLowerCase()}/go/schema/public"
 )
 type fakeExec struct { sent bool }

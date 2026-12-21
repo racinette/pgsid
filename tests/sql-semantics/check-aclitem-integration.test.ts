@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
@@ -38,6 +38,7 @@ import { type CheckResult, resultCode, resultValue } from '../support/check-serv
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -596,7 +597,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
         'acl-nested',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module acl-nested\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'acl-nested')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
     await writeGoCheckValues(goRoot, 'acl-nested', goBundle.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -649,7 +650,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "acl-nested/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestNested(t *testing.T){rows:=[]publicAclNestedCheckInput{${rows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{out:=map[string]checkEvaluation{};for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclNestedChecks(row); if e != nil {panic(e)}; return r}(){out[c.Constraint()]=c};results=append(results,out)}
 ${assertions.join('\n')}
 base:=rows[0];base.Payload=checkKnownValue(${goComposite(partial)});for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclNestedChecks(base); if e != nil {panic(e)}; return r}(){if c.Constraint()=="entry"&&resultDecided(c){t.Fatal("unknown field became definite",c)};if(c.Constraint()=="covers"||c.Constraint()=="history_entry")&&(!resultDecided(c)||!resultValid(c)||!resultTrue(c)){t.Fatal("known nested field lost",c)}}
@@ -717,17 +718,13 @@ sql:
     out: {queries: generated/queries}
 `,
     )
-    for (const name of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, name),
-        await readFile('tests/fixtures/codegen/project/' + name, 'utf8'),
-      )
+    await writeGoModule(root, 'example.com/pgsid-fixture')
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(
       join(root, 'generated/queries/acls/acl_input_test.go'),
       `package acls
-import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";values "example.com/pgsid-fixture/generated/schema/pgsid";schema "example.com/pgsid-fixture/generated/schema/public";"github.com/jackc/pgx/v5/pgconn")
+import("context";"errors";"testing";pgsidpgx "example.com/pgsid-fixture/generated/queries/pgsid/pgx";pgsidcheck "example.com/pgsid-fixture/generated/queries/internal/pgsidcheck";values "github.com/racinette/pgsid/go";schema "example.com/pgsid-fixture/generated/schema/public";"github.com/jackc/pgx/v5/pgconn")
 type recordingACLDB struct{pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingACLDB)Exec(ctx context.Context,sql string,args ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=args;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawACLInputs(t *testing.T){db:=&recordingACLDB{};queries:=New(db);entry:="acl_writer=r/acl_owner";domain:=schema.NestedAcl(entry);reference:=entry;params:=InsertEntryParams{Entry:&entry,DomainEntry:&domain,Reference:&reference};if err:=queries.InsertEntry(context.Background(),params);err!=nil{t.Fatal(err)};if db.calls!=1||len(db.arguments)!=3||db.arguments[0]!=params.Entry||db.arguments[1]!=params.DomainEntry||db.arguments[2]!=params.Reference{t.Fatal("raw ACL parameters changed",db.arguments)};db.failure=errors.New("database ACL rejection");if err:=queries.InsertEntry(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database rejection lost",err)};if db.calls!=2{t.Fatal("raw ACL was rejected before database validation")}}
@@ -741,7 +738,7 @@ func TestPublicACLInputs(t *testing.T){entry:="acl_writer=r/acl_owner";domain:=s
     await writeFile(
       join(root, 'generated/queries/internal/pgsidcheck/acl_payload_test.go'),
       `package pgsidcheck
-import("testing";checkruntime "example.com/pgsid-fixture/generated/schema/pgsid/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,0);input:=publicAclWritesCheckInput{Entry:checkKnownValue(v),DomainEntry:checkKnownValue(v),Reference:checkKnownValue(v)};if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err!=nil{t.Fatal(err)};input.Entry=checkKnownValue(checkruntime.MakeAclitemValue(1,2,1,0));if err:=checkFirstFailure(checkStage{evaluate: func() ([]checkEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err==nil{t.Fatal("portable ACL mismatch did not reject")};input.Entry=checkKnownValue(checkruntime.MakeAclitemValue(4294967295,4294967295,2,0));found:=false;for _,c:=range func() []checkEvaluation {r, e := evaluatePublicAclWritesChecks(input); if e != nil {panic(e)}; return r}(){if c.Constraint()=="checked_entry"{found=true;if resultCode(c)!="23514"{t.Fatalf("domain failure lost: %+v",c)}}};if !found{t.Fatal("missing checked ACL cast")}}
 `,
     )

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 5);
@@ -267,11 +268,7 @@ sql:
           queries: generated/go/queries
 `,
   )
-  for (const file of ['go.mod', 'go.sum'])
-    await writeFile(
-      join(root, file),
-      await readFile(`tests/fixtures/codegen/project/${file}`, 'utf8'),
-    )
+  await writeGoModule(root, 'example.com/pgsid-fixture')
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   db = new PGlite()
@@ -358,7 +355,7 @@ import (
  "errors"
  "testing"
  pgsid "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
- values "example.com/pgsid-fixture/generated/go/schema/pgsid"
+ values "github.com/racinette/pgsid/go"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingDB struct {

@@ -25,6 +25,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates SQL-coerced tsquery payloads, domains and optional stored size through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -412,7 +413,7 @@ it('validates SQL-coerced tsquery payloads, domains and optional stored size thr
         'tsquery-public',
       )
     await mkdir(goRoot)
-    await writeFile(join(goRoot, 'go.mod'), 'module tsquery-public\n\ngo 1.25\n')
+    await writeGoModule(goRoot, 'tsquery-public')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
     await writeGoCheckValues(goRoot, 'tsquery-public', goBundle.values)
     await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -473,7 +474,7 @@ it('validates SQL-coerced tsquery payloads, domains and optional stored size thr
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
-import("testing";checkruntime "tsquery-public/evaluator/checkruntime")
+import("testing";checkruntime "github.com/racinette/pgsid/go/checkruntime")
 func TestPayloads(t *testing.T){rows:=[]publicQueryRowsCheckInput{${goRows.join(',')}};results:=[]map[string]checkEvaluation{};for _,row:=range rows{values:=map[string]checkEvaluation{};for _,check:=range func() []checkEvaluation {r, e := evaluatePublicQueryRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 

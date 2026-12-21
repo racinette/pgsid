@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +19,7 @@ import {
   type CheckResult,
 } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('preserves validated partial XML knowledge through public scalars, arrays and records', async () => {
   const pg = await PGlite.create(),
@@ -234,14 +235,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
           JSON.stringify({ value, input }),
         ).toThrow(TypeError)
     }
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-          /^module .+$/mu,
-          'module xmlnull',
-        ),
-      )
+    await writeGoModule(root, 'xmlnull')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
       goCheckResultHelpers('public'),
@@ -249,7 +243,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
     await writeFile(
       join(root, 'schema/public/xml_null_test.go'),
       `package public
-import("testing";"strings";runtime "xmlnull/schema/public/internal/evaluator/checkruntime")
+import("testing";"strings";runtime "github.com/racinette/pgsid/go/checkruntime")
 func TestXmlKnowledge(t *testing.T){
  expected:="0.3333333333333333";bad:="<broken"
  for _,document:=range []runtime.BoolValue{{Kind:runtime.BoolValueValue,Value:false},{Kind:runtime.BoolValueValue,Value:true},{Kind:runtime.BoolValueUnknown},{Kind:runtime.BoolValueNull},{Kind:runtime.BoolValueError,Error:runtime.MakeSqlError(1)},{Kind:runtime.BoolValueKind(99)}} {

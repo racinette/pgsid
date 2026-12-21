@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const values = new Set([0n, -1n, 1n, -9223372036854775808n, 9223372036854775807n])
 for (let power = 10n; power <= 1000000000000000000n; power *= 10n)
@@ -39,7 +40,7 @@ describe('CHECK signed integer text construction', () => {
     const run = promisify(execFile)
     try {
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module integertext\n\ngo 1.25\n')
+      await writeGoModule(directory, 'integertext')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

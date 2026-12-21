@@ -15,7 +15,15 @@ import type { DatabaseColumn, ValueLineage } from '../../query/value-lineage.js'
 import { resolveJsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { go, type GoExpression } from './ast.js'
-import { goJsonNulls, nullStruct, goNullsImportPath, hasNullStruct } from './nulls.js'
+import {
+  goJsonNulls,
+  nullStruct,
+  goNullsImportPath,
+  hasNullStruct,
+  goProjectAlias,
+  goProjectImportPath,
+} from './nulls.js'
+import { goRuntimeModule } from './runtime-source.js'
 import { goJsonSchemasImportPath } from './jsonschemas.js'
 import { createGoJsonSchemaTypes } from './json-schema-types.js'
 import { goName, goPackageName, goSchemaDirectory } from './names.js'
@@ -45,12 +53,12 @@ export interface GoTypeContext {
   // type.
   baseDomains?: readonly DomainInfo[]
   // Where no schema package declares the catalog's types: its enums and composites, which the
-  // value package declares.
+  // project's package declares.
   valueTypes?: GoValueTypes
 }
 
-// The catalog's enums and composites where the value package declares them, and the ones a render
-// has named, which the value package must declare.
+// The catalog's enums and composites where the project's package declares them, and the ones a
+// render has named, which that package must declare.
 export interface GoValueTypes {
   enums: readonly EnumInfo[]
   composites: readonly CompositeTypeInfo[]
@@ -260,8 +268,8 @@ export function resolveGoPgType(
       throw new GoValuePackageError(`Go ${valueType.name} values require an import path context`)
     context.valueTypes!.named.add(valueType)
     resolved = {
-      type: go.selector(go.ident('pgsid'), goName(valueType.name)),
-      imports: [{ path: context.nullsImportPath, as: 'pgsid' }],
+      type: go.selector(go.ident(goProjectAlias), goName(valueType.name)),
+      imports: [{ path: goProjectImportPath(context.nullsImportPath), as: goProjectAlias }],
     }
   } else if (enumeration) {
     resolved = namedType(enumeration.name, enumeration.schema, context)
@@ -276,7 +284,7 @@ export function resolveGoPgType(
         go.selector(go.ident('pgsid'), range.kind === 'range' ? 'Range' : 'Multirange'),
         subtype.type,
       ),
-      imports: [...subtype.imports, { path: context.nullsImportPath, as: 'pgsid' }],
+      imports: [...subtype.imports, { path: goRuntimeModule, as: 'pgsid' }],
     }
   } else if (alias === 'json' || alias === 'jsonb') {
     resolved = jsonContainer({ type: go.ident('any'), imports: [] }, context)
@@ -285,7 +293,7 @@ export function resolveGoPgType(
       throw new GoValuePackageError(`Go ${alias} values require an import path context`)
     resolved = {
       type: go.selector(go.ident('pgsid'), pgsidTypes[alias]!),
-      imports: [{ path: context.nullsImportPath, as: 'pgsid' }],
+      imports: [{ path: goRuntimeModule, as: 'pgsid' }],
     }
   } else {
     resolved = mapped(defaultTypes[alias] ?? defaultTypes[unmodified] ?? { type: 'any' })
@@ -312,7 +320,7 @@ function arrayType(
     return {
       ...resolved,
       type: go.index(go.selector(go.ident('pgsid'), goArrayUnionName(dimensions)), element),
-      imports: [...resolved.imports, { path: context.nullsImportPath, as: 'pgsid' }],
+      imports: [...resolved.imports, { path: goRuntimeModule, as: 'pgsid' }],
       arrayDimensions: [...dimensions].sort((a, b) => a - b),
       arrayElementType: element,
       dimensionUnion: true,
@@ -504,7 +512,7 @@ export const addGoNullImport = (
   if (config.sql.codegen?.go?.nulls !== 'structs' && goJsonNulls(config) !== 'structs') return
   if (!context?.nullsImportPath)
     throw new GoValuePackageError('Go struct nulls require an import path context')
-  imports.push({ path: context.nullsImportPath, as: 'pgsid' })
+  imports.push({ path: goRuntimeModule, as: 'pgsid' })
 }
 
 const mapped = (
@@ -571,7 +579,7 @@ const jsonContainer = (resolved: ResolvedGoType, context?: GoTypeContext): Resol
   return {
     ...resolved,
     type: go.index(go.selector(go.ident('pgsid'), 'JSON'), resolved.type),
-    imports: [...resolved.imports, { path: context.nullsImportPath, as: 'pgsid' }],
+    imports: [...resolved.imports, { path: goRuntimeModule, as: 'pgsid' }],
   }
 }
 
@@ -629,6 +637,7 @@ export const createGoTypeContext = (
     'pgconn',
     'pgtype',
     'pgsid',
+    goProjectAlias,
     'pgsidpgx',
     'pgsidcheck',
     ...customImports.map((item) => item.as ?? item.path.split('/').at(-1)!),

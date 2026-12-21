@@ -5,8 +5,8 @@ package arrays
 import (
 	"context"
 	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	public "example.com/pgsid-validation/generated/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 const GetArraysSQL = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;"

@@ -801,7 +801,7 @@ sql:
       expect(runtime.state.diagnostics.map((item) => item.diagnostic.message).join('\n')).toContain(
         'No go.mod encloses this Go output',
       )
-      await writeFile(join(outer, 'go.mod'), 'module example.com/outer\n\ngo 1.22\n')
+      await writeGoModule(outer, 'example.com/outer')
       await vi.waitFor(() => expect(runtime.state.diagnostics).toEqual([]), {
         timeout: 10_000,
         interval: 20,

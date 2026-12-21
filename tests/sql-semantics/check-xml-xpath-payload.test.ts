@@ -15,6 +15,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('evaluates public XPath XML payloads and recovers query-invariant rendered storage in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -270,14 +271,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
         bypass: false,
       }),
     ).toEqual(malformedInput('v'))
-    for (const file of ['go.mod', 'go.sum'])
-      await writeFile(
-        join(root, file),
-        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-          /^module .+$/mu,
-          'module xpathpayload',
-        ),
-      )
+    await writeGoModule(root, 'xpathpayload')
     await writeFile(
       join(root, 'schema/public/check_results_test.go'),
       goCheckResultHelpers('public'),
@@ -285,7 +279,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     await writeFile(
       join(root, 'schema/public/xpath_payload_test.go'),
       `package public
-import("testing";"encoding/json";runtime "xpathpayload/schema/public/internal/evaluator/checkruntime")
+import("testing";"encoding/json";runtime "github.com/racinette/pgsid/go/checkruntime")
 // A case's value, a nil one NULL.
 func given[T any](value *T)checkOptional[T]{if value==nil{return checkNullValue[T]()};return checkKnownValue(*value)}
 func TestXPathPayload(t *testing.T){

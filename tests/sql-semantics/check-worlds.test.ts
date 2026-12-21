@@ -113,6 +113,8 @@ import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.
 import type { CheckResult } from '../support/check-server-results.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
+import { goRuntimeModule } from '../../src/codegen/go/runtime-source.js'
 
 const run = promisify(execFile)
 // Exploratory measurements point the runner at generated worlds; their report sits beside them
@@ -980,10 +982,7 @@ describe('world CHECK INSERT parity', () => {
       join(directory, 'node_modules'),
       'dir',
     )
-    await writeFile(
-      join(directory, 'go.mod'),
-      'module worldchecks\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
-    )
+    await writeGoModule(directory, 'worldchecks')
     await writeFile(
       join(directory, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -2443,8 +2442,8 @@ describe('world CHECK INSERT parity', () => {
             {
               path: join(packageDirectory, 'checks_test.go'),
               content: renderGoCheckTests(schema, schemaCases, {
-                values: 'worldchecks/schema/pgsid',
-                dateRuntime: `${use.location.importPath}/checkruntime`,
+                values: goRuntimeModule,
+                dateRuntime: `${goRuntimeModule}/checkruntime`,
               }),
             },
           ] as const

@@ -951,7 +951,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	pgsid "example.com/expressions/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
+	pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 )
 
 type expressionCase struct {
@@ -1102,15 +1103,16 @@ func TestSuccessIsNil(t *testing.T) {
 	if asError != nil {
 		t.Errorf("Sum(1, 2) fails with %#v", asError)
 	}
-	// Per-code SQL error types match both their own type and *pgsid.SQLError via errors.As.
+	// A SQL error of one code is its own type of the project's package, and errors.As finds the
+	// runtime package's SQL error in it.
 	_, qErr := Quotient(QuotientParams{A: &one, B: &zero})
 	switch typed := qErr.(type) {
-	case *pgsid.SQLError22012:
+	case *pgsiddb.SQLError22012:
 		if typed.SQLState() != "22012" {
 			t.Errorf("Quotient(1, 0) SQLState = %q", typed.SQLState())
 		}
 	default:
-		t.Errorf("Quotient(1, 0) = %T, want *pgsid.SQLError22012", qErr)
+		t.Errorf("Quotient(1, 0) = %T, want *pgsiddb.SQLError22012", qErr)
 	}
 	var sqlErr *pgsid.SQLError
 	if !errors.As(qErr, &sqlErr) || sqlErr.SQLState() != "22012" {
@@ -1196,10 +1198,10 @@ func TestFailureValues(t *testing.T) {
       [
         'unreachable SQLSTATE on Quotient',
         `package values
-import pgsid "example.com/expressions/generated/go/schema/pgsid"
+import pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 func badCode(err QuotientFailure) {
 	switch err.(type) {
-	case *pgsid.SQLError23514:
+	case *pgsiddb.SQLError23514:
 	}
 }
 `,
@@ -1207,10 +1209,10 @@ func badCode(err QuotientFailure) {
       [
         'unreachable UndecidedDatabase arm on Quotient',
         `package values
-import pgsid "example.com/expressions/generated/go/schema/pgsid"
+import pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 func badArm(err QuotientFailure) {
 	switch err.(type) {
-	case *pgsid.UndecidedDatabase:
+	case *pgsiddb.UndecidedDatabase:
 	}
 }
 `,
@@ -1218,10 +1220,10 @@ func badArm(err QuotientFailure) {
       [
         'unreachable SQLSTATE 22012 on Sum',
         `package values
-import pgsid "example.com/expressions/generated/go/schema/pgsid"
+import pgsiddb "example.com/expressions/generated/go/schema/pgsid/db"
 func badSumCode(err SumFailure) {
 	switch err.(type) {
-	case *pgsid.SQLError22012:
+	case *pgsiddb.SQLError22012:
 	}
 }
 `,
@@ -1255,15 +1257,11 @@ func badSumCode(err SumFailure) {
 
 describe('expression functions in Go with null wrappers', () => {
   it.each([
-    [
-      'with a schema output',
-      '      schema: { outDir: generated/schema }\n',
-      'generated/schema/pgsid',
-    ],
-    ['without a schema output', '', 'generated/expressions/pgsid'],
+    ['with a schema output', '      schema: { outDir: generated/schema }\n'],
+    ['without a schema output', ''],
   ])(
     'reads and writes NULL through the wrappers %s',
-    async (_, schemaOutput, values) => {
+    async (_, schemaOutput) => {
       const directory = await mkdtemp(join(tmpdir(), 'pgsid-expression-nulls-'))
       try {
         await mkdir(join(directory, 'expressions'), { recursive: true })
@@ -1299,7 +1297,7 @@ ${schemaOutput}      expressions:
 import (
 	"testing"
 
-	pgsid "example.com/nulls/${values}"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestNulls(t *testing.T) {

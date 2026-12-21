@@ -85,9 +85,7 @@ export function renderGoJsonSchemaArtifacts(
       const hasNulls = types.declarations.some((type) => hasNullStruct(type.type))
       if (hasNulls && !options.nullsImportPath)
         throw new Error('Go JSON null structs require an import path')
-      const imports = hasNulls
-        ? [{ path: goNullWrappersImportPath(options.nullsImportPath!), alias: 'pgsid' }]
-        : []
+      const imports = hasNulls ? [{ path: goNullWrappersImportPath, alias: 'pgsid' }] : []
       const declarations: GoDeclaration[] = []
       let needsJson = false
       for (const { name, type } of types.declarations) {

@@ -2,7 +2,7 @@
 
 package public
 
-import pgsid "example.com/pgsid-validation/generated/schema/pgsid"
+import pgsid "github.com/racinette/pgsid/go"
 
 type UserId int32
 type Arrays struct {

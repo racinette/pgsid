@@ -2,7 +2,7 @@ package jsonschemas
 
 import (
 	"encoding/json"
-	"example.com/pgsid-nulls/generated/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 	"testing"
 )

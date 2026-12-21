@@ -121,9 +121,15 @@ export const runtimeDependency = (
     looked,
   )
 
-// The targets whose generated code imports the runtime package. Another target's project gets its
-// own copy of the runtime written with the output.
-const imported: ReadonlySet<RuntimeTarget> = new Set(['rust'])
+// The targets whose generated code imports the runtime package, so a project without it cannot
+// compile what is generated. Another target's output holds the runtime it runs on.
+const imported: ReadonlySet<RuntimeTarget> = new Set(['rust', 'go'])
+
+// Whether an output lies in a project whose dependencies can be read. A Go output that no go.mod
+// encloses is given its import path by the configuration, or the Go target reports it; there is
+// then no manifest that could name the module.
+const readable = (target: RuntimeTarget, root: string, looked: Set<string>): boolean =>
+  target !== 'go' || nearest(root, 'go.mod', looked) !== undefined
 
 /**
  * Fails where an output of a target lies in a project that depends on a runtime package of another
@@ -147,7 +153,7 @@ export function assertRuntimeVersions(
         problems.add(
           `${found.manifest} has ${name} ${found.version}, and this is pgsid ${version}: generated code runs on the runtime package of the generator's version; install it with \`${install(version)}\`, or run pgsid ${found.version}`,
         )
-      else if (!found && imported.has(id))
+      else if (!found && imported.has(id) && readable(id, root, looked))
         problems.add(
           `${root} is in no project that depends on ${name}, and this is pgsid ${version}: generated code imports the runtime package of the generator's version; install it with \`${install(version)}\``,
         )

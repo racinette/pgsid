@@ -2,7 +2,7 @@
 
 package db
 
-import pgsid "example.com/pgsid-nulls/generated/queries/pgsid/runtime"
+import pgsid "github.com/racinette/pgsid/go"
 
 var Settings = declared()
 

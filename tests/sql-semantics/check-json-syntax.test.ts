@@ -9,6 +9,7 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('validates raw JSON grammar and root types without decoding strings or narrowing numbers in Rust, Go and TypeScript', async () => {
   const source = await readFile('crates/check-evaluator/src/json_syntax.rs', 'utf8')
@@ -132,7 +133,7 @@ it('validates raw JSON grammar and root types without decoding strings or narrow
       expect(result.maxDepth).toBe(depth)
     }
     await writeFile(join(directory, 'runtime.go'), generated.go)
-    await writeFile(join(directory, 'go.mod'), 'module jsonsyntax\n\ngo 1.25\n')
+    await writeGoModule(directory, 'jsonsyntax')
     await writeFile(
       join(directory, 'runtime_test.go'),
       `package generated

@@ -773,7 +773,6 @@ sql:
         packageName: 'expressions',
         importPath: 'example.com/app/expressions',
         valueImportPath: 'example.com/app/expressions/pgsid',
-        evaluator: { directory: '/evaluator', importPath: 'example.com/app/evaluator' },
         context: undefined,
       } as Parameters<typeof renderGoExpressionPackage>[3])
     const collision = (kind: string, error: Error) => () => {

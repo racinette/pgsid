@@ -9,7 +9,9 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { printGoFile } from '../src/codegen/go/ast.js'
 import { pruneGoEvaluator, shippedGoEvaluator } from '../src/codegen/go/evaluator.js'
+import { goArrayUnionDeclarations } from '../src/codegen/go/nulls.js'
 import { goRuntimeModule } from '../src/codegen/go/runtime-source.js'
 import {
   typescriptRuntimeEntry,
@@ -45,6 +47,24 @@ export function goRuntimeEvaluator(): Files {
       goRuntimeModule,
     ).map((file) => [file.path, file.content]),
   )
+}
+
+// The interface of each set of two or more dimension counts, which the arrays of those counts
+// implement: a method on an array's type is declared in the type's own package, so the module
+// declares every set a project can name.
+export function goRuntimeArrayUnions(): string {
+  const counts = [1, 2, 3, 4, 5, 6]
+  const sets = Array.from({ length: 1 << counts.length }, (_, bits) =>
+    counts.filter((_count, index) => bits & (1 << index)),
+  )
+    .filter((set) => set.length > 1)
+    .map((set) => `Array${set.join('Or')}`)
+    .sort()
+  return printGoFile({
+    package: 'pgsid',
+    imports: [],
+    declarations: sets.flatMap(goArrayUnionDeclarations),
+  })
 }
 
 const evaluatorModules = [
@@ -109,6 +129,11 @@ const outputs = (): { directory: string; files: Files }[] => {
   ]
 }
 
+// Each generated file that lies among files written by hand.
+const single = (): { path: string; content: string }[] => [
+  { path: join(repository, 'go', 'array_unions.go'), content: goRuntimeArrayUnions() },
+]
+
 const filesUnder = (directory: string): string[] =>
   existsSync(directory)
     ? readdirSync(directory, { withFileTypes: true, recursive: true })
@@ -119,13 +144,20 @@ const filesUnder = (directory: string): string[] =>
 
 // The generated directories that do not hold what the assets give now, from the repository's root.
 export function staleRuntimePackages(): string[] {
-  return outputs().flatMap(({ directory, files }) => {
-    const written = filesUnder(directory)
-    return written.join('\n') !== Object.keys(files).sort().join('\n') ||
-      written.some((path) => readFileSync(join(directory, path), 'utf8') !== files[path])
-      ? [relative(repository, directory)]
-      : []
-  })
+  return [
+    ...outputs().flatMap(({ directory, files }) => {
+      const written = filesUnder(directory)
+      return written.join('\n') !== Object.keys(files).sort().join('\n') ||
+        written.some((path) => readFileSync(join(directory, path), 'utf8') !== files[path])
+        ? [relative(repository, directory)]
+        : []
+    }),
+    ...single().flatMap(({ path, content }) =>
+      existsSync(path) && readFileSync(path, 'utf8') === content
+        ? []
+        : [relative(repository, path)],
+    ),
+  ]
 }
 
 export function writeRuntimePackages(): void {
@@ -136,6 +168,7 @@ export function writeRuntimePackages(): void {
       writeFileSync(join(directory, path), content)
     }
   }
+  for (const { path, content } of single()) writeFileSync(path, content)
   for (const notice of notices)
     cpSync(join(repository, notice), join(repository, 'packages/runtime', basename(notice)))
 }

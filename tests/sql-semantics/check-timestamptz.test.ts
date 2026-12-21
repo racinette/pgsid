@@ -1,5 +1,6 @@
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { writeGoModule } from '../support/go-module.js'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -507,10 +508,7 @@ describe('portable Rust CHECK timestamptz', () => {
         await mkdir(dirname(artifact.path), { recursive: true })
         await writeFile(artifact.path, artifact.content)
       }
-      await writeFile(
-        join(root, 'go.mod'),
-        'module timestamptzchecks\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-      )
+      await writeGoModule(root, 'timestamptzchecks')
       await writeFile(
         join(root, 'go.sum'),
         await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -518,8 +516,8 @@ describe('portable Rust CHECK timestamptz', () => {
       await writeFile(
         join(root, 'schema/public/checks_test.go'),
         renderGoCheckTests('public', cases, {
-          values: 'timestamptzchecks/schema/pgsid',
-          dateRuntime: 'timestamptzchecks/schema/public/internal/evaluator/checkruntime',
+          values: 'github.com/racinette/pgsid/go',
+          dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
         }),
       )
       await run('go', ['test', '-mod=mod', './...'], {

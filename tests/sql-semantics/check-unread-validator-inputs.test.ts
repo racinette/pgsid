@@ -425,7 +425,7 @@ import (
 	"strings"
 	"testing"
 
-	pgsid "example.com/pgsid-unread-inputs/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func fmtFailure(f pgsid.CheckValidationFailure) string {
@@ -517,7 +517,7 @@ func TestUnreadValidatorInputs(t *testing.T) {
 import (
 	"testing"
 
-	pgsid "example.com/pgsid-unread-undeclared/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestUndeclaredUnread(t *testing.T) {

@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoCheckValues } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 
@@ -127,7 +128,7 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
     )
     const goDirectory = join(directory, 'go')
     await mkdir(goDirectory, { recursive: true })
-    await writeFile(join(goDirectory, 'go.mod'), 'module defects\n\ngo 1.24\n')
+    await writeGoModule(goDirectory, 'defects')
     await writeFile(join(goDirectory, 'checks.go'), go.checks)
     await writeGoCheckValues(goDirectory, 'defects', go.values)
     for (const [name, source] of Object.entries(go.rustFiles ?? {})) {
@@ -158,8 +159,8 @@ import (
 	"go/token"
 	"testing"
 
-	pgsid "defects/pgsid"
-	checkruntime "defects/evaluator/checkruntime"
+	pgsid "github.com/racinette/pgsid/go"
+	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 )
 
 func raised(t *testing.T, name string, want any, run func()) {

@@ -139,7 +139,7 @@ import (
 	"sort"
 	"strings"
 
-	"example.com/pgsid-check-long-expressions/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	"example.com/pgsid-check-long-expressions/generated/go/schema/public"
 )
 

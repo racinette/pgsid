@@ -19,6 +19,7 @@ import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 // Each column reads text through textrecv, as a parameter sent in binary is read: on its own, as
 // an array's element and as a record's field.
@@ -216,14 +217,7 @@ it('gives the server message for refused bytes in Go', async () => {
     await mkdir(dirname(artifact.path), { recursive: true })
     await writeFile(artifact.path, artifact.content)
   }
-  for (const file of ['go.mod', 'go.sum'])
-    await writeFile(
-      join(directory, file),
-      (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
-        /^module .+$/mu,
-        'module invalidbytes',
-      ),
-    )
+  await writeGoModule(directory, 'invalidbytes')
   const goBytes = (buffer: Buffer) => `string([]byte{${[...buffer].join(', ')}})`
   const cases = (values: Record<string, Buffer>) =>
     Object.entries(values)
@@ -235,7 +229,7 @@ it('gives the server message for refused bytes in Go', async () => {
   await writeFile(
     join(package_, 'messages_test.go'),
     `package public
-import ("encoding/json";"os";"strings";"testing";"invalidbytes/refused/pgsid")
+import ("encoding/json";"os";"strings";"testing";pgsid "github.com/racinette/pgsid/go")
 func TestMessages(t *testing.T) {
   results := map[string]string{}
   for _, item := range []struct{ name, text string }{${cases({ ...texts, ...bytes })}} {

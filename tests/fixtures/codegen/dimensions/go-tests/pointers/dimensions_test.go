@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	pgsid "example.com/pgsid-validation/generated/schema/pgsid"
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 // An array of a dimension count the column does not declare is not a value of its type; what is

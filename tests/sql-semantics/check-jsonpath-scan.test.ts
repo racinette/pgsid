@@ -15,6 +15,7 @@ import {
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
 import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import { writeGoModule } from '../support/go-module.js'
 
 type Token = [kind: string, raw: string, decoded?: string]
 type Fixture = { input: string; tokens?: Token[]; error?: string }
@@ -411,7 +412,7 @@ pub fn make_sql_error_owned(state: u32, message: String) -> SqlError { SqlError 
       })
       oracle.push({ input: '.123é', error: '42601' })
       await writeFile(join(directory, 'runtime.go'), generated.go)
-      await writeFile(join(directory, 'go.mod'), 'module jsonpathscan\n\ngo 1.25\n')
+      await writeGoModule(directory, 'jsonpathscan')
       await writeFile(
         join(directory, 'runtime_test.go'),
         `package generated

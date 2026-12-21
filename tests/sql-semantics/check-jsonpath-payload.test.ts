@@ -15,6 +15,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 it('checks public JSONPath graph boundaries and preserves valid coerced values in Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -285,13 +286,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       value: false,
     })
     expect(results(null, null)).toEqual(await server(null, null))
-    await writeFile(
-      join(root, 'go.mod'),
-      (await readFile('tests/fixtures/codegen/project/go.mod', 'utf8')).replace(
-        /^module .+$/mu,
-        'module pathpayload',
-      ),
-    )
+    await writeGoModule(root, 'pathpayload')
     await writeFile(
       join(root, 'go.sum'),
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -305,8 +300,8 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       `package public
 import (
  "testing"
- runtime "pathpayload/schema/public/internal/evaluator/checkruntime"
- operations "pathpayload/schema/public/internal/evaluator/pg_catalog"
+ runtime "github.com/racinette/pgsid/go/checkruntime"
+ operations "github.com/racinette/pgsid/go/pg_catalog"
 )
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}

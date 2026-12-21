@@ -23,6 +23,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const supported: Record<string, string> = {
@@ -432,10 +433,7 @@ describe('portable Rust CHECK dates', () => {
         await mkdir(dirname(artifact.path), { recursive: true })
         await writeFile(artifact.path, artifact.content)
       }
-      await writeFile(
-        join(root, 'go.mod'),
-        'module datechecks\n\ngo 1.25\n\nrequire github.com/jackc/pgx/v5 v5.10.0\n',
-      )
+      await writeGoModule(root, 'datechecks')
       await writeFile(
         join(root, 'go.sum'),
         await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
@@ -443,8 +441,8 @@ describe('portable Rust CHECK dates', () => {
       await writeFile(
         join(root, 'schema/public/checks_test.go'),
         renderGoCheckTests('public', cases, {
-          values: 'datechecks/schema/pgsid',
-          dateRuntime: 'datechecks/schema/public/internal/evaluator/checkruntime',
+          values: 'github.com/racinette/pgsid/go',
+          dateRuntime: 'github.com/racinette/pgsid/go/checkruntime',
         }),
       )
       await run('go', ['test', '-mod=mod', './...'], {

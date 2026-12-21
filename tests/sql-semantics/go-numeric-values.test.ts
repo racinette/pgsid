@@ -9,6 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { buildGoNumericAsset } from '../../scripts/build-go-numeric.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const schema = `CREATE DOMAIN price AS numeric(12,2) CHECK (VALUE >= 0);
 CREATE TABLE amounts (
@@ -33,7 +34,7 @@ import (
 	"os"
 	"testing"
 
-	pgsid "example.com/pgsid-numeric/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 	public "example.com/pgsid-numeric/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -289,13 +290,7 @@ sql:
 `,
   )
   const fixture = new URL('../fixtures/codegen/project/', import.meta.url)
-  await writeFile(
-    join(root, 'go.mod'),
-    (await readFile(new URL('go.mod', fixture), 'utf8')).replace(
-      'example.com/pgsid-fixture',
-      'example.com/pgsid-numeric',
-    ),
-  )
+  await writeGoModule(root, 'example.com/pgsid-numeric')
   await copyFile(new URL('go.sum', fixture), join(root, 'go.sum'))
   db = await PGlite.create()
   await db.exec(schema)

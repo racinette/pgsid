@@ -3,8 +3,8 @@ package items
 import (
 	"encoding/json"
 	"example.com/pgsid-nulls/generated/schema/jsonschemas"
-	"example.com/pgsid-nulls/generated/schema/pgsid"
 	"example.com/pgsid-nulls/generated/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 	"testing"
 )
 

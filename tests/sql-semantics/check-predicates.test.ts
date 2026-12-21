@@ -24,6 +24,7 @@ import {
 } from '../support/go-check-results.js'
 import { checkEntryCalls } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { writeGoModule } from '../support/go-module.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -202,7 +203,7 @@ describe('CHECK list and range validators', () => {
           ),
         ).toEqual(expected[index])
       }
-      await writeFile(join(directory, 'go.mod'), 'module predicate-production\n\ngo 1.24\n')
+      await writeGoModule(directory, 'predicate-production')
       await writeFile(join(directory, 'checks.go'), go.checks)
       await writeGoCheckValues(directory, 'predicate-production', go.values)
       await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('checks'))
@@ -249,7 +250,7 @@ describe('CHECK list and range validators', () => {
       )
       await writeFile(
         join(directory, 'checks_test.go'),
-        `package checks\nimport (\n"testing"\npgsid "predicate-production/pgsid"\n)\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
+        `package checks\nimport (\n"testing"\npgsid "github.com/racinette/pgsid/go"\n)\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]pgsid.CheckEvaluation{}\nfor _, row := range rows {values := map[string]pgsid.CheckEvaluation{}; for _, check := range func() []pgsid.CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', './...'], {
         cwd: directory,

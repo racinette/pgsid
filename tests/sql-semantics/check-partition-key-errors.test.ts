@@ -231,7 +231,7 @@ import (
 	"errors"
 	"testing"
 
-	pgsid "example.com/pgsid-check-partition-key-errors/generated/go/schema/pgsid"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 func TestPartitionKeyErrors(t *testing.T) {
