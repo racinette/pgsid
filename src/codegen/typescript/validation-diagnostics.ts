@@ -1,12 +1,5 @@
 import ts from 'typescript'
-import {
-  exportModifier,
-  factory,
-  globalValue,
-  identifier,
-  parseType,
-  readonlyModifier,
-} from './ast.js'
+import { factory, identifier, parseType } from './ast.js'
 
 export const validationIssueType = (): ts.TypeNode =>
   parseType(`{
@@ -259,103 +252,6 @@ export const diagnosticHelperDeclarations = (): ts.Statement[] => {
     probe,
     union,
     include,
-  ]
-}
-
-export const queryValidationErrorDeclarations = (): ts.Statement[] => {
-  const issues = identifier('issues')
-  const fields: (readonly [string, () => ts.TypeNode])[] = [
-    ['query', stringType],
-    ['column', stringType],
-    ['issues', () => parseType('readonly ValidationIssue[]')],
-  ]
-  return [
-    factory.createTypeAliasDeclaration(
-      [exportModifier],
-      'ValidationIssue',
-      undefined,
-      validationIssueType(),
-    ),
-    factory.createTypeAliasDeclaration(
-      [exportModifier],
-      'ValidationResult',
-      undefined,
-      validationResultType(),
-    ),
-    factory.createClassDeclaration(
-      [exportModifier],
-      'QueryValidationError',
-      undefined,
-      [
-        factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
-          factory.createExpressionWithTypeArguments(globalValue('Error'), undefined),
-        ]),
-      ],
-      [
-        factory.createPropertyDeclaration(
-          [readonlyModifier],
-          'kind',
-          undefined,
-          undefined,
-          string('validation'),
-        ),
-        ...fields.map(([name, type]) =>
-          factory.createPropertyDeclaration([readonlyModifier], name, undefined, type(), undefined),
-        ),
-        factory.createConstructorDeclaration(
-          undefined,
-          fields.map(([name, type]) => parameter(name, type())),
-          factory.createBlock(
-            [
-              factory.createExpressionStatement(
-                call(factory.createSuper(), [
-                  join([
-                    string('Invalid '),
-                    identifier('query'),
-                    string('.'),
-                    identifier('column'),
-                    string(': '),
-                    call(
-                      property(
-                        call(property(issues, 'map'), [
-                          factory.createArrowFunction(
-                            undefined,
-                            undefined,
-                            [parameter('issue')],
-                            undefined,
-                            factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-                            join([
-                              conditional(
-                                property(property(identifier('issue'), 'path'), 'length'),
-                                join([
-                                  call(property(property(identifier('issue'), 'path'), 'join'), [
-                                    string('.'),
-                                  ]),
-                                  string(': '),
-                                ]),
-                                string(''),
-                              ),
-                              property(identifier('issue'), 'message'),
-                            ]),
-                          ),
-                        ]),
-                        'join',
-                      ),
-                      [string('; ')],
-                    ),
-                  ]),
-                ]),
-              ),
-              assign(property(factory.createThis(), 'name'), string('QueryValidationError')),
-              ...fields.map(([name]) =>
-                assign(property(factory.createThis(), name), identifier(name)),
-              ),
-            ],
-            true,
-          ),
-        ),
-      ],
-    ),
   ]
 }
 

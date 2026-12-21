@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Public composites are objects of their fields in attribute order; queries send a missing field
 // as NULL. Each field converts as its own type does, ranges and arrays inside included.
@@ -131,13 +132,13 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: typeof fromPglite
   })
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks
-  const generated = (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
+  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }
   // The suite writes only numeric texts PostgreSQL accepts, so a rejected one is a suite defect.

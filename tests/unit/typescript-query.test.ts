@@ -189,7 +189,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     const runtime = compact(rendered.runtime!)
     expect(types).toContain('export type GetEventParams = { "id": bigint; };')
     expect(types).toContain(
-      'interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
+      'import type { PgsidJson as _PgsidJson } from "@pgsid/runtime/queryable";',
     )
     expect(types).toContain(
       'export type GetEventRow = { "id": bigint; "actor": _PgsidJson<number> | null; };',
@@ -200,20 +200,21 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).not.toContain('export function')
     expect(types).not.toContain('export const')
     expect(runtime).toContain(
-      'export async function getEvent(db: Queryable, params: GetEventParams)',
+      'export async function getEvent(db: pgsid.Queryable, params: GetEventParams)',
     )
     expect(runtime).toContain(
-      'queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [encodeBigint(params["id"], "id")], 2)',
+      'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidRuntime.encodeBigint(params["id"], "id")], 2)',
     )
     expect(runtime).toContain(
-      'const row = { "id": decodeBigint(values[0]), "actor": decodeJson(values[1]) };',
+      'const row = { "id": _pgsidRuntime.decodeBigint(values[0]), "actor": _pgsidRuntime.decodeJson(values[1]) };',
     )
     // The schema is checked when the column's value is read, not when the row is.
     expect(runtime).toContain(
-      'row["actor"] = checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));',
+      'row["actor"] = _pgsidRuntime.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));',
     )
     expect(runtime).not.toContain('if (!isGetEventActor(')
-    expect(runtime).toContain('function checkedJson(')
+    // The codecs are the runtime package's, which the module declares none of.
+    expect(runtime).not.toContain('function checkedJson(')
 
     for (const source of [rendered.types!, rendered.runtime!]) {
       expect(
@@ -312,7 +313,9 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).toContain('export type GroupedRow =')
     expect(types).toContain('"child_id": number; "child_note": string | null;')
     expect(types).toContain('"child_id": null; "child_note": null;')
-    expect(compact(rendered.runtime!)).toContain('Promise<Result<GroupedRow[], QueryError>>')
+    expect(compact(rendered.runtime!)).toContain(
+      'Promise<pgsid.Result<GroupedRow[], pgsid.QueryError>>',
+    )
   })
 
   it('refuses duplicate result names and generated identifier collisions', () => {
@@ -361,7 +364,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).toContain(
       'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string ]',
     )
-    expect(runtime).toContain('db: Queryable, ...params: DeleteOldParams')
+    expect(runtime).toContain('db: pgsid.Queryable, ...params: DeleteOldParams')
     expect(runtime).toContain('return { ok: true, value: result.value.rowCount ?? 0 }')
   })
 })

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Public arrays are nested lists, one level per declared dimension (grid declares two), sent as
 // array text, so array_in's rules decide their shape; each element converts as its own type does
@@ -130,7 +131,7 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: typeof fromPglite
   })
   generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated

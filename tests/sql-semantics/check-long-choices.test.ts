@@ -38,7 +38,7 @@ const rowCompare = (count: number) =>
     .join(', ')})`
 
 const outputs = {
-  typescript: 'generated/schema/pgsid/evaluator/checks.ts',
+  typescript: 'generated/schema/pgsid/evaluations.ts',
   go: 'generated/go/schema/public/internal/evaluator/checks.go',
   rust: 'rust/src/db/pgsid/checks.rs',
 } as const

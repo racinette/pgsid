@@ -1,3 +1,4 @@
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -100,7 +101,7 @@ sql:
   zod = (await import(join(root, 'generated/schema/public/zod.ts'))) as typeof zod
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
+      (await import(typescriptRuntimeModule('numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

@@ -78,7 +78,7 @@ describe('reconcileProjectBuild', () => {
       options,
     )
     expect(initial.events.map((event) => event.kind)).toEqual(
-      Array.from({ length: 7 }, () => 'artifact-added'),
+      Array.from({ length: 3 }, () => 'artifact-added'),
     )
     expect(initial.state.artifacts['/generated/events/GetEvent.ts']?.content).toContain(
       '"id": bigint;',
@@ -123,7 +123,7 @@ describe('reconcileProjectBuild', () => {
 
     const removed = await reconcileProjectBuild([], options, fixed.state)
     expect(removed.events.map((event) => event.kind)).toEqual(
-      Array.from({ length: 7 }, () => 'artifact-removed'),
+      Array.from({ length: 3 }, () => 'artifact-removed'),
     )
     expect(removed.state.artifacts).toEqual({})
     expect(removed.state.blocked).toBe(false)
@@ -167,11 +167,7 @@ describe('reconcileProjectBuild', () => {
     expect(update.state.diagnostics).toEqual([])
     expect(Object.keys(update.state.artifacts).sort()).toEqual([
       '/app/events/GetEvent.ts',
-      '/app/pgsid/pg.ts',
-      '/app/pgsid/queryable.ts',
-      '/app/pgsid/runtime.ts',
       '/app/pgsid/settings.ts',
-      '/app/pgsid/version.ts',
       '/generated/events/GetEvent.ts',
     ])
   })

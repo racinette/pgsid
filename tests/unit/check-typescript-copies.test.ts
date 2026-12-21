@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { checkEvaluatorRuntime } from '../../src/codegen/shared/check-evaluator-assets.js'
 import {
@@ -12,10 +13,11 @@ import {
 } from '../../src/codegen/shared/check-rust-block.js'
 import { checkValueOptions } from '../../src/codegen/shared/check-rust-transpile.js'
 import {
-  renderTypescriptEvaluator,
+  renderTypescriptEvaluations,
   typescriptEvaluator,
 } from '../../src/codegen/typescript/evaluator.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
+import { typescriptRuntimeDirectory } from '../support/typescript-runtime.js'
 
 // A check that reads a sort plan twice copies it, a plan no function of the runtime copies
 // itself. A generated check copies every value it reads again after handing it over, so the copy
@@ -41,36 +43,34 @@ const check = entryFunction(
   invoke('check_from_bool', both),
 )
 
-it("keeps the copy helper a project's check reaches in the runtime written beside it", async () => {
-  const files = renderTypescriptEvaluator(
+it("keeps the copy helper a project's check reaches in the runtime package", async () => {
+  const evaluations = renderTypescriptEvaluations(
     [{ evaluatorItems: [check], sharedDeclarations: [], callables: [], requiresRegex: false }],
     [
       {
-        source: `import * as _checkRust from './checks-rust/checks.js'
+        source: `import * as _checkRust from './evaluations.js'
 export const check = (value: _checkRust.ArrayValue) => _checkRust.evaluateCheckCopies(value)
 `,
-        prefix: './checks-rust/',
+        specifier: './evaluations.js',
       },
     ],
   )
-  const content = (path: string) => files.find((file) => file.path === path)?.content ?? ''
-  expect(content('checks.ts')).toContain('checkruntime.copyArraySortPayload(plan)')
-  expect(content('checkruntime/runtime.ts')).toContain('export function copyArraySortPayload(')
+  expect(evaluations).toContain('checkruntime.copyArraySortPayload(plan)')
+  expect(
+    readFileSync(join(typescriptRuntimeDirectory, 'src/evaluator/checkruntime/runtime.ts'), 'utf8'),
+  ).toContain('export function copyArraySortPayload(')
   const root = await mkdtemp(join(tmpdir(), 'pgsid-typescript-copies-'))
   try {
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
-    const paths = files.map((file) => join(root, 'checks-rust', file.path))
-    for (const [index, file] of files.entries()) {
-      await mkdir(dirname(paths[index]!), { recursive: true })
-      await writeFile(paths[index]!, file.content)
-    }
-    expect(strictestDiagnostics(paths)).toEqual([])
+    const path = join(root, 'evaluations.ts')
+    await writeFile(path, evaluations)
+    expect(strictestDiagnostics([path])).toEqual([])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 }, 120_000)
 
-// The runtime a project's checks are pruned from holds the copy and comparison helpers of every
+// The runtime a project's checks call holds the copy and comparison helpers of every
 // record a check may name, which any of them may reach: every public and crate record that is
 // copied rather than shared, and every one that is compared.
 it('holds the copy and comparison helpers of every record a check may name', () => {

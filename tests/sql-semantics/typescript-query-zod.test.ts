@@ -1,3 +1,4 @@
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -103,12 +104,12 @@ describe('zod v4 query schemas', () => {
     }
     const numeric = acceptedNumeric(
       (
-        (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+        (await import(typescriptRuntimeModule('numeric'))) as {
           numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
         }
       ).numeric,
     )
-    const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+    const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
       fromPglite(db: PGlite): unknown
     }
     const params = {

@@ -16,6 +16,7 @@ import { serverCheckResults, type CheckResult } from '../support/check-server-re
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 it('checks public JSONPath graph boundaries and preserves valid coerced values in Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -79,9 +80,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    const operations = await import(
-      pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
+    const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
     const build = (source: string) =>
       operations.jsonpathFromCoercedSourceUtf8(runtime.makeTextValue(source))
     type Result = CheckResult

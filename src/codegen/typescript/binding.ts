@@ -1,98 +1,7 @@
 import ts from 'typescript'
 import { exportModifier, factory, printFile } from './ast.js'
-import { withGeneratedHeader } from '../generated-header.js'
 import { memberDecides, type BindingMember } from '../shared/binding-manifest.js'
 import { settingFields, type DeclaredSettings } from '../shared/settings.js'
-
-// The settings type of the runtime package, the first member of its `pg` namespace: one optional
-// field for each setting a project can declare.
-export const typescriptSettingsModule = `/**
- * The facts of a database and its sessions that a value's reading or a function's answer can turn
- * on, each as the project declares it. A field that is absent is not declared: a call that needs
- * it answers that the value is undecided and names the field, and never takes a default.
- */
-export interface Settings {
-  readonly defaultCollation?: "C";
-  readonly defaultCtype?: "C" | "C.UTF-8";
-  readonly regexCharacterProfile?: {
-    readonly ranges: readonly number[];
-    readonly cases: readonly number[];
-  };
-  readonly serverEncoding?: "UTF8" | "SQL_ASCII" | "LATIN1";
-  readonly nativeByteOrder?: "little" | "big";
-  readonly maxIdentifierBytes?: number;
-  readonly trigonometry?: "fdlibm";
-  readonly mathLibrary?: "musl";
-  readonly arrayNulls?: boolean;
-  readonly quoteAllIdentifiers?: boolean;
-  readonly byteaOutput?: "hex" | "escape";
-  readonly timeZoneAbbreviations?: "Default";
-  readonly timeZone?: string;
-  readonly intervalStyle?: "postgres" | "postgres_verbose" | "sql_standard" | "iso_8601";
-  readonly dateStyle?: {
-    readonly format: "ISO" | "SQL" | "Postgres" | "German";
-    readonly order: "MDY" | "DMY" | "YMD";
-  };
-  readonly xmlOption?: "document" | "content";
-  readonly xmlBinary?: "base64" | "hex";
-  readonly timeLocale?: "C";
-  readonly moneyLocale?: "C";
-  readonly numericLocale?: "C";
-  readonly moneyFractionDigits?: number;
-  readonly extraFloatDigits?: number;
-  readonly xpathRecursionLimit?: number;
-  readonly xpathPowerOfTenBits?: readonly string[];
-  readonly clientEncoding?: "UTF8";
-}
-`
-
-// The package's sources that hold its settings type and its version, by their paths in it.
-export const typescriptRuntimeIdentity = (version: string): Record<string, string> => ({
-  'pg.ts': withGeneratedHeader('typescript', typescriptSettingsModule),
-  'version.ts': printFile([
-    factory.createVariableStatement(
-      [exportModifier],
-      factory.createVariableDeclarationList(
-        [
-          factory.createVariableDeclaration(
-            'version',
-            undefined,
-            undefined,
-            factory.createAsExpression(
-              factory.createStringLiteral(version),
-              factory.createTypeReferenceNode('const'),
-            ),
-          ),
-        ],
-        ts.NodeFlags.Const,
-      ),
-    ),
-  ]),
-})
-
-// The package's entry: the `pg` namespace and the version.
-export const typescriptRuntimeEntry = (): string =>
-  printFile([
-    factory.createExportDeclaration(
-      undefined,
-      false,
-      factory.createNamespaceExport(factory.createIdentifier('pg')),
-      factory.createStringLiteral('./pg.js'),
-    ),
-    factory.createExportDeclaration(
-      undefined,
-      false,
-      factory.createNamedExports([
-        factory.createExportSpecifier(false, undefined, factory.createIdentifier('version')),
-      ]),
-      factory.createStringLiteral('./version.js'),
-    ),
-  ])
-
-// Where a binding finds the runtime: the package by its name, or a project's own copy of the
-// package's sources beside the binding.
-export type TypescriptBindingRuntime =
-  { readonly kind: 'package'; readonly name: string } | { readonly kind: 'copy' }
 
 const literal = (value: unknown): ts.Expression => {
   if (typeof value === 'string') return factory.createStringLiteral(value)
@@ -127,58 +36,22 @@ const constant = (name: string, value: ts.Expression, type?: ts.TypeNode, export
 // The binding's settings module: the project's declared settings as a constant of the package's
 // settings type, and the version it was generated for stated against the package's, so that it
 // neither compiles nor loads beside a package of another version.
-const settingsModule = (
-  version: string,
-  declared: DeclaredSettings,
-  runtime: TypescriptBindingRuntime,
-): string => {
+const settingsModule = (version: string, declared: DeclaredSettings, runtime: string): string => {
   const expected = (): ts.StringLiteral => factory.createStringLiteral(version)
-  const imports =
-    runtime.kind === 'package'
-      ? [
-          factory.createImportDeclaration(
-            undefined,
-            factory.createImportClause(
-              false,
-              undefined,
-              factory.createNamedImports([
-                factory.createImportSpecifier(true, undefined, factory.createIdentifier('pg')),
-                factory.createImportSpecifier(
-                  false,
-                  undefined,
-                  factory.createIdentifier('version'),
-                ),
-              ]),
-            ),
-            factory.createStringLiteral(runtime.name),
-          ),
-        ]
-      : [
-          factory.createImportDeclaration(
-            undefined,
-            factory.createImportClause(
-              true,
-              undefined,
-              factory.createNamespaceImport(factory.createIdentifier('pg')),
-            ),
-            factory.createStringLiteral('./pg.js'),
-          ),
-          factory.createImportDeclaration(
-            undefined,
-            factory.createImportClause(
-              false,
-              undefined,
-              factory.createNamedImports([
-                factory.createImportSpecifier(
-                  false,
-                  undefined,
-                  factory.createIdentifier('version'),
-                ),
-              ]),
-            ),
-            factory.createStringLiteral('./version.js'),
-          ),
-        ]
+  const imports = [
+    factory.createImportDeclaration(
+      undefined,
+      factory.createImportClause(
+        false,
+        undefined,
+        factory.createNamedImports([
+          factory.createImportSpecifier(true, undefined, factory.createIdentifier('pg')),
+          factory.createImportSpecifier(false, undefined, factory.createIdentifier('version')),
+        ]),
+      ),
+      factory.createStringLiteral(runtime),
+    ),
+  ]
   return printFile([
     ...imports,
     constant(
@@ -335,7 +208,8 @@ const boundModule = (
 export interface TypescriptBindingInput {
   readonly version: string
   readonly settings: DeclaredSettings
-  readonly runtime: TypescriptBindingRuntime
+  // The runtime package's name.
+  readonly runtime: string
   readonly members: readonly BindingMember[]
 }
 
@@ -343,9 +217,6 @@ export interface TypescriptBindingInput {
 // and a module for each package module that has a member taking the settings.
 export function renderTypescriptBinding(input: TypescriptBindingInput): Record<string, string> {
   const runtime = input.runtime
-  // A copy holds none of the package's public modules, so it has no member to bind.
-  if (runtime.kind === 'copy' && input.members.length)
-    throw new Error('pgsid: a project that copies the runtime has no member to bind')
   const modules = new Map<string, BindingMember[]>()
   for (const member of input.members)
     modules.set(member.typescript.module, [
@@ -357,11 +228,7 @@ export function renderTypescriptBinding(input: TypescriptBindingInput): Record<s
     ...Object.fromEntries(
       [...modules].map(([module, members]) => [
         `${module}.ts`,
-        boundModule(
-          runtime.kind === 'package' ? `${runtime.name}/${module}` : module,
-          members,
-          input.settings,
-        ),
+        boundModule(`${runtime}/${module}`, members, input.settings),
       ]),
     ),
   }

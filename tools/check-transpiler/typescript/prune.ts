@@ -15,10 +15,17 @@ import type { RenderedStatement } from './split.js'
 export type CheckTypescriptConsumer = {
   // A module that imports the runtime.
   source: string
-  // The specifier prefix under which the consumer reaches the runtime files, such as
-  // `./checks-rust/`.
-  prefix: string
-}
+} & (
+  | {
+      // The specifier prefix under which the consumer reaches the runtime files, such as
+      // `./checks-rust/`.
+      prefix: string
+    }
+  | {
+      // The runtime file each specifier the consumer reaches the runtime by names.
+      modules: ReadonlyMap<string, string>
+    }
+)
 
 type File = { path: string; content: string }
 type Key = string
@@ -329,9 +336,9 @@ function printed(
   return (file.header ? file.header + '\n' : '') + statements.join('\n') + '\n'
 }
 
-function printedExport(
-  statement: Extract<DescribedStatement, { kind: 'export' }>,
-  elements: (typeof statement)['elements'],
+export function printedExport(
+  statement: Pick<Extract<DescribedStatement, { kind: 'export' }>, 'typeOnly' | 'specifier'>,
+  elements: Extract<DescribedStatement, { kind: 'export' }>['elements'],
 ): string {
   const factory = ts.factory
   return ts
@@ -421,8 +428,13 @@ function consumed(consumer: CheckTypescriptConsumer, paths: ReadonlySet<string>)
     )
       continue
     const specifier = (statement.moduleSpecifier as ts.StringLiteral).text
-    if (!specifier.startsWith(consumer.prefix)) continue
-    const path = specifier.slice(consumer.prefix.length).replace(/\.js$/u, '.ts')
+    const path =
+      'modules' in consumer
+        ? consumer.modules.get(specifier)
+        : specifier.startsWith(consumer.prefix)
+          ? specifier.slice(consumer.prefix.length).replace(/\.js$/u, '.ts')
+          : undefined
+    if (path === undefined) continue
     if (!paths.has(path)) throw new Error(`${specifier} names no CHECK runtime file`)
     const bindings = ts.isImportDeclaration(statement)
       ? statement.importClause?.namedBindings

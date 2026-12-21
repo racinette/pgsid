@@ -72,10 +72,7 @@ import {
   domainChainTypeMod,
   type CheckTypeModifierCoercion,
 } from '../../shared/check-type-modifiers.js'
-import {
-  transpileCheckRustTypescriptFiles,
-  typescriptRuntimeName,
-} from '../../shared/check-rust-transpile.js'
+import { typescriptRuntimeName } from '../../shared/check-rust-transpile.js'
 import {
   exportModifier,
   factory,
@@ -84,6 +81,8 @@ import {
   printFile,
   printUsedFile,
 } from '../ast.js'
+import { renderTypescriptEvaluations } from '../evaluator.js'
+import { typescriptEvaluatorModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
 
@@ -228,13 +227,9 @@ export function renderTypescriptSchemaCheckArtifacts(
   evaluated?: readonly { kind: 'table' | 'domain'; schema: string; name: string }[]
   // The names the checks may declare for each table or domain, with it.
   generated?: readonly { source: string; generated: string }[]
-  rustFiles: {
-    regex: string
-    operations: string
-    runtime: string
-    language: string
-    checks: string
-  } | null
+  // The evaluations translated against the runtime package's evaluator, for a caller that writes
+  // their module on its own.
+  rustFiles: { checks: string } | null
   // The evaluator's source, where its translation is deferred.
   rustParts?: CheckRustParts | null
   // The columns, by the owner of the checks that read them, whose public value the converter
@@ -2361,11 +2356,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       regexInputs || jsonpathReached,
       [...callables, ...new Set(missingCallables)],
     )
-  const rustFiles =
-    rustGroup.source && !options.deferRust
-      ? transpileCheckRustTypescriptFiles(rustGroup.source)
-      : null
   const rustParts: CheckRustParts | null = rustGroupParts
+  const rustFiles =
+    rustParts && !options.deferRust ? { checks: renderTypescriptEvaluations([rustParts]) } : null
   return {
     checks: (options.embedded ? printFile : printUsedFile)([
       ...(rustGroup.source
@@ -2383,8 +2376,8 @@ export function renderTypescriptSchemaCheckArtifacts(
             // PostgreSQL's input does.
             ...(
               [
-                ['_checkRustOperations', 'pg_catalog/operations.js'],
-                ['_checkRustRuntime', 'checkruntime/runtime.js'],
+                ['_checkRustOperations', 'pg_catalog/operations.ts'],
+                ['_checkRustRuntime', 'checkruntime/runtime.ts'],
               ] as const
             )
               .filter(([module]) => runtimeModules.has(module))
@@ -2396,12 +2389,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                     undefined,
                     factory.createNamespaceImport(identifier(module)),
                   ),
-                  factory.createStringLiteral(
-                    (options.rustModuleSpecifier ?? './checks-rust/checks.js').replace(
-                      /checks\.js$/u,
-                      path,
-                    ),
-                  ),
+                  factory.createStringLiteral(typescriptEvaluatorModule(path)),
                 ),
               ),
           ]

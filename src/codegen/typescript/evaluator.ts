@@ -1,7 +1,8 @@
+import ts from 'typescript'
 import {
   describeCheckTypescript,
+  printedExport,
   pruneDescribedCheckTypescript,
-  type CheckTypescriptConsumer,
   type DescribedCheckTypescript,
   type DescribedStatement,
 } from '../../../tools/check-transpiler/typescript/prune.js'
@@ -19,6 +20,8 @@ import {
   type CheckRustParses,
 } from '../shared/check-rust-transpile.js'
 import { withGeneratedHeader } from '../generated-header.js'
+import { factory, printNode } from './ast.js'
+import { typescriptEvaluatorModule } from './runtime-package.js'
 import { combineCheckRustParts } from './sql/check-rust-parts.js'
 
 // The evaluator's TypeScript files as pruning reads them, described when the package is built. A
@@ -70,15 +73,86 @@ export function typescriptEvaluator(): readonly Omit<DescribedCheckTypescript, '
   return evaluator
 }
 
+const headed = (
+  file: Omit<DescribedCheckTypescript, 'header'>,
+  notices: ReadonlyMap<string, string>,
+): DescribedCheckTypescript => ({
+  ...file,
+  header: withGeneratedHeader('typescript', notices.get(file.path) ?? '').trimEnd(),
+})
+
 /**
- * The evaluator files of several groups' checks: one module with every group's checks, and what it
- * and the modules importing the files use of the evaluator.
+ * The whole evaluator as the runtime package holds it: each file under its path, with the notices
+ * of its sources.
  */
-export function renderTypescriptEvaluator(
+export function typescriptPackageEvaluator(): { path: string; content: string }[] {
+  const files = typescriptEvaluator()
+  const notices = checkTypescriptNotices(combineCheckRustParts([]))
+  return pruneDescribedCheckTypescript(
+    files.map((file) => headed(file, notices)),
+    [
+      {
+        source: files.map((file) => printNode(wholeExport(file.path))).join('\n'),
+        modules: new Map(files.map((file) => [file.path, file.path])),
+      },
+    ],
+  )
+}
+
+const wholeExport = (specifier: string): ts.ExportDeclaration =>
+  factory.createExportDeclaration(
+    undefined,
+    false,
+    undefined,
+    factory.createStringLiteral(specifier),
+  )
+
+// A module that calls a project's evaluations, and the specifier it imports their module by.
+export interface TypescriptEvaluationsConsumer {
+  readonly source: string
+  readonly specifier: string
+}
+
+// The checks module's statement, naming the package's module of an evaluator file where the
+// translation named the file beside it.
+const packaged = (statement: DescribedStatement): DescribedStatement => {
+  if (statement.kind === 'import' && statement.namespace)
+    return {
+      ...statement,
+      text: printNode(
+        factory.createImportDeclaration(
+          undefined,
+          factory.createImportClause(
+            false,
+            undefined,
+            factory.createNamespaceImport(factory.createIdentifier(statement.namespace.alias)),
+          ),
+          factory.createStringLiteral(typescriptEvaluatorModule(statement.namespace.path)),
+        ),
+      ),
+    }
+  if (statement.kind === 'export') {
+    const target = statement.elements[0]?.target[0]
+    if (target === undefined || statement.elements.some((element) => element.target[0] !== target))
+      throw new Error('A CHECK re-export names no one evaluator file')
+    const moved = { ...statement, specifier: typescriptEvaluatorModule(target) }
+    return { ...moved, text: printedExport(moved, moved.elements) }
+  }
+  return statement
+}
+
+/**
+ * The module of several groups' evaluations, translated against the package's evaluator, which it
+ * imports: every group's checks and expressions, of which it keeps what the modules importing it
+ * call, with the evaluator's values and types those modules name through it. A name a consumer
+ * takes from the evaluator that the evaluator does not declare fails here.
+ */
+export function renderTypescriptEvaluations(
   parts: readonly CheckRustParts[],
-  consumers: readonly CheckTypescriptConsumer[],
+  // Without consumers the module is whole, for a caller that calls any of it.
+  consumers?: readonly TypescriptEvaluationsConsumer[],
   parses?: CheckRustParses,
-): { path: string; content: string }[] {
+): string {
   const source = combineCheckRustParts(parts)
   const files = typescriptEvaluator()
   const checks = describeCheckRustTypescriptChecks(
@@ -89,13 +163,28 @@ export function renderTypescriptEvaluator(
     parses,
   )
   const notices = checkTypescriptNotices(source)
-  return pruneDescribedCheckTypescript(
-    [checks, ...files.map((file) => ({ ...file, header: notices.get(file.path) ?? '' }))].map(
-      (file) => ({
-        ...file,
-        header: withGeneratedHeader('typescript', file.header).trimEnd(),
-      }),
-    ),
-    consumers,
+  const evaluatorModules = files.map(
+    (file) => [typescriptEvaluatorModule(file.path), file.path] as const,
   )
+  const pruned = pruneDescribedCheckTypescript(
+    [
+      {
+        ...headed(checks, new Map([[checksPath, checks.header]])),
+        statements: checks.statements.map(packaged),
+      },
+      ...files.map((file) => headed(file, notices)),
+    ],
+    consumers
+      ? consumers.map((consumer) => ({
+          source: consumer.source,
+          modules: new Map([[consumer.specifier, checksPath], ...evaluatorModules]),
+        }))
+      : [
+          {
+            source: printNode(wholeExport(checksPath)),
+            modules: new Map([[checksPath, checksPath]]),
+          },
+        ],
+  )
+  return pruned.find((file) => file.path === checksPath)?.content ?? ''
 }

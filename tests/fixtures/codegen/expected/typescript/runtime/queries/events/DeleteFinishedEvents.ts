@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
 export type { DeleteFinishedEventsParams } from "../../../types/queries/events/DeleteFinishedEvents.js";
-import * as pgsid from "../pgsid/queryable.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const deleteFinishedEventsParamsSchema = z.object({
     "state": z.enum(["ready", "in-progress", "done"]).nullable()
 });

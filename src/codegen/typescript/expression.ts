@@ -1,4 +1,3 @@
-import { posix } from 'node:path'
 import ts from 'typescript'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, TypeImport } from '../../config/schema.js'
@@ -40,35 +39,24 @@ import {
 } from './ast.js'
 import {
   camelCase,
-  codecStatements,
   decodeExpression,
   encodeExpression,
   globalThisCollision,
   namedImport,
   objectType,
   pascalCase,
-  synthesizedStatements,
   type TypescriptQueryDiagnostic,
 } from './query.js'
 import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
-import {
-  evaluatorTextSource,
-  runtimeHelpersUsed,
-  withSharedRuntimeHelpers,
-} from './runtime-helpers.js'
+import { withSharedRuntimeHelpers } from './runtime-helpers.js'
+import { typescriptEvaluatorModule, typescriptQueryableModule } from './runtime-package.js'
 
 export interface RenderTypescriptExpressionOptions {
   catalog?: CatalogSnapshot
   nativeModuleSpecifier?: TypescriptTypeContext['nativeModuleSpecifier']
   typesModuleSpecifier: string
-  typesQueryableModuleSpecifier?: string
-  queryableModuleSpecifier: string
-  numericModuleSpecifier: string
+  // The module of the project's evaluations, which holds the expression's.
   checkRustModuleSpecifier: string
-  // The module holding the codecs and the conversions through the evaluator, which the caller
-  // writes from runtimeHelpers with every other module's; without it, the runtime holds those it
-  // uses itself.
-  runtimeHelpersModuleSpecifier?: string
   // The expression's file, which its evaluator entries are named by where one evaluator holds the
   // entries of several files.
   module?: string
@@ -78,9 +66,6 @@ export interface TypescriptExpressionArtifacts {
   types: string | null
   runtime: string | null
   checkRustParts: CheckRustParts | null
-  // What the runtime calls of the module runtimeHelpersModuleSpecifier names.
-  runtimeHelpers: readonly string[]
-  usesNumeric: boolean
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
 
@@ -254,8 +239,6 @@ export function renderTypescriptExpressionArtifacts(
     types: null,
     runtime: null,
     checkRustParts: null,
-    runtimeHelpers: [],
-    usesNumeric: false,
     diagnostics: [{ code: 'expression-unsupported', severity: 'error', queryId, message }],
   })
   const binding = analysis.expressionBindings?.text
@@ -272,8 +255,6 @@ export function renderTypescriptExpressionArtifacts(
       types: null,
       runtime: null,
       checkRustParts: null,
-      runtimeHelpers: [],
-      usesNumeric: false,
       diagnostics: [
         {
           code: 'generated-name-collision',
@@ -434,14 +415,7 @@ export function renderTypescriptExpressionArtifacts(
     )
   const types = withTypescriptJsonValue(
     printFile([
-      ...(fallible
-        ? [
-            typesNamespaceImport(
-              'pgsid',
-              options.typesQueryableModuleSpecifier ?? options.queryableModuleSpecifier,
-            ),
-          ]
-        : []),
+      ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
       ...importDeclarations(imports),
       factory.createTypeAliasDeclaration([exportModifier], typeNames[0]!, undefined, paramsType),
       factory.createTypeAliasDeclaration([exportModifier], typeNames[1]!, undefined, value),
@@ -456,7 +430,6 @@ export function renderTypescriptExpressionArtifacts(
           ]
         : []),
     ]),
-    true,
   )
 
   // Every parameter an entry reads is encoded first, in order, as a query sends them all; the
@@ -661,18 +634,6 @@ export function renderTypescriptExpressionArtifacts(
     ),
   )
 
-  const codecNames = new Set<string>()
-  const collect = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) codecNames.add(node.text)
-    ts.forEachChild(node, collect)
-  }
-  collect(wrapper)
-  const codecs = codecStatements(codecNames)
-  const emits = (codec: string): boolean =>
-    codecs.some(
-      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === codec,
-    )
-  const readsNumeric = emits('decodeNumeric')
   const namespaceImport = (alias: string, specifier: string): ts.ImportDeclaration =>
     factory.createImportDeclaration(
       undefined,
@@ -694,36 +655,23 @@ export function renderTypescriptExpressionArtifacts(
         ),
         factory.createStringLiteral(options.typesModuleSpecifier),
       ),
-      namespaceImport('pgsid', options.queryableModuleSpecifier),
+      namespaceImport('pgsid', typescriptQueryableModule),
       namespaceImport('_checkRust', options.checkRustModuleSpecifier),
       ...(inputNames.length
         ? [
             namespaceImport(
               '_checkRustOperations',
-              `${posix.dirname(options.checkRustModuleSpecifier)}/pg_catalog/operations.js`,
+              typescriptEvaluatorModule('pg_catalog/operations.ts'),
             ),
           ]
         : []),
-      ...(readsNumeric ? [namespaceImport('_numeric', options.numericModuleSpecifier)] : []),
-      ...(options.runtimeHelpersModuleSpecifier
-        ? withSharedRuntimeHelpers(
-            [wrapper, ...(narrowedFailure ? [narrowedFailure] : [])],
-            options.runtimeHelpersModuleSpecifier,
-          )
-        : [
-            ...synthesizedStatements(evaluatorTextSource),
-            ...codecs,
-            wrapper,
-            ...(narrowedFailure ? [narrowedFailure] : []),
-          ]),
+      ...withSharedRuntimeHelpers([wrapper, ...(narrowedFailure ? [narrowedFailure] : [])]),
     ]),
   )
   return {
     types,
     runtime,
     checkRustParts: group.parts,
-    runtimeHelpers: options.runtimeHelpersModuleSpecifier ? runtimeHelpersUsed(runtime) : [],
-    usesNumeric: readsNumeric || emits('encodeNumeric'),
     diagnostics: [],
   }
 }

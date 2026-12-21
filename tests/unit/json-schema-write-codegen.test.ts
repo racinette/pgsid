@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildProject } from '../../src/project-runtime.js'
+import { placeGoRuntimeIn } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const fixture = fileURLToPath(new URL('../fixtures/codegen/inputs/project', import.meta.url))
 const load = (url: string): Promise<Record<string, unknown>> => import(url)
@@ -41,6 +43,7 @@ describe('generated TypeScript JSON write validation', () => {
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pgsid-json-inputs-'))
     await cp(fixture, root, { recursive: true, filter: (path) => !path.includes('/generated') })
+    await placeGoRuntimeIn(root)
     const update = await buildProject({ baseDirectory: root })
     expect(update.state.diagnostics).toEqual([])
     for (const path of await files(join(root, 'generated/typescript/runtime'))) {
@@ -50,9 +53,7 @@ describe('generated TypeScript JSON write validation', () => {
       })
       await writeFile(path.replace(/\.ts$/u, '.js'), output.outputText)
     }
-    ;({ json, jsonText } = (await load(
-      pathToFileURL(join(root, 'generated/typescript/runtime/queries/pgsid/queryable.js')).href,
-    )) as unknown as Support)
+    ;({ json, jsonText } = (await load(typescriptRuntimeModule('queryable'))) as unknown as Support)
   }, 20_000)
   afterAll(async () => {
     if (root) await rm(root, { recursive: true, force: true })
@@ -305,7 +306,7 @@ describe('generated TypeScript JSON write validation', () => {
 import type {InsertPayloadParams} from './generated/typescript/types/queries/items/InsertPayload.js';
 import type {MultipleSchemasParams} from './generated/typescript/types/queries/items/MultipleSchemas.js';
 import type {Event} from './generated/typescript/types/jsonschemas/Event.js';
-import {json} from './generated/typescript/runtime/queries/pgsid/queryable.js';
+import {json} from '@pgsid/runtime/queryable';
 import {isInsertPayloadParamsPayloadPublicItemsPayload} from './generated/typescript/runtime/queries/items/InsertPayload.js';
 import {isSelectActorActor} from './generated/typescript/runtime/queries/items/SelectActor.js';
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -369,6 +370,7 @@ UPDATE items SET payload['actor'] = @payload::jsonb;
 UPDATE items SET payload = COALESCE(@payload, payload);
 `,
       )
+      await placeGoRuntimeIn(scratch)
       const update = await buildProject({ baseDirectory: scratch })
       expect(update.state.diagnostics).toHaveLength(8)
       expect(

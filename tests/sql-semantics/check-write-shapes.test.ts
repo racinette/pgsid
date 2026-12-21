@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 5);
@@ -318,9 +319,7 @@ describe('CHECK prevalidation across write shapes', () => {
       const sql = module[`${name}Sql`] as string
       expect(await rolledBack(() => outcome(() => db.query(sql, values)))).toBe(server)
       let calls = 0
-      const { fromPglite } = (await import(
-        join(root, 'generated/ts/runtime/pgsid/queryable.ts')
-      )) as {
+      const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
         fromPglite(db: PGlite): {
           queryText(text: string, values: readonly (string | null)[]): Promise<unknown>
         }

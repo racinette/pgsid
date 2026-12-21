@@ -81,7 +81,10 @@ const imports = (path: string, source: string): Map<string, string> => {
         ? [
             [
               statement.importClause.namedBindings.name.text,
-              resolve(dirname(path), statement.moduleSpecifier.text.replace(/\.js$/u, '.ts')),
+              // A package is named as it is imported, a file by its path.
+              statement.moduleSpecifier.text.startsWith('.')
+                ? resolve(dirname(path), statement.moduleSpecifier.text.replace(/\.js$/u, '.ts'))
+                : statement.moduleSpecifier.text,
             ] as const,
           ]
         : [],
@@ -138,35 +141,31 @@ const declarations = (source: string) => {
   }
 }
 
-// The queries writing a table share one module holding its checks, and every query one module
-// holding the codecs and parameter readers: each imports the same modules, declares and exports
+// The queries writing a table share one module holding its checks, and every query the runtime
+// package's codecs and parameter readers: each imports the same modules, declares and exports
 // nothing of them, and the output grows by a query's own code per query.
 it("shares one module of a table's checks between the queries that write it", async () => {
   const root = await project(0)
   const queriesDirectory = join(root, 'gen/queries')
   const checks = join(queriesDirectory, 'pgsid/checks.ts')
-  const helpers = join(queriesDirectory, 'pgsid/runtime.ts')
   const writers = ['CreateUser', 'SetAge'].map((name) => join(queriesDirectory, `users/${name}.ts`))
   const reader = join(queriesDirectory, 'users/GetUser.ts')
   for (const path of [...writers, reader]) {
     const source = await readFile(path, 'utf8')
     expect(imports(path, source).get('_pgsidChecks')).toBe(path === reader ? undefined : checks)
-    expect(imports(path, source).get('_pgsidRuntime')).toBe(helpers)
+    expect(imports(path, source).get('_pgsidRuntime')).toBe('@pgsid/runtime/internal/runtime')
     // The module declares only its own query's function, which it exports.
     const { declared, exported } = declarations(source)
     expect(declared).toEqual(exported)
     expect(exported.filter((name) => !/^(?:createUser|setAge|getUser)/u.test(name))).toEqual([])
   }
-  // The shared helpers hold each codec and reader once, exporting those the queries call.
-  const shared = declarations(await readFile(helpers, 'utf8'))
-  expect(new Set(shared.declared).size).toBe(shared.declared.length)
-  expect(shared.exported).toEqual(
-    expect.arrayContaining(['encodeInt', 'encodeBigint', 'decodeText', 'encodedBytesRefusal']),
+  // The queries output shares the schema output's evaluations rather than writing its own, and
+  // holds no copy of the helpers or the evaluator.
+  expect((await files(queriesDirectory)).filter((path) => path.includes('/pgsid/')).sort()).toEqual(
+    [checks],
   )
-  // The queries output shares the schema output's evaluator rather than writing a copy of its own.
-  expect((await files(queriesDirectory)).filter((path) => path.includes('/evaluator/'))).toEqual([])
   expect(imports(checks, await readFile(checks, 'utf8')).get('_checkRust')).toBe(
-    join(root, 'gen/schema/pgsid/evaluator/checks.ts'),
+    join(root, 'gen/schema/pgsid/evaluations.ts'),
   )
   // The module declares the table's checks and the CHECK result types once, exporting what the
   // queries call and the types; the public validators the queries do not call are left out.
@@ -242,13 +241,12 @@ export const results: [schema.CheckValidationResult, schema.CheckEvaluations, qu
   })
   expect(sent).toBe(0)
 
-  // Three more queries writing the table leave the shared modules as they were and add their own
+  // Three more queries writing the table leave the shared module as it was and add their own
   // code alone, which is smaller than the checks.
   const more = await project(3)
-  for (const path of [checks, helpers])
-    expect(await readFile(join(more, 'gen/queries/pgsid', basename(path)), 'utf8')).toBe(
-      await readFile(path, 'utf8'),
-    )
+  expect(await readFile(join(more, 'gen/queries/pgsid', basename(checks)), 'utf8')).toBe(
+    await readFile(checks, 'utf8'),
+  )
   const added = (await size(join(more, 'gen/queries'))) - (await size(queriesDirectory))
   const writer = (await stat(writers[1]!)).size
   expect(added).toBeLessThanOrEqual(3 * writer + 3 * 64)
@@ -339,9 +337,10 @@ ${json}`
   const generated = (await files(join(root, 'gen/schema'))).map((path) =>
     path.slice(join(root, 'gen/schema').length + 1),
   )
-  expect(generated.filter((path) => path.includes('evaluator/checks.ts'))).toEqual([
-    'pgsid/evaluator/checks.ts',
+  expect(generated.filter((path) => path.includes('evaluations.ts'))).toEqual([
+    'pgsid/evaluations.ts',
   ])
+  expect(generated.filter((path) => path.includes('evaluator/'))).toEqual([])
   expect(generated.filter((path) => path.includes('checks-rust'))).toEqual([])
   // Each schema's checks re-export the CHECK result types the support directory declares once,
   // so every schema's CheckFailure is one type.
@@ -349,7 +348,7 @@ ${json}`
     const path = join(root, 'gen/schema', schema, 'checks.ts')
     const source = await readFile(path, 'utf8')
     expect(imports(path, source).get('_checkRust')).toBe(
-      join(root, 'gen/schema/pgsid/evaluator/checks.ts'),
+      join(root, 'gen/schema/pgsid/evaluations.ts'),
     )
     expect(
       declarations(source).declared.filter((name) =>

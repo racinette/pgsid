@@ -31,6 +31,7 @@ import {
 } from '../support/check-server-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 it('ranks owned vectors and binary-origin queries with public weight arrays, metadata independence and native Float4 behavior', async () => {
   const pg = await PGlite.create(),
@@ -723,9 +724,7 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
             )
       return lengths.length ? nest(0, 0) : []
     }
-    const operations = await import(
-      pathToFileURL(join(tsRoot, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
+    const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
     const internalRow = (row: Record<string, unknown>, weights: Input) => ({
       item:
         row.item === null

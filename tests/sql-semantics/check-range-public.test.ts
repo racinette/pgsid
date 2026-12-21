@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Public ranges are built by the evaluator's own range constructor, which orders, canonicalizes
 // and empties ranges as range_in does for the text the query sends.
@@ -143,7 +144,7 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: typeof fromPglite
   })
   generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated

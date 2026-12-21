@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
 export type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
-import * as pgsid from "../pgsid/queryable.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const getEventStatesParamsSchema = z.object({
     "id": z.bigint().nullable()
 });

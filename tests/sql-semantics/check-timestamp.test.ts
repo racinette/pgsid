@@ -27,6 +27,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 const lookupContext = {
@@ -507,9 +508,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       join(directory, 'js'),
       join(directory, 'checks.ts'),
     ])
-    const runtime = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const {
       evaluatePublicUtcAgreementChecks: evaluate,
       evaluatePublicValidLocalTimeDomainChecks: evaluateDomain,

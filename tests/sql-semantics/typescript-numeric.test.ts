@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { typescriptNumericArtifacts } from '../../src/codegen/typescript/numeric-module.js'
-import { buildTypescriptNumericAsset } from '../../scripts/build-typescript-numeric.js'
+import {
+  typescriptRuntimeDirectory,
+  typescriptRuntimeModule,
+} from '../support/typescript-runtime.js'
 
 // The public numeric against PostgreSQL itself: every operation over a fixed sweep of values,
 // compared by exact output text or by SQLSTATE.
@@ -80,14 +82,11 @@ let db: PGlite
 let one: Module
 let other: Module
 
-async function emit(directory: string): Promise<Module> {
-  await mkdir(directory, { recursive: true })
-  for (const file of typescriptNumericArtifacts()) {
-    const path = join(directory, file.path)
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, file.content)
-  }
-  return (await import(join(directory, 'numeric.ts'))) as Module
+// A second copy of the built package, as a project that installed the package twice holds.
+async function copied(directory: string): Promise<Module> {
+  await cp(join(typescriptRuntimeDirectory, 'dist'), directory, { recursive: true })
+  await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
+  return (await import(join(directory, 'numeric.js'))) as Module
 }
 
 type Outcome = { text: string } | { code: string }
@@ -120,8 +119,8 @@ function value(result: NumericResult): Numeric {
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-numeric-'))
-  one = await emit(join(root, 'one'))
-  other = await emit(join(root, 'other'))
+  one = (await import(typescriptRuntimeModule('numeric'))) as Module
+  other = await copied(join(root, 'other'))
   db = new PGlite()
 }, 120_000)
 afterAll(async () => {
@@ -219,13 +218,4 @@ describe('TypeScript numeric', () => {
     const forged = { [Symbol.for('pgsid.numeric')]: true, toString: () => 'abc' }
     expect(() => a.add(forged as unknown as Numeric)).toThrow(TypeError)
   })
-
-  it('ships the asset its build produces', async () => {
-    expect(
-      await readFile(
-        new URL('../../src/codegen/go/assets/typescript-numeric.json', import.meta.url),
-        'utf8',
-      ),
-    ).toBe(buildTypescriptNumericAsset())
-  }, 300_000)
 })

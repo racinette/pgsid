@@ -8,6 +8,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
@@ -186,11 +187,11 @@ sql:
   for (const name of ['InsertWire', 'GetWire', 'ListWire', 'CountWire'])
     Object.assign(exported, await import(join(root, `generated/runtime/wire/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
+  helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   ;({ json, jsonText } = helpers)
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
+      (await import(typescriptRuntimeModule('numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,
@@ -225,8 +226,8 @@ describe('TypeScript wire codecs', () => {
       join(root, 'usage.ts'),
       `import pg from 'pg'
 import { PGlite } from '@electric-sql/pglite'
-import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
-import { numeric, type PgsidNumeric } from './generated/schema/pgsid/numeric.js'
+import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {

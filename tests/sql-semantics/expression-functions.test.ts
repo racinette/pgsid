@@ -9,6 +9,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Every expression is generated twice: as an expression function the generated code evaluates,
 // and as a query PostgreSQL answers. Both return the same public value through the same codecs,
@@ -234,26 +235,26 @@ sql:
       await import(join(root, `generated/queries/runtime/values/${name}.ts`)),
     )
   }
-  const generated = (await import(
-    join(root, 'generated/expressions/runtime/pgsid/numeric.ts')
-  )) as { numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown } }
+  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
+    numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
+  }
   numeric = (text) => {
     const parsed = generated.numeric(text)
     if (!parsed.ok) throw parsed.error
     return parsed.value
   }
-  const runtime = (await import(
-    join(root, 'generated/expressions/runtime/pgsid/queryable.ts')
-  )) as { jsonText(text: string): unknown }
+  const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
+    jsonText(text: string): unknown
+  }
   json = runtime.jsonText
   db = new PGlite()
   await db.exec(schema)
   // A generated function holds for every argument, so it takes the plan made without the
   // arguments' values: the server's generic plan, where a parameter is never a constant.
   await db.exec('SET plan_cache_mode = force_generic_plan')
-  const { fromPglite } = (await import(
-    join(root, 'generated/queries/runtime/pgsid/queryable.ts')
-  )) as { fromPglite(db: PGlite): unknown }
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
+    fromPglite(db: PGlite): unknown
+  }
   queryable = fromPglite(db)
 }, 300_000)
 afterAll(async () => {
@@ -515,8 +516,8 @@ import { label } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
-import { numeric, type PgsidNumeric } from './generated/expressions/runtime/pgsid/numeric.js'
-import type { ConversionError, ExpressionError, Result, SqlError } from './generated/expressions/runtime/pgsid/queryable.js'
+import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
+import type { ConversionError, ExpressionError, Result, SqlError } from '@pgsid/runtime/queryable'
 declare function expectType<T>(value: T): void
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })

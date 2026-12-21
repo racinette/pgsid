@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
 // row before every one is read. Where the generated code cannot decide how the server reads a
@@ -544,7 +545,7 @@ ${checks}    typescript:
         join(root, `generated/runtime/notes/${query[0]!.toUpperCase()}${query.slice(1)}.ts`)
       ),
     )
-  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

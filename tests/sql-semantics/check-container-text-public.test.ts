@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
 // text, exactly as written) go through their type's input inside arrays, records and ranges, as array and record input read
@@ -159,7 +160,7 @@ sql:
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
-  support = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof support
+  support = (await import(typescriptRuntimeModule('queryable'))) as typeof support
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks

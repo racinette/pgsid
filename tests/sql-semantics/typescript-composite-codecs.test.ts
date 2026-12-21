@@ -8,6 +8,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
 CREATE TYPE person AS (name text, home address, balance numeric, seen timestamptz, stay int4range);
@@ -111,10 +112,10 @@ sql:
   for (const name of ['InsertPerson', 'GetPerson', 'GetRow'])
     Object.assign(exported, await import(join(root, `generated/runtime/people/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
+  helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+      (await import(typescriptRuntimeModule('numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

@@ -24,6 +24,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 it('binds public arrays, metadata and owned composition through Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -228,12 +229,8 @@ evaluatePublicFamily2Checks(nested)
     })
     const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const generated = evaluating(module)
-    const runtime = await import(
-      pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
-    const operations = await import(
-      pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
+    const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
     // States no public array expresses (lower bounds other than 1, unknown or failed cells and
     // arrays, null bitmap metadata) go to the evaluator entries directly.
     const entries = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)

@@ -653,9 +653,7 @@ sql:
       renderTypescriptExpressionArtifacts(expressions[0]!, config, {
         catalog,
         typesModuleSpecifier: './types.js',
-        queryableModuleSpecifier: './queryable.js',
-        numericModuleSpecifier: './numeric.js',
-        checkRustModuleSpecifier: './evaluator/checks.js',
+        checkRustModuleSpecifier: './evaluations.js',
       })
     const shared = parseConfigString(`migrations: [{ tool: sql, paths: [schema.sql] }]
 types:

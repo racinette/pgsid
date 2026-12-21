@@ -8,6 +8,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { succeeding } from './query-results.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE DOMAIN ints AS integer[];
 CREATE TABLE grids (
@@ -97,7 +98,7 @@ sql:
   for (const name of ['InsertGrid', 'GetGrid', 'GetMixed'])
     Object.assign(exported, await import(join(root, `generated/runtime/grids/${name}.ts`)))
   runtime = succeeding(exported)
-  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: unknown): unknown
     json: typeof json
   }
@@ -120,7 +121,7 @@ describe('TypeScript array dimensions', () => {
       join(root, 'usage.ts'),
       `import type { GetGridRow } from './generated/types/grids/GetGrid.js'
 import type { GetMixedRow } from './generated/types/grids/GetMixed.js'
-import type { PgsidJson, PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
+import type { PgsidJson, PgsidJsonValue } from '@pgsid/runtime/queryable'
 declare function expectType<T>(value: T): void
 declare const row: GetGridRow
 expectType<(number | null)[] | null>(row.plain)

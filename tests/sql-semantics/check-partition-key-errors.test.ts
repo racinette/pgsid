@@ -10,6 +10,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Tuple routing computes a partitioned table's expression keys once the row's values are read,
 // a domain's checked as it is read, and before it compares any bound: an error a key raises fails
@@ -185,7 +186,7 @@ it('rejects such a row in TypeScript, in its zod refinement and unsent in its qu
   expect(refined.error?.issues.map(({ message, params }) => [message, params?.code])).toEqual([
     [division, '22012'],
   ])
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

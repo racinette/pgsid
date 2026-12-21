@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import type { JsonSchemaDocument } from '../../src/config/schema.js'
@@ -7,6 +8,7 @@ import {
   renderTypescriptJsonSchemaArtifacts,
   renderTypescriptJsonSchemaRuntimeArtifacts,
 } from '../../src/codegen/typescript/jsonschemas.js'
+import { typescriptRuntimeDirectory } from '../support/typescript-runtime.js'
 
 type Result = { valid: boolean; issues: { path: readonly (string | number)[]; keyword: string }[] }
 type Validator = { is(value: unknown): boolean; validate(value: unknown): Result }
@@ -153,6 +155,8 @@ describe('shared TypeScript JSON Schema validators', () => {
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       types: [],
+      // The modules are at paths no project encloses, so the runtime package is named to them.
+      paths: { '@pgsid/runtime/*': [join(typescriptRuntimeDirectory, 'dist/*')] },
     }
     const host = ts.createCompilerHost(options)
     const readFile = host.readFile.bind(host)

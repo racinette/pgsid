@@ -8,6 +8,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TYPE textrange AS RANGE (subtype = text, collation = "C");
 CREATE TYPE floatrange AS RANGE (subtype = float8);
@@ -139,10 +140,10 @@ sql:
   for (const name of ['InsertSpan', 'GetSpan', 'Canonical'])
     Object.assign(exported, await import(join(root, `generated/runtime/spans/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
+  helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+      (await import(typescriptRuntimeModule('numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

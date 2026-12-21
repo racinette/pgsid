@@ -10,6 +10,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 
@@ -320,7 +321,7 @@ ${grid}      schema: { outDir: src/db }
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
-  const generated = (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
+  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }
   numeric = (text) => {

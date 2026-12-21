@@ -25,14 +25,11 @@ import {
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
-import {
-  typescriptParameterParts,
-  typescriptParameterPartsSource,
-  type TypescriptParameterParts,
-} from './parameter-parts.js'
+import { typescriptParameterParts, type TypescriptParameterParts } from './parameter-parts.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import { queryZodSchema } from './query-zod.js'
-import { parsedHelpers, runtimeHelpersUsed, withSharedRuntimeHelpers } from './runtime-helpers.js'
+import { typescriptRuntimeHelperRefuses, withSharedRuntimeHelpers } from './runtime-helpers.js'
+import { typescriptQueryableModule } from './runtime-package.js'
 import type { OutputLiterals } from '../../query/check-cases.js'
 import {
   parameterInputReading,
@@ -40,9 +37,6 @@ import {
   typescriptPublicCheckInput,
   typescriptArrayDimensions,
   typescriptCodec,
-  typescriptCodecNames,
-  typescriptCodecSource,
-  typescriptQueryableSource,
   withTypescriptJsonValue,
   type TypescriptCodec,
 } from './sql/codecs.js'
@@ -71,7 +65,6 @@ import {
   type GenerateTypescriptJsonSchemaValidatorOptions,
 } from './json-schema-validator.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
-import { queryValidationErrorDeclarations } from './validation-diagnostics.js'
 import {
   resolveTypescriptPgType,
   importedTypescriptType,
@@ -106,47 +99,30 @@ export interface RenderTypescriptQueryArtifactsOptions {
   checkCases?: CheckCaseCatalog
   nativeModuleSpecifier?: TypescriptTypeContext['nativeModuleSpecifier']
   jsonSchemasModuleSpecifier?: string
-  queryableModuleSpecifier?: string
   jsonSchemaRuntimeModuleSpecifier?: string
   jsonSchemaValidator?: (alternative: JsonSchemaAlternative) => string | undefined
   jsonSchemaValidation?: (alternative: JsonSchemaAlternative) => string | undefined
   jsonSchemaPredicate?: GenerateTypescriptJsonSchemaValidatorOptions['schemaPredicate']
   jsonSchemaDiagnostic?: GenerateTypescriptJsonSchemaValidatorOptions['schemaValidation']
+  // The module of the project's evaluations, which the checks the runtime holds call.
   checkRustModuleSpecifier?: string
-  // The CHECK evaluator is translated by the caller, with other queries' checks.
+  // The evaluations are translated by the caller, with other queries'.
   deferCheckRust?: boolean
   // The module holding the checks of the tables and domains the runtime checks, which the caller
   // writes from checkModule with every other query's; without it, the runtime holds them itself.
   checksModuleSpecifier?: string
-  // The module holding the codecs, parameter readers and zod helpers, which the caller writes from
-  // runtimeHelpers with every other module's; without it, the runtime holds those it uses itself.
-  runtimeHelpersModuleSpecifier?: string
-  // Where the runtime finds the numeric module (pgsid/numeric.ts), which the caller writes when
-  // usesNumeric is set; by default beside the runtime's support module.
-  numericModuleSpecifier?: string
 }
 
 export interface TypescriptQueryArtifacts {
   types: string | null
   runtime: string | null
   checkRust: string | null
-  checkRustFiles?: {
-    regex: string
-    operations: string
-    runtime: string
-    language: string
-    checks: string
-  } | null
+  checkRustFiles?: { checks: string } | null
   checkRustParts?: CheckRustParts | null
   // What the runtime calls of the module checksModuleSpecifier names, with the tables, by schema
   // and name, and the domains, by OID, whose checks the module renders it from; null where the
   // runtime calls none of it or holds its checks itself.
   checkModule?: TypescriptCheckModuleUse | null
-  // What the runtime calls of the module runtimeHelpersModuleSpecifier names.
-  runtimeHelpers?: readonly string[]
-  // The runtime reads or sends numerics: the numeric module must be written where
-  // numericModuleSpecifier points, for the runtime to read them and its caller to make them.
-  usesNumeric?: boolean
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
 
@@ -193,7 +169,7 @@ export function renderTypescriptQueryChecksModule(
   config: Config,
   catalog: CatalogSnapshot,
   uses: readonly TypescriptCheckModuleUse[],
-  evaluatorModuleSpecifier = './evaluator/checks.js',
+  evaluatorModuleSpecifier = './evaluations.js',
 ):
   | {
       readonly kind: 'rendered'
@@ -261,14 +237,12 @@ interface RenderedQuery {
   imports: TypeImport[]
   typeNames: string[]
   usesJsonSchemaRuntime: boolean
-  codecNames: ReadonlySet<string>
   hasValidators: boolean
   checkInputs: readonly CheckInputPlan[]
   // Constrained domains reached inside container parameters, whose checks are generated too.
   containerDomains: readonly DomainInfo[]
-  hasParameterParts: boolean
-  // The query's zod schemas call the codecs' acceptance helper, or name zod at all.
-  zod: { used: boolean; accepts: boolean }
+  // The query has zod schemas, which name zod.
+  zod: { used: boolean }
 }
 
 interface RenderedValidator {
@@ -419,7 +393,6 @@ export function renderTypescriptQueryArtifacts(
       ),
       ...rendered.flatMap((query) => query.typeDeclarations),
     ]),
-    true,
   )
   const typeNames = [...new Set(rendered.flatMap((query) => query.typeNames))]
   const hasValidators = rendered.some((query) => query.hasValidators)
@@ -437,7 +410,6 @@ export function renderTypescriptQueryArtifacts(
       ),
     ).values(),
   ]
-  const hasParameterParts = rendered.some((query) => query.hasParameterParts)
   // Checks held by a shared module are rendered there, with every other query's.
   const sharedChecks = options.checksModuleSpecifier !== undefined
   const checkRuntime = sharedChecks
@@ -450,13 +422,6 @@ export function renderTypescriptQueryArtifacts(
         options.checkRustModuleSpecifier,
         options.deferCheckRust ?? false,
       )
-  const codecs = codecStatements(new Set(rendered.flatMap((query) => [...query.codecNames])))
-  const emitsCodec = (name: string): boolean =>
-    codecs.some((statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name)
-  // Reading a numeric makes the numeric module's value, so the runtime imports that module; a
-  // caller sending one makes it with that module too.
-  const readsNumeric = emitsCodec('decodeNumeric')
-  const usesNumeric = readsNumeric || emitsCodec('encodeNumeric')
   const zodImport = rendered.some((query) => query.zod.used)
     ? [
         factory.createImportDeclaration(
@@ -471,12 +436,6 @@ export function renderTypescriptQueryArtifacts(
           factory.createStringLiteral('zod/v4'),
         ),
       ]
-    : []
-  const zodHelpers = rendered.some((query) => query.zod.accepts)
-    ? parsedHelpers().filter(
-        (statement) =>
-          ts.isFunctionDeclaration(statement) && statement.name?.text === 'pgsidAccepts',
-      )
     : []
   const runtime = withTypescriptJsonValue(
     printUsedFile([
@@ -496,34 +455,27 @@ export function renderTypescriptQueryArtifacts(
             ),
           ]
         : []),
-      ...(options.queryableModuleSpecifier
+      factory.createImportDeclaration(
+        undefined,
+        factory.createImportClause(
+          false,
+          undefined,
+          factory.createNamespaceImport(factory.createIdentifier('pgsid')),
+        ),
+        factory.createStringLiteral(typescriptQueryableModule),
+      ),
+      ...(hasValidators
         ? [
-            factory.createImportDeclaration(
+            factory.createExportDeclaration(
               undefined,
-              factory.createImportClause(
-                false,
-                undefined,
-                factory.createNamespaceImport(factory.createIdentifier('pgsid')),
-              ),
-              factory.createStringLiteral(options.queryableModuleSpecifier),
+              false,
+              factory.createNamedExports([
+                factory.createExportSpecifier(false, undefined, 'QueryValidationError'),
+              ]),
+              factory.createStringLiteral(typescriptQueryableModule),
             ),
           ]
-        : synthesizedStatements(typescriptQueryableSource)),
-      // An inlined runtime names the validation error in every query's error type.
-      ...(options.queryableModuleSpecifier
-        ? hasValidators
-          ? [
-              factory.createExportDeclaration(
-                undefined,
-                false,
-                factory.createNamedExports([
-                  factory.createExportSpecifier(false, undefined, 'QueryValidationError'),
-                ]),
-                factory.createStringLiteral(options.queryableModuleSpecifier),
-              ),
-            ]
-          : []
-        : queryValidationErrorDeclarations()),
+        : []),
       ...(options.jsonSchemaRuntimeModuleSpecifier &&
       rendered.some((query) => query.usesJsonSchemaRuntime)
         ? [
@@ -535,19 +487,6 @@ export function renderTypescriptQueryArtifacts(
                 factory.createNamespaceImport(factory.createIdentifier('_jsonSchemas')),
               ),
               factory.createStringLiteral(options.jsonSchemaRuntimeModuleSpecifier),
-            ),
-          ]
-        : []),
-      ...(readsNumeric
-        ? [
-            factory.createImportDeclaration(
-              undefined,
-              factory.createImportClause(
-                false,
-                undefined,
-                factory.createNamespaceImport(factory.createIdentifier('_numeric')),
-              ),
-              factory.createStringLiteral(options.numericModuleSpecifier ?? './pgsid/numeric.js'),
             ),
           ]
         : []),
@@ -564,24 +503,12 @@ export function renderTypescriptQueryArtifacts(
             ),
           ]
         : []),
-      ...(options.runtimeHelpersModuleSpecifier
-        ? withSharedRuntimeHelpers(
-            [
-              ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
-              ...rendered.flatMap((query) => query.runtimeDeclarations),
-              ...rendered.map((query) => query.wrapper),
-            ],
-            options.runtimeHelpersModuleSpecifier,
-          )
-        : [
-            // Inlined checks export nothing, so the runtime keeps only what it calls of them.
-            ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
-            ...(hasParameterParts ? synthesizedStatements(typescriptParameterPartsSource) : []),
-            ...codecs,
-            ...zodHelpers,
-            ...rendered.flatMap((query) => query.runtimeDeclarations),
-            ...rendered.map((query) => query.wrapper),
-          ]),
+      ...withSharedRuntimeHelpers([
+        // Inlined checks export nothing, so the runtime keeps only what it calls of them.
+        ...inlinedStatements(synthesizedStatements(checkRuntime.checks)),
+        ...rendered.flatMap((query) => query.runtimeDeclarations),
+        ...rendered.map((query) => query.wrapper),
+      ]),
     ]),
   )
   // What the runtime calls of the shared checks module, and what the module renders it from.
@@ -600,11 +527,6 @@ export function renderTypescriptQueryArtifacts(
     checkRustFiles: options.emitRuntime === false ? null : checkRuntime.rustFiles,
     checkRustParts: options.emitRuntime === false ? null : (checkRuntime.rustParts ?? null),
     checkModule: options.emitRuntime === false || !sharedChecks ? null : checkModule,
-    runtimeHelpers:
-      options.emitRuntime === false || !options.runtimeHelpersModuleSpecifier
-        ? []
-        : runtimeHelpersUsed(runtime),
-    usesNumeric: options.emitRuntime !== false && usesNumeric,
     diagnostics,
   }
 }
@@ -1138,7 +1060,6 @@ const renderQuery = (
     checkInputs,
     parameterCodecs,
     outputCodecs,
-    options.queryableModuleSpecifier !== undefined,
     options.checksModuleSpecifier !== undefined,
     options.catalog,
     config,
@@ -1174,15 +1095,7 @@ const renderQuery = (
     hasValidators: validators.length + inputValidators.length > 0,
     checkInputs,
     containerDomains: wrapper.containerDomains,
-    hasParameterParts: wrapper.hasParameterParts,
-    codecNames: new Set([
-      ...parameterCodecs.flatMap((codec) => [...typescriptCodecNames(codec, 'encode')]),
-      ...outputCodecs.flatMap(({ codec }) => [...typescriptCodecNames(codec, 'decode')]),
-      ...(validators.some((validator) => validator.container) ? ['checkedJson'] : []),
-      ...zodSchemas.flatMap((schema) => schema.encoders),
-      ...wrapper.readers,
-    ]),
-    zod: { used: zodSchemas.length > 0, accepts: zodSchemas.some((schema) => schema.accepts) },
+    zod: { used: zodSchemas.length > 0 },
     wrapper: wrapper.declaration,
     imports,
     typeNames: [
@@ -1338,7 +1251,6 @@ const renderWrapper = (
   checkInputs: readonly CheckInputPlan[],
   parameterCodecs: readonly TypescriptCodec[],
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
-  importsRuntime: boolean,
   importsChecks: boolean,
   catalog: CatalogSnapshot | undefined,
   config: Config,
@@ -1352,16 +1264,13 @@ const renderWrapper = (
   declaration: ts.FunctionDeclaration
   readers: ReadonlySet<string>
   containerDomains: readonly DomainInfo[]
-  hasParameterParts: boolean
 } => {
   const domains = catalog?.domains ?? []
   const runtime = (name: string): ts.Expression =>
-    importsRuntime
-      ? factory.createPropertyAccessExpression(factory.createIdentifier('pgsid'), name)
-      : factory.createIdentifier(name)
+    factory.createPropertyAccessExpression(factory.createIdentifier('pgsid'), name)
   const runtimeType = (name: string, types?: readonly ts.TypeNode[]): ts.TypeNode =>
     factory.createTypeReferenceNode(
-      importsRuntime ? factory.createQualifiedName(factory.createIdentifier('pgsid'), name) : name,
+      factory.createQualifiedName(factory.createIdentifier('pgsid'), name),
       types,
     )
   // A function of the checks, from the shared module where the runtime imports them.
@@ -2485,7 +2394,6 @@ const renderWrapper = (
     declaration,
     readers,
     containerDomains: [...containerDomainsMap.values()],
-    hasParameterParts: parameterParts.size > 0,
   }
 }
 
@@ -2590,22 +2498,9 @@ export const decodeExpression = (codec: TypescriptCodec, value: ts.Expression): 
     ...codecArguments(codec, 'decode'),
   ])
 
-// Whether a codec's encoder may refuse a value its type allows, as the encoder's declared result
-// says.
-let encoderResults: ReadonlyMap<string, ts.TypeNode | undefined> | undefined
-export const encodeRefuses = (codec: TypescriptCodec): boolean => {
-  encoderResults ??= new Map(
-    synthesizedStatements(typescriptCodecSource).flatMap((statement) =>
-      ts.isFunctionDeclaration(statement) && statement.name
-        ? [[statement.name.text, statement.type] as const]
-        : [],
-    ),
-  )
-  const result = encoderResults.get(codecName(codec, 'encode'))
-  return (
-    result !== undefined && ts.isUnionTypeNode(result) && result.types.some(ts.isTypeLiteralNode)
-  )
-}
+// Whether a codec's encoder may refuse a value its type allows.
+export const encodeRefuses = (codec: TypescriptCodec): boolean =>
+  typescriptRuntimeHelperRefuses(codecName(codec, 'encode'))
 
 export const encodeExpression = (
   codec: TypescriptCodec,
@@ -2617,29 +2512,6 @@ export const encodeExpression = (
     ...codecArguments(codec, 'encode'),
     name,
   ])
-
-// A codec can rely on shared helpers, so every function an emitted one names is emitted with it.
-export const codecStatements = (names: ReadonlySet<string>): ts.Statement[] => {
-  if (!names.size) return []
-  const functions = synthesizedStatements(typescriptCodecSource).filter(
-    (statement): statement is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(statement) && statement.name !== undefined,
-  )
-  const emitted = new Set(names)
-  for (let index = 0; index < functions.length; index++) {
-    const statement = functions[index]!
-    if (!emitted.has(statement.name!.text)) continue
-    const before = emitted.size
-    const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && functions.some((item) => item.name!.text === node.text))
-        emitted.add(node.text)
-      ts.forEachChild(node, visit)
-    }
-    visit(statement)
-    if (emitted.size !== before) index = -1
-  }
-  return functions.filter((statement) => emitted.has(statement.name!.text))
-}
 
 const validatorStatements = (
   validators: readonly RenderedValidator[],
@@ -2755,27 +2627,6 @@ const resultDeclaration = (query: ts.Expression): ts.VariableStatement =>
       ts.NodeFlags.Const,
     ),
   )
-
-export const renderTypescriptQueryHelpers = (validationModuleSpecifier?: string): string =>
-  printFile([
-    ...(validationModuleSpecifier
-      ? [namedImport(['QueryValidationError'], validationModuleSpecifier, true)]
-      : []),
-    ...synthesizedStatements(typescriptQueryableSource),
-    ...(validationModuleSpecifier
-      ? [
-          factory.createExportDeclaration(
-            undefined,
-            false,
-            factory.createNamedExports([
-              factory.createExportSpecifier(false, undefined, 'QueryValidationError'),
-              factory.createExportSpecifier(true, undefined, 'ValidationIssue'),
-            ]),
-            factory.createStringLiteral(validationModuleSpecifier),
-          ),
-        ]
-      : queryValidationErrorDeclarations()),
-  ])
 
 export const namedImport = (
   names: readonly string[],

@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server reads every parameter, in order, before the statement runs: exec_bind_message
 // converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
@@ -412,7 +413,7 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
     'InsertTagged',
   ])
     Object.assign(runtime, await import(join(root, `generated/runtime/notes/${name}.ts`)))
-  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

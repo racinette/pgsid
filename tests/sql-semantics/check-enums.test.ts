@@ -26,6 +26,7 @@ import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/
 import { goName } from '../../src/codegen/go/names.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 type State =
@@ -271,12 +272,8 @@ describe('catalog enum CHECKs', () => {
     evaluate = evaluating(
       await import(pathToFileURL(join(directory, 'js/checks.js')).href),
     ).evaluateEnumsASamplesChecks
-    const operations = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
-    const runtime = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
+    const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const fixtures: OperationCase[] = []
     for (const fn of builtinCallables().filter(
       (item) => item.kind === 'function' && enumEqualityOperation(callableIdentity(item)) !== null,

@@ -5,11 +5,14 @@ schema's tables, enums and domains with their CHECK validators, and for each
 query its parameter and row types and a function that runs it. Output paths are
 relative to the config file's directory.
 
-The generated runtime needs no package. A query function takes any client
-through a one-method interface, `Queryable`; the generated helpers `fromPg`
-and `fromPglite` adapt a node-postgres client and a PGlite database. Zod
-schemas, when enabled, import `zod/v4`, which `zod` 4, or 3.25 and later,
-provides.
+The generated code imports the `@pgsid/runtime` package, which the project
+installs at the version of pgsid that generates it (`npm install
+@pgsid/runtime`); generation stops where the nearest `node_modules` at or above
+an output lacks the package or holds another version. A query function takes
+any client through a one-method interface, `Queryable`; the package's `fromPg`
+and `fromPglite`, in `@pgsid/runtime/queryable`, adapt a node-postgres client
+and a PGlite database. Zod schemas, when enabled, import `zod/v4`, which `zod`
+4, or 3.25 and later, provides; the package itself does not depend on zod.
 
 ```yaml
 sql:
@@ -32,19 +35,17 @@ key is a directory or file path relative to the config file; `.` matches every
 file. A file takes the longest key it lies under; a file under none generates
 nothing for this target. A query file `queries/admin/users.sql` under the key
 `queries` writes to `<out>/admin/users/`, one module per query, named after it.
-The support code those modules import — `fromPg` and `fromPglite` in
-`<runtime>/pgsid/queryable.ts`, the CHECK validators and result types of the
-tables and domains the queries write in `<runtime>/pgsid/checks.ts`, and the
-codecs and parameter readers in `<runtime>/pgsid/runtime.ts` — is written once
-per runtime directory and shared by every query and expression file routed
-there. Each holds only what some module calls. The CHECK evaluator and
-`numeric` module live once under `<schema outDir>/pgsid/` when a schema output
-is configured, shared by schema, query and expression outputs alike, or under
-`<runtime>/pgsid/` when there is no schema output. A query or expression module
-imports them from there and exports none of them. The schema output has
-validators of its own, and a queries output needs no schema output. The schema
-output's zod modules share their codecs the same way, in
-`<outDir>/pgsid/runtime.ts`.
+The CHECK validators and result types of the tables and domains the queries
+write, in `<runtime>/pgsid/checks.ts`, are written once per runtime directory
+and shared by every query file routed there, holding only what some module
+calls. The client adapters, the codecs, the parameter readers, the `numeric`
+module and the CHECK evaluator are the `@pgsid/runtime` package's, which every
+module imports and none copies. The project's own translated checks and
+expressions, in `evaluations.ts`, and its settings, in `settings.ts`, live once
+under `<schema outDir>/pgsid/` when a schema output is configured, shared by
+schema, query and expression outputs alike, or under `<runtime>/pgsid/` when
+there is no schema output. The schema output has validators of its own, and a
+queries output needs no schema output.
 
 ## Keys
 

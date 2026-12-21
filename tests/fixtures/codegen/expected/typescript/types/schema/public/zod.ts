@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
 import { evaluatePublicEventsConstraints, evaluatePublicDefaultEventIdDomainConstraints, evaluatePublicEventIdDomainConstraints } from "./checks.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const accountsSelectSchema = z.object({
     "id": z.bigint(),
     "display_name": z.string().regex(/^[^\uD800-\uDFFF]*$/u)

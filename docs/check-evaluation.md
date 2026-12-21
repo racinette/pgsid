@@ -92,12 +92,13 @@ Generation keeps the declarations that the checks and the code around them
 reach by those lists, so what it keeps does not depend on how much of the
 evaluator was translated.
 
-Generated TypeScript schemas, queries and expressions share their evaluator:
-when a schema output is configured, one evaluator in the schema's support
-directory holds what all of them call, pruned by reach; without a schema
-output, each runtime output root holds one of its own. A check two outputs
-write appears once, and an expression's entries are named by its file as well
-as its name, since two files may each have an expression of the same name.
+Generated TypeScript holds no evaluator: it imports the runtime package's,
+whole. Schemas, queries and expressions share one module of their own
+translated checks: when a schema output is configured, the schema's support
+directory holds it, pruned to what all of them call; without a schema output,
+each runtime output root holds one of its own. A check two outputs write
+appears once, and an expression's entries are named by its file as well as its
+name, since two files may each have an expression of the same name.
 
 Generated Go holds no evaluator: it imports the runtime module's, whole, and
 each package's own translated checks sit in an internal directory beneath it.

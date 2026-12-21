@@ -12,6 +12,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../src/query/nullability-walk.js'
 import { catalogCheckGroups, type CatalogRoute } from '../../src/sql-semantics/catalog-checks.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server hands a row it writes to a foreign table to the foreign-data wrapper and checks none
 // of the table's constraints (ExecInsert and ExecUpdate run ExecConstraints only on rows they store
@@ -229,7 +230,7 @@ it('plans no check of a foreign table, and none a row routed to one meets', () =
 })
 
 it("sends a TypeScript query's row a foreign table may store, and gives the server's answer", async () => {
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

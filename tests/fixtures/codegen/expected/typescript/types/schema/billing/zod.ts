@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
 import { evaluateBillingEventsConstraints, evaluatePublicEventIdDomainConstraints } from "./checks.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const eventsSelectSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing.event_id value" }),
     "source_id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["source_id"]>>(value => value !== null && value !== undefined && (_pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "source_id")) && _pgsidRuntime.pgsidDomain(evaluatePublicEventIdDomainConstraints, value)), { error: "Expected a public.event_id value" }),

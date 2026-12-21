@@ -11,6 +11,7 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The order a row's failures come in. The server reads every value of a row, a domain's value
 // through the domain's input, which refuses NULL where the domain is NOT NULL and then checks the
@@ -316,7 +317,7 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
 })
 
 it('rejects a TypeScript statement unsent where the server refuses NULL first', async () => {
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

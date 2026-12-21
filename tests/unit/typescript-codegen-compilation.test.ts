@@ -93,7 +93,7 @@ describe('generated TypeScript project', () => {
         import type { InferSelect } from './schema/helpers.js'
         import type { EventActors, Events } from './schema/public/tables.js'
         import { getEvent, isGetEventPayload } from './runtime/events/GetEvent.js'
-        import { json, type PgsidJson } from './runtime/pgsid/queryable.js'
+        import { json, type PgsidJson } from '@pgsid/runtime/queryable'
         import {
           type GetEventParams,
           type GetEventRow,
@@ -424,7 +424,7 @@ describe('generated TypeScript project', () => {
           import * as query from './backend/queries/events/GetEvent.js';
           import {listEvents} from './backend/queries/events/ListEvents.js';
           import * as reports from './backend/queries/reports/GetReport.js';
-          import {QueryValidationError} from './backend/queries/pgsid/queryable.js';
+          import {QueryValidationError} from '@pgsid/runtime/queryable';
           import {isDocument, isDocumentActor, validateDocument, validateDocumentActor} from './packages/validation/Document.js';
           const {getEvent} = query;
           if (${automatic || override}) {

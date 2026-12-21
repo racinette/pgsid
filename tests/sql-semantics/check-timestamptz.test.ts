@@ -27,6 +27,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 const supported: Record<string, string> = {
@@ -335,9 +336,7 @@ describe('portable Rust CHECK timestamptz', () => {
       join(directory, 'js'),
       join(directory, 'checks.ts'),
     ])
-    const runtime = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const {
       evaluatePublicTimestamptzChecksChecks: evaluate,
       evaluatePublicValidInstantDomainChecks: evaluateDomain,

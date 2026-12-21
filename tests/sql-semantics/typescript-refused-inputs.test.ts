@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { malformedInput } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
 // surrogate in text, a date in another spelling, a clock before midnight, an interval of
@@ -103,9 +104,9 @@ const counted = () => {
 }
 
 // The JSON container a query sends, from the runtime the queries of a project share.
-const json = async (directory: string, value: unknown): Promise<unknown> =>
+const json = async (value: unknown): Promise<unknown> =>
   (
-    (await import(join(directory, 'generated/runtime/pgsid/queryable.ts'))) as {
+    (await import(typescriptRuntimeModule('queryable'))) as {
       json(value: unknown): unknown
     }
   ).json(value)
@@ -184,7 +185,7 @@ describe('the schema-level CHECK API', () => {
     const evaluated = checks['evaluatePublicItemsChecks']!({
       amount: 0,
       cells: [1],
-      body: await json(root, { size: 1 }),
+      body: await json({ size: 1 }),
     }) as { ok: true; value: { owner: string; constraint: string; result: unknown }[] }
     expect(evaluated.value.map(({ owner, constraint }) => `${owner} ${constraint}`)).toEqual([
       'public.positive positive_value',
@@ -237,7 +238,7 @@ describe('generated queries', () => {
         label: 'a\ud800',
         amount: 1,
         cells: [1],
-        body: await json(root, { size: 1 }),
+        body: await json({ size: 1 }),
       }),
     ).toEqual({
       ok: false,
@@ -279,11 +280,11 @@ describe('generated queries', () => {
       const { insertItem } = (await import(
         join(directory, 'generated/runtime/items/InsertItem.ts')
       )) as { insertItem: Query }
-      const sized = await json(directory, { size: 1 })
+      const sized = await json({ size: 1 })
       for (const [params, domain, constraint] of [
         [{ amount: 0, cells: [1], body: sized }, 'positive', 'positive_value'],
         [{ amount: 1, cells: [], body: sized }, 'grid', 'grid_filled'],
-        [{ amount: 1, cells: [1], body: await json(directory, {}) }, 'doc', 'doc_sized'],
+        [{ amount: 1, cells: [1], body: await json({}) }, 'doc', 'doc_sized'],
       ] as const) {
         const local = counted()
         expect(
@@ -342,7 +343,7 @@ describe('generated queries', () => {
       ...(await import(join(root, 'generated/runtime/items/InsertItem.ts'))),
       ...(await import(join(root, 'generated/runtime/items/InsertDay.ts'))),
     } as Record<string, { safeParse(value: unknown): { success: boolean } }>
-    const item = { id: 1, label: 'a', amount: 1, cells: [1], body: await json(root, { size: 1 }) }
+    const item = { id: 1, label: 'a', amount: 1, cells: [1], body: await json({ size: 1 }) }
     expect(schemas['insertItemParamsSchema']!.safeParse(item).success).toBe(true)
     expect(
       schemas['insertItemParamsSchema']!.safeParse({ ...item, label: 'a\ud800' }).success,

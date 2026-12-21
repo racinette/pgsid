@@ -39,6 +39,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const expressions = {
   equal: 'raw::date = anchor',
@@ -317,12 +318,8 @@ describe('Rust text-to-date CHECK casts', () => {
       join(root, 'js'),
       join(root, 'checks.ts'),
     ])
-    const runtime = await import(
-      pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
-    const operations = await import(
-      pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
+    const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
     const { evaluatePublicDateTextRowsChecks: evaluate } = evaluating(
       await import(pathToFileURL(join(root, 'js/checks.js')).href),
     )

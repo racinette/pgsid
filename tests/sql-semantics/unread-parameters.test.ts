@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -455,13 +456,13 @@ it('decides unread numeric, temporal, geometric, json, network and container par
   expect(built.state.diagnostics).toEqual([])
 
   // Import generated TypeScript queries directly and run all cases against live PGlite.
-  const runtime = (await import(join(root, 'generated/ts/runtime/pgsid/queryable.ts'))) as {
+  const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: (db: PGlite) => {
       queryText: (sql: string, values: readonly (string | null)[]) => Promise<unknown>
     }
     jsonText: (text: string) => unknown
   }
-  const numMod = (await import(join(root, 'generated/ts/runtime/pgsid/numeric.ts'))) as {
+  const numMod = (await import(typescriptRuntimeModule('numeric'))) as {
     numeric: (value: string | bigint) => { ok: boolean; value?: unknown } | unknown
   }
   const numOf = (text: string) => {

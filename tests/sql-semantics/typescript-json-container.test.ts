@@ -1,3 +1,4 @@
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -21,7 +22,7 @@ SELECT payload, raw FROM events WHERE id = @id;
 `
 const usage = `import type { GetEventRow } from './generated/types/events/GetEvent.js'
 import type { AddEventParams } from './generated/types/events/AddEvent.js'
-import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
+import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
 declare function expectType<T>(value: T): void
 declare const row: GetEventRow
 expectType<PgsidJson<{ name: string }> | null>(row.payload)
@@ -100,7 +101,7 @@ sql:
   ;({ getEvent } = (await import(join(root, 'generated/runtime/events/GetEvent.ts'))) as {
     getEvent: typeof getEvent
   })
-  support = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof support
+  support = (await import(typescriptRuntimeModule('queryable'))) as typeof support
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)

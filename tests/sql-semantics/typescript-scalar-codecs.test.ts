@@ -8,6 +8,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TABLE shapes (
   id integer PRIMARY KEY, spot point, edge line, piece lseg, frame box, route path, area polygon,
@@ -126,7 +127,7 @@ sql:
   for (const name of ['InsertShape', 'GetShape'])
     Object.assign(exported, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
+  helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   ;({ json, jsonText } = helpers)
   db = new PGlite()
   await db.exec(schema)
@@ -152,7 +153,7 @@ describe('TypeScript scalar codecs', () => {
       join(root, 'usage.ts'),
       `import { getShape } from './generated/runtime/shapes/GetShape.js'
 import type { Shapes } from './generated/schema/public/tables.js'
-import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/pgsid/queryable.js'
+import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
 declare const db: Parameters<typeof getShape>[0]
 export async function usage() {
   const read = await getShape(db, { id: 1 })

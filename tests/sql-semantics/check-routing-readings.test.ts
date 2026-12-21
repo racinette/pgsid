@@ -9,6 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server reads every value of a row before it routes the row: a value only one partition's
 // check reads, whose reading fails, fails the row wherever it lands, where no partition takes it,
@@ -138,7 +139,7 @@ it('reads every value before routing in TypeScript', async () => {
     value: [{ owner: 'public.rr1', constraint: 't_short', read: 't', relation: null }],
   })
 
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

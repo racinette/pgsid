@@ -9,6 +9,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE DOMAIN dpos AS integer CONSTRAINT dpos_pos CHECK (VALUE > 0);
 CREATE DOMAIN nn_int AS integer NOT NULL;
@@ -366,7 +367,7 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
   )
 
   // Query prevalidation with NOT NULL-only domain and rich defaults.
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

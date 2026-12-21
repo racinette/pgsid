@@ -6,10 +6,10 @@ import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
 import { notNullColumns } from '../shared/check-inputs.js'
 import { exportModifier, factory, globalType, identifier, printUsedFile } from './ast.js'
-import { codecStatements, encodeExpression } from './query.js'
-import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from './sql/codecs.js'
+import { encodeExpression } from './query.js'
+import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
-import { parsedHelpers, withSharedRuntimeHelpers } from './runtime-helpers.js'
+import { withSharedRuntimeHelpers } from './runtime-helpers.js'
 
 // zod v4 schemas for each table's select, insert and update shapes. Fields take exactly the values
 // the generated queries send: booleans, safe integers, bigints, text without a lone surrogate,
@@ -92,17 +92,11 @@ export function renderTypescriptZodSchemas(input: {
   // The literals each domain's CHECKs admit, keyed `schema.name`.
   domains: SchemaDomainLiterals
   storedSemantics: (column: ColumnInfo) => { notNull: boolean; hasDefault: boolean }
-  // The module holding the codecs and zod helpers the output's modules share; without it, the
-  // module holds those it uses itself.
-  runtimeHelpersModuleSpecifier?: string
 }): string {
   if (input.tables.length === 0) return ''
   const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
-  const encoders = new Set<string>()
   const domainEvaluators = new Set<string>()
   let custom = false
-  let refinesInherited = false
-  let refinesForeign = false
   const declarations: ts.Statement[] = []
   const evaluators: string[] = []
   for (const table of [...input.tables].sort((left, right) => compare(left.name, right.name))) {
@@ -170,7 +164,6 @@ export function renderTypescriptZodSchemas(input: {
         }
       }
       custom = true
-      for (const name of typescriptCodecNames(codec, 'encode')) encoders.add(name)
       const value = identifier('value')
       const accepted = factory.createCallExpression(identifier('pgsidAccepts'), undefined, [
         factory.createArrowFunction(
@@ -310,8 +303,6 @@ export function renderTypescriptZodSchemas(input: {
     ) {
       const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Constraints`
       evaluators.push(evaluator)
-      if (inherited && !table.foreignInTree) refinesInherited = true
-      if (writeKinds && table.foreignInTree) refinesForeign = true
       const schemaType = factory.createTypeReferenceNode('S')
       const write = identifier('write')
       const row = identifier('row')
@@ -475,23 +466,7 @@ export function renderTypescriptZodSchemas(input: {
         ]
       : []),
   ]
-  const runtime = parsedHelpers().filter(
-    (statement) =>
-      (ts.isTypeAliasDeclaration(statement) &&
-        ['PgsidCheckResult', 'PgsidCheckEvaluations'].includes(statement.name.text) &&
-        (domainEvaluators.size > 0 || evaluators.length > 0)) ||
-      (ts.isFunctionDeclaration(statement) &&
-        ((statement.name?.text === 'pgsidAccepts' && custom) ||
-          (statement.name?.text === 'pgsidDomain' && domainEvaluators.size > 0) ||
-          (statement.name?.text === 'pgsidChecked' && evaluators.length > 0) ||
-          (statement.name?.text === 'pgsidInherited' && refinesInherited) ||
-          (statement.name?.text === 'pgsidDomainsOnly' && refinesForeign))),
-  )
-  return printUsedFile(
-    input.runtimeHelpersModuleSpecifier
-      ? [...imports, ...withSharedRuntimeHelpers(declarations, input.runtimeHelpersModuleSpecifier)]
-      : [...imports, ...codecStatements(encoders), ...runtime, ...declarations],
-  )
+  return printUsedFile([...imports, ...withSharedRuntimeHelpers(declarations)])
 }
 
 const lowerFirst = (value: string): string => value.charAt(0).toLowerCase() + value.slice(1)

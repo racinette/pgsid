@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
 export type { GetAliasesParams, GetAliasesRow } from "../../../../types/queries/admin/events/GetAliases.js";
-import * as pgsid from "../../pgsid/queryable.js";
-import * as _pgsidRuntime from "../../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const getAliasesRowSchema = z.object({
     "public_id": z.custom<globalThis.NonNullable<GetAliasesRow["public_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "public_id")), { error: "Expected a value for public_id" }),
     "dotted_id": z.custom<globalThis.NonNullable<GetAliasesRow["dotted_id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "dotted_id")), { error: "Expected a value for dotted_id" }),

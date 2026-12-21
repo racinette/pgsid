@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
 export type { GetEventTestParams, GetEventTestRow } from "../../../../types/queries/admin/events/GetEvent_test.js";
-import * as pgsid from "../../pgsid/queryable.js";
-import * as _pgsidRuntime from "../../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const getEventTestRowSchema = z.object({
     "value": z.int()
 });

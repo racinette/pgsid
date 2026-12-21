@@ -12,6 +12,8 @@ const tempJavascriptModule = new RegExp(
   'u',
 )
 
+const runtimePackageModule = /\/packages\/runtime\/dist\/.*\.js$/u
+
 // Suites that run `go test` without naming a cache would otherwise build into the user's
 // ~/.cache/go-build, which nothing trims; it reached 54 GB and filled the disk. Workers inherit
 // this, so those builds land in the cache the global setup trims.
@@ -30,8 +32,12 @@ export default defineConfig({
     // instead; this preserves file parallelism without oversubscribing them.
     maxWorkers: 8,
     include: ['tests/**/*.test.ts'],
-    // Trims the CHECK parity Go build cache before any worker can be compiling into it.
-    globalSetup: ['tools/check-rust/go-cache-setup.ts'],
+    // Trims the CHECK parity Go build cache before any worker can be compiling into it, and
+    // compiles the TypeScript runtime package that generated code imports.
+    globalSetup: [
+      'tools/check-rust/go-cache-setup.ts',
+      'tests/support/typescript-runtime-setup.ts',
+    ],
     // Keeps a worker answering Vitest while a suite awaits long runs of PGlite queries; records
     // what each CHECK suite's run depended on, for selecting the suites a change can affect.
     setupFiles: ['tools/pglite-yield.ts', 'tools/check-rust/generation-recorder.ts'],
@@ -39,9 +45,11 @@ export default defineConfig({
     // Generated JavaScript modules tests compile into this run's temporary directory are pure ESM
     // with no repo mocks. Letting Node import them directly avoids Vite SSR-transforming and
     // base64-sourcemapping multi-megabyte generated runtimes in the main process.
+    // The compiled runtime package is imported by Node alike, so a suite and the generated code
+    // it loads share one instance of each of the package's modules.
     server: {
       deps: {
-        external: [tempJavascriptModule],
+        external: [tempJavascriptModule, runtimePackageModule],
       },
     },
     // Coverage is a DORMANCY map, not a quality score. The question it

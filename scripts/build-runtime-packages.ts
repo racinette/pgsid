@@ -13,21 +13,16 @@ import { printGoFile } from '../src/codegen/go/ast.js'
 import { pruneGoEvaluator, shippedGoEvaluator } from '../src/codegen/go/evaluator.js'
 import { goArrayUnionDeclarations } from '../src/codegen/go/nulls.js'
 import { goRuntimeModule } from '../src/codegen/go/runtime-source.js'
+import ts from 'typescript'
+import { typescriptPackageEvaluator } from '../src/codegen/typescript/evaluator.js'
 import {
-  typescriptRuntimeEntry,
-  typescriptRuntimeIdentity,
-} from '../src/codegen/typescript/binding.js'
-import { renderTypescriptEvaluator } from '../src/codegen/typescript/evaluator.js'
-import { typescriptNumericArtifacts } from '../src/codegen/typescript/numeric-module.js'
-import { renderTypescriptQueryHelpers } from '../src/codegen/typescript/query.js'
-import {
-  renderTypescriptRuntimeHelpers,
-  typescriptRuntimeHelperNames,
+  typescriptRuntimeHelpersAsset,
+  type TypescriptRuntimeHelperFacts,
 } from '../src/codegen/typescript/runtime-helpers.js'
 
-// The runtime packages' generated sources, written from the evaluator assets and the generator's
-// own fixed sources: the Go module's evaluator packages, and every source of the TypeScript
-// package. The Rust crate has none, since it depends on the evaluator's crates themselves.
+// The runtime packages' generated sources, written from the evaluator assets: the evaluator of the
+// Go module and of the TypeScript package. The Rust crate has none, since it depends on the
+// evaluator's crates themselves.
 const repository = fileURLToPath(new URL('../', import.meta.url))
 
 // The one version number, which the generator's manifest holds and every package's repeats.
@@ -67,42 +62,59 @@ export function goRuntimeArrayUnions(): string {
   })
 }
 
-const evaluatorModules = [
-  'checkruntime/runtime',
-  'pg_catalog/operations',
-  'regexengine/regex',
-  'langruntime/runtime',
-]
+// The whole evaluator, each file by its path in the package's evaluator directory.
+export function typescriptRuntimeEvaluator(): Files {
+  return Object.fromEntries(typescriptPackageEvaluator().map((file) => [file.path, file.content]))
+}
 
-// The support directory of a project that uses every helper, with the whole evaluator in place of
-// one pruned to its checks: the helpers, the query support beside them and the numeric module. A
-// project's helpers reach the evaluator through its checks module; with no project there is none,
-// so these import the evaluator's runtime module, which declares what they name. With them, the
-// package's entry, its settings type and its version.
-export function typescriptRuntimeSources(): Files {
-  const helpers = renderTypescriptRuntimeHelpers(typescriptRuntimeHelperNames(), {
-    evaluator: './evaluator/checkruntime/runtime.js',
-  })
-  const [numeric] = typescriptNumericArtifacts(false)
-  const evaluator = renderTypescriptEvaluator(
-    [],
-    [
-      {
-        source: evaluatorModules
-          .map((path) => `export * from "./evaluator/${path}.js";`)
-          .join('\n'),
-        prefix: './evaluator/',
-      },
-    ],
+// The modules the package's helpers module exports, each by its path in the package's sources.
+const helperModules = (): string[] => {
+  const directory = join(repository, 'packages/runtime/src')
+  const entry = ts.createSourceFile(
+    'runtime.ts',
+    readFileSync(join(directory, 'runtime.ts'), 'utf8'),
+    ts.ScriptTarget.Latest,
   )
-  return {
-    'index.ts': typescriptRuntimeEntry(),
-    ...typescriptRuntimeIdentity(packageVersion()),
-    'runtime.ts': helpers,
-    'queryable.ts': renderTypescriptQueryHelpers(),
-    [numeric!.path]: numeric!.content,
-    ...Object.fromEntries(evaluator.map((file) => [`evaluator/${file.path}`, file.content])),
+  return entry.statements.map((statement) => {
+    if (
+      !ts.isExportDeclaration(statement) ||
+      statement.exportClause ||
+      !statement.moduleSpecifier ||
+      !ts.isStringLiteral(statement.moduleSpecifier)
+    )
+      throw new Error('The helpers module of the TypeScript package holds more than its exports')
+    return join(directory, statement.moduleSpecifier.text.replace(/\.js$/u, '.ts'))
+  })
+}
+
+// What the generator reads of the TypeScript package's helpers, from their sources: generated
+// modules name a helper through a namespace, and ask of an encoder whether it may refuse a value.
+export function typescriptRuntimeHelperFacts(): TypescriptRuntimeHelperFacts {
+  const names = new Set<string>()
+  const refusing = new Set<string>()
+  for (const path of helperModules()) {
+    const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
+    for (const statement of file.statements) {
+      if (
+        !(
+          ts.isFunctionDeclaration(statement) ||
+          ts.isTypeAliasDeclaration(statement) ||
+          ts.isInterfaceDeclaration(statement) ||
+          ts.isClassDeclaration(statement)
+        ) ||
+        !statement.name ||
+        !ts
+          .getModifiers(statement)
+          ?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+      )
+        continue
+      names.add(statement.name.text)
+      const result = ts.isFunctionDeclaration(statement) ? statement.type : undefined
+      if (result && ts.isUnionTypeNode(result) && result.types.some(ts.isTypeLiteralNode))
+        refusing.add(statement.name.text)
+    }
   }
+  return { names: [...names].sort(), refusing: [...refusing].sort() }
 }
 
 const notices = [
@@ -125,13 +137,20 @@ const outputs = (): { directory: string; files: Files }[] => {
         ),
       ),
     })),
-    { directory: join(repository, 'packages/runtime/src'), files: typescriptRuntimeSources() },
+    {
+      directory: join(repository, 'packages/runtime/src/evaluator'),
+      files: typescriptRuntimeEvaluator(),
+    },
   ]
 }
 
 // Each generated file that lies among files written by hand.
 const single = (): { path: string; content: string }[] => [
   { path: join(repository, 'go', 'array_unions.go'), content: goRuntimeArrayUnions() },
+  {
+    path: join(repository, 'src/codegen/go/assets', typescriptRuntimeHelpersAsset),
+    content: `${JSON.stringify(typescriptRuntimeHelperFacts(), null, 2)}\n`,
+  },
 ]
 
 const filesUnder = (directory: string): string[] =>

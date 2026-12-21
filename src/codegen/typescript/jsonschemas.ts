@@ -13,7 +13,7 @@ import {
 import { typescriptModuleSpecifier } from './paths.js'
 import { importedTypescriptType } from './type-mapping.js'
 import { typeName } from './type-mapping.js'
-import { queryValidationErrorDeclarations } from './validation-diagnostics.js'
+import { typescriptQueryableModule } from './runtime-package.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export const createTypescriptJsonSchemaGraphs = (
@@ -86,7 +86,20 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
   return [
     {
       path: join(directory, 'pgsid', 'validation.ts'),
-      content: printFile(queryValidationErrorDeclarations()),
+      // The error a query fails with and the validators' issue types are the runtime package's,
+      // which the query modules name too.
+      content: printFile([
+        factory.createExportDeclaration(
+          undefined,
+          false,
+          factory.createNamedExports([
+            factory.createExportSpecifier(false, undefined, 'QueryValidationError'),
+            factory.createExportSpecifier(true, undefined, 'ValidationIssue'),
+            factory.createExportSpecifier(true, undefined, 'ValidationResult'),
+          ]),
+          factory.createStringLiteral(typescriptQueryableModule),
+        ),
+      ]),
     },
     {
       path: join(directory, 'pgsid', 'json-schema.ts'),

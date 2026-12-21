@@ -23,13 +23,7 @@ import { getStatements, parseSql } from '../../src/ast.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, ColumnInfo } from '../../src/catalog/types.js'
 import { catalogCheckGroups } from '../../src/sql-semantics/catalog-checks.js'
-import { typescriptNumericArtifacts } from '../../src/codegen/typescript/numeric-module.js'
-import {
-  type TypescriptCodec,
-  typescriptCodec,
-  typescriptCodecSource,
-  withTypescriptJsonValue,
-} from '../../src/codegen/typescript/sql/codecs.js'
+import { type TypescriptCodec, typescriptCodec } from '../../src/codegen/typescript/sql/codecs.js'
 import {
   enumType,
   arrayElementBaseType,
@@ -91,7 +85,6 @@ import { createCodegenTargets } from '../../src/codegen/registry.js'
 import type { CodegenSchemaInput, CodegenTarget } from '../../src/codegen/target.js'
 import type { GoEvaluatorUse } from '../../src/codegen/go/evaluator.js'
 import { goSchemaDirectory } from '../../src/codegen/go/names.js'
-import { renderTypescriptEvaluator } from '../../src/codegen/typescript/evaluator.js'
 import { typescriptSchemaDirectory } from '../../src/codegen/typescript/paths.js'
 import { renderTypescriptSchemaChecks } from '../../src/codegen/typescript/schema.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
@@ -685,7 +678,10 @@ type EvaluatorFunctions<Module extends keyof typeof evaluatorFunctions> = Record
   (...args: any[]) => any
 >
 const evaluatorValueSource = Object.entries(evaluatorFunctions)
-  .map(([module, names]) => `export { ${names.join(', ')} } from './evaluator/${module}'\n`)
+  .map(
+    ([module, names]) =>
+      `export { ${names.join(', ')} } from '@pgsid/runtime/internal/evaluator/${module.replace(/\.js$/u, '')}'\n`,
+  )
   .join('')
 
 const checkOracles = new WorldCheckOracles()
@@ -694,10 +690,9 @@ const checkOracles = new WorldCheckOracles()
 const serverText: Record<string, (value: string) => string> = {}
 
 // The generated CHECK API takes public values, the shapes generated queries read from the server's
-// output text. The runner reads each input as a query would, through the generated codecs, and
+// output text. The runner reads each input as a query would, through the runtime package's codecs, and
 // writes the value back the way a query sends it, to tell whether the value is exactly the input.
-const publicValueSource = withTypescriptJsonValue(`import * as _numeric from './pgsid/numeric.js'
-${typescriptCodecSource}
+const publicValueSource = `import { decodeArray, decodeBigint, decodeBool, decodeBox, decodeBytea, decodeCircle, decodeComposite, decodeDate, decodeFloat, decodeFloat4, decodeInt, decodeInterval, decodeJson, decodeLine, decodeLseg, decodeMultirange, decodeNumeric, decodePath, decodePoint, decodePolygon, decodeRange, decodeText, decodeTime, decodeTimestamp, decodeTimestamptz, decodeTimetz, encodeArray, encodeBigint, encodeBool, encodeBox, encodeBytea, encodeCircle, encodeComposite, encodeDate, encodeFloat, encodeFloat4, encodeInt, encodeInterval, encodeJson, encodeLine, encodeLseg, encodeMultirange, encodeNumeric, encodePath, encodePoint, encodePolygon, encodeRange, encodeText, encodeTime, encodeTimestamp, encodeTimestamptz, encodeTimetz } from '@pgsid/runtime/internal/runtime'
 type Codec =
   | { kind: 'scalar'; name: string }
   | { kind: 'array'; element: Codec; delimiter: string; dimensions: readonly number[]; setting: string }
@@ -731,7 +726,7 @@ export function publicEncoder(codec: Codec): (value: unknown, name: string) => s
   }
   return codec.kind === 'range' ? (value, name) => encodeRange(value, element, name) : (value, name) => encodeMultirange(value, element, name)
 }
-`)
+`
 
 // The generated checks' results as this suite records and compares them: decided, with a value or
 // the server's error code, or undecided, marked where the evaluator does not support the check;
@@ -1051,20 +1046,8 @@ describe('world CHECK INSERT parity', () => {
         path: substitutablePath(path),
         content: substitutableChecks(source),
       })),
-      // Numerics decode into the numeric module's value, as a generated query reads them.
-      ...typescriptNumericArtifacts().map((file) => ({
-        path: join(valuesDirectory, 'pgsid', file.path),
-        content: file.content,
-      })),
       { path: join(valuesDirectory, 'public-values.ts'), content: publicValueSource },
       { path: join(valuesDirectory, 'evaluator-values.ts'), content: evaluatorValueSource },
-      ...renderTypescriptEvaluator(
-        [],
-        [{ source: evaluatorValueSource, prefix: './evaluator/' }],
-      ).map((file) => ({
-        path: join(valuesDirectory, 'evaluator', file.path),
-        content: file.content,
-      })),
     ])
     await progress('typescript-compile')
     await run('node_modules/.bin/tsc', [

@@ -15,6 +15,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./queryable": {
+      "types": "./dist/queryable.d.ts",
+      "default": "./dist/queryable.js"
+    },
+    "./numeric": {
+      "types": "./dist/numeric.d.ts",
+      "default": "./dist/numeric.js"
+    },
     "./internal/*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
@@ -36,16 +44,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "peerDependencies": {
-    "zod": "^3.25.0"
-  },
-  "peerDependenciesMeta": {
-    "zod": {
-      "optional": true
-    }
-  },
   "devDependencies": {
-    "typescript": "^5.7.0",
-    "zod": "^3.25.0"
+    "typescript": "^5.7.0"
   }
 }

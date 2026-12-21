@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
 export type { GetBillingEventParams, GetBillingEventRow } from "../../../types/queries/events/GetBillingEvent.js";
-import * as pgsid from "../pgsid/queryable.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const getBillingEventParamsSchema = z.object({
     "id": z.bigint().nullable()
 });

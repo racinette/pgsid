@@ -122,8 +122,8 @@ describe('renderTypescriptSchemaArtifacts', () => {
     const artifacts = Object.fromEntries(
       result.artifacts.map((artifact) => [artifact.path, artifact.content]),
     )
-    // The int8 domain CHECK compiles through the Rust evaluator every schema shares, so its
-    // translated modules ship once, in the support directory.
+    // The int8 domain CHECK compiles through the evaluator every schema shares, so its
+    // evaluations are written once, in the support directory.
     expect(Object.keys(artifacts)).toEqual([
       '/generated/helpers.ts',
       '/generated/jsonschemas/EventPayload.ts',
@@ -136,10 +136,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/checks.ts',
       '/generated/public/index.ts',
       '/generated/pgsid/check-runtime.ts',
-      '/generated/pgsid/evaluator/checks.ts',
-      '/generated/pgsid/evaluator/pg_catalog/operations.ts',
-      '/generated/pgsid/evaluator/checkruntime/runtime.ts',
-      '/generated/pgsid/evaluator/langruntime/runtime.ts',
+      '/generated/pgsid/evaluations.ts',
     ])
     expect(artifacts['/generated/helpers.ts']).toContain('export type InferInsert')
     expect(artifacts['/generated/public/enums.ts']).toContain(
@@ -165,13 +162,13 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(helpers).not.toContain('function checkInputFloat(')
     const tables = artifacts['/generated/public/tables.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
-    // The JSON helper types are the helpers module's, exported once, which the index's wholesale
-    // re-exports of the schema's types modules then never export twice.
-    expect(tables).toContain('import type { _PgsidJsonValue, _PgsidJson } from "../helpers.js";')
-    expect(tables).not.toContain('interface _PgsidJson')
-    expect(artifacts['/generated/helpers.ts']).toContain(
-      'export interface _PgsidJson<T = _PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: globalThis.Error } }',
+    // The JSON container is the runtime package's, imported and not exported, so the index's
+    // wholesale re-exports of the schema's types modules never export it twice.
+    expect(tables).toContain(
+      'import type { PgsidJson as _PgsidJson } from "@pgsid/runtime/queryable";',
     )
+    expect(tables).not.toContain('interface _PgsidJson')
+    expect(artifacts['/generated/helpers.ts']).not.toContain('_PgsidJson')
     expect(tables).toContain(
       '"payload"?: _PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
     )

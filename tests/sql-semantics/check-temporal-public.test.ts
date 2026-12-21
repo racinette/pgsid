@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE DOMAIN workday AS date CHECK (extract(isodow FROM VALUE) < 6);
 CREATE TABLE windows (
@@ -95,7 +96,7 @@ sql:
   ;({ insertWindow } = (await import(join(root, 'generated/runtime/windows/InsertWindow.ts'))) as {
     insertWindow: typeof insertWindow
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: typeof fromPglite
   })
   checks = evaluating(

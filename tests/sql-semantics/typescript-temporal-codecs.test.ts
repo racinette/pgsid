@@ -7,6 +7,7 @@ import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, clock time, zoned timetz,
@@ -150,7 +151,7 @@ sql:
   for (const name of ['InsertMoment', 'GetMoment'])
     Object.assign(exported, await import(join(root, `generated/runtime/moments/${name}.ts`)))
   runtime = succeeding(exported)
-  helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as typeof helpers
+  helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)

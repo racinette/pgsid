@@ -16,11 +16,11 @@ const filePaths: Record<Group, string> = {
 // The runtime files of a check group. Given the modules importing them, they are pruned to what
 // those modules use; without, they are whole, for callers that drive the evaluator directly.
 export function checkTypescriptArtifacts(
-  files: Record<Group, string>,
+  files: Partial<Record<Group, string>>,
   consumers?: readonly CheckTypescriptConsumer[],
 ): { path: string; content: string }[] {
   const artifacts = (Object.keys(filePaths) as Group[]).flatMap((group) =>
-    files[group] ? [{ path: filePaths[group], content: files[group] }] : [],
+    files[group] ? [{ path: filePaths[group], content: files[group]! }] : [],
   )
   return consumers ? pruneCheckTypescript(artifacts, consumers) : artifacts
 }

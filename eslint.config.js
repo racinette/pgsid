@@ -44,6 +44,8 @@ export default tseslint.config(
     files: [
       'src/**/*.ts',
       'tests/**/*.ts',
+      // The runtime package's hand-written modules; its evaluator is translated into it.
+      'packages/runtime/src/*.ts',
       'scripts/capture-check-unicode-profile.ts',
       'scripts/report-sql-semantics-coverage.ts',
       'scripts/check-measurements/**/*.ts',

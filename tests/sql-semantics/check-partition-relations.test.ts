@@ -11,6 +11,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The relation a table CHECK violation names, in every target, against the server's: a row written
 // through a partitioned table is checked in the partition tuple routing sends it to, through
@@ -474,7 +475,7 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
 })
 
 it("rejects a TypeScript query's row with the server's relation, or sends it", async () => {
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

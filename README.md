@@ -171,10 +171,10 @@ that stops being an output directory are left for you to remove.
 
 TypeScript writes `gen/ts/schema/public/{tables.ts,checks.ts}`, the types
 `gen/ts/types/users/CreateUser.ts`, and the function
-`gen/ts/queries/users/CreateUser.ts`. What the query modules share, such as
-`queryable.ts`, the checks of the tables they write (`checks.ts`) and the
-codecs that send parameters and read rows (`runtime.ts`), is written once
-beside them, in `gen/ts/queries/pgsid/`:
+`gen/ts/queries/users/CreateUser.ts`. The checks of the tables the queries
+write (`checks.ts`) are written once beside them, in `gen/ts/queries/pgsid/`;
+the client adapters, the value types and the codecs that send parameters and
+read rows come from the `@pgsid/runtime` package:
 
 ```ts
 export type CreateUserParams = {
@@ -200,7 +200,7 @@ error that stopped it as a value:
 
 ```ts
 import pg from 'pg'
-import { fromPg } from './gen/ts/queries/pgsid/queryable.js'
+import { fromPg } from '@pgsid/runtime/queryable'
 import { createUser } from './gen/ts/queries/users/CreateUser.js'
 
 const client = new pg.Client(process.env['DATABASE_URL'])
@@ -304,7 +304,10 @@ cargo add postgres-types serde --features postgres-types/derive,serde/derive
 cargo add tokio --features rt-multi-thread,macros
 ```
 
-The generated TypeScript needs no package unless zod schemas are enabled.
+The generated TypeScript needs `@pgsid/runtime`, of the same version as pgsid
+(`npm install @pgsid/runtime`), and `zod` where zod schemas are enabled.
+Generation stops where the package is missing from the `node_modules` the
+output is under, or is of another version.
 
 ## CHECK validation
 

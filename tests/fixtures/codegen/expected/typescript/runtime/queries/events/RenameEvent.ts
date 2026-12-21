@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { RenameEventParams } from "../../../types/queries/events/RenameEvent.js";
 export type { RenameEventParams } from "../../../types/queries/events/RenameEvent.js";
-import * as pgsid from "../pgsid/queryable.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const renameEventParamsSchema = z.object({
     "note": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
     "id": z.bigint().nullable()

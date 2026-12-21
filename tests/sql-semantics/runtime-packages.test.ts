@@ -73,7 +73,7 @@ const cases: Case[] = [
 ]
 
 const typescriptProgram = `import { readFileSync } from 'node:fs'
-import { numeric } from '@pgsid/runtime/internal/numeric'
+import { numeric } from '@pgsid/runtime/numeric'
 
 const outcome = (result) => (result.ok ? { text: result.value.toString() } : { code: result.error.code })
 const value = (text) => {

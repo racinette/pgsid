@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { dirname, resolve } from 'node:path'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import {
   factory,
   namespaceMembers,
@@ -13,8 +13,8 @@ import { typescriptModuleSpecifier } from './paths.js'
 // The namespace a schema's checks module reaches the helpers every schema shares through.
 const typescriptSchemaCheckNamespace = '_pgsidCheck'
 
-// What a module imports under a local name: the module, resolved, and the name it holds there, or
-// the whole module.
+// What a module imports under a local name: the module, a file resolved or a package's module by
+// its specifier, and the name it holds there, or the whole module.
 interface ImportedName {
   readonly target: string
   readonly imported: string | null
@@ -82,7 +82,8 @@ const parseModule = (path: string, source: string): ParsedModule => {
   const repeated = new Set<string>()
   for (const statement of statements) {
     if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
-      const target = resolve(dirname(path), statement.moduleSpecifier.text)
+      const specifier = statement.moduleSpecifier.text
+      const target = specifier.startsWith('.') ? resolve(dirname(path), specifier) : specifier
       const clause = statement.importClause
       const bindings = clause?.namedBindings
       if (clause?.name) repeated.add(clause.name.text)
@@ -244,7 +245,9 @@ export function shareSchemaCheckHelpers(
               ]),
         ),
         factory.createStringLiteral(
-          typescriptModuleSpecifier(shared, imported.target.replace(/\.js$/u, '.ts')),
+          isAbsolute(imported.target)
+            ? typescriptModuleSpecifier(shared, imported.target.replace(/\.js$/u, '.ts'))
+            : imported.target,
         ),
       ),
     )

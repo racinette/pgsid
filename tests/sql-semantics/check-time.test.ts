@@ -25,6 +25,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { evaluating } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const families = ['time', 'timetz', 'interval'] as const
 type Family = (typeof families)[number]
@@ -363,9 +364,7 @@ describe('time, timetz and interval CHECK values', () => {
       join(folder, 'js'),
       join(folder, 'checks.ts'),
     ])
-    const runtime = await import(
-      pathToFileURL(join(folder, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const { evaluatePublicClockPublicChecks: evaluate } = evaluating(
       await import(pathToFileURL(join(folder, 'js/checks.js')).href),
     )

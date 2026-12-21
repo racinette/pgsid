@@ -2,8 +2,8 @@
 import { z } from "zod/v4";
 import type { HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
 export type { HiddenParams, HiddenRow } from "../../../../types/queries/admin/events/_Hidden.js";
-import * as pgsid from "../../pgsid/queryable.js";
-import * as _pgsidRuntime from "../../pgsid/runtime.js";
+import * as pgsid from "@pgsid/runtime/queryable";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const hiddenRowSchema = z.object({
     "value": z.int()
 });

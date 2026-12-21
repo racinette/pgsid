@@ -10,6 +10,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const run = promisify(execFile)
 
@@ -106,9 +107,9 @@ afterAll(async () => {
 const lower = (name: string) => name[0]!.toLowerCase() + name.slice(1)
 
 it('reads the NULLs inside a returned value in TypeScript, as the server answers them', async () => {
-  const { fromPglite } = (await import(
-    join(root, 'generated/queries/runtime/pgsid/queryable.ts')
-  )) as { fromPglite(db: PGlite): unknown }
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
+    fromPglite(db: PGlite): unknown
+  }
   const queryable = fromPglite(db)
   for (const name of Object.keys(expressions)) {
     const expression = (

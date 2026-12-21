@@ -5,6 +5,7 @@ import { join, relative } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { acceptedNumeric } from './query-results.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TABLE items (id int PRIMARY KEY, price numeric CHECK (price > 0), name text CHECK (length(name) < 5));
 CREATE TABLE tags (id int PRIMARY KEY, label text CHECK (label ~ '^[a-z]+$'));
@@ -94,12 +95,17 @@ it('writes one support directory per runtime output root, shared by its query an
   expect(runtime.filter((path) => path.includes('pgsid/') && !path.startsWith('pgsid/'))).toEqual(
     [],
   )
+  // The evaluator, the numeric and the helpers are the runtime package's, which no root copies.
+  expect(runtime.filter((path) => path.startsWith('pgsid/'))).toEqual([
+    'pgsid/checks.ts',
+    'pgsid/evaluations.ts',
+    'pgsid/settings.ts',
+  ])
   expect(runtime).toEqual(
     expect.arrayContaining([
-      'pgsid/queryable.ts',
-      'pgsid/numeric.ts',
-      'pgsid/evaluator/checks.ts',
-      'pgsid/evaluator/checkruntime/runtime.ts',
+      'pgsid/settings.ts',
+      'pgsid/checks.ts',
+      'pgsid/evaluations.ts',
       'items/AddItem.ts',
       'tags/AddTag.ts',
       'prices/GetPrice.ts',
@@ -108,7 +114,7 @@ it('writes one support directory per runtime output root, shared by its query an
     ]),
   )
   // A table's check two files write is declared once, and each file's own checks are there.
-  const checks = await readFile(join(root, 'generated/runtime/pgsid/evaluator/checks.ts'), 'utf8')
+  const checks = await readFile(join(root, 'generated/runtime/pgsid/evaluations.ts'), 'utf8')
   const declared = [...checks.matchAll(/export function (\w+)/gu)].map((match) => match[1]!)
   expect(new Set(declared).size).toBe(declared.length)
   expect(declared.filter((name) => /ItemsItemsNameCheck/u.test(name)).length).toBe(1)
@@ -122,20 +128,13 @@ it('writes one support directory per runtime output root, shared by its query an
     }
     expect(shout({ value: 'a' }), file).toEqual({ ok: true, value: `a${file}` })
   }
-  // The numeric module computes with the root's evaluator, pruned for it too.
-  expect(await readFile(join(root, 'generated/runtime/pgsid/numeric.ts'), 'utf8')).toContain(
-    '"./evaluator/pg_catalog/operations.js"',
-  )
+  // The evaluations call the package's evaluator.
+  expect(checks).toContain('from "@pgsid/runtime/internal/evaluator/checkruntime/runtime"')
   // Another root has its own support directory, with only what its files use.
   const admin = await files(join(root, 'generated/admin-runtime'))
   expect(admin).toEqual(
-    expect.arrayContaining([
-      'pgsid/queryable.ts',
-      'pgsid/evaluator/checks.ts',
-      'tags/RelabelTag.ts',
-    ]),
+    expect.arrayContaining(['pgsid/settings.ts', 'pgsid/evaluations.ts', 'tags/RelabelTag.ts']),
   )
-  expect(admin).not.toContain('pgsid/numeric.ts')
   type Numeric = {
     add(other: Numeric): Outcome
     div(other: Numeric): Outcome
@@ -147,7 +146,7 @@ it('writes one support directory per runtime output root, shared by its query an
   const numericOf = async () =>
     acceptedNumeric(
       (
-        (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+        (await import(typescriptRuntimeModule('numeric'))) as {
           numeric(text: string): Outcome
         }
       ).numeric,
@@ -162,7 +161,7 @@ it('writes one support directory per runtime output root, shared by its query an
     })
   }
 
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): unknown
   }
   const queryable = fromPglite(db)
@@ -185,7 +184,7 @@ it('writes one support directory per runtime output root, shared by its query an
   )
   const numeric = acceptedNumeric(
     (
-      (await import(join(root, 'generated/runtime/pgsid/numeric.ts'))) as {
+      (await import(typescriptRuntimeModule('numeric'))) as {
         numeric(text: string): { ok: true; value: unknown } | { ok: false; error: Error }
       }
     ).numeric,
@@ -198,7 +197,7 @@ it('writes one support directory per runtime output root, shared by its query an
   )
 }, 300_000)
 
-it('removes what no file of the root uses any more, and the numeric module keeps an evaluator', async () => {
+it('removes what no file of the root uses any more', async () => {
   await rm(join(root, 'queries/items.sql'))
   await rm(join(root, 'queries/tags.sql'))
   await rm(join(root, 'expressions'), { recursive: true })
@@ -212,15 +211,5 @@ it('removes what no file of the root uses any more, and the numeric module keeps
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   const runtime = await files(join(root, 'generated/runtime'))
-  expect(runtime.filter((path) => !path.startsWith('pgsid/evaluator/'))).toEqual([
-    'pgsid/numeric.ts',
-    'pgsid/pg.ts',
-    'pgsid/queryable.ts',
-    'pgsid/runtime.ts',
-    'pgsid/settings.ts',
-    'pgsid/version.ts',
-    'prices/GetPrice.ts',
-  ])
-  expect(runtime).not.toContain('pgsid/evaluator/checks.ts')
-  expect(runtime).toContain('pgsid/evaluator/pg_catalog/operations.ts')
+  expect(runtime).toEqual(['pgsid/settings.ts', 'prices/GetPrice.ts'])
 }, 300_000)

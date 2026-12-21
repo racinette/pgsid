@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const schema = `CREATE TABLE booking (
   id integer PRIMARY KEY,
@@ -122,7 +123,7 @@ const rolledBack = async <T>(work: () => Promise<T>): Promise<T> => {
 }
 type Queryable = { queryText(text: string, values: readonly (string | null)[]): Promise<unknown> }
 const queryable = async (calls: { count: number }) => {
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): Queryable
   }
   const text = fromPglite(db)

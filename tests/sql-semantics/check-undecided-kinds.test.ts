@@ -12,7 +12,6 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { renderTypescriptQueryHelpers } from '../../src/codegen/typescript/query.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -114,7 +113,6 @@ const typescriptChecks = async (context: CheckExecutionContext = {}, usage?: str
   await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
   await writeFile(join(root, 'checks.ts'), typescript.checks)
-  await writeFile(join(root, 'queryable.ts'), renderTypescriptQueryHelpers())
   if (usage) await writeFile(join(root, 'usage.ts'), usage)
   for (const artifact of checkTypescriptArtifacts(typescript.rustFiles!)) {
     const target = join(root, 'checks-rust', artifact.path)
@@ -167,7 +165,7 @@ it('says why a check is undecided and what it waits on as Rust does, in TypeScri
     await typescriptChecks(
       { serverEncoding: 'UTF8' },
       `import type { CheckFailure } from './checks.js'
-import { SqlError, UndecidedDatabaseError, UnsupportedError } from './queryable.js'
+import { SqlError, UndecidedDatabaseError, UnsupportedError } from '@pgsid/runtime/queryable'
 const failures: CheckFailure[] = [
   new SqlError('22012', 'division by zero'),
   new UndecidedDatabaseError('The value depends on the database or the session.', ['sql.codegen.checks.extraFloatDigits']),

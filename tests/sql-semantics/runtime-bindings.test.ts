@@ -97,7 +97,7 @@ export function tsvectorText(value: string): string {
 
 const typescriptProgram = `import { readFileSync } from "node:fs";
 import type { pg } from "@pgsid/runtime";
-import type { SqlError, UndecidedDatabaseError } from "@pgsid/runtime/internal/queryable";
+import type { SqlError, UndecidedDatabaseError } from "@pgsid/runtime/queryable";
 import { parseTsvector } from "@pgsid/runtime/tsvector";
 import * as plain from "./plain/tsvector.js";
 import * as utf8 from "./utf8/tsvector.js";
@@ -532,7 +532,7 @@ it("binds a TypeScript member to each project's settings, with the narrower type
     const files = renderTypescriptBinding({
       version: generated,
       settings,
-      runtime: { kind: 'package', name: '@pgsid/runtime' },
+      runtime: '@pgsid/runtime',
       members: bindingManifest.members,
     })
     for (const [path, content] of Object.entries(files))

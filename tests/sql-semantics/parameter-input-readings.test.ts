@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server reads every parameter through its type's input before the statement runs, a parameter
 // no check reads included, and converts its text from the client's encoding first. Where the
@@ -361,7 +362,7 @@ ${checks}    typescript:
       runtime,
       await import(join(root, `generated/runtime/rows/Insert${pascal(column)}.ts`)),
     )
-  const helpers = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
   }
   const queryable = helpers.fromPglite(db)

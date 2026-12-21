@@ -2,7 +2,7 @@
 import { z } from "zod/v4";
 import type { InferInsert, InferSelect, InferUpdate } from "../helpers.js";
 import type * as tables from "./tables.js";
-import * as _pgsidRuntime from "../pgsid/runtime.js";
+import * as _pgsidRuntime from "@pgsid/runtime/internal/runtime";
 export const eventsSelectSchema = z.object({
     "id": z.custom<globalThis.NonNullable<InferSelect<tables.Events>["id"]>>(value => value !== null && value !== undefined && _pgsidRuntime.pgsidAccepts(() => _pgsidRuntime.encodeBigint(value, "id")), { error: "Expected a billing_extra.event_id value" })
 });

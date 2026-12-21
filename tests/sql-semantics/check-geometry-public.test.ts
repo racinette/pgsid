@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A point's subscript is one the evaluator does not support, so what the server makes of its check
 // while it plans it is not told here, and the server plans every check before any verdict: the
@@ -97,7 +98,7 @@ sql:
   ;({ insertSpot } = (await import(join(root, 'generated/runtime/windows/InsertSpot.ts'))) as {
     insertSpot: typeof insertSpot
   })
-  ;({ fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  ;({ fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite: typeof fromPglite
   })
   checks = evaluating(

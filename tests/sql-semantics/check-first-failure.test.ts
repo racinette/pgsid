@@ -10,6 +10,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // The server checks a row's checks in order and stops at the first that fails: a domain column's
 // as it reads the value, then the table's by name, each row of a statement in turn. Where a check
@@ -228,7 +229,7 @@ it('skips undecided checks in TypeScript to report definite failures, and refine
 })
 
 it('rejects a TypeScript statement unsent when a later row definitely fails past an undecided check', async () => {
-  const { fromPglite } = (await import(join(root, 'generated/runtime/pgsid/queryable.ts'))) as {
+  const { fromPglite } = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: PGlite): {
       queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
     }

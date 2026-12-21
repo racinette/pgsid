@@ -6,20 +6,14 @@ import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
-import { renderTypescriptEvaluator } from './evaluator.js'
+import { renderTypescriptEvaluations, type TypescriptEvaluationsConsumer } from './evaluator.js'
 import { checkRustParses } from '../shared/check-rust-transpile.js'
 import {
   typescriptCheckResultTypeStatements,
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
-import {
-  typescriptHelperTypeDeclarations,
-  typescriptHelperTypesUsed,
-  withTypescriptJsonValue,
-} from './sql/codecs.js'
-import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
+import { withTypescriptJsonValue } from './sql/codecs.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
-import type { CheckTypescriptConsumer } from '../../../tools/check-transpiler/typescript/prune.js'
 import {
   exportModifier,
   factory,
@@ -35,7 +29,6 @@ import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
-import { renderTypescriptRuntimeHelpers, runtimeHelpersUsed } from './runtime-helpers.js'
 import {
   resolveTypescriptColumnType,
   resolveTypescriptDomainBase,
@@ -48,6 +41,7 @@ import {
 } from './jsonschemas.js'
 import { importedTypescriptType, type TypescriptTypeContext } from './type-mapping.js'
 import { typescriptModuleSpecifier } from './paths.js'
+import { typescriptEvaluationsModule } from './runtime-package.js'
 import { resolveTypescriptValueType } from './value-type.js'
 
 export interface TypescriptSchemaArtifact {
@@ -61,10 +55,10 @@ export interface TypescriptSchemaDiagnostic {
   message: string
 }
 
+// What the schemas' modules call of the project's evaluations, and what those are translated from.
 export interface TypescriptSchemaEvaluatorUse {
   parts: readonly CheckRustParts[]
-  consumers: readonly CheckTypescriptConsumer[]
-  numeric: boolean
+  consumers: readonly TypescriptEvaluationsConsumer[]
 }
 
 export interface TypescriptSchemaArtifacts {
@@ -79,8 +73,8 @@ export interface RenderTypescriptSchemaArtifactsOptions {
   domains?: SchemaDomainLiterals
   jsonSchemasDirectory?: string
   emitJsonSchemaTypes?: boolean
-  // Omit pgsid/evaluator and pgsid/numeric.ts and return what they need so the target can write
-  // one evaluator shared by schema, query and expression outputs.
+  // Leave the module of the schemas' evaluations out and return what it needs, so the target can
+  // write one module for the schema, query and expression outputs.
   deferEvaluator?: boolean
 }
 
@@ -89,8 +83,7 @@ export function renderTypescriptSchemaChecks(
   schema: string,
   catalog: CatalogSnapshot,
   config: Config,
-  // Where the module finds the evaluator: by default beside it, in the schema output in the
-  // directory every schema shares.
+  // Where the module finds the evaluations its checks call.
   rustModuleSpecifier = './checks-rust/checks.js',
   // The module declaring the CHECK result types for every schema; by default the module declares
   // them itself.
@@ -199,16 +192,12 @@ export function renderTypescriptSchemaArtifacts(
         },
       ],
     }
-  const evaluatorEntry = join(support, 'evaluator', 'checks.ts')
-  const runtimeHelpersModule = join(support, 'runtime.ts')
+  const evaluatorEntry = typescriptEvaluationsModule(support)
   // The CHECK result types, which every schema's checks name and re-export, and the helpers their
   // checks share.
   const resultTypesModule = join(support, 'check-runtime.ts')
   const checkModules: { path: string; content: string }[] = []
   const checkParts: CheckRustParts[] = []
-  // The JSON and numeric helper types any schema's types name.
-  const used = { value: false, container: false, numeric: false }
-  const runtimeHelpers = new Set<string>()
   for (const schema of [...schemaNames].sort(compareText)) {
     try {
       const tables = catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S')
@@ -295,23 +284,12 @@ export function renderTypescriptSchemaArtifacts(
             evaluated: checks.evaluated ?? [],
             domains: options.domains ?? {},
             storedSemantics: (column) => storedColumnSemantics(column, catalog),
-            runtimeHelpersModuleSpecifier: typescriptModuleSpecifier(
-              join(outDir, schemaDirectory(schema), 'zod.ts'),
-              runtimeHelpersModule,
-            ),
           })
         : ''
-      for (const name of runtimeHelpersUsed(zodFile)) runtimeHelpers.add(name)
-      for (const source of [tableFile, domainFile]) {
-        const types = typescriptHelperTypesUsed(source)
-        used.value ||= types.value
-        used.container ||= types.container
-        used.numeric ||= types.numeric
-      }
       const files: [string, string][] = [
-        ['tables.ts', withTypescriptJsonValue(tableFile, true, '../helpers.js')],
+        ['tables.ts', withTypescriptJsonValue(tableFile)],
         ['enums.ts', enumFile],
-        ['domains.ts', withTypescriptJsonValue(domainFile, true, '../helpers.js')],
+        ['domains.ts', withTypescriptJsonValue(domainFile)],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
@@ -370,15 +348,9 @@ export function renderTypescriptSchemaArtifacts(
       })
     }
   }
-  // The JSON and numeric helper types the schemas' types import, exported once beside the helpers.
-  if (used.value || used.numeric)
-    artifacts[0] = {
-      path: helpers,
-      content: `${artifacts[0]!.content}${typescriptHelperTypeDeclarations(used, true)}`,
-    }
   // The helpers every schema's checks declare alike go into one module beside the result types,
-  // which each schema's checks call through it; the evaluator reads what they all call.
-  const evaluated: CheckTypescriptConsumer[] = []
+  // which each schema's checks call through it; the evaluations keep what they all call.
+  const evaluated: TypescriptEvaluationsConsumer[] = []
   if (checkModules.length) {
     const sharing = shareSchemaCheckHelpers(
       checkModules,
@@ -393,41 +365,22 @@ export function renderTypescriptSchemaArtifacts(
     evaluated.push(
       ...sharing.modules.map((module) => ({
         source: module.content,
-        prefix: typescriptModuleSpecifier(module.path, evaluatorEntry).replace(/checks\.js$/u, ''),
+        specifier: typescriptModuleSpecifier(module.path, evaluatorEntry),
       })),
-      { source: sharing.shared, prefix: './evaluator/' },
+      {
+        source: sharing.shared,
+        specifier: typescriptModuleSpecifier(resultTypesModule, evaluatorEntry),
+      },
     )
   }
-  // The codecs and zod helpers the schemas' zod modules call, written once beside the schemas.
-  if (runtimeHelpers.size)
+  const evaluatorUse: TypescriptSchemaEvaluatorUse | undefined = options.deferEvaluator
+    ? { parts: checkParts, consumers: evaluated }
+    : undefined
+  if (!options.deferEvaluator && checkParts.length)
     artifacts.push({
-      path: runtimeHelpersModule,
-      content: renderTypescriptRuntimeHelpers(runtimeHelpers),
+      path: evaluatorEntry,
+      content: renderTypescriptEvaluations(checkParts, evaluated, checkRustParses(catalog)),
     })
-  // Numerics are made and computed with the numeric module, written once beside the schemas.
-  const numeric = artifacts.some((artifact) => /\b_?PgsidNumeric\b/u.test(artifact.content))
-  const evaluatorUse: TypescriptSchemaEvaluatorUse | undefined =
-    options.deferEvaluator && (checkParts.length || numeric)
-      ? { parts: checkParts, consumers: evaluated, numeric }
-      : undefined
-  if (!options.deferEvaluator) {
-    // One evaluator for every schema's checks and the numeric module, pruned to what they call.
-    const evaluator = checkParts.length
-      ? renderTypescriptEvaluator(
-          checkParts,
-          [
-            ...evaluated,
-            ...(numeric ? [{ source: typescriptNumericModule, prefix: './evaluator/' }] : []),
-          ],
-          checkRustParses(catalog),
-        )
-      : []
-    for (const artifact of evaluator)
-      artifacts.push({ path: join(support, 'evaluator', artifact.path), content: artifact.content })
-    if (numeric)
-      for (const artifact of typescriptNumericArtifacts(!evaluator.length))
-        artifacts.push({ path: join(support, artifact.path), content: artifact.content })
-  }
   // A schema's directory may be the support directory, whose files no schema's may take.
   const paths = new Set<string>()
   for (const { path } of artifacts) {

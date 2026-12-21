@@ -16,6 +16,7 @@ import { differingChecks, serverCheckResults } from '../support/check-server-res
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { writeGoModule } from '../support/go-module.js'
+import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -303,9 +304,7 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     const cell = { kind: 'Xml', value: raw },
       xs = array(cell),
       r = record(cell)
-    const runtime = await import(
-      pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
-    )
+    const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const copied = runtime.arrayFromCoercedValue(xs, 'pg_catalog.xml', 45)
     const recordCopy = runtime.compositeFromCoercedValue(r)
     cell.value = '<changed/>'
