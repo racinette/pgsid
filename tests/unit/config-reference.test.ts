@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { configSchema } from '../../src/config/schema.js'
 
 // The user-facing reference documents each key under a heading naming its path, with a line of
-// facts after it. A map's own keys are written `<name>`, an array's elements `[]`.
+// facts after it. A map's own keys are written `<name>`, an array's elements `[]`. An object whose
+// keys depend on one of them has a heading for each value of that key, `path.key: value`.
 const references = [
   'docs/configuration.md',
   'docs/configuration-checks.md',
@@ -79,6 +80,21 @@ const schemaKeys = (): Map<string, Key> => {
         const { optional, defaults } = unwrap(child)
         add(childPath, child, !optional && defaults.length === 0)
         walk(child, childPath)
+      }
+    } else if (inner instanceof z.ZodDiscriminatedUnion) {
+      const discriminator = inner._def.discriminator as string
+      for (const option of inner._def.options as z.AnyZodObject[]) {
+        const shape = option.shape as Record<string, z.ZodTypeAny>
+        const { inner: literal } = unwrap(shape[discriminator]!)
+        if (!(literal instanceof z.ZodLiteral))
+          throw new Error(`${path}.${discriminator} is not a literal in every variant`)
+        // The line of facts under a variant names the other keys it takes.
+        keys.set(`${path}.${discriminator}: ${String(literal._def.value)}`, {
+          required: false,
+          defaults: [],
+          values: new Set(Object.keys(shape).filter((name) => name !== discriminator)),
+          numbers: new Set(),
+        })
       }
     } else if (inner instanceof z.ZodUnion) {
       for (const option of inner._def.options as z.ZodTypeAny[]) walk(option, path)
