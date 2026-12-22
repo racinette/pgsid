@@ -148,11 +148,13 @@ import {
 } from './collation.js'
 import {
   enumType,
+  type EnumType,
   capturedEnumSend,
   capturedEnumSupport,
   catalogScalarType,
   arrayType,
   isCatalogVectorType,
+  isArrayElementType,
   isArrayLikeType,
   arrayLikeElementType,
   type CatalogVectorType,
@@ -1255,6 +1257,7 @@ const literalValue = (literal: Literal, type: ScalarType): SqlExpression | null 
         lowerBounds: [],
         elements: null,
       }
+    if (type.startsWith('enum:')) return { kind: 'enum', type: type as EnumType, value: null }
     if (type === 'pg_catalog.bool') return { kind: 'boolean', type, value: null }
     if (
       type === 'pg_catalog.text' ||
@@ -1486,6 +1489,15 @@ const materializeValue = (
   }
   return bound.type === type ? bound.value : null
 }
+// The NULL of a type, told by its identity alone; null for one that names no type values have here.
+export const boundNull = (type: string): EvalExpression | null =>
+  type.startsWith('array:') && !isArrayElementType(type.slice('array:'.length))
+    ? null
+    : materializeIn(
+        bindingRun(),
+        { type: null, value: null, literal: { kind: 'null', value: null, xmlOrigin: 'source' } },
+        type as ScalarType,
+      )
 
 type ResolvedCallable = {
   signature: string

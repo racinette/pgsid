@@ -9862,7 +9862,7 @@ export function emitCheckRustEvaluator(
         return { name: fromText(value.value, `${prefix}_from_constant_text`), type: value.type }
       }
       if (value.kind === 'enum') {
-        if (value.type !== enumType(value.enum))
+        if (value.enum && value.type !== enumType(value.enum))
           throw new UnsupportedCheckRustExpression('Rust CHECK enum literal identity mismatch')
         if (value.value === null) return { name: bindValue(invoke('enum_null')), type: value.type }
         const order = value.enum.values.indexOf(value.value)

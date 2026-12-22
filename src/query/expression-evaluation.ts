@@ -839,14 +839,10 @@ function plannedCalls(
   type Operand = { readonly expression: EvalExpression; readonly withFacts: EvalExpression }
   const args: (Operand & { readonly beside: boolean })[] = []
   let outputs = false
-  // Whether an argument has a plan of its own: one the server computes whole, or one of a type with
-  // a typed NULL to stand in the branches a plan never takes.
-  const plannable = ({ expression, withFacts }: Operand): boolean => {
-    if (typedNull(irType(expression) ?? '') !== null) return true
-    const alone = { kind: 'eval-scalar' as const, expression: withFacts }
-    const [simplified] = engine.simplifyAll([alone], facts, 'target', parsed)
-    return simplified !== undefined && foldsToConstant(alone, simplified)
-  }
+  // Whether an argument has a plan of its own: its type has a typed NULL to stand in the branches a
+  // plan never takes.
+  const plannable = ({ expression }: Operand): boolean =>
+    typedNull(irType(expression) ?? '') !== null
   // The expression over the arguments' plans, in the order the arguments are found. `beside` tells
   // whether another argument is dropped where this one is a constant NULL.
   const over = (

@@ -298,4 +298,99 @@ describe('CHECK constraints as the server plans them', () => {
       await rm(directory, { recursive: true, force: true })
     }
   }, 600_000)
+
+  it("give a type's own NULL where planning makes one of a user-defined type", async () => {
+    const pg = await PGlite.create()
+    const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-planning-nulls-'))
+    try {
+      await pg.exec(`CREATE TYPE mood AS ENUM ('calm', 'loud');
+CREATE TYPE pair AS (left_side integer, right_side text);
+CREATE TYPE floatrange AS RANGE (subtype = float8)`)
+      // Each ELSE arm is a constant NULL the planner makes: a strict call with a NULL argument, or
+      // a COALESCE of nothing but NULLs. A row's text holds one value equal to the literal, or not.
+      const nulls: Record<string, { sql: string; equal: string; other: string }> = {
+        enum: {
+          sql: "CASE WHEN n > 0 THEN t::mood ELSE enum_larger(t::mood, NULL) END = 'calm'",
+          equal: 'calm',
+          other: 'loud',
+        },
+        composite: {
+          sql: "CASE WHEN n > 0 THEN t::pair ELSE coalesce(NULL::pair, NULL) END = ROW(1, 'x')::pair",
+          equal: '(1,x)',
+          other: '(2,x)',
+        },
+        range: {
+          sql: "CASE WHEN n > 0 THEN t::floatrange ELSE t::floatrange * NULL END = '[1,2)'",
+          equal: '[1,2)',
+          other: '[1,3)',
+        },
+        enum_array: {
+          sql: "CASE WHEN n > 0 THEN t::mood[] ELSE trim_array(t::mood[], NULL) END = '{calm}'",
+          equal: '{calm}',
+          other: '{loud,calm}',
+        },
+        composite_array: {
+          sql: "CASE WHEN n > 0 THEN t::pair[] ELSE trim_array(t::pair[], NULL) END = ARRAY[ROW(1, 'x')::pair]",
+          equal: '{"(1,x)"}',
+          other: '{"(2,x)"}',
+        },
+        range_array: {
+          sql: `CASE WHEN n > 0 THEN t::floatrange[] ELSE trim_array(t::floatrange[], NULL) END = '{"[1,2)"}'`,
+          equal: '{"[1,2)"}',
+          other: '{"[1,3)"}',
+        },
+      }
+      for (const [name, { sql }] of Object.entries(nulls))
+        await pg.exec(
+          `CREATE TABLE planned_${name} (n integer, t text, CONSTRAINT ${name} CHECK (${sql}))`,
+        )
+      const catalog = await snapshotCatalog(pg)
+      const checks: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
+      const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+      for (const [name, { sql, equal, other }] of Object.entries(nulls)) {
+        const table = catalog.tables.find((item) => item.name === `planned_${name}`)!
+        const plan = lowerTableCheck(
+          table,
+          table.constraints.find((constraint) => constraint.name === name)!,
+          catalog.enums,
+          catalog.domains,
+          'stored',
+          catalog.rangeTypes,
+          catalog.compositeTypeGraph,
+        )!
+        checks.push({
+          expression: plan.expression,
+          identity: { schema: 'public', kind: 'table', owner: table.name, constraint: name },
+        })
+        const verdicts: Outcome[] = []
+        for (const [n, t] of [
+          [1, equal],
+          [1, other],
+          [0, equal],
+        ] as const) {
+          const expected = await serverOutcome(pg, table.name, sql, `${n}, '${t}'`)
+          verdicts.push(expected)
+          fixtures.push({
+            name,
+            row: { n: { kind: 'Value', value: n }, t: { kind: 'Value', value: t } },
+            expected,
+          })
+        }
+        expect(verdicts, name).toEqual([{ kind: 'True' }, { kind: 'False' }, { kind: 'Null' }])
+      }
+      const group = prepareCheckRustGroup(checks)
+      for (const [index, check] of group.checks.entries())
+        expect(check.kind, checks[index]!.identity.constraint).toBe('supported')
+      await runCheckParity(
+        directory,
+        'pgsid_check_planning_nulls',
+        group,
+        checks.map((check) => check.identity.constraint),
+        fixtures,
+      )
+    } finally {
+      await pg.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }, 600_000)
 })

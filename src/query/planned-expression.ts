@@ -1,4 +1,4 @@
-import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
+import { bindCatalogValue, boundNull } from '../sql-semantics/catalog-check-binder.js'
 import { parseFactKeys, parsedLiteral } from '../sql-semantics/parsed-literals.js'
 import type { EvalBoolExpression, Wait } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression, FunctionRows, RowSet } from '../sql-semantics/eval-expressions.js'
@@ -197,35 +197,16 @@ function relabelled(node: IrNode, type: string | null): IrNode {
   }
 }
 
-// A pg_catalog type's identity as the parser's type name.
-function typeName(type: string): unknown {
-  const array = type.startsWith('array:')
-  const element = array ? type.slice('array:'.length) : type
-  const match = /^pg_catalog\.(?:"([^"]+)"|([a-z_0-9]+))$/u.exec(element)
-  if (match === null) return null
-  return {
-    names: ['pg_catalog', match[1] ?? match[2]!].map((sval) => ({ String: { sval } })),
-    typemod: -1,
-    ...(array ? { arrayBounds: [{ Integer: { ival: -1 } }] } : {}),
-  }
-}
-
 const nulls = new Map<string, EvalExpression | null>()
 
-// The NULL of a type, as the binder binds a NULL cast to it; null for a type no name reaches.
+// The NULL of a type, a domain's being its base type's; null for one that names no type values
+// have here.
 export function typedNull(type: string): EvalExpression | null {
-  const known = nulls.get(type)
-  if (known !== undefined) return known
-  let result: EvalExpression | null = null
-  const name = typeName(type)
-  if (name !== null) {
-    const bound = bindCatalogValue({
-      TypeCast: { arg: { A_Const: { isnull: true } }, typeName: name },
-    })
-    const expression = bound.expression
-    if (bound.type === type && expression.kind === 'eval-scalar') result = expression.expression
+  let result = nulls.get(type)
+  if (result === undefined) {
+    result = boundNull(baseOf(type))
+    nulls.set(type, result)
   }
-  nulls.set(type, result)
   return result
 }
 

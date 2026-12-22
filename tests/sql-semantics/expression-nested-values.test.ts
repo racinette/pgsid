@@ -27,6 +27,7 @@ const run = promisify(execFile)
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE TYPE pair AS (left_side integer, right_side text);
 CREATE TYPE holder AS (pairs pair[], moods mood[]);
+CREATE TYPE floatrange AS RANGE (subtype = float8);
 `
 const expressions: Record<string, string> = {
   Listed: 'ARRAY[@a::integer, NULL::integer]',
@@ -35,8 +36,45 @@ const expressions: Record<string, string> = {
   Held: "ROW(ARRAY[ROW(@n::integer, NULL::text)::pair, NULL::pair], ARRAY['calm'::mood, NULL::mood])::holder",
   Moods: "ARRAY['loud'::mood, NULL::mood, @mood::text::mood]",
 }
+// Each ELSE arm is a constant NULL the planner makes of a user-defined type: a strict call with a
+// NULL argument, or a COALESCE of nothing but NULLs. Each is asked for a text it reads, then for
+// that NULL.
+const typedNulls: Record<string, { expression: string; text: string }> = {
+  NullMood: {
+    expression:
+      'CASE WHEN @n::integer > 0 THEN @v::text::mood ELSE enum_larger(@v::text::mood, NULL) END',
+    text: 'loud',
+  },
+  NullPair: {
+    expression: 'CASE WHEN @n::integer > 0 THEN @v::text::pair ELSE coalesce(NULL::pair, NULL) END',
+    text: '(1,x)',
+  },
+  NullRange: {
+    expression:
+      'CASE WHEN @n::integer > 0 THEN @v::text::floatrange ELSE @v::text::floatrange * NULL END',
+    text: '[1,2)',
+  },
+  NullMoods: {
+    expression:
+      'CASE WHEN @n::integer > 0 THEN @v::text::mood[] ELSE trim_array(@v::text::mood[], NULL) END',
+    text: '{calm,NULL}',
+  },
+  NullPairs: {
+    expression:
+      'CASE WHEN @n::integer > 0 THEN @v::text::pair[] ELSE trim_array(@v::text::pair[], NULL) END',
+    text: '{"(1,x)",NULL}',
+  },
+  NullRanges: {
+    expression:
+      'CASE WHEN @n::integer > 0 THEN @v::text::floatrange[] ELSE trim_array(@v::text::floatrange[], NULL) END',
+    text: '{"[1,2)",NULL}',
+  },
+}
 const source = (command: string) =>
-  Object.entries(expressions)
+  [
+    ...Object.entries(expressions),
+    ...Object.entries(typedNulls).map(([name, { expression }]) => [name, expression]),
+  ]
     .map(([name, expression]) => `-- name: ${name}${command}\nSELECT ${expression} AS value;`)
     .join('\n')
 const params: Record<string, Record<string, unknown>> = {
@@ -52,6 +90,7 @@ const settings = {
   clientEncoding: 'UTF8',
   arrayNulls: true,
   maxIdentifierBytes: 63,
+  extraFloatDigits: 1,
 } satisfies Partial<ServerSettings>
 const pair = { left_side: 1, right_side: null }
 // What the server answers, as the TypeScript query reads it.
@@ -81,7 +120,7 @@ sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { serverEncoding: UTF8, arrayNulls: true }
+    checks: { serverEncoding: UTF8, arrayNulls: true, extraFloatDigits: 1 }
     typescript:
       queries:
         out:
@@ -117,6 +156,7 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
+const snake = (name: string) => name.replace(/(?<=.)[A-Z]/gu, '_$&').toLowerCase()
 const lower = (name: string) => name[0]!.toLowerCase() + name.slice(1)
 
 it('reads the NULLs inside a returned value in TypeScript, as the server answers them', async () => {
@@ -136,6 +176,23 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
     expect(answer, name).toEqual({ ok: true, value: { value: answers[name] } })
     const given = name === 'Moods' ? [context, params[name]!] : [params[name]!]
     expect(expression(...given), name).toEqual({ ok: true, value: answers[name] })
+  }
+  for (const [name, { text }] of Object.entries(typedNulls)) {
+    const expression = (
+      await import(join(root, `generated/expressions/runtime/values/${name}.ts`))
+    )[lower(name)] as (context: object, params: object) => { ok: boolean; value?: unknown }
+    const query = (await import(join(root, `generated/queries/runtime/values/${name}.ts`)))[
+      lower(name)
+    ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
+    for (const n of [1, 0]) {
+      const answer = await query(queryable, { n, v: text })
+      expect(answer.ok, name).toBe(true)
+      expect(answer.value!.value === null, name).toBe(n === 0)
+      expect(expression(context, { n, v: text }), name).toEqual({
+        ok: true,
+        value: answer.value!.value,
+      })
+    }
   }
   await writeFile(
     join(root, 'usage.ts'),
@@ -181,6 +238,16 @@ func TestNested(t *testing.T) {
 	fmt.Printf("case Held: %v %v\\n", held, heldErr)
 	moods, moodsErr := Moods(serverContext(), MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
 	fmt.Printf("case Moods: %v %v\\n", moods, moodsErr)
+	for _, n := range []int32{1, 0} {
+${Object.entries(typedNulls)
+  .map(
+    ([name, { text }]) => `		{
+			value, err := ${name}(serverContext(), ${name}Params{N: pgsid.NullFromPtr(&n), V: pgsid.NullFromPtr(ptr(${JSON.stringify(text)}))})
+			fmt.Printf("case ${name} %d: %v %v\\n", n, value, err)
+		}`,
+  )
+  .join('\n')}
+	}
 }
 `,
   )
@@ -209,6 +276,18 @@ func TestNested(t *testing.T) {
     'case Pairs: [{{{1 true} { false}} true} {{{0 false} { false}} false}] <nil>',
     'case Held: {{[{{{1 true} { false}} true} {{{0 false} { false}} false}] true} {[{calm true} { false}] true}} <nil>',
     'case Moods: [{loud true} { false} {calm true}] <nil>',
+    'case NullMood 1: {loud true} <nil>',
+    'case NullPair 1: {{{1 true} {x true}} true} <nil>',
+    'case NullRange 1: {{{1 true true} {2 true false} false} true} <nil>',
+    'case NullMoods 1: {[{calm true} { false}] true} <nil>',
+    'case NullPairs 1: {[{{{1 true} {x true}} true} {{{0 false} { false}} false}] true} <nil>',
+    'case NullRanges 1: {[{{{1 true true} {2 true false} false} true} {{{0 false false} {0 false false} false} false}] true} <nil>',
+    'case NullMood 0: { false} <nil>',
+    'case NullPair 0: {{{0 false} { false}} false} <nil>',
+    'case NullRange 0: {{{0 false false} {0 false false} false} false} <nil>',
+    'case NullMoods 0: {[] false} <nil>',
+    'case NullPairs 0: {[] false} <nil>',
+    'case NullRanges 0: {[] false} <nil>',
   ])
   const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
   if (spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0) return
@@ -227,6 +306,14 @@ fn main() {
     println!("{:?}", pairs(&PairsParams { n: Some(1) }));
     println!("{:?}", held(&HeldParams { n: Some(1) }));
     println!("{:?}", moods(&${rustContext(settings)}, &MoodsParams { mood: Some("calm".to_owned()) }));
+    for n in [1, 0] {
+${Object.entries(typedNulls)
+  .map(
+    ([name, { text }]) =>
+      `        println!("{:?}", ${snake(name)}(&${rustContext(settings)}, &${name}Params { n: Some(n), v: Some(${JSON.stringify(text)}.to_owned()) }));`,
+  )
+  .join('\n')}
+    }
 }
 `,
   )
@@ -245,5 +332,12 @@ fn main() {
     `Ok([Some(${rustPair}), None])`,
     `Ok(Holder { pairs: Some([Some(${rustPair}), None]), moods: Some([Some(Calm), None]) })`,
     'Ok([Some(Loud), None, Some(Calm)])',
+    'Ok(Some(Loud))',
+    'Ok(Some(Pair { left_side: Some(1), right_side: Some("x") }))',
+    'Ok(Some(Bounds { lower: Included(1.0), upper: Excluded(2.0) }))',
+    'Ok(Some([Some(Calm), None]))',
+    'Ok(Some([Some(Pair { left_side: Some(1), right_side: Some("x") }), None]))',
+    'Ok(Some([Some(Bounds { lower: Included(1.0), upper: Excluded(2.0) }), None]))',
+    ...Object.keys(typedNulls).map(() => 'Ok(None)'),
   ])
 }, 1_000_000)

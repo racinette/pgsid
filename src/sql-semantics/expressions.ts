@@ -415,7 +415,7 @@ export function arrayElementBaseType(type: string): string {
   return domainElementDefinition(type)?.base ?? type
 }
 
-function isArrayElementType(type: string): type is ArrayElementType {
+export function isArrayElementType(type: string): type is ArrayElementType {
   return (
     catalogScalarType(type) === type ||
     isRangeType(type) ||
@@ -666,6 +666,8 @@ export type SqlExpression =
   | ({ kind: 'system-storage' } & SystemConstantStorage)
   | ({ kind: 'snapshot-storage' } & SnapshotConstantStorage)
   | { kind: 'enum'; type: EnumType; enum: EnumDefinition; value: string | null }
+  // A NULL is of its type whatever the labels are.
+  | { kind: 'enum'; type: EnumType; enum?: undefined; value: null }
   | {
       kind: 'array'
       type: ArrayType
