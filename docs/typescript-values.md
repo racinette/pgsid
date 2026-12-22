@@ -75,7 +75,7 @@ the server judges it.
 What a call returns is a typed value: a frozen object holding the SQL type's
 name and the plain value, with no other members and no public constructor, so
 a typed value always holds a valid value. Every native type has such an
-object; the double-precision float, the boolean and the text types tag their
+object; the double-precision float and the boolean tag their
 value without checking it, and bytea, whose byte array already says its type,
 has no call. Each type's object also holds that type's NULL, a typed value
 holding null, the same object on every read. Each native type has a class of
@@ -87,6 +87,28 @@ A query parameter of a native type takes either form, the plain value or the
 typed value of its own type, and a nullable one also null or that type's NULL.
 A text parameter takes a plain string. A typed value of another type does not
 compile.
+
+## Typed text
+
+A row's text is a plain string, and what a function of text answers turns on
+more than the string: on the server's encoding, and on the collation. A typed
+value of text, varchar, bpchar or name therefore carries both, and its type's
+object is called with the settings, the string and, where it is not the
+database's default, the collation. The server's encoding must be among the
+settings, and the call throws without it. A string is refused with the server's
+SQLSTATE and message where the server would refuse to read it: one holding
+U+0000, a lone surrogate, or a character the server's encoding has no byte for.
+A value given no collation has the database's default, with those of its parts
+the settings give; a part they lack stops only a function that reads it.
+
+A name's collation is C, and a string longer than the server's limit on an
+identifier is cut as the server cuts it, counting bytes in the server's encoding
+and ending at a character. The limit is needed only for a string that may pass
+it. A SQL_ASCII server cuts within a character, which leaves bytes no string
+holds, and the call throws there.
+
+A typed text given as a parameter is sent as its string. The session it is sent
+in decides how the server reads it, whatever encoding the value was made for.
 
 ## Numerics
 

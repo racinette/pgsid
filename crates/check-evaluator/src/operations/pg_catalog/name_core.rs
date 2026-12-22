@@ -1,33 +1,3 @@
-// The most bytes of an identifier that every server keeps whole. The server clips an identifier
-// longer than its byte limit to that limit, and two relation names in one namespace of the
-// initial catalog share a prefix one byte shorter than this: under a limit no longer than that
-// prefix they would collide in the catalog's unique index on relation name and namespace, and the
-// server could not finish initializing. So every server's limit is at least this long.
-const IDENTIFIER_BYTES_EVERY_SERVER_KEEPS: i32 = 26;
-
-// Text the server keeps whole as an identifier whatever limit it has, or unresolved where its
-// length in the server's encoding may exceed what every server keeps. Without the server's
-// encoding known to be UTF8, only ASCII has a known length.
-fn name_kept_by_every_server(text: String, utf8: bool, flavor: i32) -> TextValue {
-    let chars: Vec<char> = text.chars().collect();
-    let mut bytes: i32 = 0;
-    let mut index: usize = 0;
-    while index < chars.len() {
-        let code = chars[index] as i32;
-        let mut width: i32 = 1;
-        if code >= 128 {
-            if utf8 == false { return text_unresolved(resolution_context(flavor)); };
-            if code >= 65536 { width = 4; }
-            else if code >= 2048 { width = 3; }
-            else { width = 2; };
-        };
-        bytes = bytes + width;
-        index += 1;
-    }
-    if bytes > IDENTIFIER_BYTES_EVERY_SERVER_KEEPS { return text_unresolved(resolution_context(flavor)); };
-    TextValue::Value(text)
-}
-
 pub fn name_from_text_with_limit(input: TextValue, limit: Int4Value) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
@@ -39,27 +9,11 @@ pub fn name_from_text_with_limit(input: TextValue, limit: Int4Value) -> TextValu
     if let Int4Value::Error(error) = limit { return TextValue::Error(error); };
     if input == TextValue::Null { return TextValue::Null; };
     if let TextValue::Value(text) = input {
-        let chars: Vec<char> = text.chars().collect();
-        if chars.len() == 0 { return TextValue::Value(text); };
-        if let Int4Value::Unknown = limit { return name_kept_by_every_server(text, false, unresolved_flavor); };
+        if text.as_str() == "" { return TextValue::Value(text); };
+        if let Int4Value::Unknown = limit { return name_kept(text, -1, TEXT_ENCODING_UNKNOWN, unresolved_flavor); };
         if let Int4Value::Value(maximum) = limit {
-            // A negative limit means the server's identifier byte limit was not declared.
-            if maximum < 0 { return name_kept_by_every_server(text, false, unresolved_flavor); };
-            let mut output = String::new();
-            let mut bytes: i32 = 0;
-            let mut index: usize = 0;
-            while index < chars.len() {
-                let code = chars[index] as i32;
-                let mut width: i32 = 1;
-                if code >= 65536 { width = 4; }
-                else if code >= 2048 { width = 3; }
-                else if code >= 128 { width = 2; };
-                if bytes > maximum - width { return TextValue::Value(output); };
-                output.push(chars[index]);
-                bytes = bytes + width;
-                index += 1;
-            };
-            return TextValue::Value(output);
+            if maximum < 0 { return name_kept(text, -1, TEXT_ENCODING_UNKNOWN, unresolved_flavor); };
+            return name_kept(text, maximum, TEXT_ENCODING_UTF8, unresolved_flavor);
         };
     };
     text_unresolved(unresolved_flavor)
@@ -126,22 +80,6 @@ pub fn sql__pg_catalog__namesend__y7mk(input: TextValue) -> ByteaValue {
 }
 
 pub fn name_from_text_context(input: TextValue, limit: i32, utf8: bool) -> TextValue {
-    let mut unresolved_flavor: i32 = 0;
-    if let TextValue::Unknown = input { unresolved_flavor = 1; };
-    if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
-    if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
-    if let TextValue::Value(value) = input {
-        if utf8 == false {
-            let characters: Vec<char> = value.chars().collect();
-            let mut position: usize = 0;
-            while position < characters.len() {
-                if characters[position] as i32 >= 128 { return text_unresolved(resolution_context(unresolved_flavor)); };
-                position += 1;
-            }
-        };
-        // A negative limit means the server's identifier byte limit was not declared.
-        if limit < 0 { return name_kept_by_every_server(value, utf8, unresolved_flavor); };
-        return name_from_text_with_limit(TextValue::Value(value),make_int4_value(limit));
-    };
-    input
+    if utf8 { return name_from_encoded_text(input, limit, TEXT_ENCODING_UTF8); };
+    name_from_encoded_text(input, limit, TEXT_ENCODING_UNKNOWN)
 }

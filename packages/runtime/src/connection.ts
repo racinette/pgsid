@@ -9,6 +9,7 @@ import {
 } from './queryable.js'
 import * as settings from './settings.js'
 import type { Settings } from './settings.js'
+import { databaseCollation } from './text-arguments.js'
 
 type SettingName = Exclude<keyof Settings, 'strict'>
 type SettingOf<Name extends SettingName> = NonNullable<Settings[Name]>
@@ -84,14 +85,7 @@ export class Connection implements Queryable {
   }
   /** The database's default collation, whose parts that are gaps are null. */
   get defaultCollation(): Collation {
-    return collation({
-      name: 'default',
-      isDefault: true,
-      deterministic: true,
-      order: this.settings.defaultCollation ?? null,
-      characterType: this.settings.defaultCtype ?? null,
-      regexCharacterProfile: this.settings.regexCharacterProfile ?? null,
-    })
+    return databaseCollation(this.settings)
   }
   /**
    * The same settings over another connection whose session has them, such as a transaction or

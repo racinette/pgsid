@@ -89,7 +89,7 @@
     "encodeUuid": "uuid-codec",
     "encodeXid": "codecs",
     "encodeXid8": "codecs",
-    "encodedBytesRefusal": "codecs",
+    "encodedBytesRefusal": "text-encoding",
     "encodedCircleRefusal": "codecs",
     "encodedDateRefusal": "codecs",
     "encodedIntervalRefusal": "codecs",

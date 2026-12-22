@@ -46,7 +46,6 @@ fn domain_rejection(rejection: Rejection) -> ::pgsid::DomainRejection {
 #[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
-    Untranslatable(char),
     Rejected(Rejection),
     Database,
     Encoding,
@@ -135,23 +134,7 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
 fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::pgsid::CheckFailure> {
     Err(match fault {
         Fault::Error(error) => {
-            ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(state_code(&error), read_message(error)))
-        }
-        Fault::Untranslatable(character) => {
-            let mut bytes = [0u8; 4];
-            let hex: String = character
-                .encode_utf8(&mut bytes)
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("0x{byte:02x}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(
-                state_code(&make_sql_error(UNTRANSLATABLE_CHARACTER)),
-                format!(
-                    "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
-                ),
-            ))
+            ::pgsid::CheckFailure::Sql(::pgsid::SqlError::new(state_code(&error), sql_error_message(error).message))
         }
         Fault::Rejected(rejection) => ::pgsid::CheckFailure::Rejected(domain_rejection(rejection)),
         Fault::Database => ::pgsid::CheckFailure::Database {
@@ -279,7 +262,7 @@ pub fn not_null<T>(
 // Whether a result is a value's reading, and one undecided here.
 fn reading_of(decided: &Decided) -> Option<bool> {
     match decided.decision {
-        Decision::Reading(_, Fault::Error(_) | Fault::Untranslatable(_) | Fault::Rejected(_)) => Some(false),
+        Decision::Reading(_, Fault::Error(_) | Fault::Rejected(_)) => Some(false),
         Decision::Reading(..) => Some(true),
         _ => None,
     }
@@ -770,34 +753,17 @@ pub fn validate_routed(routed: Routed) -> Result<(), ::pgsid::CheckError> {
     }
 }
 
-const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
-const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
-
-/// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
-/// the one byte the server's validation of the text refuses is a NUL, which its message names.
-fn read_message(error: SqlError) -> String {
-    if error.state == CHARACTER_NOT_IN_REPERTOIRE && error.message.is_empty() {
-        return "invalid byte sequence for encoding \"UTF8\": 0x00".to_owned();
-    }
-    sql_error_message(error).message
-}
-
-/// The server converts text from the session's UTF8 client encoding before any input function
-/// reads it, refusing a NUL byte there as the text's wrap does. Characters beyond ASCII ahead of it
-/// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too: the text
-/// is then undecided.
+/// How the server converts a text from the session's UTF8 client encoding before any input function
+/// reads it, where that refuses the text or an encoding not known decides it. Text beyond ASCII
+/// under a known encoding other than UTF8 is left unsupported by the evaluator.
 fn encoding_refusal(settings: &::pgsid::Settings, value: &str) -> Option<TextValue> {
-    let server_utf8 = match settings.server_encoding {
-        Some(::pgsid::ServerEncoding::Utf8) => true,
-        Some(::pgsid::ServerEncoding::SqlAscii) => return encoded_refusal(value, false),
-        Some(::pgsid::ServerEncoding::Latin1) => return encoded_refusal(value, true),
-        None => false,
-    };
-    let converted = match value.find('\0') {
-        Some(nul) => &value[..nul],
-        None => value,
-    };
-    (!server_utf8 && !converted.is_ascii()).then_some(TextValue::Unknown)
+    match ::pgsid::wrap::conversion(value, settings.server_encoding) {
+        TextConversion::Refused(error) => Some(TextValue::Error(error)),
+        TextConversion::Unknown => Some(TextValue::Unknown),
+        TextConversion::Converted => (settings.server_encoding != Some(::pgsid::ServerEncoding::Utf8)
+            && !value.is_ascii())
+        .then_some(TextValue::Unimplemented),
+    }
 }
 
 /// A given text's reading: undecided only where the server encoding decides its conversion.
@@ -824,47 +790,18 @@ pub fn refcursor_text(settings: &::pgsid::Settings, value: &str) -> TextValue {
         .unwrap_or_else(|| make_refcursor_text_value(value))
 }
 
-/// Text conversion under SQL_ASCII or LATIN1. NUL bytes fail with 22021; under LATIN1 characters
-/// past U+00FF fail with 22P05; valid non-ASCII text is accepted by conversion and left
-/// unsupported by the evaluator.
-fn encoded_refusal(value: &str, latin1: bool) -> Option<TextValue> {
-    if !latin1 {
-        if value.contains('\0') {
-            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
-        }
-        return (!value.is_ascii()).then_some(TextValue::Unimplemented);
-    }
-    let mut non_ascii = false;
-    for character in value.chars() {
-        if character == '\0' {
-            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
-        }
-        if (character as u32) > 0xff {
-            return Some(TextValue::Error(make_sql_error(UNTRANSLATABLE_CHARACTER)));
-        }
-        if (character as u32) >= 0x80 {
-            non_ascii = true;
-        }
-    }
-    non_ascii.then_some(TextValue::Unimplemented)
-}
-
 fn latin1_server(settings: &::pgsid::Settings) -> bool {
     settings.server_encoding == Some(::pgsid::ServerEncoding::Latin1)
 }
 
-/// Under LATIN1, the first untranslatable character (> U+00FF) ahead of any NUL byte, carrying the
-/// character so reading_result formats the exact UTF-8 hex byte sequence.
+const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
+
+/// The refusal of a character LATIN1 has no byte for, ahead of any NUL byte.
 pub fn latin1_fault(value: &str) -> Option<Fault> {
-    for character in value.chars() {
-        if character == '\0' {
-            return None;
-        }
-        if (character as u32) > 0xff {
-            return Some(Fault::Untranslatable(character));
-        }
+    match ::pgsid::wrap::conversion(value, Some(::pgsid::ServerEncoding::Latin1)) {
+        TextConversion::Refused(error) if error.state == UNTRANSLATABLE_CHARACTER => Some(Fault::Error(error)),
+        _ => None,
     }
-    None
 }
 pub fn latin1_text_fault<T>(
     settings: &::pgsid::Settings,

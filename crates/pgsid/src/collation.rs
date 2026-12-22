@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::{DefaultCollation, DefaultCtype, RegexCharacterProfile};
+use crate::{DefaultCollation, DefaultCtype, RegexCharacterProfile, Settings};
 
 /// A collation: its name, whether it is the database's default, whether it is deterministic, and
 /// its order, its character type and its regular expressions' character profile, each absent
@@ -21,6 +21,18 @@ impl Collation {
     pub const C: Self = Self::c_named("C");
     /// `C` under its other name.
     pub const POSIX: Self = Self::c_named("POSIX");
+
+    /// The database's default collation, with those of its parts the settings have.
+    pub(crate) fn database(settings: &Settings) -> Self {
+        Self {
+            name: Cow::Borrowed("default"),
+            is_default: true,
+            deterministic: true,
+            order: settings.default_collation,
+            character_type: settings.default_ctype,
+            regex_character_profile: settings.regex_character_profile.clone(),
+        }
+    }
 
     const fn c_named(name: &'static str) -> Self {
         Self {

@@ -1,18 +1,18 @@
 //! Each type's value as the evaluator holds it, from the public value. A wrap converts and does
-//! not parse; the text family's is the one that can refuse, since a Rust string can hold a NUL
+//! not parse; that of a string is the one that can refuse, since a Rust string can hold a NUL
 //! character, which PostgreSQL text cannot.
 
 use pgsid_check_evaluator::checkruntime::{
-    make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
+    convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
-    make_sql_error_message, make_text_value, make_xid8_bits, make_xid_value, BoolValue,
+    make_text_value, make_xid8_bits, make_xid_value, BoolValue,
     ByteaValue, CidValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, OidValue,
-    TextValue, UuidValue, Xid8Value, XidValue,
+    TextConversion, TextValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
+    TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
-use crate::{Cid, Oid, Uuid, Xid, Xid8};
-
-const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
+use crate::text_arguments::TextArgument;
+use crate::{Cid, Oid, ServerEncoding, Uuid, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -53,20 +53,41 @@ pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())
 }
 
-// The server refuses a NUL as it converts a parameter's text from the client's UTF8 encoding,
-// before any input function reads it, with this error.
-fn nul_refusal(value: &str) -> Option<TextValue> {
-    value.contains('\0').then(|| {
-        TextValue::Error(make_sql_error_message(
-            CHARACTER_NOT_IN_REPERTOIRE,
-            "invalid byte sequence for encoding \"UTF8\": 0x00",
-        ))
-    })
+/// A string as the server converts it from UTF8 to its encoding, which `TextConversion` says what
+/// becomes of. Every encoding keeps ASCII but for a NUL, so such a string is not read.
+pub fn conversion(value: &str, encoding: Option<ServerEncoding>) -> TextConversion {
+    if value.bytes().all(|byte| byte != 0 && byte.is_ascii()) {
+        return TextConversion::Converted;
+    }
+    convert_client_text(value.as_bytes().to_vec(), encoding_argument(encoding))
+}
+
+/// The server's encoding as the evaluator takes it.
+pub fn encoding_argument(encoding: Option<ServerEncoding>) -> i32 {
+    match encoding {
+        None => TEXT_ENCODING_UNKNOWN,
+        Some(ServerEncoding::Utf8) => TEXT_ENCODING_UTF8,
+        Some(ServerEncoding::SqlAscii) => TEXT_ENCODING_SQL_ASCII,
+        Some(ServerEncoding::Latin1) => TEXT_ENCODING_LATIN1,
+    }
+}
+
+// The server refuses a NUL whatever its encoding, which UTF8 stands for here: what else it
+// refuses, the encoding decides.
+fn refused(value: &str) -> Option<TextValue> {
+    match conversion(value, Some(ServerEncoding::Utf8)) {
+        TextConversion::Refused(error) => Some(TextValue::Error(error)),
+        _ => None,
+    }
 }
 /// `text`, `varchar` and `bpchar`.
 pub fn text(value: &str) -> TextValue {
-    nul_refusal(value).unwrap_or_else(|| make_text_value(value))
+    refused(value).unwrap_or_else(|| make_text_value(value))
 }
 pub fn name(value: &str) -> TextValue {
-    nul_refusal(value).unwrap_or_else(|| make_name_text_value(value))
+    refused(value).unwrap_or_else(|| make_name_text_value(value))
+}
+/// A value of any of the four types, which its constructor checked.
+pub fn text_value(value: &impl TextArgument) -> TextValue {
+    make_text_value(value.string())
 }

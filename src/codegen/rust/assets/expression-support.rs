@@ -39,7 +39,7 @@ fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_t
                 code.insert(0, char::from_digit(state % 36, 36).unwrap_or('0').to_ascii_uppercase());
                 state /= 36;
             }
-            return Err(ExpressionError::Sql(SqlError::new(code, expression_message(error))));
+            return Err(ExpressionError::Sql(SqlError::new(code, ::pgsid::evaluator::checkruntime::sql_error_message(error).message)));
         }
         ::pgsid::evaluator::checkruntime::ByteaValue::Unimplemented => {
             ::pgsid::unanswered(name, "The evaluator does not implement the behaviour the value needs.", &[], None)
@@ -65,18 +65,6 @@ fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_t
         }
     };
     V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
-}
-
-const EXPRESSION_CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
-
-// The server's message for an error, where the error's SQLSTATE says what it names. Only receiving
-// a parameter's text raises this one, and that text is a Rust string, valid UTF-8, so the one byte
-// the server's validation of it refuses is a NUL. Any other error takes its SQLSTATE's message.
-fn expression_message(error: ::pgsid::evaluator::checkruntime::SqlError) -> String {
-    if error.state == EXPRESSION_CHARACTER_NOT_IN_REPERTOIRE {
-        return "invalid byte sequence for encoding \"UTF8\": 0x00".to_owned();
-    }
-    ::pgsid::evaluator::checkruntime::sql_error_message(error).message.to_owned()
 }
 
 fn expression_read(name: &str, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32, absent: impl FnOnce() -> Vec<&'static str>) -> Result<(), ExpressionError> {

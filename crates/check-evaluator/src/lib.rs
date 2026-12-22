@@ -36,6 +36,7 @@ pub mod checkruntime {
     include!("bit.rs");
     include!("hash.rs");
     include!("text_builder.rs");
+    include!("text_encoding.rs");
     include!(concat!(env!("OUT_DIR"), "/unicode-tables.rs"));
     include!("unicode.rs");
     include!("date.rs");

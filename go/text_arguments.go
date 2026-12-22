@@ -1,0 +1,94 @@
+package pgsid
+
+// TextArgument is a value of one of the text types: Text, Varchar, Bpchar or Name. What a function
+// of text reads of its arguments beside their strings is their one encoding, and the collation
+// PostgreSQL would derive for the call. A NULL carries neither, so a caller gives the values
+// present; of none, there is nothing to settle.
+type TextArgument interface {
+	String() string
+	Encoding() ServerEncoding
+	Collation() Collation
+	isTextArgument()
+}
+
+// ArgumentEncoding is the encoding of a call's values, and false where it has none. It panics where
+// they have two: values of two servers are no arguments of one call. It is for generated code.
+func ArgumentEncoding(function string, values ...TextArgument) (ServerEncoding, bool) {
+	if len(values) == 0 {
+		return 0, false
+	}
+	first := values[0].Encoding()
+	for _, value := range values {
+		if !value.Encoding().Valid() {
+			panic(UnansweredError{Function: function, Reason: "An argument is a text value no constructor made."})
+		}
+		if value.Encoding() != first {
+			panic(UnansweredError{Function: function, Reason: "Its arguments are text of two encodings, " + first.String() + " and " + value.Encoding().String() + "."})
+		}
+	}
+	return first, true
+}
+
+// ArgumentCollation is the collation of a call that reads it, as PostgreSQL derives it from
+// columns, and false where the call has no value: the database's default gives way to another. It
+// panics where two others conflict, with the *SQLError the function raises, which names what the
+// function reads the collation for, such as "string comparison". It is for generated code.
+func ArgumentCollation(purpose string, values ...TextArgument) (Collation, bool) {
+	var derived Collation
+	for index, value := range values {
+		given := value.Collation()
+		switch {
+		case index == 0 || derived.IsDefault() && !given.IsDefault():
+			derived = given
+		case !given.IsDefault() && given.Name() != derived.Name():
+			panic(NewSQLError("42P22", "could not determine which collation to use for "+purpose))
+		}
+	}
+	return derived, len(values) > 0
+}
+
+// CollationOrder is the order a function reads. It panics where the collation lacks it, naming it.
+// It is for generated code, as are CollationCharacterType and CollationRegexCharacterProfile.
+func CollationOrder(function string, collation Collation) DefaultCollation {
+	return collationPart(function, collation, collation.parts.Order, "order", "defaultCollation")
+}
+
+// CollationCharacterType is the character type a function reads.
+func CollationCharacterType(function string, collation Collation) DefaultCtype {
+	return collationPart(function, collation, collation.parts.CharacterType, "character type", "defaultCtype")
+}
+
+// CollationRegexCharacterProfile is the character profile a function reads.
+func CollationRegexCharacterProfile(function string, collation Collation) RegexCharacterProfile {
+	return collationPart(function, collation, collation.parts.RegexCharacterProfile, "regex character profile", "regexCharacterProfile")
+}
+
+func collationPart[T interface{ Valid() bool }](function string, collation Collation, value Null[T], part, setting string) T {
+	if value.Valid && value.V.Valid() {
+		return value.V
+	}
+	if collation.IsDefault() {
+		panic(UnansweredError{Function: function, Reason: "The " + part + " of the database's default collation is not known.", Settings: []string{setting}})
+	}
+	panic(UnansweredError{Function: function, Reason: "The collation's " + part + " is not implemented.", Collation: collation.Name(), CollationPart: part})
+}
+
+// databaseCollation is the database's default collation, with those of its parts the settings have.
+func databaseCollation(settings Settings) Collation {
+	return Collation{parts: CollationParts{
+		Name:                  "default",
+		Default:               true,
+		Deterministic:         true,
+		Order:                 presentSetting(settings.DefaultCollation),
+		CharacterType:         presentSetting(settings.DefaultCtype),
+		RegexCharacterProfile: presentSetting(settings.RegexCharacterProfile),
+	}}
+}
+
+// presentSetting is a setting, absent where it holds no value it can have.
+func presentSetting[T interface{ Valid() bool }](setting Null[T]) Null[T] {
+	if setting.Valid && setting.V.Valid() {
+		return setting
+	}
+	return Null[T]{}
+}

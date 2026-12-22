@@ -2,6 +2,7 @@
 import type { Settings as _CheckSettings } from "@pgsid/runtime/settings";
 import * as _checkRust from "./evaluations.js";
 import * as _checkRustRuntime_values from "@pgsid/runtime/internal/evaluator/checkruntime/values";
+import * as _checkRustText from "@pgsid/runtime/internal/text-encoding";
 import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
 export type CheckFailure = {
     readonly kind: "sql";
@@ -352,37 +353,16 @@ export function checkRustInt8(row: object, name: string): _checkRust.Int8Value |
     return _checkRust.makeInt8Value(input.value);
 }
 function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, serverEncoding: boolean | "SQL_ASCII" | "LATIN1"): CheckReadFault | undefined {
-    if (serverEncoding === "SQL_ASCII" || serverEncoding === "LATIN1") {
-        const nul = value.indexOf(String.fromCharCode(0));
-        const beyond = /[^\u0000-\u007f]/u.test(nul < 0 ? value : value.slice(0, nul));
-        if (!clientUtf8)
-            return beyond || nul >= 0 ? checkRustEncodingFault(name, false, true) : undefined;
-        if (serverEncoding === "LATIN1") {
-            let hasNonAscii = false;
-            for (let i = 0; i < value.length; i++) {
-                const cp = value.codePointAt(i)!;
-                if (cp === 0)
-                    return checkRustSqlFault("22021", "invalid byte sequence for encoding \"UTF8\": 0x00");
-                if (cp > 255) {
-                    const bytes = cp <= 2047 ? [192 | (cp >> 6), 128 | (cp & 63)] : cp <= 65535 ? [224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63)] : [240 | (cp >> 18), 128 | ((cp >> 12) & 63), 128 | ((cp >> 6) & 63), 128 | (cp & 63)];
-                    return checkRustSqlFault("22P05", "character with byte sequence " + bytes.map(b => "0x" + b.toString(16).padStart(2, "0")).join(" ") + " in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"");
-                }
-                if (cp >= 128)
-                    hasNonAscii = true;
-                if (cp > 65535)
-                    i++;
-            }
-            return hasNonAscii ? new CheckReadFault({ kind: "unsupported", message: "The evaluator does not evaluate non-ASCII text under server encoding LATIN1." }, name) : undefined;
-        }
-        if (nul >= 0)
-            return checkRustSqlFault("22021", "invalid byte sequence for encoding \"UTF8\": 0x00");
-        return beyond ? new CheckReadFault({ kind: "unsupported", message: "The evaluator does not evaluate non-ASCII text under server encoding SQL_ASCII." }, name) : undefined;
-    }
+    const refused = _checkRustText.encodedBytesRefusal(value, clientUtf8, serverEncoding);
+    if (refused)
+        return checkRustSqlFault(refused.code, refused.message);
     const nul = value.indexOf(String.fromCharCode(0));
     const beyond = /[^\u0000-\u007f]/u.test(nul < 0 ? value : value.slice(0, nul));
-    if ((beyond && !(clientUtf8 && serverEncoding)) || (nul >= 0 && !clientUtf8))
-        return checkRustEncodingFault(name, clientUtf8, serverEncoding || !beyond);
-    return nul < 0 ? undefined : checkRustSqlFault("22021", "invalid byte sequence for encoding \"UTF8\": 0x00");
+    if (refused === undefined)
+        return checkRustEncodingFault(name, clientUtf8, serverEncoding !== false || !beyond);
+    if (!beyond || typeof serverEncoding === "boolean")
+        return undefined;
+    return new CheckReadFault({ kind: "unsupported", message: "The evaluator does not evaluate non-ASCII text under server encoding " + serverEncoding + "." }, name);
 }
 function checkRustEncodingFault(name: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault {
     const waits = [...(clientUtf8 ? [] : ["clientEncoding"]), ...(serverUtf8 ? [] : ["serverEncoding"])];

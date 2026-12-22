@@ -104,6 +104,26 @@ network of the same parts, both on the standard library's address type. MAC
 addresses are their bytes, and a bit string is its bits. Each writes the text
 the server writes for it.
 
+## Text for functions
+
+A row's text is a plain string, and so is a parameter's. What a function of text
+answers turns on more than the string, so text, varchar, bpchar and name each
+have a type for a function's arguments, holding the string with the server's
+encoding and a collation in private fields. Its constructors take the settings
+and the string, one of them a collation too. The server's encoding must be among
+the settings, and a constructor panics without it. A string is refused with the
+server's SQLSTATE and message where the server would refuse to read it: one
+holding U+0000, or a character the server's encoding has no byte for. A value
+given no collation has the database's default, with those of its parts the
+settings give; a part they lack stops only a function that reads it. The types
+have no equality or order of their own, which are the collation's.
+
+A name's collation is C, and a string longer than the server's limit on an
+identifier is cut as the server cuts it, counting bytes in the server's encoding
+and ending at a character. The limit is needed only for a string that may pass
+it. A SQL_ASCII server cuts within a character, which leaves bytes no string
+holds, and the constructor panics there.
+
 ## Text-like values
 
 XML, jsonpath, text search vectors and queries, and ACL items are held as the

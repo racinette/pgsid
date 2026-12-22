@@ -7,6 +7,10 @@ include!("evaluator-values.rs");
 #[doc(hidden)]
 pub mod setting_arguments;
 
+/// What a function reads of its text arguments beside their strings, for generated code.
+#[doc(hidden)]
+pub mod text_arguments;
+
 /// The CHECK evaluator, for generated code.
 #[doc(hidden)]
 pub mod evaluator {

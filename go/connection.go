@@ -89,14 +89,7 @@ func (c *Connection) ServerVersion() (version int, ok bool) { return c.version.V
 
 // DefaultCollation is the database's default collation, whose parts that are gaps are not Valid.
 func (c *Connection) DefaultCollation() Collation {
-	return Collation{parts: CollationParts{
-		Name:                  "default",
-		Default:               true,
-		Deterministic:         true,
-		Order:                 c.settings.DefaultCollation,
-		CharacterType:         c.settings.DefaultCtype,
-		RegexCharacterProfile: c.settings.RegexCharacterProfile,
-	}}
+	return databaseCollation(c.settings)
 }
 
 // With is the same settings over another connection whose session has them, such as a transaction

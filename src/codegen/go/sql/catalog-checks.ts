@@ -3538,56 +3538,26 @@ func (*parameterUndecided) Error() string { return "the server's reading of the 
 
 // Where the server refuses a parameter's text as it converts it from the client's encoding.
 const goTextRefusalSource = `// checkTextRefusal is where the server refuses text it converts from the client's encoding before
-// any input function reads it: at a NUL byte or bytes that are no UTF-8 (22021), or under LATIN1
-// at a character past U+00FF (22P05), with the server's message naming the refused byte sequence.
-// Characters beyond ASCII ahead of a refused byte convert to the server encoding, which may refuse
-// one it lacks unless it is known; under a client encoding not known to be UTF8 they are other
-// characters, and a refused byte is named in another message. The session then decides the text,
-// and the message names the encodings it depends on.
+// any input function reads it, with the server's error. Characters beyond ASCII ahead of a refused
+// byte convert to the server encoding, which may refuse one it lacks unless it is known; under a
+// client encoding not known to be UTF8 they are other characters, and a refused byte is named in
+// another message. The session then decides the text, and the message names the encodings it
+// depends on.
 func checkTextRefusal(value string, settings pgsid.Settings) (code, message string, decided bool) {
-  clientUtf8 := pgsid.ClientUTF8Argument(settings)
-  serverEncoding := pgsid.CheckServerEncodingName(settings)
-  refused := -1
-  untranslatable := -1
-  untranslatableWidth := 0
-  beyond := false
-  for index := 0; index < len(value); {
-    character, width := utf8.DecodeRuneInString(value[index:])
-    if character == 0 || character == utf8.RuneError && width == 1 { refused = index; break }
-    if character >= utf8.RuneSelf {
-      beyond = true
-      if serverEncoding == "LATIN1" && character > 0xff {
-        untranslatable = index
-        untranslatableWidth = width
-        break
-      }
+  if !pgsid.ClientUTF8Argument(settings) {
+    for index, character := range value {
+      if character != 0 && character < utf8.RuneSelf { continue }
+      _, width := utf8.DecodeRuneInString(value[index:])
+      beyond := character != 0 && (character != utf8.RuneError || width > 1)
+      if beyond && !pgsid.ServerKnownArgument(settings) { return "", checkBothEncodings, false }
+      return "", checkClientEncoding, false
     }
-    index += width
+    return "", "", true
   }
-  serverDeclared := serverEncoding != ""
-  switch {
-  case beyond && !clientUtf8 && !serverDeclared: return "", checkBothEncodings, false
-  case beyond && !clientUtf8, refused >= 0 && !clientUtf8: return "", checkClientEncoding, false
-  case beyond && !serverDeclared: return "", checkServerEncoding, false
-  case untranslatable >= 0:
-    message = "character with byte sequence"
-    for _, part := range []byte(value[untranslatable : untranslatable+untranslatableWidth]) {
-      message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
-    }
-    return "22P05", message + " in encoding \\"UTF8\\" has no equivalent in encoding \\"LATIN1\\"", true
-  case refused < 0: return "", "", true
-  }
-  lead, width := value[refused], 1
-  switch {
-  case lead&0xe0 == 0xc0: width = 2
-  case lead&0xf0 == 0xe0: width = 3
-  case lead&0xf8 == 0xf0: width = 4
-  }
-  message = "invalid byte sequence for encoding \\"UTF8\\":"
-  for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
-    message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
-  }
-  return "22021", message, true
+  refused, decided := pgsid.TextRefusal(value, settings)
+  if !decided { return "", checkServerEncoding, false }
+  if refused == nil { return "", "", true }
+  return refused.SQLState(), refused.Message(), true
 }
 `
 

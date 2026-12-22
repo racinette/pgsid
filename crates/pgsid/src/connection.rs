@@ -76,14 +76,7 @@ pub(crate) struct Known {
 impl Known {
     /// The database's default collation, whose parts that are gaps are absent.
     pub fn default_collation(&self) -> Collation {
-        Collation {
-            name: "default".into(),
-            is_default: true,
-            deterministic: true,
-            order: self.settings.default_collation,
-            character_type: self.settings.default_ctype,
-            regex_character_profile: self.settings.regex_character_profile.clone(),
-        }
+        Collation::database(&self.settings)
     }
 }
 

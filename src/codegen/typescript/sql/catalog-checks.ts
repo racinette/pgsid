@@ -2343,7 +2343,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      ['_checkRustOperations', '_checkRustRuntime', '_checkRustUuid'].includes(node.expression.text)
+      ['_checkRustOperations', '_checkRustRuntime', '_checkRustText', '_checkRustUuid'].includes(
+        node.expression.text,
+      )
     )
       runtimeModules.add(node.expression.text)
     ts.forEachChild(node, collectModules)
@@ -2773,11 +2775,13 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createStringLiteral(options.rustModuleSpecifier ?? './checks-rust/checks.js'),
           ),
           // The evaluator's constructors and input functions, which converters call as
-          // PostgreSQL's input does, and the runtime's uuid, whose payload a uuid's adapter reads.
+          // PostgreSQL's input does, the runtime's conversion of text to the server's encoding,
+          // and its uuid, whose payload a uuid's adapter reads.
           ...(
             [
               ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
               ['_checkRustRuntime', typescriptEvaluatorModule('checkruntime/runtime.ts')],
+              ['_checkRustText', typescriptRuntimeHelpersModule('text-encoding')],
               ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
             ] as const
           )
@@ -3542,51 +3546,16 @@ function checkRustInt8(row: object, name: string): _checkRust.Int8Value | CheckR
   return _checkRust.makeInt8Value(input.value)
 }
 // The server converts the text a driver sends from the client's encoding before any input function
-// reads it, and refuses a NUL byte there. Under a UTF8 client the bytes are the string's UTF-8: a
-// NUL is refused with this message, and characters beyond ASCII ahead of it convert to the server
-// encoding first, which may refuse one it lacks unless it is UTF8 too. Under another client
-// encoding those bytes are other characters, and a NUL is named in another message. Where the
-// encodings decide the text, its reading is undecided, naming the settings that would decide it.
+// reads it, and refuses some there. Where the encodings decide the text, its reading is undecided,
+// naming the settings that would decide it.
 function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): CheckReadFault | undefined {
-  if (serverEncoding === 'SQL_ASCII' || serverEncoding === 'LATIN1') {
-    const nul = value.indexOf(String.fromCharCode(0))
-    const beyond = /[^\\u0000-\\u007f]/u.test(nul < 0 ? value : value.slice(0, nul))
-    if (!clientUtf8) return beyond || nul >= 0 ? checkRustEncodingFault(name, false, true) : undefined
-    if (serverEncoding === 'LATIN1') {
-      let hasNonAscii = false
-      for (let i = 0; i < value.length; i++) {
-        const cp = value.codePointAt(i)!
-        if (cp === 0) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
-        if (cp > 0xff) {
-          const bytes =
-            cp <= 0x7ff
-              ? [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)]
-              : cp <= 0xffff
-                ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
-                : [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
-          return checkRustSqlFault(
-            '22P05',
-            'character with byte sequence ' +
-              bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(' ') +
-              ' in encoding "UTF8" has no equivalent in encoding "LATIN1"',
-          )
-        }
-        if (cp >= 0x80) hasNonAscii = true
-        if (cp > 0xffff) i++
-      }
-      return hasNonAscii
-        ? new CheckReadFault({ kind: 'unsupported', message: 'The evaluator does not evaluate non-ASCII text under server encoding LATIN1.' }, name)
-        : undefined
-    }
-    if (nul >= 0) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
-    return beyond
-      ? new CheckReadFault({ kind: 'unsupported', message: 'The evaluator does not evaluate non-ASCII text under server encoding SQL_ASCII.' }, name)
-      : undefined
-  }
+  const refused = _checkRustText.encodedBytesRefusal(value, clientUtf8, serverEncoding)
+  if (refused) return checkRustSqlFault(refused.code, refused.message)
   const nul = value.indexOf(String.fromCharCode(0))
   const beyond = /[^\\u0000-\\u007f]/u.test(nul < 0 ? value : value.slice(0, nul))
-  if ((beyond && !(clientUtf8 && serverEncoding)) || (nul >= 0 && !clientUtf8)) return checkRustEncodingFault(name, clientUtf8, serverEncoding || !beyond)
-  return nul < 0 ? undefined : checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
+  if (refused === undefined) return checkRustEncodingFault(name, clientUtf8, serverEncoding !== false || !beyond)
+  if (!beyond || typeof serverEncoding === 'boolean') return undefined
+  return new CheckReadFault({ kind: 'unsupported', message: 'The evaluator does not evaluate non-ASCII text under server encoding ' + serverEncoding + '.' }, name)
 }
 // A reading the client and server encodings decide, waiting on the ones not known to be UTF8 that
 // would decide it.

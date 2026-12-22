@@ -15,7 +15,11 @@ buildTypescriptRuntime()
 type Loaded = any
 const load = async (path: string): Promise<Loaded> =>
   import(pathToFileURL(join(repository, 'packages/runtime/dist', path)).href)
-const { pg } = await load('index.js')
+const { pg, settings } = await load('index.js')
+const utf8 = {
+  serverEncoding: settings.serverEncoding.must('UTF8'),
+  maxIdentifierBytes: settings.maxIdentifierBytes.must(63),
+}
 const codecs = await load('codecs.js')
 const wraps = await load('wraps.js')
 
@@ -108,18 +112,14 @@ describe('the typed value', () => {
 
   it('is given directly by the types that cannot refuse, which check nothing', () => {
     for (const [value, type] of [
-      [pg.varchar('a'), 'varchar'],
       [pg.float8(1.5), 'float8'],
       [pg.bool(true), 'bool'],
-      [pg.text('a\u0000b'), 'text'],
-      [pg.name('n'), 'name'],
-      [pg.bpchar('b '), 'bpchar'],
     ] as const)
       expect([value instanceof pg.Typed, value.type]).toEqual([true, type])
   })
 
   it('has a class for each type, which nothing else constructs', () => {
-    const classes = [pg.int2.must(1), pg.int4.must(1), pg.text('a'), pg.oid.must(1)].map(
+    const classes = [pg.int2.must(1), pg.int4.must(1), pg.text.must(utf8, 'a'), pg.oid.must(1)].map(
       (value) => Object.getPrototypeOf(value) as object,
     )
     expect(new Set(classes).size).toBe(4)
@@ -130,7 +130,7 @@ describe('the typed value', () => {
   it('is sent as the value it holds, and its NULL as NULL', () => {
     expect(codecs.encodeInt4(pg.int4.must(7), 'n')).toBe('7')
     expect(codecs.encodeInt4(pg.int4.null, 'n')).toBe(null)
-    expect(codecs.encodeText(pg.text('a'), 't')).toBe('a')
+    expect(codecs.encodeText(pg.text.must(utf8, 'a'), 't')).toBe('a')
     expect(codecs.encodeXid8(pg.xid8.must(18446744073709551615n), 'x')).toBe('18446744073709551615')
   })
 })
@@ -160,7 +160,7 @@ describe('the compiler', () => {
     const file = join(scratch, 'types.ts')
     writeFileSync(
       file,
-      `import { pg } from ${JSON.stringify(join(repository, 'packages/runtime/dist/index.js'))}
+      `import { pg, type Settings } from ${JSON.stringify(join(repository, 'packages/runtime/dist/index.js'))}
 declare const int2: pg.Int2
 declare const int4: pg.Int4
 declare const oid: pg.Oid
@@ -198,11 +198,16 @@ int4Parameter(pg.int2.must(5))
 // @ts-expect-error A typed int8 is no int4 parameter.
 int4Parameter(pg.int8.must(5n))
 const result: { ok: true; value: pg.Typed<'int2', pg.Int2> } | { ok: false } = pg.int2(1)
-const typedText: pg.Typed<'text', string> = pg.text('a')
-const varchar: pg.Typed<'varchar', string> = pg.varchar('a')
+declare const settings: Settings
+const typedText: pg.Typed<'text', string> = pg.text.must(settings, 'a')
+const varchar: pg.Typed<'varchar', string> = pg.varchar.must(settings, 'a')
+// @ts-expect-error The constructor takes no null.
+pg.text(settings, null)
+// @ts-expect-error A typed text of another's making carries no encoding and no collation.
+const bare: pg.Text = pg.text.null
 // @ts-expect-error A typed varchar is no typed text.
 const notText: pg.Typed<'text', string> = varchar
-void [a, b, c, d, e, f, g, h, result, typedText, notText]
+void [a, b, c, d, e, f, g, h, result, typedText, notText, bare]
 `,
     )
     const program = ts.createProgram([file], {
@@ -311,7 +316,12 @@ describe('a round trip through the server', () => {
         if (value instanceof Uint8Array)
           expect(await roundTrip(type, encode, decode, value)).toEqual(value)
         else {
-          const typed = typeObject.must ? typeObject.must(value) : typeObject(value)
+          const typed =
+            type === 'text' || type === 'name'
+              ? pg[type].must(utf8, value as string)
+              : typeObject.must
+                ? typeObject.must(value)
+                : typeObject(value)
           expect(Object.is(await roundTrip(type, encode, decode, typed), value)).toBe(true)
         }
       }

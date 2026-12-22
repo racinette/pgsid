@@ -4,7 +4,7 @@
 //! keeps those its server reported and the application gave.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::fmt;
 
 /// Says that a value is not one a setting can have.
@@ -365,15 +365,46 @@ fn decimal_text(values: &[u32]) -> String {
 /// run of characters its first, its last and the classes it is in, the runs covering every code
 /// point in order; and for each character with another case, the character, its lower case and
 /// its upper case, in the characters' order.
+#[derive(Debug, Clone)]
+pub struct RegexCharacterProfile(Held);
+
+// A profile given at run time is shared by its copies, one of which each text value holds.
+#[derive(Debug, Clone)]
+enum Held {
+    Declared(Profile),
+    Given(Arc<Profile>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RegexCharacterProfile {
+struct Profile {
     ranges: Cow<'static, [u32]>,
     cases: Cow<'static, [u32]>,
     ranges_text: Written,
     cases_text: Written,
 }
 
+impl PartialEq for RegexCharacterProfile {
+    fn eq(&self, other: &Self) -> bool {
+        self.profile() == other.profile()
+    }
+}
+
+impl Eq for RegexCharacterProfile {}
+
+impl std::hash::Hash for RegexCharacterProfile {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.profile().hash(state);
+    }
+}
+
 impl RegexCharacterProfile {
+    fn profile(&self) -> &Profile {
+        match &self.0 {
+            Held::Declared(profile) => profile,
+            Held::Given(profile) => profile,
+        }
+    }
+
     const fn accepts(ranges: &[u32], cases: &[u32]) -> bool {
         const LAST: u32 = 0x10FFFF;
         if ranges.is_empty() || ranges.len() % 3 != 0 || cases.len() % 3 != 0 {
@@ -413,7 +444,12 @@ impl RegexCharacterProfile {
     ) -> Result<Self, SettingError> {
         let (ranges, cases) = (ranges.into(), cases.into());
         if Self::accepts(&ranges, &cases) {
-            Ok(Self { ranges, cases, ranges_text: Written::new(), cases_text: Written::new() })
+            Ok(Self(Held::Given(Arc::new(Profile {
+                ranges,
+                cases,
+                ranges_text: Written::new(),
+                cases_text: Written::new(),
+            }))))
         } else {
             Err(REGEX_CHARACTER_PROFILE)
         }
@@ -425,32 +461,32 @@ impl RegexCharacterProfile {
         if !Self::accepts(ranges, cases) {
             panic!("pgsid: RegexCharacterProfile must be class ranges that cover every code point in order, and case mappings in order of their characters");
         }
-        Self {
+        Self(Held::Declared(Profile {
             ranges: Cow::Borrowed(ranges),
             cases: Cow::Borrowed(cases),
             ranges_text: Written::new(),
             cases_text: Written::new(),
-        }
+        }))
     }
 
     /// The ranges as an expression reads them.
     #[doc(hidden)]
     pub fn ranges_text(&self) -> &str {
-        self.ranges_text.0.get_or_init(|| decimal_text(&self.ranges))
+        self.profile().ranges_text.0.get_or_init(|| decimal_text(self.ranges()))
     }
 
     /// The case mappings as an expression reads them.
     #[doc(hidden)]
     pub fn cases_text(&self) -> &str {
-        self.cases_text.0.get_or_init(|| decimal_text(&self.cases))
+        self.profile().cases_text.0.get_or_init(|| decimal_text(self.cases()))
     }
 
     pub fn ranges(&self) -> &[u32] {
-        &self.ranges
+        &self.profile().ranges
     }
 
     pub fn cases(&self) -> &[u32] {
-        &self.cases
+        &self.profile().cases
     }
 }
 

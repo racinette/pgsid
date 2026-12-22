@@ -37,6 +37,7 @@
         "check-evaluator/src/bit.rs",
         "check-evaluator/src/hash.rs",
         "check-evaluator/src/text_builder.rs",
+        "check-evaluator/src/text_encoding.rs",
         {
           "generated": "unicode_tables.rs"
         },

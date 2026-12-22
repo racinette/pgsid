@@ -176,6 +176,15 @@ describe('the modules of the package that need no evaluation', () => {
 })
 
 const groups = ['boolean', 'integers', 'floats', 'text', 'bytes', 'identifiers']
+// What a text value is made with: the conversion to the server's encoding, the settings that give
+// it and the collation, and the error of one that is missing.
+const textOwn = [
+  'pg/collation.js',
+  'settings.js',
+  'text-arguments.js',
+  'text-encoding.js',
+  'unanswered.js',
+]
 
 describe('the native values', () => {
   // A group's own modules: the group, the typed value's class, and for a group whose constructor
@@ -195,8 +204,8 @@ describe('the native values', () => {
           (path) =>
             !['pg/typed.js', 'pg/refusal.js', 'queryable.js', `pg/${group}.js`].includes(path),
         ),
-      ).toEqual([])
-      const named = [`pg/${group}.js`, 'pg/refusal.js'].flatMap((path) =>
+      ).toEqual(group === 'text' ? textOwn : [])
+      const named = [`pg/${group}.js`, 'pg/refusal.js', ...textOwn].flatMap((path) =>
         runtime.includes(path) ? evaluatorModules(imports(path)) : [],
       )
       const reached = graph.reaches(named)
@@ -207,17 +216,18 @@ describe('the native values', () => {
   )
 
   it('needs no evaluator for the types that cannot refuse', () => {
-    for (const group of ['boolean', 'text', 'bytes'])
+    for (const group of ['boolean', 'bytes'])
       expect(loaded(join(built, `pg/${group}.js`)).runtime).toEqual(
         [`pg/${group}.js`, 'pg/typed.js'].sort(),
       )
   })
 
-  it('are wrapped for the evaluator by a module that loads its values alone', () => {
+  it('are wrapped for the evaluator by a module that loads its values and the conversion of text alone', () => {
     const graph = moduleGraph()
     const { runtime } = loaded(join(built, 'wraps.js'))
-    const reached = graph.reaches(evaluatorModules(imports('wraps.js')))
-    expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual(['wraps.js'])
+    const own = ['pg/refusal.js', 'queryable.js', 'text-encoding.js', 'wraps.js']
+    const reached = graph.reaches(own.flatMap((path) => evaluatorModules(imports(path))))
+    expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual(own)
     expect(evaluatorModules(runtime).filter((path) => !reached.has(path))).toEqual([])
     expect(evaluatorModules(runtime).filter((path) => path.startsWith('pg_catalog/'))).toEqual([])
   })
@@ -234,15 +244,24 @@ describe('the native values', () => {
 
 describe('the uuid', () => {
   // The uuid's own modules: its public module, the module of its class with what generated code
-  // reads of it, the text wrap its constructor reads text through, and the typed NULL and refusal.
-  const own = ['pg/refusal.js', 'pg/typed.js', 'pg/uuid.js', 'queryable.js', 'uuid.js', 'wraps.js']
+  // reads of it, the text wrap its constructor reads text through with the conversion that makes,
+  // and the typed NULL and refusal.
+  const own = [
+    'pg/refusal.js',
+    'pg/typed.js',
+    'pg/uuid.js',
+    'queryable.js',
+    'text-encoding.js',
+    'uuid.js',
+    'wraps.js',
+  ]
 
   it('loads no native group, and of the evaluator what its functions reach', () => {
     const graph = moduleGraph()
     const { runtime } = loaded(join(built, 'pg/uuid.js'))
     for (const group of groups) expect(runtime).not.toContain(`pg/${group}.js`)
     expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual(own)
-    const named = ['uuid.js', 'wraps.js', 'pg/refusal.js'].flatMap((path) =>
+    const named = ['uuid.js', 'wraps.js', 'text-encoding.js', 'pg/refusal.js'].flatMap((path) =>
       evaluatorModules(imports(path)),
     )
     const reached = graph.reaches(named)

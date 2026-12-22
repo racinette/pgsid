@@ -43,7 +43,8 @@ setting names it.
 
 - `serverEncoding`: `UTF8`, `SQL_ASCII` or `LATIN1`. Text beyond ASCII is
   decided only when both this and `clientEncoding` are `UTF8`; hashes of such
-  text, identifier truncation and XML functions need it too.
+  text, identifier truncation and XML functions need it too, and no text value
+  for a function is made without it.
 - `clientEncoding`: `UTF8`. With `serverEncoding` as `UTF8` it decides text
   beyond ASCII; alone it decides text holding a NUL byte after only ASCII.
 - `defaultCollation`: `C`, the database's default collation. Text comparison

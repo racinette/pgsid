@@ -7,7 +7,6 @@
 const RECEIVE_DATETIME_VALUE_OUT_OF_RANGE: u32 = 3452552;
 const RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT: u32 = 3452553;
 const RECEIVE_NAME_TOO_LONG: u32 = 6819626;
-const RECEIVE_CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
 const RECEIVE_INTERNAL_ERROR: u32 = 56966976;
 const RECEIVE_STRING_DATA_LENGTH_MISMATCH: u32 = 3452622;
 const RECEIVE_STRING_DATA_RIGHT_TRUNCATION: u32 = 3452545;
@@ -24,72 +23,6 @@ const RECEIVE_VARBIT_MAX_LENGTH: i64 = 2147483640i64;
 // MaxAllocSize: the largest request palloc grants.
 const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 
-// pg_utf8_verifychar: the length of the valid character at index, or -1.
-fn receive_utf8_character(message: &ReceiveMessage, index: usize) -> i32 {
-    let lead = message.bytes[index] as i32;
-    if lead < 128 {
-        if lead == 0 {
-            return -1;
-        };
-        return 1;
-    };
-    let mut length: i32 = 1;
-    if lead / 32 == 6 {
-        length = 2;
-    } else if lead / 16 == 14 {
-        length = 3;
-    } else if lead / 8 == 30 {
-        length = 4;
-    };
-    let available = (message.bytes.len() - index) as i32;
-    if length > available {
-        return -1;
-    };
-    // pg_utf8_islegal, from the last byte back to the lead.
-    if length == 1 {
-        return -1;
-    };
-    if length == 4 {
-        let fourth = message.bytes[index + 3] as i32;
-        if fourth < 128 || fourth > 191 {
-            return -1;
-        };
-    };
-    if length >= 3 {
-        let third = message.bytes[index + 2] as i32;
-        if third < 128 || third > 191 {
-            return -1;
-        };
-    };
-    let second = message.bytes[index + 1] as i32;
-    if lead == 224 {
-        if second < 160 || second > 191 {
-            return -1;
-        };
-    } else if lead == 237 {
-        if second < 128 || second > 159 {
-            return -1;
-        };
-    } else if lead == 240 {
-        if second < 144 || second > 191 {
-            return -1;
-        };
-    } else if lead == 244 {
-        if second < 128 || second > 143 {
-            return -1;
-        };
-    } else if second < 128 || second > 191 {
-        return -1;
-    };
-    if lead >= 128 && lead < 194 {
-        return -1;
-    };
-    if lead > 244 {
-        return -1;
-    };
-    length
-}
-
 // pq_getmsgtext over the rest of the message: the client's bytes converted to the server
 // encoding. A UTF8 client and server only validate the bytes. Bytes beyond ASCII under any other
 // pair convert by tables of the deployment's encodings, which are not known here.
@@ -102,50 +35,16 @@ fn text_receive_context(input: ByteaValue, client_utf8: bool, server_utf8: bool)
         return TextValue::Null;
     };
     if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data);
         let mut output = String::new();
-        let mut index: usize = message.cursor;
-        while index < message.bytes.len() {
-            let lead = message.bytes[index] as i32;
+        let mut index: usize = 0;
+        while index < data.len() {
+            let lead = data[index] as i32;
             if (client_utf8 == false || server_utf8 == false) && (lead == 0 || lead >= 128) {
                 return text_unresolved(resolution_context(0));
             };
-            let length = receive_utf8_character(&message, index);
+            let length = utf8_character_length(&data, index);
             if length < 0 {
-                let mut mblen: usize = 1;
-                if lead >= 192 && lead < 224 {
-                    mblen = 2;
-                } else if lead >= 224 && lead < 240 {
-                    mblen = 3;
-                } else if lead >= 240 && lead < 248 {
-                    mblen = 4;
-                };
-                let mut hex = "invalid byte sequence for encoding \"UTF8\": ".to_owned();
-                let mut j: usize = 0;
-                while j < mblen && index + j < message.bytes.len() {
-                    if j > 0 {
-                        hex.push(' ');
-                    };
-                    let b = message.bytes[index + j] as i32;
-                    let hi = b / 16;
-                    let lo = b % 16;
-                    hex.push_str("0x");
-                    let mut hi_ch = char::from_u32((48 + hi) as u32).unwrap_or('0');
-                    if hi >= 10 {
-                        hi_ch = char::from_u32((87 + hi) as u32).unwrap_or('a');
-                    };
-                    let mut lo_ch = char::from_u32((48 + lo) as u32).unwrap_or('0');
-                    if lo >= 10 {
-                        lo_ch = char::from_u32((87 + lo) as u32).unwrap_or('a');
-                    };
-                    hex.push(hi_ch);
-                    hex.push(lo_ch);
-                    j += 1;
-                }
-                return TextValue::Error(make_sql_error_owned(
-                    RECEIVE_CHARACTER_NOT_IN_REPERTOIRE,
-                    hex,
-                ));
+                return TextValue::Error(invalid_byte_sequence(&data, index));
             };
             let mut code = lead;
             if length == 2 {
@@ -158,7 +57,7 @@ fn text_receive_context(input: ByteaValue, client_utf8: bool, server_utf8: bool)
             let mut position: usize = 1;
             let width = usize::try_from(length).unwrap_or(0);
             while position < width {
-                code = code * 64 + (message.bytes[index + position] as i32) % 64;
+                code = code * 64 + (data[index + position] as i32) % 64;
                 position += 1;
             }
             output.push(char::from_u32(code as u32).unwrap_or(' '));

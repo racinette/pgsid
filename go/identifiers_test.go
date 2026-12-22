@@ -102,7 +102,7 @@ func TestWrapsConvertAndTheTextWrapRefuses(t *testing.T) {
 		"\xe2\x82": `invalid byte sequence for encoding "UTF8": 0xe2 0x82`,
 	} {
 		for _, v := range []checkruntime.TextValue{WrapText(text), WrapName(text)} {
-			if v.Kind != checkruntime.TextValueError || v.Error.State != characterNotInRepertoire || v.Error.Message != message {
+			if v.Kind != checkruntime.TextValueError || v.Error.State != 3452617 || v.Error.Message != message {
 				t.Fatal(text, v)
 			}
 		}

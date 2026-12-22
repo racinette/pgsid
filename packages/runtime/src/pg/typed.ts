@@ -25,16 +25,18 @@ export const typedKey = Symbol.for('pgsid.typed')
  * A native value with its SQL type: what a function overloaded across native types reads its
  * type from, since a branded number is a number at run time. Each native type has a class of its
  * own deriving from this one; only its type object makes one, so a typed value holds a valid
- * value. It is frozen, and its members are its type and its value, null for a typed NULL.
+ * value. It is frozen, and its members are its type and its value, null for a typed NULL, and for
+ * text the encoding and the collation it carries.
  */
 export class Typed<Name extends string, V> {
   readonly type: Name
   readonly value: V
   declare private readonly typed: Name
-  protected constructor(token: symbol, type: Name, value: V) {
+  protected constructor(token: symbol, type: Name, value: V, carried?: object) {
     if (token !== making) throw new TypeError('A typed value is made by its type object')
     this.type = type
     this.value = value
+    Object.assign(this, carried)
     Object.freeze(this)
   }
 }

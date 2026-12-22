@@ -3,15 +3,14 @@ package pgsid
 import (
 	"bytes"
 	"math"
-	"unicode/utf8"
 
 	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 )
 
 // The Wrap functions give the evaluator its value of a type from the public value, and the Unwrap
 // functions the public value from the payload of the evaluator's. They are for generated code. A
-// wrap converts and does not parse; the text family's is the one that can refuse, since a Go
-// string can hold what PostgreSQL text cannot.
+// wrap converts and does not parse; that of a string is the one that can refuse, since a Go string
+// can hold what PostgreSQL text cannot.
 
 func WrapBool(value bool) checkruntime.BoolValue  { return checkruntime.MakeBoolValue(value) }
 func WrapInt2(value int16) checkruntime.Int2Value { return checkruntime.MakeInt2Value(int(value)) }
@@ -40,33 +39,14 @@ func WrapFloat8(value float64) checkruntime.Float8Value {
 	return checkruntime.MakeFloat8Bits(int64(math.Float64bits(value)))
 }
 
-const characterNotInRepertoire = 3452617
-
-// The server refuses a NUL, and bytes that are no UTF-8, as it converts a parameter's text from
-// the client's UTF8 encoding, before any input function reads it, naming the bytes refused.
+// The server refuses a NUL, and bytes that are no UTF-8, whatever its encoding, which UTF8 stands
+// for here: what else it refuses, the encoding decides.
 func textRefusal(value string) (checkruntime.TextValue, bool) {
-	for index := 0; index < len(value); {
-		character, width := utf8.DecodeRuneInString(value[index:])
-		if character != 0 && (character != utf8.RuneError || width != 1) {
-			index += width
-			continue
-		}
-		lead, length := value[index], 1
-		switch {
-		case lead&0xe0 == 0xc0:
-			length = 2
-		case lead&0xf0 == 0xe0:
-			length = 3
-		case lead&0xf8 == 0xf0:
-			length = 4
-		}
-		message := "invalid byte sequence for encoding \"UTF8\":"
-		for _, part := range []byte(value[index:min(index+length, len(value))]) {
-			message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
-		}
-		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlErrorMessage(characterNotInRepertoire, message)}, true
+	converted := convertText(value, ServerEncodingUTF8)
+	if converted.Kind != checkruntime.TextConversionRefused {
+		return checkruntime.TextValue{}, false
 	}
-	return checkruntime.TextValue{}, false
+	return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: converted.Refused}, true
 }
 
 // WrapText is the evaluator's value of text, varchar and bpchar.
@@ -83,6 +63,12 @@ func WrapName(value string) checkruntime.TextValue {
 		return refused
 	}
 	return checkruntime.MakeNameTextValue(value)
+}
+
+// WrapTextValue is the evaluator's value of one of any of the four types, which its constructor
+// checked.
+func WrapTextValue(value TextArgument) checkruntime.TextValue {
+	return checkruntime.MakeTextValue(value.String())
 }
 
 func UnwrapBool(payload bool) bool { return payload }

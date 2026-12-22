@@ -10,7 +10,6 @@ import {
   makeCidValue,
   makeNameTextValue,
   makeOidValue,
-  makeSqlErrorMessage,
   makeTextValue,
   makeXid8Bits,
   makeXidValue,
@@ -27,12 +26,14 @@ import {
   type Xid8Value,
   type XidValue,
 } from './evaluator/checkruntime/values.js'
+import { convertString } from './text-encoding.js'
+import type { TextArgument } from './text-arguments.js'
 import type { Cid, Float4, Int2, Int4, Int8, Oid, Xid, Xid8 } from './pg/typed.js'
 
 // Each native type's value as the evaluator holds it, from the plain value, and back. A wrap
-// converts a value its type already admits and parses nothing; the text wraps are the ones that
-// refuse, since a string can hold what PostgreSQL text cannot. Generated code reads a typed value's
-// own value before it wraps it.
+// converts a value its type already admits and parses nothing; the wraps of a string are the ones
+// that refuse, since a string can hold what PostgreSQL text cannot. Generated code reads a typed
+// value's own value before it wraps it.
 
 export const wrapBool = (value: boolean): BoolValue => makeBoolValue(value)
 export const wrapInt2 = (value: Int2): Int2Value => makeInt2Value(value)
@@ -50,38 +51,18 @@ export const wrapCid = (value: Cid): CidValue => makeCidValue(BigInt(value))
 // The evaluator holds the identifier's 64 bits as a signed integer.
 export const wrapXid8 = (value: Xid8): Xid8Value => makeXid8Bits(BigInt.asIntN(64, value))
 
-// The server refuses a NUL as it converts a parameter's text from UTF8, naming the bytes, and so
-// it would refuse the bytes a lone surrogate encodes to, which UTF-8 has no character for.
-function textRefusal(value: string): TextValue | undefined {
-  for (let index = 0; index < value.length; index++) {
-    const unit = value.charCodeAt(index)
-    if (unit === 0) return refused('0x00')
-    if (unit < 0xd800 || unit > 0xdfff) continue
-    const next = value.charCodeAt(index + 1)
-    if (unit <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      index++
-      continue
-    }
-    return refused(
-      [0xe0 | (unit >> 12), 0x80 | ((unit >> 6) & 0x3f), 0x80 | (unit & 0x3f)]
-        .map((byte) => '0x' + byte.toString(16))
-        .join(' '),
-    )
-  }
-  return undefined
+// The server refuses a NUL, and the bytes of a lone surrogate, whatever its encoding, which UTF8
+// stands for here: what else it refuses, the encoding decides.
+const refused = (value: string): TextValue | undefined => {
+  const converted = convertString(value, 'UTF8')
+  return converted.kind === 'Refused' ? { kind: 'Error', value: converted.value } : undefined
 }
-const characterNotInRepertoire = 3452617
-const refused = (bytes: string): TextValue => ({
-  kind: 'Error',
-  value: makeSqlErrorMessage(
-    characterNotInRepertoire,
-    'invalid byte sequence for encoding "UTF8": ' + bytes,
-  ),
-})
 
 // text, varchar and bpchar.
-export const wrapText = (value: string): TextValue => textRefusal(value) ?? makeTextValue(value)
-export const wrapName = (value: string): TextValue => textRefusal(value) ?? makeNameTextValue(value)
+export const wrapText = (value: string): TextValue => refused(value) ?? makeTextValue(value)
+export const wrapName = (value: string): TextValue => refused(value) ?? makeNameTextValue(value)
+// A value of any of the four, which its constructor checked.
+export const wrapTextValue = (value: TextArgument): TextValue => makeTextValue(value.value)
 
 export const unwrapBool = (payload: boolean): boolean => payload
 export const unwrapInt2 = (payload: number): Int2 => payload as Int2

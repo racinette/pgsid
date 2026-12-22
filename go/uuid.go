@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -99,11 +97,7 @@ func uuidResult(value checkruntime.UuidValue) (UUID, error) {
 	case checkruntime.UuidValueValue:
 		return UUID{value.Value}, nil
 	case checkruntime.UuidValueError:
-		code := strings.ToUpper(strconv.FormatInt(int64(value.Error.State), 36))
-		for len(code) < 5 {
-			code = "0" + code
-		}
-		return UUID{}, NewSQLError(code, checkruntime.SqlErrorMessage(value.Error).Message)
+		return UUID{}, refusal(value.Error)
 	}
 	panic("pgsid: the evaluator left a uuid constructor undecided")
 }

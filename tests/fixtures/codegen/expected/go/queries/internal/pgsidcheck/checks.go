@@ -1911,59 +1911,28 @@ func checkGivenNonNull[T any](present map[string]bool, column string, field chec
 	}
 }
 func checkTextRefusal(value string, settings pgsid.Settings) (code, message string, decided bool) {
-	clientUtf8 := pgsid.ClientUTF8Argument(settings)
-	serverEncoding := pgsid.CheckServerEncodingName(settings)
-	refused := -1
-	untranslatable := -1
-	untranslatableWidth := 0
-	beyond := false
-	for index := 0; index < len(value); {
-		character, width := utf8.DecodeRuneInString(value[index:])
-		if character == 0 || character == utf8.RuneError && width == 1 {
-			refused = index
-			break
-		}
-		if character >= utf8.RuneSelf {
-			beyond = true
-			if serverEncoding == "LATIN1" && character > 0xff {
-				untranslatable = index
-				untranslatableWidth = width
-				break
+	if !pgsid.ClientUTF8Argument(settings) {
+		for index, character := range value {
+			if character != 0 && character < utf8.RuneSelf {
+				continue
 			}
+			_, width := utf8.DecodeRuneInString(value[index:])
+			beyond := character != 0 && (character != utf8.RuneError || width > 1)
+			if beyond && !pgsid.ServerKnownArgument(settings) {
+				return "", checkBothEncodings, false
+			}
+			return "", checkClientEncoding, false
 		}
-		index += width
-	}
-	serverDeclared := serverEncoding != ""
-	switch {
-	case beyond && !clientUtf8 && !serverDeclared:
-		return "", checkBothEncodings, false
-	case beyond && !clientUtf8, refused >= 0 && !clientUtf8:
-		return "", checkClientEncoding, false
-	case beyond && !serverDeclared:
-		return "", checkServerEncoding, false
-	case untranslatable >= 0:
-		message = "character with byte sequence"
-		for _, part := range []byte(value[untranslatable : untranslatable+untranslatableWidth]) {
-			message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
-		}
-		return "22P05", message + " in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"", true
-	case refused < 0:
 		return "", "", true
 	}
-	lead, width := value[refused], 1
-	switch {
-	case lead&0xe0 == 0xc0:
-		width = 2
-	case lead&0xf0 == 0xe0:
-		width = 3
-	case lead&0xf8 == 0xf0:
-		width = 4
+	refused, decided := pgsid.TextRefusal(value, settings)
+	if !decided {
+		return "", checkServerEncoding, false
 	}
-	message = "invalid byte sequence for encoding \"UTF8\":"
-	for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
-		message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
+	if refused == nil {
+		return "", "", true
 	}
-	return "22021", message, true
+	return refused.SQLState(), refused.Message(), true
 }
 
 const (

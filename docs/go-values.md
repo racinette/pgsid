@@ -74,6 +74,21 @@ them as their text, the numbers separated by spaces, which the types' input
 and output functions read and write. A nil vector is the empty one, never
 NULL: a nullable column holds one in the null wrapper.
 
+## Text for functions
+
+What a function of text answers turns on more than the string, so text, varchar,
+bpchar and name each have a type for a function's arguments, holding the string
+with the server's encoding and a collation; rows and parameters keep the plain
+string. Its constructors take the settings, which must have the server's
+encoding or they panic, and the string, refused with the server's SQLSTATE and
+message where the server would refuse to read it: bytes that are no UTF-8, a
+NUL, or a character the server's encoding has no byte for. Without a collation
+of its own a value has the database's default, with those of its parts the
+settings give. A name's is C, and a name past the server's limit on an
+identifier is cut as the server cuts it, at the end of a character; it panics
+where that limit is not known and matters, and where a SQL_ASCII server cuts
+within a character. `==` does not compile on these types.
+
 ## Native values and identifiers
 
 The integer types, the two floats, booleans, the four text types and bytea are

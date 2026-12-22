@@ -12,59 +12,6 @@ export function encodeInvalid(name: string, type: string): never {
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
-// The server converts a parameter's text from the client's encoding before its type's input reads
-// it, and refuses a NUL byte or untranslatable character there: under a UTF8 client, the UTF-8 a
-// driver makes of the string, with PostgreSQL's message; null where nothing is refused. Characters
-// beyond ASCII ahead of any NUL convert to the server encoding: SQL_ASCII accepts valid UTF-8,
-// LATIN1 accepts U+0001..U+00FF and refuses U+0100+ with 22P05, and a server encoding not known
-// leaves it undecided (undefined).
-export function encodedBytesRefusal(
-  text: string | null,
-  clientUtf8: boolean,
-  serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1',
-): { readonly code: string; readonly message: string } | null | undefined {
-  if (text === null) return null
-  const nulByte = { code: '22021', message: 'invalid byte sequence for encoding "UTF8": 0x00' }
-  if (serverEncoding === 'SQL_ASCII' || serverEncoding === 'LATIN1') {
-    const nul = text.indexOf(String.fromCharCode(0))
-    if (!clientUtf8) return nul >= 0 || /[^\u0000-\u007f]/u.test(text) ? undefined : null
-    if (serverEncoding === 'SQL_ASCII') return nul < 0 ? null : nulByte
-    for (let i = 0; i < text.length; i++) {
-      const cp = text.codePointAt(i)!
-      if (cp === 0) return nulByte
-      if (cp > 0xff) {
-        const bytes =
-          cp <= 0x7ff
-            ? [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)]
-            : cp <= 0xffff
-              ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
-              : [
-                  0xf0 | (cp >> 18),
-                  0x80 | ((cp >> 12) & 0x3f),
-                  0x80 | ((cp >> 6) & 0x3f),
-                  0x80 | (cp & 0x3f),
-                ]
-        return {
-          code: '22P05',
-          message:
-            'character with byte sequence ' +
-            bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(' ') +
-            ' in encoding "UTF8" has no equivalent in encoding "LATIN1"',
-        }
-      }
-      if (cp > 0xffff) i++
-    }
-    return null
-  }
-  const nul = text.indexOf(String.fromCharCode(0))
-  if (
-    !(clientUtf8 && serverEncoding) &&
-    /[^\u0000-\u007f]/u.test(nul < 0 ? text : text.slice(0, nul))
-  )
-    return undefined
-  if (nul < 0) return null
-  return clientUtf8 ? nulByte : undefined
-}
 // numeric input accepts NaN, Infinity, -Infinity, and finite decimals within PG's weight and dscale limits.
 export function encodedNumericRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'NaN' || text === 'Infinity' || text === '-Infinity') return null
