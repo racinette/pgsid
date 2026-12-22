@@ -49,6 +49,26 @@ func FdlibmArgument(settings Settings) bool {
 func MuslArgument(settings Settings) bool {
 	return knownSetting(settings.MathLibrary) == MathLibraryMusl
 }
+
+// IdentifierInputArgument is one more than the sum of 1 where the library takes a binary prefix, 2
+// where it takes a hexadecimal one alone, and 4 where its long is 32 bits wide.
+func IdentifierInputArgument(settings Settings) int {
+	input := settings.IdentifierInput
+	if !input.Valid || !input.V.Valid() {
+		return 0
+	}
+	argument := 1
+	if input.V.BinaryPrefix {
+		argument++
+	}
+	if input.V.BareHexPrefix {
+		argument += 2
+	}
+	if input.V.LongBits == 32 {
+		argument += 4
+	}
+	return argument
+}
 func ArrayNullsArgument(settings Settings) int {
 	return knownToggle(bool(settings.ArrayNulls.V), settings.ArrayNulls.Valid)
 }

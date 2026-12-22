@@ -49,6 +49,7 @@ export async function readContext(pg: PGlite): Promise<CheckExecutionContext> {
     maxIdentifierBytes: await single('identifier-context.sql', 'maxIdentifierBytes'),
     trigonometry: 'fdlibm',
     mathLibrary: 'musl',
+    identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
     arrayNulls: true,
     quoteAllIdentifiers: false,
     byteaOutput: 'hex',

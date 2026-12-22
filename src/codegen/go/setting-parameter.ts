@@ -28,6 +28,7 @@ const readers: Readonly<Record<SettingName, string>> = {
   identifier_limit: 'IdentifierLimit',
   fdlibm: 'Fdlibm',
   musl: 'Musl',
+  identifier_input: 'IdentifierInput',
   array_nulls: 'ArrayNulls',
   quote_identifiers: 'QuoteIdentifiers',
   bytea_output: 'ByteaOutput',

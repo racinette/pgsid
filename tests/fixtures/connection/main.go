@@ -35,6 +35,7 @@ func settings(s pgsid.Settings) map[string]any {
 		"maxIdentifierBytes":    plain(s.MaxIdentifierBytes, s.MaxIdentifierBytes.V),
 		"trigonometry":          text(s.Trigonometry),
 		"mathLibrary":           text(s.MathLibrary),
+		"identifierInput":       plain(s.IdentifierInput, map[string]any{"binaryPrefix": s.IdentifierInput.V.BinaryPrefix, "bareHexPrefix": s.IdentifierInput.V.BareHexPrefix, "longBits": s.IdentifierInput.V.LongBits}),
 		"arrayNulls":            plain(s.ArrayNulls, s.ArrayNulls.V),
 		"quoteAllIdentifiers":   plain(s.QuoteAllIdentifiers, s.QuoteAllIdentifiers.V),
 		"byteaOutput":           text(s.ByteaOutput),
@@ -80,6 +81,7 @@ func main() {
 			XPathRecursionLimit: pgsid.Null[pgsid.XPathRecursionLimit]{V: 100, Valid: true},
 			ArrayNulls:          pgsid.Null[pgsid.ArrayNulls]{V: true, Valid: true},
 		},
+		{IdentifierInput: pgsid.Null[pgsid.IdentifierInput]{V: pgsid.IdentifierInput{BinaryPrefix: true, BareHexPrefix: true, LongBits: 32}, Valid: true}},
 	}
 	reports := map[string]any{}
 	for _, url := range strings.Fields(os.Getenv("PGSID_CONNECTION_URLS")) {

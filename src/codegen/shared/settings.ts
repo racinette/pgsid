@@ -11,6 +11,7 @@ const goTypes = {
   maxIdentifierBytes: 'MaxIdentifierBytes',
   trigonometry: 'Trigonometry',
   mathLibrary: 'MathLibrary',
+  identifierInput: 'IdentifierInput',
   arrayNulls: 'ArrayNulls',
   quoteAllIdentifiers: 'QuoteAllIdentifiers',
   byteaOutput: 'ByteaOutput',

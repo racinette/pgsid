@@ -117,6 +117,7 @@
     "geometryPointList": "codecs",
     "geometryPoints": "codecs",
     "geometryText": "codecs",
+    "identifierInputArgument": "setting-arguments",
     "identifierLimitArgument": "setting-arguments",
     "intervalStyleArgument": "setting-arguments",
     "intervalStyleText": "codecs",

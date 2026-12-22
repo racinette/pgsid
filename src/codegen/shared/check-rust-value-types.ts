@@ -163,11 +163,18 @@ export function checkRustTextInput(type: string): TextInput | null {
     return {
       module: 'operations',
       callable: 'catalog_vector_from_text',
-      args: [type === 'pg_catalog.oidvector'],
+      args: [
+        type === 'pg_catalog.oidvector',
+        type === 'pg_catalog.oidvector' ? { setting: 'identifier_input' } : 0,
+      ],
     }
   if (isOidAliasType(type)) {
     const { dash, grammar } = oidAliasGrammar(type)
-    return { module: 'operations', callable: 'oid_alias_from_text', args: [dash, grammar] }
+    return {
+      module: 'operations',
+      callable: 'oid_alias_from_text',
+      args: [dash, grammar, { setting: 'identifier_input' }],
+    }
   }
   return null
 }

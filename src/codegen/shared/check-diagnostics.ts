@@ -3,6 +3,8 @@ import {
   arrayElementBaseType,
   arrayLikeElementType,
   isArrayLikeType,
+  isOidAliasType,
+  isOidType,
 } from '../../sql-semantics/expressions.js'
 import { anonymousRecordProfile } from '../../sql-semantics/anonymous-records.js'
 import { rangeTypeProfile, multirangeTypeProfile } from '../../sql-semantics/range-profiles.js'
@@ -12,10 +14,12 @@ import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import { settingArguments, type SettingArgument, type SettingName } from './check-settings.js'
 import { textCollationWait, type TextCollationWait } from './check-text-collation.js'
 import { isCatalogVectorTypeNames } from './check-callable-shapes.js'
+import { identifierReadAlike } from './check-identifier-input.js'
 import { arrayElementFamily } from './check-array-types.js'
 import {
   floatMathLibrary,
   buildDependentComparator,
+  checkRustRuntimeParameters,
   clipsIdentifier,
   memcmpMagnitude,
   numericMathLibrary,
@@ -78,6 +82,16 @@ const catalogMetadata = new Set(
         isTypeFormatCallable(item) ||
         isCollationMetadataCallable(item) ||
         isCatalogVectorTypeNames(item),
+    )
+    .map(callableIdentity),
+)
+// The lookups of an object by its name, which read a number as an oid's text.
+const oidLookups = new Set(
+  builtinCallables()
+    .filter(
+      (item) =>
+        item.kind === 'function' &&
+        checkRustRuntimeParameters(item.rustName).includes('identifier_input'),
     )
     .map(callableIdentity),
 )
@@ -543,6 +557,50 @@ function needsIntervalContext(value: unknown): boolean {
   return Object.values(value).some(needsIntervalContext)
 }
 
+// Whether a type's text input reads an identifier's number.
+const readsIdentifier = (type: string): boolean =>
+  isOidType(type) ||
+  ['pg_catalog.xid', 'pg_catalog.cid', 'pg_catalog.xid8', 'pg_catalog.oidvector'].includes(type)
+
+// An application gives an object's alias and a vector of them as text.
+const givenAsIdentifierText = (type: string): boolean =>
+  isOidAliasType(type) || type === 'pg_catalog.oidvector'
+
+function needsIdentifierInput(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const node = value as {
+    kind?: string
+    type?: unknown
+    elementType?: string
+    origin?: string
+    operand?: { kind?: string; expression?: { kind?: string; value?: unknown } }
+  }
+  if (typeof node.type === 'string') {
+    if (node.kind === 'input' && rendersType(node.type, givenAsIdentifierText)) return true
+    if (
+      ['text-to-oid', 'text-to-xid', 'text-to-cid', 'text-to-xid8', 'text-to-vector'].includes(
+        node.kind ?? '',
+      ) &&
+      readsIdentifier(node.type)
+    ) {
+      const constant = node.operand?.kind === 'certain' ? node.operand.expression?.value : undefined
+      if (
+        typeof constant !== 'string' ||
+        !identifierReadAlike(constant, node.kind === 'text-to-vector')
+      )
+        return true
+    }
+  }
+  if (
+    ['text-to-array', 'array-text-literal'].includes(node.kind ?? '') &&
+    node.origin !== 'stored' &&
+    node.elementType &&
+    rendersType(node.elementType, readsIdentifier)
+  )
+    return true
+  return Object.values(value).some(needsIdentifierInput)
+}
+
 export function checkUnknownMessage(
   expression: EvalBoolExpression,
   reason?: string,
@@ -690,6 +748,11 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
     say(
       'Identifier quoting can require an explicit quoteAllIdentifiers setting.',
       unknown('quote_identifiers'),
+    )
+  if (needsIdentifierInput(expression) || containsSignature(expression, oidLookups))
+    say(
+      'Object and transaction identifier text input can require an explicit identifierInput setting.',
+      unknown('identifier_input'),
     )
   if (needsIntervalContext(expression))
     say(

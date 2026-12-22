@@ -1,4 +1,4 @@
-use pgsid::{ArrayNulls, Client, ConnectError, MathLibrary, SettingGap, Settings, TimeZone, XpathRecursionLimit};
+use pgsid::{ArrayNulls, Client, ConnectError, IdentifierInput, LongBits, MathLibrary, SettingGap, Settings, TimeZone, XpathRecursionLimit};
 use serde_json::{json, Value};
 
 fn settings(s: &Settings) -> Value {
@@ -15,6 +15,9 @@ fn settings(s: &Settings) -> Value {
         "maxIdentifierBytes": s.max_identifier_bytes.map(|value| value.get()),
         "trigonometry": text(&s.trigonometry),
         "mathLibrary": text(&s.math_library),
+        "identifierInput": s.identifier_input.map(|value| {
+            json!({ "binaryPrefix": value.binary_prefix, "bareHexPrefix": value.bare_hex_prefix, "longBits": value.long_bits.get() })
+        }),
         "arrayNulls": s.array_nulls.map(|value| value.get()),
         "quoteAllIdentifiers": s.quote_all_identifiers.map(|value| value.get()),
         "byteaOutput": text(&s.bytea_output),
@@ -52,6 +55,7 @@ async fn main() {
             array_nulls: Some(ArrayNulls::new(true)),
             ..Settings::default()
         },
+        Settings { identifier_input: Some(IdentifierInput::new(true, true, LongBits::Bits32)), ..Settings::default() },
     ];
     let mut reports = serde_json::Map::new();
     for url in std::env::var("PGSID_CONNECTION_URLS").unwrap().split_whitespace() {

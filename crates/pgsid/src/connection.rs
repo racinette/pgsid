@@ -87,7 +87,7 @@ impl Known {
 }
 
 /// How many columns the settings query's row has.
-pub(crate) const COLUMNS: usize = 25;
+pub(crate) const COLUMNS: usize = 26;
 
 /// What the settings query's row and the settings given come to.
 pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, ConnectError> {
@@ -139,6 +139,12 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
         max_identifier_bytes "maxIdentifierBytes" |text| integer(text, MaxIdentifierBytes::new), |own: &MaxIdentifierBytes| own.get().to_string();
         trigonometry "trigonometry" parsed, Trigonometry::to_string;
         math_library "mathLibrary" parsed, MathLibrary::to_string;
+        identifier_input "identifierInput" identifier_input, |own: &IdentifierInput| {
+            format!(
+                "binaryPrefix {}, bareHexPrefix {}, longBits {}",
+                toggled(own.binary_prefix), toggled(own.bare_hex_prefix), own.long_bits.get(),
+            )
+        };
         array_nulls "arrayNulls" |text| toggle(text).map(ArrayNulls::new), |own: &ArrayNulls| toggled(own.get());
         quote_all_identifiers "quoteAllIdentifiers" |text| toggle(text).map(QuoteAllIdentifiers::new), |own: &QuoteAllIdentifiers| toggled(own.get());
         bytea_output "byteaOutput" parsed, ByteaOutput::to_string;
@@ -183,6 +189,17 @@ fn toggle(text: &str) -> Option<bool> {
         "off" => Some(false),
         _ => None,
     }
+}
+
+fn identifier_input(text: &str) -> Option<IdentifierInput> {
+    let (binary_prefix, rest) = text.strip_prefix("binaryPrefix ")?.split_once(", bareHexPrefix ")?;
+    let (bare_hex_prefix, long_bits) = rest.split_once(", longBits ")?;
+    let long_bits = match long_bits {
+        "64" => LongBits::Bits64,
+        "32" => LongBits::Bits32,
+        _ => return None,
+    };
+    Some(IdentifierInput::new(toggle(binary_prefix)?, toggle(bare_hex_prefix)?, long_bits))
 }
 
 fn toggled(value: bool) -> String {

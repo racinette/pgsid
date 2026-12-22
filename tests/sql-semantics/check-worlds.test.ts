@@ -970,6 +970,7 @@ describe('world CHECK INSERT parity', () => {
       maxIdentifierBytes,
       trigonometry: 'fdlibm',
       mathLibrary: 'musl',
+      identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
       extraFloatDigits: 1,
       moneyFractionDigits,
       moneyLocale,

@@ -178,6 +178,25 @@ func readDateStyle(text string) (DateStyle, error) {
 	return style, err
 }
 
+func identifierInputText(value IdentifierInput) string {
+	toggle := map[bool]string{true: "on", false: "off"}
+	return fmt.Sprintf("binaryPrefix %s, bareHexPrefix %s, longBits %d", toggle[value.BinaryPrefix], toggle[value.BareHexPrefix], value.LongBits)
+}
+
+func readIdentifierInput(text string) (IdentifierInput, error) {
+	for _, bits := range []int32{64, 32} {
+		for _, binary := range []bool{false, true} {
+			for _, bareHex := range []bool{false, true} {
+				value := IdentifierInput{BinaryPrefix: binary, BareHexPrefix: bareHex, LongBits: bits}
+				if identifierInputText(value) == text {
+					return value, nil
+				}
+			}
+		}
+	}
+	return IdentifierInput{}, &SettingError{Setting: "IdentifierInput", Expected: "the reading of each form"}
+}
+
 // The server's answer names the character type whose profile is the same everywhere.
 func readRegexProfile(text string) (RegexCharacterProfile, error) {
 	profile, _ := CollationC().RegexCharacterProfile()
@@ -207,6 +226,7 @@ func connectionSettings() []connectionSetting {
 		readSetting("maxIdentifierBytes", func(s *Settings) *Null[MaxIdentifierBytes] { return &s.MaxIdentifierBytes }, readInteger(NewMaxIdentifierBytes), integerText[MaxIdentifierBytes]),
 		readSetting("trigonometry", func(s *Settings) *Null[Trigonometry] { return &s.Trigonometry }, ParseTrigonometry, Trigonometry.String),
 		readSetting("mathLibrary", func(s *Settings) *Null[MathLibrary] { return &s.MathLibrary }, ParseMathLibrary, MathLibrary.String),
+		readSetting("identifierInput", func(s *Settings) *Null[IdentifierInput] { return &s.IdentifierInput }, readIdentifierInput, identifierInputText),
 		readToggle("arrayNulls", func(s *Settings) *Null[ArrayNulls] { return &s.ArrayNulls }),
 		readToggle("quoteAllIdentifiers", func(s *Settings) *Null[QuoteAllIdentifiers] { return &s.QuoteAllIdentifiers }),
 		readSetting("byteaOutput", func(s *Settings) *Null[ByteaOutput] { return &s.ByteaOutput }, ParseByteaOutput, ByteaOutput.String),

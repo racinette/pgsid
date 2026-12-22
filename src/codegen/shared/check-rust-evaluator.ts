@@ -47,6 +47,7 @@ import {
   isRecordBinarySend,
   jsonbConversionHelper,
 } from './check-callable-shapes.js'
+import { identifierReadAlike } from './check-identifier-input.js'
 import { isMoneyNumericConversion } from '../../sql-semantics/money-callables.js'
 import {
   isTemporalContextArithmetic,
@@ -419,9 +420,9 @@ export const isJsonbSetLax = (item: ReturnType<typeof builtinMetadata>): boolean
   item.volatility === 'i' &&
   !item.returnsSet
 
-const oidAliasFromText = (text: OperandLike, type: string): Call => {
+const oidAliasFromText = (text: OperandLike, type: string, reading: OperandLike): Call => {
   const { dash, grammar } = oidAliasGrammar(type)
-  return invoke('oid_alias_from_text', text, bool(dash), int(grammar))
+  return invoke('oid_alias_from_text', text, bool(dash), int(grammar), reading)
 }
 
 // The date and time types, whose input functions read the session's date order, zone and
@@ -847,6 +848,7 @@ export type CheckExecutionContext = {
   maxIdentifierBytes?: number
   trigonometry?: 'fdlibm'
   mathLibrary?: 'musl'
+  identifierInput?: { binaryPrefix: boolean; bareHexPrefix: boolean; longBits: 64 | 32 }
   arrayNulls?: boolean
   // What the server's plan decides and SQL leaves open takes the evaluator's own choice, one of
   // the server's: the order of rows that tie under ORDER BY, which of the rows DISTINCT makes
@@ -1126,6 +1128,26 @@ export function emitCheckRustEvaluator(
   }
   const setting = (name: SettingName): OperandLike =>
     routineSettings.get(name) ?? settingBinding(name)
+  // How the server's C library reads an identifier's text, which nothing turns on where the text is
+  // the server's own print or is known to be read alike by every one.
+  const identifierReading = (
+    type: string,
+    source: { readonly stored: boolean; readonly text?: EvalExpression | string },
+  ): OperandLike => {
+    const { text } = source
+    const written =
+      typeof text === 'object'
+        ? text.kind === 'certain' && text.expression.kind === 'text'
+          ? text.expression.value
+          : undefined
+        : text
+    return type === 'pg_catalog.int2vector' ||
+      source.stored ||
+      written === null ||
+      (written !== undefined && identifierReadAlike(written, isCatalogVectorType(type)))
+      ? int(0)
+      : setting('identifier_input')
+  }
   // Values computed from settings alone, each bound once, before anything an entry computes.
   const derivedSettings = new Map<string, { name: string; value: Call }>()
   const derived = (helper: string, ...arguments_: OperandLike[]): string => {
@@ -2107,7 +2129,12 @@ export function emitCheckRustEvaluator(
       const element = fresh('vector_array_element')
       destination.let(
         value,
-        invoke('catalog_vector_from_text', event, bool(elementType === 'pg_catalog.oidvector')),
+        invoke(
+          'catalog_vector_from_text',
+          event,
+          bool(elementType === 'pg_catalog.oidvector'),
+          identifierReading(elementType, { stored }),
+        ),
       )
       destination.let(element, invoke('array_element_from_array', value))
       return element
@@ -2175,7 +2202,9 @@ export function emitCheckRustEvaluator(
     else if (family === 13)
       scalar = invoke(`${elementType === 'pg_catalog.cidr' ? 'cidr' : 'network'}_from_text`, event)
     else if (family === 33 && isOidAliasType(elementType)) {
-      scalar = oidAliasFromText(event, elementType)
+      scalar = oidAliasFromText(event, elementType, identifierReading(elementType, { stored }))
+    } else if (['oid', 'xid', 'cid', 'xid8'].includes(prefix)) {
+      scalar = invoke(`${prefix}_from_text`, event, identifierReading(elementType, { stored }))
     } else if (family === 31 && stored && moneyLiterals?.length) {
       scalar = invoke(
         'money_from_captured_text',
@@ -7596,6 +7625,7 @@ export function emitCheckRustEvaluator(
         else if (parameter === 'sign_only') arguments_.push(bool(!valueCalls.has(call)))
         else if (parameter === 'identifier_limit') arguments_.push(setting('identifier_limit'))
         else if (parameter === 'identifier_utf8') arguments_.push(setting('server_utf8'))
+        else if (parameter === 'identifier_input') arguments_.push(setting('identifier_input'))
         else if (parameter === 'element_oid') {
           // The OID the catalog fixes for the built-in element type of the vector sent.
           const element = arrayLikeElementType(implementation.args[0])
@@ -8723,7 +8753,13 @@ export function emitCheckRustEvaluator(
           'Xid input requires text and its catalog I/O identity',
         )
       return {
-        name: bindValue(invoke('xid_from_text', ownedOperand(operand))),
+        name: bindValue(
+          invoke(
+            'xid_from_text',
+            ownedOperand(operand),
+            identifierReading(node.type, { stored: scope.storedArrayInput, text: node.operand }),
+          ),
+        ),
         type: node.type,
       }
     }
@@ -8739,7 +8775,13 @@ export function emitCheckRustEvaluator(
           'Cid input requires text and its catalog I/O identity',
         )
       return {
-        name: bindValue(invoke('cid_from_text', ownedOperand(operand))),
+        name: bindValue(
+          invoke(
+            'cid_from_text',
+            ownedOperand(operand),
+            identifierReading(node.type, { stored: scope.storedArrayInput, text: node.operand }),
+          ),
+        ),
         type: node.type,
       }
     }
@@ -8877,7 +8919,13 @@ export function emitCheckRustEvaluator(
           'Xid8 input requires text and its catalog I/O identity',
         )
       return {
-        name: bindValue(invoke('xid8_from_text', ownedOperand(operand))),
+        name: bindValue(
+          invoke(
+            'xid8_from_text',
+            ownedOperand(operand),
+            identifierReading(node.type, { stored: scope.storedArrayInput, text: node.operand }),
+          ),
+        ),
         type: node.type,
       }
     }
@@ -8892,11 +8940,15 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Oid input requires text and its catalog I/O identity',
         )
+      const reading = identifierReading(node.type, {
+        stored: scope.storedArrayInput,
+        text: node.operand,
+      })
       return {
         name: bindValue(
           isOidAliasType(node.type)
-            ? oidAliasFromText(ownedOperand(operand), node.type)
-            : invoke('oid_from_text', ownedOperand(operand)),
+            ? oidAliasFromText(ownedOperand(operand), node.type, reading)
+            : invoke('oid_from_text', ownedOperand(operand), reading),
         ),
         type: node.type,
       }
@@ -8919,6 +8971,7 @@ export function emitCheckRustEvaluator(
             'catalog_vector_from_text',
             ownedOperand(operand),
             bool(node.type === 'pg_catalog.oidvector'),
+            identifierReading(node.type, { stored: scope.storedArrayInput, text: node.operand }),
           ),
         ),
         type: node.type,
@@ -9688,6 +9741,15 @@ export function emitCheckRustEvaluator(
       // A constant read from text: the text bound first, then its input function applied.
       const fromText = (text: string, helper: string): string =>
         bindValue(invoke(helper, bindValue(invoke('make_text_value', str(text)))))
+      const identifierFromText = (text: string, type: string): string => {
+        const input = bindValue(invoke('make_text_value', str(text)))
+        const reading = identifierReading(type, { stored: scope.storedArrayInput, text })
+        return bindValue(
+          isOidAliasType(type)
+            ? oidAliasFromText(input, type, reading)
+            : invoke(`${rustValuePrefix(rustType(type))}_from_text`, input, reading),
+        )
+      }
       if (value.kind === 'snapshot-storage') {
         if (!validSnapshotConstantStorage(value))
           throw new UnsupportedCheckRustExpression('Invalid captured snapshot payload')
@@ -10026,11 +10088,11 @@ export function emitCheckRustEvaluator(
       }
       if (value.kind === 'xid') {
         if (value.value === null) return { name: bindValue(invoke('xid_null')), type: value.type }
-        return { name: fromText(value.value, 'xid_from_text'), type: value.type }
+        return { name: identifierFromText(value.value, value.type), type: value.type }
       }
       if (value.kind === 'cid') {
         if (value.value === null) return { name: bindValue(invoke('cid_null')), type: value.type }
-        return { name: fromText(value.value, 'cid_from_text'), type: value.type }
+        return { name: identifierFromText(value.value, value.type), type: value.type }
       }
       if (value.kind === 'pg_lsn') {
         if (value.value === null)
@@ -10072,7 +10134,7 @@ export function emitCheckRustEvaluator(
       }
       if (value.kind === 'xid8') {
         if (value.value === null) return { name: bindValue(invoke('xid8_null')), type: value.type }
-        return { name: fromText(value.value, 'xid8_from_text'), type: value.type }
+        return { name: identifierFromText(value.value, value.type), type: value.type }
       }
       if (value.kind === 'snapshot') {
         if (value.value === null)
@@ -10149,15 +10211,7 @@ export function emitCheckRustEvaluator(
           return { type: value.type, name: bindValue(invoke('make_oid_value', int(0, 'i64'))) }
         }
         if (value.value === null) return { name: bindValue(invoke('oid_null')), type: value.type }
-        const text = bindValue(invoke('make_text_value', str(value.value)))
-        return {
-          name: bindValue(
-            isOidAliasType(value.type)
-              ? oidAliasFromText(text, value.type)
-              : invoke('oid_from_text', text),
-          ),
-          type: value.type,
-        }
+        return { name: identifierFromText(value.value, value.type), type: value.type }
       }
       if (value.kind === 'polygon') {
         if (value.value === null)

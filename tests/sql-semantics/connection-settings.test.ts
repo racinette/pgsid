@@ -40,6 +40,14 @@ const given: Settings[] = [
     xpathRecursionLimit: settings.xpathRecursionLimit.must(100),
     arrayNulls: settings.arrayNulls.must(true),
   },
+  // No server the suite connects to reads identifiers so.
+  {
+    identifierInput: settings.identifierInput.must({
+      binaryPrefix: true,
+      bareHexPrefix: true,
+      longBits: 32,
+    }),
+  },
 ]
 
 const unread = 'the server does not report it'
@@ -54,6 +62,7 @@ const names = [
   'maxIdentifierBytes',
   'trigonometry',
   'mathLibrary',
+  'identifierInput',
   'arrayNulls',
   'quoteAllIdentifiers',
   'byteaOutput',
@@ -199,6 +208,7 @@ describe('connecting to PGlite', () => {
           defaultCtype: 'C.UTF-8',
           trigonometry: 'fdlibm',
           mathLibrary: 'musl',
+          identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
           moneyLocale: 'C',
           moneyFractionDigits: 2,
         },
@@ -208,6 +218,15 @@ describe('connecting to PGlite', () => {
           ['xpathPowerOfTenBits', unread],
         ],
         collation: ['default', true, true],
+      })
+      expect(expected.at(-1)).toMatchObject({
+        contradictions: [
+          [
+            'identifierInput',
+            'binaryPrefix on, bareHexPrefix on, longBits 32',
+            'binaryPrefix off, bareHexPrefix on, longBits 32',
+          ],
+        ],
       })
       const url = `postgres://postgres@127.0.0.1:${server.port}/postgres?sslmode=disable`
       expect(await overPg(url, (client) => typescriptReports(fromPg(client)))).toEqual(expected)
@@ -287,6 +306,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       maxIdentifierBytes: 63,
       trigonometry: null,
       mathLibrary: null,
+      identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
       arrayNulls: true,
       quoteAllIdentifiers: false,
       byteaOutput: 'hex',
@@ -332,6 +352,17 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         settings: { ...filled, mathLibrary: 'musl', xpathRecursionLimit: 100 },
         gaps: open(['mathLibrary', 'xpathRecursionLimit']),
         collation: ['default', true, false],
+      },
+      {
+        error: expect.any(String),
+        contradictions: [
+          [
+            'identifierInput',
+            'binaryPrefix on, bareHexPrefix on, longBits 32',
+            'binaryPrefix on, bareHexPrefix off, longBits 64',
+          ],
+        ],
+        gaps: [],
       },
     ])
     expect(expected[urls.ordinary]).toEqual(expected[urls.plain])

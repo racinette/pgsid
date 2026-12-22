@@ -441,7 +441,7 @@ fn vector_shape(input:Int4Value)->ArrayValue {if let Int4Value::Value(mode)=inpu
 fn vector_slice(input:ArrayValue)->ArrayValue {let upper=append_array_subscript(make_array_subscripts(),make_int4_value(1),false,true);let bounds=append_array_subscript(upper,make_int4_value(0),true,true);array_slice_subscript(input,bounds)}
 fn vector_expected_int4(input:Int8Value)->Int4Value {if let Int8Value::Value(v)=input {return make_int4_value(v as i32);};if input==Int8Value::Null {return Int4Value::Null;};Int4Value::Unknown}
 fn vector_owned_states(oid:bool)->BoolValue {
- let original=catalog_vector_from_text(make_text_value("1 2"),oid);
+ let original=catalog_vector_from_text(make_text_value("1 2"),oid,0);
  let owned=original.clone();if let ArrayValue::Value(payload)=owned {
   let mut elements=payload.elements;let mut dimensions=payload.dimensions;
   if oid {elements[0]=ArrayElement::Oid(9i64);} else {elements[0]=ArrayElement::Int2(9);};
@@ -450,18 +450,18 @@ fn vector_owned_states(oid:bool)->BoolValue {
   if catalog_vector_to_text(edited,oid)!=make_text_value("9 2") {return BoolValue::Value(false);};
  };
  if catalog_vector_to_text(original,oid)!=make_text_value("1 2") {return BoolValue::Value(false);};
- if array_is_null(catalog_vector_from_coerced(catalog_vector_from_text(make_text_value("1"),oid),oid==false))!=BoolValue::Unimplemented {return BoolValue::Value(false);};
+ if array_is_null(catalog_vector_from_coerced(catalog_vector_from_text(make_text_value("1"),oid,0),oid==false))!=BoolValue::Unimplemented {return BoolValue::Value(false);};
  if oid {
-  let known=catalog_vector_from_text(make_text_value("1 2"),true);
+  let known=catalog_vector_from_text(make_text_value("1 2"),true,0);
   if let ArrayValue::Value(payload)=known {
    let mut elements=payload.elements;elements[0]=ArrayElement::Unknown;
    let partial=catalog_vector_from_coerced(ArrayValue::Value(ArrayPayload {element_type:payload.element_type,element_kind:payload.element_kind,null_bitmap:payload.null_bitmap,dimensions:payload.dimensions,elements}),true);
-   if sql__pg_catalog__btoidvectorcmp__6oyf(partial.clone(),catalog_vector_from_text(make_text_value(""),true))!=make_int4_value(2) {return BoolValue::Value(false);};
+   if sql__pg_catalog__btoidvectorcmp__6oyf(partial.clone(),catalog_vector_from_text(make_text_value(""),true,0))!=make_int4_value(2) {return BoolValue::Value(false);};
    if sql__pg_catalog__hashoidvector__hb8d(partial.clone())!=Int4Value::Unknown {return BoolValue::Value(false);};
    if sql__pg_catalog__length__j2mn(sql__pg_catalog__oidvectorsend__l5tl(partial,${elementOid('pg_catalog.oid')}))!=make_int4_value(36) {return BoolValue::Value(false);};
   };
  };
- let empty=catalog_vector_from_text(make_text_value(""),oid);
+ let empty=catalog_vector_from_text(make_text_value(""),oid,0);
  let empty_owned=empty.clone();if let ArrayValue::Value(payload)=empty_owned {
   if array_is_null(make_array_value(payload))!=BoolValue::Value(false) {return BoolValue::Value(false);};
  };
@@ -482,7 +482,7 @@ fn vector_hash_alternative(input:ArrayValue,seed:Int8Value,byte_order:i32,extend
  Int8Value::Unknown
 }
 pub fn vector_probe(${parameters},oid:bool)->BoolValue {
- let mut left=catalog_vector_from_text(a,oid);let mut right=catalog_vector_from_text(b,oid);
+ let mut left=catalog_vector_from_text(a,oid,0);let mut right=catalog_vector_from_text(b,oid,0);
  if shape!=Int4Value::Value(-1) {left=vector_shape(shape);};if other!=Int4Value::Value(-1) {right=vector_shape(other);};
  let mut byte_order:i32=0;if let Int4Value::Value(value)=order {byte_order=value;};
  if let Int4Value::Value(selected)=mode {

@@ -4,13 +4,13 @@ const OID_ALIAS_INVALID_TYPE: u32 = 6819553;
 const OID_ALIAS_OPERATOR_ARGUMENTS: u32 = 8584779;
 
 // Grammars: 0 a qualified name, 1 a name with an argument list, 2 a type name, 3 a single name.
-pub fn oid_alias_from_text(input: TextValue, dash: bool, grammar: i32) -> OidValue {
-    oid_alias_read(input, dash, grammar, false)
+pub fn oid_alias_from_text(input: TextValue, dash: bool, grammar: i32, identifier_input: i32) -> OidValue {
+    oid_alias_read(input, dash, grammar, false, identifier_input)
 }
 
 // A soft read answers NULL where the to_reg* lookups catch the input error. Too many dotted names
 // and type syntax errors are raised outside that catch and stay errors.
-fn oid_alias_read(input: TextValue, dash: bool, grammar: i32, soft: bool) -> OidValue {
+fn oid_alias_read(input: TextValue, dash: bool, grammar: i32, soft: bool, identifier_input: i32) -> OidValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -28,7 +28,7 @@ fn oid_alias_read(input: TextValue, dash: bool, grammar: i32, soft: bool) -> Oid
             index += 1;
         };
         if numeric {
-            let value = oid_from_text(TextValue::Value(text));
+            let value = oid_from_text(TextValue::Value(text), identifier_input);
             if soft { if let OidValue::Error(_) = value { return OidValue::Null; }; };
             return value;
         };
@@ -527,40 +527,40 @@ pub fn oid_alias_to_text(input: OidValue, dash: bool) -> TextValue {
     text_unresolved(resolution_context(unresolved_flavor))
 }
 
-fn oid_alias_lookup(input: TextValue, dash: bool, grammar: i32) -> OidValue {
-    oid_alias_read(input, dash, grammar, true)
+fn oid_alias_lookup(input: TextValue, dash: bool, grammar: i32, identifier_input: i32) -> OidValue {
+    oid_alias_read(input, dash, grammar, true, identifier_input)
 }
 
 pub fn sql__pg_catalog__regclasssend__c6c0(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regclass__l3ff(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 0) }
+pub fn sql__pg_catalog__to_regclass__l3ff(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 0, identifier_input) }
 
 pub fn sql__pg_catalog__regcollationsend__4bem(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regcollation__2net(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 0) }
+pub fn sql__pg_catalog__to_regcollation__2net(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 0, identifier_input) }
 
 pub fn sql__pg_catalog__regconfigsend__db3d(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
 
 pub fn sql__pg_catalog__regdictionarysend__ok9z(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
 
 pub fn sql__pg_catalog__regnamespacesend__jpj3(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regnamespace__525a(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 3) }
+pub fn sql__pg_catalog__to_regnamespace__525a(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 3, identifier_input) }
 
 pub fn sql__pg_catalog__regopersend__4lv2(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regoper__g8ia(input: TextValue) -> OidValue { oid_alias_lookup(input, false, 0) }
+pub fn sql__pg_catalog__to_regoper__g8ia(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, false, 0, identifier_input) }
 
 pub fn sql__pg_catalog__regoperatorsend__vsu1(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regoperator__x9az(input: TextValue) -> OidValue { oid_alias_lookup(input, false, 1) }
+pub fn sql__pg_catalog__to_regoperator__x9az(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, false, 1, identifier_input) }
 
 pub fn sql__pg_catalog__regprocsend__lxet(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regproc__t1l3(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 0) }
+pub fn sql__pg_catalog__to_regproc__t1l3(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 0, identifier_input) }
 
 pub fn sql__pg_catalog__regproceduresend__txe7(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regprocedure__byf2(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 1) }
+pub fn sql__pg_catalog__to_regprocedure__byf2(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 1, identifier_input) }
 
 pub fn sql__pg_catalog__regrolesend__a3kd(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regrole__2dsk(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 3) }
+pub fn sql__pg_catalog__to_regrole__2dsk(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 3, identifier_input) }
 
 pub fn sql__pg_catalog__regtypesend__42nl(input: OidValue) -> ByteaValue { sql__pg_catalog__oidsend__kq2v(input) }
-pub fn sql__pg_catalog__to_regtype__t5ks(input: TextValue) -> OidValue { oid_alias_lookup(input, true, 2) }
+pub fn sql__pg_catalog__to_regtype__t5ks(input: TextValue, identifier_input: i32) -> OidValue { oid_alias_lookup(input, true, 2, identifier_input) }
 
 
 pub fn sql__pg_catalog__regclass__wqix(input: TextValue) -> OidValue {

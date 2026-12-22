@@ -114,6 +114,15 @@ gives them.
   `exp`, `ln`, `log`, `power`, `cbrt`, the hyperbolic, error and gamma
   functions, trigonometry, numeric logarithms near a rounding boundary, and the
   magnitude of byte-comparison results.
+- `identifierInput`: how the server's C library reads the text of an `oid`,
+  `xid`, `cid` or `xid8`, of three parts. `binaryPrefix` is whether `0b` begins a
+  binary number, as with recent releases of glibc. `bareHexPrefix` is whether
+  `0x` with no digit after it is zero, as in PGlite, or an error. `longBits` is
+  `64` or `32`, the width of the C type `long`, which decides whether text far
+  outside the type's range wraps into it or is refused; an `xid8` is read alike
+  with either. A connection learns the parts by asking the server whether it
+  accepts one text for each. Without the setting, text that every such library
+  reads alike is decided, as any that a server prints is.
 - `xpathRecursionLimit`: an integer from `1` to `2147483647`, the recursion
   limit of the server's XPath evaluator (libxml2), which no server reports.
   Without it, XPath nested past a floor every build allows is undecided.

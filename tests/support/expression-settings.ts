@@ -17,6 +17,11 @@ export type ServerSettings = {
   readonly maxIdentifierBytes: number
   readonly trigonometry: 'fdlibm'
   readonly mathLibrary: 'musl'
+  readonly identifierInput: {
+    readonly binaryPrefix: boolean
+    readonly bareHexPrefix: boolean
+    readonly longBits: 32 | 64
+  }
   readonly arrayNulls: boolean
   readonly quoteAllIdentifiers: boolean
   readonly byteaOutput: 'hex' | 'escape'
@@ -49,6 +54,7 @@ export async function pgliteSettings(pg: PGlite): Promise<ServerSettings> {
     maxIdentifierBytes: 63,
     trigonometry: 'fdlibm',
     mathLibrary: 'musl',
+    identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
     arrayNulls: true,
     quoteAllIdentifiers: false,
     byteaOutput: 'hex',
@@ -100,6 +106,10 @@ function goSetting(name: string, value: unknown): string {
     const { format, order } = value as ServerSettings['dateStyle']
     return `${type}{Format: pgsid.MustParseDateStyleFormat("${format}"), Order: pgsid.MustParseDateStyleOrder("${order}")}`
   }
+  if (name === 'identifierInput') {
+    const { binaryPrefix, bareHexPrefix, longBits } = value as ServerSettings['identifierInput']
+    return `${type}{BinaryPrefix: ${binaryPrefix}, BareHexPrefix: ${bareHexPrefix}, LongBits: ${longBits}}`
+  }
   if (name === 'regexCharacterProfile') {
     const { ranges, cases } = value as ServerSettings['regexCharacterProfile']
     return `pgsid.MustNewRegexCharacterProfile([]int32{${ranges.join(', ')}}, []int32{${cases.join(', ')}})`
@@ -135,6 +145,10 @@ function rustSetting(name: string, value: unknown): string {
   if (name === 'dateStyle') {
     const { format, order } = value as ServerSettings['dateStyle']
     return `${type}::new("${format}".parse().unwrap(), "${order}".parse().unwrap())`
+  }
+  if (name === 'identifierInput') {
+    const { binaryPrefix, bareHexPrefix, longBits } = value as ServerSettings['identifierInput']
+    return `${type}::new(${binaryPrefix}, ${bareHexPrefix}, pgsid::LongBits::Bits${longBits})`
   }
   if (name === 'regexCharacterProfile') {
     const { ranges, cases } = value as ServerSettings['regexCharacterProfile']

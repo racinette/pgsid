@@ -155,6 +155,18 @@ const readers: { readonly [Name in SettingName]: Reader<Name> } = {
   maxIdentifierBytes: integer(settings.maxIdentifierBytes),
   trigonometry: reader(settings.trigonometry),
   mathLibrary: reader(settings.mathLibrary),
+  identifierInput: reader(
+    (text) => {
+      const parts = /^binaryPrefix (on|off), bareHexPrefix (on|off), longBits (64|32)$/u.exec(text)
+      return settings.identifierInput({
+        binaryPrefix: parts?.[1] === 'on',
+        bareHexPrefix: parts?.[2] === 'on',
+        longBits: Number(parts?.[3]),
+      })
+    },
+    ({ value }) =>
+      `binaryPrefix ${value.binaryPrefix ? 'on' : 'off'}, bareHexPrefix ${value.bareHexPrefix ? 'on' : 'off'}, longBits ${value.longBits}`,
+  ),
   arrayNulls: toggle(settings.arrayNulls),
   quoteAllIdentifiers: toggle(settings.quoteAllIdentifiers),
   byteaOutput: reader(settings.byteaOutput),

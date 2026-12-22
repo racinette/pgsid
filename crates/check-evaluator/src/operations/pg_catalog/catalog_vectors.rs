@@ -55,7 +55,15 @@ pub fn catalog_vector_to_text(input: ArrayValue, oid: bool) -> TextValue {
     text_unresolved(unresolved_flavor)
 }
 
-pub fn catalog_vector_from_text(input: TextValue, oid: bool) -> ArrayValue {
+// The text from a place on, which is what a vector's input quotes of one it refuses there.
+fn catalog_vector_rest(input: &OidInputText, start: usize) -> String {
+    let mut rest = String::new();
+    let mut index = start;
+    while index < input.chars.len() { rest.push(input.chars[index]); index += 1; };
+    rest
+}
+
+pub fn catalog_vector_from_text(input: TextValue, oid: bool, identifier_input: i32) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -63,81 +71,42 @@ pub fn catalog_vector_from_text(input: TextValue, oid: bool) -> ArrayValue {
     if let TextValue::Error(error) = input { return ArrayValue::Error(error); };
     if let TextValue::Null = input { return ArrayValue::Null; };
     if let TextValue::Value(text) = input {
-        let chars: Vec<char> = text.chars().collect();
+        let data = oid_input_characters(text.as_str());
         let mut elements: Vec<ArrayElement> = Vec::new();
         let mut position: usize = 0;
-        while position < chars.len() {
-            while position < chars.len() && oid_input_space(chars[position]) { position += 1; };
-            if position == chars.len() { break; };
+        while position < data.chars.len() {
+            while position < data.chars.len() && oid_input_space(data.chars[position]) { position += 1; };
+            if position == data.chars.len() { break; };
             let start = position;
-            let mut negative = false;
-            if chars[position] == '+' || chars[position] == '-' {
-                negative = chars[position] == '-'; position += 1;
-            };
-            let mut radix = 10i64;
-            if oid && position < chars.len() && chars[position] == '0' {
-                radix = 8i64;
-                if position + 1 < chars.len() && (chars[position + 1] == 'x' || chars[position + 1] == 'X') {
-                    // The server's strtoul decides how bare hex and binary prefixes parse.
-                    if position + 2 == chars.len() { return array_unresolved(resolution_context(unresolved_flavor)); };
-                    let next = chars[position + 2];
-                    if oid_input_space(next) || next == '+' || next == '-' { return array_unresolved(resolution_context(unresolved_flavor)); };
-                };
-                if position + 2 < chars.len() {
-                    let next = chars[position + 1];
-                    let digit = oid_input_digit(chars[position + 2]);
-                    if (next == 'x' || next == 'X') && digit >= 0i64 && digit < 16i64 {
-                        radix = 16i64; position += 2;
-                    };
-                    if (next == 'b' || next == 'B') && (digit == 0i64 || digit == 1i64) {
-                        return array_unresolved(resolution_context(unresolved_flavor));
-                    };
-                };
-            };
-            let digits_start = position;
-            let mut small = 0i64;
-            while position < chars.len() {
-                let digit = oid_input_digit(chars[position]);
-                if digit < 0i64 || digit >= radix { break; };
-                if oid == false && small <= 32768i64 { small = small * 10i64 + digit; };
-                position += 1;
-            }
-            if position == digits_start {
-                let mut suffix = String::new();
-                let mut cursor = start;
-                while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
-                if oid {
-                    return ArrayValue::Error(sql_error_invalid_input("oid", suffix.as_str()));
-                };
-                return ArrayValue::Error(sql_error_invalid_input("smallint", suffix.as_str()));
-            };
             if oid {
-                let mut token = String::new();
-                let mut cursor = start;
-                while cursor < position { token.push(chars[cursor]); cursor += 1; };
-                let value = oid_from_text(make_text_value(token.as_str()));
-                if let OidValue::Error(error) = value { return ArrayValue::Error(error); };
-                if let OidValue::Value(units) = value {
-                    elements.push(ArrayElement::Oid(units));
+                let word = oid_input_number(&data, start, false, false, identifier_input);
+                if word.outcome == 1 {
+                    return ArrayValue::Error(sql_error_invalid_input("oid", catalog_vector_rest(&data, start).as_str()));
                 };
-                let mut condition_flavor_112_16: i32 = unresolved_flavor; if let OidValue::Unknown = value { if condition_flavor_112_16 < 1 { condition_flavor_112_16 = 1; }; }; if let OidValue::Unimplemented = value { condition_flavor_112_16 = 2; }; if value == OidValue::Unknown || value == OidValue::Unimplemented { return array_unresolved(condition_flavor_112_16); };
+                if word.outcome == 2 {
+                    return ArrayValue::Error(identifier_number_range_error(catalog_vector_rest(&data, start).as_str(), "oid"));
+                };
+                if word.outcome != 0 { return array_unresolved(resolution_context(unresolved_flavor)); };
+                elements.push(ArrayElement::Oid(word.low));
+                position = word.end;
             } else {
-                if small > 32768i64 || (negative == false && small > 32767i64) {
-                    let mut suffix = String::new();
-                    let mut cursor = start;
-                    while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
-                    return ArrayValue::Error(sql_error_with_text(
-                        SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
-                        "value \"",
-                        suffix.as_str(),
-                        "\" is out of range for type smallint",
-                    ));
+                let mut negative = false;
+                if data.chars[position] == '+' || data.chars[position] == '-' {
+                    negative = data.chars[position] == '-'; position += 1;
                 };
-                if position < chars.len() && chars[position] != ' ' {
-                    let mut suffix = String::new();
-                    let mut cursor = start;
-                    while cursor < chars.len() { suffix.push(chars[cursor]); cursor += 1; };
-                    return ArrayValue::Error(sql_error_invalid_input("smallint", suffix.as_str()));
+                let digits_start = position;
+                let mut small = 0i64;
+                while position < data.chars.len() {
+                    let digit = oid_input_digit(data.chars[position]);
+                    if digit < 0i64 || digit > 9i64 { break; };
+                    if small <= 32768i64 { small = small * 10i64 + digit; };
+                    position += 1;
+                }
+                if small > 32768i64 || (negative == false && small > 32767i64) {
+                    return ArrayValue::Error(identifier_number_range_error(catalog_vector_rest(&data, start).as_str(), "smallint"));
+                };
+                if position == digits_start || (position < data.chars.len() && data.chars[position] != ' ') {
+                    return ArrayValue::Error(sql_error_invalid_input("smallint", catalog_vector_rest(&data, start).as_str()));
                 };
                 if negative { small = 0i64 - small; };
                 elements.push(ArrayElement::Int2(small as i32));

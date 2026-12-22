@@ -63,6 +63,13 @@ export function fdlibmArgument(settings: Settings): boolean {
 export function muslArgument(settings: Settings): boolean {
   return settings.mathLibrary?.value === 'musl'
 }
+// One more than the sum of 1 where the library takes a binary prefix, 2 where it takes a
+// hexadecimal one alone, and 4 where its long is 32 bits wide.
+export function identifierInputArgument(settings: Settings): number {
+  if (settings.identifierInput === undefined) return 0
+  const { binaryPrefix, bareHexPrefix, longBits } = settings.identifierInput.value
+  return 1 + (binaryPrefix ? 1 : 0) + (bareHexPrefix ? 2 : 0) + (longBits === 32 ? 4 : 0)
+}
 export function arrayNullsArgument(settings: Settings): number {
   return toggle(settings.arrayNulls?.value)
 }

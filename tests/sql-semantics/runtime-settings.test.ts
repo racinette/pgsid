@@ -51,6 +51,7 @@ const sets = {
     maxIdentifierBytes: 63,
     trigonometry: 'fdlibm',
     mathLibrary: 'musl',
+    identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
     arrayNulls: true,
     quoteAllIdentifiers: false,
     byteaOutput: 'hex',
@@ -79,7 +80,7 @@ const sets = {
 } satisfies Record<string, DeclaredSettings>
 
 // What a program prints of a set: each setting it holds, by the setting's name. The parts
-// of a date style are joined, and a profile and the words are told by their lengths and ends.
+// of a date style and of an identifier's reading are joined, and a profile and the words are told by their lengths and ends.
 type Printed = Record<string, string | number | boolean>
 const printed = (settings: DeclaredSettings): Printed =>
   Object.fromEntries(
@@ -87,6 +88,10 @@ const printed = (settings: DeclaredSettings): Printed =>
       if (name === 'dateStyle') {
         const parts = value as { format: string; order: string }
         return [name, `${parts.format} ${parts.order}`]
+      }
+      if (name === 'identifierInput') {
+        const parts = value as NonNullable<DeclaredSettings['identifierInput']>
+        return [name, `${parts.binaryPrefix} ${parts.bareHexPrefix} ${parts.longBits}`]
       }
       if (name === 'regexCharacterProfile') {
         const parts = value as { ranges: number[]; cases: number[] }
@@ -178,6 +183,7 @@ function print(set: Record<string, { readonly name: string; readonly value: unkn
     if (setting.name !== name) throw new Error(name + " holds " + setting.name);
     const value = setting.value;
     if (name === "dateStyle") { const parts = value as settings.DateStyle["value"]; return [name, parts.format + " " + parts.order]; }
+    if (name === "identifierInput") { const parts = value as settings.IdentifierInput["value"]; return [name, parts.binaryPrefix + " " + parts.bareHexPrefix + " " + parts.longBits]; }
     if (name === "regexCharacterProfile") { const parts = value as settings.RegexCharacterProfile["value"]; return [name, parts.ranges.length + " " + parts.cases.length + " " + parts.ranges.at(-2)]; }
     if (name === "xpathPowerOfTenBits") { const words = value as readonly bigint[]; return [name, words.length + " " + shown(words[0]) + " " + shown(words.at(-1))]; }
     return [name, value];
@@ -346,7 +352,7 @@ it("holds a TypeScript application's settings as constants of the package's type
 }, 900_000)
 
 const goModule = 'example.com/pgsid-runtime-settings'
-const goFunctions = ['dateStyle', 'regexCharacterProfile', 'xpathPowerOfTenBits']
+const goFunctions = ['dateStyle', 'identifierInput', 'regexCharacterProfile', 'xpathPowerOfTenBits']
 const goProgram = `package main
 
 import (
@@ -390,6 +396,7 @@ func main() {
 			"maxIdentifierBytes":    int32(every.MaxIdentifierBytes),
 			"trigonometry":          every.Trigonometry.String(),
 			"mathLibrary":           every.MathLibrary.String(),
+			"identifierInput":       fmt.Sprint(every.IdentifierInput().BinaryPrefix, every.IdentifierInput().BareHexPrefix, every.IdentifierInput().LongBits),
 			"arrayNulls":            bool(every.ArrayNulls),
 			"quoteAllIdentifiers":   bool(every.QuoteAllIdentifiers),
 			"byteaOutput":           every.ByteaOutput.String(),
@@ -661,6 +668,7 @@ fn main() {
             "maxIdentifierBytes": e::MAX_IDENTIFIER_BYTES.get(),
             "trigonometry": e::TRIGONOMETRY.as_str(),
             "mathLibrary": e::MATH_LIBRARY.as_str(),
+            "identifierInput": format!("{} {} {}", e::IDENTIFIER_INPUT.binary_prefix, e::IDENTIFIER_INPUT.bare_hex_prefix, e::IDENTIFIER_INPUT.long_bits.get()),
             "arrayNulls": e::ARRAY_NULLS.get(),
             "quoteAllIdentifiers": e::QUOTE_ALL_IDENTIFIERS.get(),
             "byteaOutput": e::BYTEA_OUTPUT.as_str(),

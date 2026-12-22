@@ -84,6 +84,8 @@ fn range_input_bound(
     if kind == 32 {
         return array_element_from_internal_char(internal_char_from_text(input));
     };
+    // No setting is given for how the server's library reads an identifier, so a bound that turns
+    // on it is not answered.
     if kind == 33 {
         if alias_mode > 0 {
             let dash = alias_mode != 2 && alias_mode != 4;
@@ -91,12 +93,12 @@ fn range_input_bound(
             if alias_mode == 3 || alias_mode == 4 { grammar = 1; };
             if alias_mode == 5 { grammar = 2; };
             if alias_mode == 6 { grammar = 3; };
-            return array_element_from_oid(oid_alias_from_text(input, dash, grammar));
+            return array_element_from_oid(oid_alias_from_text(input, dash, grammar, 0));
         };
-        return array_element_from_oid(oid_from_text(input));
+        return array_element_from_oid(oid_from_text(input, 0));
     };
     if kind == 37 {
-        return array_element_from_xid8(xid8_from_text(input));
+        return array_element_from_xid8(xid8_from_text(input, 0));
     };
     if kind == 38 {
         return array_element_from_pg_lsn(pg_lsn_from_text(input));

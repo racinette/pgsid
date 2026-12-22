@@ -288,6 +288,40 @@ impl DateStyle {
     }
 }
 
+/// How many bits the `long` of the server's C library has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LongBits {
+    Bits64,
+    Bits32,
+}
+
+impl LongBits {
+    pub const fn get(self) -> u32 {
+        match self {
+            Self::Bits64 => 64,
+            Self::Bits32 => 32,
+        }
+    }
+}
+
+/// How the server's C library reads the text of an `oid`, `xid`, `cid` or `xid8`, by its
+/// `strtoul`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IdentifierInput {
+    /// Whether a `0b` prefix is read as binary.
+    pub binary_prefix: bool,
+    /// Whether a `0x` prefix with no digit after it is read as zero.
+    pub bare_hex_prefix: bool,
+    /// The long's width, which decides what out of 32 bits is refused.
+    pub long_bits: LongBits,
+}
+
+impl IdentifierInput {
+    pub const fn new(binary_prefix: bool, bare_hex_prefix: bool, long_bits: LongBits) -> Self {
+        Self { binary_prefix, bare_hex_prefix, long_bits }
+    }
+}
+
 const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
     setting: "RegexCharacterProfile",
     expected: "class ranges that cover every code point in order, and case mappings in order of their characters",
@@ -489,6 +523,7 @@ pub struct Settings {
     pub max_identifier_bytes: Option<MaxIdentifierBytes>,
     pub trigonometry: Option<Trigonometry>,
     pub math_library: Option<MathLibrary>,
+    pub identifier_input: Option<IdentifierInput>,
     pub array_nulls: Option<ArrayNulls>,
     pub quote_all_identifiers: Option<QuoteAllIdentifiers>,
     pub bytea_output: Option<ByteaOutput>,

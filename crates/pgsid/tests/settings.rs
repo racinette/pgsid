@@ -1,6 +1,6 @@
 use pgsid::{
     ArrayNulls, Collation, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits,
-    MathLibrary, MoneyLocale, RegexCharacterProfile, ServerEncoding, Settings, TimeZone,
+    IdentifierInput, LongBits, MathLibrary, MoneyLocale, RegexCharacterProfile, ServerEncoding, Settings, TimeZone,
     XpathPowerOfTenBits,
 };
 
@@ -9,6 +9,7 @@ const SERVER_ENCODING: ServerEncoding = ServerEncoding::Utf8;
 const EXTRA_FLOAT_DIGITS: ExtraFloatDigits = ExtraFloatDigits::declared(-3);
 const ARRAY_NULLS: ArrayNulls = ArrayNulls::new(true);
 const DATE_STYLE: DateStyle = DateStyle::new(DateStyleFormat::Iso, DateStyleOrder::Mdy);
+const IDENTIFIER_INPUT: IdentifierInput = IdentifierInput::new(true, false, LongBits::Bits64);
 const TIME_ZONE: TimeZone = TimeZone::declared("Europe/Paris");
 const REGEX_CHARACTER_PROFILE: RegexCharacterProfile =
     RegexCharacterProfile::declared(&[0, 64, 0, 65, 0x10FFFF, 1], &[65, 97, 65]);
@@ -21,6 +22,8 @@ fn a_setting_is_a_constant_of_its_own_type() {
     assert_eq!(EXTRA_FLOAT_DIGITS.get(), -3);
     assert!(ARRAY_NULLS.get());
     assert_eq!(DATE_STYLE.order.to_string(), "MDY");
+    assert!(IDENTIFIER_INPUT.binary_prefix && !IDENTIFIER_INPUT.bare_hex_prefix);
+    assert_eq!(IDENTIFIER_INPUT.long_bits.get(), 64);
     assert_eq!(TIME_ZONE.as_str(), "Europe/Paris");
     assert_eq!(REGEX_CHARACTER_PROFILE.cases(), &[65, 97, 65]);
 }

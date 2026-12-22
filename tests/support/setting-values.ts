@@ -74,6 +74,7 @@ const member = (field: SettingField, value: unknown): SettingMember | undefined 
   return found
 }
 type DateStyle = NonNullable<DeclaredSettings['dateStyle']>
+type IdentifierInput = NonNullable<DeclaredSettings['identifierInput']>
 type Profile = NonNullable<DeclaredSettings['regexCharacterProfile']>
 const words = (value: unknown): string =>
   (value as readonly string[]).map((word) => `0x${word}`).join(', ')
@@ -99,6 +100,10 @@ export const goSettingValue = (field: SettingField, value: unknown): string => {
     const { format, order } = value as DateStyle
     return `${type}{Format: ${type}Format${dateStyleMembers.format[format].go}, Order: ${type}Order${dateStyleMembers.order[order].go}}`
   }
+  if (field.name === 'identifierInput') {
+    const { binaryPrefix, bareHexPrefix, longBits } = value as IdentifierInput
+    return `${type}{BinaryPrefix: ${binaryPrefix}, BareHexPrefix: ${bareHexPrefix}, LongBits: ${longBits}}`
+  }
   if (field.name === 'regexCharacterProfile') {
     const { ranges, cases } = value as Profile
     return `pgsid.MustNew${field.go}([]int32{${ranges.join(', ')}}, []int32{${cases.join(', ')}})`
@@ -116,6 +121,10 @@ export const rustSettingValue = (field: SettingField, value: unknown): string =>
   if (field.name === 'dateStyle') {
     const { format, order } = value as DateStyle
     return `${type}::new(${type}Format::${dateStyleMembers.format[format].rust}, ${type}Order::${dateStyleMembers.order[order].rust})`
+  }
+  if (field.name === 'identifierInput') {
+    const { binaryPrefix, bareHexPrefix, longBits } = value as IdentifierInput
+    return `${type}::new(${binaryPrefix}, ${bareHexPrefix}, ::pgsid::LongBits::Bits${longBits})`
   }
   if (field.name === 'regexCharacterProfile') {
     const { ranges, cases } = value as Profile

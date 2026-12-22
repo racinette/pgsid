@@ -23,6 +23,13 @@ SELECT
   pg_catalog.current_setting('max_identifier_length', true) AS "maxIdentifierBytes",
   CASE WHEN pg_catalog.version() LIKE '% on %-emscripten, %' THEN 'fdlibm' END AS "trigonometry",
   CASE WHEN pg_catalog.version() LIKE '% on %-emscripten, %' THEN 'musl' END AS "mathLibrary",
+  'binaryPrefix ' || CASE
+    WHEN pg_catalog.pg_input_is_valid('0b1', 'pg_catalog.oid') THEN 'on' ELSE 'off'
+  END || ', bareHexPrefix ' || CASE
+    WHEN pg_catalog.pg_input_is_valid('0x', 'pg_catalog.oid') THEN 'on' ELSE 'off'
+  END || ', longBits ' || CASE
+    WHEN pg_catalog.pg_input_is_valid('-2147483649', 'pg_catalog.oid') THEN '32' ELSE '64'
+  END AS "identifierInput",
   pg_catalog.current_setting('array_nulls', true) AS "arrayNulls",
   pg_catalog.current_setting('quote_all_identifiers', true) AS "quoteAllIdentifiers",
   pg_catalog.current_setting('bytea_output', true) AS "byteaOutput",

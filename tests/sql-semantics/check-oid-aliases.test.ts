@@ -1,5 +1,6 @@
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { oidAliasInputForms } from './check-oid-aliases-input-forms.js'
+import { oidServerSettings } from './check-oid-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -231,6 +232,7 @@ describe('catalog OID aliases', () => {
         expression: portableCheckAtoms(lowerTableCheck(table, c)!.expression),
         identity: { schema: 'public', kind: 'table', owner: table.name, constraint: c.name },
       })),
+      oidServerSettings,
     )
     for (const [i, c] of group.checks.entries())
       expect(c.kind, constraints[i]!.name).toBe('supported')

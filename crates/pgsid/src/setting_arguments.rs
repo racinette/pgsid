@@ -57,6 +57,16 @@ pub fn musl(settings: &Settings) -> bool {
     settings.math_library == Some(MathLibrary::Musl)
 }
 
+// One more than the sum of 1 where the library takes a binary prefix, 2 where it takes a
+// hexadecimal one alone, and 4 where its long is 32 bits wide.
+pub fn identifier_input(settings: &Settings) -> i32 {
+    settings.identifier_input.map_or(0, |input| {
+        1 + i32::from(input.binary_prefix)
+            + 2 * i32::from(input.bare_hex_prefix)
+            + 4 * i32::from(input.long_bits == LongBits::Bits32)
+    })
+}
+
 pub fn array_nulls(settings: &Settings) -> i32 {
     settings.array_nulls.map_or(-1, |value| value.get().into())
 }
@@ -183,6 +193,7 @@ pub fn absent(settings: &Settings, names: &[&'static str]) -> Vec<&'static str> 
         "maxIdentifierBytes" => settings.max_identifier_bytes.is_some(),
         "trigonometry" => fdlibm(settings),
         "mathLibrary" => settings.math_library.is_some(),
+        "identifierInput" => settings.identifier_input.is_some(),
         "arrayNulls" => settings.array_nulls.is_some(),
         "quoteAllIdentifiers" => settings.quote_all_identifiers.is_some(),
         "byteaOutput" => settings.bytea_output.is_some(),

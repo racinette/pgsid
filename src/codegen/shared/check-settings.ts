@@ -96,6 +96,16 @@ const parameters = {
     (settings) => settings.trigonometry === 'fdlibm' || settings.mathLibrary === 'musl',
   ),
   musl: flag('mathLibrary', (settings) => settings.mathLibrary === 'musl'),
+  // One more than the sum of 1 where the library takes a binary prefix, 2 where it takes a
+  // hexadecimal one alone, and 4 where its long is 32 bits wide.
+  identifier_input: count('identifierInput', 0, ({ identifierInput: input }) =>
+    input === undefined
+      ? undefined
+      : 1 +
+        (input.binaryPrefix ? 1 : 0) +
+        (input.bareHexPrefix ? 2 : 0) +
+        (input.longBits === 32 ? 4 : 0),
+  ),
   array_nulls: toggle('arrayNulls'),
   quote_identifiers: toggle('quoteAllIdentifiers'),
   bytea_output: choice('byteaOutput', ['hex', 'escape']),

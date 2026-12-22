@@ -103,7 +103,7 @@ describe("the settings' types", () => {
   const typescript = read('packages/runtime/src/settings.ts')
 
   it('are one for each setting the evaluator reads, in each target', () => {
-    expect(settingFields).toHaveLength(25)
+    expect(settingFields).toHaveLength(26)
     const exported = /^pub use settings::\{([^}]+)\};$/mu.exec(
       read('crates/pgsid/src/values.rs'),
     )![1]!
@@ -231,6 +231,9 @@ describe("the settings' types", () => {
       format: 'German',
       order: 'DMY',
     })
+    const library = { binaryPrefix: true, bareHexPrefix: false, longBits: 64 }
+    expect(made.identifierInput.must(library).value).toEqual(library)
+    expect(Object.isFrozen(made.identifierInput.must(library).value)).toBe(true)
     const profile = { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] }
     expect(made.regexCharacterProfile.must(profile).value).toEqual(profile)
     expect(made.regexCharacterProfile({ ranges: [0, 64, 0], cases: [] })).toMatchObject({
@@ -271,6 +274,18 @@ describe("the settings' types", () => {
     ['timeZoneAbbreviations', 'Australia', true],
     ['intervalStyle', 'default', 'POSTGRES', 0],
     ['dateStyle', 'ISO', { format: 'ISO' }, { format: 'iso', order: 'MDY' }],
+    [
+      'identifierInput',
+      null,
+      64,
+      {},
+      { binaryPrefix: true, bareHexPrefix: false },
+      { binaryPrefix: true, longBits: 64 },
+      { bareHexPrefix: false, longBits: 64 },
+      { binaryPrefix: 'on', bareHexPrefix: false, longBits: 64 },
+      { binaryPrefix: true, bareHexPrefix: false, longBits: 16 },
+      { binaryPrefix: true, bareHexPrefix: false, longBits: '64' },
+    ],
     ['maxIdentifierBytes', -1, 1.5, '63'],
     ['moneyFractionDigits', -1, 1.5, '2'],
     ['extraFloatDigits', -16, 1.5],
@@ -368,6 +383,7 @@ describe('generated code', () => {
         Object.entries(settingMembers).map(([name, members]) => [name, Object.keys(members)[0]]),
       ) as DeclaredSettings),
       dateStyle: { format: 'ISO', order: 'MDY' },
+      identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
       regexCharacterProfile: { ranges: [0, 0x10ffff, 0], cases: [] },
       maxIdentifierBytes: 63,
       arrayNulls: true,

@@ -45,6 +45,9 @@ func TestSettingConstructorsRefuseWhatTheSettingCannotHold(t *testing.T) {
 	if (DateStyle{}).Valid() || !(DateStyle{Format: DateStyleFormatISO, Order: DateStyleOrderMDY}).Valid() {
 		t.Fatal("date style")
 	}
+	if (IdentifierInput{BinaryPrefix: true}).Valid() || (IdentifierInput{LongBits: 16}).Valid() || !(IdentifierInput{LongBits: 32}).Valid() {
+		t.Fatal("identifier input")
+	}
 }
 
 func TestSettingsOfSeveralPartsKeepTheirOwnCopies(t *testing.T) {
@@ -101,6 +104,7 @@ func everySettingGiven() Settings {
 		MaxIdentifierBytes:    givenAs[MaxIdentifierBytes](63),
 		Trigonometry:          givenAs[Trigonometry](MustParseTrigonometry("fdlibm")),
 		MathLibrary:           givenAs[MathLibrary](MustParseMathLibrary("musl")),
+		IdentifierInput:       givenAs[IdentifierInput](IdentifierInput{BinaryPrefix: true, LongBits: 64}),
 		ArrayNulls:            givenAs[ArrayNulls](true),
 		QuoteAllIdentifiers:   givenAs[QuoteAllIdentifiers](false),
 		ByteaOutput:           givenAs[ByteaOutput](MustParseByteaOutput("hex")),
@@ -132,12 +136,12 @@ func settingNames() []string {
 }
 
 func TestAbsentSettingsNamesThoseAskedThatAreNotKnown(t *testing.T) {
-	keys := make([]string, 0, 25)
+	keys := make([]string, 0, 26)
 	for _, setting := range connectionSettings() {
 		keys = append(keys, setting.name)
 	}
 	names := settingNames()
-	if len(names) != 25 || len(keys) != 25 {
+	if len(names) != 26 || len(keys) != 26 {
 		t.Fatal(names, keys)
 	}
 	if got := AbsentSettings(Settings{}, keys...); !reflect.DeepEqual(got, keys) {

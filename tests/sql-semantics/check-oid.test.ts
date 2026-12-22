@@ -1,4 +1,4 @@
-import { oidInputForms, oidServerForms } from './check-oid-input-forms.js'
+import { oidInputForms, oidServerForms, oidServerSettings } from './check-oid-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -240,12 +240,15 @@ describe('portable OID values', () => {
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((x) => x.name === 'oid_inputs')!,
       c = table.constraints[0]!
-    const group = prepareCheckRustGroup([
-      {
-        expression: lowerTableCheck(table, c)!.expression,
-        identity: { schema: 'public', kind: 'table', owner: table.name, constraint: c.name },
-      },
-    ])
+    const group = prepareCheckRustGroup(
+      [
+        {
+          expression: lowerTableCheck(table, c)!.expression,
+          identity: { schema: 'public', kind: 'table', owner: table.name, constraint: c.name },
+        },
+      ],
+      oidServerSettings,
+    )
     expect(group.checks[0]!.kind).toBe('supported')
     const portable = [...oidInputForms, '9'.repeat(4097)]
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

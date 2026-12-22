@@ -560,71 +560,159 @@ pub mod pg_catalog {
             }
         }
 
-        // Each answer is PostgreSQL 18.1's on x86-64 glibc, whose strtoul reads a 0b prefix and
-        // whose unsigned long is 64 bits wide.
+        // How each server's C library reads an identifier's text: PostgreSQL 18.1's on x86-64 with
+        // glibc 2.41, whose strtoul reads a 0b prefix and whose long is 64 bits wide, and PGlite's,
+        // whose strtoul reads a 0x prefix alone and whose long is 32 bits wide.
+        const GLIBC_64: i32 = 2;
+        const PGLITE: i32 = 7;
+
+        fn oid_reading(text: &str, identifier_input: i32) -> Result<i64, String> {
+            match oid_from_text(make_text_value(text), identifier_input) {
+                OidValue::Value(units) => Ok(units),
+                OidValue::Error(error) if error == refusal("22P02", &format!("invalid input syntax for type oid: \"{text}\"")) => {
+                    Err("syntax".to_owned())
+                }
+                OidValue::Error(error) if error == refusal("22003", &format!("value \"{text}\" is out of range for type oid")) => {
+                    Err("range".to_owned())
+                }
+                OidValue::Unknown => Err("unknown".to_owned()),
+                _ => Err("another answer".to_owned()),
+            }
+        }
+
+        fn xid8_reading(text: &str, identifier_input: i32) -> Result<i64, String> {
+            match xid8_from_text(make_text_value(text), identifier_input) {
+                Xid8Value::Value(bits) => Ok(bits),
+                Xid8Value::Error(error) if error == refusal("22P02", &format!("invalid input syntax for type xid8: \"{text}\"")) => {
+                    Err("syntax".to_owned())
+                }
+                Xid8Value::Error(error) if error == refusal("22003", &format!("value \"{text}\" is out of range for type xid8")) => {
+                    Err("range".to_owned())
+                }
+                Xid8Value::Unknown => Err("unknown".to_owned()),
+                _ => Err("another answer".to_owned()),
+            }
+        }
+
         #[test]
         fn identifier_text_is_read_as_the_server_reads_it() {
-            for (text, units) in [
-                ("0b11", 3i64),
-                ("0B101", 5),
-                ("-0b1", 4294967295),
-                ("0x1F", 31),
-                ("+0x10", 16),
-                ("010", 8),
-                ("-1", 4294967295),
-                ("-2147483648", 2147483648),
-                ("-18446744073709551615", 1),
-                ("-18446744069414584321", 4294967295),
-                ("18446744073709551615", 4294967295),
-                ("18446744071562067968", 2147483648),
+            let (syntax, range) = (|| Err("syntax".to_owned()), || Err("range".to_owned()));
+            for (text, glibc, pglite) in [
+                ("0b11", Ok(3i64), syntax()),
+                ("0B101", Ok(5), syntax()),
+                ("-0b1", Ok(4294967295), syntax()),
+                ("0b111111111111111111111111111111111", range(), syntax()),
+                ("0x", syntax(), Ok(0)),
+                ("-0X ", syntax(), Ok(0)),
+                ("-0x80000001", range(), Ok(2147483647)),
+                ("-2147483649", range(), Ok(2147483647)),
+                ("-4294967295", range(), Ok(1)),
+                ("-18446744073709551615", Ok(1), range()),
+                ("-18446744069414584321", Ok(4294967295), range()),
+                ("18446744073709551615", Ok(4294967295), range()),
+                ("18446744071562067968", Ok(2147483648), range()),
+                ("4294967296x", syntax(), range()),
             ] {
-                assert!(oid_from_text(make_text_value(text)) == OidValue::Value(units), "{text}");
+                assert_eq!(oid_reading(text, GLIBC_64), glibc, "{text}");
+                assert_eq!(oid_reading(text, PGLITE), pglite, "{text}");
+                assert_eq!(oid_reading(text, 0), Err("unknown".to_owned()), "{text}");
             }
-            for text in ["0x", "0x ", "0b", "0b2", "0x1g", " ", "4294967296abc", "4294967296x", "08"] {
-                assert!(
-                    oid_from_text(make_text_value(text))
-                        == OidValue::Error(refusal("22P02", &format!("invalid input syntax for type oid: \"{text}\""))),
-                    "{text}"
-                );
-            }
-            for text in [
-                "-2147483649",
-                "-4294967295",
-                "18446744071562067967",
-                "18446744073709551616",
-                "99999999999999999999999abc",
+            for (text, answer) in [
+                ("0x1F", Ok(31i64)),
+                ("+0x10", Ok(16)),
+                ("010", Ok(8)),
+                (" -1 ", Ok(4294967295)),
+                ("-2147483648", Ok(2147483648)),
+                ("4294967295", Ok(4294967295)),
+                ("0b", syntax()),
+                ("0b2", syntax()),
+                ("0x1g", syntax()),
+                ("0xg", syntax()),
+                (" ", syntax()),
+                ("08", syntax()),
+                ("-4294967296", range()),
+                ("18446744071562067967", range()),
+                ("18446744073709551616", range()),
+                ("99999999999999999999999abc", range()),
             ] {
-                assert!(
-                    oid_from_text(make_text_value(text))
-                        == OidValue::Error(refusal("22003", &format!("value \"{text}\" is out of range for type oid"))),
-                    "{text}"
-                );
+                for identifier_input in 0..=8 {
+                    assert_eq!(oid_reading(text, identifier_input), answer, "{text} {identifier_input}");
+                }
             }
-            for (text, bits) in [
-                ("0b101", 5i64),
-                ("-1", -1),
-                ("-2147483649", -2147483649),
-                ("-4294967295", -4294967295),
-                ("-18446744069414584321", 4294967295),
-                ("-18446744073709551615", 1),
-                ("18446744073709551615", -1),
+            for (text, glibc, pglite) in [("0b101", Ok(5i64), syntax()), ("0x", syntax(), Ok(0))] {
+                assert_eq!(xid8_reading(text, GLIBC_64), glibc, "{text}");
+                assert_eq!(xid8_reading(text, PGLITE), pglite, "{text}");
+                assert_eq!(xid8_reading(text, 0), Err("unknown".to_owned()), "{text}");
+            }
+            for (text, answer) in [
+                ("-1", Ok(-1i64)),
+                ("-2147483649", Ok(-2147483649)),
+                ("-4294967295", Ok(-4294967295)),
+                ("-18446744069414584321", Ok(4294967295)),
+                ("-18446744073709551615", Ok(1)),
+                ("18446744073709551615", Ok(-1)),
+                ("0b", syntax()),
+                ("4294967296x", syntax()),
+                ("99999999999999999999abc", range()),
             ] {
-                assert!(xid8_from_text(make_text_value(text)) == Xid8Value::Value(bits), "{text}");
+                for identifier_input in 0..=8 {
+                    assert_eq!(xid8_reading(text, identifier_input), answer, "{text} {identifier_input}");
+                }
             }
-            for text in ["0x", "0b", "4294967296x"] {
-                assert!(
-                    xid8_from_text(make_text_value(text))
-                        == Xid8Value::Error(refusal("22P02", &format!("invalid input syntax for type xid8: \"{text}\""))),
-                    "{text}"
-                );
+        }
+
+        // Each part of the setting decides its own form, whatever the others are.
+        #[test]
+        fn each_part_of_the_identifier_setting_decides_its_own_form() {
+            for library in 0..8 {
+                let (binary, bare_hex, narrow) = (library % 2 == 1, library % 4 >= 2, library >= 4);
+                assert_eq!(oid_reading("0b1", library + 1).is_ok(), binary);
+                assert_eq!(oid_reading("0x", library + 1).is_ok(), bare_hex);
+                assert_eq!(oid_reading("-2147483649", library + 1).is_ok(), narrow);
+                assert_eq!(xid8_reading("0b1", library + 1).is_ok(), binary);
+                assert_eq!(xid8_reading("0x", library + 1).is_ok(), bare_hex);
             }
-            assert!(
-                xid8_from_text(make_text_value("99999999999999999999abc"))
-                    == Xid8Value::Error(refusal(
-                        "22003",
-                        "value \"99999999999999999999abc\" is out of range for type xid8"
-                    ))
-            );
+        }
+
+        #[test]
+        fn a_vector_of_oids_is_read_as_the_server_reads_it() {
+            let read = |text: &str, identifier_input: i32| -> Result<Vec<i64>, String> {
+                match catalog_vector_from_text(make_text_value(text), true, identifier_input) {
+                    ArrayValue::Value(payload) => Ok(payload
+                        .elements
+                        .into_iter()
+                        .map(|element| match element {
+                            ArrayElement::Oid(units) => units,
+                            _ => -1,
+                        })
+                        .collect()),
+                    ArrayValue::Error(error) => Err(error.message),
+                    ArrayValue::Unknown => Err("unknown".to_owned()),
+                    _ => Err("another answer".to_owned()),
+                }
+            };
+            let syntax = |rest: &str| Err(format!("invalid input syntax for type oid: \"{rest}\""));
+            let range = |rest: &str| Err(format!("value \"{rest}\" is out of range for type oid"));
+            for (text, glibc, pglite) in [
+                ("0b1-2", Ok(vec![1i64, 4294967294]), syntax("b1-2")),
+                ("1 0b1", Ok(vec![1, 1]), syntax("b1")),
+                ("0b1,0b1", syntax(",0b1"), syntax("b1,0b1")),
+                ("0x-1 0X", syntax("x-1 0X"), Ok(vec![0, 4294967295, 0])),
+                ("0xg", syntax("xg"), syntax("g")),
+                ("-2147483649x 1", range("-2147483649x 1"), syntax("x 1")),
+            ] {
+                assert_eq!(read(text, GLIBC_64), glibc, "{text}");
+                assert_eq!(read(text, PGLITE), pglite, "{text}");
+                assert_eq!(read(text, 0), Err("unknown".to_owned()), "{text}");
+            }
+            for (text, answer) in [
+                (" 1 0x1F\t4294967295 ", Ok(vec![1i64, 31, 4294967295])),
+                ("08", Ok(vec![0, 8])),
+                ("", Ok(vec![])),
+                ("1 4294967296x", range("4294967296x")),
+            ] {
+                assert_eq!(read(text, 0), answer, "{text}");
+            }
         }
     }
 

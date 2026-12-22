@@ -32,6 +32,10 @@ export const oidInputForms: string[] = [
   '18446744073709551616x',
   '99999999999999999999999999',
 ]
+// How PostgreSQL 18.1 on x86-64 glibc reads an identifier's text, as its checks are told.
+export const oidServerSettings = {
+  identifierInput: { binaryPrefix: true, bareHexPrefix: false, longBits: 64 },
+} as const
 // The forms PGlite reads otherwise than PostgreSQL 18.1 on x86-64 glibc, whose strtoul reads a
 // 0b prefix and whose unsigned long is 64 bits wide, each with that server's answer: the value's
 // wire form in hexadecimal, or the SQLSTATE refusing it.

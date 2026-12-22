@@ -16,7 +16,7 @@ fn xid_from_oid(input: OidValue) -> XidValue {
     if let OidValue::Value(value) = input { return make_xid_value(value); };
     xid_unresolved(unresolved_flavor)
 }
-pub fn xid_from_text(input: TextValue) -> XidValue { xid_from_oid(oid_from_text(input)) }
+pub fn xid_from_text(input: TextValue, identifier_input: i32) -> XidValue { xid_from_oid(oid_named_from_text(input, "xid", identifier_input)) }
 pub fn xid_to_text(input: XidValue) -> TextValue { oid_to_text(xid_to_oid(input)) }
 pub fn xid_from_integer_text(text: &str) -> XidValue {
     let number = read_identifier_number(text);
@@ -43,7 +43,7 @@ fn cid_from_oid(input: OidValue) -> CidValue {
     if let OidValue::Value(value) = input { return make_cid_value(value); };
     cid_unresolved(unresolved_flavor)
 }
-pub fn cid_from_text(input: TextValue) -> CidValue { cid_from_oid(oid_from_text(input)) }
+pub fn cid_from_text(input: TextValue, identifier_input: i32) -> CidValue { cid_from_oid(oid_named_from_text(input, "cid", identifier_input)) }
 pub fn cid_to_text(input: CidValue) -> TextValue { oid_to_text(cid_to_oid(input)) }
 pub fn cid_from_integer_text(text: &str) -> CidValue {
     let number = read_identifier_number(text);

@@ -179,6 +179,40 @@ export const trigonometry = oneOf('trigonometry', ['fdlibm'])
 export type MathLibrary = Setting<'mathLibrary', 'musl'>
 export const mathLibrary = oneOf('mathLibrary', ['musl'])
 
+const longWidths = [64, 32] as const
+/**
+ * How the server's C library reads the text of an oid, xid, cid or xid8, by its strtoul: whether
+ * it takes a `0b` prefix as binary, whether it takes a `0x` prefix with no digit after it as
+ * zero, and how many bits its long has, which decides what out of 32 bits is refused.
+ */
+export type IdentifierInput = Setting<
+  'identifierInput',
+  {
+    readonly binaryPrefix: boolean
+    readonly bareHexPrefix: boolean
+    readonly longBits: (typeof longWidths)[number]
+  }
+>
+export const identifierInput = constructor(
+  'identifierInput',
+  'whether a binary prefix is read, whether a hexadecimal prefix alone is, and a long of 64 or 32 bits',
+  (value: {
+    readonly binaryPrefix: boolean
+    readonly bareHexPrefix: boolean
+    readonly longBits: number
+  }) => {
+    const longBits = longWidths.find((width) => width === value?.longBits)
+    if (
+      typeof value?.binaryPrefix !== 'boolean' ||
+      typeof value.bareHexPrefix !== 'boolean' ||
+      longBits === undefined
+    )
+      return undefined
+    const { binaryPrefix, bareHexPrefix } = value
+    return Object.freeze({ binaryPrefix, bareHexPrefix, longBits })
+  },
+)
+
 export type ArrayNulls = Setting<'arrayNulls', boolean>
 export const arrayNulls = truth('arrayNulls')
 
@@ -294,6 +328,7 @@ export interface Settings {
   readonly maxIdentifierBytes?: MaxIdentifierBytes | undefined
   readonly trigonometry?: Trigonometry | undefined
   readonly mathLibrary?: MathLibrary | undefined
+  readonly identifierInput?: IdentifierInput | undefined
   readonly arrayNulls?: ArrayNulls | undefined
   readonly quoteAllIdentifiers?: QuoteAllIdentifiers | undefined
   readonly byteaOutput?: ByteaOutput | undefined

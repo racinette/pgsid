@@ -1,4 +1,5 @@
-pub fn xid8_from_text(input: TextValue) -> Xid8Value {
+// A transaction identifier's text is read as an oid's is, in 64 bits whatever the long's width.
+pub fn xid8_from_text(input: TextValue, identifier_input: i32) -> Xid8Value {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -6,19 +7,12 @@ pub fn xid8_from_text(input: TextValue) -> Xid8Value {
     if let TextValue::Error(error) = input { return Xid8Value::Error(error); };
     if input == TextValue::Null { return Xid8Value::Null; };
     if let TextValue::Value(text) = input {
-        let word = oid_input_read(text.as_str());
-        if word.digits == false || (word.overflow == false && word.trailing) {
-            return Xid8Value::Error(sql_error_invalid_input("xid8", text.as_str()));
-        };
-        if word.overflow {
-            return Xid8Value::Error(sql_error_with_text(
-                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
-                "value \"",
-                text.as_str(),
-                "\" is out of range for type xid8",
-            ));
-        };
-        return make_xid8_bits(xid8_word_bits(word.high, word.low));
+        let data = oid_input_characters(text.as_str());
+        let word = oid_input_number(&data, oid_input_skip(&data, 0), true, true, identifier_input);
+        if word.outcome == 1 { return Xid8Value::Error(sql_error_invalid_input("xid8", text.as_str())); };
+        if word.outcome == 2 { return Xid8Value::Error(identifier_number_range_error(text.as_str(), "xid8")); };
+        if word.outcome == 0 { return make_xid8_bits(xid8_word_bits(word.high, word.low)); };
+        return xid8_unresolved(resolution_context(unresolved_flavor));
     };
     xid8_unresolved(unresolved_flavor)
 }

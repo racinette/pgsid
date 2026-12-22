@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { dirname } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { oidServerSettings } from './check-oid-input-forms.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import {
   identifier32InputForms,
@@ -329,6 +330,7 @@ describe('portable transaction and command identifiers', () => {
         expression: lowerTableCheck(table, c)!.expression,
         identity: { schema: 'public', kind: 'table', owner: table.name, constraint: c.name },
       })),
+      oidServerSettings,
     )
     for (const c of group.checks) expect(c.kind).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

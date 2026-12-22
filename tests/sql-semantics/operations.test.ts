@@ -416,6 +416,7 @@ describe('generated PostgreSQL scalar evaluation', () => {
         maxIdentifierBytes: Number(await setting('max_identifier_length')),
         trigonometry: 'fdlibm',
         mathLibrary: 'musl',
+        identifierInput: { binaryPrefix: false, bareHexPrefix: true, longBits: 32 },
         extraFloatDigits: 1,
         numericLocale: 'C',
         moneyLocale: 'C',

@@ -637,6 +637,20 @@ type DateStyle struct {
 // Valid reports whether both parts are values of their types.
 func (value DateStyle) Valid() bool { return value.Format.Valid() && value.Order.Valid() }
 
+// IdentifierInput is how the server's C library reads the text of an oid, xid, cid or xid8, by its
+// strtoul. The zero value is none.
+type IdentifierInput struct {
+	// Whether a 0b prefix is read as binary.
+	BinaryPrefix bool
+	// Whether a 0x prefix with no digit after it is read as zero.
+	BareHexPrefix bool
+	// How many bits the library's long has, 64 or 32, which decides what out of 32 bits is refused.
+	LongBits int32
+}
+
+// Valid reports whether the long is of a width it can have.
+func (value IdentifierInput) Valid() bool { return value.LongBits == 64 || value.LongBits == 32 }
+
 // RegexCharacterProfile is the character classes and case mappings of the database's locale, as
 // code points: for each run of characters its first, its last and the classes it is in, the runs
 // covering every code point in order; and for each character with another case, the character,
@@ -760,6 +774,7 @@ type Settings struct {
 	MaxIdentifierBytes    Null[MaxIdentifierBytes]
 	Trigonometry          Null[Trigonometry]
 	MathLibrary           Null[MathLibrary]
+	IdentifierInput       Null[IdentifierInput]
 	ArrayNulls            Null[ArrayNulls]
 	QuoteAllIdentifiers   Null[QuoteAllIdentifiers]
 	ByteaOutput           Null[ByteaOutput]
