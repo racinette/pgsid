@@ -126,6 +126,30 @@ answer to a plan choice.
 settings, platform, or plan. A value the evaluator merely does not compute is a
 refusal or a defect, never an unknown.
 
+What the server happens to have cached does not count as the session. A cache
+saves time; it is not meant to change results. Where it does change one, give
+the answer the server gives once everything its rules look at is loaded, be it a
+value or an error.
+
+For example, take a composite type whose default btree operator class has a
+comparison function but no `=`:
+
+```sql
+CREATE TYPE leaf AS (n int4);
+CREATE OPERATOR CLASS leaf_order DEFAULT FOR TYPE leaf USING btree
+  AS FUNCTION 1 leaf_compare(leaf, leaf);
+```
+
+To compare two `leaf[]` values of the same dimensions, PostgreSQL needs an `=`
+for `leaf`. The btree class has none. The hash class that every composite type
+gets by default has one, but PostgreSQL uses it only if something earlier in the
+connection loaded that class, such as hashing a `leaf[]`. Otherwise it raises
+"could not identify an equality operator". With the hash class loaded the arrays
+compare normally, so that result is the answer, not unknown.
+
+A setting is different: `'13/01/2020'::date` is a date under one `DateStyle` and
+an error under another. Someone chose the setting, so the result is unknown.
+
 ## Scope
 
 **30.** Checking a write before it is sent to partitioned tables, through
