@@ -3,6 +3,8 @@ import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js
 import {
   checkRustJsonpathTextInput,
   checkRustTextInput,
+  declaredTextInputArguments,
+  type TextInput,
 } from '../../shared/check-rust-value-types.js'
 import { go, type GoExpression } from '../ast.js'
 
@@ -909,7 +911,7 @@ export const goCheckTextConversion = (
   runtimeType: string,
   goBase: GoExpression,
   read: (value: GoExpression) => GoExpression,
-  call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
+  call: TextInput,
   context: CheckExecutionContext = {},
 ): GoCheckPublicConversion => ({
   convert: {
@@ -936,7 +938,12 @@ export const goCheckTextConversion = (
             go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
             goCallable(call.callable),
           ),
-          [go.ident('text'), ...call.args.map(literal)],
+          [
+            go.ident('text'),
+            ...declaredTextInputArguments(call, context).map((value) =>
+              typeof value === 'string' ? go.string(value) : literal(value),
+            ),
+          ],
         ),
         go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
         go.ident('true'),
@@ -987,7 +994,7 @@ export function goCheckCatalogVectorConversion(
   publicBase: GoExpression,
   context: CheckExecutionContext = {},
 ): GoCheckPublicConversion {
-  const input = checkRustTextInput(type, context)
+  const input = checkRustTextInput(type)
   const own = type === 'pg_catalog.oidvector' ? 'Oidvector' : 'Int2vector'
   if (input && isGoType(publicBase, { package: 'pgsid', name: own }))
     return goCheckTextConversion(
@@ -1028,15 +1035,11 @@ export function goCheckPublicConversion(
   ): GoCheckPublicConversion => ({ convert: go.ident(name), converters: [name], packages })
   const text = (
     read: (value: GoExpression) => GoExpression,
-    call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
+    call: TextInput,
   ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call, context)
   // JSON and JSONB values are marshaled by pgx via encoding/json.Marshal (unless string/[]byte/RawMessage),
   // failing locally before sending if marshaling fails.
-  const jsonText = (call: {
-    module: 'operations' | 'runtime'
-    callable: string
-    args: (boolean | number)[]
-  }): GoCheckPublicConversion => ({
+  const jsonText = (call: TextInput): GoCheckPublicConversion => ({
     convert: {
       kind: 'function-literal',
       parameters: [{ names: ['value'], type: goBase }],
@@ -1067,7 +1070,12 @@ export function goCheckPublicConversion(
               go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
               goCallable(call.callable),
             ),
-            [go.ident('text'), ...call.args.map(literal)],
+            [
+              go.ident('text'),
+              ...declaredTextInputArguments(call, context).map((value) =>
+                typeof value === 'string' ? go.string(value) : literal(value),
+              ),
+            ],
           ),
           go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
           go.ident('true'),
@@ -1174,11 +1182,11 @@ export function goCheckPublicConversion(
       }
     case 'JsonValue':
     case 'JsonbValue':
-      return jsonText(checkRustTextInput(baseType!, context)!)
+      return jsonText(checkRustTextInput(baseType!)!)
     case 'JsonpathValue':
-      return text(asString, checkRustJsonpathTextInput(context))
+      return text(asString, checkRustJsonpathTextInput())
   }
-  const input = baseType ? checkRustTextInput(baseType, context) : null
+  const input = baseType ? checkRustTextInput(baseType) : null
   if (input) return text(asString, input)
   if (runtimeType === 'OidValue') return named('checkPublicOid')
   return null

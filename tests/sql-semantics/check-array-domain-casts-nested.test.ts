@@ -12,7 +12,12 @@ import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
 import { domainElementDefinition } from '../../src/sql-semantics/expressions.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 it('casts nested domain-array cells through catalog conversions with retained bounds, target constraints and input modifiers in every target', async () => {
   const pg = await PGlite.create()
@@ -412,11 +417,12 @@ it('casts already-coerced nested domain arrays after source constraints change w
         return name
       })
       wrappers.push(
-        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.join(',')})}`,
+        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')})}`,
       )
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],

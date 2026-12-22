@@ -1,3 +1,4 @@
+import { comparisonUnder, supportUnder, utf8C } from '../support/range-comparisons.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -114,17 +115,17 @@ it('preserves padded text bounds, name input requirements, stored literals and c
     for (const p of profiles) {
       const comparison =
         p.elementType === 'pg_catalog.bpchar' ? 108 : p.elementType === 'pg_catalog.name' ? 208 : 8
-      expect(rangeProfileSupport(p, { defaultCollation: 'C', serverEncoding: 'UTF8' })).toEqual({
+      expect(supportUnder(rangeProfileSupport(p), utf8C)).toEqual({
         comparison,
         canonical: 1,
       })
-      expect(
-        rangeProfileSupport(
-          { ...p, comparator: null },
-          { defaultCollation: 'C', serverEncoding: 'UTF8' },
-        ),
-      ).toEqual({ comparison: p.elementType === 'pg_catalog.name' ? 200 : 0, canonical: 1 })
-      expect(rangeProfileSupport(p).comparison).toBe(p.elementType === 'pg_catalog.name' ? 200 : 0)
+      expect(supportUnder(rangeProfileSupport({ ...p, comparator: null }), utf8C)).toEqual({
+        comparison: p.elementType === 'pg_catalog.name' ? 200 : 0,
+        canonical: 1,
+      })
+      expect(comparisonUnder(rangeProfileSupport(p).comparison)).toBe(
+        p.elementType === 'pg_catalog.name' ? 200 : 0,
+      )
     }
     const pairs: [string | null, string | null][] = [
       [null, null],

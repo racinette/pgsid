@@ -1935,6 +1935,10 @@ pub fn finish_array_text(plan: ArrayTextPlan, converted: ArrayArguments) -> Arra
             if let ArrayTextEvent::Error(error) = event {
                 return ArrayValue::Error(error);
             };
+            // The dimensions of a text whose reading array_nulls decides are not told either.
+            if let ArrayTextEvent::Unknown = event {
+                return array_unresolved(1);
+            };
             index += 1;
         }
         if let ArrayArguments::Value(value) = converted {

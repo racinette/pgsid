@@ -11,7 +11,12 @@ import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.j
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { arrayFixtureSource, arrayScalarProfiles } from './check-array-fixtures.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 it('preserves every represented array element carrier and dimensions through domain conversion, partial cells, errors and skipped branches', async () => {
   const pg = await PGlite.create(),
@@ -79,7 +84,7 @@ it('preserves every represented array element carrier and dimensions through dom
       })
       const args = check.inputs.map((input) => (input.name === 'source' ? 'value' : 'bypass'))
       wrappers.push(`pub fn ${entryName}(mode:Int4Value)->CheckOutcome {
- let value=domain_array_family_input(mode.clone(),${family},${rustStringLiteral(input.type.slice(6))},${modifier});let bypass=domain_family_skip(mode);${check.entryName}(${args.join(',')})
+ let value=domain_array_family_input(mode.clone(),${family},${rustStringLiteral(input.type.slice(6))},${modifier});let bypass=domain_family_skip(mode);${check.entryName}(${[...args, ...rustEntrySettings(group, check)].join(',')})
 }`)
       for (const mode of [0, 1, 2, 3, 4, 5, 6])
         fixtures.push({
@@ -102,6 +107,7 @@ it('preserves every represented array element carrier and dimensions through dom
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],

@@ -1,3 +1,4 @@
+import { loweringChoices } from '../codegen/shared/check-settings.js'
 import { typeNamed } from '../catalog/type-lookup.js'
 import {
   isExpandedRowComparison,
@@ -262,17 +263,18 @@ export const planningFirst = (plan: CatalogCheckPlan): boolean =>
 // The error each plan whose planning fails raises.
 const planningErrors = new WeakMap<CatalogCheckPlan, PlanningError>()
 
-// The engines CHECK constants are computed with, one per declared context: what one learns of a
-// closed expression holds for every later one.
+// The engines CHECK constants are computed with, one per order of rows: what one learns of a closed
+// expression holds for every later one.
 const checkEngines = new Map<string, EvaluatorEngine>()
 
 // What the server runs for each CHECK. The server plans a CHECK before it reads any value: a
 // table's when it first checks a row, a domain's when it first loads the domain's constraints.
 // So a CHECK whose planning fails fails for every row and every value, NULL included.
 export function checkEngine(context: CheckExecutionContext): EvaluatorEngine {
-  const key = JSON.stringify(context)
+  const choices = loweringChoices(context)
+  const key = JSON.stringify(choices)
   let engine = checkEngines.get(key)
-  if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(context)))
+  if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(choices)))
   return engine
 }
 
@@ -288,7 +290,7 @@ function domainPlanningTotal(
   visiting: ReadonlySet<DomainInfo>,
 ): boolean {
   if (visiting.has(domain)) return false
-  const key = JSON.stringify(context)
+  const key = JSON.stringify(loweringChoices(context))
   const known = domainTotals.get(domain)?.get(key)
   if (known !== undefined) return known
   const chain: DomainInfo[] = []
@@ -895,7 +897,7 @@ export function lowerTableCheck(
   rangeTypes: readonly RangeTypeInfo[] = [],
   compositeGraph?: CompositeTypeGraph,
   sourceDefinition?: string,
-  // The settings the generated evaluator runs under, which planning computes constants under.
+  // Of the generated evaluator's context, planning reads the order of rows alone.
   executionContext: CheckExecutionContext = {},
   // The deployment's routines, which a call names and planning reads.
   functions: readonly FunctionInfo[] = [],
@@ -1780,7 +1782,7 @@ export function catalogCheckGroups(
       ...predicates,
     ]),
   ]
-  const contextKey = JSON.stringify(executionContext)
+  const contextKey = JSON.stringify(loweringChoices(executionContext))
   let plans = bindings.plans.get(contextKey)
   if (!plans) bindings.plans.set(contextKey, (plans = new WeakMap()))
   // Planning a CHECK in a batch gives the plan planning it alone gives, so one planned with

@@ -7,6 +7,7 @@ import {
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
 import { checkRustAsset } from './check-rust-assets.js'
 import { emitCheckRustEvaluator, type CheckExecutionContext } from './check-rust-evaluator.js'
+import { loweringChoices, type LoweringChoices, type SettingName } from './check-settings.js'
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import { checkRustSourceCallables, checkRustSourceFunctions } from './check-rust-source-cache.js'
 import {
@@ -300,7 +301,7 @@ export function prepareCheckRust(
       source: CheckRustSource
     }
   | { kind: 'unsupported'; reason: string } {
-  const prepared = preparedCheckRust(expression, identity, executionContext)
+  const prepared = preparedCheckRust(expression, identity, loweringChoices(executionContext))
   return prepared.kind === 'supported'
     ? {
         kind: 'supported',
@@ -320,7 +321,7 @@ export function prepareCheckRust(
 function preparedCheckRust(
   expression: EvalBoolExpression,
   identity: CheckConstraintIdentity | undefined,
-  executionContext: CheckExecutionContext,
+  choices: LoweringChoices,
 ):
   | {
       kind: 'supported'
@@ -329,7 +330,7 @@ function preparedCheckRust(
     }
   | { kind: 'unsupported'; reason: string } {
   try {
-    const evaluator = emitCheckRustEvaluator(expression, identity, executionContext)
+    const evaluator = emitCheckRustEvaluator(expression, identity, choices)
     const modules = assembledModules(
       { items: [...evaluator.items, ...sharedItems(evaluator.sharedDeclarations)], stated: false },
       {
@@ -402,27 +403,24 @@ function emissionText(values: readonly unknown[]): string | undefined {
   return values.every(write) ? parts.join('') : undefined
 }
 
-// A check prepared under an execution context, by a digest of what preparing it reads, so the
-// targets of one run, which group and prepare the same checks, emit each evaluator once. A long
-// run keeps at most this many per context.
+// A check's preparation, by a digest of what preparing it reads, so the targets of one run, which
+// group and prepare the same checks, emit each evaluator once. A long run keeps at most this many.
 const keptPreparations = 16384
-const preparations = new WeakMap<object, Map<string, ReturnType<typeof preparedCheckRust>>>()
+const preparations = new Map<string, ReturnType<typeof preparedCheckRust>>()
 
 function preparedCheckRustOnce(
   expression: EvalBoolExpression,
   identity: CheckConstraintIdentity,
-  executionContext: CheckExecutionContext,
+  choices: LoweringChoices,
 ): ReturnType<typeof preparedCheckRust> {
-  const text = emissionText([expression, identity, executionContext])
-  if (text === undefined) return preparedCheckRust(expression, identity, executionContext)
+  const text = emissionText([expression, identity, choices])
+  if (text === undefined) return preparedCheckRust(expression, identity, choices)
   const key = createHash('sha256').update(text).digest('base64')
-  let kept = preparations.get(executionContext)
-  if (!kept) preparations.set(executionContext, (kept = new Map()))
-  let prepared = kept.get(key)
+  let prepared = preparations.get(key)
   if (!prepared) {
-    prepared = preparedCheckRust(expression, identity, executionContext)
-    if (kept.size >= keptPreparations) kept.clear()
-    kept.set(key, prepared)
+    prepared = preparedCheckRust(expression, identity, choices)
+    if (preparations.size >= keptPreparations) preparations.clear()
+    preparations.set(key, prepared)
   }
   return prepared
 }
@@ -431,17 +429,23 @@ type PreparedPlanningEntry =
   | {
       kind: 'supported'
       entryName: string
+      settings: readonly SettingName[]
       diagnosticEntryName?: string
     }
   | { kind: 'unsupported'; reason: string }
 
 type CheckRustGroup = {
+  // What is declared of the settings, for a caller that passes the entries' arguments; no entry
+  // is lowered by it.
+  declared: CheckExecutionContext
   checks: readonly (
     | {
         kind: 'supported'
         entryName: string
         diagnosticEntryName?: string
         inputs: ReturnType<typeof emitCheckRustEvaluator>['inputs']
+        // The settings the entries take after the inputs.
+        settings: readonly SettingName[]
         planning?: PreparedPlanningEntry
       }
     | { kind: 'unsupported'; reason: string; planning?: PreparedPlanningEntry }
@@ -458,6 +462,21 @@ type CheckRustGroup = {
   callsTimezone?: boolean
 }
 
+// A group as a caller running its checks holds it, which may be written by hand: its entries then
+// take the settings they list, or none.
+type SupportedCheck = Extract<CheckRustGroup['checks'][number], { kind: 'supported' }>
+type WrittenCheckRustGroup = Omit<CheckRustGroup, 'checks' | 'declared'> & {
+  declared?: CheckExecutionContext
+  checks: readonly (
+    | (Omit<SupportedCheck, 'settings'> & {
+        settings?: readonly SettingName[]
+        // What is declared of this check's settings, in place of what the group declares.
+        declared?: CheckExecutionContext
+      })
+    | Exclude<CheckRustGroup['checks'][number], SupportedCheck>
+  )[]
+}
+
 export function prepareCheckRustGroup(
   constraints: readonly {
     expression: EvalBoolExpression
@@ -469,13 +488,20 @@ export function prepareCheckRustGroup(
   inputsRequireRegex = false,
   // Callables the inputs' reads call beyond those the checks do, e.g. a type modifier's coercion.
   inputCallables: readonly string[] = [],
-): CheckRustGroup {
-  return prepareCheckRustGroupParts(
+): WrittenCheckRustGroup {
+  const { group } = prepareCheckRustGroupParts(
     constraints,
     executionContext,
     inputsRequireRegex,
     inputCallables,
-  ).group
+  )
+  // Each check says what is declared, so that the checks of several groups can run together.
+  return {
+    ...group,
+    checks: group.checks.map((check) =>
+      check.kind === 'supported' ? { ...check, declared: executionContext } : check,
+    ),
+  }
 }
 
 // A group of checks with the items its evaluators file is printed from, for a caller that
@@ -492,11 +518,15 @@ export function prepareCheckRustGroupParts(
 ): { group: CheckRustGroup; parts: CheckRustParts | null } {
   assertUniqueCheckEntryNames(constraints.map((constraint) => constraint.identity))
   const prepared = constraints.map(({ expression, identity }) =>
-    preparedCheckRustOnce(expression, identity, executionContext),
+    preparedCheckRustOnce(expression, identity, loweringChoices(executionContext)),
   )
   const preparedPlanning = constraints.map(({ planningExpression, identity }) =>
     planningExpression
-      ? preparedCheckRustOnce(planningExpression, { ...identity, planning: true }, executionContext)
+      ? preparedCheckRustOnce(
+          planningExpression,
+          { ...identity, planning: true },
+          loweringChoices(executionContext),
+        )
       : undefined,
   )
   const supported = [
@@ -527,6 +557,7 @@ export function prepareCheckRustGroupParts(
     : null
   return {
     group: {
+      declared: executionContext,
       callables,
       checks: prepared.map((item, index) => {
         const planItem = preparedPlanning[index]
@@ -535,6 +566,7 @@ export function prepareCheckRustGroupParts(
             ? {
                 kind: 'supported',
                 entryName: planItem.evaluator.entryName,
+                settings: planItem.evaluator.settings,
                 ...(planItem.evaluator.diagnosticEntryName
                   ? { diagnosticEntryName: planItem.evaluator.diagnosticEntryName }
                   : {}),
@@ -546,6 +578,7 @@ export function prepareCheckRustGroupParts(
               kind: 'supported',
               entryName: item.evaluator.entryName,
               inputs: item.evaluator.inputs,
+              settings: item.evaluator.settings,
               ...(item.evaluator.diagnosticEntryName
                 ? { diagnosticEntryName: item.evaluator.diagnosticEntryName }
                 : {}),
@@ -576,7 +609,7 @@ export function prepareCheckRustGroupParts(
 // assembled into one source like a group of checks.
 export function prepareCheckRustValueGroup(
   values: readonly ({ expression: EvalBoolExpression; type: string } & CheckRustValueEntryNames)[],
-  executionContext: CheckExecutionContext = {},
+  choices: LoweringChoices = {},
 ): {
   values: readonly (
     | {
@@ -586,6 +619,8 @@ export function prepareCheckRustValueGroup(
         requirementEntryName?: string
         type: string
         inputs: ReturnType<typeof emitCheckRustEvaluator>['inputs']
+        // The settings the entries take after the inputs.
+        settings: readonly SettingName[]
       }
     | { kind: 'unsupported'; reason: string }
   )[]
@@ -598,7 +633,7 @@ export function prepareCheckRustValueGroup(
       return {
         kind: 'supported' as const,
         type,
-        evaluator: emitCheckRustEvaluator(expression, undefined, executionContext, false, {
+        evaluator: emitCheckRustEvaluator(expression, undefined, choices, false, {
           ...names,
           type,
         }),
@@ -632,6 +667,7 @@ export function prepareCheckRustValueGroup(
               : {}),
             type: item.type,
             inputs: item.evaluator.inputs,
+            settings: item.evaluator.settings,
           }
         : item,
     ),

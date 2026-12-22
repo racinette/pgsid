@@ -9,7 +9,7 @@ import {
   type PlannedExpressionFunction,
 } from '../../query/expression-functions.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
-import { formatSqlTypeBe, type CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import { formatSqlTypeBe } from '../shared/check-rust-evaluator.js'
 import {
   checkRustJsonpathTextInput,
   checkRustValuePrefix,
@@ -58,7 +58,20 @@ import {
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
 import { domainElementDefinition, enumType } from '../../sql-semantics/expressions.js'
-import { multirangeTypeProfile, rangeTypeProfile } from '../../sql-semantics/range-profiles.js'
+import {
+  firstSettingRangeComparison,
+  multirangeTypeProfile,
+  rangeTypeProfile,
+} from '../../sql-semantics/range-profiles.js'
+import {
+  contextSettings,
+  rangeComparisonSettings,
+  settingBinding,
+  settingNames,
+  settingParameter,
+  type SettingName,
+} from '../shared/check-settings.js'
+import { settingFields } from '../shared/settings.js'
 import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
 import { rangeConstruction, rangeSupport } from './check-containers.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
@@ -76,7 +89,7 @@ export interface RustExpressionDiagnostic {
 export const rustTextParameterValues: ReadonlySet<string> = new Set(['Xml', 'Jsonpath', 'Aclitem'])
 
 // tokio-postgres opens every session with client_encoding UTF8, and nothing it sends changes it.
-const driverClientEncoding = 'UTF8'
+const driverClientUtf8 = true
 
 /**
  * The module of one expression file, with its checks in a module of their own beside it: for
@@ -133,17 +146,9 @@ export function renderRustExpressionModule(
       )
     bound.push(binding.function)
   }
-  const checks = config.sql.codegen?.checks ?? {}
-  const executionContext: CheckExecutionContext = {
-    ...checks,
-    clientEncoding: driverClientEncoding,
-    // An expression function returns one answer, so rows whose order SQL leaves open take the
-    // evaluator's.
-    rowOrder: 'sorted',
-  }
   const planned: Extract<PlannedExpressionFunction, { kind: 'planned' }>[] = []
   for (const [index, item] of bound.entries()) {
-    const plan = plannedExpressionFunction(item.planning, executionContext)
+    const plan = plannedExpressionFunction(item.planning)
     if (plan.kind === 'refused')
       return failure(
         'expression-unsupported',
@@ -180,13 +185,15 @@ export function renderRustExpressionModule(
         ...checkRustValueEntryNames('domain', String(oid)),
       })),
     ],
-    executionContext,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    { rowOrder: 'sorted' },
   )
   // The entry checking each domain's value, or none where the evaluator cannot.
   const domainEntries = new Map(
     [...domainReads.keys()].map((oid, at) => {
       const item = group.values[ordered.length + reads.length + at]!
-      return [oid, item.kind === 'supported' ? item.entryName : null] as const
+      return [oid, item.kind === 'supported' ? item : null] as const
     }),
   )
   // Each entry's parameter reads, in parameter order.
@@ -211,9 +218,17 @@ export function renderRustExpressionModule(
     modules: config.sql.codegen?.rust?.schema?.names ?? {},
   }
   const described = new Map<number, DescribedType>()
+  // The settings the function being written reads from its context.
+  const settingsRead = new Set<SettingName>()
+  const settingArgument = (name: SettingName): RustExpression => {
+    if (name === 'client_utf8') return rust.bool(driverClientUtf8)
+    settingsRead.add(name)
+    const binding = rust.ident(settingBinding(name))
+    return settingParameter(name).type === '&str' ? rust.ref_(binding) : binding
+  }
   const readerContext: ReaderContext = {
     described,
-    context: executionContext,
+    setting: settingArgument,
     domainEntry: (oid) => domainEntries.get(oid) ?? null,
   }
   // A parameter reaches the evaluator as the bytes tokio-postgres sends for it, read by the
@@ -304,6 +319,7 @@ export function renderRustExpressionModule(
       return failure('invalid-type-mapping', error.message, queryId)
     }
 
+    settingsRead.clear()
     const statements: RustStatement[] = []
     const readings = (bindEntries.get(index) ?? []).flatMap((item) =>
       item.kind === 'supported' ? [item] : [],
@@ -350,7 +366,7 @@ export function renderRustExpressionModule(
         inputs.set(input.name, rust.ident(variable))
         continue
       }
-      const reading = receiving(received.type, parameter.type, executionContext)
+      const reading = receiving(received.type, parameter.type, settingArgument)
       if (typeof reading === 'string')
         return failure(
           'expression-unsupported',
@@ -379,7 +395,7 @@ export function renderRustExpressionModule(
     // An entry takes its inputs by value, so the reads take copies the value's entry still has.
     const called = (
       entryName: string,
-      item: { inputs: readonly { name: string }[] },
+      item: { inputs: readonly { name: string }[]; settings: readonly SettingName[] },
       copied = false,
     ) => {
       entries.add(entryName)
@@ -389,6 +405,7 @@ export function renderRustExpressionModule(
           const value = inputs.get(input.name)!
           return copied ? rust.method(value, 'clone') : value
         }),
+        ...item.settings.map(settingArgument),
       )
     }
     // An entry's value and, called only for a value the database decides, the requirement code
@@ -399,6 +416,7 @@ export function renderRustExpressionModule(
         entryName: string
         requirementEntryName?: string
         inputs: readonly { name: string }[]
+        settings: readonly SettingName[]
       },
       copied: boolean,
     ): RustExpression[] => [
@@ -462,8 +480,8 @@ export function renderRustExpressionModule(
     ])
     const rustParamFact = (position: number): BinaryParameterInputFact => {
       const fact = receivedParamFact(position)
-      const domainEntryName = domainEntries.get(parameters[position]!.oid)
-      return domainEntryName ? { ...fact, domainEntryName } : fact
+      const domainEntry = domainEntries.get(parameters[position]!.oid)
+      return domainEntry ? { ...fact, domainEntry } : fact
     }
     const receivedParamFact = (position: number): BinaryParameterInputFact => {
       const param = parameters[position]!
@@ -501,17 +519,19 @@ export function renderRustExpressionModule(
           const fnParams =
             callable?.kind === 'function' ? evaluatorParameters(callable.rustName) : null
           if (callable?.kind === 'function' && fnParams) {
-            const extraArgs: (boolean | number | { kind: 'int4' | 'oid'; value: number })[] = []
+            const extraArgs: NonNullable<
+              BinaryParameterInputFact['receiveCallable']
+            >['extraArgs'][number][] = []
             let ok = true
             for (const pName of fnParams.slice(1)) {
               if (pName === 'modifier') extraArgs.push({ kind: 'int4', value: -1 })
               else if (pName === '_element') extraArgs.push({ kind: 'oid', value: base.oid })
-              else if (pName === 'client_utf8')
-                extraArgs.push(executionContext.clientEncoding === 'UTF8')
-              else if (pName === 'server_utf8')
-                extraArgs.push(executionContext.serverEncoding === 'UTF8')
-              else if (pName === 'identifier_limit')
-                extraArgs.push(executionContext.maxIdentifierBytes ?? -1)
+              else if (
+                pName === 'client_utf8' ||
+                pName === 'server_utf8' ||
+                pName === 'identifier_limit'
+              )
+                extraArgs.push({ kind: 'setting', name: pName })
               else ok = false
             }
             if (ok) {
@@ -541,8 +561,8 @@ export function renderRustExpressionModule(
       outputBase?.kind === 'base' &&
       outputScalar !== null &&
       (rustInfallibleScalarTypes.has(`${outputBase.name}:${outputScalar}`) ||
-        (executionContext.serverEncoding === 'UTF8' &&
-          outputScalar === 'String' &&
+        // The evaluator holds a text as a Rust string, so what it sends is UTF-8.
+        (outputScalar === 'String' &&
           [
             'pg_catalog.text',
             'pg_catalog."varchar"',
@@ -579,6 +599,7 @@ export function renderRustExpressionModule(
         },
       })
 
+    const settings = settingNames.filter((name) => settingsRead.has(name))
     let fnResult: RustType
     let fnBody: RustStatement[]
     if (!fallible) {
@@ -646,11 +667,40 @@ export function renderRustExpressionModule(
       name: rustFieldName(name),
       visibility: 'pub',
       doc: `The value of ${name}, computed as the server would compute it.`,
-      parameters: parameters.length
-        ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
-        : [],
+      parameters: [
+        ...(settings.length
+          ? [
+              {
+                pattern: rust.binding('ctx'),
+                type: rust.ref({
+                  kind: 'impl',
+                  bounds: contextSettings(settings).map((setting) =>
+                    rust.path(
+                      ...rustRuntime,
+                      `Has${settingFields.find((item) => item.name === setting)!.type}`,
+                    ),
+                  ),
+                }),
+              },
+            ]
+          : []),
+        ...(parameters.length
+          ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
+          : []),
+      ],
       result: fnResult,
-      body: fnBody,
+      body: [
+        ...settings.map((setting) =>
+          rust.let(
+            settingBinding(setting),
+            rust.call(
+              rust.expressionPath(...rustRuntime, 'setting_arguments', setting),
+              rust.ident('ctx'),
+            ),
+          ),
+        ),
+        ...fnBody,
+      ],
     })
   }
 
@@ -744,7 +794,7 @@ export function renderRustExpressionModule(
 function receiving(
   type: DescribedType,
   rustType: RustType,
-  context: CheckExecutionContext,
+  setting: (name: SettingName) => RustExpression,
   modifier = -1,
 ):
   | {
@@ -758,13 +808,13 @@ function receiving(
   if (valueName && rustTextParameterValues.has(valueName)) {
     const input =
       type.name === 'pg_catalog.jsonpath'
-        ? checkRustJsonpathTextInput(context)
-        : checkRustTextInput(type.name, context)
+        ? checkRustJsonpathTextInput()
+        : checkRustTextInput(type.name)
     if (!input) return `the evaluator cannot read a ${type.name} parameter's text`
     // The server converts a parameter's text from the client's encoding before the type's input
     // reads it, as it converts a text it receives in binary.
     const textReceive = builtinTypeIO('pg_catalog.text')?.receive
-    const converting = textReceive ? receiveFunction(textReceive, type, context, modifier) : null
+    const converting = textReceive ? receiveFunction(textReceive, type, setting, modifier) : null
     if (typeof converting === 'string' || converting === null)
       return converting ?? `the evaluator cannot convert a ${type.name} parameter's text`
     return {
@@ -772,12 +822,16 @@ function receiving(
       through: { root: converting.root, arguments: converting.arguments },
       root: `${input.module === 'operations' ? 'pg_catalog' : 'checkruntime'}::${input.callable}`,
       arguments: input.args.map((argument) =>
-        typeof argument === 'boolean' ? rust.bool(argument) : rust.number(argument),
+        typeof argument === 'object'
+          ? setting(argument.setting)
+          : typeof argument === 'boolean'
+            ? rust.bool(argument)
+            : rust.number(argument),
       ),
     }
   }
   if (!type.receive) return `a ${type.name} parameter has no binary input`
-  const reading = receiveFunction(type.receive, type, context, modifier)
+  const reading = receiveFunction(type.receive, type, setting, modifier)
   if (typeof reading === 'string') return reading
   return { carrier: 'expression_bytes', ...reading }
 }
@@ -786,7 +840,7 @@ function receiving(
 function receiveFunction(
   signature: string,
   type: DescribedType,
-  context: CheckExecutionContext,
+  setting: (name: SettingName) => RustExpression,
   modifier: number,
   whole = true,
 ): { root: string; arguments: RustExpression[] } | string {
@@ -804,21 +858,17 @@ function receiveFunction(
     if (parameter === 'modifier') arguments_.push(runtime('make_int4_value', rust.number(modifier)))
     else if (parameter === '_element')
       arguments_.push(runtime('make_oid_value', rust.number(`${type.oid}i64`)))
-    else if (parameter === 'client_utf8')
-      arguments_.push(rust.bool(context.clientEncoding === 'UTF8'))
-    else if (parameter === 'server_utf8')
-      arguments_.push(rust.bool(context.serverEncoding === 'UTF8'))
-    else if (parameter === 'identifier_limit')
-      arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
-    else if (parameter === 'c_collation')
-      arguments_.push(rust.bool(context.defaultCollation === 'C'))
+    else if (
+      parameter === 'client_utf8' ||
+      parameter === 'server_utf8' ||
+      parameter === 'identifier_limit' ||
+      // The session's XML option: document or content.
+      parameter === 'xml_option'
+    )
+      arguments_.push(setting(parameter))
+    else if (parameter === 'c_collation') arguments_.push(setting('default_collation_c'))
     // Whether the caller checks the function read every byte, which range_recv does not.
     else if (parameter === 'whole') arguments_.push(rust.bool(whole))
-    // The session's XML option: document, content, or not declared.
-    else if (parameter === 'xml_option')
-      arguments_.push(
-        rust.number(context.xmlOption === 'document' ? 1 : context.xmlOption === 'content' ? 2 : 0),
-      )
     // An enum's labels in their sort order, separated by NULs, as the evaluator's enum values
     // number them, and the name the server's messages give the type.
     else if (parameter === 'labels' && type.kind === 'enum')
@@ -832,12 +882,12 @@ function receiveFunction(
   return { root: `pg_catalog::${callable.rustName}`, arguments: arguments_ }
 }
 
-// What a reader of a value inside a parameter needs: the types the statement reaches, the
-// declared settings, and the evaluator entry checking a domain's value, where there is one.
+// What a reader of a value inside a parameter needs: the types the statement reaches, the settings
+// of the function's context, and the evaluator entry checking a domain's value, where there is one.
 interface ReaderContext {
   described: ReadonlyMap<number, DescribedType>
-  context: CheckExecutionContext
-  domainEntry: (oid: number) => string | null
+  setting: (name: SettingName) => RustExpression
+  domainEntry: (oid: number) => { entryName: string; settings: readonly SettingName[] } | null
 }
 
 // The statements reading a value from the bytes `bytes`, as its type's receive function reads it,
@@ -855,9 +905,22 @@ const evaluatorPath = (...segments: string[]): string[] =>
 const evaluatorCall = (name: string, ...args: RustExpression[]): RustExpression =>
   rust.call(rust.expressionPath(...evaluatorPath(...name.split('::'))), ...args)
 
+// A range's comparison under the settings of the function's context.
+const comparisonCode =
+  (readers: ReaderContext) =>
+  (code: number): RustExpression =>
+    code < firstSettingRangeComparison
+      ? rust.number(code)
+      : evaluatorCall(
+          'checkruntime::setting_range_comparison',
+          rust.number(code),
+          ...rangeComparisonSettings.map(readers.setting),
+        )
+
 // The modules of the evaluator functions and types a range's construction names.
 const rangeEvaluatorModules: Readonly<Record<string, string>> = {
   make_range_support: 'checkruntime',
+  setting_range_comparison: 'checkruntime',
   range_from_typed_bounds: 'checkruntime',
   range_from_defined_bounds: 'checkruntime',
   range_from_profiled_bounds: 'checkruntime',
@@ -900,10 +963,17 @@ function valueReader(
     // The entry plans the domain's checks before it reads the value it is given, which fails it
     // first, as domain_recv's setup fails before the base type's receive function reads a byte.
     return {
-      entries: [...inner.entries, entry],
+      entries: [...inner.entries, entry.entryName],
       statements: (variable, bytes) => [
         ...inner.statements(`${variable}_base`, bytes),
-        rust.let(variable, evaluatorCall(`checks::${entry}`, rust.ident(`${variable}_base`))),
+        rust.let(
+          variable,
+          evaluatorCall(
+            `checks::${entry.entryName}`,
+            rust.ident(`${variable}_base`),
+            ...entry.settings.map(readers.setting),
+          ),
+        ),
       ],
     }
   }
@@ -1053,7 +1123,7 @@ function valueReader(
     if (typeof bound === 'string') return bound
     const evaluator = (name: string): RustExpression =>
       rust.expressionPath(...evaluatorPath(rangeEvaluatorModules[name]!, name))
-    const calls = rangeConstruction(profile, readers.context, evaluator, (name) =>
+    const calls = rangeConstruction(profile, comparisonCode(readers), evaluator, (name) =>
       evaluatorPath(rangeEvaluatorModules[name]!, name),
     )
     if (!calls) return `the evaluator does not read a ${type.name} range`
@@ -1118,7 +1188,7 @@ function valueReader(
     if (!profile || !range) return `the evaluator does not read a ${type.name} multirange`
     const member = valueReader(range, profile.rangeType, readers)
     if (typeof member === 'string') return member
-    const support = rangeSupport(profile, readers.context, (name) =>
+    const support = rangeSupport(profile, comparisonCode(readers), (name) =>
       rust.expressionPath(...evaluatorPath('checkruntime', name)),
     )
     return {
@@ -1172,7 +1242,7 @@ function valueReader(
   // A value inside another is sent in binary, as the driver writes the outer one, whatever form
   // the driver gives the type on its own.
   if (!type.receive) return `a ${type.name} value has no binary input`
-  const reading = receiveFunction(type.receive, type, readers.context, typeMod, whole)
+  const reading = receiveFunction(type.receive, type, readers.setting, typeMod, whole)
   if (typeof reading === 'string') return reading
   return {
     entries: [],

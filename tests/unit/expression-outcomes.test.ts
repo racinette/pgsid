@@ -269,7 +269,7 @@ sql:
       const textPlanned = ordered.map((a) => {
         const b = a.expressionBindings?.text
         if (b?.kind !== 'bound') throw new Error(`${a.query.name} did not bind in text`)
-        const planned = plannedExpressionFunction(b.function.planning, context)
+        const planned = plannedExpressionFunction(b.function.planning)
         if (planned.kind === 'refused')
           throw new Error(`${a.query.name} was refused: ${planned.reason}`)
         return planned
@@ -354,7 +354,6 @@ sql:
           textAnalyzer.analyzeTextExpression({
             entry,
             bindEntries: bind ?? [],
-            executionContext: context,
             parameters: goParams,
             outputNullness,
             canOutputDecodeConversion: false,
@@ -376,7 +375,6 @@ sql:
           textAnalyzer.analyzeTextExpression({
             entry,
             bindEntries: bind ?? [],
-            executionContext: context,
             parameters: tsParams,
             outputNullness,
             canOutputDecodeConversion: false,
@@ -441,14 +439,19 @@ sql:
       })
       expect(goOutcomes.get('Collated')).toMatchObject({
         database: true,
-        unsupported: false,
+        // The comparison of the two constants runs in the entry, and its own arm for a text it does
+        // not compute is not told apart from the texts it is given.
+        unsupported: true,
         conversion: false,
         openSqlError: false,
-        sqlCodes: [],
+        // The collation of the context orders the constants, and one order divides by zero.
+        sqlCodes: ['22012'],
       })
       expect(goOutcomes.get('Parsed')).toMatchObject({
-        database: false,
-        unsupported: false,
+        // The context gives the encodings, and one other than UTF8 leaves a text that is not ASCII
+        // to the server, whose arm is not told apart from that of a text not computed.
+        database: true,
+        unsupported: true,
         conversion: false,
         openSqlError: false,
         sqlCodes: ['22003', '22021', '22P02'],
@@ -476,7 +479,7 @@ sql:
       const binPlanned = ordered.map((a) => {
         const b = a.expressionBindings?.binary
         if (b?.kind !== 'bound') throw new Error(`${a.query.name} did not bind in binary`)
-        const planned = plannedExpressionFunction(b.function.planning, context)
+        const planned = plannedExpressionFunction(b.function.planning)
         if (planned.kind === 'refused')
           throw new Error(`${a.query.name} was refused: ${planned.reason}`)
         return planned
@@ -513,7 +516,7 @@ sql:
       const domainEntries = new Map(
         [...domainReads.keys()].map((oid, at) => {
           const item = binGroup.values[ordered.length + binReads.length + at]!
-          return [oid, item.kind === 'supported' ? item.entryName : undefined] as const
+          return [oid, item.kind === 'supported' ? item : undefined] as const
         }),
       )
       const binBindMap = new Map<number, SupportedExpressionEntry[]>()
@@ -547,12 +550,18 @@ sql:
             infallibleScalarReceive: infallScalar,
             receiveCallable:
               name === 'pg_catalog.text'
-                ? { rustName: 'sql__pg_catalog__textrecv__df5v', extraArgs: [true, true] }
+                ? {
+                    rustName: 'sql__pg_catalog__textrecv__df5v',
+                    extraArgs: [
+                      { kind: 'setting' as const, name: 'client_utf8' as const },
+                      { kind: 'setting' as const, name: 'server_utf8' as const },
+                    ],
+                  }
                 : undefined,
             describedType: base,
             ...(domainEntries.get(a.description?.parameterTypeOids?.[idx] ?? 0)
               ? {
-                  domainEntryName: domainEntries.get(a.description?.parameterTypeOids?.[idx] ?? 0)!,
+                  domainEntry: domainEntries.get(a.description?.parameterTypeOids?.[idx] ?? 0)!,
                 }
               : {}),
           }
@@ -600,10 +609,11 @@ describe('planned expression functions', () => {
   // does not support it, whatever the arguments, so the generator refuses it.
   it('refuses an entry whose value is not planned over its parameters', () => {
     expect(
-      plannedExpressionFunction(
-        { kind: 'unplanned', renderedType: 'pg_catalog.text', reason: 'some reason' },
-        { rowOrder: 'sorted' },
-      ),
+      plannedExpressionFunction({
+        kind: 'unplanned',
+        renderedType: 'pg_catalog.text',
+        reason: 'some reason',
+      }),
     ).toEqual({ kind: 'refused', reason: 'some reason' })
   })
 })

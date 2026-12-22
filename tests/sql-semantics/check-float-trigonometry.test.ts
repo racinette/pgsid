@@ -1,3 +1,4 @@
+import { settingArguments } from '../../src/codegen/shared/check-settings.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -152,10 +153,11 @@ describe('float8 sine, cosine and tangent in radians and degrees under the decla
         (call) =>
           call.name === 'sql__pg_catalog__sin__vhu2' &&
           call.arguments.length > 1 &&
-          call.arguments.at(-1)!.kind === 'bool' &&
-          !(call.arguments.at(-1) as { value: boolean }).value,
+          JSON.stringify(call.arguments.at(-1)).includes('"setting_fdlibm"'),
       ),
     ).toBe(true)
+    // A library not declared is not known.
+    expect(settingArguments(['fdlibm'], {})).toEqual([false])
     for (const [index, check] of group.checks.entries())
       expect(check.kind, constraints[index]!.name).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

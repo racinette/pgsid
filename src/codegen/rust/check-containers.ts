@@ -13,6 +13,7 @@ import {
 import {
   multirangeTypeProfile,
   rangeContainerKind,
+  firstSettingRangeComparison,
   rangeProfileSupport,
   rangeTypeProfile,
 } from '../../sql-semantics/range-profiles.js'
@@ -25,6 +26,11 @@ import {
 import { compositeNodes } from '../shared/check-composite-types.js'
 import { domainMessageName } from '../shared/check-inputs.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import {
+  rangeComparisonSettings,
+  rustSettingConstant,
+  type SettingName,
+} from '../shared/check-settings.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion, domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import {
@@ -55,6 +61,8 @@ import {
 export interface RustCheckContainerOptions {
   catalog: CatalogSnapshot
   context: CheckExecutionContext
+  // The settings whose constants the converters read, each added as one comes to read it.
+  settings: Set<SettingName>
   // A domain that is an enum of literals, which gives its value rather than holding it.
   literalDomain: (domain: DomainInfo) => boolean
   // A domain's generated checks in their group's order, each by the domain it is declared on and
@@ -397,8 +405,18 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     })
   const evaluator = (name: string): RustExpression => rust.ident(name)
   const struct = (name: string): string[] => [name]
+  // The declared settings are constants of the module the converters are in.
+  const comparison = (code: number) =>
+    rangeComparisonCode(
+      code,
+      evaluator,
+      rangeComparisonSettings.map((name) => {
+        if (code >= firstSettingRangeComparison) options.settings.add(name)
+        return rust.ident(rustSettingConstant(name))
+      }),
+    )
   const compositePlan = (type: string): RustExpression | null => {
-    const nodes = compositeNodes(type, options.context)
+    const nodes = compositeNodes(type)
     if (!nodes) return null
     return rust.call(rust.expressionPath('CompositeTypePlan', 'Value'), {
       kind: 'struct',
@@ -420,7 +438,10 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   name: 'fields',
                   value: rust.macro('vec', ...node.fields.map((field) => rust.number(field))),
                 },
-                { name: 'bound_profile', value: rangeBoundContext(node.boundProfile, struct) },
+                {
+                  name: 'bound_profile',
+                  value: rangeBoundContext(node.boundProfile, comparison, struct),
+                },
               ],
             })),
           ),
@@ -434,7 +455,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       const domain = subtypeDomain(profile)
       const bound = element(domain ?? profile.elementType)
       const subtype = publicType(domain ?? profile.elementType)
-      const calls = rangeConstruction(profile, options.context, evaluator, struct)
+      const calls = rangeConstruction(profile, comparison, evaluator, struct)
       if (!bound || !subtype || !calls) return null
       const empty = calls.empty
       const construct = calls.construct(
@@ -505,7 +526,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   rust.string(profile.identity),
                   rust.string(profile.subtype),
                   rust.number(arrayElementFamily(profile.elementType)!),
-                  rangeSupport(profile, options.context, evaluator),
+                  rangeSupport(profile, comparison, evaluator),
                 ),
               },
             ),
@@ -517,7 +538,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     define(`composite\0${type}`, (name) => {
       const profile = compositeProfile(type)
       const definition = profile && compositePhysicalType(profile, profile.identity)
-      const root = compositeNodes(type, options.context)?.[0]
+      const root = compositeNodes(type)?.[0]
       const plan = compositePlan(type)
       const parameter = publicType(type)
       if (!profile || !definition || !root || !plan || !parameter) return null
@@ -630,6 +651,7 @@ type RangeProfile = NonNullable<ReturnType<typeof rangeTypeProfile>>
 /** The evaluator's profile of a range's bounds, from the profile's nodes. */
 function rangeBoundContext(
   nodes: readonly RangeBoundProfilePlan[],
+  comparison: (code: number) => RustExpression,
   struct: (name: string) => string[],
 ): RustExpression {
   const text = (value: string) => rust.method(rust.string(value), 'to_owned')
@@ -639,7 +661,7 @@ function rangeBoundContext(
     fields: [
       { name: 'type_name', value: text(node.typeName) },
       { name: 'kind', value: rust.number(node.kind) },
-      { name: 'comparison', value: rust.number(node.comparison) },
+      { name: 'comparison', value: comparison(node.comparison) },
       { name: 'canonical', value: rust.number(node.canonical) },
       { name: 'missing_comparison', value: rust.bool(node.missingComparison) },
       { name: 'element_type', value: text(node.elementType) },
@@ -670,16 +692,29 @@ function rangeBoundContext(
   }
 }
 
+/**
+ * A range comparison from the code the catalog gives it, resolved by the settings it turns on:
+ * the operands of rangeComparisonSettings, in that order.
+ */
+export const rangeComparisonCode = (
+  code: number,
+  evaluator: (name: string) => RustExpression,
+  settings: readonly RustExpression[],
+): RustExpression =>
+  code < firstSettingRangeComparison
+    ? rust.number(code)
+    : rust.call(evaluator('setting_range_comparison'), rust.number(code), ...settings)
+
 /** The evaluator's support value for a range's comparison and canonical functions. */
 export function rangeSupport(
   profile: RangeProfile,
-  context: CheckExecutionContext,
+  comparison: (code: number) => RustExpression,
   evaluator: (name: string) => RustExpression,
 ): RustExpression {
-  const values_ = rangeProfileSupport(profile, context)
+  const values_ = rangeProfileSupport(profile)
   return rust.call(
     evaluator('make_range_support'),
-    rust.number(values_.comparison),
+    comparison(values_.comparison),
     rust.number(values_.canonical),
   )
 }
@@ -692,7 +727,7 @@ export function rangeSupport(
  */
 export function rangeConstruction(
   profile: RangeProfile,
-  context: CheckExecutionContext,
+  comparison: (code: number) => RustExpression,
   evaluator: (name: string) => RustExpression,
   struct: (name: string) => string[],
 ): {
@@ -700,12 +735,11 @@ export function rangeConstruction(
   construct: (lower: RustExpression, upper: RustExpression, flags: RustExpression) => RustExpression
 } | null {
   // Bounds that are records, arrays or ranges are compared through the subtype's profile.
-  const nodes =
-    rangeContainerKind(profile.elementType) === null ? [] : rangeBoundProfiles(profile, context)
+  const nodes = rangeContainerKind(profile.elementType) === null ? [] : rangeBoundProfiles(profile)
   if (!nodes) return null
-  const boundContext = rangeBoundContext(nodes, struct)
+  const boundContext = rangeBoundContext(nodes, comparison, struct)
   const call = (name: string, ...args: RustExpression[]) => rust.call(evaluator(name), ...args)
-  const support = rangeSupport(profile, context, evaluator)
+  const support = rangeSupport(profile, comparison, evaluator)
   const labels = profile.subtypeEnum?.values
   const identity = [
     rust.string(profile.identity),

@@ -439,6 +439,7 @@ export function checkRustElementH2ie180(value: unknown, name: string): _checkRus
         return read0;
     return _checkRust.arrayElementFromInt8(read0);
 }
+const settingServerUtf8: boolean = false;
 function checkRustLoneSurrogate(value: string): boolean {
     return /[\uD800-\uDFFF]/u.test(value);
 }
@@ -563,7 +564,7 @@ export function checkRustTextInputHwcse4g(value: unknown, name: string): _checkR
     const read0 = checkRustJsonText({ [name]: value }, name, false, false);
     if (read0 instanceof CheckReadFault)
         return read0;
-    return _checkRustRuntime_values.jsonbFromTextContext(read0, false);
+    return _checkRustRuntime_values.jsonbFromTextContext(read0, settingServerUtf8);
 }
 export function checkRustCompositeHh5kdxl(value: unknown, name: string): _checkRust.CompositeValue | CheckReadFault {
     const read0 = checkRustPublicComposite(value, name, "public.event_metadata", ["source", "confidence"], [checkRustElementH2pi7g1, checkRustElementH3ns6w0]);

@@ -1,5 +1,5 @@
+import { settingArguments, type SettingArgument, type SettingName } from './check-settings.js'
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
-import { moneyTextCLocale } from './check-money-context.js'
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import { anonymousRecordProfile } from '../../sql-semantics/anonymous-records.js'
 import { compositeProfile } from '../../sql-semantics/composite-profiles.js'
@@ -108,24 +108,35 @@ export const checkRustValueType = (type: string): string => {
 export const checkRustValuePrefix = (type: string): string =>
   rustValuePrefix(checkRustValueType(type))
 
-// The input function a parameter of a type sent as text goes through, with the server settings
-// it reads, as array input calls it for each element: the runtime module holding it, its name and
-// its arguments after the text. Types whose input needs more than these settings have none.
-// A jsonpath parameter's input, which also reads the default collation, since it compiles the
-// path's regular expressions.
-export const checkRustJsonpathTextInput = (
-  context: CheckExecutionContext = {},
-): { module: 'operations'; callable: string; args: boolean[] } => ({
+// The input function a parameter of a type sent as text goes through, as array input calls it for
+// each element: the runtime module holding it, its name and its arguments after the text, a
+// setting it reads by the setting's name. Types whose input needs more than these have none.
+export type TextInputArgument = boolean | number | { readonly setting: SettingName }
+export type TextInput = {
+  readonly module: 'operations' | 'runtime'
+  readonly callable: string
+  readonly args: readonly TextInputArgument[]
+}
+const utf8: TextInputArgument = { setting: 'server_utf8' }
+
+// A jsonpath parameter's input also reads the default collation, since it compiles the path's
+// regular expressions.
+export const checkRustJsonpathTextInput = (): TextInput => ({
   module: 'operations',
   callable: 'jsonpath_from_text',
-  args: [context.defaultCollation === 'C', context.serverEncoding === 'UTF8'],
+  args: [{ setting: 'default_collation_c' }, utf8],
 })
 
-export function checkRustTextInput(
-  type: string,
-  context: CheckExecutionContext = {},
-): { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null {
-  const utf8 = context.serverEncoding === 'UTF8'
+// An input's arguments with the settings it reads as they are declared.
+export const declaredTextInputArguments = (
+  input: TextInput,
+  declared: CheckExecutionContext = {},
+): SettingArgument[] =>
+  input.args.map((argument) =>
+    typeof argument === 'object' ? settingArguments([argument.setting], declared)[0]! : argument,
+  )
+
+export function checkRustTextInput(type: string): TextInput | null {
   if (type === 'pg_catalog.tsvector')
     return { module: 'operations', callable: 'tsvector_from_text_context', args: [utf8] }
   if (type === 'pg_catalog.tsquery')
@@ -134,13 +145,13 @@ export function checkRustTextInput(
     return {
       module: 'operations',
       callable: 'aclitem_from_text_context',
-      args: [context.maxIdentifierBytes ?? -1, utf8],
+      args: [{ setting: 'identifier_limit' }, utf8],
     }
   if (type === 'pg_catalog.money')
     return {
       module: 'operations',
       callable: 'money_from_text_context',
-      args: [moneyTextCLocale(context)],
+      args: [{ setting: 'money_locale_c' }],
     }
   if (type === 'pg_catalog.pg_lsn')
     return { module: 'operations', callable: 'pg_lsn_from_text', args: [] }
@@ -156,7 +167,7 @@ export function checkRustTextInput(
     return {
       module: 'operations',
       callable: 'xml_from_text_context',
-      args: [context.xmlOption === 'document' ? 1 : context.xmlOption === 'content' ? 2 : 0, utf8],
+      args: [{ setting: 'xml_option' }, utf8],
     }
   if (isCatalogVectorType(type))
     return {

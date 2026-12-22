@@ -135,7 +135,8 @@ const orderedElement = (type: string): boolean => {
       ?.btreeClass != null
   )
 }
-type ValidityContext = {
+// The settings a value's possible failures turn on, one absent being not known.
+export type ValidityContext = {
   serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
   defaultCollation?: 'C'
   maxIdentifierBytes?: number

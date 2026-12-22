@@ -140,11 +140,17 @@ it('uses supplied character facts through public JSONPath settings without repla
       groups.flatMap((g) => (g.sharedDeclarations ?? []).map((d) => [d.name, d] as const)),
     )
     const evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n')
-    expect(declarations.size).toBe(2)
-    for (const group of groups)
-      expect(group.sharedDeclarations?.length).toBe(
-        group.evaluatorSource!.includes('check_regex_profile_') ? 1 : 0,
-      )
+    // The character facts reach a check as an argument, so the evaluators are one text for every
+    // profile and declare none.
+    expect(declarations.size).toBe(0)
+    const text = (group: (typeof groups)[number]) =>
+      group.evaluatorSource!.replaceAll(/evaluate_check_\w+/gu, 'entry')
+    for (const group of groups) {
+      expect(text(group)).toBe(text(groups[0]!))
+      expect(
+        group.checks.some((c) => c.kind === 'supported' && c.settings?.includes('regex_ranges')),
+      ).toBe(true)
+    }
     const callables = builtinCallables().flatMap((item) =>
       item.kind === 'function' &&
       item.schema === 'pg_catalog' &&
@@ -415,17 +421,15 @@ it('shares supplied character facts across parent CHECKs and nested domain check
     for (const group of groups) {
       for (const check of group.checks)
         expect(check.kind, 'reason' in check ? check.reason : '').toBe('supported')
-      expect(group.source!.modules.find((m) => m.name === 'checks')!.files).toHaveLength(
-        1 + (group.sharedDeclarations?.length ?? 0),
-      )
-      expect(group.sharedDeclarations?.length).toBe(
-        group.evaluatorSource!.includes('check_regex_profile_') ? 1 : 0,
-      )
+      expect(group.source!.modules.find((m) => m.name === 'checks')!.files).toHaveLength(1)
+      // The character facts reach a check as an argument, a nested domain's too.
+      for (const check of group.checks)
+        expect(check.kind === 'supported' ? check.settings : []).toContain('regex_ranges')
     }
     const declarations = new Map(
       groups.flatMap((group) => (group.sharedDeclarations ?? []).map((d) => [d.name, d] as const)),
     )
-    expect(declarations.size).toBe(2)
+    expect(declarations.size).toBe(0)
     const evaluatorSource = groups.map((group) => group.evaluatorSource).join('\n')
     const callables = builtinCallables().flatMap((item) =>
       item.kind === 'function' && ['jsonb_path_match', 'to_jsonb'].includes(item.name)

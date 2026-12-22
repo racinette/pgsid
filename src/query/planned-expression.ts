@@ -1,5 +1,5 @@
 import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
-import { parseFactKeys } from '../sql-semantics/parsed-literals.js'
+import { parseFactKeys, parsedLiteral } from '../sql-semantics/parsed-literals.js'
 import type { EvalBoolExpression, Wait } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression, FunctionRows, RowSet } from '../sql-semantics/eval-expressions.js'
 import {
@@ -131,7 +131,7 @@ function familyOf(node: IrNode): Family | null {
 
 // The node in the family its place takes: a wrapper of the other family is taken off, any other
 // node wrapped.
-function fit(node: IrNode, family: Family): IrNode {
+export function fit(node: IrNode, family: Family): IrNode {
   const own = familyOf(node)
   if (own === null || own === family) return node
   if (family === 'scalar' && node.kind === 'eval-scalar') return node.expression
@@ -1016,7 +1016,14 @@ export class Lowering {
         ? arg
         : { kind: 'caller-settings', type: irType(arg) as ScalarType, operand: arg }
     let value: EvalExpression
-    if (planned.kind === 'undecided') {
+    const parsed =
+      planned.kind === 'undecided' && planned.reason === 'database' && args[0] !== undefined
+        ? parsedBeforeFailure(called.body, fromCaller(args[0]))
+        : null
+    const unparsed = parsed === null ? null : raising(underSettings(parsed), node.type)
+    if (unparsed !== null) {
+      value = (unparsed.kind === 'eval-scalar' ? unparsed.expression : unparsed) as EvalExpression
+    } else if (planned.kind === 'undecided') {
       if (planned.reason !== 'database')
         throw new Unlowerable(`the body of ${node.call.signature}: ${planned.detail}`)
       value = unknown([
@@ -1907,6 +1914,20 @@ function parseFailure(error: PlanningError): EvalExpression {
   }
 }
 
+// A kept call's body the server fails to parse, as the call runs it: each literal the parser reads
+// before the failure is computed, for its own failure, and then the failure raised. Null for a
+// body that parses, and where a literal cannot be computed where the call runs.
+function parsedBeforeFailure(body: IrNode, arg: EvalExpression): EvalExpression | null {
+  if (body.kind !== 'parse-error' || !body.literals?.length) return null
+  const literals = body.literals.map((literal) => deferredFailure(literal, arg))
+  if (literals.some((literal) => literal === null)) return null
+  return {
+    kind: 'check',
+    type: bool,
+    expression: { ...body, literals: literals as EvalExpression[] },
+  }
+}
+
 // An expression of the given type whose evaluation fails as the given one does, before it reads
 // anything: it computes the failing expression first, and nothing else.
 export function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
@@ -2005,26 +2026,22 @@ export function plannedExpression(
     // The constants not computed here are computed by the server while it plans, in this order,
     // whether or not what it keeps of the expression reads them.
     // One the engine computed as part of a later execution failed there if it fails at all.
-    const subsumed = new Set<Simplified>()
-    const absorb = (node: Simplified): void => {
-      for (const item of simplifiedNodes(node))
-        if (item.kind === 'constant' && item.from !== undefined && !subsumed.has(item.from)) {
-          subsumed.add(item.from)
-          absorb(item.from)
-        }
-    }
-    for (const evaluation of simplification.evaluations)
-      if (evaluation.answer.kind !== 'not-computed') absorb(evaluation.node)
+    const subsumed = new Set(
+      simplification.evaluations
+        .filter((evaluation) => evaluation.answer.kind !== 'not-computed')
+        .flatMap((evaluation) => [...computedWithin(evaluation.node)]),
+    )
     // A constant computed without failing is computed where it is read, not first.
-    const planTime = simplification.evaluations
-      .filter(
-        (evaluation) =>
-          evaluation.answer.kind === 'not-computed' &&
-          !evaluation.answer.present &&
-          !evaluation.answer.noFailure &&
-          !subsumed.has(evaluation.node),
-      )
-      .map((evaluation) => lowering.closedRoot(evaluation.node))
+    const planTime = neededFirst(
+      simplification.evaluations.flatMap(({ node, answer }) =>
+        answer.kind === 'not-computed' &&
+        !answer.present &&
+        !answer.noFailure &&
+        !subsumed.has(node)
+          ? [{ node, reason: answer.reason, expression: lowering.closedRoot(node) }]
+          : [],
+      ),
+    )
     // The parser's literals were read as the plan was made, those not computed here among the
     // constants computed first.
     const verdict = withoutLiteralOrder(expression)
@@ -2044,6 +2061,53 @@ export function plannedExpression(
     if (!(error instanceof Unlowerable)) throw error
     return { kind: 'undecided', reason: 'unsupported', detail: error.message }
   }
+}
+
+// Of constants computed in order for their failures alone, those that need computing: not one that
+// cannot fail once the parts of it computed before it have not, nor one the next to be computed
+// computes first.
+function neededFirst(
+  constants: readonly {
+    readonly node: Simplified
+    readonly reason: NotComputedReason
+    readonly expression: IrNode
+  }[],
+): IrNode[] {
+  const before = new Set<string>()
+  const failing = constants.filter(({ reason, expression }) => {
+    const fails =
+      reason !== 'database' ||
+      parsedLiteral(expression) ||
+      rustExpressionCanFail(
+        expression,
+        {},
+        (part) => part !== expression && (parsedLiteral(part) || before.has(keyOf(part))),
+      )
+    before.add(keyOf(expression))
+    return fails
+  })
+  const needed: IrNode[] = []
+  let next: ReadonlySet<Simplified> = new Set()
+  for (const { node, expression } of [...failing].reverse()) {
+    if (next.has(node)) continue
+    needed.unshift(expression)
+    next = computedWithin(node)
+  }
+  return needed
+}
+
+// The executions computing a node computes on the way to it.
+function computedWithin(node: Simplified): ReadonlySet<Simplified> {
+  const within = new Set<Simplified>()
+  const absorb = (outer: Simplified): void => {
+    for (const item of simplifiedNodes(outer))
+      if (item.kind === 'constant' && item.from !== undefined && !within.has(item.from)) {
+        within.add(item.from)
+        absorb(item.from)
+      }
+  }
+  absorb(node)
+  return within
 }
 
 // What a node not told for its own reason waits on, where it names it: a state of the session,

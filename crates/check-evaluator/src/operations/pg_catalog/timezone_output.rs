@@ -173,6 +173,9 @@ pub fn timestamptz_output_context(
     if json == false && (style < 1 || style > 6) {
         return TextValue::NonNull;
     };
+    if zone == "" {
+        return TextValue::NonNull;
+    };
     if let TimestamptzValue::Value(value) = input {
         let profile = session_timezone_profile(zone, value, false);
         if profile.valid == false {
@@ -232,5 +235,8 @@ pub fn timestamptz_output_context(
 }
 
 pub fn jsonb_input_from_timestamptz_context(input: TimestamptzValue, zone: &str) -> JsonbInput {
+    if zone == "" {
+        return jsonb_input_from_timestamptz(input);
+    };
     jsonb_input_from_text(timestamptz_output_context(input, 1, zone, true))
 }

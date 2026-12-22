@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goContext } from '../support/expression-contexts.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // Without a Go schema output the output's value package declares the catalog's enums its
@@ -93,17 +94,17 @@ describe('Go expressions over an enum without a schema output', () => {
     const root = await build()
     expect(await signatures(root)).toEqual([
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
-      'func Label(params LabelParams) (value pgsid.Null[pgsiddb.Mood], err LabelFailure) {',
+      'func Label(ctx LabelContext, params LabelParams) (value pgsid.Null[pgsiddb.Mood], err LabelFailure) {',
       '\tMs pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
-      'func Moods(params MoodsParams) (value pgsid.Null[[]pgsid.Null[pgsiddb.Mood]], err MoodsFailure) {',
+      'func Moods(ctx MoodsContext, params MoodsParams) (value pgsid.Null[[]pgsid.Null[pgsiddb.Mood]], err MoodsFailure) {',
       '\tMs pgsid.Null[pgsid.Array1Or2[pgsid.Null[pgsiddb.Mood]]] `db:"ms"`',
-      'func Grid(params GridParams) (value pgsid.Null[pgsid.Array1Or2[pgsid.Null[pgsiddb.Mood]]], err GridFailure) {',
+      'func Grid(ctx GridContext, params GridParams) (value pgsid.Null[pgsid.Array1Or2[pgsid.Null[pgsiddb.Mood]]], err GridFailure) {',
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
-      'func Louder(params LouderParams) (value pgsid.Null[bool], err LouderFailure) {',
+      'func Louder(ctx LouderContext, params LouderParams) (value pgsid.Null[bool], err LouderFailure) {',
       '\tM pgsid.Null[pgsiddb.Mood] `db:"m"`',
-      'func Calmed(params CalmedParams) (value pgsid.Null[pgsiddb.Mood], err CalmedFailure) {',
+      'func Calmed(ctx CalmedContext, params CalmedParams) (value pgsid.Null[pgsiddb.Mood], err CalmedFailure) {',
       '\tS pgsid.Null[pgsiddb.Shade] `db:"s"`',
-      'func Shaded(params ShadedParams) (value pgsid.Null[pgsiddb.Shade], err ShadedFailure) {',
+      'func Shaded(ctx ShadedContext, params ShadedParams) (value pgsid.Null[pgsiddb.Shade], err ShadedFailure) {',
     ])
     const support = await readFile(join(root, 'generated/pgsid/db/catalog.go'), 'utf8')
     expect(support.split('\n').filter((line) => /^(type|const) [A-Z]/u.test(line))).toEqual([
@@ -130,6 +131,12 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+${goContext('serverContext', {
+  serverEncoding: 'UTF8',
+  clientEncoding: 'UTF8',
+  arrayNulls: true,
+  quoteAllIdentifiers: false,
+})}
 func moods(labels ...pgsiddb.Mood) pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] {
 	elements := make([]pgsid.Null[pgsiddb.Mood], len(labels))
 	for index, label := range labels {
@@ -148,22 +155,22 @@ func code(err error) string {
 
 func main() {
 	loud, quiet := pgsiddb.MoodLoud, pgsiddb.Mood("quiet")
-	if label, err := values.Label(values.LabelParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
+	if label, err := values.Label(serverContext(), values.LabelParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
 		fmt.Println(label.V)
 	}
-	if _, err := values.Label(values.LabelParams{M: pgsid.NullFromPtr(&quiet)}); err != nil {
+	if _, err := values.Label(serverContext(), values.LabelParams{M: pgsid.NullFromPtr(&quiet)}); err != nil {
 		fmt.Println(code(err))
 	}
-	if listed, err := values.Moods(values.MoodsParams{Ms: moods(pgsiddb.MoodCalm, loud)}); err == nil {
+	if listed, err := values.Moods(serverContext(), values.MoodsParams{Ms: moods(pgsiddb.MoodCalm, loud)}); err == nil {
 		fmt.Println(listed)
 	}
-	if _, err := values.Moods(values.MoodsParams{Ms: moods(quiet)}); err != nil {
+	if _, err := values.Moods(serverContext(), values.MoodsParams{Ms: moods(quiet)}); err != nil {
 		fmt.Println(code(err))
 	}
-	if louder, err := values.Louder(values.LouderParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
+	if louder, err := values.Louder(serverContext(), values.LouderParams{M: pgsid.NullFromPtr(&loud)}); err == nil {
 		fmt.Println(louder.V)
 	}
-	if _, err := values.Calmed(values.CalmedParams{M: pgsid.NullFromPtr(&loud)}); err != nil {
+	if _, err := values.Calmed(serverContext(), values.CalmedParams{M: pgsid.NullFromPtr(&loud)}); err != nil {
 		fmt.Println(code(err))
 	}
 }

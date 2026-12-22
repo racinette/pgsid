@@ -1078,14 +1078,14 @@ type Cause = {
   readonly leavesMaybe: boolean
 }
 
-// The executions the causes come down to, null where one comes down to something else.
+// The executions the causes come down to, each once, null where one comes down to something else.
 function causeWaits(causes: readonly Cause[]): Simplified[] | null {
-  const waits: Simplified[] = []
+  const waits = new Set<Simplified>()
   for (const cause of causes) {
     if (cause.waits === null) return null
-    waits.push(...cause.waits)
+    for (const wait of cause.waits) waits.add(wait)
   }
-  return waits
+  return [...waits]
 }
 const unknownFacts: NodeFacts = { typmod: null, collation: null }
 
@@ -5867,10 +5867,16 @@ class Simplifier {
     if (this.loadedDomains.has(key)) return
     this.loadedDomains.add(key)
     for (const check of node.checks) {
+      // Whether every constant was asked for under the session's settings.
+      let ownSettings = true
       const planned = simplifyExpression(
         check.expression,
         this.facts,
-        (constant, settings = []) => this.engine(constant, [...this.settings, ...settings]),
+        (constant, settings = []) => {
+          const applied = [...this.settings, ...settings]
+          ownSettings &&= applied.length === 0
+          return this.engine(constant, applied)
+        },
         'qual',
         false,
       )
@@ -5883,17 +5889,29 @@ class Simplifier {
         continue
       }
       const untold = [...simplifiedNodes(planned.tree)].find((item) => item.kind === 'unknown')
-      if (
-        untold?.kind === 'unknown' ||
-        planned.evaluations.some((item) => item.answer.kind !== 'value')
-      ) {
+      // The constants whose computing may fail.
+      const open = planned.evaluations.filter(
+        ({ answer }) =>
+          answer.kind !== 'value' &&
+          !(answer.kind === 'not-computed' && (answer.present || answer.noFailure)),
+      )
+      if (untold?.kind === 'unknown' || open.length > 0) {
         this.reached = 'maybe'
-        // What the domain's CHECK waits on is not named here.
-        this.causes.push({
-          reason: untold?.kind === 'unknown' ? untold.cause : 'database',
-          waits: null,
-          leavesMaybe: true,
-        })
+        const reason = open.every(
+          ({ answer }) => answer.kind === 'not-computed' && answer.reason === 'database',
+        )
+          ? 'database'
+          : 'unsupported'
+        // What a node of the domain's CHECK not told waits on is not named here.
+        this.causes.push(
+          untold?.kind === 'unknown'
+            ? { reason: untold.cause, waits: null, leavesMaybe: true }
+            : {
+                reason: 'database',
+                waits: reason === 'database' && ownSettings ? open.map((item) => item.node) : null,
+                leavesMaybe: true,
+              },
+        )
       }
     }
   }

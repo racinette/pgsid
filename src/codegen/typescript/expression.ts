@@ -8,7 +8,12 @@ import {
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import { plannedExpressionFunction } from '../../query/expression-functions.js'
-import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import {
+  contextSettings,
+  settingConstant,
+  settingNames,
+  type SettingName,
+} from '../shared/check-settings.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
@@ -20,7 +25,7 @@ import {
   type ExpressionOutcomeSummary,
   type TextParameterInputFact,
 } from '../shared/expression-outcomes.js'
-import { parameterTextConversion } from '../shared/parameter-text.js'
+import { parameterTextConversion, textReadsEncoding } from '../shared/parameter-text.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   typescriptArrayDimensions,
@@ -49,7 +54,11 @@ import {
 } from './query.js'
 import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
-import { typescriptEvaluatorModule, typescriptQueryableModule } from './runtime-package.js'
+import {
+  typescriptContextModule,
+  typescriptEvaluatorModule,
+  typescriptQueryableModule,
+} from './runtime-package.js'
 
 export interface RenderTypescriptExpressionOptions {
   catalog?: CatalogSnapshot
@@ -68,6 +77,9 @@ export interface TypescriptExpressionArtifacts {
   checkRustParts: CheckRustParts | null
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
+
+// The runtime package's reader of a setting from a context, as the evaluator takes it.
+const typescriptSettingArgument = (name: SettingName): string => `${camelCase(name)}Argument`
 
 function typescriptParameterInputFact(
   codec: TypescriptCodec,
@@ -281,13 +293,7 @@ export function renderTypescriptExpressionArtifacts(
         },
       ],
     }
-  // An expression function returns one answer, so rows whose order SQL leaves open take the
-  // evaluator's.
-  const executionContext: CheckExecutionContext = {
-    ...config.sql.codegen?.checks,
-    rowOrder: 'sorted',
-  }
-  const planned = plannedExpressionFunction(bound.planning, executionContext)
+  const planned = plannedExpressionFunction(bound.planning)
   if (planned.kind === 'refused')
     return failed(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${planned.reason}`,
@@ -314,7 +320,9 @@ export function renderTypescriptExpressionArtifacts(
         ),
       })),
     ],
-    executionContext,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    { rowOrder: 'sorted' },
   )
   const [entry, ...bindEntries] = group.values
   const refused = [entry, ...bindEntries].find((item) => item?.kind !== 'supported')
@@ -323,7 +331,7 @@ export function renderTypescriptExpressionArtifacts(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${refused?.kind === 'unsupported' ? refused.reason : 'the evaluator does not support it'}`,
     )
   const readings = bindEntries.flatMap((item) => (item.kind === 'supported' ? [item] : []))
-  const conversion = parameterTextConversion(executionContext)
+  const conversion = parameterTextConversion()
   if (typeof conversion === 'string')
     return failed(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${conversion}`,
@@ -396,7 +404,6 @@ export function renderTypescriptExpressionArtifacts(
   const outcome = createExpressionModuleOutcomeAnalyzer(group.parts).analyzeTextExpression({
     entry,
     bindEntries: readings,
-    executionContext,
     parameters: parameters.map((parameter, index) =>
       typescriptParameterInputFact(
         parameter.codec,
@@ -417,9 +424,33 @@ export function renderTypescriptExpressionArtifacts(
     : objectType(
         parameters.map((parameter) => [parameter.key ?? `$${parameter.number}`, parameter.type]),
       )
-  const typeNames = fallible
-    ? [`${name}Params`, `${name}Value`, `${name}Error`]
-    : [`${name}Params`, `${name}Value`]
+  // The settings the evaluation reads: those of the entries and, where a parameter's text can hold
+  // a character other than an ASCII one, those its conversion reads.
+  const describedTypes = new Map(
+    (analysis.description?.types ?? []).map((type) => [type.oid, type]),
+  )
+  const convertedInput = (input: string): boolean =>
+    textReadsEncoding(
+      analysis.description?.parameterTypeOids?.[Number(input.slice(1)) - 1] ?? 0,
+      describedTypes,
+    )
+  const entriesRead = [entry, ...readings]
+  const settingsRead = settingNames.filter(
+    (setting) =>
+      entriesRead.some((item) => item.settings.includes(setting)) ||
+      (conversion.settings.includes(setting) &&
+        entriesRead.some((item) => item.inputs.some((input) => convertedInput(input.name)))),
+  )
+  const contextName = settingsRead.length ? `${name}Context` : null
+  const typeNames = [
+    ...(contextName === null ? [] : [contextName]),
+    `${name}Params`,
+    `${name}Value`,
+    ...(fallible ? [`${name}Error`] : []),
+  ]
+  const paramsName = `${name}Params`
+  const valueTypeName = `${name}Value`
+  const errorName = `${name}Error`
   const typesNamespaceImport = (alias: string, specifier: string): ts.ImportDeclaration =>
     factory.createImportDeclaration(
       undefined,
@@ -433,14 +464,39 @@ export function renderTypescriptExpressionArtifacts(
   const types = withTypescriptJsonValue(
     printFile([
       ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
+      ...(contextName === null
+        ? []
+        : [typesNamespaceImport('pgsidContext', typescriptContextModule)]),
       ...importDeclarations(imports),
-      factory.createTypeAliasDeclaration([exportModifier], typeNames[0]!, undefined, paramsType),
-      factory.createTypeAliasDeclaration([exportModifier], typeNames[1]!, undefined, value),
+      ...(contextName === null
+        ? []
+        : [
+            factory.createTypeAliasDeclaration(
+              [exportModifier],
+              contextName,
+              undefined,
+              factory.createTypeReferenceNode('Pick', [
+                factory.createTypeReferenceNode(
+                  factory.createQualifiedName(
+                    factory.createIdentifier('pgsidContext'),
+                    'PgContext',
+                  ),
+                ),
+                factory.createUnionTypeNode(
+                  contextSettings(settingsRead).map((setting) =>
+                    factory.createLiteralTypeNode(factory.createStringLiteral(setting)),
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+      factory.createTypeAliasDeclaration([exportModifier], paramsName, undefined, paramsType),
+      factory.createTypeAliasDeclaration([exportModifier], valueTypeName, undefined, value),
       ...(fallible
         ? [
             factory.createTypeAliasDeclaration(
               [exportModifier],
-              typeNames[2]!,
+              errorName,
               undefined,
               typescriptErrorTypeNode(outcome),
             ),
@@ -476,8 +532,11 @@ export function renderTypescriptExpressionArtifacts(
       undefined,
       [
         factory.createPropertyAccessExpression(inputs.get(input)!, 'value'),
+        // An ASCII text is the same in every encoding, so its conversion is told none.
         ...conversion.settings.map((setting) =>
-          setting ? factory.createTrue() : factory.createFalse(),
+          convertedInput(input)
+            ? factory.createIdentifier(settingConstant(setting))
+            : factory.createFalse(),
         ),
       ],
     )
@@ -512,10 +571,18 @@ export function renderTypescriptExpressionArtifacts(
   // may name settings it waits on, the call giving the requirement code that names them. A value
   // the evaluator does not answer is thrown under the expression's name.
   const textOf = (
-    called: { entryName: string; requirementEntryName?: string },
-    inputs: ts.Expression[],
-  ): ts.Expression =>
-    factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
+    called: {
+      entryName: string
+      requirementEntryName?: string
+      settings: readonly SettingName[]
+    },
+    given: ts.Expression[],
+  ): ts.Expression => {
+    const inputs = [
+      ...given,
+      ...called.settings.map((setting) => factory.createIdentifier(settingConstant(setting))),
+    ]
+    return factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
       factory.createStringLiteral(analysis.query.name),
       entryCall(called.entryName, inputs),
       ...(called.requirementEntryName
@@ -531,6 +598,7 @@ export function renderTypescriptExpressionArtifacts(
           ]
         : []),
     ])
+  }
   const constant = (identifier: ts.Identifier, value: ts.Expression): ts.Statement =>
     factory.createVariableStatement(
       undefined,
@@ -543,16 +611,16 @@ export function renderTypescriptExpressionArtifacts(
     ? factory.createTypeReferenceNode(
         factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Result'),
         [
-          factory.createTypeReferenceNode(typeNames[1]!),
-          factory.createTypeReferenceNode(typeNames[2]!),
+          factory.createTypeReferenceNode(valueTypeName),
+          factory.createTypeReferenceNode(errorName),
         ],
       )
-    : factory.createTypeReferenceNode(typeNames[1]!)
+    : factory.createTypeReferenceNode(valueTypeName)
   // A failure the declared error type holds is returned; any other is a defect, thrown.
   const declaredFailure = factory.createIdentifier('declaredFailure')
   const narrowedFailure =
     fallible && !isFullyOpenOutcome(outcome)
-      ? declaredFailureFunction(declaredFailure, typeNames[2]!, outcome)
+      ? declaredFailureFunction(declaredFailure, errorName, outcome)
       : null
   const failure = (error: ts.Expression): ts.Statement =>
     factory.createReturnStatement(
@@ -585,7 +653,7 @@ export function renderTypescriptExpressionArtifacts(
   const decodedText = factory.createIdentifier('value')
   const decoded = factory.createCallExpression(
     factory.createIdentifier('expressionValue'),
-    [factory.createTypeReferenceNode(typeNames[1]!)],
+    [factory.createTypeReferenceNode(valueTypeName)],
     [
       factory.createPropertyAccessExpression(text, 'value'),
       factory.createArrowFunction(
@@ -613,6 +681,17 @@ export function renderTypescriptExpressionArtifacts(
     functionName,
     undefined,
     [
+      ...(contextName === null
+        ? []
+        : [
+            factory.createParameterDeclaration(
+              undefined,
+              undefined,
+              'ctx',
+              undefined,
+              factory.createTypeReferenceNode(contextName),
+            ),
+          ]),
       factory.createParameterDeclaration(
         undefined,
         positional ? factory.createToken(ts.SyntaxKind.DotDotDotToken) : undefined,
@@ -620,12 +699,22 @@ export function renderTypescriptExpressionArtifacts(
         // reads none of them.
         inputNames.length ? 'params' : '_params',
         undefined,
-        factory.createTypeReferenceNode(typeNames[0]!),
+        factory.createTypeReferenceNode(paramsName),
       ),
     ],
     resultType,
     factory.createBlock(
       [
+        ...settingsRead.map((setting) =>
+          constant(
+            factory.createIdentifier(settingConstant(setting)),
+            factory.createCallExpression(
+              factory.createIdentifier(typescriptSettingArgument(setting)),
+              undefined,
+              [factory.createIdentifier('ctx')],
+            ),
+          ),
+        ),
         ...inputNames.flatMap((input, position) => [
           constant(inputs.get(input)!, encodings[position]!),
           failedWith(inputs.get(input)!),

@@ -18,6 +18,7 @@ import { arrayElementBaseType, domainElementDefinition } from '../../sql-semanti
 import {
   rangeTypeProfile,
   multirangeTypeProfile,
+  firstSettingRangeComparison,
   rangeProfileSupport,
   rangeContainerKind,
   rangeNestedProfile,
@@ -158,10 +159,7 @@ export function rangeArrayHashPlan(profile: RangeProfile): RangeArrayHashPlan | 
   return build(profile.subtype)
 }
 
-export function rangeBoundProfiles(
-  profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
-): RangeBoundProfilePlan[] | null {
+export function rangeBoundProfiles(profile: RangeProfile): RangeBoundProfilePlan[] | null {
   if (!rangeContainerKind(profile.elementType)) return []
   if (!profile.subtypeDefinitions) return null
   const definitions = new Map(profile.subtypeDefinitions.map((node) => [node.identity, node]))
@@ -209,20 +207,17 @@ export function rangeBoundProfiles(
       kind = arrayElementFamily(base) ?? 0
     if (visiting.has(node.identity)) return false
     visiting.add(node.identity)
-    const support = rangeProfileSupport(
-      {
-        ...owner,
-        elementType: base as RangeSubtype,
-        subtype: node.identity,
-        subtypeEnum:
-          node.kind === 'e'
-            ? { schema: node.schema, name: node.name, values: node.enumValues! }
-            : undefined,
-        comparator: selected.comparator,
-        canonical: null,
-      },
-      context,
-    )
+    const support = rangeProfileSupport({
+      ...owner,
+      elementType: base as RangeSubtype,
+      subtype: node.identity,
+      subtypeEnum:
+        node.kind === 'e'
+          ? { schema: node.schema, name: node.name, values: node.enumValues! }
+          : undefined,
+      comparator: selected.comparator,
+      canonical: null,
+    })
     const index = result.length
     const nested =
       kind === 42 || kind === 43
@@ -232,7 +227,7 @@ export function rangeBoundProfiles(
           (kind === 42 ? rangeTypeProfile(base) : multirangeTypeProfile(base)))
         : null
     if ((kind === 42 || kind === 43) && !nested) return false
-    const nestedSupport = nested ? rangeProfileSupport(nested, context) : null
+    const nestedSupport = nested ? rangeProfileSupport(nested) : null
     const labels =
       node.kind === 'e'
         ? owner.subtypeEnum?.schema === node.schema && owner.subtypeEnum.name === node.name
@@ -245,7 +240,7 @@ export function rangeBoundProfiles(
       comparison:
         index === 0
           ? isCatalogVectorType(base)
-            ? rangeProfileSupport(owner, context).comparison
+            ? rangeProfileSupport(owner).comparison
             : kind
           : (override?.comparison ?? support.comparison),
       canonical: kind === 42 ? nestedSupport!.canonical : 1,
@@ -339,6 +334,11 @@ export function arrayMultirangeProfile(type: string) {
   return multirangeTypeProfile(type)
 }
 
+// A comparison that turns on a setting, as one no setting is known for: only the database orders
+// those bounds, except that tsquery's order holds under any encoding for all but its text.
+const unsettledComparison = (code: number): number =>
+  code < firstSettingRangeComparison ? code : ({ 1048: 48, 1208: 200, 1209: 200 }[code] ?? 0)
+
 export function arrayInputPlan(type: string): string[] {
   const plan = arrayIdentityPlan(type)
   if (!plan) return []
@@ -353,7 +353,7 @@ export function arrayInputPlan(type: string): string[] {
       String.fromCharCode(arrayElementFamily(multi.elementType)!),
       ...(multi.captured
         ? [
-            String.fromCharCode(rangeProfileSupport(multi).comparison),
+            String.fromCharCode(unsettledComparison(rangeProfileSupport(multi).comparison)),
             String.fromCharCode(rangeProfileSupport(multi).canonical),
             ...(multi.subtypeEnum
               ? [multi.subtypeEnum.values.join('\0'), String(multi.subtypeEnum.values.length)]
@@ -371,7 +371,7 @@ export function arrayInputPlan(type: string): string[] {
         String.fromCharCode(arrayElementFamily(range.elementType)!),
         ...(range.captured
           ? [
-              String.fromCharCode(rangeProfileSupport(range).comparison),
+              String.fromCharCode(unsettledComparison(rangeProfileSupport(range).comparison)),
               String.fromCharCode(rangeProfileSupport(range).canonical),
               ...(range.subtypeEnum
                 ? [range.subtypeEnum.values.join('\0'), String(range.subtypeEnum.values.length)]

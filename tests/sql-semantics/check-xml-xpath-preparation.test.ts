@@ -8,6 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
+  rustEntrySettings,
   type Input,
   type Outcome,
   type Row,
@@ -411,8 +412,16 @@ it('matches INSERT-time XPath constant preparation while preserving constant gua
         if (check.kind !== 'supported') throw new Error('unsupported context')
         const entryName = check.entryName.replace(/(_h[a-z0-9]{4})$/u, '_reason$1')
         const body = check.diagnosticEntryName
-          ? `let result=${check.diagnosticEntryName}(${check.inputs.map((input) => input.rustName).join(',')});let actual=check_evaluation_reason(result);`
-          : `let result=${check.entryName}(${check.inputs.map((input) => input.rustName).join(',')});let reason=check_requirement_for_outcome(result,-1);let actual=make_int4_value(reason);`
+          ? `let result=${check.diagnosticEntryName}(${check.inputs
+              .map((input) => input.rustName)
+              .concat(rustEntrySettings(prepared, check))
+              .join(',')});let actual=check_evaluation_reason(result);`
+          : `let result=${check.entryName}(${check.inputs
+              .map((input) => input.rustName)
+              .concat(rustEntrySettings(prepared, check))
+              .join(
+                ',',
+              )});let reason=check_requirement_for_outcome(result,-1);let actual=make_int4_value(reason);`
         probes.push(
           `pub fn ${entryName}(${check.inputs
             .map((input) => input.rustName + ':' + input.rustType)
@@ -424,6 +433,7 @@ it('matches INSERT-time XPath constant preparation while preserving constant gua
         probeChecks.push({
           ...check,
           entryName,
+          settings: [],
           inputs: [
             ...check.inputs,
             {

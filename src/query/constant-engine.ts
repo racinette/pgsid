@@ -15,7 +15,7 @@ import {
   type SimplificationFacts,
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
-import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
+import type { LoweringChoices } from '../codegen/shared/check-settings.js'
 import { builtinCallable } from '../postgres/builtins/inventory.js'
 import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
 import { functionNullability, operatorNullability } from '../sql-semantics/nullability.js'
@@ -47,9 +47,9 @@ export type EvaluatorEngine = {
     assumed?: ReadonlyMap<string, Supposed>,
     read?: Set<string>,
   ): Simplification[]
-  // The closed part a node the pass executes stands for, where computing it built a text longer
-  // than the generator's JavaScript engine holds: its key, and the bound expression a target
-  // computes it by, of its type. Null for any other node.
+  // The closed part a node the pass executes stands for, where it is not computed for the settings
+  // it reads or for a text longer than the generator's JavaScript engine holds: its key, and the
+  // bound expression a target computes it by, of its type. Null for any other node.
   refused(node: Simplified): RefusedPart | null
   // How many times the evaluator has been run.
   readonly runs: () => number
@@ -276,21 +276,19 @@ function callsOtherThanBuiltins(value: unknown): boolean {
   return Object.values(value).some(callsOtherThanBuiltins)
 }
 
-export function createEvaluatorEngine(context: CheckExecutionContext = {}): EvaluatorEngine {
-  const validity = {
-    ...(context.serverEncoding ? { serverEncoding: context.serverEncoding } : {}),
-    ...(context.defaultCollation === 'C' ? { defaultCollation: 'C' as const } : {}),
-  }
+// An expression whose value turns on a setting is not computed: no setting is known here.
+export function createEvaluatorEngine(choices: LoweringChoices = {}): EvaluatorEngine {
   // An answer is a fact of the closed expression alone, so one learned for any statement serves
   // every later one: what it needs to know of the expression's parts is computed for them, whether
   // or not a statement has asked about them.
   const answers = new Map<string, KeptAnswer>()
   const results = new Map<string, EvaluatedResult | undefined>()
-  // The questions whose computing built a text longer than the JavaScript engine holds.
+  // The questions a target may answer: it is given the settings they read, or holds the text
+  // longer than the JavaScript engine holds that computing them builds.
   const refusals = new Set<string>()
   const keep = (key: string, result: EvaluatedResult | undefined): void => {
     results.set(key, result)
-    if (result?.engineLength === true) refusals.add(key)
+    if (result?.engineLength === true || result?.readsSettings === true) refusals.add(key)
   }
   const closed = new Lowering(new Map(), true)
   let runs = 0
@@ -341,7 +339,7 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
         expression: { kind: 'eval-scalar', expression: item.expression },
         type: item.type,
       })),
-      context,
+      choices,
     )
     if (computed !== null) return computed
     if (questions.length === 1) return []
@@ -365,7 +363,7 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
         !parsedLiteral(question.expression) &&
         !rustExpressionCanFail(
           question.expression,
-          validity,
+          {},
           (part) => parsedLiteral(part) || settledPart(part) !== null,
         ),
       () => presentWithout(question.expression, settledPart),
@@ -431,8 +429,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
       const asked = fresh.map((key) => checks[keys.indexOf(key)]!)
       // A module that cannot be built for several says nothing of each, which is then run alone.
       const computed =
-        evaluateRequirements(asked, context) ??
-        asked.map((check) => evaluateRequirements([check], context)?.[0])
+        evaluateRequirements(asked, choices) ??
+        asked.map((check) => evaluateRequirements([check], choices)?.[0])
       fresh.forEach((key, index) => requirements.set(key, computed[index] ?? -1))
     }
     return mergedRequirement(keys.map((key) => requirements.get(key)!))

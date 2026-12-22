@@ -7,6 +7,12 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import {
+  goContext,
+  rustContext,
+  typescriptContext,
+  type ServerSettings,
+} from '../support/expression-contexts.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -40,6 +46,13 @@ const params: Record<string, Record<string, unknown>> = {
   Held: { n: 1 },
   Moods: { mood: 'calm' },
 }
+// The settings the texts a value holds are read and written by.
+const settings = {
+  serverEncoding: 'UTF8',
+  clientEncoding: 'UTF8',
+  arrayNulls: true,
+  maxIdentifierBytes: 63,
+} satisfies Partial<ServerSettings>
 const pair = { left_side: 1, right_side: null }
 // What the server answers, as the TypeScript query reads it.
 const answers: Record<string, unknown> = {
@@ -111,16 +124,18 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
     fromPglite(db: PGlite): unknown
   }
   const queryable = fromPglite(db)
+  const context = await typescriptContext(settings)
   for (const name of Object.keys(expressions)) {
     const expression = (
       await import(join(root, `generated/expressions/runtime/values/${name}.ts`))
-    )[lower(name)] as (params: object) => { ok: boolean; value?: unknown }
+    )[lower(name)] as (...args: object[]) => { ok: boolean; value?: unknown }
     const query = (await import(join(root, `generated/queries/runtime/values/${name}.ts`)))[
       lower(name)
     ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
     const answer = await query(queryable, params[name]!)
     expect(answer, name).toEqual({ ok: true, value: { value: answers[name] } })
-    expect(expression(params[name]!), name).toEqual({ ok: true, value: answers[name] })
+    const given = name === 'Moods' ? [context, params[name]!] : [params[name]!]
+    expect(expression(...given), name).toEqual({ ok: true, value: answers[name] })
   }
   await writeFile(
     join(root, 'usage.ts'),
@@ -151,6 +166,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
+${goContext('serverContext', settings)}
 func ptr[T any](value T) *T { return &value }
 
 func TestNested(t *testing.T) {
@@ -163,7 +179,7 @@ func TestNested(t *testing.T) {
 	fmt.Printf("case Pairs: %v %v\\n", pairs, pairsErr)
 	held, heldErr := Held(HeldParams{N: one})
 	fmt.Printf("case Held: %v %v\\n", held, heldErr)
-	moods, moodsErr := Moods(MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
+	moods, moodsErr := Moods(serverContext(), MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
 	fmt.Printf("case Moods: %v %v\\n", moods, moodsErr)
 }
 `,
@@ -210,7 +226,7 @@ fn main() {
     println!("{:?}", paired(&PairedParams { n: Some(1) }));
     println!("{:?}", pairs(&PairsParams { n: Some(1) }));
     println!("{:?}", held(&HeldParams { n: Some(1) }));
-    println!("{:?}", moods(&MoodsParams { mood: Some("calm".to_owned()) }));
+    println!("{:?}", moods(&${rustContext(settings)}, &MoodsParams { mood: Some("calm".to_owned()) }));
 }
 `,
   )

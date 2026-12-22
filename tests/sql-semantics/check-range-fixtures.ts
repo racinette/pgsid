@@ -1,3 +1,4 @@
+import { supportUnder, utf8C } from '../support/range-comparisons.js'
 import { decodeTsqueryWire } from './check-tsquery-fixtures.js'
 import { compositeProfile } from '../../src/sql-semantics/composite-profiles.js'
 import { readCompositeFixture } from './check-composite-fixtures.js'
@@ -637,7 +638,7 @@ export async function readRangeFixture(
     ...(rangeContainerKind(metadata.elementType)
       ? {
           boundProfile: {
-            nodes: rangeBoundProfiles(metadata, { defaultCollation: 'C', serverEncoding: 'UTF8' })!,
+            nodes: rangeBoundProfiles(metadata)!.map((node) => supportUnder(node, utf8C)),
           },
         }
       : {}),

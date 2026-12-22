@@ -16,10 +16,15 @@ type TextCall =
     >
   | { readonly kind: 'cast'; readonly signature: string }
 
-type CollationContext = Pick<
-  CheckExecutionContext,
-  'defaultCollation' | 'defaultCtype' | 'regexCharacterProfile'
->
+// What a lowering has established of the settings an entry takes: whether the database's default
+// collation is C, whether its ctype is, whether the character classes regular expressions read
+// under it are given, and whether the order of jsonb is known. A fact absent is not established.
+export type KnownSettings = {
+  readonly collationC?: boolean
+  readonly ctypeC?: boolean
+  readonly regexCtype?: boolean
+  readonly jsonbOrder?: boolean
+}
 
 // A SQL entry point takes only values that cannot be mutated, so the runtime gives a function
 // that classifies characters by a captured regex profile a second entry point taking the
@@ -42,8 +47,7 @@ export type TextCallCollation = {
   // The call reads the default collation's ctype: casing, case-insensitive matching, regex.
   readonly defaultCtype: boolean
   // Under a libc ctype other than C, regular expressions classify characters past ASCII as the
-  // server's library does, which a declared character profile captures where the runtime
-  // takes one.
+  // server's library does, which a character profile captures where the runtime takes one.
   readonly profiledCtype: boolean
   // A strict call answers NULL on a NULL argument before any collation is consulted, so only
   // its other rows wait on what the catalog says about a declared collation.
@@ -53,7 +57,14 @@ export type TextCallCollation = {
   readonly collation: string | undefined
 }
 
-export function textCallCollation(call: TextCall, context: CollationContext): TextCallCollation {
+// Whether the runtime takes a character profile for the callable's regular expression.
+const takesProfile = (implementation: ReturnType<typeof builtinMetadata>): boolean =>
+  implementation.kind === 'function' &&
+  checkRustRuntimeParameters(regexProfiledName(implementation.rustName)).includes(
+    'regex_profile_supplied',
+  )
+
+export function textCallCollation(call: TextCall, known: KnownSettings): TextCallCollation {
   const metadata = builtinMetadata(call.signature)
   const implementation =
     metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
@@ -61,17 +72,13 @@ export function textCallCollation(call: TextCall, context: CollationContext): Te
     call.kind !== 'cast' && call.collationDefault === true && isTextOrderingCallable(call.signature)
   const defaultCtype =
     call.kind !== 'cast' && call.collationDefault === true && isCtypeCallable(call.signature)
+  // The array functions take the ctype and the profile whatever they are.
   const profiledCtype =
-    (defaultCtype ||
+    takesProfile(implementation) &&
+    ((defaultCtype && known.regexCtype === true) ||
       (call.kind !== 'cast' &&
         call.collationDefault === true &&
-        isRegexArrayCallable(call.signature))) &&
-    context.defaultCtype === 'C.UTF-8' &&
-    context.regexCharacterProfile !== undefined &&
-    implementation.kind === 'function' &&
-    checkRustRuntimeParameters(regexProfiledName(implementation.rustName)).includes(
-      'regex_profile_supplied',
-    )
+        isRegexArrayCallable(call.signature)))
   const textArgument = implementation.args.some((type) => textTypes.includes(type))
   return {
     defaultOrdering,
@@ -84,14 +91,34 @@ export function textCallCollation(call: TextCall, context: CollationContext): Te
       implementation.strict === true,
     textArgument,
     collation:
-      (defaultOrdering && context.defaultCollation === 'C') ||
-      (defaultCtype && context.defaultCtype === 'C') ||
+      (defaultOrdering && known.collationC === true) ||
+      (defaultCtype && known.ctypeC === true) ||
       profiledCtype
         ? 'C'
         : call.kind === 'cast'
           ? undefined
           : call.collation,
   }
+}
+
+// The fact about the default collation that decides whether the evaluator computes the call: null
+// where none does.
+export function textCallFact(call: TextCall): keyof KnownSettings | null {
+  if (isRegexArrayCallable(call.signature)) return null
+  const collation = textCallCollation(call, {})
+  if (
+    !(collation.defaultOrdering || collation.defaultCtype) ||
+    supportsTextCallableCollation(call.signature, collation.collation) ||
+    !supportsTextCallableCollation(call.signature, 'C')
+  )
+    return null
+  if (collation.defaultOrdering) return 'collationC'
+  const metadata = builtinMetadata(call.signature)
+  return takesProfile(
+    metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata,
+  )
+    ? 'regexCtype'
+    : 'ctypeC'
 }
 
 // What a call's result waits on where the evaluator does not apply the collation it is under: the
@@ -103,16 +130,25 @@ export type TextCollationWait = 'ctype' | 'profile' | 'library' | 'ordering' | '
 
 export function textCollationWait(
   call: TextCall,
-  context: CollationContext,
+  context: Pick<
+    CheckExecutionContext,
+    'defaultCollation' | 'defaultCtype' | 'regexCharacterProfile'
+  >,
 ): TextCollationWait | null {
   if (call.signature === builtinCast('pg_catalog.text', 'pg_catalog.xml')?.implementation)
     return null
-  const collation = textCallCollation(call, context)
+  const collation = textCallCollation(call, {
+    collationC: context.defaultCollation === 'C',
+    ctypeC: context.defaultCtype === 'C',
+    regexCtype: context.defaultCtype === 'C.UTF-8' && context.regexCharacterProfile !== undefined,
+  })
   // These classify characters and fold case themselves, as the C ctype and a declared profile do.
   if (isRegexArrayCallable(call.signature)) {
-    if (call.kind === 'cast' || call.collation === 'C' || collation.profiledCtype) return null
+    if (call.kind === 'cast' || call.collation === 'C') return null
     if (call.collationDefault !== true) return call.collation === undefined ? null : 'declared'
     if (context.defaultCtype === 'C') return null
+    if (context.defaultCtype === 'C.UTF-8' && context.regexCharacterProfile !== undefined)
+      return null
   } else if (supportsTextCallableCollation(call.signature, collation.collation)) return null
   if (collation.defaultCtype || isRegexArrayCallable(call.signature)) {
     if (context.defaultCtype === undefined) return 'ctype'
@@ -121,10 +157,7 @@ export function textCollationWait(
       metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
     return context.defaultCtype === 'C.UTF-8' &&
       context.regexCharacterProfile === undefined &&
-      implementation.kind === 'function' &&
-      checkRustRuntimeParameters(regexProfiledName(implementation.rustName)).includes(
-        'regex_profile_supplied',
-      )
+      takesProfile(implementation)
       ? 'profile'
       : 'library'
   }

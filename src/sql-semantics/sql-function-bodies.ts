@@ -325,21 +325,20 @@ function enumOption<T extends string>(value: string, options: readonly T[]): T |
   return options.find((option) => gucName(value) === option) ?? null
 }
 
+// What a SET clause entry gives: settings, or a DateStyle whose format or order it may keep from
+// the one in force or, by DEFAULT, leave to the session.
+export type RoutineSetting =
+  | { readonly settings: CheckExecutionContext }
+  | {
+      readonly dateStyle: {
+        readonly format: DateStyle['format'] | 'kept' | 'unknown'
+        readonly order: DateStyle['order'] | 'kept' | 'unknown'
+      }
+    }
+
 // The evaluator's settings a SET clause entry of each name gives, from the value as the GUC's
-// parse and check hook read it over the settings in force: null where the value is one the
-// evaluator does not model.
-const settingParsers: Readonly<
-  Record<
-    string,
-    (value: string, current: CheckExecutionContext) => Partial<CheckExecutionContext> | null
-  >
-> = {
-  datestyle: (value, current) => {
-    const dateStyle = parsedDateStyle(value, current.dateStyle)
-    return dateStyle === null
-      ? null
-      : { dateStyle: dateStyle === 'unknown' ? undefined : dateStyle }
-  },
+// parse and check hook read it: null where the value is one the evaluator does not model.
+const settingParsers: Readonly<Record<string, (value: string) => CheckExecutionContext | null>> = {
   intervalstyle: (value) => {
     // intervalstyle_options.
     const style = enumOption(value, [
@@ -378,10 +377,8 @@ const settingParsers: Readonly<
   },
   // check_client_encoding: the encoding pg_char_to_encoding names, which PrepareClientEncoding
   // supports for UTF8 clients with UTF8, SQL_ASCII, or LATIN1 servers.
-  client_encoding: (value, current) =>
-    utf8EncodingNames.has(cleanEncodingName(value)) && current.serverEncoding !== undefined
-      ? { clientEncoding: 'UTF8' }
-      : null,
+  client_encoding: (value) =>
+    utf8EncodingNames.has(cleanEncodingName(value)) ? { clientEncoding: 'UTF8' } : null,
   quote_all_identifiers: (value) => {
     const quote = parsedBool(value)
     return quote === null ? null : { quoteAllIdentifiers: quote }
@@ -410,14 +407,9 @@ const cleanEncodingName = (value: string): string =>
 // The names pg_encname_tbl gives PG_UTF8.
 const utf8EncodingNames: ReadonlySet<string> = new Set(['unicode', 'utf8'])
 
-// Whether the evaluator applies an entry under some settings in force: one whose reading turns on
-// those, as client_encoding's does on the server's encoding, is applied only under them.
-function settingApplies(name: string, value: string): boolean {
-  return (
-    Object.hasOwn(settingParsers, name) &&
-    settingParsers[name]!(value, { serverEncoding: 'UTF8' }) !== null
-  )
-}
+// Whether the evaluator applies an entry.
+const settingApplies = (name: string, value: string): boolean =>
+  routineSetting(`${name}=${value}`) !== null
 
 // Why the evaluator does not apply a SET clause entry.
 function settingRefusal(name: string, written: string, value: string): string {
@@ -434,44 +426,39 @@ function settingRefusal(name: string, written: string, value: string): string {
     case 'extra_float_digits':
       return `${written} to ${quoted}, which parse_int does not read within -15 to 3 alike on every platform`
   }
-  return Object.hasOwn(settingParsers, name)
+  return name === 'datestyle' || Object.hasOwn(settingParsers, name)
     ? `${written} to ${quoted}, a value the evaluator does not model`
     : written
 }
 
-// The settings a call is computed under once its SET clause entries are applied, in order, over
-// those in force: null where an entry is one the evaluator does not model.
-export function routineSettingsContext(
-  current: CheckExecutionContext,
-  entries: readonly string[],
-): CheckExecutionContext | null {
-  let context = current
-  for (const item of entries) {
-    const at = item.indexOf('=')
-    if (at < 0) return null
-    const name = gucName(item.slice(0, at))
-    if (!Object.hasOwn(settingParsers, name)) return null
-    const applied = settingParsers[name]!(item.slice(at + 1), context)
-    if (applied === null) return null
-    context = { ...context, ...applied }
+// What one SET clause entry, as pg_proc stores it, gives: null where it is one the evaluator does
+// not model.
+export function routineSetting(entry: string): RoutineSetting | null {
+  const at = entry.indexOf('=')
+  if (at < 0) return null
+  const name = gucName(entry.slice(0, at))
+  const value = entry.slice(at + 1)
+  if (name === 'datestyle') {
+    const dateStyle = parsedDateStyle(value)
+    return dateStyle === null ? null : { dateStyle }
   }
-  return context
+  if (!Object.hasOwn(settingParsers, name)) return null
+  const settings = settingParsers[name]!(value)
+  return settings === null ? null : { settings }
 }
 
 type DateStyle = NonNullable<CheckExecutionContext['dateStyle']>
 
-// check_datestyle over the DateStyle in force, undefined where the session decides it: the style
-// and the order the value gives, each kept from the one in force where the value names none;
-// 'unknown' where either then turns on the session, and null for a value it refuses. DEFAULT
-// takes the server's reset value for what is not named yet, which the session decides.
+// check_datestyle: the style and the order the value gives, each kept from the DateStyle in force
+// where the value names none, and null for a value it refuses. DEFAULT takes the server's reset
+// value for what is not named yet, which the session decides.
 function parsedDateStyle(
   value: string,
-  current: DateStyle | undefined,
-): DateStyle | 'unknown' | null {
+): Extract<RoutineSetting, { dateStyle: unknown }>['dateStyle'] | null {
   const tokens = identifierList(value)
   if (tokens === null) return null
-  let style: DateStyle['format'] | null = current?.format ?? null
-  let order: DateStyle['order'] | null = current?.order ?? null
+  let style: DateStyle['format'] | 'kept' | 'unknown' = 'kept'
+  let order: DateStyle['order'] | 'kept' | 'unknown' = 'kept'
   let haveStyle = false
   let haveOrder = false
   let ok = true
@@ -497,12 +484,11 @@ function parsedDateStyle(
     else if (caseEqual(token, 'MDY') || caseEqual(token, 'US') || casePrefix(token, 'NONEURO'))
       setOrder('MDY')
     else if (caseEqual(token, 'DEFAULT')) {
-      if (!haveStyle) style = null
-      if (!haveOrder) order = null
+      if (!haveStyle) style = 'unknown'
+      if (!haveOrder) order = 'unknown'
     } else return null
   }
-  if (!ok) return null
-  return style === null || order === null ? 'unknown' : { format: style, order }
+  return ok ? { format: style, order } : null
 }
 
 // pg_strcasecmp and pg_strncasecmp over the keyword's length, for an ASCII keyword.

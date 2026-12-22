@@ -63,8 +63,9 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     const goCalls = go.artifacts.flatMap((artifact) => [
       ...artifact.content.matchAll(/\bevaluator\.(EvaluateCheck\w+)\s*\(/gu),
     ])
-    expect(tsCalls).toHaveLength(6)
-    expect(goCalls).toHaveLength(6)
+    // One call for each check, and one for the query prepared_path computes while planning.
+    expect(tsCalls).toHaveLength(7)
+    expect(goCalls).toHaveLength(7)
     for (const match of [...tsCalls, ...goCalls])
       expect(match[1]).toMatch(/DiagnosticH[a-z0-9]{4}$/u)
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')

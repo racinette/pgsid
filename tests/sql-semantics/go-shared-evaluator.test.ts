@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { renderGoEvaluators } from '../../src/codegen/go/evaluator.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { goContext } from '../support/expression-contexts.js'
 import { goEvaluatorUses } from '../support/go-evaluator.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -257,6 +258,7 @@ func answer[E interface {
 	}
 	return strconv.FormatBool(value.V)
 }
+${goContext('serverContext', { serverEncoding: 'UTF8', clientEncoding: 'UTF8' })}
 func TestAnswers(t *testing.T) {
 	for _, item := range []struct{ name, answer, server string }{
 ${answers.join('\n')}
@@ -266,7 +268,7 @@ ${answers.join('\n')}
 		}
 	}
 	for name, short := range map[string]bool{"Ann": true, "Anna": false} {
-		value, failure := expressions.IsShort(expressions.IsShortParams{Name: pgsid.NullFromPtr(&name)})
+		value, failure := expressions.IsShort(serverContext(), expressions.IsShortParams{Name: pgsid.NullFromPtr(&name)})
 		if failure != nil || !value.Valid || value.V != short {
 			t.Errorf("IsShort %s: %v %v", name, value, failure)
 		}

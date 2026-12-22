@@ -1811,6 +1811,50 @@
     {
       "source": "pub fn evaluate_value_total() -> Int4Value {\n    let value = make_int4_value(1);\n    value\n}\n",
       "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, setting_time_zone: &str) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": true
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, setting_time_zone: &str, setting_server_utf8: bool, setting_date_order: i32) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": true
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, time_zone: &str) -> CheckOutcome { let value = read(input, time_zone); check_from_bool(value) }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, setting_time_zone: String) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, setting_time_zone: &i32) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(input: TextValue, mut setting_time_zone: bool) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(setting_time_zone: &str, input: TextValue) -> CheckOutcome { let value = read(input, setting_time_zone); check_from_bool(value) }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(flag: BoolValue, setting_server_utf8: bool) -> CheckOutcome { let mut result: CheckOutcome = check_unknown(); if setting_server_utf8 { result = check_from_bool(flag); } result }",
+      "accepted": true
+    },
+    {
+      "source": "pub fn evaluate_check(flag: BoolValue, setting_server_utf8: bool) -> CheckOutcome { let derived_setting_1 = known(setting_server_utf8); let mut result: CheckOutcome = check_unknown(); if derived_setting_1 { result = check_from_bool(flag); } result }",
+      "accepted": true
+    },
+    {
+      "source": "pub fn evaluate_check(flag: BoolValue) -> CheckOutcome { let mut result: CheckOutcome = check_unknown(); if flag { result = check_from_bool(flag); } result }",
+      "accepted": false
+    },
+    {
+      "source": "pub fn evaluate_check(flag: BoolValue) -> CheckOutcome { let mut result: CheckOutcome = check_unknown(); if setting_server_utf8 { result = check_from_bool(flag); } result }",
+      "accepted": false
     }
   ],
   "evaluators": [

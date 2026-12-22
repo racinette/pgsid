@@ -160,7 +160,7 @@ it('coerces scalar domains with base input, explicit typmods, ordered CHECKs, NU
           check.inputs.every((input) => table.columns.some((column) => column.name === input.name)),
         ).toBe(true)
     }
-    expect(group.evaluatorSource).toContain('domain_conversion_check(')
+    expect(group.evaluatorSource).toContain('setting_domain_check(')
     expect(group.evaluatorSource).not.toContain('make_catalog_enum_value(')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       references: unknown[] = []
@@ -322,10 +322,12 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
     }
     const evaluators: ReturnType<typeof emitCheckRustEvaluator>[] = [],
       names: string[] = []
+    // What each evaluator is told of the settings when it runs.
+    const declared: { defaultCollation: 'C'; serverEncoding?: 'UTF8' }[] = []
     for (const utf8 of [false, true])
       for (const [name, sql] of Object.entries(forms)) {
         const constraint = name + '_' + (utf8 ? 'utf8' : 'missing')
-        // The settings the evaluator runs under, which planning computes constants under too.
+        // The settings the evaluator runs under.
         const context = utf8
           ? ({ defaultCollation: 'C', serverEncoding: 'UTF8' } as const)
           : ({ defaultCollation: 'C' } as const)
@@ -343,12 +345,14 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
           )!.expression,
         )
         evaluators.push(
-          emitCheckRustEvaluator(
-            expression,
-            { schema: 'public', kind: 'table', owner: table.name, constraint },
-            context,
-          ),
+          emitCheckRustEvaluator(expression, {
+            schema: 'public',
+            kind: 'table',
+            owner: table.name,
+            constraint,
+          }),
         )
+        declared.push(context)
         names.push(constraint)
       }
     const evaluatorSource = printCheckRustItems(evaluators.flatMap((item) => item.items))
@@ -360,10 +364,12 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
       source,
       evaluatorSource,
       requiresRegex: false,
-      checks: evaluators.map((item) => ({
+      checks: evaluators.map((item, index) => ({
         kind: 'supported',
         entryName: item.entryName,
         inputs: item.inputs,
+        settings: item.settings,
+        declared: declared[index]!,
       })),
     }
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],

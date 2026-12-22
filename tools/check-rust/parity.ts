@@ -41,6 +41,11 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import type { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  settingArguments,
+  type SettingArgument,
+  type SettingName,
+} from '../../src/codegen/shared/check-settings.js'
 import { assertEvaluatorDialect } from '../check-transpiler/typescript/evaluator-dialect.js'
 import { writeCheckRustSources } from './sources.js'
 import {
@@ -98,6 +103,30 @@ export type Outcome =
   | { kind: 'True' | 'False' | 'Null' | 'Unknown' | 'Unimplemented' }
   | { kind: 'Error'; value: { state: number; message?: string } }
 
+const rustSetting = (value: SettingArgument): string =>
+  typeof value === 'string' ? rustStringLiteral(value) : String(value)
+// The settings an entry takes, as the arguments of a call written in Rust.
+export const rustSettingArguments = (
+  names: readonly SettingName[],
+  context: Parameters<typeof settingArguments>[1],
+): string => settingArguments(names, context).map(rustSetting).join(', ')
+// The settings a group's entry takes after its inputs, as the values a Rust call gives them.
+export const rustEntrySettings = (
+  group: { readonly declared?: Parameters<typeof settingArguments>[1] },
+  check: {
+    readonly settings?: readonly SettingName[]
+    readonly declared?: Parameters<typeof settingArguments>[1]
+  },
+): string[] =>
+  settingArguments(check.settings ?? [], check.declared ?? group.declared ?? {}).map(rustSetting)
+
+const goSetting = (value: SettingArgument): GoExpression =>
+  typeof value === 'string'
+    ? go.string(value)
+    : typeof value === 'number'
+      ? go.number(value)
+      : go.ident(String(value))
+
 export async function runCheckParity(
   directory: string,
   moduleName: string,
@@ -122,6 +151,10 @@ export async function runCheckParity(
       return [name, check]
     }),
   )
+  const settingsOf = (check: {
+    settings?: readonly SettingName[]
+    declared?: Parameters<typeof settingArguments>[1]
+  }): SettingArgument[] => settingArguments(check.settings ?? [], check.declared ?? group.declared)
   const pascal = (name: string) =>
     name
       .split('_')
@@ -624,6 +657,7 @@ export async function runCheckParity(
       const args = argumentPrefixes(name).map(
         (prefix, position) => `t.${prefix}_values[a[${position}]].clone()`,
       )
+      args.push(...settingsOf(entries.get(name)!).map(rustSetting))
       return `fn parity_run_${index}(t: &ParityTables, a: &[usize]) -> CheckOutcome {${entries.get(name)!.entryName}(${args.join(', ')})}`
     })
     await writeFile(
@@ -768,15 +802,15 @@ ${
         [{ names: [], type: runtime('CheckOutcome') }],
         [
           go.return(
-            go.call(
-              go.selector(go.ident('generated'), pascal(entries.get(name)!.entryName)),
-              argumentPrefixes(name).map((prefix, position) =>
+            go.call(go.selector(go.ident('generated'), pascal(entries.get(name)!.entryName)), [
+              ...argumentPrefixes(name).map((prefix, position) =>
                 go.index(
                   go.selector(go.ident('t'), tableField(prefix)),
                   go.index(go.ident('a'), go.number(position)),
                 ),
               ),
-            ),
+              ...settingsOf(entries.get(name)!).map(goSetting),
+            ]),
           ),
         ],
       ),
@@ -935,6 +969,7 @@ func TestChecksMatchPostgres(t *testing.T) {
             input.enum,
           ),
         )
+        .concat(settingsOf(check).map(rustSetting))
         .join(', ')
       const rustExpected = `CheckOutcome::${fixture.expected.kind}${
         fixture.expected.kind !== 'Error'
@@ -976,16 +1011,16 @@ func TestChecksMatchPostgres(t *testing.T) {
       const actual = go.ident('actual')
       const expected = go.ident('expected' + index)
       const binding = goFixtureBinding(
-        go.call(
-          go.selector(go.ident('generated'), pascal(check.entryName)),
-          check.inputs.map((input) =>
+        go.call(go.selector(go.ident('generated'), pascal(check.entryName)), [
+          ...check.inputs.map((input) =>
             goInput(
               projectedInput(fixture.row[input.name]!, input.nullness),
               input.nullness ? 'pg_catalog.bool' : input.type,
               input.enum,
             ),
           ),
-        ),
+          ...settingsOf(check).map(goSetting),
+        ]),
         `fixture${index}_`,
       )
       const failure = go.expression(
@@ -1313,6 +1348,7 @@ func TestChecksMatchPostgres(t *testing.T) {
           ? generated.makeStoredTimestamptzValue(value.value)
           : value
       }),
+      ...settingsOf(check),
     )
     // A fixture that gives no message compares an error's SQLSTATE alone.
     const wanted = fixture.typescript ?? fixture.expected

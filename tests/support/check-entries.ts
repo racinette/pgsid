@@ -12,8 +12,32 @@ export type CheckEntryCall = {
   row: ts.Expression
   // The entry, `_checkRust.<entry>`, as the closure calls it.
   entry: ts.PropertyAccessExpression
-  // Each argument of the entry call, a bound read resolved to the expression it binds.
+  // Each input argument of the entry call, a bound read resolved to the expression it binds.
   args: ts.Expression[]
+  // The values of the settings the call passes after its inputs, as the module declares them; a
+  // module that imports them from another does not tell them.
+  settings: () => SettingValue[]
+}
+
+type SettingValue = string | number | boolean
+
+// The settings a module declares, each a constant of a literal value.
+function declaredSettings(file: ts.SourceFile): Map<string, SettingValue> {
+  const literal = (node: ts.Expression): SettingValue => {
+    if (ts.isStringLiteral(node)) return node.text
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false
+    const value = Number(node.getText(file))
+    if (Number.isNaN(value)) throw new Error(`no literal setting: ${node.getText(file)}`)
+    return value
+  }
+  const settings = new Map<string, SettingValue>()
+  for (const statement of file.statements)
+    if (ts.isVariableStatement(statement))
+      for (const { name, initializer } of statement.declarationList.declarations)
+        if (ts.isIdentifier(name) && /^setting[A-Z]/u.test(name.text) && initializer)
+          settings.set(name.text, literal(initializer))
+  return settings
 }
 
 const helperCallName = (expression: ts.Expression): string | undefined =>
@@ -36,7 +60,17 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
     typeof source === 'string'
       ? ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
       : source
+  const declared = declaredSettings(file)
   const calls: CheckEntryCall[] = []
+  const settingName = (arg: ts.Expression): string | undefined => {
+    const name = helperCallName(arg)
+    return name !== undefined && /^setting[A-Z]/u.test(name) ? name : undefined
+  }
+  const settingValue = (name: string): SettingValue => {
+    const value = declared.get(name)
+    if (value === undefined) throw new Error(`the module declares no ${name}`)
+    return value
+  }
   let count = 0
   const visit = (node: ts.Node): void => {
     const adapter = ts.isCallExpression(node) ? helperCallName(node.expression) : undefined
@@ -65,7 +99,14 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
           constraint: constraint.text,
           row,
           entry: entry.call.expression as ts.PropertyAccessExpression,
-          args: entry.call.arguments.map((arg) => resolveRead(arg, entry.reads)),
+          args: entry.call.arguments
+            .filter((arg) => settingName(arg) === undefined)
+            .map((arg) => resolveRead(arg, entry.reads)),
+          settings: () =>
+            entry.call.arguments.flatMap((arg) => {
+              const name = settingName(arg)
+              return name === undefined ? [] : [settingValue(name)]
+            }),
         })
     }
     ts.forEachChild(node, visit)
@@ -158,9 +199,10 @@ export function internalCheckRows(
   }
   const entries = checkEntryCalls(checksSource)
     .calls.filter((call) => options.diagnostic || call.adapter === 'checkRustEvaluate')
-    .map(({ owner, constraint, entry, args }) => ({
+    .map(({ owner, constraint, entry, args, settings }) => ({
       owner,
       constraint,
+      settings,
       entry: runtime[entry.name.text] as (...inputs: unknown[]) => unknown,
       inputs: args.map((arg) => {
         const input = entryArgumentInput(arg)
@@ -172,13 +214,14 @@ export function internalCheckRows(
     const selected = entries.filter((entry) => entry.owner === owner)
     if (!selected.length) throw new Error(`no CHECK entries for ${owner}`)
     return Object.fromEntries(
-      selected.map(({ constraint, entry, inputs }) => [
+      selected.map(({ constraint, entry, inputs, settings }) => [
         constraint,
         entry(
           ...inputs.map(({ nullness: reads, column }) => {
             if (!(column in row)) throw new Error(`${owner}.${constraint} reads ${column}`)
             return reads ? nullness(row[column]) : row[column]
           }),
+          ...settings(),
         ),
       ]),
     )

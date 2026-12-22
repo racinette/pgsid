@@ -22,6 +22,7 @@ import {
   rangeBoundProfiles,
 } from '../../shared/check-array-types.js'
 import { compositeNodes } from '../../shared/check-composite-types.js'
+import type { SettingName } from '../../shared/check-settings.js'
 import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
 import {
   checkRustTextInput,
@@ -89,6 +90,10 @@ const adaptedFamilies: Readonly<Record<string, string>> = {
 
 export interface GoCheckPublicContainerOptions {
   context: CheckExecutionContext | undefined
+  // A range's comparison, from the code the catalog gives it.
+  comparisonCode: (code: number) => GoExpression
+  // The constant holding a declared setting.
+  setting: (name: SettingName) => GoExpression
   domains: readonly DomainInfo[]
   enums: readonly EnumInfo[]
   // Whether the evaluator carries the regular expression engine jsonpath input needs.
@@ -201,9 +206,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     return name
   }
   const support = (profile: NonNullable<ReturnType<typeof rangeTypeProfile>>) => {
-    const values = rangeProfileSupport(profile, options.context)
+    const values = rangeProfileSupport(profile)
     return go.call(runtime('MakeRangeSupport'), [
-      go.number(values.comparison),
+      options.comparisonCode(values.comparison),
       go.number(values.canonical),
     ])
   }
@@ -227,7 +232,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     text: () => GoExpression,
     steps: ReturnType<typeof partSteps>,
   ): GoExpression | null => {
-    const input = checkRustTextInput(type, options.context)
+    const input = checkRustTextInput(type)
     if (!input) return null
     callables.add(input.callable)
     helpers.add('checkPublicTextValue')
@@ -240,7 +245,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         steps.text(
           go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
         ),
-        ...input.args.map(literal),
+        ...input.args.map((argument) =>
+          typeof argument === 'object' ? options.setting(argument.setting) : literal(argument),
+        ),
       ],
     )
   }
@@ -290,8 +297,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           steps.text(
             go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
           ),
-          literal(options.context?.defaultCollation === 'C'),
-          literal(options.context?.serverEncoding === 'UTF8'),
+          options.setting('default_collation_c'),
+          options.setting('server_utf8'),
         ]),
       )
     }
@@ -568,7 +575,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     define(`composite\0${type}`, 'checkPublicComposite', 'CompositeValue', () => {
       const profile = compositeProfile(type)
       const definition = profile && compositePhysicalType(profile, profile.identity)
-      const root = compositeNodes(type, options.context)?.[0]
+      const root = compositeNodes(type)?.[0]
       if (!profile || !definition || !root) return undecidedFor('CompositeValue')
       const fields = [...definition.fields].sort((left, right) => left.position - right.position)
       const converters = fields.map((field) => {
@@ -643,9 +650,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const profile = rangeTypeProfile(type)!
       // Bounds that are records, arrays or ranges are compared through the subtype's profile.
       const nodes =
-        rangeContainerKind(profile.elementType) === null
-          ? []
-          : rangeBoundProfiles(profile, options.context)
+        rangeContainerKind(profile.elementType) === null ? [] : rangeBoundProfiles(profile)
       if (!nodes || undecided(elementConverter(profile.elementType)))
         return undecidedFor('RangeValue')
       const labels = profile.subtypeEnum?.values

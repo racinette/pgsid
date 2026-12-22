@@ -150,9 +150,9 @@ it('binds JSONPath execution identities, defaults and expression composition in 
       expect(check.kind, checks[index]!.name + ('reason' in check ? ': ' + check.reason : '')).toBe(
         'supported',
       )
-    expect(group.evaluatorSource).toContain('jsonpath_exists_context(')
+    expect(group.evaluatorSource).toContain('jsonpath_exists_session(')
     const defaultContext = prepareCheckRustGroup(lowered({}))
-    expect(defaultContext.evaluatorSource).toContain('jsonpath_exists_context(')
+    expect(defaultContext.evaluatorSource).toContain('jsonpath_exists_session(')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     const references: unknown[] = []
     const cases: [string | null, string, string, boolean, boolean][] = [

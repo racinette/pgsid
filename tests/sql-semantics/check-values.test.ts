@@ -1,3 +1,4 @@
+import { loweringChoices } from '../../src/codegen/shared/check-settings.js'
 import { expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,11 @@ import {
 } from '../../src/codegen/shared/check-rust-names.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkRustValueType } from '../../src/codegen/shared/check-rust-value-types.js'
-import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustSettingArguments,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 import { compileEntries } from '../../tools/check-combinations/run-entries.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
 import { computedResult, evaluateBound, planBound } from '../../src/query/expression-evaluation.js'
@@ -387,7 +392,7 @@ const prefixOf = (type: string): string =>
 const verify = async (
   all: readonly string[],
   unresolved: readonly string[],
-  context: Parameters<typeof prepareCheckRustValueGroup>[1],
+  context: CheckExecutionContext,
   unmodelled: readonly string[] = [],
 ): Promise<void> => {
   const pg = await PGlite.create()
@@ -415,7 +420,7 @@ const verify = async (
   const typeOf: string[] = []
   // Each value is computed as the server runs it once its planner has simplified it, and its
   // text is the rendering of what the server computes.
-  const engine = createEvaluatorEngine(context)
+  const engine = createEvaluatorEngine(loweringChoices(context))
   const plan = (root: unknown, bound: ReturnType<typeof bindCatalogValue>) =>
     planBound(
       engine,
@@ -456,11 +461,17 @@ const verify = async (
       },
     )
   })
-  const prepared = prepareCheckRustValueGroup(values, context)
+  const prepared = prepareCheckRustValueGroup(values, loweringChoices(context))
   expect(prepared.values.filter((value) => value.kind === 'unsupported')).toEqual([])
 
   const entry = (constraint: string) =>
     checkRustEntryName({ schema: 'public', kind: 'table', owner: 'values', constraint })
+  // A generated entry's call under the context's settings.
+  const call = (kind: 'typed' | 'text', index: number): string => {
+    const value = prepared.values[index * 2 + (kind === 'typed' ? 0 : 1)]!
+    const settings = value.kind === 'supported' ? value.settings : []
+    return `${checkRustValueEntryName(kind, String(index))}(${rustSettingArguments(settings, context)})`
+  }
   const checks: string[] = []
   const names: string[] = []
   const fixtures: { name: string; row: Record<string, never>; expected: Outcome }[] = []
@@ -469,8 +480,8 @@ const verify = async (
     const stateName = entry(`state_${index}`)
     const literal = JSON.stringify(texts[index] ?? '')
     checks.push(
-      `pub fn ${textName}() -> CheckOutcome {\n    let actual = ${checkRustValueEntryName('text', String(index))}();\n    let expected = make_text_value(${literal});\n    let result = value_probe_text(actual, expected);\n    check_from_bool(result)\n}`,
-      `pub fn ${stateName}() -> CheckOutcome {\n    let value = ${checkRustValueEntryName('typed', String(index))}();\n    let result = ${prefixOf(typeOf[index]!)}_is_null(value);\n    check_from_bool(result)\n}`,
+      `pub fn ${textName}() -> CheckOutcome {\n    let actual = ${call('text', index)};\n    let expected = make_text_value(${literal});\n    let result = value_probe_text(actual, expected);\n    check_from_bool(result)\n}`,
+      `pub fn ${stateName}() -> CheckOutcome {\n    let value = ${call('typed', index)};\n    let result = ${prefixOf(typeOf[index]!)}_is_null(value);\n    check_from_bool(result)\n}`,
     )
     names.push(`text_${index}`, `state_${index}`)
     const expected = server[index]!
@@ -614,7 +625,7 @@ it('keeps a part of a value untold only where computing it cannot fail', async (
   expect(evaluated("ARRAY[string_to_array(upper('a,b'), ','), ARRAY['x']]", encoded)?.kind).toBe(
     'Unknown',
   )
-  const engine = createEvaluatorEngine(encoded)
+  const engine = createEvaluatorEngine({})
   const planned = (sql: string) =>
     planBound(
       engine,

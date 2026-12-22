@@ -263,7 +263,8 @@ it('computes a SQL function body under the settings its SET clauses give', async
 
 // Where the session's DateStyle is not declared, a SET clause naming only the style leaves the
 // order to the session, and one naming both decides it; a setting the evaluator does not model is
-// refused, as is a client encoding whose conversion turns on the server's encoding.
+// refused, and a client encoding whose conversion turns on the server's encoding leaves to the
+// session the texts the encodings write apart.
 it('leaves to the session what a SET clause takes from the settings in force', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-set-session-'))
@@ -309,21 +310,25 @@ it('leaves to the session what a SET clause takes from the settings in force', a
     // An abbreviation file the evaluator does not hold, and a client encoding other than UTF8.
     expect(undeclared('australian')).toEqual({ kind: 'uncertain' })
     expect(undeclared('latin_send')).toEqual({ kind: 'uncertain' })
-    // UTF8 as the client encoding needs no conversion only where the server's is UTF8 too, which
-    // is not declared here.
-    expect(
-      prepareCheckRustGroup([
-        {
-          identity: { schema: 'public', kind: 'table', owner: 'unicode_send', constraint: 'c' },
-          expression: undeclared('unicode_send'),
-        },
-      ]).checks[0]!.kind,
-    ).toBe('unsupported')
     // In ISO form, which every date order reads alike.
     const rows = ['2020-02-01', '2020-01-02', null]
-    const names = ['sql_style', 'sql_dmy'],
-      fixtures: { name: string; row: Row; expected: Outcome }[] = []
-    for (const name of names) {
+    const names = ['sql_style', 'sql_dmy', 'unicode_send'],
+      fixtures: { name: string; row: Row; expected: Outcome }[] = [
+        // UTF8 as the client encoding needs no conversion only where the server's is UTF8 too,
+        // which is not declared here; an ASCII text is the same bytes in both.
+        {
+          name: 'unicode_send',
+          row: { t: { kind: 'Value', value: 'a' } },
+          expected: { kind: 'True' },
+        },
+        {
+          name: 'unicode_send',
+          row: { t: { kind: 'Value', value: '\u00e9' } },
+          expected: { kind: 'Unknown' },
+        },
+        { name: 'unicode_send', row: { t: { kind: 'Null' } }, expected: { kind: 'Null' } },
+      ]
+    for (const name of ['sql_style', 'sql_dmy']) {
       const answers = await Promise.all(rows.map((value) => answer(pg, name, [value])))
       expect(answers, name).toEqual(['true', '23514', 'null'])
       rows.forEach((value, at) =>

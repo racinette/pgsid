@@ -29,7 +29,7 @@ CHECK((COALESCE(v,w)).child.n>0),CHECK((CASE WHEN bypass THEN v ELSE w END).chil
     expect(type).not.toContain('typeOid')
     expect(type).not.toContain('valueOids')
     expect(compositeProfile(type!)!.identity).toBe('public.envelope')
-    const nodes = compositeNodes(type!, { defaultCollation: 'C', serverEncoding: 'UTF8' })!
+    const nodes = compositeNodes(type!)!
     expect(nodes).not.toBeNull()
     expect(nodes[0]!.kind).toBe(44)
     expect(nodes.some((n) => n.kind === 41)).toBe(true)

@@ -1,3 +1,4 @@
+import { comparisonUnder, supportUnder, utf8C } from '../support/range-comparisons.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -18,14 +19,14 @@ it('admits captured text bounds and selects comparison only from captured C coll
     expect(profiles).toHaveLength(3)
     for (const profile of profiles) {
       expect(profile.elementType).toBe('pg_catalog.text')
-      expect(rangeProfileSupport(profile).comparison).toBe(0)
-      expect(rangeProfileSupport(profile, { defaultCollation: 'C' }).comparison).toBe(0)
-      expect(rangeProfileSupport(profile, { serverEncoding: 'UTF8' }).comparison).toBe(
-        profile.name === 'default_words' ? 0 : 8,
-      )
+      expect(comparisonUnder(rangeProfileSupport(profile).comparison)).toBe(0)
       expect(
-        rangeProfileSupport(profile, { defaultCollation: 'C', serverEncoding: 'UTF8' }),
-      ).toEqual({
+        comparisonUnder(rangeProfileSupport(profile).comparison, { defaultCollation: 'C' }),
+      ).toBe(0)
+      expect(
+        comparisonUnder(rangeProfileSupport(profile).comparison, { serverEncoding: 'UTF8' }),
+      ).toBe(profile.name === 'default_words' ? 0 : 8)
+      expect(supportUnder(rangeProfileSupport(profile), utf8C)).toEqual({
         comparison: 8,
         canonical: 1,
       })
@@ -36,10 +37,7 @@ it('admits captured text bounds and selects comparison only from captured C coll
         { comparator: null },
       ])
         expect(
-          rangeProfileSupport(
-            { ...profile, ...change },
-            { defaultCollation: 'C', serverEncoding: 'UTF8' },
-          ).comparison,
+          comparisonUnder(rangeProfileSupport({ ...profile, ...change }).comparison, utf8C),
         ).toBe(0)
       if (profile.name !== 'bound_words')
         expect(capturedRangeType(profile, 'pg_catalog.int4')).toBeNull()

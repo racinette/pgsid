@@ -319,8 +319,11 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
     ]
     const evaluators: ReturnType<typeof emitCheckRustEvaluator>[] = [],
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
-      references: unknown[] = []
+      references: unknown[] = [],
+      // What each evaluator is told of array_nulls when it runs.
+      declared: { arrayNulls?: boolean }[] = []
     for (const setting of ['on', 'off', 'missing'] as const) {
+      const settings = setting === 'missing' ? {} : { arrayNulls: setting === 'on' }
       for (const item of cases) {
         const name = setting + '_' + item.name
         const plan = lowerTableCheck(
@@ -331,12 +334,14 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
           'source',
         )!
         evaluators.push(
-          emitCheckRustEvaluator(
-            portableCheckAtoms(plan.expression),
-            { schema: 'public', kind: 'table', owner: table.name, constraint: name },
-            setting === 'missing' ? {} : { arrayNulls: setting === 'on' },
-          ),
+          emitCheckRustEvaluator(portableCheckAtoms(plan.expression), {
+            schema: 'public',
+            kind: 'table',
+            owner: table.name,
+            constraint: name,
+          }),
         )
+        declared.push(settings)
         const outcomes: Outcome[] = []
         for (const postgresSetting of setting === 'missing' ? ['on', 'off'] : [setting]) {
           await pg.exec('SET array_nulls=' + postgresSetting)
@@ -381,12 +386,14 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
           'stored',
         )!
         evaluators.push(
-          emitCheckRustEvaluator(
-            portableCheckAtoms(stored.expression),
-            { schema: 'public', kind: 'table', owner: table.name, constraint: name },
-            setting === 'missing' ? {} : { arrayNulls: setting === 'on' },
-          ),
+          emitCheckRustEvaluator(portableCheckAtoms(stored.expression), {
+            schema: 'public',
+            kind: 'table',
+            owner: table.name,
+            constraint: name,
+          }),
         )
+        declared.push(settings)
         fixtures.push({ name, row: {}, expected: { kind: 'True' } })
         references.push({ name, storedConstraintInsert: true, expected: { kind: 'True' } })
       }
@@ -400,10 +407,12 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
       source,
       evaluatorSource,
       requiresRegex: false,
-      checks: evaluators.map((item) => ({
+      checks: evaluators.map((item, index) => ({
         kind: 'supported',
         entryName: item.entryName,
         inputs: item.inputs,
+        settings: item.settings,
+        declared: declared[index]!,
       })),
     }
     await mkdir('artifacts/array-input', { recursive: true })

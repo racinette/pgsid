@@ -10,6 +10,7 @@ import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
 import {
   multirangeTypeProfile,
   rangeContainerKind,
+  firstSettingRangeComparison,
   rangeProfileSupport,
   rangeTypeProfile,
 } from '../../../sql-semantics/range-profiles.js'
@@ -61,6 +62,13 @@ import {
   serverCheckGroups,
 } from '../../shared/check-inputs.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
+import {
+  rangeComparisonSettings,
+  settingArguments,
+  settingConstant,
+  settingNames,
+  type SettingName,
+} from '../../shared/check-settings.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import {
   checkRustCallableNames,
@@ -367,6 +375,20 @@ export function renderTypescriptSchemaCheckArtifacts(
   let jsonpathReached = false
   const readCallables = new Set<string>()
   let rustIndex = 0
+  // The declared settings, which each check is passed those it reads of as arguments.
+  const passedSettings = new Set<SettingName>()
+  const settingReferences = (names: readonly SettingName[]): ts.Expression[] =>
+    names.map((name) => {
+      passedSettings.add(name)
+      return identifier(settingConstant(name))
+    })
+  const comparisonCode = (code: number): ts.Expression =>
+    code < firstSettingRangeComparison
+      ? numberLiteral(code)
+      : runtimeCall('settingRangeComparison', [
+          numberLiteral(code),
+          ...settingReferences(rangeComparisonSettings),
+        ])
   const row = identifier('row')
   const inputHelpers = new Set<string>()
   const rustInputAdapters = new Set<string>()
@@ -482,9 +504,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       ),
     ])
   const rangeSupport = (profile: NonNullable<ReturnType<typeof rangeTypeProfile>>) => {
-    const support = rangeProfileSupport(profile, options.executionContext)
+    const support = rangeProfileSupport(profile)
     return runtimeCall('makeRangeSupport', [
-      numberLiteral(support.comparison),
+      comparisonCode(support.comparison),
       numberLiteral(support.canonical),
     ])
   }
@@ -637,7 +659,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   // A column, element or field of a type sent as text is read through that type's input
   // function, with the server settings the project declares.
   const textConverter = (type: string): string | null => {
-    const text = checkRustTextInput(type, options.executionContext)
+    const text = checkRustTextInput(type)
     if (!text) return null
     inputHelpers.add('checkInputText')
     return defineConverter(`text\0${type}`, 'checkRustTextInput', checkRustValueType(type), () => {
@@ -660,11 +682,13 @@ export function renderTypescriptSchemaCheckArtifacts(
                   ]),
             ),
             ...text.args.map((arg) =>
-              typeof arg === 'boolean'
-                ? arg
-                  ? factory.createTrue()
-                  : factory.createFalse()
-                : numberLiteral(arg),
+              typeof arg === 'object'
+                ? settingReferences([arg.setting])[0]!
+                : typeof arg === 'boolean'
+                  ? arg
+                    ? factory.createTrue()
+                    : factory.createFalse()
+                  : numberLiteral(arg),
             ),
           ],
           text.module === 'runtime' ? '_checkRustRuntime' : '_checkRustOperations',
@@ -687,12 +711,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 ...textEncoding(),
               ]),
             ),
-            options.executionContext?.defaultCollation === 'C'
-              ? factory.createTrue()
-              : factory.createFalse(),
-            options.executionContext?.serverEncoding === 'UTF8'
-              ? factory.createTrue()
-              : factory.createFalse(),
+            ...settingReferences(['default_collation_c', 'server_utf8']),
           ],
           '_checkRustOperations',
         ),
@@ -995,7 +1014,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     defineConverter(`composite\0${type}`, 'checkRustComposite', 'CompositeValue', () => {
       const profile = compositeProfile(type)
       const definition = profile && compositePhysicalType(profile, profile.identity)
-      const root = compositeNodes(type, options.executionContext)?.[0]
+      const root = compositeNodes(type)?.[0]
       if (!profile || !definition || !root) return 'checkRustUnsupportedComposite'
       const fields = [...definition.fields].sort((left, right) => left.position - right.position)
       const converters = fields.map((field) => {
@@ -1043,9 +1062,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       const profile = rangeTypeProfile(type)!
       // Bounds that are records, arrays or ranges are compared through the subtype's profile.
       const nodes =
-        rangeContainerKind(profile.elementType) === null
-          ? []
-          : rangeBoundProfiles(profile, options.executionContext)
+        rangeContainerKind(profile.elementType) === null ? [] : rangeBoundProfiles(profile)
       if (!nodes || undecided(elementConverter(profile.elementType)))
         return 'checkRustUnsupportedRange'
       const labels = profile.subtypeEnum?.values
@@ -1083,13 +1100,16 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (value && typeof value === 'object')
       return factory.createObjectLiteralExpression(
         Object.entries(value).map(([key, item]) =>
-          factory.createPropertyAssignment(key, literal(item)),
+          factory.createPropertyAssignment(
+            key,
+            key === 'comparison' ? comparisonCode(item as number) : literal(item),
+          ),
         ),
       )
     throw new Error('Invalid compiled composite context')
   }
   const compositeContext = (type: string): ts.Expression => {
-    const nodes = compositeNodes(type, options.executionContext)
+    const nodes = compositeNodes(type)
     if (!nodes) throw new Error('Missing composite field context')
     return literal({
       kind: 'Value',
@@ -1421,6 +1441,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 ]),
           ),
         )
+        args.push(...settingReferences(prepared.settings))
         const diagnosticEvaluation = prepared.diagnosticEntryName
           ? factory.createCallExpression(
               factory.createPropertyAccessExpression(
@@ -1455,7 +1476,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 ),
               ),
               undefined,
-              [],
+              settingReferences(prepared.planning.settings),
             )
             const planAdapter = prepared.planning.diagnosticEntryName
               ? 'checkRustEvaluation'
@@ -2297,7 +2318,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     }
     unreadStages.set(group, stages)
   }
-  const rustStatements = rustGroup.source
+  const adapterStatements = rustGroup.source
     ? keepWithDependencies(
         [
           ...synthesizedStatements(typescriptRustAdapterSource),
@@ -2320,6 +2341,33 @@ export function renderTypescriptSchemaCheckArtifacts(
                 rustInputAdapters.has('checkRustNullness')))),
       )
     : []
+  const passed = settingNames.filter((name) => passedSettings.has(name))
+  const passedArguments = settingArguments(passed, options.executionContext)
+  const rustStatements = [
+    ...passed.map((name, index) =>
+      factory.createVariableStatement(
+        undefined,
+        factory.createVariableDeclarationList(
+          [
+            factory.createVariableDeclaration(
+              settingConstant(name),
+              undefined,
+              factory.createKeywordTypeNode(
+                typeof passedArguments[index] === 'boolean'
+                  ? ts.SyntaxKind.BooleanKeyword
+                  : typeof passedArguments[index] === 'number'
+                    ? ts.SyntaxKind.NumberKeyword
+                    : ts.SyntaxKind.StringKeyword,
+              ),
+              literal(passedArguments[index]),
+            ),
+          ],
+          ts.NodeFlags.Const,
+        ),
+      ),
+    ),
+    ...adapterStatements,
+  ]
   // The runtime modules beyond the evaluator's public values that the kept adapters call.
   const runtimeModules = new Set<string>()
   const collectModules = (node: ts.Node): void => {

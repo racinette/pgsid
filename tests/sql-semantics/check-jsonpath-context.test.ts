@@ -97,10 +97,10 @@ it('evaluates timezone-enabled JSONPath calls until unavailable context is reach
     })
     for (const check of group.checks)
       expect(check.kind, 'reason' in check ? check.reason : '').toBe('supported')
-    expect(group.evaluatorSource).toContain('jsonpath_exists_tz_context(')
-    expect(group.evaluatorSource).toContain('jsonpath_match_tz_context(')
-    expect(group.evaluatorSource).toContain('jsonpath_query_array_tz_context(')
-    expect(group.evaluatorSource).toContain('jsonpath_query_first_tz_context(')
+    expect(group.evaluatorSource).toContain('jsonpath_exists_tz_session(')
+    expect(group.evaluatorSource).toContain('jsonpath_match_tz_session(')
+    expect(group.evaluatorSource).toContain('jsonpath_query_array_tz_session(')
+    expect(group.evaluatorSource).toContain('jsonpath_query_first_tz_session(')
 
     type Case = {
       document: string | null

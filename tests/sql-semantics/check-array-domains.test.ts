@@ -12,7 +12,12 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 const known = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
@@ -158,9 +163,9 @@ it('evaluates SQL-coerced scalar-domain arrays through raw and stored CHECKs in 
       )
       const entryName = checkRustEntryName({ ...plans[index]!.identity, owner: 'domain_fixture' })
       wrappers.push(
-        `pub fn ${entryName}(${inputs.map((input) => input.rustName + ':' + input.rustType).join(',')})->CheckOutcome { ${conversions.join('\n')} ${check.entryName}(${args.join(',')}) }`,
+        `pub fn ${entryName}(${inputs.map((input) => input.rustName + ':' + input.rustType).join(',')})->CheckOutcome { ${conversions.join('\n')} ${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')}) }`,
       )
-      return { ...check, entryName, inputs }
+      return { ...check, entryName, inputs, settings: [] }
     })
     group.source!.modules.find((module) => module.name === 'checks')!.files[0]!.source +=
       '\n' + wrappers.join('\n')

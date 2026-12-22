@@ -8,6 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
+  rustEntrySettings,
   type Input,
   type Outcome,
   type Row,
@@ -128,8 +129,16 @@ it('retains reached XPath requirement provenance through projections and lazy CH
           const entryName = check.entryName.replace(/(_h[a-z0-9]{4})$/u, '_reason$1'),
             probeName = profile.name + '_' + c.name + '_' + origin + '_reason'
           const diagnostic = check.diagnosticEntryName
-            ? `let result=${check.diagnosticEntryName}(${check.inputs.map((input) => input.rustName).join(',')});`
-            : `let outcome=${check.entryName}(${check.inputs.map((input) => input.rustName).join(',')}); let reason=check_requirement_for_outcome(outcome,-1); let result=make_check_evaluation_result(outcome,reason);`
+            ? `let result=${check.diagnosticEntryName}(${check.inputs
+                .map((input) => input.rustName)
+                .concat(rustEntrySettings(groups[profileIndex]!, check))
+                .join(',')});`
+            : `let outcome=${check.entryName}(${check.inputs
+                .map((input) => input.rustName)
+                .concat(rustEntrySettings(groups[profileIndex]!, check))
+                .join(
+                  ',',
+                )}); let reason=check_requirement_for_outcome(outcome,-1); let result=make_check_evaluation_result(outcome,reason);`
           probes.push(
             `pub fn ${entryName}(${check.inputs
               .map((input) => `${input.rustName}:${input.rustType}`)
@@ -141,6 +150,7 @@ it('retains reached XPath requirement provenance through projections and lazy CH
           probeChecks.push({
             ...check,
             entryName,
+            settings: [],
             inputs: [
               ...check.inputs,
               {

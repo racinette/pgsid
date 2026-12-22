@@ -1,3 +1,4 @@
+import { settingArguments } from '../../src/codegen/shared/check-settings.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -162,17 +163,22 @@ it('resolves timestamptz text through the configured session time zone and date 
       )
     })
     expect(groups[0]!.evaluatorSource).toContain('timestamptz_from_text_context(')
+    // Without a declared session the text is read by the same function, which each call tells that
+    // the zone and the order are not known.
+    const undeclared = prepareCheckRustGroup([
+      {
+        identity: { schema: 'public', kind: 'table', owner: table.name, constraint: 'equal' },
+        expression: lowerTableCheck(
+          table,
+          table.constraints.find((check) => check.name === 'equal')!,
+        )!.expression,
+      },
+    ])
+    expect(undeclared.evaluatorSource).toContain('timestamptz_from_text_context(')
+    const [session] = undeclared.checks
     expect(
-      prepareCheckRustGroup([
-        {
-          identity: { schema: 'public', kind: 'table', owner: table.name, constraint: 'equal' },
-          expression: lowerTableCheck(
-            table,
-            table.constraints.find((check) => check.name === 'equal')!,
-          )!.expression,
-        },
-      ]).evaluatorSource,
-    ).not.toContain('timestamptz_from_text_context(')
+      session?.kind === 'supported' ? settingArguments(session.settings ?? [], {}) : null,
+    ).toEqual([false, -1, false, '', 0])
     const evaluatorSource = groups.map((group) => group.evaluatorSource!).join('\n')
     const group = {
       checks: groups.flatMap((group) => group.checks),

@@ -1,5 +1,5 @@
 import { arrayElementBaseType } from '../../sql-semantics/expressions.js'
-import { bool, int, invoke, str, type Value } from './check-rust-block.js'
+import { bool, int, invoke, str, type OperandLike, type Value } from './check-rust-block.js'
 import {
   compositeProfile,
   compositePhysicalType,
@@ -18,6 +18,9 @@ import {
   rangeContainerKind,
   type RangeProfile,
 } from '../../sql-semantics/range-profiles.js'
+
+// The operand giving a range comparison's code under the settings an entry takes.
+export type RangeComparisonOperand = (code: number) => OperandLike
 
 export interface CompositeNodePlan {
   typeName: string
@@ -43,15 +46,11 @@ const scalar = (
   enumCount: labels?.length ?? -1,
 })
 
-function rangeNodes(
-  p: RangeProfile,
-  multi: boolean,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
-): RangeBoundProfilePlan[] | null {
+function rangeNodes(p: RangeProfile, multi: boolean): RangeBoundProfilePlan[] | null {
   const offset = multi ? 2 : 1,
-    support = rangeProfileSupport(p, context)
+    support = rangeProfileSupport(p)
   const nested = rangeContainerKind(p.elementType)
-    ? rangeBoundProfiles(p, context)
+    ? rangeBoundProfiles(p)
     : [scalar(p.subtype, arrayElementFamily(p.elementType)!, p.subtypeEnum?.values)]
   if (!nested?.length) return null
   const children = nested.map((n, i) => ({
@@ -92,14 +91,11 @@ function rangeNodes(
   ]
 }
 
-export function compositeNodes(
-  type: string,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
-): CompositeNodePlan[] | null {
+export function compositeNodes(type: string): CompositeNodePlan[] | null {
   const base = arrayElementBaseType(type)
   if (base.startsWith('array:')) {
     const element = base.slice(6),
-      children = compositeNodes(element, context)
+      children = compositeNodes(element)
     if (!children) return null
     return [
       {
@@ -154,7 +150,7 @@ export function compositeNodes(
       node.child = child
     } else if (kind === 42 || kind === 43) {
       const profile = kind === 42 ? rangeTypeProfile(logical!) : multirangeTypeProfile(logical!)
-      const bound = profile ? rangeNodes(profile, kind === 43, context) : null
+      const bound = profile ? rangeNodes(profile, kind === 43) : null
       if (!bound) return null
       node.boundProfile = bound
     } else if (kind > 0)
@@ -171,10 +167,10 @@ export function compositeNodes(
 // fresh name and returns the name.
 export function compositePlanExpression(
   type: string,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
+  comparison: RangeComparisonOperand,
   bind: (value: Value) => string,
 ): string | null {
-  const nodes = compositeNodes(type, context)
+  const nodes = compositeNodes(type)
   if (!nodes) return null
   let plan = bind(invoke('empty_composite_type_plan'))
   for (const node of nodes) {
@@ -186,7 +182,7 @@ export function compositePlanExpression(
           bounds,
           str(n.typeName),
           int(n.kind),
-          int(n.comparison),
+          comparison(n.comparison),
           int(n.canonical),
           bool(n.missingComparison),
           str(n.elementType),

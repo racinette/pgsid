@@ -4,7 +4,8 @@ import { checkEntryCalls, entryArgumentInput } from '../support/check-entries.js
 // A world case whose stored value has no exact public value (an array with other lower bounds or
 // more dimensions than declared, a value the server prints but cannot read back) still runs its
 // checks: the public CHECK API reads every other input, and each constraint's evaluator entry takes
-// the evaluator's own value for the inputs that have no public value. The runner compiles a copy
+// the evaluator's own value for the inputs that have no public value; the settings after them pass
+// as they are. The runner compiles a copy
 // of the generated checks whose entry calls pass through a substitution hook; the copy is otherwise
 // the generated source, and the public path keeps running the unmodified module. An input the
 // substitution supplies is given, not omitted, when an undecided check says which inputs it lacked.
@@ -16,8 +17,8 @@ export function setCheckWorldSubstitute(substitute: typeof checkWorldSubstitute,
   checkWorldSubstitute = substitute
   checkWorldSupplied = substitute ? supplied : []
 }
-function checkWorldEntry<A extends unknown[], R>(owner: string, constraint: string, entry: (...args: A) => R): (...args: A) => R {
-  return (...args: A) => entry(...((checkWorldSubstitute ? checkWorldSubstitute(owner, constraint, args) : args) as A))
+function checkWorldEntry<A extends unknown[], R>(owner: string, constraint: string, inputs: number, entry: (...args: A) => R): (...args: A) => R {
+  return (...args: A) => entry(...((checkWorldSubstitute ? [...checkWorldSubstitute(owner, constraint, args.slice(0, inputs)), ...args.slice(inputs)] : args) as A))
 }
 function checkWorldGiven(row: object): object {
   return { ...row, ...Object.fromEntries(checkWorldSupplied.map((name) => [name, null])) }
@@ -51,10 +52,14 @@ export function substitutableChecks(source: string): string {
   if (calls.length !== count)
     throw new Error(`only ${calls.length} of ${count} CHECK evaluations call an evaluator entry`)
   const edits = calls.flatMap((call) => [
-    {
-      ...call.span,
-      text: `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.span.text})`,
-    },
+    ...(call.args.length === 0
+      ? []
+      : [
+          {
+            ...call.span,
+            text: `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.args.length}, ${call.span.text})`,
+          },
+        ]),
     { ...call.rowSpan, text: `checkWorldGiven(${call.rowSpan.text})` },
   ])
   let result = source
@@ -79,9 +84,11 @@ export function checkEntryInputs(source: string): Map<string, EntryInput[]> {
         )
       return input
     })
-    // A domain's check can be evaluated for several domains built on it, with the same inputs.
+    // The evaluation of what the server computes while it plans reads no input.
     const known = inputs.get(key)
-    if (known && JSON.stringify(known) !== JSON.stringify(reads))
+    if (known && reads.length === 0) continue
+    // A domain's check can be evaluated for several domains built on it, with the same inputs.
+    if (known?.length && JSON.stringify(known) !== JSON.stringify(reads))
       throw new Error(`${key.replace('\0', '.')} reads different inputs in different entries`)
     inputs.set(key, reads)
   }

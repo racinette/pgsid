@@ -28,7 +28,9 @@ runtime they call, so each one reads as a straight sequence of runtime calls:
   `evaluate_check_diagnostic` or `evaluate_check_<name>_h<hash>`, returning
   `CheckOutcome` or `CheckEvaluationResult`, or a value entry,
   `evaluate_value_<name>_h<hash>`, returning one of the runtime's SQL value
-  types. Parameters are immutable and take one of the runtime's SQL value types.
+  types. Parameters are immutable and take one of the runtime's SQL value types;
+  after them come the settings the entry reads, each named `setting_<name>` and
+  taken as a `bool`, an `i32` or a `&str`.
 - A body is a sequence of `let` bindings, assignments to mutable locals,
   `if` and `while` statements, ending in a bound value or a call. An
   untyped binding is immutable; a typed one is mutable and holds a SQL value,
@@ -36,8 +38,9 @@ runtime they call, so each one reads as a straight sequence of runtime calls:
 - A value is a bound name, a clone of one, or a direct call of a runtime
   function. Call arguments are bound names, their clones or shared borrows,
   and literals: strings, booleans, `i64` literals and `i32` literals,
-  including `-2147483647 - 1`. A condition is a call, or a call compared with
-  `false`.
+  including `-2147483647 - 1`. A condition is a call, a call compared with
+  `false`, or a setting or what is derived from settings alone, bound as
+  `derived_setting_<number>`.
 
 Generated functions only select runtime operations and keep evaluation order
 visible in statements; PostgreSQL behavior stays in the maintained runtime.

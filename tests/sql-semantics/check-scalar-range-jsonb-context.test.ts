@@ -1,3 +1,4 @@
+import { supportUnder, utf8C } from '../support/range-comparisons.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -126,7 +127,7 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
       }
     for (const p of profiles) {
       expect(p.collation).toBeNull()
-      expect(rangeProfileSupport(p, { defaultCollation: 'C', serverEncoding: 'UTF8' })).toEqual({
+      expect(supportUnder(rangeProfileSupport(p), utf8C)).toEqual({
         comparison: 12,
         canonical: 1,
       })
@@ -135,16 +136,14 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
         { defaultCollation: 'C' as const },
         { serverEncoding: 'UTF8' as const },
       ])
-        expect(rangeProfileSupport(p, context)).toEqual({
+        expect(supportUnder(rangeProfileSupport(p), context)).toEqual({
           comparison: context.serverEncoding === 'UTF8' ? 120 : 0,
           canonical: 1,
         })
-      expect(
-        rangeProfileSupport(
-          { ...p, comparator: null },
-          { defaultCollation: 'C', serverEncoding: 'UTF8' },
-        ),
-      ).toEqual({ comparison: 120, canonical: 1 })
+      expect(supportUnder(rangeProfileSupport({ ...p, comparator: null }), utf8C)).toEqual({
+        comparison: 120,
+        canonical: 1,
+      })
     }
     const pairs: [string | null, string | null][] = [
       [null, null],

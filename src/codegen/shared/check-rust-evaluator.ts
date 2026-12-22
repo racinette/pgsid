@@ -1,11 +1,8 @@
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
-import {
-  regexCharacterProfileDeclaration,
-  type RegexCharacterProfileFacts,
-} from './check-regex-profile.js'
+import type { RegexCharacterProfileFacts } from './check-regex-profile.js'
 import { isTextFormatCallable } from '../../sql-semantics/text-format-callables.js'
 import { irType } from '../../sql-semantics/expression-simplification.js'
-import { routineSettingsContext } from '../../sql-semantics/sql-function-bodies.js'
+import { routineSetting } from '../../sql-semantics/sql-function-bodies.js'
 import { isJsonPopulateCallable } from '../../sql-semantics/json-populate-callables.js'
 import { isIntegerSumCallable } from '../../sql-semantics/integer-sum-callables.js'
 import {
@@ -31,7 +28,6 @@ import {
   isGeometryConstantType,
   validGeometryConstantStorage,
 } from '../../catalog/geometry-constant-storage.js'
-import { moneyTextCLocale, moneyContextFractionDigits } from './check-money-context.js'
 import { temporalLiteralNeedsZones } from './check-temporal-literals.js'
 import {
   checkRustValueType as rustType,
@@ -86,6 +82,8 @@ import {
   cloned,
   elseWhen,
   entryFunction,
+  usedNames,
+  usedStatements,
   int,
   int4Minimum,
   invoke,
@@ -95,7 +93,7 @@ import {
   type OperandLike,
   type Value,
 } from './check-rust-block.js'
-import type { RustFunction, RustItem } from '../rust/ast.js'
+import type { RustFunction, RustItem, RustStatement } from '../rust/ast.js'
 import {
   isXmlOptionPredicate,
   isXmlPreparationCallable,
@@ -108,7 +106,7 @@ import {
   compositePhysicalType,
   type CompositeProfile,
 } from '../../sql-semantics/composite-profiles.js'
-import { compositePlanExpression } from './check-composite-types.js'
+import { compositePlanExpression, type RangeComparisonOperand } from './check-composite-types.js'
 import { recordHashLayouts, recordFieldHashSupport } from './check-record-hash.js'
 import { recordComparisonLayouts, isRecordComparison } from './check-record-comparison.js'
 import {
@@ -122,6 +120,7 @@ import {
   rangeTypeProfile,
   multirangeTypeProfile,
   rangeProfileSupport,
+  firstSettingRangeComparison,
   rangeContainerKind,
   rangeNestedProfile,
   rangeTypeOutput,
@@ -149,6 +148,7 @@ import {
   rustCallCanFail,
   rustArrayCastAlwaysValid,
   rustScalarOwnCanFail,
+  type ValidityContext,
   rustExpressionCanFail,
   rustExpressionValidityProbes,
   rustPartValidityProbes,
@@ -205,7 +205,22 @@ import {
   supportsTextCallableCollation,
 } from '../../sql-semantics/collation.js'
 import { domainMessageName } from './check-inputs.js'
-import { regexProfiledName, textCallCollation } from './check-text-collation.js'
+import {
+  regexProfiledName,
+  textCallCollation,
+  textCallFact,
+  type KnownSettings,
+} from './check-text-collation.js'
+import {
+  dateFormatCode,
+  dateOrderCode,
+  settingArguments,
+  settingBinding,
+  settingNames,
+  settingParameter,
+  type SettingArgument,
+  type SettingName,
+} from './check-settings.js'
 import {
   constantCheckExpression,
   constantScalarExpression,
@@ -340,10 +355,10 @@ const preparedBindingNullness = (binding: { name: string; type: string }): Call 
 
 const rangeContextExpression = (
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
+  comparison: RangeComparisonOperand,
   bind: (value: Value) => string,
 ): string => {
-  const nodes = rangeBoundProfiles(profile, context)
+  const nodes = rangeBoundProfiles(profile)
   if (!nodes)
     throw new UnsupportedCheckRustExpression(
       'Range subtype dependencies need a concrete owned context',
@@ -356,7 +371,7 @@ const rangeContextExpression = (
         current,
         str(node.typeName),
         int(node.kind),
-        int(node.comparison),
+        comparison(node.comparison),
         int(node.canonical),
         bool(node.missingComparison),
         str(node.elementType),
@@ -384,11 +399,11 @@ const rangeContextExpression = (
 // context of a container subtype, or an enum subtype's labels.
 const rangeDefinitionArguments = (
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
+  comparison: RangeComparisonOperand,
   bind: (value: Value) => string,
 ): OperandLike[] =>
   rangeContainerKind(profile.elementType) !== null
-    ? [cloned(rangeContextExpression(profile, context, bind))]
+    ? [cloned(rangeContextExpression(profile, comparison, bind))]
     : profile.subtypeEnum
       ? [str(profile.subtypeEnum.values.join('\0')), int(profile.subtypeEnum.values.length)]
       : []
@@ -409,43 +424,49 @@ const oidAliasFromText = (text: OperandLike, type: string): Call => {
   return invoke('oid_alias_from_text', text, bool(dash), int(grammar))
 }
 
-// Codes for the session DateStyle field order that temporal text input reads: 0 when unknown.
-const dateStyleOrderCode = (context: Pick<CheckExecutionContext, 'dateStyle'>): number =>
-  context.dateStyle?.order === 'MDY'
-    ? 1
-    : context.dateStyle?.order === 'DMY'
-      ? 2
-      : context.dateStyle?.order === 'YMD'
-        ? 3
-        : 0
-const intervalStyleCode = (context: Pick<CheckExecutionContext, 'intervalStyle'>): number =>
-  context.intervalStyle === undefined
-    ? 0
-    : ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'].indexOf(context.intervalStyle) +
-      1
-
 // The date and time types, whose input functions read the session's date order, zone and
 // abbreviation table.
 const isCalendarType = (type: string): boolean => builtinTypeResolution(type)?.category === 'D'
 
-type CalendarInputContext = Pick<
-  CheckExecutionContext,
-  'dateStyle' | 'timeZone' | 'timeZoneAbbreviations' | 'maxIdentifierBytes' | 'serverEncoding'
->
+// The operand holding a setting a lowering reads.
+type SettingOperand = (name: SettingName) => OperandLike
+
+// Settings whose value is not the one the entry takes.
+type SettingOperands = ReadonlyMap<SettingName, OperandLike>
+
+const settingLiteral = (value: SettingArgument): OperandLike =>
+  typeof value === 'boolean' ? bool(value) : typeof value === 'string' ? str(value) : int(value)
+
+type SqlCall = Extract<EvalExpression, { kind: 'call' }>['call']
+
+// The collation a call is under where the database's default one is or is not known to be C.
+const callCollation = (call: SqlCall, collationC: boolean): string | undefined =>
+  call.kind === 'cast'
+    ? undefined
+    : call.collationDefault && collationC
+      ? 'C'
+      : (call.collation ?? (collationC ? 'C' : undefined))
+
+// The fact about the settings that decides whether the evaluator computes a call at all: null
+// where it computes it under every setting, or under none.
+const callSettingFact = (call: SqlCall): keyof KnownSettings | null => {
+  if (call.signature === null || call.kind === 'cast') return null
+  const metadata = builtinMetadata(call.signature)
+  const implementation =
+    metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
+  if (isJsonbOrdering(implementation)) return 'jsonbOrder'
+  return textCallFact({ ...call, signature: call.signature })
+}
 
 // The settings a date or time input function is given: the session's date order, zone and whether
 // its abbreviation table is the Default one, where they are declared. Stored text is the catalog's
 // print of a constant inside a stored constant, read with none of the session's settings, as the
 // value it holds was read when the DDL ran. `failureOnly` is for a caller that sees only whether
 // the input fails, as a soft error, and not its SQLSTATE.
-const calendarInputSettings = (
-  context: CalendarInputContext,
-  stored: boolean,
-  failureOnly: boolean,
-) => ({
-  order: int(stored ? 0 : dateStyleOrderCode(context)),
-  zone: str((stored ? undefined : context.timeZone) ?? ''),
-  abbreviations: bool(!stored && context.timeZoneAbbreviations === 'Default'),
+const calendarInputSettings = (setting: SettingOperand, stored: boolean, failureOnly: boolean) => ({
+  order: stored ? int(0) : setting('date_order'),
+  zone: stored ? str('') : setting('time_zone'),
+  abbreviations: stored ? bool(false) : setting('zone_abbreviations'),
   failure: bool(failureOnly),
 })
 
@@ -454,13 +475,13 @@ const calendarInputSettings = (
 const calendarTextInput = (
   type: string,
   text: OperandLike,
-  context: CalendarInputContext,
+  setting: SettingOperand,
   stored: boolean,
   failureOnly: boolean,
 ): Call => {
   const prefix = rustValuePrefix(rustType(type))
   const { order, zone, abbreviations, failure } = calendarInputSettings(
-    context,
+    setting,
     stored,
     failureOnly,
   )
@@ -468,24 +489,19 @@ const calendarTextInput = (
     return prefix === 'time' || prefix === 'timetz'
       ? invoke(`${prefix}_from_constant_text_zone`, text, zone)
       : invoke(`${prefix}_from_constant_text_zone`, text, order, zone)
-  const zoneDeclared = context.timeZone !== undefined
   if (prefix === 'timestamptz')
-    return zoneDeclared
-      ? invoke(
-          'timestamptz_from_text_context',
-          text,
-          zone,
-          order,
-          abbreviations,
-          int(context.maxIdentifierBytes ?? -1),
-          bool(context.serverEncoding === 'UTF8'),
-          failure,
-        )
-      : invoke('timestamptz_from_text_zone', text, order, abbreviations, failure)
+    return invoke(
+      'timestamptz_from_text_context',
+      text,
+      zone,
+      order,
+      abbreviations,
+      setting('identifier_limit'),
+      setting('server_utf8'),
+      failure,
+    )
   if (prefix === 'timetz')
-    return zoneDeclared
-      ? invoke('timetz_from_text_context', text, zone, order, abbreviations, failure)
-      : invoke('timetz_from_text_zone', text, order, abbreviations, failure)
+    return invoke('timetz_from_text_context', text, zone, order, abbreviations, failure)
   return invoke(`${prefix}_from_text_zone`, text, order, zone, abbreviations, failure)
 }
 
@@ -497,7 +513,7 @@ const rangeTextInput = (
   text: OperandLike,
   range: { identity: string; subtype: string },
   multirange: string | null,
-  context: CalendarInputContext,
+  setting: SettingOperand,
   reading: 'input' | 'constant' | 'stored',
   failureOnly: boolean,
 ): Call => {
@@ -510,7 +526,7 @@ const rangeTextInput = (
   const helper = multirange === null ? 'range_from_text' : 'multirange_from_text'
   if (!isCalendarType(range.subtype)) return invoke(helper, text, ...metadata)
   const { order, zone, abbreviations, failure } = calendarInputSettings(
-    context,
+    setting,
     reading === 'stored',
     failureOnly,
   )
@@ -525,30 +541,12 @@ const rangeTextInput = (
   return invoke(`${helper}_zone`, text, ...metadata, order, zone, abbreviations, failure)
 }
 
-const calendarOutputStyle = (context: Pick<CheckExecutionContext, 'dateStyle'>): number => {
-  const profile = context.dateStyle
-  if (!profile) return 0
-  if (profile.format === 'ISO') return 1
-  if (profile.format === 'German') return 6
-  const dayFirst = profile.order === 'DMY'
-  return profile.format === 'SQL' ? (dayFirst ? 3 : 2) : dayFirst ? 5 : 4
-}
-
 const arrayElementOutput = (
   elementType: string,
   definition: EnumDefinition | undefined,
   element: OperandLike,
   scalar: string,
-  context: Pick<
-    CheckExecutionContext,
-    | 'moneyLocale'
-    | 'moneyFractionDigits'
-    | 'extraFloatDigits'
-    | 'byteaOutput'
-    | 'dateStyle'
-    | 'timeZone'
-    | 'intervalStyle'
-  >,
+  setting: SettingOperand,
 ): { prefix: string; conversion: Value; scalarRequired: boolean } => {
   elementType = arrayElementBaseType(elementType)
   const family = arrayElementFamily(elementType)
@@ -598,8 +596,8 @@ const arrayElementOutput = (
     conversion = invoke(
       `geometry_${prefix}_output_context`,
       scalar,
-      int(context.extraFloatDigits ?? 0),
-      bool(context.extraFloatDigits !== undefined),
+      setting('float_digits'),
+      setting('float_digits_known'),
     )
   else if (isCatalogVectorType(elementType))
     conversion = invoke(
@@ -619,7 +617,7 @@ const arrayElementOutput = (
     )
   } else if (family === 8) conversion = scalar
   else if (family === 31)
-    conversion = invoke('money_to_text_context', scalar, bool(moneyTextCLocale(context)))
+    conversion = invoke('money_to_text_context', scalar, setting('money_locale_c'))
   else if (family === 45) conversion = invoke('xml_to_output_text', scalar)
   else if (family === 9) conversion = invoke('array_boolean_output', scalar)
   else if (family === 10) conversion = invoke('array_numeric_output', scalar)
@@ -627,37 +625,31 @@ const arrayElementOutput = (
     conversion = invoke(
       `${family === 4 ? 'timestamp' : 'date'}_output_context`,
       scalar,
-      int(calendarOutputStyle(context)),
+      setting('date_output'),
     )
   else if (family === 23)
-    conversion = invoke('interval_output_context', scalar, int(intervalStyleCode(context)))
+    conversion = invoke('interval_output_context', scalar, setting('interval_style'))
   else if (family === 5)
-    conversion =
-      context.timeZone === undefined
-        ? invoke('timestamptz_output_without_context', scalar)
-        : invoke(
-            'timestamptz_output_context',
-            scalar,
-            int(calendarOutputStyle(context)),
-            str(context.timeZone),
-            bool(false),
-          )
-  else if (family === 15)
     conversion = invoke(
-      'bytea_output_context',
+      'timestamptz_output_context',
       scalar,
-      int(context.byteaOutput === 'hex' ? 1 : context.byteaOutput === 'escape' ? 2 : 0),
+      setting('date_output'),
+      setting('time_zone'),
       bool(false),
     )
+  else if (family === 15)
+    conversion = invoke('bytea_output_context', scalar, setting('bytea_output'), bool(false))
   else if ([11, 12, 14, 16, 17, 18, 34, 35, 37, 38, 39, 40, 42, 43, 46, 47, 48].includes(family))
     conversion = invoke(`${prefix}_to_text`, scalar)
   else if (family === 13)
     conversion = invoke('array_network_output', scalar, bool(elementType === 'pg_catalog.cidr'))
   else if (family === 19 || family === 20)
-    conversion =
-      context.extraFloatDigits === undefined
-        ? invoke(`array_${prefix}_output`, scalar)
-        : invoke(`${prefix}_output_context`, scalar, int(context.extraFloatDigits), bool(true))
+    conversion = invoke(
+      `setting_${prefix}_output`,
+      scalar,
+      setting('float_digits'),
+      setting('float_digits_known'),
+    )
   else if (family === 21 || family === 22) conversion = invoke(`clock_${prefix}_to_text`, scalar)
   else if (family === 32) {
     const cast = builtinCast(elementType, 'pg_catalog.text')
@@ -684,6 +676,13 @@ const arrayElementOutput = (
     scalarRequired: conversion !== null,
   }
 }
+
+const isJsonbOrdering = (item: ReturnType<typeof builtinMetadata>): boolean =>
+  item.kind === 'function' &&
+  item.schema === 'pg_catalog' &&
+  ['jsonb_cmp', 'jsonb_lt', 'jsonb_le', 'jsonb_gt', 'jsonb_ge'].includes(item.name) &&
+  item.args.length === 2 &&
+  item.args.every((type) => type === 'pg_catalog.jsonb')
 
 export const isArrayComparison = (
   item: ReturnType<typeof builtinMetadata>,
@@ -1061,7 +1060,9 @@ function currentDateAge(node: Extract<EvalExpression, { kind: 'call' }>): string
 export function emitCheckRustEvaluator(
   expression: EvalBoolExpression,
   identity?: CheckConstraintIdentity,
-  executionContext: CheckExecutionContext = {},
+  // What the evaluator chooses where SQL leaves it open. No setting is read here: an entry takes
+  // each it needs as an argument.
+  { rowOrder }: Pick<CheckExecutionContext, 'rowOrder'> = {},
   preparationOnly = false,
   // An entry that returns the expression's value of this type instead of a CHECK outcome.
   value?: CheckRustValueEntryNames & { type: string },
@@ -1073,6 +1074,8 @@ export function emitCheckRustEvaluator(
   // The entry computing the requirement code an unknown value waits on, where the value names one.
   requirementEntryName?: string
   inputs: readonly Input[]
+  // The settings every entry takes after its inputs, in this order.
+  settings: readonly SettingName[]
   callables: readonly string[]
   requiresRegex: boolean
 } {
@@ -1080,7 +1083,11 @@ export function emitCheckRustEvaluator(
   // The ROWCOMPARE initplans whose comparison's first computations are already emitted.
   const ledInitPlans = new WeakSet<object>()
   // The settings each SQL function body being lowered was entered under, innermost last.
-  const callerSettings: CheckExecutionContext[] = []
+  const callerSettings: SettingOperands[] = []
+  // The settings a SQL function's SET clause gives, over those the entry takes.
+  let routineSettings: SettingOperands = new Map()
+  // What a branch being lowered may take as known of the settings its condition tested.
+  let known: KnownSettings = {}
   const binaryEnums = new Map<string, EnumDefinition>()
   const collectBinaryEnums = (value: unknown): void => {
     if (!value || typeof value !== 'object') return
@@ -1117,6 +1124,107 @@ export function emitCheckRustEvaluator(
     fill(filled)
     return filled
   }
+  const setting = (name: SettingName): OperandLike =>
+    routineSettings.get(name) ?? settingBinding(name)
+  // Values computed from settings alone, each bound once, before anything an entry computes.
+  const derivedSettings = new Map<string, { name: string; value: Call }>()
+  const derived = (helper: string, ...arguments_: OperandLike[]): string => {
+    const value = invoke(helper, ...arguments_)
+    const key = JSON.stringify(value.node)
+    let binding = derivedSettings.get(key)
+    if (!binding) {
+      binding = { name: fresh('derived_setting'), value }
+      derivedSettings.set(key, binding)
+    }
+    return binding.name
+  }
+  const rangeComparison = (code: number): OperandLike =>
+    code < firstSettingRangeComparison
+      ? int(code)
+      : derived(
+          'setting_range_comparison',
+          int(code),
+          setting('default_collation_c'),
+          setting('server_utf8'),
+        )
+  // Lowers with what a branch's condition established.
+  const knowing = <T>(facts: KnownSettings, emit: () => T): T => {
+    const outer = known
+    known = { ...outer, ...facts }
+    try {
+      return emit()
+    } finally {
+      known = outer
+    }
+  }
+  const settingConditions: Record<keyof KnownSettings, () => OperandLike> = {
+    collationC: () => setting('default_collation_c'),
+    ctypeC: () => derived('setting_ctype_c', setting('default_ctype')),
+    regexCtype: () =>
+      derived('setting_regex_known', setting('default_ctype'), setting('regex_ranges')),
+    jsonbOrder: () =>
+      derived('setting_both', setting('default_collation_c'), setting('server_utf8')),
+  }
+  // Lowers what turns on a fact about the settings under it and without it, for the entry to
+  // choose between; once, where an enclosing branch already established it.
+  const branchOnSetting = (
+    fact: keyof KnownSettings,
+    destination: Block,
+    emit: (destination: Block) => void,
+  ): void => {
+    if (known[fact] !== undefined) return emit(destination)
+    destination.when(
+      settingConditions[fact](),
+      (holds) => knowing({ [fact]: true }, () => emit(holds)),
+      (fails) => knowing({ [fact]: false }, () => emit(fails)),
+    )
+  }
+  // Whether the ctype of the collation a call is under is one the helper accepts.
+  const ctypeOf = (
+    call: Extract<EvalExpression, { kind: 'call' }>['call'],
+    helper: 'setting_ctype_c' | 'setting_ctype_ascii',
+  ): OperandLike =>
+    call.kind === 'cast'
+      ? bool(false)
+      : call.collation === 'C'
+        ? bool(true)
+        : call.collationDefault === true
+          ? derived(helper, setting('default_ctype'))
+          : bool(false)
+  // Whether what is computed cannot fail, which may turn on the settings: under some alone the
+  // failures a value may have are ruled out.
+  const cannotFail = (canFail: (context: ValidityContext) => boolean): OperandLike => {
+    if (!canFail({})) return bool(true)
+    let needed: ValidityContext = {
+      serverEncoding: 'UTF8',
+      defaultCollation: 'C',
+      maxIdentifierBytes: 63,
+    }
+    if (canFail(needed)) return bool(false)
+    for (const name of ['serverEncoding', 'defaultCollation', 'maxIdentifierBytes'] as const) {
+      const { [name]: _, ...fewer } = needed
+      if (!canFail(fewer)) needed = fewer
+    }
+    const conditions = [
+      ...(needed.serverEncoding ? [setting('server_utf8')] : []),
+      ...(needed.defaultCollation ? [setting('default_collation_c')] : []),
+      ...(needed.maxIdentifierBytes
+        ? [derived('setting_fields_whole', setting('identifier_limit'))]
+        : []),
+    ]
+    return conditions.reduce((held, condition) => derived('setting_both', held, condition))
+  }
+  // A character profile's table, read where the call that takes it is reached.
+  const profileFacts = (name: 'regex_ranges' | 'regex_cases', destination: Block): string => {
+    const facts = fresh('regex_profile')
+    destination.let(facts, invoke('setting_profile_facts', setting(name)))
+    return facts
+  }
+  // The byte orders a hash of the platform's representation is computed in.
+  const byteOrders = (): OperandLike[] => [
+    derived('setting_byte_order_first', setting('native_byte_order')),
+    derived('setting_byte_order_second', setting('native_byte_order')),
+  ]
   const constantDeclarations = block()
   const constantBindings: { name: string; type: string }[] = []
   const declareConstant = (name: string, type: string, initializer: Value): void => {
@@ -1334,7 +1442,7 @@ export function emitCheckRustEvaluator(
       (call.collation === 'C' ||
         (['texteq', 'textne'].includes(implementation.name) &&
           call.collation === 'deterministic') ||
-        (call.collationDefault === true && executionContext.defaultCollation === 'C'))
+        (call.collationDefault === true && known.collationC === true))
     )
   }
   const scalarType = (operand: EvalExpression): string =>
@@ -1386,7 +1494,7 @@ export function emitCheckRustEvaluator(
   const appendArrayValidity = (
     scope: LoweringScope,
     value: { name: string; type: string },
-    unknownValid: boolean,
+    unknownValid: OperandLike,
     destination: Block,
   ): void => {
     if (scope.validity === null || scope.preparing || scope.valueLiteral) return
@@ -1396,7 +1504,7 @@ export function emitCheckRustEvaluator(
       nullness,
       invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
     )
-    destination.let(state, invoke('array_value_validity', nullness, bool(unknownValid)))
+    destination.let(state, invoke('array_value_validity', nullness, unknownValid))
     destination.assign(scope.validity, invoke('array_validity_finish', scope.validity, state))
     const reason = diagnostics.reason(value, destination)
     appendValidityRequirement(scope.validity, state, reason, destination)
@@ -1426,7 +1534,7 @@ export function emitCheckRustEvaluator(
       invoke(
         'array_value_validity',
         nullness,
-        bool(!rustScalarOwnCanFail(probe, executionContext)),
+        cannotFail((context) => rustScalarOwnCanFail(probe, context)),
       ),
     )
     choice.assign(potential, invoke('array_validity_finish', potential, state))
@@ -1461,7 +1569,7 @@ export function emitCheckRustEvaluator(
     if (scope.validity === null || scope.preparing || scope.valueLiteral) return
     const choice = block()
     const potential = startChoice(choice)
-    for (const probe of rustExpressionValidityProbes(nodes, executionContext))
+    for (const probe of rustExpressionValidityProbes(nodes))
       probeChoice(scope, potential, probe, choice, used)
     finishChoice(scope.validity, potential, guard, choice)
     destination.when(invoke('array_validity_unknown', guard), choice)
@@ -1483,7 +1591,7 @@ export function emitCheckRustEvaluator(
   } | null => {
     if (scope.validity === null || scope.preparing || scope.valueLiteral) return null
     const validity = scope.validity
-    const probes = rustPartValidityProbes(parts, executionContext)
+    const probes = rustPartValidityProbes(parts)
     // With nothing to probe, the choice is possible whatever the stop.
     if (probes.every((part) => !part.computations.length && !part.inputs.size)) return null
     // Flags are outcomes, which the dialect's conditions read: set where they take.
@@ -1591,22 +1699,11 @@ export function emitCheckRustEvaluator(
   const usesTypedRangeOutput = (profile: RangeProfile | null | undefined): boolean => {
     if (!profile) return false
     // A float bound's text follows extra_float_digits, which only the typed rendering reads.
-    const families = [
-      4,
-      5,
-      7,
-      15,
-      23,
-      ...(moneyTextCLocale(executionContext) ? [31] : []),
-      ...(executionContext.extraFloatDigits === undefined ? [] : [19, 20]),
-    ]
+    const families = [4, 5, 7, 15, 23, 31, 19, 20]
     return (
       !!profile.subtypeCompositeGraph ||
       families.includes(arrayElementFamily(arrayElementBaseType(profile.elementType)) ?? -1) ||
-      (rangeBoundProfiles(profile, executionContext)?.some((node) =>
-        families.includes(node.kind),
-      ) ??
-        false)
+      (rangeBoundProfiles(profile)?.some((node) => families.includes(node.kind)) ?? false)
     )
   }
 
@@ -1653,10 +1750,10 @@ export function emitCheckRustEvaluator(
         new Set(),
       ).name
     }
-    const output = arrayElementOutput(type, definition, cell, scalar, executionContext)
+    const output = arrayElementOutput(type, definition, cell, scalar, setting)
     if (output.scalarRequired) extract()
     return type === 'pg_catalog.jsonb'
-      ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
+      ? invoke('jsonb_text_context', scalar, setting('server_utf8'))
       : output.conversion
   }
   const renderRangeOutput = (
@@ -1832,17 +1929,7 @@ export function emitCheckRustEvaluator(
     let conversion: Value
     if (special[operand.type]) conversion = invoke(special[operand.type]!, ownedOperand(operand))
     else if (operand.type === 'pg_catalog.bytea')
-      conversion = invoke(
-        'xml_value_binary',
-        ownedOperand(operand),
-        int(
-          executionContext.xmlBinary === 'hex'
-            ? 1
-            : executionContext.xmlBinary === 'base64'
-              ? 2
-              : 0,
-        ),
-      )
+      conversion = invoke('xml_value_binary', ownedOperand(operand), setting('xml_binary'))
     else if (anonymousRecordProfile(operand.type))
       conversion = renderAnonymousRecordOutput(scope, operand, destination)
     else {
@@ -1924,12 +2011,12 @@ export function emitCheckRustEvaluator(
         bool(arrayElementDelimiter(base.slice(6)) === ';'),
       )
     } else {
-      const output = arrayElementOutput(elementType, definition, element, scalar, executionContext)
+      const output = arrayElementOutput(elementType, definition, element, scalar, setting)
       if (output.scalarRequired)
         inner.let(scalar, invoke(`array_element_to_${output.prefix}`, element))
       conversion =
         base === 'pg_catalog.jsonb'
-          ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
+          ? invoke('jsonb_text_context', scalar, setting('server_utf8'))
           : output.conversion
     }
     inner.let(rendered, conversion)
@@ -2068,7 +2155,7 @@ export function emitCheckRustEvaluator(
       destination.let(element, invoke('array_integer_text_element', event, int(family)))
       return element
     }
-    const utf8 = bool(executionContext.serverEncoding === 'UTF8')
+    const utf8 = setting('server_utf8')
     let scalar: Value
     if (family === 6)
       scalar = invoke(
@@ -2081,12 +2168,7 @@ export function emitCheckRustEvaluator(
     else if (family === 8)
       scalar =
         elementType === 'pg_catalog.name' && !stored
-          ? invoke(
-              'name_from_text_context',
-              event,
-              int(executionContext.maxIdentifierBytes ?? -1),
-              utf8,
-            )
+          ? invoke('name_from_text_context', event, setting('identifier_limit'), utf8)
           : event
     else if (family === 9) scalar = invoke('scalar_boolean_from_text', event)
     else if (family === 10) scalar = invoke('scalar_numeric_from_text', event)
@@ -2103,12 +2185,12 @@ export function emitCheckRustEvaluator(
         int(moneyLiterals.length),
       )
     } else if (family === 31) {
-      scalar = invoke('money_from_text_context', event, bool(moneyTextCLocale(executionContext)))
+      scalar = invoke('money_from_text_context', event, setting('money_locale_c'))
     } else if (family === 40) {
       if (!stored) requiresRegex = true
       scalar = stored
         ? invoke('jsonpath_from_stored_text', event)
-        : invoke('jsonpath_from_text', event, bool(executionContext.defaultCollation === 'C'), utf8)
+        : invoke('jsonpath_from_text', event, setting('default_collation_c'), utf8)
     } else if (family === 48) {
       if (stored) {
         const captured = renderStoredTsquery(scope, event, destination)
@@ -2123,35 +2205,19 @@ export function emitCheckRustEvaluator(
         utf8,
       )
     } else if (family === 46) {
-      scalar = invoke(
-        'aclitem_from_text_context',
-        event,
-        int(executionContext.maxIdentifierBytes ?? -1),
-        utf8,
-      )
+      scalar = invoke('aclitem_from_text_context', event, setting('identifier_limit'), utf8)
     } else if (family === 45) {
       scalar =
         xmlStorage || scope.storedArrayXmlStorage
           ? invoke('xml_from_storage_text', event)
           : stored
             ? invoke('xml_from_rendered_text', event)
-            : invoke(
-                'xml_from_text_context',
-                event,
-                int(
-                  executionContext.xmlOption === 'document'
-                    ? 1
-                    : executionContext.xmlOption === 'content'
-                      ? 2
-                      : 0,
-                ),
-                utf8,
-              )
+            : invoke('xml_from_text_context', event, setting('xml_option'), utf8)
     } else if (family === 23) {
       scalar = invoke(
         'interval_from_text_context',
         event,
-        int(stored ? 0 : intervalStyleCode(executionContext)),
+        stored ? int(0) : setting('interval_style'),
       )
     } else if (family === 43) {
       const multi = builtinMultirangeType(arrayElementBaseType(elementType))!
@@ -2159,7 +2225,7 @@ export function emitCheckRustEvaluator(
         event,
         multi,
         multi.multirange,
-        executionContext,
+        setting,
         stored ? 'stored' : 'input',
         failureOnly(scope, event),
       )
@@ -2169,18 +2235,12 @@ export function emitCheckRustEvaluator(
         event,
         range,
         null,
-        executionContext,
+        setting,
         stored ? 'stored' : 'input',
         failureOnly(scope, event),
       )
     } else if (isCalendarType(elementType))
-      scalar = calendarTextInput(
-        elementType,
-        event,
-        executionContext,
-        stored,
-        failureOnly(scope, event),
-      )
+      scalar = calendarTextInput(elementType, event, setting, stored, failureOnly(scope, event))
     else scalar = invoke(`${prefix}_from_text`, event)
 
     if (family === 12)
@@ -2208,7 +2268,7 @@ export function emitCheckRustEvaluator(
           'interval_from_text_fields_context',
           event,
           fields,
-          int(intervalStyleCode(executionContext)),
+          setting('interval_style'),
         )
       }
     }
@@ -2229,7 +2289,7 @@ export function emitCheckRustEvaluator(
     softFailureOnly: boolean,
   ): string => {
     const definition = profile.graph.definitions.find((n) => n.identity === profile.identity)!
-    const utf8 = executionContext.serverEncoding === 'UTF8'
+    const utf8 = setting('server_utf8')
     const bindPopulate = (source: Value): string => {
       const name = fresh('json_populate')
       destination.let(name, source)
@@ -2363,7 +2423,7 @@ export function emitCheckRustEvaluator(
                 cloned(current),
                 bool(quoted),
                 int(container),
-                bool(utf8),
+                utf8,
               ),
             )
           convert.declare(status, 'CheckOutcome', invoke('json_populate_begin_hard'))
@@ -2438,12 +2498,29 @@ export function emitCheckRustEvaluator(
     destination.let(next, invoke('json_populate_accept_domain', state, result, hard))
     return next
   }
-  // A literal's value, computed in the literal preparation, which runs before anything else.
+  const literalsRead = new Map<
+    string,
+    { scope: LoweringScope; settings: SettingOperands; value: { name: string; type: string } }[]
+  >()
+  // A literal's value, computed in the literal preparation, which runs before anything else. One
+  // read before under the same settings and in the same way is not computed again.
   const readLiteral = (
     scope: LoweringScope,
     node: EvalExpression,
     used: Set<string>,
   ): { name: string; type: string } => {
+    const text = JSON.stringify(node, (_, part: unknown) =>
+      typeof part === 'bigint' ? `${part}n` : part,
+    )
+    const alike = (read: LoweringScope): boolean =>
+      (Object.keys(scope) as (keyof LoweringScope)[]).every(
+        (key) =>
+          ['preparation', 'preparing', 'validity', 'constantOperand'].includes(key) ||
+          read[key] === scope[key],
+      )
+    const read = literalsRead.get(text) ?? []
+    const known = read.find((item) => item.settings === routineSettings && alike(item.scope))
+    if (known) return known.value
     const value = emitScalar(
       { ...scope, valueLiteral: true, preparing: true },
       node,
@@ -2454,7 +2531,9 @@ export function emitCheckRustEvaluator(
     const name = fresh(`${prefix}_literal`)
     declareConstant(name, rustType(value.type), invoke(`${prefix}_unknown`))
     literalLines.assign(name, value.name)
-    return { name, type: value.type }
+    const result = { name, type: value.type }
+    literalsRead.set(text, [...read, { scope, settings: routineSettings, value: result }])
+    return result
   }
   // The literals the parser computes, read in its order before the tree, which reads each where
   // it stands.
@@ -2488,6 +2567,40 @@ export function emitCheckRustEvaluator(
       used,
     )
   }
+  // The settings a SQL function's body runs under: those its SET clause entries give, in order,
+  // over those in force where it is called.
+  const appliedSettings = (entries: readonly string[]): SettingOperands => {
+    const outer = routineSettings
+    const applied = new Map(outer)
+    const operand = (name: SettingName): OperandLike => applied.get(name) ?? settingBinding(name)
+    for (const entry of entries) {
+      const given = routineSetting(entry)
+      if (given === null)
+        throw new UnsupportedCheckRustExpression('A setting the evaluator does not model')
+      if ('dateStyle' in given) {
+        // What the entry leaves out is kept from the DateStyle in force.
+        const { format, order } = given.dateStyle
+        const kept = order === 'kept' ? operand('date_order') : int(dateOrderCode(order))
+        const output = derived(
+          'setting_date_style',
+          int(dateFormatCode(format)),
+          format === 'unknown' ? int(0) : operand('date_output'),
+          kept,
+        )
+        applied.set('date_order', kept).set('date_output', output)
+        continue
+      }
+      // The server's encoding has to be one this encoding is converted to.
+      if (given.settings.clientEncoding !== undefined) {
+        applied.set('client_utf8', operand('server_known'))
+        continue
+      }
+      for (const name of settingNames)
+        if (Object.hasOwn(given.settings, settingParameter(name).setting))
+          applied.set(name, settingLiteral(settingArguments([name], given.settings)[0]!))
+    }
+    return applied
+  }
   const emitScalarWithValidity = (
     scope: LoweringScope,
     node: EvalExpression,
@@ -2498,20 +2611,19 @@ export function emitCheckRustEvaluator(
     // force, and an argument in it under the caller's: the settings this lowering reads change
     // for the node's operand alone.
     if (node.kind === 'routine-settings' || node.kind === 'caller-settings') {
-      const current = executionContext
+      const current = routineSettings
       const entered = node.kind === 'routine-settings' ? null : callerSettings.pop()
       if (entered === undefined)
         throw new UnsupportedCheckRustExpression('An argument outside the call it is passed to')
-      const applied =
-        node.kind === 'routine-settings' ? routineSettingsContext(current, node.settings) : entered
-      if (applied === null)
-        throw new UnsupportedCheckRustExpression('A setting the evaluator does not model')
-      if (node.kind === 'routine-settings') callerSettings.push(current)
-      executionContext = applied
+      if (node.kind === 'routine-settings') {
+        const applied = appliedSettings(node.settings)
+        callerSettings.push(current)
+        routineSettings = applied
+      } else routineSettings = entered!
       try {
         return emitScalar(scope, node.operand, bindings, used)
       } finally {
-        executionContext = current
+        routineSettings = current
         if (node.kind === 'routine-settings') callerSettings.pop()
         else callerSettings.push(entered!)
       }
@@ -2648,8 +2760,10 @@ export function emitCheckRustEvaluator(
       scope,
       value,
       node.kind === 'call'
-        ? true
-        : node.kind !== 'array-constructor' && !rustScalarOwnCanFail(node, executionContext),
+        ? bool(true)
+        : node.kind === 'array-constructor'
+          ? bool(false)
+          : cannotFail((context) => rustScalarOwnCanFail(node, context)),
       bindings,
     )
     if (scope.preparing) {
@@ -2662,11 +2776,9 @@ export function emitCheckRustEvaluator(
         invoke(
           'array_value_validity',
           nullness,
-          bool(
-            node.kind !== 'certain' &&
-              !scope.valueLiteral &&
-              !rustScalarOwnCanFail(node, executionContext),
-          ),
+          node.kind === 'certain' || scope.valueLiteral
+            ? bool(false)
+            : cannotFail((context) => rustScalarOwnCanFail(node, context)),
         ),
       )
       const requirement = diagnostics.reason(value, bindings)
@@ -2851,7 +2963,7 @@ export function emitCheckRustEvaluator(
     }
     if (node.kind === 'xml-constructor') {
       const operands = node.operands.map((operand) => emitScalar(scope, operand, bindings, used))
-      const utf8 = bool(executionContext.serverEncoding === 'UTF8')
+      const utf8 = setting('server_utf8')
       if (node.operation === 'element' || node.operation === 'forest') {
         const validity = fresh('xml_argument_validity'),
           valid = bindValue(invoke('make_bool_value', bool(true))),
@@ -2946,9 +3058,9 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'xml-operation') {
       const operand = emitScalar(scope, node.operand, bindings, used)
       const value = ownedOperand(operand),
-        utf8 = bool(executionContext.serverEncoding === 'UTF8')
-      const mode = node.mode ?? executionContext.xmlOption
-      const option = int(mode === 'document' ? 1 : mode === 'content' ? 2 : 0)
+        utf8 = setting('server_utf8')
+      const option =
+        node.mode === undefined ? setting('xml_option') : int(node.mode === 'document' ? 1 : 2)
       const helper =
         node.operation === 'text'
           ? invoke('xml_to_text', value)
@@ -2972,9 +3084,9 @@ export function emitCheckRustEvaluator(
       const profile = rangeTypeProfile(node.type) ?? multirangeTypeProfile(node.type)
       if (!profile)
         throw new UnsupportedCheckRustExpression('Stored range requires a captured type profile')
-      const support = rangeProfileSupport(profile, executionContext),
+      const support = rangeProfileSupport(profile),
         compiled = bindValue(
-          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+          invoke('make_range_support', rangeComparison(support.comparison), int(support.canonical)),
         )
       if (node.kind === 'multirange-constant') {
         if (node.operands.some((arg) => scalarType(arg) !== profile.rangeType))
@@ -3045,7 +3157,7 @@ export function emitCheckRustEvaluator(
             cells[1]!,
             compiled,
             ...(rangeContainerKind(profile.elementType) !== null ? [str(''), int(-1)] : []),
-            ...rangeDefinitionArguments(profile, executionContext, bindValue),
+            ...rangeDefinitionArguments(profile, rangeComparison, bindValue),
           ),
         ),
       }
@@ -3058,9 +3170,9 @@ export function emitCheckRustEvaluator(
           'Custom constructor requires its selected captured implementation',
         )
       const operands = node.operands.map((operand) => emitScalar(scope, operand, bindings, used))
-      const support = rangeProfileSupport(profile, executionContext)
+      const support = rangeProfileSupport(profile)
       const compiled = bindValue(
-        invoke('make_range_support', int(support.comparison), int(support.canonical)),
+        invoke('make_range_support', rangeComparison(support.comparison), int(support.canonical)),
       )
       const metadata = [
         str(profile.multirange),
@@ -3108,7 +3220,7 @@ export function emitCheckRustEvaluator(
               ownedOperand(flags),
               compiled,
               ...(rangeContainerKind(profile.elementType) !== null ? [str(''), int(-1)] : []),
-              ...rangeDefinitionArguments(profile, executionContext, bindValue),
+              ...rangeDefinitionArguments(profile, rangeComparison, bindValue),
             ),
           ),
         }
@@ -3198,23 +3310,25 @@ export function emitCheckRustEvaluator(
         array || range || multirange || xml || tsvector || tsquery
           ? null
           : bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
-      const domainPrinted = domainMessageName(
-        {
-          schema: node.schema,
-          name: node.name,
-          quotedName:
-            node.quotedName ??
-            `"${node.schema.replaceAll('"', '""')}"."${node.name.replaceAll('"', '""')}"`,
-          ...(node.printedName !== undefined ? { printedName: node.printedName } : {}),
-        } as Parameters<typeof domainMessageName>[0],
-        executionContext?.quoteAllIdentifiers,
-      )
+      const domain = {
+        schema: node.schema,
+        name: node.name,
+        quotedName:
+          node.quotedName ??
+          `"${node.schema.replaceAll('"', '""')}"."${node.name.replaceAll('"', '""')}"`,
+        ...(node.printedName !== undefined ? { printedName: node.printedName } : {}),
+      } as Parameters<typeof domainMessageName>[0]
+      const domainMessages = (message: (printed: string) => string): OperandLike[] => [
+        setting('quote_identifiers'),
+        str(message(domainMessageName(domain, false))),
+        str(message(domainMessageName(domain, true))),
+      ]
       const initial = bindValue(
         invoke(
-          'domain_conversion_start',
+          'setting_domain_start',
           nullness,
           bool(node.notNull),
-          str(`domain ${domainPrinted} does not allow null values`),
+          ...domainMessages((printed) => `domain ${printed} does not allow null values`),
         ),
       )
       const status = fresh('domain_status')
@@ -3228,7 +3342,7 @@ export function emitCheckRustEvaluator(
             owner: node.name + ':' + entryName,
             constraint: check.name + ':' + fresh('domain_check'),
           },
-          executionContext,
+          { ...(rowOrder ? { rowOrder } : {}) },
         )
         domainHelpers.push(...checker.items)
         checker.sharedDeclarations.forEach((d) => sharedDeclarations.set(d.name, d))
@@ -3242,7 +3356,7 @@ export function emitCheckRustEvaluator(
             owner: node.name + ':' + entryName,
             constraint: check.name + ':' + fresh('domain_prepare'),
           },
-          executionContext,
+          { ...(rowOrder ? { rowOrder } : {}) },
           true,
         )
         domainHelpers.push(...preparer.items)
@@ -3268,7 +3382,7 @@ export function emitCheckRustEvaluator(
         )
         const prepared = targetPreparation.bind(
           'domain_prepared',
-          invoke(preparer.entryName, ...preparationArgs),
+          invoke(preparer.entryName, ...preparationArgs, ...preparer.settings.map(setting)),
         )
         if (scope.jsonPopulateHardError)
           targetPreparation.assign(
@@ -3295,16 +3409,22 @@ export function emitCheckRustEvaluator(
         const checked = fresh('domain_checked')
         const hardError = scope.jsonPopulateHardError
         bindings.when(invoke('domain_conversion_continues', status), (continues) => {
-          continues.let(checked, invoke(checker.entryName, ...args))
+          continues.let(
+            checked,
+            invoke(checker.entryName, ...args, ...checker.settings.map(setting)),
+          )
           if (hardError)
             continues.assign(hardError, invoke('json_populate_hard_error', hardError, checked))
           continues.assign(
             status,
             invoke(
-              'domain_conversion_check',
+              'setting_domain_check',
               status,
               checked,
-              str(`value for domain ${domainPrinted} violates check constraint "${check.name}"`),
+              ...domainMessages(
+                (printed) =>
+                  `value for domain ${printed} violates check constraint "${check.name}"`,
+              ),
             ),
           )
         })
@@ -3495,13 +3615,7 @@ export function emitCheckRustEvaluator(
       const stored =
         scope.storedArrayInput || (node.kind === 'array-text-literal' && node.origin === 'stored')
       const conversion = stored ? undefined : node.conversion
-      const nulls = stored
-        ? 1
-        : executionContext.arrayNulls === true
-          ? 1
-          : executionContext.arrayNulls === false
-            ? 0
-            : -1
+      const nulls = stored ? int(1) : setting('array_nulls')
       if (
         !conversion &&
         anonymousRecordProfile(baseType) &&
@@ -3509,7 +3623,7 @@ export function emitCheckRustEvaluator(
         node.inputConversion.anonymous
       )
         return {
-          name: bindValue(invoke('record_array_from_text', ownedOperand(operand), int(nulls))),
+          name: bindValue(invoke('record_array_from_text', ownedOperand(operand), nulls)),
           type: node.type,
         }
       const populateScope =
@@ -3523,10 +3637,10 @@ export function emitCheckRustEvaluator(
               cloned(populateScope.input),
               ownedOperand(operand),
               bool(arrayElementDelimiter(node.elementType) === ';'),
-              int(nulls),
+              nulls,
               bool(['pg_catalog."json"', 'pg_catalog.jsonb'].includes(baseType)),
               int(baseType.startsWith('array:') ? 1 : compositeProfile(baseType) ? 2 : 0),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('server_utf8'),
             ),
           )
         : null
@@ -3537,7 +3651,7 @@ export function emitCheckRustEvaluator(
               'prepare_array_text',
               ownedOperand(operand),
               bool(arrayElementDelimiter(node.elementType) === ';'),
-              int(nulls),
+              nulls,
             ),
       )
       const initial = bindValue(invoke('make_array_conversion'))
@@ -3776,16 +3890,17 @@ export function emitCheckRustEvaluator(
       destination = bindings,
       folded?: { name: string; type: string },
     ): { name: string; type: string } => {
-      const unknownValid =
-        !folded &&
-        (!rustCallCanFail(
-          call,
-          operands.map((operand) => operand.type),
-          executionContext,
-        ) ||
-          (node.kind === 'call' &&
-            call === node.call &&
-            !rustScalarOwnCanFail(node, executionContext)))
+      const unknownValid = folded
+        ? bool(false)
+        : cannotFail(
+            (context) =>
+              rustCallCanFail(
+                call,
+                operands.map((operand) => operand.type),
+                context,
+              ) &&
+              (node.kind !== 'call' || call !== node.call || rustScalarOwnCanFail(node, context)),
+          )
       if (!folded) {
         const metadata = call.signature === null ? null : builtinMetadata(call.signature)
         const implementation =
@@ -3845,7 +3960,7 @@ export function emitCheckRustEvaluator(
       operands: readonly { name: string; type: string }[],
       destination = bindings,
       folded?: { name: string; type: string },
-      hashByteOrder?: number,
+      hashByteOrder?: OperandLike,
       arrayHashPlan?: RangeArrayHashPlan,
       rangeOverride?: RangeProfile,
     ): { name: string; type: string } => {
@@ -3862,6 +3977,36 @@ export function emitCheckRustEvaluator(
         isCatalogVectorType(call.type) && metadata?.result === 'pg_catalog.anyarray'
           ? { ...call, type: arrayPhysicalType(call.type)! }
           : call
+      const fact = folded ? null : callSettingFact(normalized)
+      if (fact !== null && known[fact] === undefined) {
+        const prefix = rustValuePrefix(rustType(call.type))
+        const name = fresh('setting_choice')
+        destination.declare(name, rustType(call.type), invoke(`${prefix}_unknown`))
+        const requirement = diagnostics.enabled
+          ? diagnostics.declared(name, destination, codeReason(-1))
+          : null
+        branchOnSetting(fact, destination, (lines) => {
+          const value = emitCallInner(
+            scope,
+            call,
+            operands,
+            lines,
+            undefined,
+            hashByteOrder,
+            arrayHashPlan,
+            rangeOverride,
+          )
+          if (requirement !== null && diagnosticCall(call)) {
+            diagnostics.flow(value, operands, lines)
+            lines.assign(
+              requirementBinding(requirement),
+              requirementValue(diagnostics.reason(value, lines)),
+            )
+          }
+          lines.assign(name, ownedOperand(value))
+        })
+        return { name, type: call.type }
+      }
       const result = emitCallCore(
         scope,
         normalized,
@@ -3880,7 +4025,7 @@ export function emitCheckRustEvaluator(
       operands: readonly { name: string; type: string }[],
       destination = bindings,
       folded?: { name: string; type: string },
-      hashByteOrder?: number,
+      hashByteOrder?: OperandLike,
       arrayHashPlan?: RangeArrayHashPlan,
       rangeOverride?: RangeProfile,
     ): { name: string; type: string } => {
@@ -4020,7 +4165,7 @@ export function emitCheckRustEvaluator(
           destination.let(name, source)
           return name
         }
-        const utf8 = executionContext.serverEncoding === 'UTF8',
+        const utf8 = setting('server_utf8'),
           carrier = bindPopulate(
             invoke(
               implementation.name === 'json_populate_record'
@@ -4036,14 +4181,16 @@ export function emitCheckRustEvaluator(
             carrier,
             str(profile.identity),
             int(definition.fields.length),
-            bool(utf8),
+            utf8,
           ),
         )
         if (operands[2]) {
           const safe =
-            node.kind === 'call' && !rustExpressionCanFail(node.operands[2], executionContext)
+            node.kind === 'call'
+              ? cannotFail((context) => rustExpressionCanFail(node.operands[2], context))
+              : bool(false)
           state = bindPopulate(
-            invoke('json_populate_guard', state, ownedOperand(operands[2]), bool(safe)),
+            invoke('json_populate_guard', state, ownedOperand(operands[2]), safe),
           )
         }
         state = renderJsonPopulateFields(
@@ -4114,30 +4261,24 @@ export function emitCheckRustEvaluator(
           ),
           initial = bind(invoke('format_begin', ownedOperand(operands[0]!), count, guard)),
           state = fresh('format_state'),
-          quoteAll = int(
-            executionContext.quoteAllIdentifiers === undefined
-              ? -1
-              : executionContext.quoteAllIdentifiers
-                ? 1
-                : 0,
-          )
+          quoteAll = setting('quote_identifiers')
         destination.declare(state, 'TextFormatState', initial)
         const supply = (cell: string, type: string, bitmap: string, lines: Block) => {
           lines.assign(state, invoke('format_before_argument', state, bitmap, quoteAll))
           const inner = block()
           const family = arrayElementFamily(type)
+          // The types whose text turns on a setting, which bounds the result where it is not known.
           let hint =
-            ((family === 19 ||
-              family === 20 ||
-              (family !== null && family >= 24 && family <= 30)) &&
-              executionContext.extraFloatDigits === undefined) ||
-            ((family === 4 ||
+            family !== null &&
+            (family === 4 ||
+              family === 5 ||
               family === 7 ||
-              (family === 5 && executionContext.timeZone !== undefined)) &&
-              executionContext.dateStyle === undefined) ||
-            (family === 15 && executionContext.byteaOutput === undefined) ||
-            (family === 23 && executionContext.intervalStyle === undefined)
-              ? (family ?? 0)
+              family === 15 ||
+              family === 19 ||
+              family === 20 ||
+              family === 23 ||
+              (family >= 24 && family <= 30))
+              ? family
               : 0
           let base = arrayElementBaseType(type)
           while (base.startsWith('array:')) base = arrayElementBaseType(base.slice(6))
@@ -4170,7 +4311,7 @@ export function emitCheckRustEvaluator(
                     rendered,
                     original,
                     quoteAll,
-                    str(executionContext.timeZone!),
+                    setting('time_zone'),
                   )
                 : invoke('format_accept_typed', state, rendered, original, int(hint), quoteAll)
               : invoke('format_accept', state, rendered, quoteAll),
@@ -4337,16 +4478,7 @@ export function emitCheckRustEvaluator(
         operands = operands.map((operand) => ({ ...operand, type: anonymousArray }))
       const vectorTypeNames = isCatalogVectorTypeNames(implementation)
       const arrayRegex = isRegexArrayCallable(call.signature)
-      if (
-        implementation.kind === 'function' &&
-        implementation.schema === 'pg_catalog' &&
-        ['jsonb_cmp', 'jsonb_lt', 'jsonb_le', 'jsonb_gt', 'jsonb_ge'].includes(
-          implementation.name,
-        ) &&
-        implementation.args.length === 2 &&
-        implementation.args.every((type) => type === 'pg_catalog.jsonb') &&
-        (executionContext.defaultCollation !== 'C' || executionContext.serverEncoding !== 'UTF8')
-      )
+      if (isJsonbOrdering(implementation) && known.jsonbOrder !== true)
         return unresolvedCall(call.type)
       const jsonbConversion =
         implementation.kind === 'function' &&
@@ -4563,7 +4695,7 @@ export function emitCheckRustEvaluator(
         declared: declaredTextCollation,
         textArgument,
         collation: textCollation,
-      } = textCallCollation({ ...call, signature: call.signature }, executionContext)
+      } = textCallCollation({ ...call, signature: call.signature }, known)
       if (
         textArgument &&
         !arrayRegex &&
@@ -4593,11 +4725,9 @@ export function emitCheckRustEvaluator(
         )
           throw new UnsupportedCheckRustExpression('Enum support requires captured label order')
         const safeArguments = operands.map((_, index) =>
-          bool(
-            node.kind === 'call' &&
-              node.call === call &&
-              !rustExpressionCanFail(node.operands[index], executionContext),
-          ),
+          node.kind === 'call' && node.call === call
+            ? cannotFail((context) => rustExpressionCanFail(node.operands[index], context))
+            : bool(false),
         )
         const args = [
           ...operands.map((operand) => ownedOperand(operand)),
@@ -5131,13 +5261,13 @@ export function emitCheckRustEvaluator(
             'Multirange binary operation requires captured range support',
           )
         const nativeContext = hashSupport.context
-        const orders = multirangeBinarySend
-          ? [0]
+        const orders: OperandLike[] = multirangeBinarySend
+          ? [int(0)]
           : hashByteOrder !== undefined
             ? [hashByteOrder]
-            : nativeContext && executionContext.nativeByteOrder === undefined
-              ? [1, 2]
-              : [executionContext.nativeByteOrder === 'big' ? 2 : 1]
+            : nativeContext
+              ? byteOrders()
+              : [int(1)]
         const input = operands[0]!
         const seed = extended ? operands[1]!.name : fresh('multirange_binary_seed')
         if (!extended && !multirangeBinarySend)
@@ -5347,7 +5477,7 @@ export function emitCheckRustEvaluator(
                 invoke(
                   'enum_to_text',
                   ownedOperand(bound),
-                  ...rangeDefinitionArguments(range, executionContext, bindValue),
+                  ...rangeDefinitionArguments(range, rangeComparison, bindValue),
                 ),
               )
               return emitCallInner(
@@ -5399,11 +5529,7 @@ export function emitCheckRustEvaluator(
         )
         const context = hashSupport.context ?? (recordSupport ? 'bytes' : null)
         const orders =
-          hashByteOrder !== undefined
-            ? [hashByteOrder]
-            : context && executionContext.nativeByteOrder === undefined
-              ? [1, 2]
-              : [executionContext.nativeByteOrder === 'big' ? 2 : 1]
+          hashByteOrder !== undefined ? [hashByteOrder] : context ? byteOrders() : [int(1)]
         const alternatives = orders.map((order) => {
           const hashes: OperandLike[] = deferredTextHash
             ? [false, true].map(() => bindRange(invoke(`${extended ? 'int8' : 'int4'}_unknown`)))
@@ -5435,8 +5561,8 @@ export function emitCheckRustEvaluator(
                 const args = [
                   ownedOperand(bound),
                   ...(seed ? [ownedOperand(seed)] : []),
-                  ...(context ? [int(order)] : []),
-                  ...(context === 'text' ? [bool(executionContext.serverEncoding === 'UTF8')] : []),
+                  ...(context ? [order] : []),
+                  ...(context === 'text' ? [setting('server_utf8')] : []),
                 ]
                 callables.add(scalar.rustName)
                 return bindRange(invoke(scalar.rustName, ...args))
@@ -5486,12 +5612,7 @@ export function emitCheckRustEvaluator(
           width = extended ? '64' : '32'
         const selected = extended ? defaults.hashExtended : defaults.hash
         const scalar = selected ? builtinCallable(selected) : null
-        const effectiveCollation =
-          call.kind === 'cast'
-            ? undefined
-            : call.collationDefault && executionContext.defaultCollation === 'C'
-              ? 'C'
-              : (call.collation ?? executionContext.defaultCollation)
+        const effectiveCollation = () => callCollation(call, known.collationC === true)
         const hashContext = scalar ? nativeHashContext(scalar) : null
         const portableHash =
           !!scalar &&
@@ -5502,11 +5623,14 @@ export function emitCheckRustEvaluator(
           scalar.result === call.type &&
           checkRustCallableNames().has(scalar.rustName)
         // A text hash that waits only on the collation provider names a database fact.
-        const contextHash =
+        const waitsUnder = (collationC: boolean): boolean =>
           ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(
             scalar?.args[0] ?? '',
-          ) && !supportsTextCallableCollation(selected!, effectiveCollation)
-        const deferred = !portableHash || contextHash
+          ) && !supportsTextCallableCollation(selected!, callCollation(call, collationC))
+        // Whether the hash waits on the collation, and whether it does so only where the default
+        // one is not known to be C.
+        const contextHash = () => waitsUnder(known.collationC === true)
+        const collationHash = waitsUnder(false) && !waitsUnder(true)
         let leafType = arrayElementBaseType(elementType)
         while (leafType.startsWith('array:')) leafType = arrayElementBaseType(leafType.slice(6))
         let capturedLeaf = arrayHashPlan
@@ -5541,15 +5665,9 @@ export function emitCheckRustEvaluator(
         const orders =
           hashByteOrder !== undefined
             ? [hashByteOrder]
-            : (nativeContext || recordLeaf) && executionContext.nativeByteOrder === undefined
-              ? [1, 2]
-              : [
-                  executionContext.nativeByteOrder === 'big'
-                    ? 2
-                    : executionContext.nativeByteOrder === 'little'
-                      ? 1
-                      : 0,
-                ]
+            : nativeContext || recordLeaf
+              ? byteOrders()
+              : [int(0)]
         // An int8 seed is passed by value, so the extended seed operand is its binding.
         const seed = extended ? operands[1]!.name : fresh('array_hash_seed')
         if (!extended) destination.let(seed, invoke('make_int8_value', int(0, 'i64')))
@@ -5607,7 +5725,8 @@ export function emitCheckRustEvaluator(
         const baseType = arrayElementBaseType(elementType)
         let argument = { name: value, type: baseType }
         if (
-          !deferred &&
+          portableHash &&
+          !waitsUnder(true) &&
           scalar &&
           scalar.args[0] !== baseType &&
           scalar.args[0] !== 'pg_catalog.anyenum' &&
@@ -5639,45 +5758,48 @@ export function emitCheckRustEvaluator(
             invoke(`array_hash_cell${width}`, nullness),
           )
           const required = block()
-          if (!deferred && scalar) {
-            if (
-              isArrayHash(scalar) ||
-              isRangeHash(scalar) ||
-              isMultirangeHash(scalar) ||
-              isRecordHash(scalar)
-            ) {
-              const result = emitCallInner(
-                scope,
-                {
-                  kind: 'function',
-                  signature: selected!,
-                  type: call.type,
-                  collation: effectiveCollation,
-                },
-                [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
-                required,
-                undefined,
-                order,
-                arrayHashPlan?.child ?? undefined,
-                arrayHashPlan?.range ?? undefined,
+          const hashElement = (required: Block): void => {
+            if (portableHash && !contextHash() && scalar) {
+              if (
+                isArrayHash(scalar) ||
+                isRangeHash(scalar) ||
+                isMultirangeHash(scalar) ||
+                isRecordHash(scalar)
+              ) {
+                const result = emitCallInner(
+                  scope,
+                  {
+                    kind: 'function',
+                    signature: selected!,
+                    type: call.type,
+                    collation: effectiveCollation(),
+                  },
+                  [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
+                  required,
+                  undefined,
+                  order,
+                  arrayHashPlan?.child ?? undefined,
+                  arrayHashPlan?.range ?? undefined,
+                )
+                required.assign(hash, result.name)
+              } else {
+                const args: OperandLike[] = [ownedOperand(argument), ...(extended ? [seed] : [])]
+                if (hashContext) args.push(order)
+                if (hashContext === 'text') args.push(setting('server_utf8'))
+                required.assign(hash, invoke(scalar.rustName, ...args))
+                callables.add(scalar.rustName)
+              }
+            } else
+              required.assign(
+                hash,
+                invoke(
+                  `${extended ? 'int8' : 'int4'}_unresolved`,
+                  int((portableHash && contextHash()) || (!!selected && !scalar) ? 1 : 2),
+                ),
               )
-              required.assign(hash, result.name)
-            } else {
-              const args: OperandLike[] = [ownedOperand(argument), ...(extended ? [seed] : [])]
-              if (hashContext) args.push(int(order))
-              if (hashContext === 'text')
-                args.push(bool(executionContext.serverEncoding === 'UTF8'))
-              required.assign(hash, invoke(scalar.rustName, ...args))
-              callables.add(scalar.rustName)
-            }
-          } else
-            required.assign(
-              hash,
-              invoke(
-                `${extended ? 'int8' : 'int4'}_unresolved`,
-                int((portableHash && contextHash) || (!!selected && !scalar) ? 1 : 2),
-              ),
-            )
+          }
+          if (collationHash) branchOnSetting('collationC', required, hashElement)
+          else hashElement(required)
           body.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
           body.assign(
             results[position]!,
@@ -5705,7 +5827,7 @@ export function emitCheckRustEvaluator(
         if (implementation.name === 'string_to_array') {
           args.push(
             bool(call.kind !== 'cast' && ['C', 'deterministic'].includes(call.collation ?? '')),
-            bool(executionContext.serverEncoding === 'UTF8'),
+            setting('server_utf8'),
           )
         } else {
           const elementType = operands[0]!.type.slice(6)
@@ -5828,12 +5950,7 @@ export function emitCheckRustEvaluator(
           invoke('prepare_record_hash', ownedOperand(operand), seed, str(''), int(-1)),
         )
         destination.declare(result, kind, invoke(initialHelper, borrow(initial)))
-        const orders =
-          hashByteOrder !== undefined
-            ? [hashByteOrder]
-            : executionContext.nativeByteOrder
-              ? [executionContext.nativeByteOrder === 'little' ? 1 : 2]
-              : [1, 2]
+        const orders = hashByteOrder !== undefined ? [hashByteOrder] : byteOrders()
         for (const layout of layouts) {
           const frame = fresh('record_hash_frame'),
             basis = fresh('record_hash_basis'),
@@ -5862,7 +5979,6 @@ export function emitCheckRustEvaluator(
             )
             for (const [i, order] of orders.entries()) {
               const hash = fresh('record_field_hash'),
-                body = block(),
                 required = block()
               fieldLines.declare(
                 hash,
@@ -5874,106 +5990,124 @@ export function emitCheckRustEvaluator(
                   str(formatSqlTypeBe(field.identity)),
                 ),
               )
-              try {
-                if (!field.type || !field.signature)
-                  throw new UnsupportedCheckRustExpression('Unimplemented record field hash')
-                const scalar = builtinCallable(field.signature),
-                  type = arrayElementBaseType(field.type),
-                  collation =
-                    field.collation === 'default'
-                      ? executionContext.defaultCollation
-                      : field.collation
-                // A hash support function outside the builtins is defined by the deployment.
-                if (!scalar)
-                  throw new UnsupportedCheckRustExpression(
-                    'Record field hashing requires its selected implementation',
-                    !field.signature.startsWith('function:["pg_catalog",'),
-                  )
-                // An enum hashes its label's OID, which the deployment's catalog assigns.
-                if (type.startsWith('enum:'))
-                  throw new UnsupportedCheckRustExpression(
-                    'Record field hashing requires enum label OIDs',
-                    true,
-                  )
-                if (
-                  scalar.kind !== 'function' ||
-                  scalar.schema !== 'pg_catalog' ||
-                  !scalar.strict ||
-                  scalar.volatility !== 'i' ||
-                  scalar.returnsSet ||
-                  scalar.result !== call.type ||
-                  !checkRustCallableNames().has(scalar.rustName)
-                )
-                  throw new UnsupportedCheckRustExpression(
-                    'Record field hashing requires its selected implementation',
-                  )
-                const text = scalar.args.some((type) =>
-                  ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(type),
-                )
-                if (text && !supportsTextCallableCollation(field.signature, collation))
-                  throw new UnsupportedCheckRustExpression(
-                    'Record field hashing requires its collation',
-                    true,
-                  )
-                const value = fresh('record_hash_scalar')
-                body.let(
-                  value,
-                  invoke(`array_element_to_${rustValuePrefix(rustType(type))}`, cloned(cell)),
-                )
-                let argument = { name: value, type }
-                const target = scalar.args[0]!
-                if (
-                  ![
-                    type,
-                    'pg_catalog.anyarray',
-                    'pg_catalog.anyrange',
-                    'pg_catalog.anymultirange',
-                    'pg_catalog.record',
-                  ].includes(target)
-                ) {
-                  if (builtinCast(type, target)?.method !== 'b')
+              const hashField = (required: Block): void => {
+                const body = block()
+                try {
+                  if (!field.type || !field.signature)
+                    throw new UnsupportedCheckRustExpression('Unimplemented record field hash')
+                  const scalar = builtinCallable(field.signature),
+                    type = arrayElementBaseType(field.type),
+                    collation =
+                      field.collation === 'default'
+                        ? known.collationC
+                          ? 'C'
+                          : undefined
+                        : field.collation
+                  // A hash support function outside the builtins is defined by the deployment.
+                  if (!scalar)
                     throw new UnsupportedCheckRustExpression(
-                      'Record hash field requires its binary relabel',
+                      'Record field hashing requires its selected implementation',
+                      !field.signature.startsWith('function:["pg_catalog",'),
                     )
-                  argument = emitCall(
-                    scope,
-                    { kind: 'cast', signature: null, type: target },
-                    [argument],
-                    body,
+                  // An enum hashes its label's OID, which the deployment's catalog assigns.
+                  if (type.startsWith('enum:'))
+                    throw new UnsupportedCheckRustExpression(
+                      'Record field hashing requires enum label OIDs',
+                      true,
+                    )
+                  if (
+                    scalar.kind !== 'function' ||
+                    scalar.schema !== 'pg_catalog' ||
+                    !scalar.strict ||
+                    scalar.volatility !== 'i' ||
+                    scalar.returnsSet ||
+                    scalar.result !== call.type ||
+                    !checkRustCallableNames().has(scalar.rustName)
+                  )
+                    throw new UnsupportedCheckRustExpression(
+                      'Record field hashing requires its selected implementation',
+                    )
+                  const text = scalar.args.some((type) =>
+                    ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(type),
+                  )
+                  if (text && !supportsTextCallableCollation(field.signature, collation))
+                    throw new UnsupportedCheckRustExpression(
+                      'Record field hashing requires its collation',
+                      true,
+                    )
+                  const value = fresh('record_hash_scalar')
+                  body.let(
+                    value,
+                    invoke(`array_element_to_${rustValuePrefix(rustType(type))}`, cloned(cell)),
+                  )
+                  let argument = { name: value, type }
+                  const target = scalar.args[0]!
+                  if (
+                    ![
+                      type,
+                      'pg_catalog.anyarray',
+                      'pg_catalog.anyrange',
+                      'pg_catalog.anymultirange',
+                      'pg_catalog.record',
+                    ].includes(target)
+                  ) {
+                    if (builtinCast(type, target)?.method !== 'b')
+                      throw new UnsupportedCheckRustExpression(
+                        'Record hash field requires its binary relabel',
+                      )
+                    argument = emitCall(
+                      scope,
+                      { kind: 'cast', signature: null, type: target },
+                      [argument],
+                      body,
+                    )
+                  }
+                  if (
+                    isRecordHash(scalar) ||
+                    isArrayHash(scalar) ||
+                    isRangeHash(scalar) ||
+                    isMultirangeHash(scalar)
+                  ) {
+                    const value = emitCallInner(
+                      scope,
+                      { kind: 'function', signature: field.signature, type: call.type, collation },
+                      [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
+                      body,
+                      undefined,
+                      order,
+                    )
+                    body.assign(hash, value.name)
+                  } else {
+                    const args: OperandLike[] = [
+                        ownedOperand(argument),
+                        ...(extended ? [seed] : []),
+                      ],
+                      context = nativeHashContext(scalar)
+                    if (context) args.push(order)
+                    if (context === 'text') args.push(setting('server_utf8'))
+                    body.assign(hash, invoke(scalar.rustName, ...args))
+                    callables.add(scalar.rustName)
+                  }
+                  required.append(body)
+                } catch (error) {
+                  if (!(error instanceof UnsupportedCheckRustExpression)) throw error
+                  required.assign(
+                    hash,
+                    invoke(`${extended ? 'int8' : 'int4'}_unresolved`, int(error.context ? 1 : 2)),
                   )
                 }
-                if (
-                  isRecordHash(scalar) ||
-                  isArrayHash(scalar) ||
-                  isRangeHash(scalar) ||
-                  isMultirangeHash(scalar)
-                ) {
-                  const value = emitCallInner(
-                    scope,
-                    { kind: 'function', signature: field.signature, type: call.type, collation },
-                    [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
-                    body,
-                    undefined,
-                    order,
-                  )
-                  body.assign(hash, value.name)
-                } else {
-                  const args: OperandLike[] = [ownedOperand(argument), ...(extended ? [seed] : [])],
-                    context = nativeHashContext(scalar)
-                  if (context) args.push(int(order))
-                  if (context === 'text')
-                    args.push(bool(executionContext.serverEncoding === 'UTF8'))
-                  body.assign(hash, invoke(scalar.rustName, ...args))
-                  callables.add(scalar.rustName)
-                }
-                required.append(body)
-              } catch (error) {
-                if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-                required.assign(
-                  hash,
-                  invoke(`${extended ? 'int8' : 'int4'}_unresolved`, int(error.context ? 1 : 2)),
-                )
               }
+              if (
+                field.collation === 'default' &&
+                field.signature &&
+                builtinCallable(field.signature)?.args.some((type) =>
+                  ['pg_catalog.text', 'pg_catalog.bpchar', 'pg_catalog.name'].includes(type),
+                ) &&
+                supportsTextCallableCollation(field.signature, 'C') &&
+                !supportsTextCallableCollation(field.signature)
+              )
+                branchOnSetting('collationC', required, hashField)
+              else hashField(required)
               fieldLines.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
               fieldLines.assign(totals[i]!, invoke(`array_hash_step${width}`, totals[i]!, hash))
             }
@@ -6101,125 +6235,138 @@ export function emitCheckRustEvaluator(
                 ),
               )
               lines.declare(compared, 'Int4Value', pair)
-              const text = metadata?.args.some((type) =>
-                  [
-                    'pg_catalog.text',
-                    'pg_catalog."varchar"',
-                    'pg_catalog.bpchar',
-                    'pg_catalog.name',
-                  ].includes(type),
-                ),
-                invalid = field.collationIdentity !== other.collationIdentity,
-                collation =
-                  field.collation === 'C' && other.collation === 'C'
-                    ? ('C' as const)
-                    : field.collation === 'default' &&
-                        other.collation === 'default' &&
-                        executionContext.defaultCollation === 'C'
-                      ? ('C' as const)
-                      : field.collation !== 'other' && other.collation !== 'other'
-                        ? ('deterministic' as const)
-                        : ('other' as const)
-              if (invalid && text) scalarLines.assign(compared, invoke('record_invalid_collation'))
-              else if (
-                field.identity === other.identity &&
-                selected &&
-                selectedType &&
-                otherType &&
-                metadata?.kind === 'function' &&
-                metadata.strict &&
-                !metadata.returnsSet &&
-                metadata.volatility === 'i' &&
-                checkRustCallableNames().has(metadata.rustName) &&
-                (!text || supportsTextCallableCollation(selected, collation))
-              ) {
-                const prefix = rustValuePrefix(rustType(selectedType)),
-                  leftScalar = fresh('record_left_scalar'),
-                  rightScalar = fresh('record_right_scalar')
-                scalarLines.let(leftScalar, invoke(`array_element_to_${prefix}`, leftCell))
-                scalarLines.let(
-                  rightScalar,
-                  invoke(`array_element_to_${rustValuePrefix(rustType(otherType))}`, rightCell),
-                )
-                const fieldScope = {
-                  ...scope,
-                  comparisonProfile: a,
-                  comparisonCollationInvalid: invalid,
-                }
-                const values = [
-                  { name: leftScalar, type: selectedType },
-                  { name: rightScalar, type: otherType },
-                ].map((value, i) => {
-                  const target = metadata.args[i]!
-                  if (
+              const compareField = (scalarLines: Block): void => {
+                const text = metadata?.args.some((type) =>
                     [
-                      'pg_catalog.anyenum',
-                      'pg_catalog.anyarray',
-                      'pg_catalog.anyrange',
-                      'pg_catalog.anymultirange',
-                      'pg_catalog.record',
-                    ].includes(target) ||
-                    target === value.type
-                  )
-                    return value
-                  if (builtinCast(value.type, target)?.method !== 'b')
-                    throw new UnsupportedCheckRustExpression(
-                      'Record field support requires its catalog binary relabel',
-                    )
-                  return emitCall(
-                    fieldScope,
-                    { kind: 'cast', signature: null, type: target as typeof selectedType },
-                    [value],
-                    scalarLines,
-                  )
-                })
-                const normalizedComparison = !equality
-                  ? portableComparison(selectedType, selected)
-                  : null
-                const value = normalizedComparison
-                  ? { name: fresh('record_comparison_value'), type: 'pg_catalog.int4' }
-                  : emitCall(
-                      fieldScope,
-                      { kind: 'function', signature: selected, type: metadata.result, collation },
-                      values,
-                      scalarLines,
-                    )
-                if (normalizedComparison)
-                  scalarLines.let(
-                    value.name,
-                    invoke(
-                      normalizedComparison,
-                      ...values.map((operand) => ownedOperand(operand)),
-                      ...(normalizedComparison === 'tsquery_order'
-                        ? [bool(executionContext.serverEncoding === 'UTF8')]
-                        : []),
-                    ),
-                  )
-                scalarLines.assign(
-                  compared,
-                  invoke(equality ? 'array_equality_step' : 'array_order_step', value.name),
-                )
-              } else {
-                // A record field comparison defers on database state only when its portable
-                // comparator lacks the collation provider.
-                const contextField =
+                      'pg_catalog.text',
+                      'pg_catalog."varchar"',
+                      'pg_catalog.bpchar',
+                      'pg_catalog.name',
+                    ].includes(type),
+                  ),
+                  invalid = field.collationIdentity !== other.collationIdentity,
+                  collation =
+                    field.collation === 'C' && other.collation === 'C'
+                      ? ('C' as const)
+                      : field.collation === 'default' &&
+                          other.collation === 'default' &&
+                          known.collationC === true
+                        ? ('C' as const)
+                        : field.collation !== 'other' && other.collation !== 'other'
+                          ? ('deterministic' as const)
+                          : ('other' as const)
+                if (invalid && text)
+                  scalarLines.assign(compared, invoke('record_invalid_collation'))
+                else if (
                   field.identity === other.identity &&
-                  !!selected &&
-                  !!selectedType &&
-                  !!otherType &&
+                  selected &&
+                  selectedType &&
+                  otherType &&
                   metadata?.kind === 'function' &&
                   metadata.strict &&
                   !metadata.returnsSet &&
                   metadata.volatility === 'i' &&
                   checkRustCallableNames().has(metadata.rustName) &&
-                  text &&
-                  !supportsTextCallableCollation(selected, collation)
-                const userComparator = !!selected && !metadata
-                scalarLines.assign(
-                  compared,
-                  invoke('int4_unresolved', int(contextField || userComparator ? 1 : 2)),
-                )
+                  (!text || supportsTextCallableCollation(selected, collation))
+                ) {
+                  const prefix = rustValuePrefix(rustType(selectedType)),
+                    leftScalar = fresh('record_left_scalar'),
+                    rightScalar = fresh('record_right_scalar')
+                  scalarLines.let(leftScalar, invoke(`array_element_to_${prefix}`, leftCell))
+                  scalarLines.let(
+                    rightScalar,
+                    invoke(`array_element_to_${rustValuePrefix(rustType(otherType))}`, rightCell),
+                  )
+                  const fieldScope = {
+                    ...scope,
+                    comparisonProfile: a,
+                    comparisonCollationInvalid: invalid,
+                  }
+                  const values = [
+                    { name: leftScalar, type: selectedType },
+                    { name: rightScalar, type: otherType },
+                  ].map((value, i) => {
+                    const target = metadata.args[i]!
+                    if (
+                      [
+                        'pg_catalog.anyenum',
+                        'pg_catalog.anyarray',
+                        'pg_catalog.anyrange',
+                        'pg_catalog.anymultirange',
+                        'pg_catalog.record',
+                      ].includes(target) ||
+                      target === value.type
+                    )
+                      return value
+                    if (builtinCast(value.type, target)?.method !== 'b')
+                      throw new UnsupportedCheckRustExpression(
+                        'Record field support requires its catalog binary relabel',
+                      )
+                    return emitCall(
+                      fieldScope,
+                      { kind: 'cast', signature: null, type: target as typeof selectedType },
+                      [value],
+                      scalarLines,
+                    )
+                  })
+                  const normalizedComparison = !equality
+                    ? portableComparison(selectedType, selected)
+                    : null
+                  const value = normalizedComparison
+                    ? { name: fresh('record_comparison_value'), type: 'pg_catalog.int4' }
+                    : emitCall(
+                        fieldScope,
+                        { kind: 'function', signature: selected, type: metadata.result, collation },
+                        values,
+                        scalarLines,
+                      )
+                  if (normalizedComparison)
+                    scalarLines.let(
+                      value.name,
+                      invoke(
+                        normalizedComparison,
+                        ...values.map((operand) => ownedOperand(operand)),
+                        ...(normalizedComparison === 'tsquery_order'
+                          ? [setting('server_utf8')]
+                          : []),
+                      ),
+                    )
+                  scalarLines.assign(
+                    compared,
+                    invoke(equality ? 'array_equality_step' : 'array_order_step', value.name),
+                  )
+                } else {
+                  // A record field comparison defers on database state only when its portable
+                  // comparator lacks the collation provider.
+                  const contextField =
+                    field.identity === other.identity &&
+                    !!selected &&
+                    !!selectedType &&
+                    !!otherType &&
+                    metadata?.kind === 'function' &&
+                    metadata.strict &&
+                    !metadata.returnsSet &&
+                    metadata.volatility === 'i' &&
+                    checkRustCallableNames().has(metadata.rustName) &&
+                    text &&
+                    !supportsTextCallableCollation(selected, collation)
+                  const userComparator = !!selected && !metadata
+                  scalarLines.assign(
+                    compared,
+                    invoke('int4_unresolved', int(contextField || userComparator ? 1 : 2)),
+                  )
+                }
               }
+              if (
+                selected &&
+                field.collation === 'default' &&
+                other.collation === 'default' &&
+                metadata &&
+                supportsTextCallableCollation(selected, 'C') !==
+                  supportsTextCallableCollation(selected, 'deterministic')
+              )
+                branchOnSetting('collationC', scalarLines, compareField)
+              else compareField(scalarLines)
               lines.when(invoke('array_pair_requires_scalar', pair), scalarLines)
               lines.assign(result, compared)
               ready.when(invoke('row_compare_continues', result), lines)
@@ -6293,12 +6440,6 @@ export function emitCheckRustEvaluator(
           result: string,
           scalarLines: Block,
         ): void => {
-          const effectiveCollation =
-            call.kind === 'cast'
-              ? undefined
-              : call.collationDefault && executionContext.defaultCollation === 'C'
-                ? 'C'
-                : (call.collation ?? executionContext.defaultCollation)
           const scalar = selected ? builtinCallable(selected) : null
           const actual =
             scalar?.kind === 'operator' ? builtinMetadata(scalar.implementation) : scalar
@@ -6317,123 +6458,135 @@ export function emitCheckRustEvaluator(
             !actual.returnsSet &&
             actual.volatility === 'i' &&
             checkRustCallableNames().has(actual.rustName)
-          // Ordering that waits only on the collation provider or the undeclared jsonb ordering
-          // context names a database fact; any other deferral is an implementation gap.
-          const contextOrdering =
-            (!!text && !supportsTextCallableCollation(selected!, effectiveCollation)) ||
-            (!equality &&
-              arrayElementBaseType(elementType) === 'pg_catalog.jsonb' &&
-              (executionContext.defaultCollation !== 'C' ||
-                executionContext.serverEncoding !== 'UTF8'))
-          const deferred = !portableElement || contextOrdering
-          // A comparator outside the builtins is a database function.
-          const orderFlavor =
-            (portableElement && contextOrdering) || (!!selected && !scalar) ? 1 : 2
-          const emitElement = (selected: string, scalar: ReturnType<typeof builtinMetadata>) => {
-            const baseType = arrayElementBaseType(elementType)
-            const prefix = rustValuePrefix(rustType(elementType))
-            const args = [left, right].map((element, position) => {
-              const name = fresh('array_comparison_scalar')
-              scalarLines.let(name, invoke(`array_element_to_${prefix}`, element))
-              const target = scalar.args[position]
-              if (
-                target === baseType ||
-                (target === 'pg_catalog.record' &&
-                  (compositeProfile(baseType) || anonymousRecordProfile(baseType))) ||
-                target === 'pg_catalog.anyenum' ||
-                (target === 'pg_catalog.anyrange' && isRangeType(baseType)) ||
-                (target === 'pg_catalog.anymultirange' && isMultirangeType(baseType)) ||
-                (target === 'pg_catalog.anyarray' && isArrayLikeType(baseType))
-              )
-                return { name, type: baseType }
-              if (!target || builtinCast(baseType, target)?.method !== 'b')
-                throw new UnsupportedCheckRustExpression(
-                  'Array element comparison requires its catalog binary relabel',
+          const jsonbOrdering =
+            !equality && arrayElementBaseType(elementType) === 'pg_catalog.jsonb'
+          const comparePair = (scalarLines: Block): void => {
+            const effectiveCollation = callCollation(call, known.collationC === true)
+            // Ordering that waits only on the collation provider or the jsonb ordering
+            // context names a database fact; any other deferral is an implementation gap.
+            const contextOrdering =
+              (!!text && !supportsTextCallableCollation(selected!, effectiveCollation)) ||
+              (!equality &&
+                arrayElementBaseType(elementType) === 'pg_catalog.jsonb' &&
+                known.jsonbOrder !== true)
+            const deferred = !portableElement || contextOrdering
+            // A comparator outside the builtins is a database function.
+            const orderFlavor =
+              (portableElement && contextOrdering) || (!!selected && !scalar) ? 1 : 2
+            const emitElement = (selected: string, scalar: ReturnType<typeof builtinMetadata>) => {
+              const baseType = arrayElementBaseType(elementType)
+              const prefix = rustValuePrefix(rustType(elementType))
+              const args = [left, right].map((element, position) => {
+                const name = fresh('array_comparison_scalar')
+                scalarLines.let(name, invoke(`array_element_to_${prefix}`, element))
+                const target = scalar.args[position]
+                if (
+                  target === baseType ||
+                  (target === 'pg_catalog.record' &&
+                    (compositeProfile(baseType) || anonymousRecordProfile(baseType))) ||
+                  target === 'pg_catalog.anyenum' ||
+                  (target === 'pg_catalog.anyrange' && isRangeType(baseType)) ||
+                  (target === 'pg_catalog.anymultirange' && isMultirangeType(baseType)) ||
+                  (target === 'pg_catalog.anyarray' && isArrayLikeType(baseType))
                 )
+                  return { name, type: baseType }
+                if (!target || builtinCast(baseType, target)?.method !== 'b')
+                  throw new UnsupportedCheckRustExpression(
+                    'Array element comparison requires its catalog binary relabel',
+                  )
+                return emitCall(
+                  scope,
+                  { kind: 'cast', signature: null, type: target },
+                  [{ name, type: baseType }],
+                  scalarLines,
+                )
+              })
+              const normalizedComparison = portableComparison(baseType, selected)
+              if (normalizedComparison) {
+                const name = fresh('array_comparison_value')
+                scalarLines.let(
+                  name,
+                  invoke(
+                    normalizedComparison,
+                    ...args.map((operand) => ownedOperand(operand)),
+                    ...(normalizedComparison === 'tsquery_order' ? [setting('server_utf8')] : []),
+                  ),
+                )
+                return { name, type: 'pg_catalog.int4' }
+              }
               return emitCall(
                 scope,
-                { kind: 'cast', signature: null, type: target },
-                [{ name, type: baseType }],
+                {
+                  kind: scalar.kind as 'operator' | 'function',
+                  signature: selected,
+                  type: scalar.result,
+                  // An element that is a container finds what its own elements' comparison turns on.
+                  ...(known.collationC === undefined && call.kind !== 'cast'
+                    ? { collation: call.collation, collationDefault: call.collationDefault }
+                    : { collation: effectiveCollation }),
+                },
+                args,
                 scalarLines,
               )
-            })
-            const normalizedComparison = portableComparison(baseType, selected)
-            if (normalizedComparison) {
-              const name = fresh('array_comparison_value')
-              scalarLines.let(
-                name,
-                invoke(
-                  normalizedComparison,
-                  ...args.map((operand) => ownedOperand(operand)),
-                  ...(normalizedComparison === 'tsquery_order'
-                    ? [bool(executionContext.serverEncoding === 'UTF8')]
-                    : []),
-                ),
-              )
-              return { name, type: 'pg_catalog.int4' }
             }
-            return emitCall(
-              scope,
-              {
-                kind: scalar.kind as 'operator' | 'function',
-                signature: selected,
-                type: scalar.result,
-                collation: effectiveCollation,
-              },
-              args,
-              scalarLines,
-            )
-          }
-          if (scope.comparisonCollationInvalid && text) {
-            scalarLines.assign(result, invoke('record_invalid_collation'))
-          } else if (!deferred && scalar && selected) {
-            const compared = emitElement(selected, scalar)
-            scalarLines.assign(
-              result,
-              invoke(equality ? 'array_equality_step' : 'array_order_step', compared.name),
-            )
-          } else {
-            const eq = defaults.equality ? builtinCallable(defaults.equality) : null
-            const eqActual = eq?.kind === 'operator' ? builtinMetadata(eq.implementation) : eq
-            if (
-              !equality &&
-              !compositeProfile(arrayElementBaseType(elementType)) &&
-              actual?.kind === 'function' &&
-              actual.schema === 'pg_catalog' &&
-              selected &&
-              eq &&
-              defaults.equality &&
-              eqActual?.kind === 'function' &&
-              eqActual.strict &&
-              !eqActual.returnsSet &&
-              eqActual.volatility === 'i' &&
-              checkRustCallableNames().has(eqActual.rustName) &&
-              (!text || supportsTextCallableCollation(defaults.equality, effectiveCollation))
-            ) {
-              const compared = emitElement(defaults.equality, eq)
+            if (scope.comparisonCollationInvalid && text) {
+              scalarLines.assign(result, invoke('record_invalid_collation'))
+            } else if (!deferred && scalar && selected) {
+              const compared = emitElement(selected, scalar)
               scalarLines.assign(
                 result,
-                invoke('array_order_from_equality', compared.name, int(orderFlavor)),
+                invoke(equality ? 'array_equality_step' : 'array_order_step', compared.name),
               )
-            } else scalarLines.assign(result, invoke('int4_unresolved', int(orderFlavor)))
+            } else {
+              const eq = defaults.equality ? builtinCallable(defaults.equality) : null
+              const eqActual = eq?.kind === 'operator' ? builtinMetadata(eq.implementation) : eq
+              if (
+                !equality &&
+                !compositeProfile(arrayElementBaseType(elementType)) &&
+                actual?.kind === 'function' &&
+                actual.schema === 'pg_catalog' &&
+                selected &&
+                eq &&
+                defaults.equality &&
+                eqActual?.kind === 'function' &&
+                eqActual.strict &&
+                !eqActual.returnsSet &&
+                eqActual.volatility === 'i' &&
+                checkRustCallableNames().has(eqActual.rustName) &&
+                (!text || supportsTextCallableCollation(defaults.equality, effectiveCollation))
+              ) {
+                const compared = emitElement(defaults.equality, eq)
+                scalarLines.assign(
+                  result,
+                  invoke('array_order_from_equality', compared.name, int(orderFlavor)),
+                )
+              } else scalarLines.assign(result, invoke('int4_unresolved', int(orderFlavor)))
+            }
           }
+          const turnsOnCollation = (signature: string | null | undefined): boolean =>
+            !!signature &&
+            supportsTextCallableCollation(signature, callCollation(call, true)) !==
+              supportsTextCallableCollation(signature, callCollation(call, false))
+          if (jsonbOrdering) branchOnSetting('jsonbOrder', scalarLines, comparePair)
+          else if (
+            text &&
+            !scope.comparisonCollationInvalid &&
+            (turnsOnCollation(selected) || turnsOnCollation(defaults.equality))
+          )
+            branchOnSetting('collationC', scalarLines, comparePair)
+          else comparePair(scalarLines)
         }
         if (arrayBucket) {
           const prefix = rustValuePrefix(rustType(elementType))
           // width_bucket_array_fixed indexes the thresholds by the type's length: where it is no
           // multiple of the alignment, what it reads crosses the stored elements, whose bytes are
-          // in the server's order. Where the order is not declared, the search is made in each and
+          // in the server's order. Where the order is not known, the search is made in each and
           // its result is known where the two agree.
           const storage = builtinTypeResolution(arrayElementBaseType(elementType))
           const length = storage?.length ?? -1,
             alignment = { c: 1, s: 2, i: 4, d: 8 }[storage?.alignment ?? 'c']
-          const orders =
-            executionContext.nativeByteOrder !== undefined
-              ? [executionContext.nativeByteOrder === 'big' ? 2 : 1]
-              : length > 0 && length % alignment !== 0
-                ? [1, 2]
-                : [1]
-          const search = (order: number): string => {
+          const orders = length > 0 && length % alignment !== 0 ? byteOrders() : [int(1)]
+          const search = (order: OperandLike): string => {
             const needle = fresh('array_bucket_needle'),
               payload = fresh('array_bucket'),
               low = fresh('array_bucket_low'),
@@ -6455,7 +6608,7 @@ export function emitCheckRustEvaluator(
                 bool(available),
                 int(length),
                 int(alignment),
-                int(order),
+                order,
               ),
             )
             destination.declare(
@@ -6891,24 +7044,16 @@ export function emitCheckRustEvaluator(
           invoke(
             'name_from_text_context',
             argument,
-            int(executionContext.maxIdentifierBytes ?? -1),
-            bool(executionContext.serverEncoding === 'UTF8'),
+            setting('identifier_limit'),
+            setting('server_utf8'),
           ),
         )
         return { name: clipped, type: call.type }
       }
-      if (isIdentifierParseCallable(call.signature))
-        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+      if (isIdentifierParseCallable(call.signature)) arguments_.push(setting('server_utf8'))
       // Regex classes and case folding read the collation's ctype, which a C default ordering
       // does not fix: a C-ordered database can classify characters by C.UTF-8 or a locale.
-      if (arrayRegex)
-        arguments_.push(
-          bool(
-            call.kind !== 'cast' &&
-              (call.collation === 'C' ||
-                (call.collationDefault === true && executionContext.defaultCtype === 'C')),
-          ),
-        )
+      if (arrayRegex) arguments_.push(ctypeOf(call, 'setting_ctype_c'))
       if (jsonbConversion || jsonConversion || (builder && operands.length > 0)) {
         const scalarInput = (
           scope: LoweringScope,
@@ -6938,7 +7083,7 @@ export function emitCheckRustEvaluator(
               invoke(
                 rawJson ? 'json_record_input' : 'jsonb_record_input',
                 plan,
-                ...(rawJson ? [bool(executionContext.serverEncoding === 'UTF8')] : []),
+                ...(rawJson ? [setting('server_utf8')] : []),
               ),
             )
             return carrier
@@ -6996,13 +7141,7 @@ export function emitCheckRustEvaluator(
               (definition.jsonConversion === 'cast' && key === true))
           ) {
             const text = fresh('jsonb_enum_label')
-            const output = arrayElementOutput(
-              operand.type,
-              definition,
-              '',
-              operand.name,
-              executionContext,
-            )
+            const output = arrayElementOutput(operand.type, definition, '', operand.name, setting)
             lines.let(text, output.conversion)
             if (definition.jsonConversion === 'cast') {
               const input = fresh('jsonb_enum_key_input'),
@@ -7102,37 +7241,16 @@ export function emitCheckRustEvaluator(
             )
           const carrier = fresh('jsonb_input')
           const args: OperandLike[] = [ownedOperand(operand)]
-          if (
-            operand.type === 'pg_catalog.timestamptz' &&
-            executionContext.timeZone !== undefined
-          ) {
-            args.push(str(executionContext.timeZone))
-          }
-          if (operand.type === 'pg_catalog.money')
-            args.push(bool(moneyTextCLocale(executionContext)))
-          if (operand.type === 'pg_catalog."interval"')
-            args.push(int(intervalStyleCode(executionContext)))
-          if (operand.type === 'pg_catalog.bytea')
-            args.push(
-              int(
-                executionContext.byteaOutput === 'hex'
-                  ? 1
-                  : executionContext.byteaOutput === 'escape'
-                    ? 2
-                    : 0,
-              ),
-            )
-          if (operand.type === 'pg_catalog."json"' && !rawJson)
-            args.push(bool(executionContext.serverEncoding === 'UTF8'))
-          if (floatOutput)
-            args.push(
-              int(executionContext.extraFloatDigits ?? 0),
-              bool(executionContext.extraFloatDigits !== undefined),
-            )
+          if (operand.type === 'pg_catalog.timestamptz') args.push(setting('time_zone'))
+          if (operand.type === 'pg_catalog.money') args.push(setting('money_locale_c'))
+          if (operand.type === 'pg_catalog."interval"') args.push(setting('interval_style'))
+          if (operand.type === 'pg_catalog.bytea') args.push(setting('bytea_output'))
+          if (operand.type === 'pg_catalog."json"' && !rawJson) args.push(setting('server_utf8'))
+          if (floatOutput) args.push(setting('float_digits'), setting('float_digits_known'))
           if (['pg_catalog.float4', 'pg_catalog.float8'].includes(operand.type))
             args.push(rawJson ? bool(true) : keyOperand)
           const contextualHelper =
-            operand.type === 'pg_catalog.timestamptz' && executionContext.timeZone !== undefined
+            operand.type === 'pg_catalog.timestamptz'
               ? 'jsonb_input_from_timestamptz_context'
               : helper
           lines.let(carrier, invoke(contextualHelper, ...args))
@@ -7221,12 +7339,7 @@ export function emitCheckRustEvaluator(
             lines.let(compact, invoke('make_bool_value', bool(false)))
             lines.let(
               value,
-              invoke(
-                'json_array_input_value',
-                cursor,
-                compact,
-                bool(executionContext.serverEncoding === 'UTF8'),
-              ),
+              invoke('json_array_input_value', cursor, compact, setting('server_utf8')),
             )
             lines.let(carrier, invoke('json_array_value_input', ownedOperand(operand), value))
           } else {
@@ -7364,7 +7477,7 @@ export function emitCheckRustEvaluator(
               implementation.rustName,
               plan,
               ...(operands[1] ? [pretty] : []),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('server_utf8'),
             ),
           )
           callables.add(implementation.rustName)
@@ -7381,7 +7494,7 @@ export function emitCheckRustEvaluator(
               implementation.rustName,
               prepared,
               ...operands.slice(1).map((operand) => ownedOperand(operand)),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('server_utf8'),
             ),
           )
           callables.add(implementation.rustName)
@@ -7420,7 +7533,7 @@ export function emitCheckRustEvaluator(
           }
           arguments_ = [batch]
         } else if (!variadic) arguments_ = carriers
-        if (rawJson) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        if (rawJson) arguments_.push(setting('server_utf8'))
       }
       callables.add(implementation.rustName)
       const name = fresh('value')
@@ -7466,46 +7579,23 @@ export function emitCheckRustEvaluator(
                   : jsonExtraction
                     ? implementation.name + '_context'
                     : jsonpathExecution
-                      ? implementation.name.replace('jsonb_path_', 'jsonpath_') +
-                        (executionContext.timeZone === undefined &&
-                        executionContext.timeZoneAbbreviations !== 'Default' &&
-                        executionContext.timeLocale !== 'C' &&
-                        executionContext.regexCharacterProfile === undefined
-                          ? '_context'
-                          : '_session')
+                      ? implementation.name.replace('jsonb_path_', 'jsonpath_') + '_session'
                       : profiledCtype
                         ? regexProfiledName(implementation.rustName)
                         : implementation.rustName
-      if (characterContext) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
-      if (identifierQuote)
-        arguments_.push(
-          int(
-            executionContext.quoteAllIdentifiers === undefined
-              ? -1
-              : executionContext.quoteAllIdentifiers
-                ? 1
-                : 0,
-          ),
-        )
-      if (textSend) arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
-      if (jsonExtraction) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+      if (characterContext) arguments_.push(setting('server_utf8'))
+      if (identifierQuote) arguments_.push(setting('quote_identifiers'))
+      if (textSend) arguments_.push(setting('client_utf8'))
+      if (jsonExtraction) arguments_.push(setting('server_utf8'))
       // musl's trigonometry is fdlibm's, so a declared musl library also pins it down.
-      if (trigonometryContext(implementation))
-        arguments_.push(
-          bool(
-            executionContext.trigonometry === 'fdlibm' || executionContext.mathLibrary === 'musl',
-          ),
-        )
+      if (trigonometryContext(implementation)) arguments_.push(setting('fdlibm'))
       if (floatMathLibrary(implementation) || numericMathLibrary(implementation))
-        arguments_.push(bool(executionContext.mathLibrary === 'musl'))
+        arguments_.push(setting('musl'))
       for (const parameter of checkRustRuntimeParameters(implementation.rustName))
-        if (parameter === 'memcmp_musl')
-          arguments_.push(bool(executionContext.mathLibrary === 'musl'))
+        if (parameter === 'memcmp_musl') arguments_.push(setting('musl'))
         else if (parameter === 'sign_only') arguments_.push(bool(!valueCalls.has(call)))
-        else if (parameter === 'identifier_limit')
-          arguments_.push(int(executionContext.maxIdentifierBytes ?? -1))
-        else if (parameter === 'identifier_utf8')
-          arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        else if (parameter === 'identifier_limit') arguments_.push(setting('identifier_limit'))
+        else if (parameter === 'identifier_utf8') arguments_.push(setting('server_utf8'))
         else if (parameter === 'element_oid') {
           // The OID the catalog fixes for the built-in element type of the vector sent.
           const element = arrayLikeElementType(implementation.args[0])
@@ -7513,17 +7603,13 @@ export function emitCheckRustEvaluator(
             int((element === null ? null : builtinTypeResolution(element)?.oid) ?? -1, 'i64'),
           )
         }
-      if (profiledCtype && executionContext.regexCharacterProfile !== undefined) {
-        const ranges = fresh('regex_profile_ranges'),
-          cases = fresh('regex_profile_cases')
-        const declaration = regexCharacterProfileDeclaration(executionContext.regexCharacterProfile)
-        sharedDeclarations.set(declaration.name, declaration)
-        destination.let(ranges, invoke(`${declaration.name}_ranges`))
-        destination.let(cases, invoke(`${declaration.name}_cases`))
-        arguments_.push(bool(true), ranges, cases)
-      }
-      if (jsonbTextRenderingContext(implementation))
-        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+      if (profiledCtype)
+        arguments_.push(
+          derived('setting_profile_applies', setting('default_ctype'), setting('regex_ranges')),
+          profileFacts('regex_ranges', destination),
+          profileFacts('regex_cases', destination),
+        )
+      if (jsonbTextRenderingContext(implementation)) arguments_.push(setting('server_utf8'))
       if (
         implementation.schema === 'pg_catalog' &&
         ((['json_extract_path', 'json_extract_path_text'].includes(implementation.name) &&
@@ -7533,95 +7619,52 @@ export function emitCheckRustEvaluator(
           (implementation.name === 'json_strip_nulls' &&
             implementation.args.join(',') === 'pg_catalog."json",pg_catalog.bool'))
       )
-        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(setting('server_utf8'))
       if (jsonpathExecution)
         arguments_.push(
-          bool(executionContext.defaultCollation === 'C'),
-          bool(executionContext.serverEncoding === 'UTF8'),
-          int(
-            executionContext.defaultCtype === 'C'
-              ? 1
-              : executionContext.defaultCtype === 'C.UTF-8'
-                ? 2
-                : 0,
-          ),
+          setting('default_collation_c'),
+          setting('server_utf8'),
+          setting('default_ctype'),
         )
-      if (
-        jsonpathExecution &&
-        (executionContext.timeZone !== undefined ||
-          executionContext.timeZoneAbbreviations === 'Default' ||
-          executionContext.timeLocale === 'C' ||
-          executionContext.regexCharacterProfile !== undefined)
-      ) {
+      if (jsonpathExecution)
         arguments_.push(
-          str(executionContext.timeZone ?? ''),
-          bool(executionContext.timeZoneAbbreviations === 'Default'),
-          bool(executionContext.timeLocale === 'C'),
+          setting('time_zone'),
+          setting('zone_abbreviations'),
+          setting('time_locale_c'),
+          derived('setting_profile_supplied', setting('regex_ranges')),
+          profileFacts('regex_ranges', destination),
+          profileFacts('regex_cases', destination),
         )
-        const ranges = fresh('regex_profile_ranges'),
-          cases = fresh('regex_profile_cases')
-        const profile = executionContext.regexCharacterProfile
-        if (profile === undefined) {
-          destination.let(ranges, invoke('jsonpath_empty_regex_profile_facts'))
-          destination.let(cases, invoke('jsonpath_empty_regex_profile_facts'))
-        } else {
-          const declaration = regexCharacterProfileDeclaration(profile)
-          sharedDeclarations.set(declaration.name, declaration)
-          destination.let(ranges, invoke(`${declaration.name}_ranges`))
-          destination.let(cases, invoke(`${declaration.name}_cases`))
-        }
-        arguments_.push(bool(profile !== undefined), ranges, cases)
-      }
-      if (isMoneyNumericConversion(implementation))
-        arguments_.push(int(moneyContextFractionDigits(executionContext)))
+      if (isMoneyNumericConversion(implementation)) arguments_.push(setting('money_digits'))
       // The suffix must fit the server's identifier limit, clipped in the server's encoding.
       if (
         implementation.kind === 'function' &&
         implementation.schema === 'pg_catalog' &&
         implementation.name === 'nameconcatoid'
       )
-        arguments_.push(
-          int(executionContext.maxIdentifierBytes ?? -1),
-          bool(executionContext.serverEncoding === 'UTF8'),
-        )
+        arguments_.push(setting('identifier_limit'), setting('server_utf8'))
       if (isTemporalDatePart(implementation))
-        arguments_.push(
-          int(executionContext.maxIdentifierBytes ?? -1),
-          bool(executionContext.serverEncoding === 'UTF8'),
-        )
+        arguments_.push(setting('identifier_limit'), setting('server_utf8'))
       if (isTemporalTemplateParsing(implementation))
         arguments_.push(
-          str(executionContext.timeZone ?? ''),
-          bool(executionContext.timeLocale === 'C'),
+          setting('time_zone'),
+          setting('time_locale_c'),
           // Translated names match after lowercasing the input by the ctype, so only a C ctype
           // agrees with C on non-ASCII input.
-          bool(
-            call.kind !== 'cast' &&
-              (call.collation === 'C' ||
-                (call.collationDefault === true && executionContext.defaultCtype === 'C')),
-          ),
-          bool(executionContext.serverEncoding === 'UTF8'),
-          bool(executionContext.timeZoneAbbreviations === 'Default'),
+          ctypeOf(call, 'setting_ctype_c'),
+          setting('server_utf8'),
+          setting('zone_abbreviations'),
         )
       if (isNumberFormatting(implementation))
-        arguments_.push(
-          bool(executionContext.numericLocale === 'C'),
-          bool(executionContext.moneyLocale === 'C'),
-        )
+        arguments_.push(setting('numeric_locale_c'), setting('money_locale_c'))
       if (isTemporalTimestampFormatting(implementation)) {
         if (implementation.args[0] === 'pg_catalog.timestamptz')
-          arguments_.push(str(executionContext.timeZone ?? ''))
+          arguments_.push(setting('time_zone'))
         arguments_.push(
-          bool(executionContext.timeLocale === 'C'),
+          setting('time_locale_c'),
           // C time-locale names are ASCII, which C and C.UTF-8 ctypes case alike; other ctypes
           // can case ASCII differently.
-          bool(
-            call.kind !== 'cast' &&
-              (call.collation === 'C' ||
-                (call.collationDefault === true &&
-                  (executionContext.defaultCtype === 'C' ||
-                    executionContext.defaultCtype === 'C.UTF-8'))),
-          ),
+          ctypeOf(call, 'setting_ctype_ascii'),
         )
       }
 
@@ -7635,73 +7678,48 @@ export function emitCheckRustEvaluator(
           implementation.args[0] !== 'pg_catalog.timetz') ||
         (isTemporalInstantConstructor(implementation) && implementation.args.length !== 7)
       )
-        arguments_.push(str(executionContext.timeZone ?? ''))
+        arguments_.push(setting('time_zone'))
       if (
         isTemporalSessionTruncation(implementation) ||
         isTemporalSessionExtraction(implementation)
       )
-        arguments_.push(
-          str(executionContext.timeZone ?? ''),
-          int(executionContext.maxIdentifierBytes ?? -1),
-          bool(executionContext.serverEncoding === 'UTF8'),
-        )
+        arguments_.push(setting('time_zone'), setting('identifier_limit'), setting('server_utf8'))
       if (
         isTemporalExplicitZoneLookup(implementation) ||
         (isTemporalLocalTimezone(implementation) && implementation.args[0] === 'pg_catalog.timetz')
       )
         arguments_.push(
-          str(executionContext.timeZone ?? ''),
-          int(executionContext.maxIdentifierBytes ?? -1),
-          bool(executionContext.serverEncoding === 'UTF8'),
-          bool(executionContext.timeZoneAbbreviations === 'Default'),
+          setting('time_zone'),
+          setting('identifier_limit'),
+          setting('server_utf8'),
+          setting('zone_abbreviations'),
         )
-      if (xmlCast || xmlPredicate)
-        arguments_.push(
-          int(
-            executionContext.xmlOption === 'document'
-              ? 1
-              : executionContext.xmlOption === 'content'
-                ? 2
-                : 0,
-          ),
-        )
-      if (xmlCast) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
-      if (xmlSend) arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
-      if (jsonbSend) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
-      if (jsonSend || jsonbSend || jsonpathSend)
-        arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
-      if (tsqueryComparison || tsqueryRewrite)
-        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
-      if (tsvectorSend || tsquerySend)
-        arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
+      if (xmlCast || xmlPredicate) arguments_.push(setting('xml_option'))
+      if (xmlCast) arguments_.push(setting('server_utf8'))
+      if (xmlSend) arguments_.push(setting('client_utf8'))
+      if (jsonbSend) arguments_.push(setting('server_utf8'))
+      if (jsonSend || jsonbSend || jsonpathSend) arguments_.push(setting('client_utf8'))
+      if (tsqueryComparison || tsqueryRewrite) arguments_.push(setting('server_utf8'))
+      if (tsvectorSend || tsquerySend) arguments_.push(setting('client_utf8'))
       if (
         implementation.schema === 'pg_catalog' &&
         implementation.name === 'array_to_tsvector' &&
         implementation.args.join(',') === 'pg_catalog._text'
       )
-        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(setting('server_utf8'))
       if (isXmlXPathCallable(implementation))
         arguments_.push(
-          bool(executionContext.serverEncoding === 'UTF8'),
-          int(executionContext.xpathRecursionLimit ?? 0),
-          int(executionContext.extraFloatDigits ?? 0),
-          bool(executionContext.extraFloatDigits !== undefined),
-          str(executionContext.xpathPowerOfTenBits?.join('') ?? ''),
-          bool(executionContext.mathLibrary === 'musl'),
+          setting('server_utf8'),
+          setting('xpath_recursion'),
+          setting('float_digits'),
+          setting('float_digits_known'),
+          setting('xpath_power_bits'),
+          setting('musl'),
         )
       const hashContext = nativeHashContext(implementation)
       if (hashContext) {
-        arguments_.push(
-          int(
-            executionContext.nativeByteOrder === 'little'
-              ? 1
-              : executionContext.nativeByteOrder === 'big'
-                ? 2
-                : 0,
-          ),
-        )
-        if (hashContext === 'text')
-          arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(setting('native_byte_order'))
+        if (hashContext === 'text') arguments_.push(setting('server_utf8'))
       }
       if (diagnostics.enabled && !folded && isXmlXPathCallable(implementation)) {
         const args = [...arguments_]
@@ -7795,7 +7813,7 @@ export function emitCheckRustEvaluator(
         node.sourceEnum,
         element,
         scalar,
-        executionContext,
+        setting,
       )
       const lines = block()
       if (rendered.scalarRequired)
@@ -7808,16 +7826,13 @@ export function emitCheckRustEvaluator(
       ) {
         const value = fresh('array_io_json_value')
         converted = fresh('array_io_json_element')
-        lines.let(
-          value,
-          invoke('jsonb_to_json_context', scalar, bool(executionContext.serverEncoding === 'UTF8')),
-        )
+        lines.let(value, invoke('jsonb_to_json_context', scalar, setting('server_utf8')))
         lines.let(converted, invoke('array_element_from_json', value))
       } else {
         lines.let(
           event,
           node.sourceElementType === 'pg_catalog.jsonb'
-            ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
+            ? invoke('jsonb_text_context', scalar, setting('server_utf8'))
             : rendered.conversion,
         )
         converted = renderArrayInputElement(
@@ -7918,7 +7933,7 @@ export function emitCheckRustEvaluator(
             'append_array_conversion',
             builder,
             result,
-            bool(!rustScalarOwnCanFail(node.conversion, executionContext)),
+            cannotFail((context) => rustScalarOwnCanFail(node.conversion, context)),
           ),
         )
         body.assign(index, invoke('array_text_next_index', index))
@@ -8021,7 +8036,7 @@ export function emitCheckRustEvaluator(
         conversion = invoke('array_coercion_deferred', cloned(element))
       }
       const validity = fresh('array_cast_validity')
-      const alwaysValid = rustArrayCastAlwaysValid(node, executionContext)
+      const alwaysValid = rustArrayCastAlwaysValid(node)
       bindings.declare(builder, 'ArrayOutputPayload', initial)
       bindings.declare(index, 'Int4Value', first)
       bindings.loop(invoke('array_output_has_element', borrow(payload), index), (body) => {
@@ -8076,10 +8091,7 @@ export function emitCheckRustEvaluator(
         if (node.expression.preparation !== 'runtime') prepareOpaque(scope, flavor)
         return { name: bindValue(invoke('bool_unresolved', int(flavor))), type: 'pg_catalog.bool' }
       }
-      const outcome = emit(scope, node.expression)
-      bindings.append(outcome.block)
-      for (const input of outcome.inputs) used.add(input)
-      return { name: bindValue(invoke('bool_from_check', outcome.name)), type: 'pg_catalog.bool' }
+      return booleanOutcome(emit(scope, node.expression), bindings, used)
     }
     // A transaction's date or time is a value the database has where the node runs.
     if (node.kind === 'session-value')
@@ -8102,7 +8114,7 @@ export function emitCheckRustEvaluator(
           type: node.type,
         }
       if (compositeProfile(node.type)) {
-        const plan = compositePlanExpression(node.type, executionContext, bindValue)
+        const plan = compositePlanExpression(node.type, rangeComparison, bindValue)
         if (!plan)
           throw new UnsupportedCheckRustExpression(
             'Composite input requires captured field profiles',
@@ -8114,7 +8126,7 @@ export function emitCheckRustEvaluator(
       }
       const multirange = multirangeTypeProfile(node.type)
       if (multirange?.captured) {
-        const support = rangeProfileSupport(multirange, executionContext)
+        const support = rangeProfileSupport(multirange)
         return {
           name: bindValue(
             invoke(
@@ -8124,9 +8136,9 @@ export function emitCheckRustEvaluator(
               str(multirange.identity),
               str(multirange.subtype),
               int(arrayElementFamily(multirange.elementType)!),
-              int(support.comparison),
+              rangeComparison(support.comparison),
               int(support.canonical),
-              ...rangeDefinitionArguments(multirange, executionContext, bindValue),
+              ...rangeDefinitionArguments(multirange, rangeComparison, bindValue),
             ),
           ),
           type: node.type,
@@ -8148,7 +8160,7 @@ export function emitCheckRustEvaluator(
         }
       const range = rangeTypeProfile(node.type)
       if (range?.captured) {
-        const support = rangeProfileSupport(range, executionContext)
+        const support = rangeProfileSupport(range)
         return {
           name: bindValue(
             invoke(
@@ -8157,9 +8169,9 @@ export function emitCheckRustEvaluator(
               str(range.identity),
               str(range.subtype),
               int(arrayElementFamily(range.elementType)!),
-              int(support.comparison),
+              rangeComparison(support.comparison),
               int(support.canonical),
-              ...rangeDefinitionArguments(range, executionContext, bindValue),
+              ...rangeDefinitionArguments(range, rangeComparison, bindValue),
             ),
           ),
           type: node.type,
@@ -8183,7 +8195,7 @@ export function emitCheckRustEvaluator(
         ? compositeContainerProfile(node.type.slice(6))
         : null
       if (arrayComposite) {
-        const plan = compositePlanExpression(node.type.slice(6), executionContext, bindValue)
+        const plan = compositePlanExpression(node.type.slice(6), rangeComparison, bindValue)
         if (!plan)
           throw new UnsupportedCheckRustExpression(
             'Composite array input requires captured field profiles',
@@ -8215,9 +8227,9 @@ export function emitCheckRustEvaluator(
               int(arrayElementFamily(arrayMulti.elementType)!),
               ...(arrayMulti.captured
                 ? [
-                    int(rangeProfileSupport(arrayMulti, executionContext).comparison),
-                    int(rangeProfileSupport(arrayMulti, executionContext).canonical),
-                    ...rangeDefinitionArguments(arrayMulti, executionContext, bindValue),
+                    rangeComparison(rangeProfileSupport(arrayMulti).comparison),
+                    int(rangeProfileSupport(arrayMulti).canonical),
+                    ...rangeDefinitionArguments(arrayMulti, rangeComparison, bindValue),
                   ]
                 : []),
             ),
@@ -8240,9 +8252,9 @@ export function emitCheckRustEvaluator(
               int(arrayElementFamily(arrayRange.elementType)!),
               ...(arrayRange.captured
                 ? [
-                    int(rangeProfileSupport(arrayRange, executionContext).comparison),
-                    int(rangeProfileSupport(arrayRange, executionContext).canonical),
-                    ...rangeDefinitionArguments(arrayRange, executionContext, bindValue),
+                    rangeComparison(rangeProfileSupport(arrayRange).comparison),
+                    int(rangeProfileSupport(arrayRange).canonical),
+                    ...rangeDefinitionArguments(arrayRange, rangeComparison, bindValue),
                   ]
                 : []),
             ),
@@ -8328,11 +8340,7 @@ export function emitCheckRustEvaluator(
       if (operand.type === 'pg_catalog.money')
         return {
           name: bindValue(
-            invoke(
-              'money_to_text_context',
-              ownedOperand(operand),
-              bool(moneyTextCLocale(executionContext)),
-            ),
+            invoke('money_to_text_context', ownedOperand(operand), setting('money_locale_c')),
           ),
           type: node.type,
         }
@@ -8376,8 +8384,8 @@ export function emitCheckRustEvaluator(
             invoke(
               `geometry_${rustValuePrefix(rustType(operand.type))}_output_context`,
               ownedOperand(operand),
-              int(executionContext.extraFloatDigits ?? 0),
-              bool(executionContext.extraFloatDigits !== undefined),
+              setting('float_digits'),
+              setting('float_digits_known'),
             ),
           ),
         }
@@ -8388,8 +8396,8 @@ export function emitCheckRustEvaluator(
             invoke(
               `${rustValuePrefix(rustType(operand.type))}_output_context`,
               operand.name,
-              int(executionContext.extraFloatDigits ?? 0),
-              bool(executionContext.extraFloatDigits !== undefined),
+              setting('float_digits'),
+              setting('float_digits_known'),
             ),
           ),
         }
@@ -8400,7 +8408,7 @@ export function emitCheckRustEvaluator(
             invoke(
               `${operand.type === 'pg_catalog.date' ? 'date' : 'timestamp'}_output_context`,
               operand.name,
-              int(calendarOutputStyle(executionContext)),
+              setting('date_output'),
             ),
           ),
         }
@@ -8408,26 +8416,20 @@ export function emitCheckRustEvaluator(
         return {
           type: node.type,
           name: bindValue(
-            executionContext.timeZone === undefined
-              ? invoke('timestamptz_output_without_context', operand.name)
-              : invoke(
-                  'timestamptz_output_context',
-                  operand.name,
-                  int(calendarOutputStyle(executionContext)),
-                  str(executionContext.timeZone),
-                  bool(false),
-                ),
+            invoke(
+              'timestamptz_output_context',
+              operand.name,
+              setting('date_output'),
+              setting('time_zone'),
+              bool(false),
+            ),
           ),
         }
       if (operand.type === 'pg_catalog."interval"')
         return {
           type: node.type,
           name: bindValue(
-            invoke(
-              'interval_output_context',
-              ownedOperand(operand),
-              int(intervalStyleCode(executionContext)),
-            ),
+            invoke('interval_output_context', ownedOperand(operand), setting('interval_style')),
           ),
         }
       if (operand.type === 'pg_catalog.bytea')
@@ -8437,13 +8439,7 @@ export function emitCheckRustEvaluator(
             invoke(
               'bytea_output_context',
               ownedOperand(operand),
-              int(
-                executionContext.byteaOutput === 'hex'
-                  ? 1
-                  : executionContext.byteaOutput === 'escape'
-                    ? 2
-                    : 0,
-              ),
+              setting('bytea_output'),
               bool(true),
             ),
           ),
@@ -8628,11 +8624,7 @@ export function emitCheckRustEvaluator(
       if (operand.type === 'pg_catalog.jsonb')
         return {
           name: bindValue(
-            invoke(
-              'jsonb_text_context',
-              ownedOperand(operand),
-              bool(executionContext.serverEncoding === 'UTF8'),
-            ),
+            invoke('jsonb_text_context', ownedOperand(operand), setting('server_utf8')),
           ),
           type: node.type,
         }
@@ -8658,11 +8650,7 @@ export function emitCheckRustEvaluator(
         }
       return {
         name: bindValue(
-          invoke(
-            'tsquery_from_text_context',
-            ownedOperand(operand),
-            bool(executionContext.serverEncoding === 'UTF8'),
-          ),
+          invoke('tsquery_from_text_context', ownedOperand(operand), setting('server_utf8')),
         ),
         type: node.type,
       }
@@ -8678,7 +8666,7 @@ export function emitCheckRustEvaluator(
             ? 'tsvector_from_stored_text_context'
             : 'tsvector_from_text_context',
           ownedOperand(operand),
-          bool(executionContext.serverEncoding === 'UTF8'),
+          setting('server_utf8'),
         ),
       )
       return {
@@ -8693,8 +8681,8 @@ export function emitCheckRustEvaluator(
           invoke(
             'aclitem_from_text_context',
             ownedOperand(operand),
-            int(executionContext.maxIdentifierBytes ?? -1),
-            bool(executionContext.serverEncoding === 'UTF8'),
+            setting('identifier_limit'),
+            setting('server_utf8'),
           ),
         ),
         type: node.type,
@@ -8720,11 +8708,7 @@ export function emitCheckRustEvaluator(
             str(literals.map((literal) => literal.units).join('\0')),
             int(literals.length),
           )
-        : invoke(
-            'money_from_text_context',
-            ownedOperand(operand),
-            bool(moneyTextCLocale(executionContext)),
-          )
+        : invoke('money_from_text_context', ownedOperand(operand), setting('money_locale_c'))
       return { name: bindValue(value), type: node.type }
     }
     if (node.kind === 'text-to-xid') {
@@ -8821,11 +8805,7 @@ export function emitCheckRustEvaluator(
         const value = emitScalar(scope, node.operand.operand, bindings, used)
         return {
           name: bindValue(
-            invoke(
-              'jsonb_to_json_context',
-              ownedOperand(value),
-              bool(executionContext.serverEncoding === 'UTF8'),
-            ),
+            invoke('jsonb_to_json_context', ownedOperand(value), setting('server_utf8')),
           ),
           type: node.type,
         }
@@ -8843,7 +8823,7 @@ export function emitCheckRustEvaluator(
             invoke(
               'json_populate_jsonb',
               cloned(scope.jsonPopulateInput.input),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('server_utf8'),
             ),
           ),
           type: node.type,
@@ -8869,8 +8849,8 @@ export function emitCheckRustEvaluator(
             invoke(
               'jsonpath_from_text',
               ownedOperand(operand),
-              bool(executionContext.defaultCollation === 'C'),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('default_collation_c'),
+              setting('server_utf8'),
             ),
           ),
           type: node.type,
@@ -8879,11 +8859,7 @@ export function emitCheckRustEvaluator(
       return {
         name: bindValue(
           node.type === 'pg_catalog.jsonb'
-            ? invoke(
-                'jsonb_from_text_context',
-                ownedOperand(operand),
-                bool(executionContext.serverEncoding === 'UTF8'),
-              )
+            ? invoke('jsonb_from_text_context', ownedOperand(operand), setting('server_utf8'))
             : invoke('json_from_text', ownedOperand(operand)),
         ),
         type: node.type,
@@ -9060,9 +9036,9 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             'Custom range input requires its captured subtype conversion',
           )
-        const support = rangeProfileSupport(range, executionContext)
+        const support = rangeProfileSupport(range)
         const profile = bindValue(
-          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+          invoke('make_range_support', rangeComparison(support.comparison), int(support.canonical)),
         )
         const plan = bindValue(invoke('prepare_range_text', ownedOperand(operand)))
         const metadata = [
@@ -9080,7 +9056,7 @@ export function emitCheckRustEvaluator(
             : range.subtypeEnum
               ? '_defined'
               : '')
-        const definition = rangeDefinitionArguments(range, executionContext, bindValue)
+        const definition = rangeDefinitionArguments(range, rangeComparison, bindValue)
         const initialExpression = invoke(initialHelper, cloned(plan), ...metadata)
         const hasDefinition =
           range.subtypeEnum !== undefined || rangeContainerKind(range.elementType) !== null
@@ -9223,7 +9199,7 @@ export function emitCheckRustEvaluator(
             ownedOperand(operand),
             range,
             null,
-            executionContext,
+            setting,
             stored || scope.storedArrayInput ? 'stored' : constant ? 'constant' : 'input',
             failureOnly(scope, operand.name),
           ),
@@ -9335,9 +9311,9 @@ export function emitCheckRustEvaluator(
         )
         body.assign(cursor, invoke('append_multirange_text', cursor, ownedOperand(member)))
         bindings.loop(invoke('multirange_text_has_member', borrow(cursor)), body)
-        const support = rangeProfileSupport(multirange, executionContext)
+        const support = rangeProfileSupport(multirange)
         const profile = bindValue(
-          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+          invoke('make_range_support', rangeComparison(support.comparison), int(support.canonical)),
         )
         return {
           name: bindValue(
@@ -9360,7 +9336,7 @@ export function emitCheckRustEvaluator(
             ownedOperand(operand),
             multirange,
             multirange.multirange,
-            executionContext,
+            setting,
             stored || scope.storedArrayInput ? 'stored' : constant ? 'constant' : 'input',
             failureOnly(scope, operand.name),
           ),
@@ -9543,7 +9519,7 @@ export function emitCheckRustEvaluator(
                 ownedOperand(operand),
                 int(node.inputModifier),
                 bool(node.type === 'pg_catalog.varbit'),
-                bool(executionContext.serverEncoding === 'UTF8'),
+                setting('server_utf8'),
               ),
         ),
         type: node.type,
@@ -9641,7 +9617,7 @@ export function emitCheckRustEvaluator(
               ownedOperand(operand),
               firstFields,
               lastFields,
-              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
+              scope.storedArrayInput ? int(0) : setting('interval_style'),
             ),
           ),
           type: node.type,
@@ -9666,7 +9642,7 @@ export function emitCheckRustEvaluator(
               'interval_from_text_fields_context',
               ownedOperand(operand),
               fields,
-              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
+              scope.storedArrayInput ? int(0) : setting('interval_style'),
             ),
           ),
           type: node.type,
@@ -9683,7 +9659,7 @@ export function emitCheckRustEvaluator(
             calendarTextInput(
               node.type,
               ownedOperand(operand),
-              executionContext,
+              setting,
               scope.storedArrayInput,
               failureOnly(scope, operand.name),
             ),
@@ -9814,14 +9790,8 @@ export function emitCheckRustEvaluator(
               : invoke(
                   'xml_from_text_context',
                   text,
-                  int(
-                    executionContext.xmlOption === 'document'
-                      ? 1
-                      : executionContext.xmlOption === 'content'
-                        ? 2
-                        : 0,
-                  ),
-                  bool(executionContext.serverEncoding === 'UTF8'),
+                  setting('xml_option'),
+                  setting('server_utf8'),
                 ),
           ),
           type: value.type,
@@ -9881,8 +9851,8 @@ export function emitCheckRustEvaluator(
         // the session's zone and its date order only where the reading without them is undecided.
         if (temporalLiteralNeedsZones(prefix, value.value)) {
           const text = bindValue(invoke('make_text_value', str(value.value))),
-            dateOrder = int(scope.storedArrayInput ? 0 : dateStyleOrderCode(executionContext)),
-            zone = str((scope.storedArrayInput ? undefined : executionContext.timeZone) ?? '')
+            dateOrder = scope.storedArrayInput ? int(0) : setting('date_order'),
+            zone = scope.storedArrayInput ? str('') : setting('time_zone')
           const read =
             prefix === 'time' || prefix === 'timetz'
               ? invoke(`${prefix}_from_constant_text_zone`, text, zone)
@@ -9949,13 +9919,7 @@ export function emitCheckRustEvaluator(
           )
         const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bindValue(
-            invoke(
-              'tsquery_from_text_context',
-              text,
-              bool(executionContext.serverEncoding === 'UTF8'),
-            ),
-          ),
+          name: bindValue(invoke('tsquery_from_text_context', text, setting('server_utf8'))),
           type: value.type,
         }
       }
@@ -9994,7 +9958,7 @@ export function emitCheckRustEvaluator(
             storage.lexemeCount > 1048575)
         )
           throw new UnsupportedCheckRustExpression('Invalid stored tsvector size metadata')
-        const utf8 = bool(executionContext.serverEncoding === 'UTF8')
+        const utf8 = setting('server_utf8')
         return {
           name: bindValue(
             storage
@@ -10040,8 +10004,8 @@ export function emitCheckRustEvaluator(
             invoke(
               'aclitem_from_text_context',
               text,
-              int(executionContext.maxIdentifierBytes ?? -1),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('identifier_limit'),
+              setting('server_utf8'),
             ),
           ),
           type: value.type,
@@ -10056,9 +10020,7 @@ export function emitCheckRustEvaluator(
           }
         const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bindValue(
-            invoke('money_from_text_context', text, bool(moneyTextCLocale(executionContext))),
-          ),
+          name: bindValue(invoke('money_from_text_context', text, setting('money_locale_c'))),
           type: value.type,
         }
       }
@@ -10084,8 +10046,8 @@ export function emitCheckRustEvaluator(
             invoke(
               'name_from_text_context',
               text,
-              int(executionContext.maxIdentifierBytes ?? -1),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('identifier_limit'),
+              setting('server_utf8'),
             ),
           ),
           type: value.type,
@@ -10161,8 +10123,8 @@ export function emitCheckRustEvaluator(
             invoke(
               'jsonpath_from_text',
               text,
-              bool(executionContext.defaultCollation === 'C'),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              setting('default_collation_c'),
+              setting('server_utf8'),
             ),
           ),
           type: value.type,
@@ -10172,13 +10134,7 @@ export function emitCheckRustEvaluator(
         if (value.value === null) return { name: bindValue(invoke('jsonb_null')), type: value.type }
         const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bindValue(
-            invoke(
-              'jsonb_from_text_context',
-              text,
-              bool(executionContext.serverEncoding === 'UTF8'),
-            ),
-          ),
+          name: bindValue(invoke('jsonb_from_text_context', text, setting('server_utf8'))),
           type: value.type,
         }
       }
@@ -10459,7 +10415,7 @@ export function emitCheckRustEvaluator(
             cloned(populateScope.input),
             str(profile.identity),
             int(definition.fields.length),
-            bool(executionContext.serverEncoding === 'UTF8'),
+            setting('server_utf8'),
           ),
         )
         const state = renderJsonPopulateFields(
@@ -10727,13 +10683,7 @@ export function emitCheckRustEvaluator(
                   outputFunction: physical.output ?? undefined,
                 }
               : undefined
-          const conversion = arrayElementOutput(
-            fieldType,
-            enumDefinition,
-            cell,
-            scalar,
-            executionContext,
-          )
+          const conversion = arrayElementOutput(fieldType, enumDefinition, cell, scalar, setting)
           if (
             physical.output !==
             (enumDefinition?.outputFunction ??
@@ -10747,11 +10697,7 @@ export function emitCheckRustEvaluator(
             lines.let(scalar, invoke(`array_element_to_${conversion.prefix}`, cell))
           result =
             fieldType === 'pg_catalog.jsonb'
-              ? invoke(
-                  'jsonb_text_context',
-                  scalar,
-                  bool(executionContext.serverEncoding === 'UTF8'),
-                )
+              ? invoke('jsonb_text_context', scalar, setting('server_utf8'))
               : conversion.conversion
         }
         const value = fresh('record_output_field')
@@ -10948,13 +10894,22 @@ export function emitCheckRustEvaluator(
         }
       }
       const operand = emitPreparedOperand(scope, node.operand, bindings, used)
+      // Whether a value is NULL is unknown for the value's own reason, where that is tracked.
+      const nullTested = (name: string, from: string): void => {
+        if (!diagnostics.tracks(from)) return
+        const value = { name, type: 'pg_catalog.bool' }
+        diagnostics.set(name, diagnostics.filtered(value, diagnostics.reference(from), bindings))
+      }
       const kind = rustType(operand.type)
       const helper = rustValuePrefix(kind) + '_is_null'
       const result = bindValue(invoke(helper, ownedOperand(operand)))
-      return {
-        name: node.negated ? bindValue(invoke('bool_not_value', result)) : result,
-        type: 'pg_catalog.bool',
+      if (!node.negated) {
+        nullTested(result, operand.name)
+        return { name: result, type: 'pg_catalog.bool' }
       }
+      const present = bindValue(invoke('bool_not_value', result))
+      nullTested(present, operand.name)
+      return { name: present, type: 'pg_catalog.bool' }
     }
     if (node.kind === 'call') {
       // A comparator's result compared with zero is read for its sign alone, as tuple routing
@@ -11046,7 +11001,7 @@ export function emitCheckRustEvaluator(
               ownedOperand(operand),
               fields,
               modifier.name,
-              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
+              scope.storedArrayInput ? int(0) : setting('interval_style'),
             ),
           ),
           type: 'pg_catalog."interval"',
@@ -11168,20 +11123,15 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'boolean-logic') {
-      const outcome = emit(scope, {
-        kind: 'eval-boolean-logic',
-        operation: node.operation,
-        operands: node.operands.map((expression) => ({ kind: 'eval-scalar', expression })),
-      })
-      bindings.append(outcome.block)
-      for (const input of outcome.inputs) used.add(input)
-      const result = { name: bindValue(invoke('bool_from_check', outcome.name)), type: node.type }
-      if (diagnostics.enabled)
-        diagnostics.set(
-          result.name,
-          diagnostics.filtered(result, diagnostics.reference(outcome.name), bindings),
-        )
-      return result
+      return booleanOutcome(
+        emit(scope, {
+          kind: 'eval-boolean-logic',
+          operation: node.operation,
+          operands: node.operands.map((expression) => ({ kind: 'eval-scalar', expression })),
+        }),
+        bindings,
+        used,
+      )
     }
     if (node.kind === 'distinct') {
       const operands = node.operands.map((operand) =>
@@ -11306,10 +11256,12 @@ export function emitCheckRustEvaluator(
         invoke('array_quantifier_cell', cellNull, bool(metadata.strict)),
       )
       const comparisonLines = block()
-      const safe = !rustCallCanFail(
-        node.comparison,
-        [subject.type, arrayElementBaseType(node.elementType)],
-        executionContext,
+      const safe = cannotFail((context) =>
+        rustCallCanFail(
+          node.comparison,
+          [subject.type, arrayElementBaseType(node.elementType)],
+          context,
+        ),
       )
       const comparisonScope = { ...scope, validity }
       try {
@@ -11320,11 +11272,7 @@ export function emitCheckRustEvaluator(
           )
         const compared = emitCall(
           comparisonScope,
-          node.comparison.kind !== 'cast' &&
-            node.comparison.collationDefault &&
-            executionContext.defaultCollation === 'C'
-            ? { ...node.comparison, collation: 'C' }
-            : node.comparison,
+          node.comparison,
           [subject, { name: value, type: arrayElementBaseType(node.elementType) }],
           comparisonLines,
         )
@@ -11339,14 +11287,7 @@ export function emitCheckRustEvaluator(
       body.assign(result, invoke('array_quantifier_step', result, pair, bool(node.any)))
       body.assign(index, invoke('array_text_next_index', index))
       bindings.loop(
-        invoke(
-          'array_quantifier_continues',
-          borrow(payload),
-          index,
-          result,
-          bool(node.any),
-          bool(safe),
-        ),
+        invoke('array_quantifier_continues', borrow(payload), index, result, bool(node.any), safe),
         body,
       )
       if (outer && !scope.preparing) {
@@ -11816,7 +11757,7 @@ export function emitCheckRustEvaluator(
       // The sets the server may stop reading after their first row, each with whether a row of
       // it has passed the filter and been fed on.
       const pasts = new Map<RowSet, string>()
-      const chosen = executionContext.rowOrder === 'sorted'
+      const chosen = rowOrder === 'sorted'
       // Whether the consumer reads the order the rows reach it in: an array holds it, ANY and
       // ALL stop at the row that decides, and a limit passes on the rows it reaches first, all
       // but under EXISTS, which passes on as many rows whatever their order.
@@ -12597,7 +12538,7 @@ export function emitCheckRustEvaluator(
         const distinct = order!.distinct
         const on = distinct?.on
         const open: Call[] = []
-        if (executionContext.rowOrder !== 'sorted') {
+        if (rowOrder !== 'sorted') {
           if (on !== undefined) {
             if (node.sublink !== 'exists')
               open.push(
@@ -12780,6 +12721,7 @@ export function emitCheckRustEvaluator(
         if (condition.type !== 'pg_catalog.bool')
           throw new UnsupportedCheckRustExpression('CASE guard must return bool')
         const guard = lines.bind('case_guard', invoke('check_from_bool', condition.name))
+        diagnostics.follow(guard, condition.name)
         const selectedLines = block()
         const selectedPreparation = capturePreparation(scope, (scope) =>
           emitScalar(scope, branch.then, selectedLines, used),
@@ -12855,6 +12797,25 @@ export function emitCheckRustEvaluator(
   }
 
   type Emitted = { block: Block; name: string; inputs: Set<string> }
+  // A CHECK's outcome read as a boolean value, unknown for the outcome's own reason.
+  const booleanOutcome = (
+    outcome: Emitted,
+    bindings: Block,
+    used: Set<string>,
+  ): { name: string; type: string } => {
+    bindings.append(outcome.block)
+    for (const input of outcome.inputs) used.add(input)
+    const result = {
+      name: bindings.bind('value', invoke('bool_from_check', outcome.name)),
+      type: 'pg_catalog.bool',
+    }
+    if (diagnostics.enabled)
+      diagnostics.set(
+        result.name,
+        diagnostics.filtered(result, diagnostics.reference(outcome.name), bindings),
+      )
+    return result
+  }
   const emit = (scope: LoweringScope, node: EvalBoolExpression): Emitted => {
     const value = emitWithValidity(
       scope.validity !== null && constantCheckExpression(node)
@@ -13139,6 +13100,22 @@ export function emitCheckRustEvaluator(
     )
   }
 
+  // An entry of a body: what the body derives from settings comes first, and the entry takes the
+  // settings either names after its inputs.
+  const settingsOf = (
+    body: Block,
+    tail: Value,
+  ): { statements: RustStatement[]; settings: SettingName[] } => {
+    let statements = usedStatements(body.statements(), tail)
+    // A derived value is bound after those it is itself derived from.
+    for (const { name, value } of [...derivedSettings.values()].reverse())
+      if (usedNames(statements, tail).has(name))
+        statements = [...blockOf((line) => line.let(name, value)).statements(), ...statements]
+    const names = usedNames(statements, tail)
+    return { statements, settings: settingNames.filter((name) => names.has(settingBinding(name))) }
+  }
+  const settingParameters = (names: readonly SettingName[]) =>
+    names.map((name) => ({ name: settingBinding(name), type: settingParameter(name).type }))
   const entryParameters = (names: ReadonlySet<string>): { name: string; type: string }[] =>
     ordered(names).map((item) => ({ name: item.rustName, type: item.rustType }))
   const validityStart = fresh('expression_validity_start')
@@ -13225,13 +13202,9 @@ export function emitCheckRustEvaluator(
       body.declare(resultName, valueType, result.name)
       settle(body)
     }
-    const entry = entryFunction(
-      entryName,
-      entryParameters(used),
-      valueType,
-      body.statements(),
-      resultName,
-    )
+    const { statements, settings } = settingsOf(body, resultName)
+    const parameters = [...entryParameters(used), ...settingParameters(settings)]
+    const entry = entryFunction(entryName, parameters, valueType, statements, resultName)
     // The same evaluation again, answering with the requirement code of an unknown value, as a
     // CHECK's diagnostic entry answers for an unknown outcome.
     const requirementItems: RustFunction[] = []
@@ -13244,13 +13217,17 @@ export function emitCheckRustEvaluator(
         bindingReason(requirement),
         detail,
       )
+      const tail = reasonOperand(finished)
+      const explained = settingsOf(detail, tail)
+      if (explained.settings.some((name) => !settings.includes(name)))
+        throw new Error('A requirement turns on a setting its value does not read')
       requirementItems.push(
         entryFunction(
           valueEntry.requirementEntryName,
-          entryParameters(used),
+          parameters,
           'i32',
-          detail.statements(),
-          reasonOperand(finished),
+          explained.statements,
+          tail,
         ),
       )
     }
@@ -13260,6 +13237,7 @@ export function emitCheckRustEvaluator(
       entryName,
       ...(requirementItems.length ? { requirementEntryName: valueEntry.requirementEntryName } : {}),
       inputs: ordered(used),
+      settings,
       callables: [...callables],
       requiresRegex,
     }
@@ -13341,9 +13319,9 @@ export function emitCheckRustEvaluator(
     lines = body
   }
   const diagnosticEntryName = diagnostics.enabled ? entryNames.diagnostic : undefined
-  const parameters = entryParameters(emitted.inputs)
-  const argumentNames = ordered(emitted.inputs).map((item) => item.rustName)
   const items: RustFunction[] = []
+  const entered = entryParameters(emitted.inputs)
+  let settings: SettingName[]
   if (diagnosticEntryName) {
     const finished = fresh('final_requirement')
     const detail = block()
@@ -13357,8 +13335,12 @@ export function emitCheckRustEvaluator(
       finished,
       invoke('check_requirement_for_outcome', resultName, reasonOperand(entryRequirement)),
     )
+    const tail = invoke('make_check_evaluation_result', resultName, finished)
+    const explained = settingsOf(detail, tail)
+    settings = explained.settings
+    const parameters = [...entered, ...settingParameters(settings)]
     const wrapper = block()
-    wrapper.let('result', invoke(diagnosticEntryName, ...argumentNames))
+    wrapper.let('result', invoke(diagnosticEntryName, ...parameters.map((item) => item.name)))
     items.push(
       entryFunction(
         entryName,
@@ -13371,16 +13353,28 @@ export function emitCheckRustEvaluator(
         diagnosticEntryName,
         parameters,
         'CheckEvaluationResult',
-        detail.statements(),
-        invoke('make_check_evaluation_result', resultName, finished),
+        explained.statements,
+        tail,
       ),
     )
-  } else
-    items.push(entryFunction(entryName, parameters, 'CheckOutcome', lines.statements(), resultName))
+  } else {
+    const evaluated = settingsOf(lines, resultName)
+    settings = evaluated.settings
+    items.push(
+      entryFunction(
+        entryName,
+        [...entered, ...settingParameters(settings)],
+        'CheckOutcome',
+        evaluated.statements,
+        resultName,
+      ),
+    )
+  }
   const valueItems: RustFunction[] = []
   if (value) {
+    const parameters = [...entered, ...settingParameters(settings)]
     const wrapper = block()
-    wrapper.let('outcome', invoke(entryName, ...argumentNames))
+    wrapper.let('outcome', invoke(entryName, ...parameters.map((item) => item.name)))
     valueItems.push(
       entryFunction(
         value.entryName,
@@ -13397,6 +13391,7 @@ export function emitCheckRustEvaluator(
     entryName: value?.entryName ?? entryName,
     ...(diagnosticEntryName ? { diagnosticEntryName } : {}),
     inputs: ordered(emitted.inputs),
+    settings,
     callables: [...callables],
     requiresRegex,
   }

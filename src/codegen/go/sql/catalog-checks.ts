@@ -3,7 +3,11 @@ import {
   compositeContainerProfile,
 } from '../../../sql-semantics/composite-profiles.js'
 import { compositeNodes } from '../../shared/check-composite-types.js'
-import { multirangeTypeProfile, rangeTypeProfile } from '../../../sql-semantics/range-profiles.js'
+import {
+  firstSettingRangeComparison,
+  multirangeTypeProfile,
+  rangeTypeProfile,
+} from '../../../sql-semantics/range-profiles.js'
 import {
   arrayElementFamily,
   arrayRangeProfile,
@@ -59,6 +63,13 @@ import {
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
+import {
+  rangeComparisonSettings,
+  settingArguments,
+  settingConstant,
+  settingNames,
+  type SettingName,
+} from '../../shared/check-settings.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import {
   checkRustCallableNames,
@@ -694,6 +705,20 @@ export function renderGoSchemaCheckArtifacts(
   )
   if (rustGroup.source && !rustImportPath)
     throw new Error('Go Rust CHECK module requires an import path')
+  // The declared settings, which each check is passed those it reads of as arguments.
+  const passedSettings = new Set<SettingName>()
+  const settingReferences = (names: readonly SettingName[]): GoExpression[] =>
+    names.map((name) => {
+      passedSettings.add(name)
+      return go.ident(settingConstant(name))
+    })
+  const comparisonCode = (code: number): GoExpression =>
+    code < firstSettingRangeComparison
+      ? go.number(code)
+      : go.call(go.selector(go.ident('checkruntime'), 'SettingRangeComparison'), [
+          go.number(code),
+          ...settingReferences(rangeComparisonSettings),
+        ])
   const boundProfileNode = (
     node: NonNullable<ReturnType<typeof rangeBoundProfiles>>[number],
   ): GoExpression => {
@@ -707,7 +732,10 @@ export function renderGoSchemaCheckArtifacts(
     const { fields = [], ...values } = node
     return go.composite(rt('RangeBoundProfile'), [
       ...Object.entries(values).map(([key, value]) =>
-        go.keyValue(key[0]!.toUpperCase() + key.slice(1), scalar(value)),
+        go.keyValue(
+          key[0]!.toUpperCase() + key.slice(1),
+          key === 'comparison' ? comparisonCode(node.comparison) : scalar(value),
+        ),
       ),
       go.keyValue(
         'Fields',
@@ -730,7 +758,7 @@ export function renderGoSchemaCheckArtifacts(
       rangeTypeProfile(type) ??
       multirangeTypeProfile(type) ??
       (type.startsWith('array:') ? (arrayRangeProfile(type) ?? arrayMultirangeProfile(type)) : null)
-    const nodes = profile ? rangeBoundProfiles(profile, config.sql.codegen?.checks) : []
+    const nodes = profile ? rangeBoundProfiles(profile) : []
     if (!nodes) throw new Error('Missing compiled array-bound range context')
     const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
     const records = nodes.map(boundProfileNode)
@@ -739,7 +767,7 @@ export function renderGoSchemaCheckArtifacts(
     ])
   }
   const compositeContext = (type: string): GoExpression => {
-    const nodes = compositeNodes(type, config.sql.codegen?.checks)
+    const nodes = compositeNodes(type)
     if (!nodes) throw new Error('Missing composite field context')
     const rt = (name: string) => go.selector(go.ident('checkruntime'), name)
     const bounds = (values: (typeof nodes)[number]['boundProfile']) =>
@@ -780,6 +808,19 @@ export function renderGoSchemaCheckArtifacts(
       ),
     ])
   }
+  const settingDeclarations = (): GoDeclaration[] => {
+    const passed = settingNames.filter((name) => passedSettings.has(name))
+    return settingArguments(passed, config.sql.codegen?.checks).map((value, index) => ({
+      kind: 'const',
+      name: settingConstant(passed[index]!),
+      expression:
+        typeof value === 'string'
+          ? go.string(value)
+          : typeof value === 'number'
+            ? go.number(value)
+            : go.ident(String(value)),
+    }))
+  }
   let rustIndex = 0
   const row = go.ident('row')
   const inputHelpers = new Set<string>()
@@ -790,6 +831,8 @@ export function renderGoSchemaCheckArtifacts(
   const containers = rustGroup.source
     ? createGoCheckPublicContainers({
         context: config.sql.codegen?.checks,
+        comparisonCode,
+        setting: (name) => settingReferences([name])[0]!,
         domains,
         enums: catalog.enums,
         regex: rustGroup.requiresRegex,
@@ -1417,7 +1460,7 @@ export function renderGoSchemaCheckArtifacts(
           ? [
               go.string(enumDefinition?.values.join('\0') ?? ''),
               go.number(enumDefinition?.values.length ?? -1),
-              ...(rangeBoundProfiles((range ?? multirange)!, config.sql.codegen?.checks)?.length
+              ...(rangeBoundProfiles((range ?? multirange)!)?.length
                 ? [boundContext(item.type)]
                 : []),
             ]
@@ -1717,7 +1760,7 @@ export function renderGoSchemaCheckArtifacts(
                   part.toUpperCase(),
                 ),
               ),
-              arguments_,
+              [...arguments_, ...settingReferences(prepared.settings)],
             )
           const adapter = prepared.diagnosticEntryName ? 'checkRustEvaluation' : 'checkRustEvaluate'
           rustInputAdapters.add(adapter)
@@ -1748,7 +1791,7 @@ export function renderGoSchemaCheckArtifacts(
                     (_, _separator, part: string) => part.toUpperCase(),
                   ),
                 ),
-                [],
+                settingReferences(prepared.planning.settings),
               )
               const planBody: GoStatement[] = []
               if (group.kind === 'table' && prepared.inputs.length > 0) {
@@ -3017,7 +3060,7 @@ ${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusal
 ${parameterReads || publicConverters.has('checkPublicTextValue') || rustGroup.source ? goTextEncodingSource : ''}
 ${parameterReads ? goParameterTextSource : ''}
 ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
-    declarations: checkDeclarations,
+    declarations: [...settingDeclarations(), ...checkDeclarations],
   })
   return {
     checks,

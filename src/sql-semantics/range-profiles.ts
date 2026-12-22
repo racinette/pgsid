@@ -722,10 +722,12 @@ export function rangeTypeInput(type: string): string | null {
   return rangeTypeProfile(type)?.input ?? multirangeTypeProfile(type)?.multirangeInput ?? null
 }
 
-export function rangeProfileSupport(
-  profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
-): {
+// Comparison codes from here on name what the catalog fixes of a comparison that also turns on
+// the server's encoding or on the database's default collation; the evaluator gives the comparison
+// each comes to under the settings it is given.
+export const firstSettingRangeComparison = 1000
+
+export function rangeProfileSupport(profile: RangeProfile): {
   comparison: number
   canonical: number
 } {
@@ -754,14 +756,19 @@ export function rangeProfileSupport(
               : profile.subtypeEnum
                 ? 'pg_catalog.anyenum'
                 : profile.elementType,
-          )?.comparator) &&
-    (kind !== 12 || (context.defaultCollation === 'C' && context.serverEncoding === 'UTF8')) &&
-    (kind !== 8 ||
-      (context.serverEncoding === 'UTF8' &&
-        (profile.collationIsC === true ||
-          (profile.collationIsDefault === true && context.defaultCollation === 'C'))))
+          )?.comparator)
       ? kind
       : 0
+  // Text compares where its collation is known to be C: 1 where the catalog names it, 2 where it
+  // is the database's default, and 0 for any other, which no setting tells.
+  const collated =
+    kind !== 8 || comparison !== 8
+      ? 0
+      : profile.collationIsC === true
+        ? 1
+        : profile.collationIsDefault === true
+          ? 2
+          : 0
   const canonical =
     profile.canonical === null
       ? 1
@@ -784,14 +791,12 @@ export function rangeProfileSupport(
                 : 0
   return {
     comparison:
-      kind === 48 && comparison === 48 && context.serverEncoding === 'UTF8'
-        ? 148
+      kind === 48 && comparison === 48
+        ? 1048
         : kind === 12
-          ? context.serverEncoding === 'UTF8'
-            ? comparison === 12
-              ? 12
-              : 120
-            : 0
+          ? comparison === 12
+            ? 1012
+            : 1112
           : aliasMode
             ? (comparison === 33 ? 330 : 300) + aliasMode
             : profile.elementType === 'pg_catalog.cidr'
@@ -799,16 +804,14 @@ export function rangeProfileSupport(
                 ? 113
                 : 100
               : profile.elementType === 'pg_catalog.bpchar'
-                ? comparison === 8
-                  ? 108
-                  : 0
+                ? [0, 1108, 1109][collated]!
                 : profile.elementType === 'pg_catalog.name'
-                  ? comparison === 8
-                    ? 208
-                    : 200
+                  ? [200, 1208, 1209][collated]!
                   : oidVector
                     ? 441
-                    : comparison,
+                    : kind === 8
+                      ? [0, 1008, 1009][collated]!
+                      : comparison,
     canonical,
   }
 }

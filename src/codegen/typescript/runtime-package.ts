@@ -7,6 +7,9 @@ export const typescriptRuntimePackage = '@pgsid/runtime'
 // Query support: the driver adapters, the result and error types, and the JSON container.
 export const typescriptQueryableModule = `${typescriptRuntimePackage}/queryable`
 
+// Contexts, which hold the settings a function reads.
+export const typescriptContextModule = `${typescriptRuntimePackage}/context`
+
 // The numeric value.
 export const typescriptNumericModule = `${typescriptRuntimePackage}/numeric`
 

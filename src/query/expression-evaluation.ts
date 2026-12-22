@@ -1,12 +1,15 @@
+import { settingArguments, type SettingArgument } from '../codegen/shared/check-settings.js'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import type { Node } from 'libpg-query'
+import { settingsDecide } from '../codegen/shared/check-atom-support.js'
 import { checkEvaluatorRuntime } from '../codegen/shared/check-evaluator-assets.js'
 import { checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
+import { rustCallCanFail } from '../codegen/shared/check-rust-validity.js'
 import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js'
 import {
-  prepareCheckRustGroup,
+  prepareCheckRustGroupParts,
   prepareCheckRustValueGroup,
 } from '../codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
@@ -17,6 +20,7 @@ import {
 import { builtinCallable, builtinMetadata } from '../postgres/builtins/inventory.js'
 import { bindCatalogValue, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import type { DomainInfo } from '../catalog/types.js'
 import {
   catalogSimplificationFacts,
@@ -29,6 +33,7 @@ import {
   type Simplification,
   type SimplificationFacts,
   type Simplified,
+  parsedLiteral,
 } from '../sql-semantics/expression-simplification.js'
 import { createEvaluatorEngine, type EvaluatorEngine, type Supposed } from './constant-engine.js'
 import {
@@ -38,10 +43,13 @@ import {
 import {
   closedBound,
   computedByPart,
+  computedFirst,
   evaluatedExpression,
+  fit,
   plannedExpression,
   raising,
   type PlannedExpression,
+  typedNull,
 } from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
@@ -97,30 +105,36 @@ const tagOf = (node: object): string | undefined => {
 
 type ArrayData = { elements: { kind: string; value?: unknown }[] }
 
+// Whether the condition holds of every callable an expression calls, each given by its signature.
+const everyCall = (
+  expression: EvalBoolExpression,
+  holds: (signature: string) => boolean,
+): boolean => {
+  const visit = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return true
+    if (Array.isArray(value)) return value.every(visit)
+    const signature = (value as { signature?: unknown }).signature
+    if (typeof signature === 'string' && !holds(signature)) return false
+    return Object.values(value).every(visit)
+  }
+  return visit(expression)
+}
+
 // A call PostgreSQL may compute differently at another moment, in another session or over a
 // set of rows has no value the query's text fixes.
-export function callsAreImmutable(expression: EvalBoolExpression): boolean {
-  let immutable = true
-  const visit = (value: unknown): void => {
-    if (!immutable || !value || typeof value !== 'object') return
-    if (Array.isArray(value)) return value.forEach(visit)
-    const signature = (value as { signature?: unknown }).signature
-    if (typeof signature === 'string') {
-      const item = builtinCallable(signature)
-      const called = item?.kind === 'operator' ? builtinMetadata(item.implementation) : item
-      if (
-        called === null ||
-        called.kind !== 'function' ||
-        called.volatility !== 'i' ||
-        called.returnsSet
-      )
-        immutable = false
-    }
-    Object.values(value).forEach(visit)
-  }
-  visit(expression)
-  return immutable
-}
+export const callsAreImmutable = (expression: EvalBoolExpression): boolean =>
+  everyCall(expression, (signature) => {
+    const item = builtinCallable(signature)
+    const called = item?.kind === 'operator' ? builtinMetadata(item.implementation) : item
+    return called?.kind === 'function' && called.volatility === 'i' && !called.returnsSet
+  })
+
+// Whether an expression's value turns on its parameters and the settings of its context alone.
+export const settingsDecideCalls = (expression: EvalBoolExpression): boolean =>
+  everyCall(
+    expression,
+    (signature) => builtinCallable(signature) !== null && settingsDecide(signature),
+  )
 
 // The packaged runtime modules have no top-level await, so they load synchronously, and the
 // module cache keeps each one for every later evaluator in the process.
@@ -403,11 +417,13 @@ export function evaluatorError(error: unknown): { code: string; message: string 
 // What the evaluator's entry for one closed expression returns: its state, and the value in the
 // runtime's own form; none where the expression is not supported or its entry fails.
 // `engineLength` marks an unknown the evaluation met building a text longer than the JavaScript
-// engine holds.
+// engine holds, and `readsSettings` one the evaluation reads settings for, which may be what it
+// waits on.
 export type EvaluatedResult = {
   readonly kind: string
   readonly value?: unknown
   readonly engineLength?: true
+  readonly readsSettings?: true
 }
 
 // An expression as a value of its type: one the server fails to parse fails so, whatever its
@@ -417,8 +433,9 @@ const valueExpression = (expression: EvalBoolExpression, type: string): EvalBool
     ? (raising({ kind: 'check', type: 'pg_catalog.bool', expression }, type) ?? expression)
     : expression
 
-// Every expression computed by one generated module, in one generate-translate-run cycle; null
-// where the module itself cannot be built, which says nothing of any one expression.
+// Every expression computed by one generated module, under the settings given, the others not
+// known, in one generate-translate-run cycle; null where the module itself cannot be built, which
+// says nothing of any one expression.
 export function evaluateBound(
   expressions: readonly { readonly expression: EvalBoolExpression; readonly type: string }[],
   context: CheckExecutionContext = {},
@@ -441,11 +458,15 @@ export function evaluateBound(
     const entry = module[typescriptRuntimeName(value.entryName)]
     if (typeof entry !== 'function') return
     const refused = engineLengthRefused()
-    const result = (entry as () => EvaluatedResult)()
+    const result = (entry as (...settings: SettingArgument[]) => EvaluatedResult)(
+      ...settingArguments(value.settings, context),
+    )
     results[index] =
       result.kind === 'Unknown' && engineLengthRefused() !== refused
         ? { ...result, engineLength: true }
-        : result
+        : result.kind === 'Unknown' && value.settings.length > 0
+          ? { ...result, readsSettings: true }
+          : result
   })
   return results
 }
@@ -481,7 +502,7 @@ export function evaluateRequirements(
   context: CheckExecutionContext = {},
 ): (number | undefined)[] | null {
   const results: (number | undefined)[] = []
-  const group = prepareCheckRustGroup(
+  const { group } = prepareCheckRustGroupParts(
     checks.map((expression, index) => ({
       expression,
       identity: {
@@ -503,7 +524,9 @@ export function evaluateRequirements(
     const entry = module[typescriptRuntimeName(check.diagnosticEntryName ?? check.entryName)]
     if (typeof entry !== 'function') return
     const refused = engineLengthRefused()
-    const result: unknown = (entry as () => unknown)()
+    const result: unknown = (entry as (...settings: SettingArgument[]) => unknown)(
+      ...settingArguments(check.settings, context),
+    )
     // An unknown the evaluation met at the engine's length is named so, which it is not by any
     // setting.
     const length = engineLengthRefused() === refused ? -1 : runtime.checkEngineLengthRequirement()
@@ -647,14 +670,27 @@ export function planBound(
   })
 }
 
-// What the server runs for an expression whose plan is left undecided by closed parts whose
-// computing built a text longer than the generator's JavaScript engine holds, which a target
-// holds. The server computes each such part while it plans, after the parts it computes before
-// it, so the target computes those and the part first, in that order, for their failures, and
-// then runs the plan the server makes of what the part comes to: the expression is simplified
-// again for each value the plan turns on, as it would be for that value. A part reached after
-// anything but parts the target computes, and a plan undecided for anything else, leave it
-// undecided.
+// What the server runs for an expression, what it computes of it while it plans, and whether it
+// folds the whole expression to a constant then.
+type TargetPlan = {
+  readonly expression: EvalBoolExpression
+  readonly planningExpression: EvalBoolExpression
+  readonly folded: boolean
+}
+
+const planTrue: EvalBoolExpression = {
+  kind: 'certain',
+  expression: { kind: 'boolean', type: 'pg_catalog.bool', value: true },
+}
+
+// What the server runs for an expression whose plan is left undecided by closed parts a target
+// computes though they are not computed here: one that reads settings, which a target is given,
+// or one whose computing built a text longer than the generator's JavaScript engine holds. The
+// server computes each such part while it plans, after the parts it computes before it, so the
+// target computes those and the part first, in that order, for their failures, and then runs the
+// plan the server makes of what the part comes to: the expression is simplified again for each
+// value the plan turns on, as it would be for that value. A part reached after anything but parts
+// the target computes, and a plan undecided for anything else, leave it undecided.
 //
 // Each part is supposed first to come to whatever it does, its value computed again where it is
 // read, with its NULL-ness told and a boolean's truth not: where nothing simplified under that
@@ -669,21 +705,23 @@ function computedByTarget(
   facts: SimplificationFacts,
   context: RootContext,
   parsed: boolean,
-): {
-  readonly expression: EvalBoolExpression
-  readonly planningExpression: EvalBoolExpression
-} | null {
+): TargetPlan | null {
   const type =
     item.expression.kind === 'eval-scalar' ? irType(item.expression.expression) : 'pg_catalog.bool'
   if (type === null) return null
-  const planTrue: EvalBoolExpression = {
-    kind: 'certain',
-    expression: { kind: 'boolean', type: 'pg_catalog.bool', value: true },
+  if (foldsAsEvaluated(item.withFacts)) {
+    const folded = literalsFirst(simplification, item.expression)
+    const planningExpression =
+      folded === null ? null : computedFirst([fit(folded, 'scalar')], planTrue)
+    if (folded !== null && planningExpression !== null)
+      return { expression: folded, planningExpression, folded: true }
   }
-  type TargetPlan = {
-    readonly expression: EvalBoolExpression
-    readonly planningExpression: EvalBoolExpression
-  }
+  const byOperand = plannedOperands(engine, item, simplification, facts, parsed)
+  if (byOperand !== null) return byOperand
+  // Each part whose state the plan turns on multiplies the plans, so an expression of many is left
+  // undecided.
+  const mostPlans = 16
+  let plans = 0
   // `read` gathers the keys of the supposed parts whose state the simplifications under this one
   // read.
   const supposing = (
@@ -699,15 +737,26 @@ function computedByTarget(
       return {
         expression: planned.expression,
         planningExpression: planned.planningExpression ?? planTrue,
+        folded: simplified.outcome === 'simplified' && simplified.tree.kind === 'constant',
       }
     if (planned.kind === 'raises') {
       if (planned.failing === null) return null
       const expression = evaluatedExpression(planned, type)
       const planningExpression =
         type === 'pg_catalog.bool' ? expression : evaluatedExpression(planned, 'pg_catalog.bool')
-      return { expression, planningExpression }
+      return { expression, planningExpression, folded: true }
     }
-    const refusal = simplified.evaluations.find((evaluation) => {
+    // The executions, each after those that leave it maybe reached.
+    const executions = simplified.evaluations.flatMap((evaluation) => [
+      ...(evaluation.after ?? []).map(
+        (node, index, after): Pick<Evaluation, 'node' | 'reached' | 'cause' | 'after'> =>
+          index === 0
+            ? { node, reached: 'certain' }
+            : { node, reached: 'maybe', cause: 'database', after: after.slice(0, index) },
+      ),
+      evaluation,
+    ])
+    const refusal = executions.find((evaluation) => {
       const part = engine.refused(evaluation.node)
       return part !== null && !assumed.has(part.key)
     })
@@ -716,6 +765,7 @@ function computedByTarget(
     if (before === null) return null
     const part = engine.refused(refusal.node)!
     const plan = (supposed: Supposed, reads: Set<string>): TargetPlan | null => {
+      if (++plans > mostPlans) return null
       const again = new Map([...assumed, [part.key, supposed]])
       const [replanned] = engine.simplifyAll([item.withFacts], facts, context, parsed, again, reads)
       return replanned === undefined || replanned === null
@@ -739,12 +789,17 @@ function computedByTarget(
       })
       return expression === null || planningExpression === null
         ? null
-        : { expression, planningExpression }
+        : {
+            expression,
+            planningExpression,
+            folded: Object.values(outcomes).every((outcome) => outcome.folded),
+          }
     }
     const reads = new Set<string>()
     const otherwise = plan('value', reads)
     for (const key of reads) if (key !== part.key) read.add(key)
-    if (!reads.has(part.key)) return otherwise === null ? null : combine({ otherwise })
+    if (!reads.has(part.key) || constructs(part.expression))
+      return otherwise === null ? null : combine({ otherwise })
     const whenNull = plan('null', read)
     if (whenNull === null) return null
     if (otherwise !== null) return combine({ whenNull, otherwise })
@@ -755,14 +810,441 @@ function computedByTarget(
       ? null
       : combine({ whenNull, whenTrue, otherwise: whenFalse })
   }
-  return supposing(simplification, new Map(), new Set())
+  return (
+    plannedCalls(engine, item, simplification, facts, parsed, true) ??
+    supposing(simplification, new Map(), new Set()) ??
+    plannedCalls(engine, item, simplification, facts, parsed, false)
+  )
+}
+
+// The plan of strict immutable builtins called with one another, made of a plan for each argument
+// that is no such call. None can fail but text concatenation, for its result's size: whether the
+// server computes a call while it plans or when it runs, it gives the same. The output function of
+// an array or a composite always runs, unless what it reads is a constant NULL and so is its
+// result; a row or a one-dimensional array is computed as its members are; and COALESCE of an
+// argument and a constant is what the plan of the argument gives, or the constant. No argument of
+// several may be a constant NULL, for which the server drops the call and never runs its other
+// arguments. Null for any other expression.
+function plannedCalls(
+  engine: EvaluatorEngine,
+  item: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
+  simplification: Simplification,
+  facts: SimplificationFacts,
+  parsed: boolean,
+  // Whether to plan only what reads an output function, where supposing states repeats the most.
+  outputsOnly: boolean,
+): TargetPlan | null {
+  if (item.expression.kind !== 'eval-scalar' || item.withFacts.kind !== 'eval-scalar') return null
+  const root = item.expression.expression
+  type Operand = { readonly expression: EvalExpression; readonly withFacts: EvalExpression }
+  const args: (Operand & { readonly beside: boolean })[] = []
+  let outputs = false
+  // Whether an argument has a plan of its own: one the server computes whole, or one of a type with
+  // a typed NULL to stand in the branches a plan never takes.
+  const plannable = ({ expression, withFacts }: Operand): boolean => {
+    if (typedNull(irType(expression) ?? '') !== null) return true
+    const alone = { kind: 'eval-scalar' as const, expression: withFacts }
+    const [simplified] = engine.simplifyAll([alone], facts, 'target', parsed)
+    return simplified !== undefined && foldsToConstant(alone, simplified)
+  }
+  // The expression over the arguments' plans, in the order the arguments are found. `beside` tells
+  // whether another argument is dropped where this one is a constant NULL.
+  const over = (
+    { expression, withFacts }: Operand,
+    beside: boolean,
+    outermost = false,
+  ): (() => EvalExpression) => {
+    if (
+      expression.kind === 'call' &&
+      withFacts.kind === 'call' &&
+      expression.operands.length === withFacts.operands.length &&
+      strictImmutable(withFacts) &&
+      (concatenatesText(withFacts) ||
+        (outermost &&
+          !rustCallCanFail(
+            withFacts.call,
+            withFacts.operands.map((operand) => irType(operand) ?? ''),
+          )))
+    ) {
+      const several = beside || expression.operands.length > 1
+      const operands = expression.operands.map((operand, index) =>
+        over({ expression: operand, withFacts: withFacts.operands[index]! }, several),
+      )
+      return () => ({ ...expression, operands: operands.map((operand) => operand()) })
+    }
+    if (
+      expression.kind === 'coalesce' &&
+      withFacts.kind === 'coalesce' &&
+      expression.operands.length === 2 &&
+      withFacts.operands.length === 2 &&
+      withFacts.operands[1]!.kind === 'certain' &&
+      neverNull(withFacts.operands[1]!)
+    ) {
+      const [read, constant] = expression.operands
+      const operand = over({ expression: read!, withFacts: withFacts.operands[0]! }, false)
+      return () => ({ ...expression, operands: [operand(), constant!] })
+    }
+    if (
+      !beside &&
+      expression.kind === 'call' &&
+      withFacts.kind === 'call' &&
+      relabelsText(expression) &&
+      relabelsText(withFacts)
+    ) {
+      const operand = over(
+        { expression: expression.operands[0]!, withFacts: withFacts.operands[0]! },
+        false,
+      )
+      return () => ({ ...expression, operands: [operand()] })
+    }
+    if (
+      !beside &&
+      ((expression.kind === 'array-to-text' && withFacts.kind === 'array-to-text') ||
+        (expression.kind === 'composite-to-text' && withFacts.kind === 'composite-to-text'))
+    ) {
+      const found = args.length
+      const operand = over({ expression: expression.operand, withFacts: withFacts.operand }, false)
+      if (args.slice(found).every(plannable)) {
+        outputs = true
+        return () => ({ ...expression, operand: operand() })
+      }
+      args.length = found
+    }
+    if (
+      !beside &&
+      ((expression.kind === 'composite-constructor' &&
+        withFacts.kind === 'composite-constructor' &&
+        !withFacts.wholeRow &&
+        withFacts.physical === undefined) ||
+        (expression.kind === 'array-constructor' &&
+          withFacts.kind === 'array-constructor' &&
+          withFacts.arrayStorage === undefined &&
+          !withFacts.multidimensional)) &&
+      expression.operands.length === withFacts.operands.length
+    ) {
+      const operands = expression.operands.map((operand, index) =>
+        over({ expression: operand, withFacts: withFacts.operands[index]! }, false),
+      )
+      return () => ({ ...expression, operands: operands.map((operand) => operand()) })
+    }
+    const at = args.push({ expression, withFacts, beside }) - 1
+    return () => running[at]!
+  }
+  const running: EvalExpression[] = []
+  const whole = over({ expression: root, withFacts: item.withFacts.expression }, false, true)
+  if (outputs !== outputsOnly || args.some(({ expression }) => expression === root)) return null
+  const leaves = args.map((argument) => ({
+    expression: { kind: 'eval-scalar' as const, expression: argument.expression },
+    withFacts: { kind: 'eval-scalar' as const, expression: argument.withFacts },
+  }))
+  const simplified = engine.simplifyAll(
+    leaves.map((leaf) => leaf.withFacts),
+    facts,
+    'target',
+    parsed,
+  )
+  const planning: IrNode[] = []
+  let folded = true
+  for (const [index, operand] of simplified.entries()) {
+    if (parsed && operand.outcome === 'raises') return null
+    const runs =
+      operand.outcome === 'simplified' &&
+      operand.tree.kind !== 'constant' &&
+      operand.tree.kind !== 'unknown'
+    if (args[index]!.beside && !runs && !neverNull(args[index]!.withFacts)) return null
+    const type = irType(args[index]!.expression)
+    if (type === null) return null
+    const plan = operandPlan(engine, leaves[index]!, operand, facts, parsed, type)
+    if (plan === null) return null
+    running.push(fit(plan.expression, 'scalar') as EvalExpression)
+    folded &&= plan.folded
+    const computed = plan.folded ? plan.expression : plan.planningExpression
+    const read = fit(computed, 'scalar')
+    if (read.kind !== 'certain') planning.push(read)
+  }
+  const verdict: EvalBoolExpression = { kind: 'eval-scalar', expression: whole() }
+  // Where the server computes every argument while it plans, evaluating them in order fails as
+  // planning does: an output function fails for its result's size alone, as concatenation does.
+  const first = folded ? verdict : computedFirst(planning, verdict)
+  const planned = computedFirst(planning, planTrue)
+  const expression = first === null ? null : literalsFirst(simplification, first)
+  const planningExpression = planned === null ? null : literalsFirst(simplification, planned)
+  return expression === null || planningExpression === null
+    ? null
+    : { expression, planningExpression, folded: folded && !outputs }
+}
+
+// Whether the expression makes a row or an array of its members, which is never NULL itself.
+function constructs(expression: IrNode): boolean {
+  const made = fit(expression, 'scalar')
+  return (
+    (made.kind === 'composite-constructor' && !made.wholeRow && made.physical === undefined) ||
+    made.kind === 'array-constructor'
+  )
+}
+
+// Whether the expression's form alone keeps it from being NULL.
+function neverNull(expression: EvalExpression): boolean {
+  if (expression.kind === 'certain')
+    return 'value' in expression.expression && expression.expression.value !== null
+  return expression.kind === 'coalesce' && expression.operands.some(neverNull)
+}
+
+// The function the call runs, an operator's own among them.
+function calledFunction(node: Extract<EvalExpression, { kind: 'call' }>) {
+  const item = node.call.signature === null ? null : builtinCallable(node.call.signature)
+  return item?.kind === 'operator' ? builtinMetadata(item.implementation) : item
+}
+
+// Whether the call concatenates two texts, which fails for a result past the size of a value
+// alone. Where it does and a later constant fails too, the later failure is given.
+function concatenatesText(node: Extract<EvalExpression, { kind: 'call' }>): boolean {
+  const called = calledFunction(node)
+  return called?.kind === 'function' && called.schema === 'pg_catalog' && called.name === 'textcat'
+}
+
+// Whether the call only gives a text another collation.
+function relabelsText(node: Extract<EvalExpression, { kind: 'call' }>): boolean {
+  return (
+    node.call.kind === 'cast' &&
+    node.call.signature === null &&
+    node.call.type === 'pg_catalog.text' &&
+    node.operands.length === 1 &&
+    irType(node.operands[0]!) === 'pg_catalog.text'
+  )
+}
+
+// Whether the call is of a strict immutable builtin that returns one value.
+function strictImmutable(node: Extract<EvalExpression, { kind: 'call' }>): boolean {
+  const called = calledFunction(node)
+  return (
+    called?.kind === 'function' && called.volatility === 'i' && called.strict && !called.returnsSet
+  )
+}
+
+// The plan of a conjunction or disjunction, made of a plan for each of its operands. The server
+// simplifies the operands in order and stops at the first it folds to what decides the whole; the
+// operands it leaves run in order, and a NULL it folded comes after them. So no plan is made for
+// what each operand comes to. The literals the parser reads come before any operand. Null for any
+// other expression, and where an operand has no plan.
+function plannedOperands(
+  engine: EvaluatorEngine,
+  item: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
+  simplification: Simplification,
+  facts: SimplificationFacts,
+  parsed: boolean,
+): TargetPlan | null {
+  const operation = logicOperands(item.withFacts)?.operation
+  const leaves = operation === undefined ? null : logicLeaves(operation, item)
+  if (operation === undefined || leaves === null) return null
+  const neutral: EvalBoolExpression = {
+    kind: 'certain',
+    expression: { kind: 'boolean', type: 'pg_catalog.bool', value: operation === 'and' },
+  }
+  // What the server computes of the operands while it plans, in order; those it folds, and those
+  // it leaves to run.
+  const planning: EvalBoolExpression[] = []
+  const folded: EvalBoolExpression[] = []
+  const running: EvalBoolExpression[] = []
+  const simplified = engine.simplifyAll(
+    leaves.map((leaf) => leaf.withFacts),
+    facts,
+    'target',
+    parsed,
+  )
+  for (const [index, operand] of simplified.entries()) {
+    const leaf = leaves[index]!
+    // A literal that fails to parse fails before the operands ahead of it are computed.
+    if (parsed && operand.outcome === 'raises') return null
+    const plan = operandPlan(engine, leaf, operand, facts, parsed)
+    if (plan === null) return null
+    if (plan.folded) {
+      planning.push(plan.expression)
+      folded.push(plan.expression)
+      continue
+    }
+    running.push(plan.expression)
+    if (plan.planningExpression.kind === 'certain') continue
+    const computed = computedFirst([fit(plan.planningExpression, 'scalar')], neutral)
+    if (computed === null) return null
+    planning.push(computed)
+  }
+  const whole = (operands: readonly EvalBoolExpression[]): EvalBoolExpression =>
+    operands.reduce((left, right) => ({
+      kind: 'eval-boolean-logic',
+      operation,
+      operands: [left, right],
+    }))
+  const planTime = planning.length === 0 ? null : whole(planning)
+  // The operands left run only where those folded do not decide the whole, whose value is untold
+  // where one of them is.
+  const guard = planTime === null ? null : (fit(planTime, 'scalar') as EvalExpression)
+  const expression = literalsFirst(
+    simplification,
+    running.length === 0
+      ? planTime!
+      : guard === null
+        ? whole(running)
+        : {
+            kind: 'eval-scalar',
+            expression: {
+              kind: 'case',
+              type: 'pg_catalog.bool',
+              branches: [
+                {
+                  when:
+                    operation === 'or'
+                      ? guard
+                      : {
+                          kind: 'boolean-logic',
+                          type: 'pg_catalog.bool',
+                          operation: 'not',
+                          operands: [guard],
+                        },
+                  then: {
+                    kind: 'certain',
+                    expression: {
+                      kind: 'boolean',
+                      type: 'pg_catalog.bool',
+                      value: operation === 'or',
+                    },
+                  },
+                },
+              ],
+              otherwise: fit(whole([...running, ...folded]), 'scalar') as EvalExpression,
+            },
+          },
+  )
+  const planned = guard === null ? planTrue : computedFirst([guard], planTrue)
+  const planningExpression = planned === null ? null : literalsFirst(simplification, planned)
+  return expression === null || planningExpression === null
+    ? null
+    : { expression, planningExpression, folded: running.length === 0 }
+}
+
+// The plan of one operand, of the type given, as the server simplifies it on its own.
+function operandPlan(
+  engine: EvaluatorEngine,
+  operand: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
+  simplified: Simplification,
+  facts: SimplificationFacts,
+  parsed: boolean,
+  type = 'pg_catalog.bool',
+): TargetPlan | null {
+  if (foldsAsEvaluated(operand.withFacts) || foldsToConstant(operand.withFacts, simplified))
+    return { expression: operand.expression, planningExpression: planTrue, folded: true }
+  const planned = plannedExpression(simplified, {
+    withFacts: operand.withFacts,
+    plain: operand.expression,
+  })
+  if (planned.kind === 'undecided')
+    return computedByTarget(engine, operand, simplified, facts, 'target', parsed)
+  if (planned.kind === 'raises')
+    return planned.failing === null
+      ? null
+      : {
+          expression: evaluatedExpression(planned, type),
+          planningExpression: planTrue,
+          folded: true,
+        }
+  return simplified.outcome === 'simplified' && simplified.tree.kind === 'constant'
+    ? {
+        expression: evaluatedExpression(planned, type),
+        planningExpression: planTrue,
+        folded: true,
+      }
+    : {
+        expression: planned.expression,
+        planningExpression: planned.planningExpression ?? planTrue,
+        folded: false,
+      }
+}
+
+// The operands of nested conjunctions, or of nested disjunctions, as the server reads them: one
+// list. Null where the two bindings of the expression are not of one form.
+function logicLeaves(
+  operation: 'and' | 'or',
+  item: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
+): { expression: EvalBoolExpression; withFacts: EvalBoolExpression }[] | null {
+  const plain = logicOperands(item.expression)
+  const withFacts = logicOperands(item.withFacts)
+  if (withFacts?.operation !== operation) return plain?.operation === operation ? null : [item]
+  if (plain?.operation !== operation || plain.operands.length !== withFacts.operands.length)
+    return null
+  const leaves: { expression: EvalBoolExpression; withFacts: EvalBoolExpression }[] = []
+  for (const [index, expression] of plain.operands.entries()) {
+    const nested = logicLeaves(operation, { expression, withFacts: withFacts.operands[index]! })
+    if (nested === null) return null
+    leaves.push(...nested)
+  }
+  return leaves
+}
+
+// An expression evaluated after the literals not computed here, as the parser reads them.
+function literalsFirst(
+  simplification: Simplification,
+  expression: EvalBoolExpression,
+): EvalBoolExpression | null {
+  const literals = simplification.evaluations
+    .filter(({ node }) => node.kind === 'constant' && node.value.kind === 'literal')
+    .map(({ node }) => closedBound(node))
+  return literals.some((literal) => literal === null)
+    ? null
+    : computedFirst(literals as IrNode[], expression)
+}
+
+// Whether the server leaves a constant of the expression, computed as evaluating it does.
+function foldsToConstant(expression: EvalBoolExpression, simplified: Simplification): boolean {
+  return (
+    simplified.outcome === 'simplified' &&
+    simplified.tree.kind === 'constant' &&
+    foldsAsEvaluated(expression, true)
+  )
+}
+
+// Whether the server computes the whole expression while it plans as evaluating it does: strict
+// immutable builtins called with constants and with one another, each computed after its
+// arguments and NULL where one of them is. `constant` tells that the server is known to leave a
+// constant of the expression, so that a cast of each element of an array is computed too.
+function foldsAsEvaluated(expression: EvalBoolExpression, constant = false): boolean {
+  const folds = (node: EvalExpression): boolean => {
+    if (node.kind === 'certain' || parsedLiteral(node)) return true
+    if (
+      constant &&
+      (node.kind === 'array-typmod' ||
+        node.kind === 'array-coerce' ||
+        node.kind === 'array-domain-coerce')
+    )
+      return folds(node.operand)
+    return node.kind === 'call' && strictImmutable(node) && node.operands.every(folds)
+  }
+  return expression.kind === 'eval-scalar' && folds(expression.expression)
+}
+
+// The operands of a conjunction or disjunction.
+function logicOperands(expression: EvalBoolExpression): {
+  readonly operation: 'and' | 'or'
+  readonly operands: readonly EvalBoolExpression[]
+} | null {
+  if (expression.kind === 'eval-boolean-logic' && expression.operation !== 'not')
+    return { operation: expression.operation, operands: expression.operands }
+  if (expression.kind !== 'eval-scalar') return null
+  const logic = expression.expression
+  return logic.kind === 'boolean-logic' && logic.operation !== 'not'
+    ? {
+        operation: logic.operation,
+        operands: logic.operands.map((operand) => ({ kind: 'eval-scalar', expression: operand })),
+      }
+    : null
 }
 
 // The closed parts the server computes while it plans before an execution that leaves it maybe
 // reached, in the order it computes them, where each is one whose value is not computed for the
 // database's reason, which the target computes; none for an execution reached for certain, and
 // null where anything else leaves it maybe reached.
-function computedBefore(evaluation: Evaluation): IrNode[] | null {
+function computedBefore(
+  evaluation: Pick<Evaluation, 'reached' | 'cause' | 'after'>,
+): IrNode[] | null {
   if (evaluation.reached === 'certain') return []
   if (evaluation.cause !== 'database' || evaluation.after === undefined) return null
   const parts = new Map<string, IrNode>()

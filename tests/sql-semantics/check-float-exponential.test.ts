@@ -1,3 +1,4 @@
+import { settingArguments } from '../../src/codegen/shared/check-settings.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -180,10 +181,11 @@ describe('float8 exponentials, logarithms, roots and powers under the declared m
         (call) =>
           call.name === 'sql__pg_catalog__dexp__we7o' &&
           call.arguments.length > 1 &&
-          call.arguments.at(-1)!.kind === 'bool' &&
-          !(call.arguments.at(-1) as { value: boolean }).value,
+          JSON.stringify(call.arguments.at(-1)).includes('"setting_musl"'),
       ),
     ).toBe(true)
+    // A library not declared is not known.
+    expect(settingArguments(['musl'], {})).toEqual([false])
     for (const [index, check] of group.checks.entries())
       expect(check.kind, constraints[index]!.name).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []

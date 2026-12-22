@@ -1,3 +1,4 @@
+import { supportUnder, utf8C } from '../support/range-comparisons.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import {
   catalogCompositeType,
@@ -1668,10 +1669,7 @@ describe('world CHECK INSERT parity', () => {
             )!
             return {
               boundProfile: {
-                nodes: rangeBoundProfiles(profile, {
-                  defaultCollation: 'C',
-                  serverEncoding: 'UTF8',
-                })!,
+                nodes: rangeBoundProfiles(profile)!.map((node) => supportUnder(node, utf8C)),
               },
             }
           }

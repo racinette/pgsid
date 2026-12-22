@@ -33,6 +33,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { rustEntrySettings } from '../../tools/check-rust/parity.js'
 
 type Cell =
   | RangeInputCell
@@ -422,7 +423,7 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
           )
           const expectedValue = (expected[target.constraint] as { value: boolean | null }).value
           rustAssertions.push(
-            `let actual=${entry.entryName}(${args.join(',')});assert!(actual==CheckOutcome::${expectedValue === null ? 'Null' : expectedValue ? 'True' : 'False'},"${sample.name} ${wrong} ${target.identity.constraint}");`,
+            `let actual=${entry.entryName}(${args.concat(rustEntrySettings(prepared, entry)).join(',')});assert!(actual==CheckOutcome::${expectedValue === null ? 'Null' : expectedValue ? 'True' : 'False'},"${sample.name} ${wrong} ${target.identity.constraint}");`,
           )
         }
 

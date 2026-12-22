@@ -52,22 +52,29 @@ const uncertainCall = (signature: string, type: string): EvalExpression =>
     ? { kind: 'uncertain', type }
     : { kind: 'uncertain', type, reason: 'context' }
 
+// Whether the callable finds a catalog object by the name a text gives it.
+const readsCatalogNames = (
+  implementation: ReturnType<typeof builtinMetadata>,
+  signature: string,
+  rustNames: ReadonlySet<string>,
+): boolean =>
+  implementation.kind === 'function' &&
+  implementation.schema === 'pg_catalog' &&
+  implementation.strict &&
+  !implementation.returnsSet &&
+  implementation.args.length === 1 &&
+  implementation.args[0] === 'pg_catalog.text' &&
+  isOidAliasType(implementation.result) &&
+  rustNames.has(implementation.rustName) &&
+  (implementation.name === 'to_' + implementation.result.slice('pg_catalog.'.length) ||
+    builtinCast('pg_catalog.text', implementation.result)?.implementation === signature)
+
 const portable = (signature: string, rustNames: ReadonlySet<string>): boolean => {
   if (enumEqualityOperation(signature) !== null) return true
   const metadata = builtinMetadata(signature)
   const implementation =
     metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
-  const conditionalCatalogInput =
-    implementation.kind === 'function' &&
-    implementation.schema === 'pg_catalog' &&
-    implementation.strict &&
-    !implementation.returnsSet &&
-    implementation.args.length === 1 &&
-    implementation.args[0] === 'pg_catalog.text' &&
-    isOidAliasType(implementation.result) &&
-    rustNames.has(implementation.rustName) &&
-    (implementation.name === 'to_' + implementation.result.slice('pg_catalog.'.length) ||
-      builtinCast('pg_catalog.text', implementation.result)?.implementation === signature)
+  const conditionalCatalogInput = readsCatalogNames(implementation, signature, rustNames)
   return (
     (metadata.volatility === 'i' ||
       (implementation.kind === 'function' &&
@@ -146,6 +153,26 @@ const portable = (signature: string, rustNames: ReadonlySet<string>): boolean =>
         rustNames.has(implementation.rustName))) &&
     implementation.kind === 'function' &&
     rustNames.has(implementation.rustName)
+  )
+}
+
+// Whether the settings a context holds are all of the session the callable's value depends on: it
+// is immutable, or stable and evaluated without reading the catalog or the clock.
+export function settingsDecide(signature: string): boolean {
+  const metadata = builtinMetadata(signature)
+  const implementation =
+    metadata.kind === 'operator' ? builtinMetadata(metadata.implementation) : metadata
+  if (implementation.kind !== 'function' || implementation.returnsSet) return false
+  if (implementation.volatility === 'i') return true
+  const rustNames = checkRustCallableNames()
+  return (
+    implementation.volatility === 's' &&
+    portable(signature, rustNames) &&
+    !readsCatalogNames(implementation, signature, rustNames) &&
+    !isCatalogVectorTypeNames(implementation) &&
+    !isTypeFormatCallable(implementation) &&
+    !isCollationMetadataCallable(implementation) &&
+    !isTemporalCurrentAge(implementation)
   )
 }
 

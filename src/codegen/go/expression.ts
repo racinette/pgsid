@@ -21,7 +21,13 @@ import {
   type PlannedExpressionFunction,
 } from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
-import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import {
+  contextSettings,
+  settingConstant,
+  settingNames,
+  type SettingName,
+} from '../shared/check-settings.js'
+import { settingFields } from '../shared/settings.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import {
@@ -32,7 +38,7 @@ import {
   type EncodedTextFact,
   type TextParameterInputFact,
 } from '../shared/expression-outcomes.js'
-import { parameterTextConversion } from '../shared/parameter-text.js'
+import { parameterTextConversion, textReadsEncoding } from '../shared/parameter-text.js'
 import {
   go,
   goValueNames,
@@ -73,6 +79,19 @@ export interface GoExpressionPackage {
   failures: ReadonlyMap<string, readonly string[]>
   diagnostics: readonly GoExpressionDiagnostic[]
 }
+
+// The runtime package's reader of a setting from a context, as the evaluator takes it.
+const goSettingArgument = (name: SettingName): string =>
+  `${name
+    .split('_')
+    .map((word) =>
+      word === 'utf8' || word === 'xml'
+        ? word.toUpperCase()
+        : word === 'xpath'
+          ? 'XPath'
+          : word[0]!.toUpperCase() + word.slice(1),
+    )
+    .join('')}Argument`
 
 // A parameter reaches the evaluator as the text pgx would send for it, and the value comes back as
 // the text the server would send, which pgx reads into the type a query would scan. The type map
@@ -287,13 +306,7 @@ export function renderGoExpressionPackage(
       types.set(type.oid, type)
     }
   }
-  // An expression function returns one answer, so rows whose order SQL leaves open take the
-  // evaluator's.
-  const executionContext: CheckExecutionContext = {
-    ...config.sql.codegen?.checks,
-    rowOrder: 'sorted',
-  }
-  const conversion = parameterTextConversion(executionContext)
+  const conversion = parameterTextConversion()
   if (typeof conversion === 'string')
     return failure(
       'expression-unsupported',
@@ -302,7 +315,7 @@ export function renderGoExpressionPackage(
     )
   const planned: Extract<PlannedExpressionFunction, { kind: 'planned' }>[] = []
   for (const [index, item] of bound.entries()) {
-    const plan = plannedExpressionFunction(item.planning, executionContext)
+    const plan = plannedExpressionFunction(item.planning)
     if (plan.kind === 'refused')
       return failure(
         'expression-unsupported',
@@ -329,7 +342,9 @@ export function renderGoExpressionPackage(
         ...checkRustValueEntryNames('bind', ordered[index]!.query.name, String(at)),
       })),
     ],
-    executionContext,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    { rowOrder: 'sorted' },
   )
   // Each entry's parameter reads, in parameter order.
   const bindEntries = new Map<number, (typeof group.values)[number][]>()
@@ -524,7 +539,6 @@ export function renderGoExpressionPackage(
     const outcome = outcomeAnalyzer.analyzeTextExpression({
       entry,
       bindEntries: readings,
-      executionContext,
       parameters: fields.map((field, position): TextParameterInputFact => {
         const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
         return {
@@ -564,14 +578,32 @@ export function renderGoExpressionPackage(
     const inputs = inputNames.map((input, position) => {
       const field = fields[Number(input.slice(1)) - 1]
       if (!field) throw new Error(`Expression input ${input} names no parameter`)
-      return { field, variable: `input${position + 1}`, received: `received${position + 1}` }
+      return {
+        field,
+        variable: `input${position + 1}`,
+        received: `received${position + 1}`,
+        converted: textReadsEncoding(field.oid, types),
+      }
     })
+    // The settings the evaluation reads: those of the entries and, where a parameter's text can
+    // hold a character other than an ASCII one, those its conversion reads.
+    const settingsRead = settingNames.filter(
+      (setting) =>
+        [entry, ...readings].some((item) => item.settings.includes(setting)) ||
+        (conversion.settings.includes(setting) && inputs.some((input) => input.converted)),
+    )
     // Each parameter's text as the server converts it from the client's encoding before the
     // type's input reads it; a failure there stays in the value, raised where the server reads it.
     const variables = new Map(
       inputNames.map((input, position) => [input, inputs[position]!.received]),
     )
-    const entryCall = (entryName: string, called: { inputs: readonly { name: string }[] }) =>
+    const entryCall = (
+      entryName: string,
+      called: {
+        inputs: readonly { name: string }[]
+        settings: readonly SettingName[]
+      },
+    ) =>
       go.call(
         go.selector(
           id('evaluator'),
@@ -579,7 +611,10 @@ export function renderGoExpressionPackage(
             part.toUpperCase(),
           ),
         ),
-        called.inputs.map((input) => id(variables.get(input.name)!)),
+        [
+          ...called.inputs.map((input) => id(variables.get(input.name)!)),
+          ...called.settings.map((setting) => id(settingConstant(setting))),
+        ],
       )
     // An entry's text, and where its value can name settings it waits on, the function giving the
     // requirement code that names them.
@@ -587,6 +622,7 @@ export function renderGoExpressionPackage(
       entryName: string
       requirementEntryName?: string
       inputs: readonly { name: string }[]
+      settings: readonly SettingName[]
     }): GoExpression =>
       go.call(id('expressionText'), [
         go.string(analysis.query.name),
@@ -625,8 +661,14 @@ export function renderGoExpressionPackage(
           : go.expression(go.call(id('panic'), [rawErr])),
       ])
     const body: GoStatement[] = [
+      ...settingsRead.map((setting) =>
+        go.assign(
+          [id(settingConstant(setting))],
+          [go.call(go.selector(id('pgsid'), goSettingArgument(setting)), [id('ctx')])],
+        ),
+      ),
       go.variable('rawErr', go.selector(id('pgsid'), 'ExpressionFailure')),
-      ...inputs.flatMap(({ field, variable, received }) => {
+      ...inputs.flatMap(({ field, variable, received, converted }) => {
         const selected = go.selector(id('params'), field.field)
         const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
         const checked = id(`${variable}Array`)
@@ -666,13 +708,15 @@ export function renderGoExpressionPackage(
             [
               go.call(go.selector(id('pg_catalog'), goCallable(conversion.rustName)), [
                 id(variable),
-                ...conversion.settings.map((setting) => id(setting ? 'true' : 'false')),
+                // An ASCII text is the same in every encoding, so its conversion is told none.
+                ...conversion.settings.map((setting) =>
+                  id(converted ? settingConstant(setting) : 'false'),
+                ),
               ]),
             ],
           ),
         ]
       }),
-      // The server reads every parameter before it plans the statement.
       // The server reads every parameter, in turn, before it plans the statement.
       ...readings.flatMap((reading) => [
         go.assign([id('_'), rawErr], [textOf(reading)], '='),
@@ -732,6 +776,21 @@ export function renderGoExpressionPackage(
       go.return(),
     ]
     const declarations: GoDeclaration[] = [
+      ...(settingsRead.length
+        ? [
+            go.type(
+              `${name}Context`,
+              go.interface(
+                contextSettings(settingsRead).map((setting) => ({
+                  type: go.selector(
+                    id('pgsid'),
+                    `Has${settingFields.find((item) => item.name === setting)!.go}`,
+                  ),
+                })),
+              ),
+            ),
+          ]
+        : []),
       go.type(
         `${name}Params`,
         go.struct(
@@ -754,7 +813,10 @@ export function renderGoExpressionPackage(
         : []),
       go.function(
         name,
-        [{ names: ['params'], type: id(`${name}Params`) }],
+        [
+          ...(settingsRead.length ? [{ names: ['ctx'], type: id(`${name}Context`) }] : []),
+          { names: ['params'], type: id(`${name}Params`) },
+        ],
         fallible
           ? [
               { names: ['value'], type: result },

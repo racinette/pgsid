@@ -9,6 +9,7 @@ import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.j
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import {
   runCheckParity,
+  rustEntrySettings,
   type Row,
   type Input,
   type Outcome,
@@ -185,9 +186,9 @@ function prepare(
     )
     const entryName = checkRustEntryName({ ...plans[index]!.identity, owner: 'poly_fixture' })
     wrappers.push(
-      `pub fn ${entryName}(${inputs.map((input) => input.rustName + ':' + input.rustType).join(',')})->CheckOutcome {${conversions.join('\n')} ${check.entryName}(${args.join(',')})}`,
+      `pub fn ${entryName}(${inputs.map((input) => input.rustName + ':' + input.rustType).join(',')})->CheckOutcome {${conversions.join('\n')} ${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')})}`,
     )
-    return { ...check, entryName, inputs }
+    return { ...check, entryName, inputs, settings: [] }
   })
   group.source!.modules.find((module) => module.name === 'checks')!.files[0]!.source +=
     '\n' + wrappers.join('\n')

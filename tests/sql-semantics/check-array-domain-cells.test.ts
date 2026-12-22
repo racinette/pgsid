@@ -14,7 +14,12 @@ import { arrayScalarProfiles, arrayFixtureSource } from './check-array-fixtures.
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 type ArrayInput = { dimensions: string | null; elements: (number | null | ArrayInput)[] }
 
@@ -209,11 +214,12 @@ it('retains array-valued domain cells through columns, constructors, metadata, f
         return name
       })
       wrappers.push(
-        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.join(',')})}`,
+        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')})}`,
       )
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],
@@ -378,11 +384,12 @@ it('retains independently shaped array-valued domains at two nominal levels over
         return variable
       })
       wrappers.push(
-        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.join(',')})}`,
+        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')})}`,
       )
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],

@@ -11,7 +11,12 @@ import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js
 import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 it('compares and searches nested domain-array cells with independent shapes, NULL cells and composed operators in every target', async () => {
   const pg = await PGlite.create()
@@ -561,11 +566,12 @@ it('preserves partial nested cells, safe quantified recovery, incoming errors an
         return variable
       })
       wrappers.push(
-        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.join(',')})}`,
+        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.concat(rustEntrySettings(group, check)).join(',')})}`,
       )
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],

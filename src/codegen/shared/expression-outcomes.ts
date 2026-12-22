@@ -1,10 +1,10 @@
+import { settingParameter, type SettingName } from './check-settings.js'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
 import { printItem } from '../rust/ast.js'
 import { checkEvaluatorBodies, checkEvaluatorRuntime } from './check-evaluator-assets.js'
 import { checkRustAsset } from './check-rust-assets.js'
-import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import type { CheckRustParts } from './check-rust-source.js'
 import { parameterTextConversion } from './parameter-text.js'
 
@@ -1927,23 +1927,29 @@ export interface BinaryParameterInputFact {
   readonly receiveCallable?: {
     readonly rustName: string
     readonly extraArgs: readonly (
-      boolean | number | { readonly kind: 'int4' | 'oid'; readonly value: number }
+      | number
+      | { readonly kind: 'int4' | 'oid'; readonly value: number }
+      | { readonly kind: 'setting'; readonly name: SettingName }
     )[]
-    /** Whether the parameter is sent as text through textrecv -> text input function. */
-    readonly textInput?: {
-      readonly rustName: string
-      readonly extraArgs: readonly (boolean | number)[]
-    }
   }
   /** Described PG type (for array/composite/domain receive analysis when needed). */
   readonly describedType?: DescribedType
   /** The entry checking a domain parameter's value once received, which the input then holds. */
-  readonly domainEntryName?: string
+  readonly domainEntry?: { readonly entryName: string; readonly settings: readonly SettingName[] }
 }
 
 export interface SupportedExpressionEntry {
   readonly entryName: string
   readonly inputs: readonly { readonly name: string; readonly type: string }[]
+  readonly settings: readonly SettingName[]
+}
+
+// What a setting read from a context can be: the encoding of the server is any it can have, and
+// every other truth value says that the setting is known or has the one value it can have.
+const settingOutcome = (name: SettingName): Val => {
+  const { type } = settingParameter(name)
+  if (type !== 'bool') return type === 'i32' ? INT_ANY : OPAQUE
+  return name === 'server_utf8' ? BOOL_ANY : BOOL_TRUE
 }
 
 export class ExpressionModuleOutcomeAnalyzer {
@@ -1966,15 +1972,14 @@ export class ExpressionModuleOutcomeAnalyzer {
   analyzeTextExpression(options: {
     readonly entry: SupportedExpressionEntry
     readonly bindEntries: readonly SupportedExpressionEntry[]
-    readonly executionContext: CheckExecutionContext
     readonly parameters: readonly TextParameterInputFact[]
     readonly outputNullness: 'value' | 'nullable' | 'null'
     readonly canOutputDecodeConversion: boolean
   }): ExpressionOutcomeSummary {
-    const conversion = parameterTextConversion(options.executionContext)
+    const conversion = parameterTextConversion()
     if (typeof conversion === 'string') return openExpressionOutcome()
 
-    const settingVals: Val[] = conversion.settings.map((s) => (s ? BOOL_TRUE : BOOL_FALSE))
+    const settingVals = conversion.settings.map(settingOutcome)
     const receivedByInput = new Map<string, Val>()
     let inputConversion = false
     let inputUnsupported = false
@@ -2000,7 +2005,12 @@ export class ExpressionModuleOutcomeAnalyzer {
 
     const evalEntry = (target: SupportedExpressionEntry) => {
       const args = target.inputs.map((inp) => receivedByInput.get(inp.name) ?? OPAQUE)
-      return summarizeVal(this.analyzer.analyzeFunction(target.entryName, args))
+      return summarizeVal(
+        this.analyzer.analyzeFunction(target.entryName, [
+          ...args,
+          ...target.settings.map(settingOutcome),
+        ]),
+      )
     }
 
     const valSummary = evalEntry(options.entry)
@@ -2086,30 +2096,18 @@ export class ExpressionModuleOutcomeAnalyzer {
           null: param.nullable,
         })
         const extra = param.receiveCallable.extraArgs.map((arg) =>
-          typeof arg === 'boolean'
-            ? arg
-              ? BOOL_TRUE
-              : BOOL_FALSE
-            : typeof arg === 'number'
-              ? intOf(BigInt(arg))
+          typeof arg === 'number'
+            ? intOf(BigInt(arg))
+            : arg.kind === 'setting'
+              ? settingOutcome(arg.name)
               : arg.kind === 'int4'
                 ? this.analyzer.makeValueEnum('Int4Value', { value: intOf(BigInt(arg.value)) })
                 : this.analyzer.makeValueEnum('OidValue', { value: intOf(BigInt(arg.value)) }),
         )
-        let received = this.analyzer.analyzeFunction(param.receiveCallable.rustName, [
-          bytea,
-          ...extra,
-        ])
-        if (param.receiveCallable.textInput) {
-          const textExtra = param.receiveCallable.textInput.extraArgs.map((arg) =>
-            typeof arg === 'boolean' ? (arg ? BOOL_TRUE : BOOL_FALSE) : intOf(BigInt(arg)),
-          )
-          received = this.analyzer.analyzeFunction(param.receiveCallable.textInput.rustName, [
-            received,
-            ...textExtra,
-          ])
-        }
-        receivedByInput.set(inputName, received)
+        receivedByInput.set(
+          inputName,
+          this.analyzer.analyzeFunction(param.receiveCallable.rustName, [bytea, ...extra]),
+        )
       } else {
         // Container or complex binary receive (array/composite/range/etc.): analyze base receive if known,
         // or construct a valid value + any SQL errors from binary receive.
@@ -2152,18 +2150,24 @@ export class ExpressionModuleOutcomeAnalyzer {
           )
         }
       }
-      if (param.domainEntryName)
+      if (param.domainEntry)
         receivedByInput.set(
           inputName,
-          this.analyzer.analyzeFunction(param.domainEntryName, [
+          this.analyzer.analyzeFunction(param.domainEntry.entryName, [
             receivedByInput.get(inputName) ?? OPAQUE,
+            ...param.domainEntry.settings.map(settingOutcome),
           ]),
         )
     }
 
     const evalEntry = (target: SupportedExpressionEntry) => {
       const args = target.inputs.map((inp) => receivedByInput.get(inp.name) ?? OPAQUE)
-      return summarizeVal(this.analyzer.analyzeFunction(target.entryName, args))
+      return summarizeVal(
+        this.analyzer.analyzeFunction(target.entryName, [
+          ...args,
+          ...target.settings.map(settingOutcome),
+        ]),
+      )
     }
 
     const valSummary = evalEntry(options.entry)

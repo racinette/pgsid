@@ -58,7 +58,7 @@ it('captures selected range profiles reached through record fields across schema
         profile = rangeTypeProfile(type)!
       expect(subtype).toBeTruthy()
       expect(profile).not.toBeNull()
-      const nodes = rangeBoundProfiles(profile, { defaultCollation: 'C', serverEncoding: 'UTF8' })!
+      const nodes = rangeBoundProfiles(profile)!
       expect(nodes).not.toBeNull()
       expect(
         nodes

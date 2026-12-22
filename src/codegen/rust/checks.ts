@@ -12,9 +12,19 @@ import {
   checkRustJsonpathTextInput,
   checkRustTextInput,
   checkRustValueType,
+  declaredTextInputArguments,
+  type TextInput,
 } from '../shared/check-rust-value-types.js'
 import { prepareCheckRustGroupParts } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
+import {
+  rustSettingArgument,
+  rustSettingConstant,
+  settingArguments,
+  settingNames,
+  settingType,
+  type SettingName,
+} from '../shared/check-settings.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
   domainChecked,
@@ -84,9 +94,12 @@ export function planRustChecks(
 ): RustCheckPlan {
   const context = config?.sql.codegen?.checks ?? {}
   let groups_: RustCheckPlan['groups'] = []
+  // The declared settings that checks are passed as arguments and converters read.
+  const settings = new Set<SettingName>()
   const containers = createRustCheckContainers({
     catalog,
     context,
+    settings,
     literalDomain,
     domainChecks: (domain) =>
       groups_
@@ -163,6 +176,13 @@ export function planRustChecks(
     })),
   )
   const { group: prepared, parts } = prepareCheckRustGroupParts(flat, context)
+  for (const check of prepared.checks)
+    if (check.kind === 'supported')
+      for (const name of [
+        ...check.settings,
+        ...(check.planning?.kind === 'supported' ? check.planning.settings : []),
+      ])
+        settings.add(name)
   let index = 0
   groups_ = groups.map((group) => {
     const planned = entries.get(group)!.map(({ owner, plan }) => ({
@@ -204,7 +224,20 @@ export function planRustChecks(
           (prepared.sharedDeclarations ?? []).flatMap((declaration) => declaration.items),
         ),
         ...rustCheckInputItems(),
-        ...rustSourceItems(containers.items),
+        ...rustSourceItems([
+          ...settingNames.flatMap((name) =>
+            settings.has(name)
+              ? settingArguments([name], context).map((value) => ({
+                  kind: 'const' as const,
+                  name: rustSettingConstant(name),
+                  visibility: 'pub(crate)' as const,
+                  type: settingType(name),
+                  value: rustSettingArgument(value),
+                }))
+              : [],
+          ),
+          ...containers.items,
+        ]),
       ],
     }),
   }
@@ -371,15 +404,12 @@ export function payload(
       ? checks('text_encoded', rust.borrow(value), rust.number(encodedMode))
       : checks('text', rust.borrow(value), serverUtf8)
   const shown = rust.method(base, 'to_string')
-  const textInput = (
-    call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null,
-    value: RustExpression,
-  ) =>
+  const textInput = (call: TextInput | null, value: RustExpression) =>
     call
       ? rust.call(
           evaluator(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog', call.callable),
           text(value),
-          ...call.args.map((arg) => (typeof arg === 'boolean' ? rust.bool(arg) : rust.number(arg))),
+          ...declaredTextInputArguments(call, context).map(rustSettingArgument),
         )
       : null
   switch (rustType) {
@@ -480,29 +510,26 @@ export function payload(
     case 'JsonValue':
     case 'JsonbValue':
       return textInput(
-        checkRustTextInput(
-          rustType === 'JsonValue' ? 'pg_catalog."json"' : 'pg_catalog.jsonb',
-          context,
-        ),
+        checkRustTextInput(rustType === 'JsonValue' ? 'pg_catalog."json"' : 'pg_catalog.jsonb'),
         rust.reference(rust.method(base, 'text')),
       )
     case 'JsonpathValue':
-      return textInput(checkRustJsonpathTextInput(context), shown)
+      return textInput(checkRustJsonpathTextInput(), shown)
     case 'XmlValue':
-      return textInput(checkRustTextInput('pg_catalog.xml', context), shown)
+      return textInput(checkRustTextInput('pg_catalog.xml'), shown)
     case 'TsvectorValue':
-      return textInput(checkRustTextInput('pg_catalog.tsvector', context), shown)
+      return textInput(checkRustTextInput('pg_catalog.tsvector'), shown)
     case 'TsqueryValue':
-      return textInput(checkRustTextInput('pg_catalog.tsquery', context), shown)
+      return textInput(checkRustTextInput('pg_catalog.tsquery'), shown)
     case 'AclitemValue':
-      return textInput(checkRustTextInput('pg_catalog.aclitem', context), shown)
+      return textInput(checkRustTextInput('pg_catalog.aclitem'), shown)
     case 'SnapshotValue':
-      return textInput(checkRustTextInput('pg_catalog.pg_snapshot', context), shown)
+      return textInput(checkRustTextInput('pg_catalog.pg_snapshot'), shown)
     case 'ArrayValue':
       // int2vector and oidvector are read from their text, the elements separated by spaces.
       if (isCatalogVectorType(input.type))
         return textInput(
-          checkRustTextInput(input.type, context),
+          checkRustTextInput(input.type),
           rust.method(
             {
               kind: 'method',
@@ -785,8 +812,8 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.hint),
-          // An entry reading no input is passed as itself.
-          check.prepared.inputs.length === 0
+          // An entry with no argument is passed as itself.
+          check.prepared.inputs.length + check.prepared.settings.length === 0
             ? path(...subject.checks, entry)
             : {
                 kind: 'closure',
@@ -804,6 +831,9 @@ export function rustCheckItems(
                           path(...runtime(input.rustType), 'Unknown'),
                         )
                       : rust.ident(input.rustName),
+                  ),
+                  ...check.prepared.settings.map((name) =>
+                    path(...subject.checks, rustSettingConstant(name)),
                   ),
                 ),
               },
@@ -872,8 +902,18 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           rust.string(check.planningHint ?? ''),
-          // The planning entry reads no input, so it is passed as itself.
-          path(...subject.checks, entry),
+          check.prepared.planning.settings.length === 0
+            ? path(...subject.checks, entry)
+            : {
+                kind: 'closure',
+                parameters: [],
+                body: rust.call(
+                  path(...subject.checks, entry),
+                  ...check.prepared.planning.settings.map((name) =>
+                    path(...subject.checks, rustSettingConstant(name)),
+                  ),
+                ),
+              },
         ),
       ),
     )

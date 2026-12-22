@@ -1,7 +1,6 @@
 import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
 import type { DomainInfo } from '../catalog/types.js'
-import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import type { DescribedShape, DescribedType } from '../contract-gate.js'
 import { builtinCallable, builtinCast } from '../postgres/builtins/inventory.js'
 import { typeCollation, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
@@ -10,7 +9,7 @@ import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import { catalogScalarType, type BinaryTypes } from '../sql-semantics/expressions.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
 import {
-  callsAreImmutable,
+  settingsDecideCalls,
   namesReachBuiltins,
   planBound,
   valueBinding,
@@ -139,7 +138,7 @@ export async function bindExpressionFunction(
   const value = bind(typed, names)
   if (value.expression.kind === 'uncertain' || value.type === null)
     return { kind: 'refused', reason: 'the evaluator does not support every part of it' }
-  if (!callsAreImmutable(value.expression))
+  if (!settingsDecideCalls(value.expression))
     return {
       kind: 'refused',
       reason:
@@ -286,20 +285,19 @@ async function parameterPlanning(
   }
 }
 
-// The engines expression functions are planned with, one per declared context: what one learns
-// of a closed expression holds for every later one.
-const planningEngines = new Map<string, EvaluatorEngine>()
+// The engine expression functions are planned with: what it learns of a closed expression holds
+// for every later one.
+let planningEngine: EvaluatorEngine | undefined
 
-// What a generated function evaluates for an entry under the context it declares: `reads`, what
-// the server reads of each parameter when it binds the statement, before it plans or runs
-// anything, each read an entry of its own, in parameter order, so that a parameter it cannot read
-// fails the call first; then `value`, a failure while planning or the planned value, rendered as
-// the server sends it. An entry computes its parts that read no parameter before the rest, which
-// would put a failure while planning ahead of a parameter read before it: a domain's checks, which
-// the server plans as it reads the domain's value, so a parameter read as a domain is read first
-// as it is, which fails as its text does, then as the domain. `refused` where the evaluator could
-// not compute the value for any argument, so that a generated function could only say it does not
-// support it.
+// What a generated function evaluates for an entry: `reads`, what the server reads of each
+// parameter when it binds the statement, before it plans or runs anything, each read an entry of
+// its own, in parameter order, so that a parameter it cannot read fails the call first; then
+// `value`, a failure while planning or the planned value, rendered as the server sends it. An entry
+// computes its parts that read no parameter before the rest, which would put a failure while
+// planning ahead of a parameter read before it: a domain's checks, which the server plans as it
+// reads the domain's value, so a parameter read as a domain is read first as it is, which fails as
+// its text does, then as the domain. `refused` where the evaluator could not compute the value for
+// any argument, so that a generated function could only say it does not support it.
 export type PlannedExpressionFunction =
   | {
       readonly kind: 'planned'
@@ -308,15 +306,10 @@ export type PlannedExpressionFunction =
     }
   | { readonly kind: 'refused'; readonly reason: string }
 
-export function plannedExpressionFunction(
-  planning: ExpressionPlanning,
-  context: CheckExecutionContext,
-): PlannedExpressionFunction {
+export function plannedExpressionFunction(planning: ExpressionPlanning): PlannedExpressionFunction {
   const refused = (reason: string): PlannedExpressionFunction => ({ kind: 'refused', reason })
   if (planning.kind === 'unplanned') return refused(planning.reason)
-  const key = JSON.stringify(context)
-  let engine = planningEngines.get(key)
-  if (engine === undefined) planningEngines.set(key, (engine = createEvaluatorEngine(context)))
+  const engine = (planningEngine ??= createEvaluatorEngine())
   const planned = planBound(
     engine,
     [{ expression: planning.value, withFacts: planning.withFacts }],
@@ -468,7 +461,7 @@ export async function bindBinaryExpressionFunction(
   const value = bind(typed, names)
   if (value.expression.kind === 'uncertain' || value.type === null)
     return { kind: 'refused', reason: 'the evaluator does not support every part of it' }
-  if (!callsAreImmutable(value.expression))
+  if (!settingsDecideCalls(value.expression))
     return {
       kind: 'refused',
       reason:

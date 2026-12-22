@@ -510,6 +510,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/regex_substring.rs");
     include!("operations/pg_catalog/regex_replace.rs");
     include!("operations/pg_catalog/regex_arrays.rs");
+    include!("operations/pg_catalog/session_settings.rs");
     include!("operations/pg_catalog/array_identifiers.rs");
     include!("operations/pg_catalog/array_aggregate_context.rs");
     include!("operations/pg_catalog/array_integer_state.rs");

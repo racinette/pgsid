@@ -1,3 +1,4 @@
+import { settingArguments } from '../../src/codegen/shared/check-settings.js'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { checkEvaluatorRuntime } from '../../src/codegen/shared/check-evaluator-assets.js'
@@ -168,6 +169,7 @@ export function compileEntries(
           const given = args.get(input.name)!
           return input.nullness ? { kind: 'Value', value: given.kind === 'Null' } : given
         }),
+        ...settingArguments(value.settings, context),
       )
     return {
       kind: 'entry',

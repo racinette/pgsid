@@ -6,6 +6,8 @@ import * as pg_catalog_boolean from "@pgsid/runtime/internal/evaluator/pg_catalo
 import * as pg_catalog_integer_format from "@pgsid/runtime/internal/evaluator/pg_catalog/integer_format";
 import * as pg_catalog_numeric_round from "@pgsid/runtime/internal/evaluator/pg_catalog/numeric_round";
 import * as pg_catalog_scalar_input from "@pgsid/runtime/internal/evaluator/pg_catalog/scalar_input";
+import * as pg_catalog_session_settings from "@pgsid/runtime/internal/evaluator/pg_catalog/session_settings";
+import * as pg_catalog_text_case from "@pgsid/runtime/internal/evaluator/pg_catalog/text_case";
 import * as pg_catalog_text_search from "@pgsid/runtime/internal/evaluator/pg_catalog/text_search";
 import * as pg_catalog_timestamptz from "@pgsid/runtime/internal/evaluator/pg_catalog/timestamptz";
 import * as pg_catalog_timezone_input from "@pgsid/runtime/internal/evaluator/pg_catalog/timezone_input";
@@ -183,8 +185,13 @@ export function evaluateValueBindExpressionsValuesNexteventid0Hjke3(input0: chec
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue): checkruntime_values.TextValue {
+export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue, settingDefaultCtype: number, settingRegexRanges: string, settingRegexCases: string): checkruntime_values.TextValue {
     try {
+        settingDefaultCtype = langruntime.checkedI32(settingDefaultCtype);
+        settingRegexRanges = langruntime.checkedString(settingRegexRanges);
+        settingRegexCases = langruntime.checkedString(settingRegexCases);
+        const derivedSetting17: boolean = pg_catalog_session_settings.settingRegexKnown(settingDefaultCtype, settingRegexRanges);
+        const derivedSetting19: boolean = pg_catalog_session_settings.settingProfileApplies(settingDefaultCtype, settingRegexRanges);
         const expressionValidityStart0: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(true);
         let expressionValidity1: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(expressionValidityStart0);
         const arrayValueNullness2: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
@@ -207,48 +214,49 @@ export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: 
         const strictArgumentNull14: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
         const strictArgumentState15: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull14);
         strictCallNull12 = checkruntime_values.orFinish(strictCallNull12, strictArgumentState15);
-        let strictCall22: checkruntime_values.TextValue = checkruntime_values.textNull();
+        let strictCall28: checkruntime_values.TextValue = checkruntime_values.textNull();
         if (checkruntime_values.caseGuardTakes(strictCallNull12) === false) {
-            let orderingContext16: checkruntime_values.CheckOutcome = checkruntime_values.checkUnknown();
-            const orderingArgumentNull17: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
-            const orderingArgumentState18: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(orderingArgumentNull17);
-            orderingContext16 = checkruntime_constants.constantFinish(orderingContext16, orderingArgumentState18);
-            const orderingUnknown19: checkruntime_values.TextValue = checkruntime_values.textFromCaseGuard(orderingContext16);
-            const arrayValueNullness20: checkruntime_values.BoolValue = checkruntime_values.textIsNull(orderingUnknown19);
-            const arrayValueValidity21: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness20, true);
-            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity21);
-            strictCall22 = orderingUnknown19;
+            let settingChoice16: checkruntime_values.TextValue = checkruntime_values.textUnknown();
+            if (derivedSetting17) {
+                const regexProfile20: number[] = pg_catalog_session_settings.settingProfileFacts(settingRegexRanges);
+                const regexProfile21: number[] = pg_catalog_session_settings.settingProfileFacts(settingRegexCases);
+                const value18: checkruntime_values.TextValue = pg_catalog_text_case.regexProfiledPgCatalogUpperValc(input0, derivedSetting19, regexProfile20, regexProfile21);
+                settingChoice16 = value18;
+            }
+            else {
+                let orderingContext22: checkruntime_values.CheckOutcome = checkruntime_values.checkUnknown();
+                const orderingArgumentNull23: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
+                const orderingArgumentState24: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(orderingArgumentNull23);
+                orderingContext22 = checkruntime_constants.constantFinish(orderingContext22, orderingArgumentState24);
+                const orderingUnknown25: checkruntime_values.TextValue = checkruntime_values.textFromCaseGuard(orderingContext22);
+                settingChoice16 = orderingUnknown25;
+            }
+            const arrayValueNullness26: checkruntime_values.BoolValue = checkruntime_values.textIsNull(settingChoice16);
+            const arrayValueValidity27: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness26, true);
+            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity27);
+            strictCall28 = settingChoice16;
         }
-        const arrayValueNullness23: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall22);
-        const arrayValueValidity24: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness23, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity24);
-        const value25: checkruntime_values.TextValue = checkruntime_values.makeTextValue(": ");
-        const strictCallStart27: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(false);
-        let strictCallNull26: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictCallStart27);
-        const strictArgumentNull28: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall22);
-        const strictArgumentState29: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull28);
-        strictCallNull26 = checkruntime_values.orFinish(strictCallNull26, strictArgumentState29);
-        const strictArgumentNull30: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value25);
-        const strictArgumentState31: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull30);
-        strictCallNull26 = checkruntime_values.orFinish(strictCallNull26, strictArgumentState31);
-        let strictCall35: checkruntime_values.TextValue = checkruntime_values.textNull();
-        if (checkruntime_values.caseGuardTakes(strictCallNull26) === false) {
-            const value32: checkruntime_values.TextValue = pg_catalog_text_search.textcatS76e(strictCall22, value25);
-            const arrayValueNullness33: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value32);
-            const arrayValueValidity34: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness33, false);
-            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity34);
-            strictCall35 = value32;
+        const arrayValueNullness29: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall28);
+        const arrayValueValidity30: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness29, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity30);
+        const value31: checkruntime_values.TextValue = checkruntime_values.makeTextValue(": ");
+        const strictCallStart33: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(false);
+        let strictCallNull32: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictCallStart33);
+        const strictArgumentNull34: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall28);
+        const strictArgumentState35: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull34);
+        strictCallNull32 = checkruntime_values.orFinish(strictCallNull32, strictArgumentState35);
+        const strictArgumentNull36: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value31);
+        const strictArgumentState37: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull36);
+        strictCallNull32 = checkruntime_values.orFinish(strictCallNull32, strictArgumentState37);
+        let strictCall41: checkruntime_values.TextValue = checkruntime_values.textNull();
+        if (checkruntime_values.caseGuardTakes(strictCallNull32) === false) {
+            const value38: checkruntime_values.TextValue = pg_catalog_text_search.textcatS76e(strictCall28, value31);
+            const arrayValueNullness39: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value38);
+            const arrayValueValidity40: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness39, false);
+            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity40);
+            strictCall41 = value38;
         }
-        const arrayValueNullness36: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall35);
-        const arrayValueValidity37: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness36, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity37);
-        const arrayValueNullness38: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
-        const arrayValueValidity39: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness38, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity39);
-        const arrayValueNullness40: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
-        const arrayValueValidity41: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness40, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity41);
-        const arrayValueNullness42: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
+        const arrayValueNullness42: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall41);
         const arrayValueValidity43: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness42, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity43);
         const arrayValueNullness44: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
@@ -257,39 +265,48 @@ export function evaluateValueExpressionExpressionsValuesEventlabelHfxa6(input0: 
         const arrayValueNullness46: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
         const arrayValueValidity47: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness46, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity47);
-        const strictCallStart49: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(false);
-        let strictCallNull48: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictCallStart49);
-        const strictArgumentNull50: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall35);
-        const strictArgumentState51: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull50);
-        strictCallNull48 = checkruntime_values.orFinish(strictCallNull48, strictArgumentState51);
-        const strictArgumentNull52: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
-        const strictArgumentState53: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull52);
-        strictCallNull48 = checkruntime_values.orFinish(strictCallNull48, strictArgumentState53);
-        let strictCall57: checkruntime_values.TextValue = checkruntime_values.textNull();
-        if (checkruntime_values.caseGuardTakes(strictCallNull48) === false) {
-            const value54: checkruntime_values.TextValue = pg_catalog_text_search.textcatS76e(strictCall35, input1);
-            const arrayValueNullness55: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value54);
-            const arrayValueValidity56: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness55, false);
-            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity56);
-            strictCall57 = value54;
+        const arrayValueNullness48: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
+        const arrayValueValidity49: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness48, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity49);
+        const arrayValueNullness50: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
+        const arrayValueValidity51: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness50, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity51);
+        const arrayValueNullness52: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
+        const arrayValueValidity53: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness52, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity53);
+        const strictCallStart55: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(false);
+        let strictCallNull54: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictCallStart55);
+        const strictArgumentNull56: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall41);
+        const strictArgumentState57: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull56);
+        strictCallNull54 = checkruntime_values.orFinish(strictCallNull54, strictArgumentState57);
+        const strictArgumentNull58: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
+        const strictArgumentState59: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(strictArgumentNull58);
+        strictCallNull54 = checkruntime_values.orFinish(strictCallNull54, strictArgumentState59);
+        let strictCall63: checkruntime_values.TextValue = checkruntime_values.textNull();
+        if (checkruntime_values.caseGuardTakes(strictCallNull54) === false) {
+            const value60: checkruntime_values.TextValue = pg_catalog_text_search.textcatS76e(strictCall41, input1);
+            const arrayValueNullness61: checkruntime_values.BoolValue = checkruntime_values.textIsNull(value60);
+            const arrayValueValidity62: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness61, false);
+            expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity62);
+            strictCall63 = value60;
         }
-        const arrayValueNullness58: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall57);
-        const arrayValueValidity59: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness58, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity59);
-        const arrayValueNullness60: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall57);
-        const arrayValueValidity61: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness60, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity61);
-        const arrayValueNullness62: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall57);
-        const arrayValueValidity63: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness62, true);
-        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity63);
-        const entryValueNull65: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall57);
-        const entryValueState66: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(entryValueNull65);
-        const entryValidity67: checkruntime_values.CheckOutcome = checkruntime_values.arrayValidityResult(expressionValidity1, entryValueState66);
-        let entryResult64: checkruntime_values.TextValue = strictCall57;
-        if (checkruntime_values.caseGuardStops(entryValidity67)) {
-            entryResult64 = checkruntime_values.textFromCaseGuard(entryValidity67);
+        const arrayValueNullness64: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall63);
+        const arrayValueValidity65: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness64, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity65);
+        const arrayValueNullness66: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall63);
+        const arrayValueValidity67: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness66, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity67);
+        const arrayValueNullness68: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall63);
+        const arrayValueValidity69: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness68, true);
+        expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity69);
+        const entryValueNull71: checkruntime_values.BoolValue = checkruntime_values.textIsNull(strictCall63);
+        const entryValueState72: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(entryValueNull71);
+        const entryValidity73: checkruntime_values.CheckOutcome = checkruntime_values.arrayValidityResult(expressionValidity1, entryValueState72);
+        let entryResult70: checkruntime_values.TextValue = strictCall63;
+        if (checkruntime_values.caseGuardStops(entryValidity73)) {
+            entryResult70 = checkruntime_values.textFromCaseGuard(entryValidity73);
         }
-        return entryResult64;
+        return entryResult70;
     }
     catch (cause) {
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
@@ -385,22 +402,27 @@ export function evaluateValueBindExpressionsValuesEventlabel1H4gmf(input0: check
     }
     return entryResult20;
 }
-export function evaluateValueExpressionExpressionsValuesIslateH5gmy(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue): checkruntime_values.TextValue {
+export function evaluateValueExpressionExpressionsValuesIslateH5gmy(input0: checkruntime_values.TextValue, input1: checkruntime_values.TextValue, settingServerUtf8: boolean, settingIdentifierLimit: number, settingZoneAbbreviations: boolean, settingTimeZone: string, settingDateOrder: number): checkruntime_values.TextValue {
     try {
+        settingServerUtf8 = langruntime.checkedBool(settingServerUtf8);
+        settingIdentifierLimit = langruntime.checkedI32(settingIdentifierLimit);
+        settingZoneAbbreviations = langruntime.checkedBool(settingZoneAbbreviations);
+        settingTimeZone = langruntime.checkedString(settingTimeZone);
+        settingDateOrder = langruntime.checkedI32(settingDateOrder);
         const expressionValidityStart0: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(true);
         let expressionValidity1: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(expressionValidityStart0);
         let caseResult24: checkruntime_values.TextValue = checkruntime_values.textUnknown();
         const arrayValueNullness2: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
         const arrayValueValidity3: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness2, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity3);
-        const value4: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextZone(input0, 0, false, false);
+        const value4: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextContext(input0, settingTimeZone, settingDateOrder, settingZoneAbbreviations, settingIdentifierLimit, settingServerUtf8, false);
         const arrayValueNullness5: checkruntime_values.BoolValue = checkruntime_values.timestamptzIsNull(value4);
         const arrayValueValidity6: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness5, false);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity6);
         const arrayValueNullness7: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input1);
         const arrayValueValidity8: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness7, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity8);
-        const value9: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextZone(input1, 0, false, false);
+        const value9: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextContext(input1, settingTimeZone, settingDateOrder, settingZoneAbbreviations, settingIdentifierLimit, settingServerUtf8, false);
         const arrayValueNullness10: checkruntime_values.BoolValue = checkruntime_values.timestamptzIsNull(value9);
         const arrayValueValidity11: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness10, false);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity11);
@@ -495,15 +517,20 @@ export function evaluateValueExpressionExpressionsValuesIslateH5gmy(input0: chec
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesIslate0H3qb0(input0: checkruntime_values.TextValue): checkruntime_values.TextValue {
+export function evaluateValueBindExpressionsValuesIslate0H3qb0(input0: checkruntime_values.TextValue, settingServerUtf8: boolean, settingIdentifierLimit: number, settingZoneAbbreviations: boolean, settingTimeZone: string, settingDateOrder: number): checkruntime_values.TextValue {
     try {
+        settingServerUtf8 = langruntime.checkedBool(settingServerUtf8);
+        settingIdentifierLimit = langruntime.checkedI32(settingIdentifierLimit);
+        settingZoneAbbreviations = langruntime.checkedBool(settingZoneAbbreviations);
+        settingTimeZone = langruntime.checkedString(settingTimeZone);
+        settingDateOrder = langruntime.checkedI32(settingDateOrder);
         const expressionValidityStart0: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(true);
         let expressionValidity1: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(expressionValidityStart0);
         let caseResult2: checkruntime_values.TextValue = checkruntime_values.textUnknown();
         const arrayValueNullness3: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
         const arrayValueValidity4: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness3, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
-        const value5: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextZone(input0, 0, false, false);
+        const value5: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextContext(input0, settingTimeZone, settingDateOrder, settingZoneAbbreviations, settingIdentifierLimit, settingServerUtf8, false);
         const arrayValueNullness6: checkruntime_values.BoolValue = checkruntime_values.timestamptzIsNull(value5);
         const arrayValueValidity7: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness6, false);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity7);
@@ -543,15 +570,20 @@ export function evaluateValueBindExpressionsValuesIslate0H3qb0(input0: checkrunt
         return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
 }
-export function evaluateValueBindExpressionsValuesIslate1H8qoi(input0: checkruntime_values.TextValue): checkruntime_values.TextValue {
+export function evaluateValueBindExpressionsValuesIslate1H8qoi(input0: checkruntime_values.TextValue, settingServerUtf8: boolean, settingIdentifierLimit: number, settingZoneAbbreviations: boolean, settingTimeZone: string, settingDateOrder: number): checkruntime_values.TextValue {
     try {
+        settingServerUtf8 = langruntime.checkedBool(settingServerUtf8);
+        settingIdentifierLimit = langruntime.checkedI32(settingIdentifierLimit);
+        settingZoneAbbreviations = langruntime.checkedBool(settingZoneAbbreviations);
+        settingTimeZone = langruntime.checkedString(settingTimeZone);
+        settingDateOrder = langruntime.checkedI32(settingDateOrder);
         const expressionValidityStart0: checkruntime_values.BoolValue = checkruntime_values.makeBoolValue(true);
         let expressionValidity1: checkruntime_values.CheckOutcome = checkruntime_values.checkFromBool(expressionValidityStart0);
         let caseResult2: checkruntime_values.TextValue = checkruntime_values.textUnknown();
         const arrayValueNullness3: checkruntime_values.BoolValue = checkruntime_values.textIsNull(input0);
         const arrayValueValidity4: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness3, true);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity4);
-        const value5: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextZone(input0, 0, false, false);
+        const value5: checkruntime_values.TimestamptzValue = pg_catalog_timezone_input.timestamptzFromTextContext(input0, settingTimeZone, settingDateOrder, settingZoneAbbreviations, settingIdentifierLimit, settingServerUtf8, false);
         const arrayValueNullness6: checkruntime_values.BoolValue = checkruntime_values.timestamptzIsNull(value5);
         const arrayValueValidity7: checkruntime_values.CheckOutcome = checkruntime_values.arrayValueValidity(arrayValueNullness6, false);
         expressionValidity1 = checkruntime_values.arrayValidityFinish(expressionValidity1, arrayValueValidity7);

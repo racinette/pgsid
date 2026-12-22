@@ -18,7 +18,11 @@ import {
   checkRustValueEntryName,
   checkRustValueEntryNames,
 } from '../../src/codegen/shared/check-rust-names.js'
-import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustSettingArguments,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 // Arrays and records written by array_send and record_send when the caller names the types their
 // bytes carry, compared byte for byte with the server's. Each header names the element or field
@@ -131,13 +135,19 @@ it('writes array and record bytes the server writes, element and field types inc
   }
   await pg.close()
 
-  const prepared = prepareCheckRustValueGroup(entries, context)
+  const prepared = prepareCheckRustValueGroup(entries)
   expect(prepared.values.filter((value) => value.kind === 'unsupported')).toEqual([])
   const entry = (constraint: string) =>
     checkRustEntryName({ schema: 'public', kind: 'table', owner: 'sent', constraint })
+  // A generated entry's call under the context's settings.
+  const sent = (index: number): string => {
+    const value = prepared.values[index]!
+    const settings = value.kind === 'supported' ? value.settings : []
+    return `${checkRustValueEntryName('sent', String(index))}(${rustSettingArguments(settings, context)})`
+  }
   const checks = values.map(
     (_, index) =>
-      `pub fn ${entry(`bytes_${index}`)}() -> CheckOutcome {\n    let actual = ${checkRustValueEntryName('sent', String(index))}();\n    let expected = make_bytea_value(${JSON.stringify(expected[index])});\n    let result = value_probe_bytea(actual, expected);\n    check_from_bool(result)\n}`,
+      `pub fn ${entry(`bytes_${index}`)}() -> CheckOutcome {\n    let actual = ${sent(index)};\n    let expected = make_bytea_value(${JSON.stringify(expected[index])});\n    let result = value_probe_bytea(actual, expected);\n    check_from_bool(result)\n}`,
   )
   const names = values.map((_, index) => `bytes_${index}`)
   const fixtures: { name: string; row: Record<string, never>; expected: Outcome }[] = names.map(

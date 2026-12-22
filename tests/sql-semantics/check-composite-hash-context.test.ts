@@ -93,6 +93,8 @@ CREATE OPERATOR CLASS custom_hash DEFAULT FOR TYPE custom USING hash AS OPERATOR
           kind: 'supported',
           entryName: prepared.evaluator.entryName,
           inputs: prepared.evaluator.inputs,
+          settings: prepared.evaluator.settings,
+          declared: settings,
         })
       }
     const evaluatorSource = printCheckRustItems(evaluators.flatMap((e) => e.items)),

@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
+import { pgliteSettings, rustContext } from '../support/expression-contexts.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // Every expression is generated twice: as an expression function, and as a query tokio-postgres
@@ -606,15 +607,18 @@ const cases: [string, Parameter[]][] = [
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
-const undecided: [string, Parameter[]][] = [
+const undecided: [string, Parameter[]][] = [['Ratio', ['NaN', '1']]]
+// Values the settings of the context decide: the collation, the character type and the XML option,
+// which reads XML that is content but no document, or neither.
+cases.push(
   ['Ordered', ['a', 'b']],
+  ['Ordered', ['B', 'a']],
+  ['Upper', ['h\u00e9llo']],
   ['Upper', ['straße']],
-  ['Ratio', ['NaN', '1']],
   ['Collated', ['1']],
-  // XML that is content but no document, or neither, which the session's XML option decides.
   ['Docs', ['{"text <b/>"}']],
   ['Docs', [{ rust: 'Some(vec![Some(db::pgsid::Xml("<a>".to_owned()))])' }]],
-]
+)
 const chosen: [string, Parameter[], string][] = []
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
@@ -696,9 +700,11 @@ sql:
     const snake = (name: string) => name.replace(/(?<!^)([A-Z])/gu, '_$1').toLowerCase()
     const generatedRust = await readFile(join(root, 'src/expressions/values.rs'), 'utf8')
     const isRustFallible = (name: string) =>
-      new RegExp(`pub fn ${snake(name)}\\([^)]*\\) -> ::core::result::Result<`, 'u').test(
+      new RegExp(`pub fn ${snake(name)}\\([^{]*\\) -> ::core::result::Result<`, 'u').test(
         generatedRust,
       )
+    const takesContext = (name: string) =>
+      new RegExp(`pub fn ${snake(name)}\\(ctx: `, 'u').test(generatedRust)
     const block = (name: string, parameters: Parameter[], check: string): string => {
       const shape = shapes.get(name)!
       const fields = shape.fields.map((field, index) => {
@@ -710,7 +716,8 @@ sql:
         return `${snake(field)}: ${value}`
       })
       const params = fields.length ? `e::${name}Params { ${fields.join(', ')} }` : null
-      const rawCall = params ? `e::${snake(name)}(&params)` : `e::${snake(name)}()`
+      const given = [takesContext(name) ? '&ctx' : null, params ? '&params' : null]
+      const rawCall = `e::${snake(name)}(${given.filter(Boolean).join(', ')})`
       const call = isRustFallible(name)
         ? `${rawCall}.map_err(ExpressionError::from)`
         : `Ok::<_, ExpressionError>(${rawCall})`
@@ -724,6 +731,7 @@ ${params ? `        let params = ${params};\n` : ''}        ${check}
         .replace('FUNCTION', rustString(name))
         .replace('NAME', rustString(`${name} ${JSON.stringify(parameters)}`))
     }
+    const settings = await pgliteSettings(db)
     const main = `mod db;
 mod expressions {
     pub mod values;
@@ -818,6 +826,7 @@ async fn main() {
     // A generated function holds for every argument, so it takes the plan made without the
     // arguments' values: the server's generic plan, where a parameter is never a constant.
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();
+    let ctx = ${rustContext(settings)};
     let mut failures = Vec::new();
     let mut outcomes = [0u32; 3];
     // Check narrowed Rust return types directly: infallible positive + closed per-code QuotientError.
@@ -852,7 +861,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 191 64 3')
+    expect(result.stdout).toContain('outcomes 196 66 3')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

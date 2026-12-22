@@ -8,7 +8,12 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
-import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
+import {
+  runCheckParity,
+  rustEntrySettings,
+  type Row,
+  type Outcome,
+} from '../../tools/check-rust/parity.js'
 
 it('retains whole-array domain ownership, partial shape knowledge, already-coerced NULLs and owned nested cells', async () => {
   const pg = await PGlite.create(),
@@ -102,7 +107,7 @@ it('retains whole-array domain ownership, partial shape knowledge, already-coerc
           : []),
       ]
       wrappers.push(
-        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${args.join(',')})}`,
+        `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {${declarations.join('\n')}${check.entryName}(${[...args, ...rustEntrySettings(group, check)].join(',')})}`,
       )
       const name = plans[index]!.identity.constraint
       for (const mode of [0, 1, 2, 3, 4, 5, 6, 7]) {
@@ -129,6 +134,7 @@ it('retains whole-array domain ownership, partial shape knowledge, already-coerc
       return {
         ...check,
         entryName,
+        settings: [],
         inputs: [
           { name: 'mode', rustName: 'mode', type: 'pg_catalog.int4', rustType: 'Int4Value' },
         ],

@@ -8,7 +8,9 @@ runtime they call, so each one reads as a straight sequence of runtime calls:
   \`evaluate_check_diagnostic\` or \`evaluate_check_<name>_h<hash>\`, returning
   \`CheckOutcome\` or \`CheckEvaluationResult\`, or a value entry,
   \`evaluate_value_<name>_h<hash>\`, returning one of the runtime's SQL value
-  types. Parameters are immutable and take one of the runtime's SQL value types.
+  types. Parameters are immutable and take one of the runtime's SQL value types;
+  after them come the settings the entry reads, each named \`setting_<name>\` and
+  taken as a \`bool\`, an \`i32\` or a \`&str\`.
 - A body is a sequence of \`let\` bindings, assignments to mutable locals,
   \`if\` and \`while\` statements, ending in a bound value or a call. An
   untyped binding is immutable; a typed one is mutable and holds a SQL value,
@@ -16,8 +18,9 @@ runtime they call, so each one reads as a straight sequence of runtime calls:
 - A value is a bound name, a clone of one, or a direct call of a runtime
   function. Call arguments are bound names, their clones or shared borrows,
   and literals: strings, booleans, \`i64\` literals and \`i32\` literals,
-  including \`-2147483647 - 1\`. A condition is a call, or a call compared with
-  \`false\`.
+  including \`-2147483647 - 1\`. A condition is a call, a call compared with
+  \`false\`, or a setting or what is derived from settings alone, bound as
+  \`derived_setting_<number>\`.
 
 Generated functions only select runtime operations and keep evaluation order
 visible in statements; PostgreSQL behavior stays in the maintained runtime.
@@ -100,10 +103,16 @@ const localTypes = new Set([
 const results = new Set(['CheckOutcome', 'CheckEvaluationResult'])
 const entry = /^evaluate_check(?:|_diagnostic|_[a-z0-9_]+_h[a-z0-9]{4})$/
 const valueEntry = /^evaluate_value_[a-z0-9_]+_h[a-z0-9]{4}$/
+const setting = /^setting_[a-z0-9_]+$/
+const settingFact = /^(?:derived_)?setting_[a-z0-9_]+$/
 const int4Max = 2147483647
 
 const named = (type) =>
   type?.kind === 'path' && type.segments.length === 1 && !type.typeArguments && type.segments[0]
+const settingType = (type) =>
+  type?.kind === 'reference'
+    ? !type.mutable && named(type.inner) === 'str'
+    : ['bool', 'i32'].includes(named(type))
 const identifier = (node) =>
   node.kind === 'path' && node.segments.length === 1 ? node.segments[0] : undefined
 const int4Literal = (node) =>
@@ -163,6 +172,8 @@ class Evaluator {
   }
 
   condition(node, bindings) {
+    const fact = identifier(node)
+    if (fact !== undefined && settingFact.test(fact) && bindings.has(fact)) return
     if (node.kind !== 'binary') return this.call(node, bindings)
     if (node.operator !== 'equal' || node.right.kind !== 'boolean' || node.right.state !== false)
       return this.report(node, 'a condition is a call, or a call compared with false')
@@ -229,8 +240,11 @@ class Evaluator {
           : 'an entry returns CheckOutcome or CheckEvaluationResult',
       )
     const bindings = new Map()
+    let settings = false
     for (const parameter of item.parameters) {
-      if (!valueTypes.has(named(parameter.type)))
+      if (setting.test(parameter.name) && settingType(parameter.type)) settings = true
+      else if (settings) this.report(parameter.type, 'an input comes before every setting')
+      else if (!valueTypes.has(named(parameter.type)))
         this.report(parameter.type, 'parameter is outside the evaluator dialect')
       if (parameter.mutable) this.report(parameter.type, 'parameter must be immutable')
       if (bindings.has(parameter.name)) this.report(item, `duplicate parameter ${parameter.name}`)

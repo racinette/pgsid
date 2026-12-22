@@ -344,6 +344,17 @@ const copyReturningFunctions = new Set([
   'row_sort_order_open',
   'row_sorted_more',
   'row_sorted_tie',
+  'setting_byte_order_first',
+  'setting_byte_order_second',
+  'setting_ctype_ascii',
+  'setting_ctype_c',
+  'setting_date_style',
+  'setting_both',
+  'setting_fields_whole',
+  'setting_profile_applies',
+  'setting_profile_supplied',
+  'setting_range_comparison',
+  'setting_regex_known',
   'xpath_diagnostic_requirement',
 ])
 
@@ -654,11 +665,25 @@ export function entryFunction(
     visibility: 'pub',
     parameters: parameters.map((parameter) => ({
       pattern: rust.binding(identifier(parameter.name, 'parameter')),
-      type: rust.path(identifier(parameter.type, 'type')),
+      type:
+        parameter.type === '&str'
+          ? rust.ref(rust.path('str'))
+          : rust.path(identifier(parameter.type, 'type')),
     })),
     result: rust.path(identifier(result, 'type')),
     body: clonedBody,
   }
+}
+
+// What a body does before its result, without the stores nothing reads.
+export const usedStatements = (body: readonly RustStatement[], tail: Value): RustStatement[] =>
+  withoutDeadStores([...body, rust.return(expressionOf(tail))]).slice(0, -1)
+
+// The bindings a body and its result read, its own locals among them.
+export function usedNames(body: readonly RustStatement[], tail: Value): Set<string> {
+  const names = new Set<string>()
+  collectReadsStatements([...body, rust.return(expressionOf(tail))], names)
+  return names
 }
 
 // A store into a local that is never read, such as a requirement code no diagnostic consults,

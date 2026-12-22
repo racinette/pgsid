@@ -867,6 +867,9 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			emitted = append(emitted, declarations...)
 			continue
 		}
+		sort.Slice(imports, func(left, right int) bool {
+			return imports[left].(*ast.ImportSpec).Path.Value < imports[right].(*ast.ImportSpec).Path.Value
+		})
 		if len(imports) > 0 {
 			file.Decls = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Specs: imports}}, file.Decls...)
 		}

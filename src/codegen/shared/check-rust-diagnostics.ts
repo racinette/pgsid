@@ -90,6 +90,16 @@ export class CheckRustDiagnostics {
     if (this.enabled) this.reasons.set(name, reason)
   }
 
+  tracks(name: string): boolean {
+    return this.enabled && this.reasons.has(name)
+  }
+
+  // A binding computed from another alone is unknown for the other's reason, where that is tracked.
+  follow(name: string, from: string): void {
+    const reason = this.reasons.get(from)
+    if (reason !== undefined) this.set(name, reason)
+  }
+
   declared(name: string, block: Block, initial: Reason = codeReason(-1)): Reason {
     if (!this.enabled) return codeReason(0)
     const requirement = this.fresh('requirement')
