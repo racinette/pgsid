@@ -23,6 +23,12 @@ type Accounts struct {
 	Id          int64  `db:"id"`
 	DisplayName string `db:"display_name"`
 }
+
+// Accounts_DisplayNameCollation is the collation of public.accounts.display_name.
+func Accounts_DisplayNameCollation() pgsid.Collation {
+	return pgsid.CollationDefault()
+}
+
 type Events struct {
 	Id        EventId                                        `db:"id"`
 	DefaultId DefaultEventId                                 `db:"default_id"`
@@ -35,12 +41,57 @@ type Events struct {
 	Note      pgsid.Null[string]                             `db:"note"`
 	CreatedAt pgsid.Timestamptz                              `db:"created_at"`
 }
+
+// Events_NoteCollation is the collation of public.events.note.
+func Events_NoteCollation() pgsid.Collation {
+	return pgsid.CollationDefault()
+}
+
+type Labels struct {
+	Code    string                           `db:"code"`
+	Title   string                           `db:"title"`
+	Sorted  pgsid.Null[string]               `db:"sorted"`
+	Slug    pgsid.Null[string]               `db:"slug"`
+	Aliases pgsid.Null[[]pgsid.Null[string]] `db:"aliases"`
+}
+
+// Labels_CodeCollation is the collation of public.labels.code.
+func Labels_CodeCollation() pgsid.Collation {
+	return pgsid.CollationC()
+}
+
+// Labels_TitleCollation is the collation of public.labels.title.
+func Labels_TitleCollation() pgsid.Collation {
+	return pgsid.CollationDefault()
+}
+
+// Labels_SortedCollation is the collation of public.labels.sorted.
+func Labels_SortedCollation() pgsid.Collation {
+	return pgsid.MustNewCollation(pgsid.CollationParts{Name: "en_US.utf8", Deterministic: true})
+}
+
+// Labels_SlugCollation is the collation of public.labels.slug.
+func Labels_SlugCollation() pgsid.Collation {
+	return pgsid.CollationC()
+}
+
+// Labels_AliasesCollation is the collation of public.labels.aliases.
+func Labels_AliasesCollation() pgsid.Collation {
+	return pgsid.CollationC()
+}
+
 type EventDetails struct {
 	Id          EventId                                               `db:"id"`
 	Actor       pgsid.Null[pgsid.JSON[jsonschemas.EventPayloadActor]] `db:"actor"`
 	AccountId   pgsid.Null[int64]                                     `db:"account_id"`
 	DisplayName pgsid.Null[string]                                    `db:"display_name"`
 }
+
+// EventDetails_DisplayNameCollation is the collation of public.event_details.display_name.
+func EventDetails_DisplayNameCollation() pgsid.Collation {
+	return pgsid.CollationDefault()
+}
+
 type EventTotals struct {
 	State EventState `db:"state"`
 	Total int64      `db:"total"`

@@ -51,17 +51,17 @@ domain's constraints.
 
 ## Results
 
-A check's result is its value, true, false or NULL, or a failure: the error
-the server raises evaluating it, with its SQLSTATE and message; the domain
+A check's result is its value, true, false or NULL, or a failure: the error the
+server raises evaluating it, with its SQLSTATE and message; the domain
 constraint that refuses a part of a value it reads, which carries the server's
-error too; undecided
-because only the database decides it, saying why; or undecided because the
-evaluator does not support what the check reaches, saying what. A check the
-database decides names the settings it waits on, where knowing them would
-decide it: a setting the evaluation found it needs, whether the
-server would compute that part for the row or while it plans. One that waits on
-an omitted input, on a value whose reading the session decides, or on anything
-no setting decides, names none. Its reason names the omitted inputs the check
+error too; undecided because only the database decides it, saying why; or
+undecided because the evaluator does not support what the check reaches, saying
+what. A check the database decides names the settings it waits on: those the
+evaluation found it needs, whether the server would compute that part for the
+row or while it plans, or where it tells none, every setting not given among
+those the check's evaluation reads. One that waits on an omitted input or on a
+value whose reading the session decides, or whose evaluation finds that no
+setting decides it, names none. Its reason names the omitted inputs the check
 reads, or the input whose reading the session decides, or what the evaluation
 reached where the evaluation says.
 

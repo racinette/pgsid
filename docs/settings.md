@@ -47,9 +47,10 @@ setting names it.
   for a function is made without it.
 - `clientEncoding`: `UTF8`. With `serverEncoding` as `UTF8` it decides text
   beyond ASCII; alone it decides text holding a NUL byte after only ASCII.
-- `defaultCollation`: `C`, the database's default collation. Text comparison
-  and ordering under it are computed as C; JSONB ordering also needs
-  `serverEncoding` to be `UTF8`.
+- `defaultCollation`: `C`, the database's default collation, which a column with
+  no collation of its own has. Text comparison and ordering under it are
+  computed as C, as they are under a column's own `C` or `POSIX` without this
+  setting; JSONB ordering also needs `serverEncoding` to be `UTF8`.
 - `defaultCtype`: `C` or `C.UTF-8`, the database's default character
   classification, used by case mapping, case-insensitive matching and regular
   expressions. `C.UTF-8` decides characters beyond ASCII only with

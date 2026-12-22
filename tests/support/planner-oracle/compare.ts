@@ -295,8 +295,6 @@ export async function readCollations(
     switch (fact.form) {
       case 'none':
         return 0
-      case 'oid':
-        return fact.oid
       case 'named':
         return named.get(JSON.stringify(fact.names))
       case 'column':

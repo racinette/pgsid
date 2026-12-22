@@ -69,13 +69,14 @@ export function collationPart<Part extends keyof typeof parts>(
   })
 }
 
-/** The database's default collation, with those of its parts the settings have. */
-export const databaseCollation = (settings: Settings): Collation =>
+/** The database's default collation takes from the settings the parts it lacks and they have. */
+export const databaseCollation = (
+  settings: Settings,
+  given: Collation = collation.default,
+): Collation =>
   collation({
-    name: 'default',
-    isDefault: true,
-    deterministic: true,
-    order: settings.defaultCollation ?? null,
-    characterType: settings.defaultCtype ?? null,
-    regexCharacterProfile: settings.regexCharacterProfile ?? null,
+    ...given,
+    order: given.order ?? settings.defaultCollation ?? null,
+    characterType: given.characterType ?? settings.defaultCtype ?? null,
+    regexCharacterProfile: given.regexCharacterProfile ?? settings.regexCharacterProfile ?? null,
   })

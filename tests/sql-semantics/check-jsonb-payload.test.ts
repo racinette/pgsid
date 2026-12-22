@@ -864,7 +864,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       if (['ordered_value', 'compared_value'].includes(c.constraint)) {
         expect(c.result).toMatchObject({ ok: false, error: { kind: 'database' } })
         expect(JSON.stringify(c)).toContain(
-          'JSONB ordering requires declared database default collation C and server encoding UTF8',
+          'JSONB ordering requires defaultCollation: C and serverEncoding: UTF8',
         )
       }
     // Only the ordering waits on the database; a branch that skips it still decides.

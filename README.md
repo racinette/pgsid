@@ -165,7 +165,8 @@ that stops being an output directory are left for you to remove.
 ### What gets generated
 
 - **Schema output:** for each PostgreSQL schema, the types of its tables,
-  views, enums and domains, and CHECK validators for its tables and domains.
+  views, enums and domains, the collation of each text column, and CHECK
+  validators for its tables and domains.
 - **Query output:** for each query file, a module with each query's parameter
   and row types and a function that runs it. A result column that cannot be
   NULL is not nullable, and a column read straight from a table keeps its
@@ -180,20 +181,24 @@ read rows come from the `@pgsid/runtime` package:
 
 ```ts
 export type CreateUserParams = {
-  email: string
-  age: number | null
+  email: string | pg.Typed<'text', string>
+  age: pg.Int4 | pg.Typed<'int4', pg.Int4> | null | pg.Typed<'int4', null>
 }
 export type CreateUserRow = {
-  id: bigint
+  id: pg.Int8
   email: string
-  age: number | null
+  age: pg.Int4 | null
 }
 ```
 
-Go writes the packages `gen/go/schema/public` and `gen/go/queries/users`, with
-shared value types in `gen/go/schema/pgsid`. Rust writes the module tree `src/db`
+`pg.Int4` is a number that has been checked to be an `integer`, and `pg.Int8` a
+bigint that has been checked to be a `bigint`; both are read as any number is.
+
+Go writes the packages `gen/go/schema/public` and `gen/go/queries/users`, and
+takes the connection, the value types and the errors from the
+`github.com/racinette/pgsid/go` module. Rust writes the module tree `src/db`
 (`mod.rs`, `public.rs` and the `pgsid` module) and the module
-`src/queries/users.rs`.
+`src/queries/users.rs`, and takes the same from the `pgsid` crate.
 
 ### Using it
 
@@ -203,6 +208,7 @@ error that stopped it as a value:
 ```ts
 import pg from 'pg'
 import { connect } from '@pgsid/runtime/connection'
+import { int4 } from '@pgsid/runtime/pg/integers'
 import { fromPg } from '@pgsid/runtime/queryable'
 import { createUser } from './gen/ts/queries/users/CreateUser.js'
 
@@ -213,17 +219,18 @@ const connected = await connect(fromPg(client))
 if (!connected.ok) throw connected.error
 const db = connected.value
 
-const created = await createUser(db, { email: 'ada@example.com', age: 36 })
+// int4.must throws where the number is no integer of the type; int4 returns the error instead
+const age = int4.must(36).value
+const created = await createUser(db, { email: 'ada@example.com', age })
 if (created.ok) console.log(created.value) // { id: 1n, email: 'ada@example.com', age: 36 }
 
-const rejected = await createUser(db, { email: 'ada', age: 36 })
+const rejected = await createUser(db, { email: 'ada', age })
 if (!rejected.ok) console.log(rejected.error.kind, rejected.error.message)
 // sql new row for relation "users" violates check constraint "users_email_check"
 // The CHECK failed in the generated code; the statement was never sent.
 ```
 
-Go, with pgx v5. `pgsid.CheckViolation` and the other value and error types
-come from the schema output's `pgsid` package, `<schema outDir>/pgsid`:
+Go, with pgx v5:
 
 ```go
 import (
@@ -231,8 +238,8 @@ import (
 	"fmt"
 
 	"example.com/myapp/gen/go/queries/users"
-	"example.com/myapp/gen/go/schema/pgsid"
 	"example.com/myapp/gen/go/schema/public"
+	pgsid "github.com/racinette/pgsid/go"
 )
 
 // conn is a *pgx.Conn or a pool; the server is asked its settings, which queries
@@ -243,11 +250,12 @@ if err != nil {
 }
 q := users.New(connection)
 
-age := int32(36)
-user, err := q.CreateUser(ctx, users.CreateUserParams{Email: "ada@example.com", Age: &age})
+// a nullable value is a value and whether it is one
+age := pgsid.Null[int32]{V: 36, Valid: true}
+user, err := q.CreateUser(ctx, users.CreateUserParams{Email: "ada@example.com", Age: age})
 
-young := int32(12)
-err = q.SetAge(ctx, users.SetAgeParams{Id: &user.Id, Age: &young})
+young := pgsid.Null[int32]{V: 12, Valid: true}
+err = q.SetAge(ctx, users.SetAgeParams{Id: pgsid.NullFromPtr(&user.Id), Age: young})
 var violation *pgsid.CheckViolation
 if errors.As(err, &violation) {
 	fmt.Println(violation) // new row for relation "users" violates check constraint "users_age_check"
@@ -278,7 +286,7 @@ mod queries {
     pub mod users;
 }
 
-use db::pgsid::{CheckError, CheckValue, Client};
+use pgsid::{CheckError, CheckValue, Client};
 use queries::users::{create_user, CreateUserParams};
 
 // inside an async function, with a connected tokio_postgres::Client, wrapped
@@ -305,22 +313,24 @@ if let Err(CheckError::Violation { constraint, .. }) = input.validate(client.set
 }
 ```
 
-The generated Go needs `github.com/jackc/pgx/v5` (`go get
-github.com/jackc/pgx/v5`, or `go mod tidy` once the code is generated). The
-generated Rust needs the crates `tokio-postgres`, `postgres-types` and `serde`
+Each target needs its runtime package at pgsid's own version, and generation
+stops where the project lacks it or has another version. The generated Go needs
+the module `github.com/racinette/pgsid/go`, and `github.com/jackc/pgx/v5`, which
+it brings (`go get github.com/racinette/pgsid/go`). The generated Rust needs the
+crate `pgsid`, and the crates `tokio-postgres`, `postgres-types` and `serde`
 (both with the `derive` feature), `postgres-protocol`, `chrono`, `serde_json`
 and `bytes`, plus an async runtime such as `tokio` for the example above:
 
 ```sh
+cargo add pgsid
 cargo add tokio-postgres postgres-protocol chrono serde_json bytes
 cargo add postgres-types serde --features postgres-types/derive,serde/derive
 cargo add tokio --features rt-multi-thread,macros
 ```
 
-The generated TypeScript needs `@pgsid/runtime`, of the same version as pgsid
-(`npm install @pgsid/runtime`), and `zod` where zod schemas are enabled.
-Generation stops where the package is missing from the `node_modules` the
-output is under, or is of another version.
+The generated TypeScript needs `@pgsid/runtime` (`npm install @pgsid/runtime`),
+in the `node_modules` the output is under, and `zod` where zod schemas are
+enabled.
 
 ## CHECK validation
 
@@ -335,8 +345,7 @@ Every constraint has one of these outcomes:
   error carries the SQLSTATE and message the server would raise.
 - **Undecided, for the database:** only the server can answer, because a value
   was left out or the answer depends on its catalog, session settings or
-  platform. The result says why and names the settings
-  that would decide it.
+  platform. The result says why and names the settings it waits on.
 - **Unsupported:** the constraint uses something the generator cannot
   translate yet, and the result says what.
 

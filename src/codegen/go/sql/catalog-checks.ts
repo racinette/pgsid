@@ -88,6 +88,7 @@ import {
 } from '../ast.js'
 import { normalizeGoImports } from '../imports.js'
 import {
+  goAbsentSettings,
   goHint,
   goMessageName,
   goSettingArgument,
@@ -1746,6 +1747,7 @@ export function renderGoSchemaCheckArtifacts(
                 readonly kind: 'supported'
                 readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
                 readonly hint: GoExpression
+                readonly absent: GoExpression
                 readonly evaluation: GoExpression
               }
             | { readonly kind: 'unsupported'; readonly reason: string }
@@ -1790,6 +1792,7 @@ export function renderGoSchemaCheckArtifacts(
                 kind: 'supported',
                 adapter: planAdapter,
                 hint: goHint(checkDatabaseHintParts(plan.planningExpression!)),
+                absent: goAbsentSettings(prepared.planning.settings),
                 evaluation: {
                   kind: 'function-literal',
                   parameters: [],
@@ -1810,6 +1813,7 @@ export function renderGoSchemaCheckArtifacts(
             // What the expression reaches that the database may decide, which says why the check is
             // undecided where its evaluation does not.
             hint: goHint(checkDatabaseHintParts(plan.expression)),
+            absent: goAbsentSettings(prepared.settings),
             // The inputs the check reads, which name the omitted ones that leave it undecided.
             inputs: [...new Set(prepared.inputs.map((item) => item.name))],
             // Each check reads its inputs inside its own evaluation, so a read that fails one check
@@ -2501,6 +2505,7 @@ export function renderGoSchemaCheckArtifacts(
                 ),
               ),
               result.hint,
+              result.absent,
               result.evaluation,
             ])
             if (parameterReads && kind === 'table' && check.keptPass) {
@@ -2558,6 +2563,7 @@ export function renderGoSchemaCheckArtifacts(
               go.string(check.name),
               go.ident('nil'),
               result.planning.hint,
+              result.planning.absent,
               result.planning.evaluation,
             ])
             statements.push(
@@ -4793,14 +4799,17 @@ type checkInput struct {
 }
 const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator."
 const checkDatabaseReason = "The check depends on the database or the session."
-// Why a check only the database decides is undecided, where its evaluation does not say: the
-// inputs it reads that were omitted, if any, else what its expression reaches that the database
-// may decide.
-func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
+func checkOmitted(inputs []checkInput) []string {
   var omitted []string
   for _, input := range inputs {
     if !input.set { omitted = append(omitted, input.name) }
   }
+  return omitted
+}
+// Why a check only the database decides is undecided, where its evaluation does not say: the
+// inputs it reads that were omitted, if any, else what its expression reaches that the database
+// may decide.
+func checkDatabaseReasonFor(omitted []string, hint string) string {
   switch len(omitted) {
   case 0:
     if hint == "" { return checkDatabaseReason }
@@ -4810,15 +4819,20 @@ func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
   }
   return "The check reads the omitted inputs " + strings.Join(omitted, ", ") + "."
 }
-// A check's result from its evaluation, where an undecided one says why: as the evaluation's
-// diagnosis has it, else by the omitted inputs it reads.
-func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
+// A check's result from its evaluation, where an undecided one says why and what it waits on: as
+// the evaluation's diagnosis has it, else by the omitted inputs it reads, else by the absent
+// settings it reads.
+func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint string, absent func() []string, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
   switch value.Kind {
   case checkruntime.CheckOutcomeTrue: return pgsid.Null[bool]{V: true, Valid: true}, nil
   case checkruntime.CheckOutcomeFalse: return pgsid.Null[bool]{Valid: true}, nil
   case checkruntime.CheckOutcomeNull: return pgsid.Null[bool]{}, nil
   case checkruntime.CheckOutcomeUnknown:
-    if !diagnosed { reason = checkDatabaseReasonFor(inputs, hint) }
+    if !diagnosed {
+      omitted := checkOmitted(inputs)
+      reason = checkDatabaseReasonFor(omitted, hint)
+      if len(omitted) == 0 && absent != nil { waits = absent() }
+    }
     return pgsid.Null[bool]{}, pgsid.NewUndecidedDatabase(reason, waits)
   case checkruntime.CheckOutcomeUnimplemented:
     if !diagnosed { reason = checkUnsupportedReason }
@@ -5774,7 +5788,7 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
   if error != nil { return checkruntime.SqlError{}, false }
   return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluation(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckEvaluationResult, *checkReadFault)) (checkEvaluation, error) {
+func checkRustEvaluation(owner, constraint string, inputs []checkInput, hint string, absent func() []string, evaluate func() (checkruntime.CheckEvaluationResult, *checkReadFault)) (checkEvaluation, error) {
   value, fault := evaluate()
   if fault != nil { return checkReadDecided(owner, constraint, fault) }
   // The evaluation diagnoses why the check is undecided and names the settings it waits on.
@@ -5783,15 +5797,15 @@ func checkRustEvaluation(owner, constraint string, inputs []checkInput, hint str
   for _, wait := range checkruntime.CheckRequirementWaits(value.Reason) {
     if wait.Kind == checkruntime.TextValueValue { waits = append(waits, wait.Value) }
   }
-  result, failure := checkRustOutcome(value.Outcome, inputs, hint, strings.TrimRightFunc(description.Value, unicode.IsSpace), description.Kind == checkruntime.TextValueValue, waits)
+  result, failure := checkRustOutcome(value.Outcome, inputs, hint, absent, strings.TrimRightFunc(description.Value, unicode.IsSpace), description.Kind == checkruntime.TextValueValue, waits)
   return checkEvaluation{owner: owner, constraint: constraint, value: result, failure: failure}, nil
 }
 // A check's result: how reading its inputs failed it, the reading stopping there, else its
 // evaluation.
-func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (checkEvaluation, error) {
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, absent func() []string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (checkEvaluation, error) {
   outcome, fault := evaluate()
   if fault != nil { return checkReadDecided(owner, constraint, fault) }
-  value, failure := checkRustOutcome(outcome, inputs, hint, "", false, nil)
+  value, failure := checkRustOutcome(outcome, inputs, hint, absent, "", false, nil)
   return checkEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}, nil
 }
 // A NULL test reads a value that is not NULL, which can fail the check as any read can.

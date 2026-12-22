@@ -44,6 +44,7 @@ import {
 import { rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
 import { rustVersionAssertion } from './version.js'
+import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -1167,10 +1168,36 @@ function tableItems(
             ),
           ],
         },
+        ...columns.flatMap(({ column, field }): RustFunction[] => {
+          const collation = columnCollation(column, catalog)
+          if (!collation) return []
+          return [
+            {
+              kind: 'fn',
+              name: `${field}_collation`,
+              visibility: 'pub',
+              doc: `The collation of ${table.schema}.${table.name}.${column.name}.`,
+              parameters: [],
+              result: rust.path(...rustValuesPath(context), 'Collation'),
+              body: [rust.return(collationValue(collation, context))],
+            },
+          ]
+        }),
       ],
     },
     ...checkItems,
   ]
+}
+
+const collationValue = (collation: ColumnCollation, context: RustTypeContext): RustExpression => {
+  const type = [...rustValuesPath(context), 'Collation']
+  return typeof collation === 'string'
+    ? rust.expressionPath(...type, collation.toUpperCase())
+    : rust.call(
+        rust.expressionPath(...type, 'named'),
+        rust.string(collation.name),
+        rust.bool(collation.deterministic),
+      )
 }
 
 // The runtime crate's path, where its values are.

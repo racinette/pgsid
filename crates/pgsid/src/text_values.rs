@@ -48,24 +48,20 @@ macro_rules! text_type {
             /// settings do not have the server's encoding.
             #[track_caller]
             pub fn new(settings: &Settings, value: impl Into<String>) -> Result<Self, SqlError> {
-                let default: fn(&Settings) -> Collation = $default;
-                Self::made(settings, value.into(), default(settings))
+                Self::with_collation(settings, value, &$default)
             }
 
-            /// As `new`, with a collation of its own.
+            /// As `new`, with the collation given. The database's default takes from the settings the
+            /// parts it lacks.
             #[track_caller]
             pub fn with_collation(
                 settings: &Settings,
                 value: impl Into<String>,
                 collation: &Collation,
             ) -> Result<Self, SqlError> {
-                Self::made(settings, value.into(), collation.clone())
-            }
-
-            #[track_caller]
-            fn made(settings: &Settings, value: String, collation: Collation) -> Result<Self, SqlError> {
                 let cut: fn(&Settings, Held) -> Held = $cut;
-                Ok(Self { held: cut(settings, Held::new($sql, settings, value, collation)?) })
+                let held = Held::new($sql, settings, value.into(), collation.within(settings))?;
+                Ok(Self { held: cut(settings, held) })
             }
 
             pub fn as_str(&self) -> &str {
@@ -101,22 +97,22 @@ macro_rules! text_type {
 }
 
 text_type!(
-    Text, "text", Collation::database, |_, held| held,
+    Text, "text", Collation::DEFAULT, |_, held| held,
     "A `text` value for a function: its string, the server's encoding and its collation.",
     "The value of a string, with the database's default collation, whose parts the settings give."
 );
 text_type!(
-    Varchar, "varchar", Collation::database, |_, held| held,
+    Varchar, "varchar", Collation::DEFAULT, |_, held| held,
     "A `varchar` value for a function: its string, the server's encoding and its collation. A length limit stays with the column.",
     "The value of a string, with the database's default collation, whose parts the settings give."
 );
 text_type!(
-    Bpchar, "bpchar", Collation::database, |_, held| held,
+    Bpchar, "bpchar", Collation::DEFAULT, |_, held| held,
     "A `bpchar` value for a function: its string, the server's encoding and its collation. A length stays with the column.",
     "The value of a string, with the database's default collation, whose parts the settings give."
 );
 text_type!(
-    Name, "name", |_| Collation::C, identifier,
+    Name, "name", Collation::C, identifier,
     "A `name` value for a function: its string, the server's encoding and its collation. A string longer than the server's limit on an identifier's bytes is cut to it, at the end of a character; one that may be longer panics where the settings do not have the limit.",
     "The value of a string, with the collation `C`."
 );

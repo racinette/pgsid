@@ -55,6 +55,27 @@ fn values_carry_the_encoding_and_a_collation() {
 }
 
 #[test]
+fn the_default_collation_given_is_as_none_given() {
+    let known = &Settings {
+        regex_character_profile: Collation::C.regex_character_profile,
+        ..settings(ServerEncoding::Utf8)
+    };
+    let bare = &Settings { server_encoding: Some(ServerEncoding::Utf8), ..Default::default() };
+    for settings in [known, bare] {
+        let given = Text::with_collation(settings, "a", &Collation::DEFAULT).unwrap();
+        assert_eq!(given.collation(), Text::new(settings, "a").unwrap().collation());
+        assert_eq!(given.collation().order, settings.default_collation);
+        assert_eq!(given.collation().regex_character_profile, settings.regex_character_profile);
+    }
+    // Only what it lacks is taken from the settings, and nothing by another collation.
+    let own = Collation { character_type: Some(DefaultCtype::C), ..Collation::DEFAULT };
+    let value = Name::with_collation(known, "a", &own).unwrap();
+    assert_eq!(value.collation().character_type, Some(DefaultCtype::C));
+    assert_eq!(value.collation().order, known.default_collation);
+    assert_eq!(Collation::named("de_DE.utf8", true), german());
+}
+
+#[test]
 fn values_need_what_they_read() {
     let none = &Settings::default();
     for message in [

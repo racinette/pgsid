@@ -75,7 +75,7 @@ import {
   canRelabelAnonymousRecords,
   type AnonymousRecordField,
 } from './anonymous-records.js'
-import type { CompositeTypeGraph } from '../catalog/types.js'
+import type { CollationName, CompositeTypeGraph } from '../catalog/types.js'
 import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-sites.js'
 import { alignStoredDomainCoercions } from './stored-coercions.js'
 import {
@@ -136,6 +136,8 @@ import { validTemporalConstantStorage } from '../catalog/temporal-constant-stora
 import { validBinaryConstantStorage } from '../catalog/binary-constant-storage.js'
 import { validAddressBitConstantStorage } from '../catalog/address-bit-constant-storage.js'
 import {
+  catalogCollation,
+  collationIdentity,
   combineCollations,
   defaultCollation,
   isRegexArrayCallable,
@@ -144,6 +146,8 @@ import {
   supportsBoundTextCallableCollation,
   isCtypeCallable,
   isTextOrderingCallable,
+  namesCollation,
+  quotedCollationName,
   type BoundCollation,
 } from './collation.js'
 import {
@@ -188,7 +192,7 @@ export type CheckColumn = Pick<ColumnInfo, 'name' | 'typeName' | 'collationIsC' 
   Partial<
     Pick<
       ColumnInfo,
-      'typeOid' | 'typeMod' | 'collationDeterministic' | 'collationIsDefault' | 'collationOid'
+      'typeOid' | 'typeMod' | 'collationDeterministic' | 'collationIsDefault' | 'collation'
     >
   > & {
     // A parameter of the statement, whose type the server resolved and which it binds before it
@@ -331,16 +335,18 @@ function storedCollation(value: unknown): BoundCollation | null | undefined {
     typeof identity['deterministic'] !== 'boolean'
   )
     return undefined
-  return identity['schema'] === 'pg_catalog' && identity['name'] === 'default'
-    ? defaultCollation
-    : identity['schema'] === 'pg_catalog' && identity['name'] === 'C'
-      ? { kind: 'C', identity: 'C' }
-      : {
-          kind: identity['deterministic'] ? 'deterministic' : 'other',
-          identity: JSON.stringify([identity['schema'], identity['name']]),
-          ...(identity['deterministic'] ? {} : { nondeterministic: true as const }),
-        }
+  const collation = { schema: identity['schema'], name: identity['name'] }
+  return catalogCollation({
+    collation,
+    collationIsC: isCCollation(collation),
+    collationIsDefault: collationIdentity(collation) === 'default',
+    collationDeterministic: identity['deterministic'],
+  })
 }
+
+// Whether the collation is `C`, by either of its names.
+const isCCollation = ({ schema, name }: CollationName): boolean =>
+  schema === 'pg_catalog' && (name === 'C' || name === 'POSIX')
 
 const nominalScalarType = (arg: Bound): ScalarType | null => {
   const type = boundType(arg)
@@ -376,7 +382,7 @@ const commonEnumDomain = (args: readonly Bound[]): number | undefined => {
   return domain !== undefined && args.every((arg) => arg.enumDomain === domain) ? domain : undefined
 }
 const unboundBinding: Bound = { type: null, value: null }
-// Stable builtins that read only a declarable setting or a fixed table, so an unbound call is an
+// Stable builtins that read only a setting or a fixed table, so an unbound call is an
 // implementation gap rather than a fact only the database holds.
 const settingOnlyStableNames: ReadonlySet<string> = new Set([
   'to_number',
@@ -805,16 +811,8 @@ export const typeCollation = (type: string | null): CollationFact | null => {
   const collation = builtinTypeComparison(type)?.collation
   if (collation === undefined) return null
   if (collation === null) return { form: 'none' }
-  // The catalog names it as quote_ident writes the schema and the name.
-  const parts = /^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/u.exec(collation)
-  return parts
-    ? {
-        form: 'named',
-        names: [parts[1]!, parts[2]!].map((part) =>
-          part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part,
-        ),
-      }
-    : null
+  const name = quotedCollationName(collation)
+  return name && { form: 'named', names: [name.schema, name.name] }
 }
 const typeCollatable = (type: string | null): boolean | null => {
   const collation = typeCollation(type)
@@ -835,9 +833,8 @@ const collationFact = (
 
 // A collation by the identity this binder gives it: the C and default collations are pg_catalog's,
 // as the binder resolves them, and a conflict leaves none.
-const identityFact = (identity: string | number): CollationFact | null => {
+const identityFact = (identity: string): CollationFact | null => {
   if (identity === 'conflict') return { form: 'none' }
-  if (typeof identity === 'number') return { form: 'oid', oid: identity }
   if (identity === 'C' || identity === 'default')
     return { form: 'named', names: ['pg_catalog', identity] }
   if (identity.startsWith('column:')) return { form: 'column', column: identity.slice(7) }
@@ -5313,26 +5310,7 @@ function bindCatalogCheckTree(
       ...(declared?.kind === 'd'
         ? { nominalDomain: JSON.stringify([declared.schema, declared.name]) }
         : {}),
-      ...(field.collation
-        ? {
-            collation: {
-              kind: field.collationIsC
-                ? 'C'
-                : field.collationDeterministic
-                  ? 'deterministic'
-                  : 'other',
-              ...(field.collationIsC !== true && field.collationDeterministic === false
-                ? { nondeterministic: true as const }
-                : {}),
-              identity: field.collationIsC
-                ? 'C'
-                : field.collationIsDefault
-                  ? 'default'
-                  : field.collation,
-              ...(field.collationIsDefault ? { default: true as const } : {}),
-            },
-          }
-        : {}),
+      ...(field.collation ? { collation: catalogCollation(field) } : {}),
     }
   }
   const hasField = (parent: Bound, name: string): boolean => {
@@ -8428,10 +8406,7 @@ function bindCatalogCheckTree(
           ...(bound.collation
             ? { collation: bound.collation.default ? ('default' as const) : bound.collation.kind }
             : {}),
-          ...(bound.collation &&
-          !bound.collation.default &&
-          bound.collation.kind !== 'C' &&
-          typeof bound.collation.identity === 'string'
+          ...(bound.collation && !['C', 'default'].includes(bound.collation.identity)
             ? { collationIdentity: bound.collation.identity }
             : {}),
           ...(boundType(bound) === null || bound.unknownField ? { unknown: true as const } : {}),
@@ -9834,10 +9809,7 @@ function bindCatalogCheckTree(
                       typeName: item.baseTypeName,
                       typeOid: item.baseTypeOid,
                       isRowType: item.isRowType,
-                      collationIsC: item.collationIsC,
-                      collationDeterministic: item.collationDeterministic,
-                      collationIsDefault: item.collationIsDefault,
-                      collationOid: item.collationOid,
+                      ...item.valueCollation,
                     },
                   ],
                   constraint['raw_expr'],
@@ -9892,12 +9864,14 @@ function bindCatalogCheckTree(
                     ),
                     ...(target.collationIsDefault === true
                       ? { collation: null }
-                      : target.collationIsDefault === false && target.collationIsC === true
-                        ? { collation: { form: 'named', names: ['pg_catalog', 'C'] } as const }
-                        : target.collationIsDefault === false &&
-                            typeof target.collationOid === 'number'
-                          ? { collation: { form: 'oid', oid: target.collationOid } as const }
-                          : {}),
+                      : target.collation
+                        ? {
+                            collation: {
+                              form: 'named',
+                              names: [target.collation.schema, target.collation.name],
+                            } as const,
+                          }
+                        : {}),
                   },
                 ).value!
               : value
@@ -10028,17 +10002,12 @@ function bindCatalogCheckTree(
             }
             operands.push(operand)
             const collation = value.collation ?? defaultCollation
-            const identity = field.collationIsC
-              ? 'C'
-              : field.collationIsDefault
-                ? 'default'
-                : field.collation
+            const identity = field.collation === null ? null : catalogCollation(field).identity
             const actual = collation.default ? 'default' : collation.identity
             projectable.push(
               identity === null || actual === identity
                 ? true
-                : (identity === 'C' || identity === 'default') &&
-                    (actual === 'C' || actual === 'default')
+                : namesCollation(identity) && namesCollation(actual)
                   ? false
                   : null,
             )
@@ -11892,24 +11861,7 @@ function bindCatalogCheckTree(
           type === 'pg_catalog.bpchar' ||
           (type.startsWith('array:') &&
             arrayElementCollation(type.slice(6) as ArrayElementType) !== undefined)
-            ? {
-                kind:
-                  column.collationIsC === true
-                    ? ('C' as const)
-                    : column.collationDeterministic === true
-                      ? ('deterministic' as const)
-                      : ('other' as const),
-                ...(column.collationIsC !== true && column.collationDeterministic === false
-                  ? { nondeterministic: true as const }
-                  : {}),
-                identity:
-                  column.collationIsC === true
-                    ? 'C'
-                    : column.collationIsDefault === true
-                      ? 'default'
-                      : (column.collationOid ?? `column:${column.name}`),
-                ...(column.collationIsDefault === true ? { default: true as const } : {}),
-              }
+            ? catalogCollation(column, `column:${column.name}`)
             : undefined
         return {
           type,
@@ -11928,20 +11880,20 @@ function bindCatalogCheckTree(
     const collate = fields(wrapper['CollateClause'])
     if (collate) {
       const names = strings(collate['collname'])
+      // A stored tree leaves out pg_catalog alone; a source name without its schema is one of the
+      // collations read here wherever that schema is searched first.
+      const own = names?.length === 1 ? { schema: 'pg_catalog', name: names[0]! } : null
+      const name =
+        names?.length === 2
+          ? { schema: names[0]!, name: names[1]! }
+          : own && (literalOrigin === 'stored' || isCCollation(own) || own.name === 'default')
+            ? own
+            : null
+      const identity = name ? collationIdentity(name) : `explicit:${JSON.stringify(names)}`
       const collation: BoundCollation =
-        (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'default'
+        identity === 'default'
           ? { ...defaultCollation, explicit: true }
-          : {
-              kind:
-                (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
-                  ? 'C'
-                  : 'other',
-              identity:
-                (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
-                  ? 'C'
-                  : `explicit:${JSON.stringify(names)}`,
-              explicit: true,
-            }
+          : { kind: name && isCCollation(name) ? 'C' : 'other', identity, explicit: true }
       return underCollate(run, bind(collate['arg']), collation)
     }
     const operator = fields(wrapper['A_Expr'])

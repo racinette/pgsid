@@ -547,13 +547,16 @@ type checkInput struct {
 const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator."
 const checkDatabaseReason = "The check depends on the database or the session."
 
-func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
+func checkOmitted(inputs []checkInput) []string {
 	var omitted []string
 	for _, input := range inputs {
 		if !input.set {
 			omitted = append(omitted, input.name)
 		}
 	}
+	return omitted
+}
+func checkDatabaseReasonFor(omitted []string, hint string) string {
 	switch len(omitted) {
 	case 0:
 		if hint == "" {
@@ -565,7 +568,7 @@ func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
 	}
 	return "The check reads the omitted inputs " + strings.Join(omitted, ", ") + "."
 }
-func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
+func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint string, absent func() []string, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
 	switch value.Kind {
 	case checkruntime.CheckOutcomeTrue:
 		return pgsid.Null[bool]{V: true, Valid: true}, nil
@@ -575,7 +578,11 @@ func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint
 		return pgsid.Null[bool]{}, nil
 	case checkruntime.CheckOutcomeUnknown:
 		if !diagnosed {
-			reason = checkDatabaseReasonFor(inputs, hint)
+			omitted := checkOmitted(inputs)
+			reason = checkDatabaseReasonFor(omitted, hint)
+			if len(omitted) == 0 && absent != nil {
+				waits = absent()
+			}
 		}
 		return pgsid.Null[bool]{}, pgsid.NewUndecidedDatabase(reason, waits)
 	case checkruntime.CheckOutcomeUnimplemented:
@@ -1464,12 +1471,12 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
 	}
 	return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (checkEvaluation, error) {
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, absent func() []string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (checkEvaluation, error) {
 	outcome, fault := evaluate()
 	if fault != nil {
 		return checkReadDecided(owner, constraint, fault)
 	}
-	value, failure := checkRustOutcome(outcome, inputs, hint, "", false, nil)
+	value, failure := checkRustOutcome(outcome, inputs, hint, absent, "", false, nil)
 	return checkEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}, nil
 }
 func checkMalformed(input string) error {
@@ -2229,7 +2236,7 @@ func evaluatePublicEventsChecks(settings pgsid.Settings, row publicEventsCheckIn
 	return checkChecksAlone(evaluatePublicEventsConstraints(settings, row))
 }
 func evaluatePublicDefaultEventIdDomainConstraints(settings pgsid.Settings, row publicDefaultEventIdCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
@@ -2249,7 +2256,7 @@ func evaluatePublicDefaultEventIdDomainChecks(settings pgsid.Settings, row publi
 	return checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraints(settings, row))
 }
 func evaluatePublicEventIdDomainConstraints(settings pgsid.Settings, row publicEventIdCheckInput) ([]checkEvaluation, error) {
-	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}

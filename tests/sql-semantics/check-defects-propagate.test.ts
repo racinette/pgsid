@@ -178,7 +178,7 @@ func TestDefectsPropagate(t *testing.T) {
 	fault := &checkReadFault{input: "n", failure: checkruntime.MakeSqlError(${parseInt('22012', 36)})}
 	for _, value := range []any{defect, fault} {
 		raised(t, "evaluation", value, func() {
-			checkRustEvaluate("public.defects", "n_positive", nil, "", func() (checkruntime.CheckOutcome, *checkReadFault) { panic(value) })
+			checkRustEvaluate("public.defects", "n_positive", nil, "", nil, func() (checkruntime.CheckOutcome, *checkReadFault) { panic(value) })
 		})
 		raised(t, "NULL test", value, func() {
 			checkRustNullnessRead(checkruntime.MakeBoolValue(false), func() *checkReadFault { panic(value) })

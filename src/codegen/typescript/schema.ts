@@ -27,6 +27,7 @@ import {
 import type { OutputCheckCases } from '../../query/check-cases.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
+import { renderTypescriptColumns } from './columns.js'
 import { renderTypescriptZodSchemas } from './zod.js'
 import { shareSchemaCheckHelpers } from './schema-check-helpers.js'
 import {
@@ -289,6 +290,13 @@ export function renderTypescriptSchemaArtifacts(
         ['tables.ts', withTypescriptJsonValue(tableFile)],
         ['enums.ts', enumFile],
         ['domains.ts', withTypescriptJsonValue(domainFile)],
+        [
+          'columns.ts',
+          renderTypescriptColumns(
+            [...[...tables].sort(byName), ...[...views].sort(byName)],
+            catalog,
+          ),
+        ],
         ['checks.ts', checks.checks],
         ['zod.ts', withTypescriptJsonValue(zodFile)],
       ]
@@ -313,17 +321,17 @@ export function renderTypescriptSchemaArtifacts(
           ...exported.map(([name]) =>
             factory.createExportDeclaration(
               undefined,
-              name !== 'checks.ts' && name !== 'zod.ts',
+              !valueFiles.has(name),
               undefined,
               factory.createStringLiteral(`./${name.replace(/(?:\.d)?\.ts$/u, '.js')}`),
             ),
           ),
-          // A table's, enum's or domain's type that a CHECK runtime type is named as too is the
-          // one the schema's index exports; the runtime type stays the checks module's.
+          // A name two modules export is the one's that the schema's index names; the other stays
+          // its own module's.
           ...reexported.map(([file, names]) =>
             factory.createExportDeclaration(
               undefined,
-              true,
+              !valueFiles.has(file),
               factory.createNamedExports(
                 names.map((name) => factory.createExportSpecifier(false, undefined, name)),
               ),
@@ -784,6 +792,9 @@ const union = (members: readonly ts.TypeNode[]): ts.TypeNode =>
       ? members[0]!
       : factory.createUnionTypeNode(members)
 
+// The modules of a schema that hold values, which its index exports beside the others' types.
+const valueFiles = new Set(['columns.ts', 'checks.ts', 'zod.ts'])
+
 class GeneratedNameCollisionError extends Error {}
 
 const assertUniqueNames = (
@@ -849,9 +860,10 @@ const typescriptModuleNames = (content: string): { declared: string[]; exported:
 
 // A schema's modules, each declaring every name once: a table's, enum's or domain's type is
 // distinct from every other generated name in its module. Across the schema's index, a generated
-// name two modules export is a collision too, except a table's, enum's or domain's type that a
-// CHECK runtime type is named as as well: the index exports the former. Returns those, by the
-// module declaring them.
+// name two modules export is a collision too, with two exceptions: of a table's, enum's or domain's
+// type and a CHECK runtime type of its name the index exports the former, and of a constant of a
+// relation's columns and any other the latter. Returns those the index exports, by the module
+// declaring them.
 const assertTypescriptSchemaNames = (
   schema: string,
   files: readonly (readonly [string, string])[],
@@ -889,7 +901,10 @@ const assertTypescriptSchemaNames = (
   for (const { file, exported } of modules)
     for (const name of exported) exporters.set(name, [...(exporters.get(name) ?? []), file])
   const reexported = new Map<string, string[]>()
-  for (const [name, exporting] of exporters) {
+  for (const [name, all] of exporters) {
+    const exporting = all.length > 1 ? all.filter((file) => file !== 'columns.ts') : all
+    if (exporting.length < all.length && exporting.length === 1)
+      reexported.set(exporting[0]!, [...(reexported.get(exporting[0]!) ?? []), name])
     if (exporting.length < 2) continue
     const own = exporting.filter((file) => typeFiles.has(file) && objectSources.has(name))
     const runtime = exporting.filter((file) => file === 'checks.ts' && !owned.has(name))

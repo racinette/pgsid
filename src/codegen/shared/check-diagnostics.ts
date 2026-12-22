@@ -800,7 +800,7 @@ export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly
     )
   if (containsSignature(expression, jsonbOrdering))
     say(
-      'JSONB ordering requires declared database default collation C and server encoding UTF8.',
+      'JSONB ordering requires defaultCollation: C and serverEncoding: UTF8.',
       unknown('default_collation_c', 'server_utf8'),
     )
   const collationWaits = textCollationHints(expression)

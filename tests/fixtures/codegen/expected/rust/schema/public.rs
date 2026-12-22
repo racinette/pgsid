@@ -160,7 +160,7 @@ impl DefaultEventId {
                 ::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
             })];
-            super::pgsid::checks::decide(&reads, "", move || super::pgsid::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
+            super::pgsid::checks::decide(&reads, "", ::std::vec::Vec::new, move || super::pgsid::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
         })])
     }
 
@@ -225,7 +225,7 @@ impl EventId {
                 ::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
             })];
-            super::pgsid::checks::decide(&reads, "", move || super::pgsid::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
+            super::pgsid::checks::decide(&reads, "", ::std::vec::Vec::new, move || super::pgsid::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
         })])
     }
 
@@ -264,6 +264,11 @@ impl Accounts {
             display_name: row.try_get("display_name")?,
         })
     }
+
+    /// The collation of public.accounts.display_name.
+    pub fn display_name_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::DEFAULT
+    }
 }
 
 /// A row of public.events.
@@ -296,6 +301,11 @@ impl Events {
             note: row.try_get("note")?,
             created_at: row.try_get("created_at")?,
         })
+    }
+
+    /// The collation of public.events.note.
+    pub fn note_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::DEFAULT
     }
 }
 
@@ -397,6 +407,54 @@ impl ::core::convert::From<&Events> for EventsCheckInput {
             note: ::pgsid::CheckValue::from(row.note.clone()),
             created_at: ::pgsid::CheckValue::Value(row.created_at),
         }
+    }
+}
+
+/// A row of public.labels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Labels {
+    pub code: ::std::string::String,
+    pub title: ::std::string::String,
+    pub sorted: ::core::option::Option<::std::string::String>,
+    pub slug: ::core::option::Option<::std::string::String>,
+    pub aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>>,
+}
+
+impl Labels {
+    /// Reads a row holding these columns, by name.
+    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
+        ::core::result::Result::Ok(Self {
+            code: row.try_get("code")?,
+            title: row.try_get("title")?,
+            sorted: row.try_get("sorted")?,
+            slug: row.try_get("slug")?,
+            aliases: row.try_get("aliases")?,
+        })
+    }
+
+    /// The collation of public.labels.code.
+    pub fn code_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::C
+    }
+
+    /// The collation of public.labels.title.
+    pub fn title_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::DEFAULT
+    }
+
+    /// The collation of public.labels.sorted.
+    pub fn sorted_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::named("en_US.utf8", true)
+    }
+
+    /// The collation of public.labels.slug.
+    pub fn slug_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::C
+    }
+
+    /// The collation of public.labels.aliases.
+    pub fn aliases_collation() -> ::pgsid::Collation {
+        ::pgsid::Collation::C
     }
 }
 
@@ -600,6 +658,107 @@ pub mod row_types {
                         "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
                         "note" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
                         "created_at" => <::core::option::Option<::pgsid::Timestamptz> as postgres_types::ToSql>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+
+        fn to_sql_checked(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+            if !<Self as postgres_types::ToSql>::accepts(ty) {
+                return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
+            };
+            postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    /// The row type of public.labels.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Labels {
+        pub code: ::core::option::Option<::std::string::String>,
+        pub title: ::core::option::Option<::std::string::String>,
+        pub sorted: ::core::option::Option<::std::string::String>,
+        pub slug: ::core::option::Option<::std::string::String>,
+        pub aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>>,
+    }
+
+    impl<'a> postgres_types::FromSql<'a> for Labels {
+        fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<Labels, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+            let mut code: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
+            let mut title: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
+            let mut sorted: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
+            let mut slug: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
+            let mut aliases: ::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> = ::core::option::Option::None;
+            for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
+                match field.name() {
+                    "code" => code = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "title" => title = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "sorted" => sorted = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "slug" => slug = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "aliases" => aliases = <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.labels").into()),
+                };
+            }
+            ::core::result::Result::Ok(Self {
+                code,
+                title,
+                sorted,
+                slug,
+                aliases,
+            })
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "labels" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 5 && fields.iter().all(|field| match field.name() {
+                        "code" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "title" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "sorted" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "slug" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "aliases" => <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        _ => false,
+                    }),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        }
+    }
+
+    impl postgres_types::ToSql for Labels {
+        fn to_sql(&self, ty: &postgres_types::Type, out: &mut bytes::BytesMut) -> ::core::result::Result<postgres_types::IsNull, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
+            let fields = match ty.kind() {
+                postgres_types::Kind::Composite(fields) => fields,
+                _ => return ::core::result::Result::Err(format!("expected composite type, got {ty}").into()),
+            };
+            out.extend_from_slice(&(fields.len() as i32).to_be_bytes());
+            for field in fields {
+                match field.name() {
+                    "code" => ::pgsid::write_composite_field(&self.code, field.type_(), out)?,
+                    "title" => ::pgsid::write_composite_field(&self.title, field.type_(), out)?,
+                    "sorted" => ::pgsid::write_composite_field(&self.sorted, field.type_(), out)?,
+                    "slug" => ::pgsid::write_composite_field(&self.slug, field.type_(), out)?,
+                    "aliases" => ::pgsid::write_composite_field(&self.aliases, field.type_(), out)?,
+                    other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.labels").into()),
+                };
+            }
+            ::core::result::Result::Ok(postgres_types::IsNull::No)
+        }
+
+        fn accepts(ty: &postgres_types::Type) -> bool {
+            if ty.name() == "labels" && ty.schema() == "public" {
+                match ty.kind() {
+                    postgres_types::Kind::Composite(fields) => fields.len() == 5 && fields.iter().all(|field| match field.name() {
+                        "code" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
+                        "title" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
+                        "sorted" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
+                        "slug" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
+                        "aliases" => <::core::option::Option<::std::vec::Vec<::core::option::Option<::std::string::String>>> as postgres_types::ToSql>::accepts(field.type_()),
                         _ => false,
                     }),
                     _ => false,

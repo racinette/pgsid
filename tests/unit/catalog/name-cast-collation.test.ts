@@ -12,7 +12,7 @@ it('retains source collation on functional name casts and rejects explicit confl
           collationIsDefault: false,
         },
       ],
-      other = [{ ...c[0]!, collationIsC: false, collationOid: 51001 }]
+      other = [{ ...c[0]!, collationIsC: false, collation: { schema: 'public', name: 'other' } }]
     for (const operation of ['=', '<', 'IS NOT DISTINCT FROM'])
       expect(
         bindProbe(`value::name ${operation} value::name`, c).fullyBound,

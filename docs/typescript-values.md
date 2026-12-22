@@ -5,9 +5,9 @@ TypeScript and how it travels. Drivers otherwise apply their own parsers: one
 turns a timestamp into a JavaScript date and drops its microseconds, another
 turns a bigint column into a native bigint, and each formats parameters its own
 way. Generated queries therefore ask the driver for the server's text unchanged
-in both directions and convert it themselves. A query takes a driver adapter
-rather than a driver, and the generated runtime carries one adapter per
-supported driver, so passing a bare driver is a type error.
+in both directions and convert it themselves. A query takes a connection, which
+is made of a driver's client through an adapter and has learned the session's
+settings, so passing a bare driver is a type error.
 
 ## One shape per type
 
@@ -42,8 +42,8 @@ the text does not parse or, for a column with a JSON Schema, when the value does
 not match it, as a `QueryValidationError` naming the query and column. A JSON
 null document is a container whose value is null, while SQL NULL is `null`.
 Values to send are built with `json(value)`, which serializes, or
-`jsonText(text)`, which sends the text as written, both exported from the
-runtime's `pgsid` module; a parameter's JSON Schema is checked before it is
+`jsonText(text)`, which sends the text as written, both exported from
+`@pgsid/runtime/queryable`; a parameter's JSON Schema is checked before it is
 sent. Money, bit strings, network addresses, XML and text search values are the server's canonical text,
 as client libraries already return them; money's text depends on the server's
 monetary locale, so it is not reinterpreted.
@@ -100,6 +100,19 @@ SQLSTATE and message where the server would refuse to read it: one holding
 U+0000, a lone surrogate, or a character the server's encoding has no byte for.
 A value given no collation has the database's default, with those of its parts
 the settings give; a part they lack stops only a function that reads it.
+
+A row's string says nothing of its column's collation, so the generated schema
+exports it: beside the types of each table and view is a constant of its name,
+holding, for each text column, each column of a domain over text and each array
+of either, the collation the catalog gives it, to be passed with the string.
+The database's default is exported as the default itself, never as what it was
+in the database the migrations ran in; a value given it takes its parts from
+the settings, as a value given no collation does. C and POSIX are exported
+whole, and any other collation by its name and whether it is deterministic,
+without the parts not implemented here, with its schema in the name where that
+is not the catalog's own. A composite column has no collation: each of its text
+fields has the one its type declares, or the default. The constants are apart
+from the evaluator, and a bundler drops those a program does not name.
 
 A name's collation is C, and a string longer than the server's limit on an
 identifier is cut as the server cuts it, counting bytes in the server's encoding

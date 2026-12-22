@@ -148,7 +148,7 @@ const UNSUPPORTED: &str = "An evaluated expression is not supported by the evalu
 const DATABASE: &str = "The check depends on the database or the session.";
 
 /// A check's result before it is reported: decided, or undecided as only the database decides it,
-/// with the declarable settings it waits on, or because the evaluator does not support what the
+/// with the settings it waits on, or because the evaluator does not support what the
 /// check reaches, each saying why.
 pub enum Decision {
     True,
@@ -163,16 +163,20 @@ pub enum Decision {
     Unsupported(String),
 }
 
-// Why an evaluation the database decides is undecided, where the evaluation does not say: the
-// inputs the check reads that were omitted, if any, else what its expression reaches that the
-// database may decide.
-fn database_reason(reads: &[Read], hint: &str) -> String {
-    let mut omitted: Vec<&str> = Vec::new();
+fn omitted(reads: &[Read]) -> Vec<&'static str> {
+    let mut omitted = Vec::new();
     for read in reads {
         if read.omitted && !omitted.contains(&read.input) {
             omitted.push(read.input);
         }
     }
+    omitted
+}
+
+// Why an evaluation the database decides is undecided, where the evaluation does not say: the
+// inputs the check reads that were omitted, if any, else what its expression reaches that the
+// database may decide.
+fn database_reason(omitted: &[&str], hint: &str) -> String {
     match omitted.len() {
         0 if hint.is_empty() => DATABASE.to_owned(),
         0 => hint.to_owned(),
@@ -181,14 +185,32 @@ fn database_reason(reads: &[Read], hint: &str) -> String {
     }
 }
 
-fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<String>, waits: Vec<String>) -> Decision {
+// A check's result from its evaluation, where an undecided one says why and what it waits on: as
+// the evaluation's diagnosis has it, else by the omitted inputs it reads, else by the absent
+// settings it reads.
+fn outcome(
+    value: CheckOutcome,
+    reads: &[Read],
+    hint: &str,
+    absent: impl FnOnce() -> Vec<&'static str>,
+    diagnosis: Option<(String, Vec<String>)>,
+) -> Decision {
     match value {
         CheckOutcome::True => Decision::True,
         CheckOutcome::False => Decision::False,
         CheckOutcome::Null => Decision::Null,
         CheckOutcome::Error(error) => Decision::Error(error),
-        CheckOutcome::Unknown => Decision::Database { waits, reason: reason.unwrap_or_else(|| database_reason(reads, hint)) },
-        CheckOutcome::Unimplemented => Decision::Unsupported(reason.unwrap_or_else(|| UNSUPPORTED.to_owned())),
+        CheckOutcome::Unknown => {
+            let (reason, waits) = diagnosis.unwrap_or_else(|| {
+                let omitted = omitted(reads);
+                let waits = if omitted.is_empty() { absent() } else { Vec::new() };
+                (database_reason(&omitted, hint), waits.into_iter().map(str::to_owned).collect())
+            });
+            Decision::Database { waits, reason }
+        }
+        CheckOutcome::Unimplemented => {
+            Decision::Unsupported(diagnosis.map_or_else(|| UNSUPPORTED.to_owned(), |(reason, _)| reason))
+        }
     }
 }
 
@@ -220,8 +242,13 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
 }
 
 /// A check's result: the first input whose reading fails it, else its evaluation.
-pub fn decide(reads: &[Read], hint: &str, evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
-    read_fault(reads).unwrap_or_else(|| outcome(evaluate(), reads, hint, None, Vec::new()))
+pub fn decide(
+    reads: &[Read],
+    hint: &str,
+    absent: impl FnOnce() -> Vec<&'static str>,
+    evaluate: impl FnOnce() -> CheckOutcome,
+) -> Decision {
+    read_fault(reads).unwrap_or_else(|| outcome(evaluate(), reads, hint, absent, None))
 }
 
 /// A check's result named by the table or domain that owns it, before it is reported, or a NOT NULL

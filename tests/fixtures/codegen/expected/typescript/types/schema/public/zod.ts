@@ -53,3 +53,24 @@ export const eventsUpdateSchema = z.object({
     "created_at": z.custom<globalThis.NonNullable<InferUpdate<tables.Events>["created_at"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeTimestamptz(value, "created_at")), { error: "Expected a timestamp with time zone value" }).optional()
 });
 export function withEventsChecks<S extends z.ZodType<object>>(settings: _CheckSettings, schema: S): S { return _pgsidCheckRefinements.pgsidChecked(schema, (row: never) => evaluatePublicEventsConstraints(settings, row)); }
+export const labelsSelectSchema = z.object({
+    "code": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
+    "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
+    "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
+    "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable(),
+    "aliases": z.custom<globalThis.NonNullable<InferSelect<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable()
+});
+export const labelsInsertSchema = z.object({
+    "code": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
+    "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u),
+    "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
+    "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
+    "aliases": z.custom<globalThis.NonNullable<InferInsert<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
+});
+export const labelsUpdateSchema = z.object({
+    "code": z.string().regex(/^[^\uD800-\uDFFF]*$/u).optional(),
+    "title": z.string().regex(/^[^\uD800-\uDFFF]*$/u).optional(),
+    "sorted": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
+    "slug": z.string().regex(/^[^\uD800-\uDFFF]*$/u).nullable().optional(),
+    "aliases": z.custom<globalThis.NonNullable<InferUpdate<tables.Labels>["aliases"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "aliases")), { error: "Expected a text[] value" }).nullable().optional()
+});

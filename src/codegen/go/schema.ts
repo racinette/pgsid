@@ -31,7 +31,9 @@ import {
   goNullsOutDir,
   goNullsImportPath,
 } from './nulls.js'
+import { columnCollation, type ColumnCollation } from '../shared/column-collations.js'
 import { normalizeGoImports } from './imports.js'
+import { goRuntimeModule } from './runtime-source.js'
 import {
   goJsonSchemasOutDir,
   referencedGoJsonSchemas,
@@ -399,13 +401,17 @@ export function renderGoSchemaArtifacts(
         const fields = tableFields(table, catalog, config, imports, context)
         declare(`table ${table.schema}.${table.name}`, [
           go.type(goName(table.name), go.struct(fields)),
+          ...collationDeclarations(table, catalog, imports),
         ])
       }
       for (const view of [...catalog.views, ...catalog.materializedViews]
         .filter((item) => item.schema === scope)
         .sort(byQualifiedName)) {
         const fields = viewFields(view, catalog, config, schemas, relations, imports, context)
-        declare(`view ${view.schema}.${view.name}`, [go.type(goName(view.name), go.struct(fields))])
+        declare(`view ${view.schema}.${view.name}`, [
+          go.type(goName(view.name), go.struct(fields)),
+          ...collationDeclarations(view, catalog, imports),
+        ])
       }
 
       const directory = goSchemaDirectory(scope, target.schema.names)
@@ -557,6 +563,43 @@ const viewFields = (
     )
     return field(column, resolved, analysis?.columns[index]?.notNull ?? column.notNull)
   })
+}
+
+// A function of each text column's collation. The underscore, which no other generated name has,
+// tells it from a relation named as the two names run together.
+const collationDeclarations = (
+  relation: TableInfo | ViewInfo,
+  catalog: CatalogSnapshot,
+  imports: GoTypeImport[],
+): GoDeclaration[] =>
+  relation.columns.flatMap((column) => {
+    const collation = columnCollation(column, catalog)
+    if (!collation) return []
+    imports.push({ path: goRuntimeModule, as: 'pgsid' })
+    const name = `${goName(relation.name)}_${goName(column.name)}Collation`
+    return [
+      go.function(
+        name,
+        [],
+        [{ type: go.selector(go.ident('pgsid'), 'Collation') }],
+        [go.return(collationValue(collation))],
+        undefined,
+        undefined,
+        `${name} is the collation of ${relation.schema}.${relation.name}.${column.name}.`,
+      ),
+    ]
+  })
+
+const collationValue = (collation: ColumnCollation): GoExpression => {
+  const member = (name: string) => go.selector(go.ident('pgsid'), name)
+  if (typeof collation === 'string')
+    return go.call(member(collation === 'default' ? 'CollationDefault' : `Collation${collation}`))
+  return go.call(member('MustNewCollation'), [
+    go.composite(member('CollationParts'), [
+      go.keyValue('Name', go.string(collation.name)),
+      ...(collation.deterministic ? [go.keyValue('Deterministic', go.ident('true'))] : []),
+    ]),
+  ])
 }
 
 const field = (column: ColumnInfo, resolved: ResolvedGoType, notNull: boolean): GoField => ({

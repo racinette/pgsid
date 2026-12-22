@@ -133,6 +133,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       '/generated/public/tables.ts',
       '/generated/public/enums.ts',
       '/generated/public/domains.ts',
+      '/generated/public/columns.ts',
       '/generated/public/checks.ts',
       '/generated/public/index.ts',
       '/generated/pgsid/check-runtime.ts',

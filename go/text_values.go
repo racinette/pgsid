@@ -22,7 +22,7 @@ func newTextValue(name string, settings Settings, value string, collation Collat
 	if converted := convertText(value, encoding); converted.Kind == checkruntime.TextConversionRefused {
 		return textValue{}, refusal(converted.Refused)
 	}
-	return textValue{value: value, encoding: encoding, collation: collation}, nil
+	return textValue{value: value, encoding: encoding, collation: collation.within(settings)}, nil
 }
 
 func mustText[T any](value T, err error) T {
@@ -39,10 +39,11 @@ type Text struct{ held textValue }
 // parts the settings give. A string the server refuses to read is refused with its error, a
 // *SQLError. It panics where the settings lack the server's encoding.
 func NewText(settings Settings, value string) (Text, error) {
-	return NewTextWithCollation(settings, value, databaseCollation(settings))
+	return NewTextWithCollation(settings, value, CollationDefault())
 }
 
-// NewTextWithCollation is NewText with a collation of its own.
+// NewTextWithCollation is NewText with the collation given. The database's default takes from the
+// settings the parts it lacks.
 func NewTextWithCollation(settings Settings, value string, collation Collation) (Text, error) {
 	held, err := newTextValue("text", settings, value, collation)
 	return Text{held}, err
@@ -72,10 +73,10 @@ type Varchar struct{ held textValue }
 // its parts the settings give. A string the server refuses to read is refused with its error, a
 // *SQLError. It panics where the settings lack the server's encoding.
 func NewVarchar(settings Settings, value string) (Varchar, error) {
-	return NewVarcharWithCollation(settings, value, databaseCollation(settings))
+	return NewVarcharWithCollation(settings, value, CollationDefault())
 }
 
-// NewVarcharWithCollation is NewVarchar with a collation of its own.
+// NewVarcharWithCollation is NewVarchar with the collation given, as for NewTextWithCollation.
 func NewVarcharWithCollation(settings Settings, value string, collation Collation) (Varchar, error) {
 	held, err := newTextValue("varchar", settings, value, collation)
 	return Varchar{held}, err
@@ -108,10 +109,10 @@ type Bpchar struct{ held textValue }
 // its parts the settings give. A string the server refuses to read is refused with its error, a
 // *SQLError. It panics where the settings lack the server's encoding.
 func NewBpchar(settings Settings, value string) (Bpchar, error) {
-	return NewBpcharWithCollation(settings, value, databaseCollation(settings))
+	return NewBpcharWithCollation(settings, value, CollationDefault())
 }
 
-// NewBpcharWithCollation is NewBpchar with a collation of its own.
+// NewBpcharWithCollation is NewBpchar with the collation given, as for NewTextWithCollation.
 func NewBpcharWithCollation(settings Settings, value string, collation Collation) (Bpchar, error) {
 	held, err := newTextValue("bpchar", settings, value, collation)
 	return Bpchar{held}, err
@@ -147,7 +148,7 @@ func NewName(settings Settings, value string) (Name, error) {
 	return NewNameWithCollation(settings, value, CollationC())
 }
 
-// NewNameWithCollation is NewName with a collation of its own.
+// NewNameWithCollation is NewName with the collation given, as for NewTextWithCollation.
 func NewNameWithCollation(settings Settings, value string, collation Collation) (Name, error) {
 	held, err := newTextValue("name", settings, value, collation)
 	if err != nil {

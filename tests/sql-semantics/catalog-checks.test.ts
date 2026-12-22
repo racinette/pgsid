@@ -473,7 +473,7 @@ func TestMixedChecks(t *testing.T) {
   if value, _, _ := checkRustText(checkNullValue[string](), pgsid.Settings{}); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming, _ := checkRustInt4(checkKnownValue(sqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
-  _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
+  _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", nil, "", false, nil)
   if sql, ok := outgoing.(interface{ SQLState() string }); !ok || sql.SQLState() != "22003" { t.Fatalf("SQLSTATE round trip: %+v", outgoing) }
   caseRows := func() []pgsid.CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: pgsid.KnownCheckValue(int32(-2)), Flag: pgsid.KnownCheckValue(false), Note: pgsid.NullCheckValue[string]()}); if e != nil {panic(e)}; return r}()
   caseResults := map[string]pgsid.CheckEvaluation{}

@@ -4058,7 +4058,7 @@ export function emitCheckRustEvaluator(
       arrayHashPlan?: RangeArrayHashPlan,
       rangeOverride?: RangeProfile,
     ): { name: string; type: string } => {
-      // A call whose result waits on an undeclared database fact is Unknown by itself, so the
+      // A call whose result waits on a database fact no setting gives is Unknown by itself, so the
       // rest of its CHECK can still decide.
       const unresolvedCall = (type: string): { name: string; type: string } => {
         prepareOpaque(scope, 1)

@@ -36,6 +36,12 @@ func NewCollation(parts CollationParts) (Collation, error) {
 // MustNewCollation is NewCollation for parts known to be values, and panics on any other.
 func MustNewCollation(parts CollationParts) Collation { return mustSetting(NewCollation(parts)) }
 
+// CollationDefault is the database's default, whose parts a value made with it takes from the
+// settings.
+func CollationDefault() Collation {
+	return Collation{parts: CollationParts{Name: "default", Default: true, Deterministic: true}}
+}
+
 // CollationC is the collation C.
 func CollationC() Collation { return cCollation("C") }
 

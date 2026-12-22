@@ -381,18 +381,19 @@ export function checkRustEnum(row: object, name: string, clientUtf8: boolean, _s
 }
 const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator.";
 const checkDatabaseReason = "The check depends on the database or the session.";
+const checkOmitted = (row: object, inputs: readonly string[]): readonly string[] => [...new Set(inputs)].filter(name => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined);
 function checkDatabaseReasonFor(row: object, inputs: readonly string[], hint: string): string {
-    const omitted = [...new Set(inputs)].filter(name => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined);
+    const omitted = checkOmitted(row, inputs);
     if (omitted.length === 0)
         return hint || checkDatabaseReason;
     return "The check reads the omitted " + (omitted.length === 1 ? "input " : "inputs ") + omitted.join(", ") + ".";
 }
-function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, reason?: string, waits: readonly string[] = []): CheckResult {
+function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, absent: () => readonly string[], reason?: string, waits: readonly string[] = []): CheckResult {
     switch (value.kind) {
         case "True": return { ok: true, value: true };
         case "False": return { ok: true, value: false };
         case "Null": return { ok: true, value: null };
-        case "Unknown": return { ok: false, error: { kind: "database", waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } };
+        case "Unknown": return { ok: false, error: { kind: "database", waits: reason === undefined && checkOmitted(row, inputs).length === 0 ? absent() : waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } };
         case "Unimplemented": return { ok: false, error: { kind: "unsupported", message: reason ?? checkUnsupportedReason } };
         case "Error": return {
             ok: false,
@@ -406,12 +407,12 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
     const description = _checkRust.checkRequirementMessage(_checkRust.checkEngineLengthRequirement());
     return description.kind === "Value" ? description.value.trimEnd() : undefined;
 }
-export function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluated | CheckInputError {
+export function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = "", absent: () => readonly string[] = () => []): CheckEvaluated | CheckInputError {
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
         return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) };
-    return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
+    return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, absent, checkRustLengthReason(value, refused)) };
 }
 export function checkRustElementH2ie180(value: unknown, name: string): _checkRust.ArrayElement | CheckReadFault {
     if (value === null)

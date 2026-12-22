@@ -72,6 +72,10 @@ not one of them.
     │  │
     │  ├─ src/
     │  │  │
+    │  │  ├─ connection.sql ❗                   the settings and the version a
+    │  │  │                                      connection asks its server for,
+    │  │  │                                      in one query for every target
+    │  │  │
     │  │  ├─ evaluator-values.rs ❗              the declarations of the value
     │  │  │                                      modules that call the
     │  │  │                                      evaluator, included by the

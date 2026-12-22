@@ -25,8 +25,6 @@ export type CollationFact =
   | { readonly form: 'none' }
   // The collation of that name, schema first where one is written.
   | { readonly form: 'named'; readonly names: readonly string[] }
-  // A collation the catalog gives by OID.
-  | { readonly form: 'oid'; readonly oid: number }
   // A column's collation, of which the catalog says nothing more.
   | { readonly form: 'column'; readonly column: string }
 

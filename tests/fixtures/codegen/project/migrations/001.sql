@@ -42,6 +42,14 @@ SELECT state, count(*) AS total
 FROM public.events
 GROUP BY state;
 
+CREATE TABLE public.labels (
+  code text COLLATE "C" NOT NULL,
+  title text NOT NULL,
+  sorted varchar(20) COLLATE "en_US.utf8",
+  slug name,
+  aliases text[] COLLATE "C"
+);
+
 CREATE SCHEMA billing;
 CREATE DOMAIN billing.event_id AS bigint;
 CREATE TYPE billing.event_state AS ENUM ('pending', 'paid');

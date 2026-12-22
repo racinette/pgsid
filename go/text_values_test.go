@@ -60,6 +60,34 @@ func TestTextValuesCarryTheEncodingAndACollation(t *testing.T) {
 	}
 }
 
+func TestTheDefaultCollationGivenIsAsNoneGiven(t *testing.T) {
+	known := textSettings(ServerEncodingUTF8)
+	profile, _ := CollationC().RegexCharacterProfile()
+	known.RegexCharacterProfile = given(profile)
+	for _, settings := range []Settings{known, {ServerEncoding: given(ServerEncodingUTF8)}} {
+		own := MustNewTextWithCollation(settings, "a", CollationDefault()).Collation()
+		if !reflect.DeepEqual(own, MustNewText(settings, "a").Collation()) {
+			t.Errorf("%+v", own)
+		}
+		if order, ok := own.Order(); ok != settings.DefaultCollation.Valid || order != settings.DefaultCollation.V {
+			t.Error(order, ok)
+		}
+		if own, ok := own.RegexCharacterProfile(); ok != settings.RegexCharacterProfile.Valid || !reflect.DeepEqual(own, settings.RegexCharacterProfile.V) {
+			t.Error(own, ok)
+		}
+	}
+	// Only what it lacks is taken from the settings.
+	own := MustNewNameWithCollation(known, "a", MustNewCollation(CollationParts{
+		Name: "default", Default: true, Deterministic: true, CharacterType: given(DefaultCtypeC),
+	})).Collation()
+	if character, _ := own.CharacterType(); character != DefaultCtypeC {
+		t.Error(character)
+	}
+	if order, _ := own.Order(); order != DefaultCollationC {
+		t.Error(order)
+	}
+}
+
 func TestTextValuesNeedWhatTheyRead(t *testing.T) {
 	limit := func(call func()) []string {
 		unanswered, ok := recovered(call).(UnansweredError)

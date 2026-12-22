@@ -1001,16 +1001,18 @@ const polymorphicTypes: ReadonlySet<string> = new Set(
   ].map((name) => `pg_catalog.${name}`),
 )
 
-// A collation as a column's flags name it to the binder: only the default and C collations.
+// A collation as a column's facts name it to the binder: only the default one and `C`, by either
+// of its names.
 function collationFlags(
   collation: CollationFact,
-): Pick<CheckColumn, 'collationIsC' | 'collationIsDefault'> | null {
+): Pick<CheckColumn, 'collation' | 'collationIsC' | 'collationIsDefault'> | null {
   if (collation.form === 'none') return { collationIsC: false, collationIsDefault: true }
   if (collation.form !== 'named' || collation.names.length !== 2) return null
   if (collation.names[0] !== 'pg_catalog') return null
   if (collation.names[1] === 'default') return { collationIsC: false, collationIsDefault: true }
-  if (collation.names[1] === 'C') return { collationIsC: true, collationIsDefault: false }
-  return null
+  const [schema, name] = collation.names
+  if (name !== 'C' && name !== 'POSIX') return null
+  return { collation: { schema: schema!, name }, collationIsC: true, collationIsDefault: false }
 }
 
 // exprCollation of a bound node as the parser built it, where its facts establish it.
@@ -1367,17 +1369,7 @@ function sameCollation(left: CollationFact, right: CollationFact): boolean | nul
     if (left.names.length === 2 && right.names.length === 2) return false
     return left.names.at(-1) === right.names.at(-1) ? null : false
   }
-  if (left.form === 'oid' && right.form === 'oid') return left.oid === right.oid
   if (left.form === 'column' && right.form === 'column' && left.column === right.column) return true
-  // The binder names the database's default and the C collation, and gives a collation by OID only
-  // where the catalog says it is neither.
-  const builtin = (fact: CollationFact): boolean =>
-    fact.form === 'named' &&
-    fact.names.length === 2 &&
-    fact.names[0] === 'pg_catalog' &&
-    (fact.names[1] === 'default' || fact.names[1] === 'C')
-  if ((left.form === 'oid' && builtin(right)) || (right.form === 'oid' && builtin(left)))
-    return false
   return null
 }
 

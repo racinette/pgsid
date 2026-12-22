@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { loadModule, parseSync } from 'libpg-query'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { DomainInfo } from '../../src/catalog/types.js'
+import type { CollationName, DomainInfo } from '../../src/catalog/types.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { bindCatalogValue, type CheckColumn } from '../../src/sql-semantics/catalog-check-binder.js'
 import {
@@ -673,13 +673,13 @@ async function readParameterColumns(sql: string): Promise<readonly CheckColumn[]
     const type = (
       await pg.query<{
         name: string
-        collation: number
-        collname: string | null
+        collation: CollationName | null
         deterministic: boolean | null
         row: boolean
       }>(
-        `SELECT format_type(t.oid, NULL) AS name, t.typcollation::int AS collation,
-                c.collname, c.collisdeterministic AS deterministic, t.typtype = 'c' AS row
+        `SELECT format_type(t.oid, NULL) AS name, CASE WHEN c.oid IS NOT NULL THEN
+                  json_build_object('schema', c.collnamespace::regnamespace::text, 'name', c.collname)
+                END AS collation, c.collisdeterministic AS deterministic, t.typtype = 'c' AS row
            FROM pg_type t LEFT JOIN pg_collation c ON c.oid = t.typcollation
           WHERE t.oid = $1`,
         [parameter.dataTypeID],
@@ -690,10 +690,10 @@ async function readParameterColumns(sql: string): Promise<readonly CheckColumn[]
       typeName: type.name,
       typeOid: parameter.dataTypeID,
       typeMod: -1,
-      collationIsC: type.collname === 'C',
-      collationIsDefault: type.collation === 100,
+      collationIsC: type.collation?.name === 'C',
+      collationIsDefault: type.collation?.name === 'default',
       collationDeterministic: type.deterministic ?? true,
-      ...(type.collation !== 0 ? { collationOid: type.collation } : {}),
+      ...(type.collation ? { collation: type.collation } : {}),
       isRowType: type.row,
       parameter: true,
     })

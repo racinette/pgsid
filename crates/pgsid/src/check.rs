@@ -115,8 +115,8 @@ impl DomainRejection {
 
 /// Why a CHECK has no value here: the error the server raises evaluating it, or reading a value it
 /// reads, where a domain's constraint refuses a part of that value; undecided because only the
-/// database decides it, saying why and naming the declarable settings it waits on, if any; or
-/// undecided because the evaluator does not support what the check reaches, saying what.
+/// database decides it, saying why and naming the settings it waits on, if any; or undecided
+/// because the evaluator does not support what the check reaches, saying what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckFailure {
     Sql(SqlError),

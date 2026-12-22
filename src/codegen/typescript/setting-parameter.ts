@@ -2,6 +2,7 @@ import ts from 'typescript'
 import {
   settingNames,
   settingParameter,
+  settingsWaitedOn,
   type SettingArgument,
   type SettingName,
 } from '../shared/check-settings.js'
@@ -67,6 +68,8 @@ export interface TypescriptSettingReaders {
   readonly messageName: (plain: string, quoted: string) => ts.Expression
   /** A check's hint, of the sentences its settings leave to say; none where it has none. */
   readonly hint: (parts: readonly CheckHintPart[]) => ts.Expression[]
+  /** The absent ones of the settings an evaluation reads, as a function; none where it reads none. */
+  readonly absent: (names: readonly SettingName[]) => ts.Expression[]
 }
 
 export const typescriptSettingReaders = (
@@ -117,6 +120,24 @@ export const typescriptSettingReaders = (
                 ),
               ]),
             ],
+    absent: (names) =>
+      names.length === 0
+        ? []
+        : [
+            factory.createArrowFunction(
+              undefined,
+              undefined,
+              [],
+              undefined,
+              factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+              factory.createCallExpression(helper('absentSettings'), undefined, [
+                settings(),
+                factory.createArrayLiteralExpression(
+                  settingsWaitedOn(names).map((name) => factory.createStringLiteral(name)),
+                ),
+              ]),
+            ),
+          ],
   }
 }
 

@@ -64,8 +64,8 @@ func (e UnansweredError) Error() string {
 }
 
 // UndecidedDatabase is a CHECK's value that only the database can compute, because it depends on the
-// database or the session, such as the collation's order of texts: why, and the declarable settings it
-// waits on, if any.
+// database or the session, such as the collation's order of texts: why, and the settings it waits on, if
+// any.
 type UndecidedDatabase struct {
 	reason string
 	waits  []string

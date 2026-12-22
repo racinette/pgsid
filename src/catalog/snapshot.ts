@@ -10,7 +10,7 @@ import { readConstantStorageTypes } from '../postgres/constant-storage-types.js'
 import { readCatalogRangeTypes } from '../postgres/range-types.js'
 import { xmlStorageContainerTypes } from './xml-container-constants.js'
 import { readCatalogCompositeTypes } from '../postgres/composite-types.js'
-import { catalogIdentifierSql } from '../postgres/catalog-identities.js'
+import { catalogIdentifierSql, cCollationsSql } from '../postgres/catalog-identities.js'
 import {
   captureDomainCoercionContext,
   captureRowCoercionContext,
@@ -45,6 +45,7 @@ import type {
   ImplicitCastInfo,
   BuiltinCast,
   CatalogSnapshot,
+  CollationName,
   ColumnInfo,
   CompositeTypeInfo,
   CompositeTypeAttrInfo,
@@ -166,7 +167,7 @@ interface ColumnRow {
   generated: string // 'a' | 's' | ''
   identity: string // 'a' | 'd' | ''
   collation_deterministic: boolean | null
-  collation_oid: number | null
+  collation: CollationName | null
   collation_is_default: boolean | null
   collation_is_c: boolean | null
 }
@@ -297,7 +298,11 @@ interface DomainRow {
   collation_is_c: boolean | null
   collation_deterministic: boolean | null
   collation_is_default: boolean | null
-  collation_oid: number | null
+  collation: CollationName | null
+  value_collation_is_c: boolean | null
+  value_collation_deterministic: boolean | null
+  value_collation_is_default: boolean | null
+  value_collation: CollationName | null
   not_null: boolean
   default_expr: string | null
   check_exprs: { name: string; definition: string; coercion_tree: string | null }[] | null
@@ -800,7 +805,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       generationDivergesInTree: false,
       identity: mapIdentity(c.identity),
       collationDeterministic: c.collation_deterministic,
-      collationOid: c.collation_oid,
+      collation: c.collation,
       collationIsDefault: c.collation_is_default,
       collationIsC: c.collation_is_c,
     }
@@ -1455,7 +1460,13 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       collationIsC: d.collation_is_c,
       collationDeterministic: d.collation_deterministic,
       collationIsDefault: d.collation_is_default,
-      collationOid: d.collation_oid,
+      collation: d.collation,
+      valueCollation: {
+        collation: d.value_collation,
+        collationIsC: d.value_collation_is_c,
+        collationDeterministic: d.value_collation_deterministic,
+        collationIsDefault: d.value_collation_is_default,
+      },
       notNull: d.not_null,
       default: d.default_expr,
       checks: (d.check_exprs ?? []).map((check) => {
@@ -1825,6 +1836,15 @@ async function queryPartitionExpressionTypes(
   return types
 }
 
+// What a row of pg_collation says of a collation, each NULL where the outer join found no row.
+const collationColumns = (row: string, prefix = ''): string =>
+  `${row}.collisdeterministic AS ${prefix}collation_deterministic,
+            CASE WHEN ${row}.oid IS NOT NULL THEN json_build_object('schema',
+              (SELECT ns.nspname FROM pg_namespace ns WHERE ns.oid = ${row}.collnamespace),
+              'name', ${row}.collname) END AS ${prefix}collation,
+            ${row}.oid = 'pg_catalog."default"'::regcollation AS ${prefix}collation_is_default,
+            ${row}.oid IN (${cCollationsSql}) AS ${prefix}collation_is_c`
+
 /**
  * Columns for tables (relkind 'r'/'p'/'f' — the same set queryTables
  * captures), views ('v'), and materialized views ('m'). One row per
@@ -1844,14 +1864,7 @@ async function queryColumns(pg: PGlite): Promise<ColumnRow[]> {
             pg_get_expr(ad.adbin, ad.adrelid) AS default_expr,
             a.attgenerated AS generated,
             a.attidentity AS identity,
-            co.collisdeterministic AS collation_deterministic,
-            NULLIF(a.attcollation, 0)::int AS collation_oid,
-            CASE WHEN a.attcollation = 0 THEN NULL
-                 ELSE a.attcollation = 'pg_catalog."default"'::regcollation
-            END AS collation_is_default,
-            CASE WHEN a.attcollation = 0 THEN NULL
-                 ELSE a.attcollation = 'pg_catalog."C"'::regcollation
-            END AS collation_is_c
+            ${collationColumns('co')}
      FROM pg_attribute a
      JOIN type_shapes shape ON shape.oid = a.atttypid
      JOIN pg_class c ON c.oid = a.attrelid
@@ -2619,14 +2632,8 @@ async function queryDomains(pg: PGlite): Promise<DomainRow[]> {
             format_type(t.typbasetype, null) AS base_type_name,
             t.typtypmod AS base_type_mod,
             shape.is_row_type,
-            CASE WHEN t.typcollation = 0 THEN NULL
-                 ELSE t.typcollation = 'pg_catalog."C"'::regcollation
-            END AS collation_is_c,
-            co.collisdeterministic AS collation_deterministic,
-            CASE WHEN t.typcollation = 0 THEN NULL
-                 ELSE t.typcollation = 'pg_catalog."default"'::regcollation
-            END AS collation_is_default,
-            NULLIF(t.typcollation, 0)::int AS collation_oid,
+            ${collationColumns('co')},
+            ${collationColumns('vo', 'value_')},
             t.typnotnull AS not_null,
             pg_get_expr(t.typdefaultbin, 0) AS default_expr,
             -- EVERY check, ordered by name. A domain may declare any number
@@ -2643,6 +2650,8 @@ async function queryDomains(pg: PGlite): Promise<DomainRow[]> {
      JOIN pg_namespace n ON n.oid = t.typnamespace
      JOIN type_shapes shape ON shape.oid = t.oid
      LEFT JOIN pg_collation co ON co.oid = t.typcollation
+     LEFT JOIN pg_type base ON base.oid = t.typbasetype
+     LEFT JOIN pg_collation vo ON vo.oid = base.typcollation
      WHERE t.typtype = 'd' AND ${USER_NS}
      ORDER BY n.nspname, t.typname;`,
   )

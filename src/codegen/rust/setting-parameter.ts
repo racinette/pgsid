@@ -1,5 +1,9 @@
 import type { CheckHintPart, SettingCondition } from '../shared/check-diagnostics.js'
-import type { SettingArgument, SettingName } from '../shared/check-settings.js'
+import {
+  settingsWaitedOn,
+  type SettingArgument,
+  type SettingName,
+} from '../shared/check-settings.js'
 import { rust, type RustExpression, type RustStatement } from './ast.js'
 import { rustRuntime } from './type-mapping.js'
 
@@ -94,6 +98,23 @@ export const rustHint = (parts: readonly CheckHintPart[]): RustExpression =>
           }),
         ),
       )
+
+/** What gives the absent ones of the settings an evaluation reads. */
+export const rustAbsentSettings = (names: readonly SettingName[]): RustExpression =>
+  names.length === 0
+    ? rust.stdValue('Vec', 'new')
+    : {
+        kind: 'closure',
+        parameters: [],
+        body: reader(
+          'absent',
+          rustSettings(),
+          rust.ref_({
+            kind: 'array',
+            items: settingsWaitedOn(names).map((name) => rust.string(name)),
+          }),
+        ),
+      }
 
 function mentions(node: unknown, found: (path: readonly string[]) => boolean): boolean {
   if (node === null || typeof node !== 'object') return false

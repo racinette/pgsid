@@ -758,13 +758,8 @@ describe('world CHECK INSERT parity', () => {
     string,
     (row: Record<string, unknown>) => { owner: string; constraint: string; result: CheckResult }[]
   >
-  const collationNames = new Map<number, string>()
-  const oracleCollation = (column: Pick<ColumnInfo, 'collationOid'>): string => {
-    if (!column.collationOid) return ''
-    const name = collationNames.get(column.collationOid)
-    if (!name) throw new Error(`missing oracle collation ${column.collationOid}`)
-    return ` COLLATE ${name}`
-  }
+  const oracleCollation = ({ collation }: Pick<ColumnInfo, 'collation'>): string =>
+    collation ? ` COLLATE ${quote(collation.schema)}.${quote(collation.name)}` : ''
   const inputs = new Map<string, Record<string, unknown>>()
   // Every case runs the evaluator entries, which Go is compared with and which take the
   // evaluator's own value of an input without an exact public value. A case whose every input has
@@ -884,13 +879,6 @@ describe('world CHECK INSERT parity', () => {
     }
     await progress('catalog-snapshot')
     catalog = await snapshotCatalog(pg)
-    const collations = await pg.query<{ oid: number; schema: string; name: string }>(`
-      SELECT c.oid::int AS oid, n.nspname AS schema, c.collname AS name
-      FROM pg_catalog.pg_collation c
-      JOIN pg_catalog.pg_namespace n ON n.oid = c.collnamespace
-    `)
-    for (const collation of collations.rows)
-      collationNames.set(collation.oid, `${quote(collation.schema)}.${quote(collation.name)}`)
     expect(catalog.tables.filter((table) => table.schema === 'public')).toEqual([])
     expect(
       catalog.tables

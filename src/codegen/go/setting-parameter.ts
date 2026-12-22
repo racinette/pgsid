@@ -1,5 +1,9 @@
 import type { CheckHintPart, SettingCondition } from '../shared/check-diagnostics.js'
-import type { SettingArgument, SettingName } from '../shared/check-settings.js'
+import {
+  settingsWaitedOn,
+  type SettingArgument,
+  type SettingName,
+} from '../shared/check-settings.js'
 import { go, type GoDeclaration, type GoExpression, type GoField } from './ast.js'
 
 // The settings generated code reads when it runs. In a check file, each function that reads one, or calls
@@ -98,6 +102,21 @@ export const goHint = (parts: readonly CheckHintPart[]): GoExpression =>
           when === null ? go.string(text) : pgsid('CheckHintWhen', [holds(when), go.string(text)]),
         ),
       )
+
+/** The absent ones of the settings an evaluation reads, as a function; nil where it reads none. */
+export const goAbsentSettings = (names: readonly SettingName[]): GoExpression =>
+  names.length === 0
+    ? go.ident('nil')
+    : {
+        kind: 'function-literal',
+        parameters: [],
+        results: [{ type: go.slice(go.ident('string')) }],
+        body: [
+          go.return(
+            pgsid('AbsentSettings', [goSettings(), ...settingsWaitedOn(names).map(go.string)]),
+          ),
+        ],
+      }
 
 type Node = { readonly kind: string } & Record<string, unknown>
 

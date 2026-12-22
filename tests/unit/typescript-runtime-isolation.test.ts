@@ -242,6 +242,45 @@ describe('the native values', () => {
   })
 })
 
+describe("a schema's constants of its columns", () => {
+  const columns = () => join(project, 'types/schema/public/columns.js')
+
+  it('load the collations and the settings their parts are, and no module of the evaluator', () => {
+    const { runtime, other } = loaded(columns())
+    expect(runtime).toEqual(['pg/collation.js', 'settings.js'])
+    expect(other).toEqual([])
+  })
+
+  it('are dropped by a bundler where a program names none, and each apart from the others', () => {
+    // In a process of its own: the bundler's messages are not read right in a test's.
+    const bundled = (name: string, source: string): string => {
+      writeFileSync(join(project, `${name}.js`), source)
+      const bundler = pathToFileURL(join(repository, 'node_modules/tsup/dist/index.js')).href
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { build } from ${JSON.stringify(bundler)}
+await build({ entry: ['${name}.js'], outDir: 'bundled', format: 'esm', noExternal: [/./], outExtension: () => ({ js: '.mjs' }), config: false, silent: true })`,
+        ],
+        { cwd: project },
+      )
+      return readFileSync(join(project, 'bundled', `${name}.mjs`), 'utf8')
+    }
+    const index = JSON.stringify('./types/schema/public/columns.js')
+    const unused = bundled('unused', `import * as all from ${index}\nconsole.log('done')\n`)
+    expect(unused).toContain('done')
+    expect(unused.length).toBeLessThan(200)
+    const one = bundled(
+      'one',
+      `import { accounts } from ${index}\nconsole.log(accounts.display_name.collation.name)\n`,
+    )
+    expect(one).toContain('display_name')
+    expect(one).not.toContain('en_US.utf8')
+  })
+})
+
 describe('the uuid', () => {
   // The uuid's own modules: its public module, the module of its class with what generated code
   // reads of it, the text wrap its constructor reads text through with the conversion that makes,

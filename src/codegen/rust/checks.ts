@@ -41,6 +41,7 @@ import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/e
 import { rustDeclaredType } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 import {
+  rustAbsentSettings,
   rustHint,
   rustMessageName,
   rustSettingRead,
@@ -762,6 +763,7 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           check.hint,
+          rustAbsentSettings(check.prepared.settings),
           // An entry with no argument is passed as itself.
           check.prepared.inputs.length + check.prepared.settings.length === 0
             ? path(...subject.checks, entry)
@@ -850,6 +852,7 @@ export function rustCheckItems(
           ),
           rust.ref_(rust.ident('reads')),
           check.planningHint ?? rust.string(''),
+          rustAbsentSettings(check.prepared.planning.settings),
           check.prepared.planning.settings.length === 0
             ? path(...subject.checks, entry)
             : {

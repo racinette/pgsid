@@ -28,11 +28,15 @@ without an answer fails in one of three ways. An evaluation error carries the
 SQLSTATE and message the server raises and stops validation. Undecided for the
 database means only the server can answer: a required column was omitted, or
 the answer depends on its catalog, session, settings or platform. It says why,
-and names the settings it waits on, where knowing them would decide it; every target gives the same reason and settings for the same
-cause. Unsupported means the evaluator does not
-support what the constraint reaches, saying what: a gap in the generator, not a
-property of PostgreSQL. Both undecided kinds let the write reach PostgreSQL,
-which remains authoritative.
+and names the settings it waits on: those the evaluation found it needs, or
+where it tells none, every setting that is not known among those the
+constraint's evaluation reads, any of which may be what it waits on. A
+constraint waiting on an omitted input, or whose evaluation finds that no
+setting decides it, names none. Every target gives the same reason and settings
+for the same cause. Unsupported means the evaluator does not support what the
+constraint reaches, saying what: a gap in the generator, not a property of
+PostgreSQL. Both undecided kinds let the write reach PostgreSQL, which remains
+authoritative.
 
 An evaluation error is distinct from an undecided result and SQL null. Boolean
 expressions preserve SQL evaluation order, so a deciding left operand can avoid
@@ -106,10 +110,9 @@ The generator lowers each constraint separately. A constraint outside the
 supported expression or value subset is unsupported, saying why, and keeps its
 place in the result order. So is one nested deeper than the generator's
 recursive walks can follow, which is measured on its parse tree before it is
-bound. An operation that waits only
-on a setting that is not known, such as JSONB ordering without the default
-collation, is unknown by itself, so the rest of its constraint can still
-decide.
+bound. An operation that waits only on a setting that is not known, such as
+JSONB ordering where the default collation is not known, is unknown by itself,
+so the rest of its constraint can still decide.
 
 Target adapters distinguish a missing input from explicit null. An input is
 read as the server reads the value its driver sends. A driver that sends an
@@ -127,15 +130,16 @@ be UTF8 too; the unknown result names the encodings that are not known. The targ
 representation of a SQL error carries its SQLSTATE back through the existing
 validation API.
 
-Collation-dependent text operations require the settings that decide
-them. Localized calendar template names also require the time locale; ordinary English names and numeric fields do not. Instant calendar
-fields use the session timezone, while fractional seconds can remain known
-without it. Input templates follow PostgreSQL field and separator rules; an
-explicit numeric offset supplies instant interpretation independently of the
-session timezone. Missing context leaves the affected result unknown.
-Supported `int4` addition and subtraction return PostgreSQL SQLSTATE `22003`
-when the result is outside the `int4` range. The generated validator reports
-that error through the same SQL error path as other supported operations.
+Collation-dependent text operations require the settings that decide them.
+Localized calendar template names also require the time locale; ordinary
+English names and numeric fields do not. Instant calendar fields use the
+session timezone, while fractional seconds can remain known without it. Input
+templates follow PostgreSQL field and separator rules; an explicit numeric
+offset supplies instant interpretation independently of the session timezone. A
+setting that is not known leaves the affected result unknown. Supported `int4`
+addition and subtraction return PostgreSQL SQLSTATE `22003` when the result is
+outside the `int4` range. The generated validator reports that error through
+the same SQL error path as other supported operations.
 
 ## Scope of local validation
 

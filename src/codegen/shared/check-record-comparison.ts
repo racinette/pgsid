@@ -6,6 +6,7 @@ import {
   type CompositeProfile,
 } from '../../sql-semantics/composite-profiles.js'
 import { arrayElementBaseType, domainElementDefinition } from '../../sql-semantics/expressions.js'
+import { catalogCollation } from '../../sql-semantics/collation.js'
 import { rangeCallTypeKey } from '../../sql-semantics/range-callables.js'
 import { rangeTypeProfile, multirangeTypeProfile } from '../../sql-semantics/range-profiles.js'
 import { builtinCallable, builtinMetadata } from '../../postgres/builtins/inventory.js'
@@ -126,11 +127,7 @@ export function recordComparisonLayouts(type: string): RecordComparisonLayout[] 
           identity: typeIdentity(compositeFieldType(profile, field.type, true) ?? field.type),
           type,
           support: profile.graph.definitions.find((n) => n.identity === field.type)?.comparison,
-          collationIdentity: field.collationIsC
-            ? 'C'
-            : field.collationIsDefault
-              ? 'default'
-              : field.collation,
+          collationIdentity: field.collation === null ? null : catalogCollation(field).identity,
           collation: field.collationIsC
             ? 'C'
             : field.collationIsDefault

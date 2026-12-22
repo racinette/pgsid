@@ -46,15 +46,14 @@ fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_t
         }
         _ => {
             let reason = requirement();
-            // The evaluator names a setting by its configuration key, which ends in the setting's name.
             let waits: Vec<String> = ::pgsid::evaluator::checkruntime::check_requirement_waits(reason)
                 .into_iter()
                 .filter_map(|wait| match wait {
-                    ::pgsid::evaluator::checkruntime::TextValue::Value(key) => Some(key),
+                    ::pgsid::evaluator::checkruntime::TextValue::Value(name) => Some(name),
                     _ => None,
                 })
                 .collect();
-            let mut settings: Vec<&str> = waits.iter().filter_map(|key| key.rsplit('.').next()).collect();
+            let mut settings: Vec<&str> = waits.iter().map(String::as_str).collect();
             if settings.is_empty() {
                 settings = absent();
             }

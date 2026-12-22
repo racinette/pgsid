@@ -66,6 +66,25 @@ export type Events = helpers.TableTypes<{
         readonly infinity: 1 | -1;
     };
 }>;
+export type Labels = helpers.TableTypes<{
+    "code": string;
+    "title": string;
+    "sorted": string | null;
+    "slug": string | null;
+    "aliases": (string | null)[] | null;
+}, {
+    "code": string;
+    "title": string;
+    "sorted"?: string | null;
+    "slug"?: string | null;
+    "aliases"?: (string | null)[] | null;
+}, {
+    "code"?: string;
+    "title"?: string;
+    "sorted"?: string | null;
+    "slug"?: string | null;
+    "aliases"?: (string | null)[] | null;
+}>;
 export type EventDetails = helpers.TableTypes<{
     "id": import("./domains.js").EventId;
     "actor": _PgsidJson<import("../../jsonschemas/index.js").EventPayloadActor> | null;

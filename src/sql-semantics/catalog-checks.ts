@@ -303,13 +303,7 @@ function domainPlanningTotal(
   const bound = chain.flatMap((layer) =>
     layer.checks.map((check) =>
       boundDomainCheck(
-        {
-          ...layer,
-          collationIsC: domain.collationIsC,
-          collationDeterministic: domain.collationDeterministic,
-          collationIsDefault: domain.collationIsDefault,
-          collationOid: domain.collationOid,
-        },
+        layer,
         check,
         catalog.enums,
         domains,
@@ -1518,10 +1512,8 @@ function boundDomainCheck(
           typeName: domain.baseTypeName,
           typeOid: domain.baseTypeOid,
           isRowType: domain.isRowType,
-          collationIsC: domain.collationIsC,
-          collationDeterministic: domain.collationDeterministic,
-          collationIsDefault: domain.collationIsDefault,
-          collationOid: domain.collationOid,
+          collationIsC: null,
+          ...domain.valueCollation,
         },
       ],
     },
@@ -1738,21 +1730,7 @@ export function catalogCheckGroups(
         // CHECK relabels it to that domain's base type, and binding VALUE at the base type
         // instead leaves that RelabelType a cast of the value to its own type.
         const plan = kept(bindings.domains, domain, check, () =>
-          boundDomainCheck(
-            {
-              ...layer,
-              collationIsC: domain.collationIsC,
-              collationDeterministic: domain.collationDeterministic,
-              collationIsDefault: domain.collationIsDefault,
-              collationOid: domain.collationOid,
-            },
-            check,
-            enums,
-            domains,
-            rangeTypes,
-            compositeGraph,
-            functions,
-          ),
+          boundDomainCheck(layer, check, enums, domains, rangeTypes, compositeGraph, functions),
         )
         return plan
           ? [

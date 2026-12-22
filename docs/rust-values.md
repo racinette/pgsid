@@ -118,6 +118,17 @@ given no collation has the database's default, with those of its parts the
 settings give; a part they lack stops only a function that reads it. The types
 have no equality or order of their own, which are the collation's.
 
+A row's string says nothing of its column's collation, so a table's struct has
+an associated function for each text column, each column of a domain over text
+and each array of either, giving the collation the catalog gives it, to be
+passed with the string. The database's default is given as the default itself,
+never as what it was in the database the migrations ran in; a value made with
+it takes its parts from the settings, as one given no collation does. C and
+POSIX are given whole, and any other collation by its name and whether it is
+deterministic, without the parts not implemented here, with its schema in the
+name where that is not the catalog's own. A composite column has none: each of
+its text fields has the collation its type declares, or the default.
+
 A name's collation is C, and a string longer than the server's limit on an
 identifier is cut as the server cuts it, counting bytes in the server's encoding
 and ending at a character. The limit is needed only for a string that may pass

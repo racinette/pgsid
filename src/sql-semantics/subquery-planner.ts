@@ -595,7 +595,6 @@ function sameCollationKey(left: CollationFact | null, right: CollationFact | nul
       left.names.length === right.names.length &&
       left.names.every((name, index) => name === right.names[index])
     )
-  if (left.form === 'oid' && right.form === 'oid') return left.oid === right.oid
   if (left.form === 'column' && right.form === 'column') return left.column === right.column
   return false
 }
@@ -960,6 +959,7 @@ export type EquivalenceClass = {
 const noneCollation: CollationFact = { form: 'none' }
 const defaultCollation: CollationFact = { form: 'named', names: ['pg_catalog', 'default'] }
 const cCollation: CollationFact = { form: 'named', names: ['pg_catalog', 'C'] }
+const posixCollation: CollationFact = { form: 'named', names: ['pg_catalog', 'POSIX'] }
 
 function operatorInputCollation(call: Extract<Simplified, { kind: 'call' }>): CollationFact | null {
   const leftColl = call.operands[0]?.facts.collation ?? null
@@ -970,7 +970,14 @@ function operatorInputCollation(call: Extract<Simplified, { kind: 'call' }>): Co
   )
     return noneCollation
   if (call.call.kind !== 'cast') {
-    if (call.call.collation === 'C') return cCollation
+    // The call knows that its collation is C, and the operands by which of its names; where they
+    // name both, one was written over the other, and which is not told.
+    if (call.call.collation === 'C') {
+      const named = (fact: CollationFact): boolean =>
+        sameCollationKey(leftColl, fact) || sameCollationKey(rightColl, fact)
+      if (!named(posixCollation)) return cCollation
+      return named(cCollation) ? null : posixCollation
+    }
     if (call.call.collationDefault === true) return defaultCollation
   }
   if (leftColl && leftColl.form !== 'none' && !sameCollationKey(leftColl, defaultCollation))

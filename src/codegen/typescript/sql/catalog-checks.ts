@@ -1458,6 +1458,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               readonly kind: 'supported'
               readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
               readonly hint: readonly ts.Expression[]
+              readonly absent: readonly ts.Expression[]
               readonly evaluation: ts.ConciseBody
             }
           | { readonly kind: 'unsupported'; readonly reason: string }
@@ -1503,6 +1504,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               kind: 'supported',
               adapter: planAdapter,
               hint: checksSettingReaders.hint(checkDatabaseHintParts(plan.planningExpression!)),
+              absent: checksSettingReaders.absent(prepared.planning.settings),
               evaluation: planEvaluation,
             }
           } else {
@@ -1513,6 +1515,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           kind: 'supported' as const,
           adapter,
           hint: checksSettingReaders.hint(checkDatabaseHintParts(plan.expression)),
+          absent: checksSettingReaders.absent(prepared.settings),
           // The inputs the check reads, which name the omitted ones that leave it undecided.
           inputs: prepared.inputs.map((item) => item.name),
           evaluation: steps.body(
@@ -1697,6 +1700,17 @@ export function renderTypescriptSchemaCheckArtifacts(
     )
   }
   type Emitted = (typeof emitted)[number]
+  // What says why an undecided evaluation is so, and which settings it waits on.
+  const undecidedBy = ({
+    hint,
+    absent,
+  }: {
+    hint: readonly ts.Expression[]
+    absent: readonly ts.Expression[]
+  }): ts.Expression[] => [
+    ...(absent.length > 0 && hint.length === 0 ? [factory.createStringLiteral('')] : hint),
+    ...absent,
+  ]
   // One check's or partition test's evaluation, as its group compiled it.
   const evaluation = (
     entry: Emitted['entries'][number] | { plan: object },
@@ -1722,7 +1736,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
             result.evaluation,
           ),
-          ...result.hint,
+          ...undecidedBy(result),
         ])
       : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
           factory.createStringLiteral(owner),
@@ -1857,7 +1871,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
             result.planning.evaluation,
           ),
-          ...result.planning.hint,
+          ...undecidedBy(result.planning),
         ])
       : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
           factory.createStringLiteral(owner),
@@ -3633,22 +3647,25 @@ function checkRustEnum(row: object, name: string, clientUtf8: boolean, _serverUt
 }
 const checkUnsupportedReason = 'An evaluated expression is not supported by the evaluator.'
 const checkDatabaseReason = 'The check depends on the database or the session.'
+const checkOmitted = (row: object, inputs: readonly string[]): readonly string[] =>
+  [...new Set(inputs)].filter((name) => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined)
 // Why a check only the database decides is undecided, where its evaluation does not say: the
 // inputs it reads that were omitted, if any, else what its expression reaches that the database
 // may decide.
 function checkDatabaseReasonFor(row: object, inputs: readonly string[], hint: string): string {
-  const omitted = [...new Set(inputs)].filter((name) => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined)
+  const omitted = checkOmitted(row, inputs)
   if (omitted.length === 0) return hint || checkDatabaseReason
   return 'The check reads the omitted ' + (omitted.length === 1 ? 'input ' : 'inputs ') + omitted.join(', ') + '.'
 }
-// A check's result from its evaluation, where an undecided one says why: as the evaluation's
-// diagnosis has it, else by the omitted inputs it reads.
-function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, reason?: string, waits: readonly string[] = []): CheckResult {
+// A check's result from its evaluation, where an undecided one says why and what it waits on: as
+// the evaluation's diagnosis has it, else by the omitted inputs it reads, else by the absent
+// settings it reads.
+function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, absent: () => readonly string[], reason?: string, waits: readonly string[] = []): CheckResult {
   switch (value.kind) {
     case 'True': return { ok: true, value: true }
     case 'False': return { ok: true, value: false }
     case 'Null': return { ok: true, value: null }
-    case 'Unknown': return { ok: false, error: { kind: 'database', waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } }
+    case 'Unknown': return { ok: false, error: { kind: 'database', waits: reason === undefined && checkOmitted(row, inputs).length === 0 ? absent() : waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } }
     case 'Unimplemented': return { ok: false, error: { kind: 'unsupported', message: reason ?? checkUnsupportedReason } }
     case 'Error': return {
       ok: false,
@@ -3666,20 +3683,20 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
 }
 // A check's result: how reading its inputs failed it, the reading stopping there, else its
 // evaluation.
-function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = '', absent: () => readonly string[] = () => []): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
   if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) }
-  return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
+  return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, absent, checkRustLengthReason(value, refused)) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
-function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
+function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = '', absent: () => readonly string[] = () => []): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
   if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }), ...(value.check === undefined ? {} : { readCheck: value.check }) }
   const description = _checkRust.checkRequirementMessage(value.reason)
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
-  return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
+  return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, absent, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
 }`
 
 // A reader's name, from what it reads: a digest of its key, or of the key and the attempt where an
@@ -3734,7 +3751,7 @@ export const typescriptCheckResultTypeStatements = (): ts.Statement[] =>
   )
 
 const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only
-// the database decides it, saying why and naming the declarable settings it waits on; or undecided
+// the database decides it, saying why and naming the settings it waits on, if any; or undecided
 // because the evaluator does not support what the check reaches, saying what.
 export type CheckFailure =
   | { readonly kind: 'sql'; readonly code: string; readonly message: string }

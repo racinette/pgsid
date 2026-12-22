@@ -1,4 +1,4 @@
-import { catalogIdentifierSql as identifier } from './catalog-identities.js'
+import { catalogIdentifierSql as identifier, cCollationsSql } from './catalog-identities.js'
 import type { PGlite } from '@electric-sql/pglite'
 import type { CompositeTypeDefinition, CompositeTypeGraph } from '../catalog/types.js'
 import { readTypeComparisons } from './builtins/type-comparisons.js'
@@ -97,7 +97,7 @@ export async function readCatalogCompositeTypes(
         'position',a.attnum,'name',a.attname,'type',${typeIdentity('a.atttypid')},'typeMod',a.atttypmod,
         'collation',CASE WHEN co.oid IS NOT NULL THEN ${identifier('cn.nspname')}||'.'||${identifier('co.collname')} ELSE NULL END,
         'collationDeterministic',co.collisdeterministic,
-        'collationIsC',CASE WHEN co.oid IS NOT NULL THEN co.oid='pg_catalog."C"'::regcollation ELSE NULL END,
+        'collationIsC',CASE WHEN co.oid IS NOT NULL THEN co.oid IN (${cCollationsSql}) ELSE NULL END,
         'collationIsDefault',CASE WHEN co.oid IS NOT NULL THEN co.oid='pg_catalog."default"'::regcollation ELSE NULL END
       ) ORDER BY a.attnum) FROM pg_catalog.pg_attribute a
         LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation

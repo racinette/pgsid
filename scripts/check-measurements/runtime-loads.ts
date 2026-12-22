@@ -12,10 +12,7 @@ import { build } from 'tsup'
 const built = fileURLToPath(new URL('../../packages/runtime/dist/', import.meta.url))
 
 const entries: readonly (readonly [string, string])[] = [
-  [
-    "the package root (the settings' types and the version, which a generated settings module imports)",
-    'index.js',
-  ],
+  ["the package root (the settings' types and the version)", 'index.js'],
   ["the settings' constructors", 'settings.js'],
   ['collations', 'pg/collation.js'],
   ['query support', 'queryable.js'],

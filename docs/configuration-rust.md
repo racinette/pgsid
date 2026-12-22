@@ -10,9 +10,12 @@ The crate declares the generated modules where it likes; pgsid writes no `mod`
 lines into the crate's own files. Query modules name the schema tree by its
 path in the crate, which pgsid finds when the tree lies under the `src`
 directory of a crate (the nearest `Cargo.toml` above it), or takes from
-`schema.module`. Generated code uses `tokio-postgres`, `postgres-types` (with
-the `derive` feature), `postgres-protocol`, `chrono`, `serde` (with the
-`derive` feature), `serde_json` and `bytes`.
+`schema.module`. The crate depends on `pgsid` at the version of pgsid that
+generates the code, and generation stops where it does not; that crate holds
+the client, the value types, the errors and the CHECK evaluator. Generated code
+also uses `tokio-postgres`, `postgres-types` (with the `derive` feature),
+`postgres-protocol`, `chrono`, `serde` (with the `derive` feature),
+`serde_json` and `bytes`.
 
 Rust query functions run through the values module's `Client`, which wraps a
 tokio-postgres client or transaction with the types it looks up (see
@@ -58,7 +61,8 @@ Generates the schema tree. Query and expression modules need it. Example:
 Type: path. Required.
 
 The tree's directory: a `mod.rs`, a file per PostgreSQL schema, and the
-`pgsid` module of value types and the CHECK evaluator. Example:
+`pgsid` module, which gives the runtime crate's types and holds the project's
+own translated checks. Example:
 `outDir: src/db`.
 
 ### `sql.codegen.rust.schema.module`

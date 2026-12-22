@@ -163,11 +163,10 @@ func expressionText(name string, value checkruntime.TextValue, requirement func(
 	if requirement != nil {
 		reason = requirement()
 	}
-	// The evaluator names a setting by its configuration key, which ends in the setting's name.
 	var settings []string
 	for _, wait := range checkruntime.CheckRequirementWaits(reason) {
 		if wait.Kind == checkruntime.TextValueValue {
-			settings = append(settings, wait.Value[strings.LastIndexByte(wait.Value, '.')+1:])
+			settings = append(settings, wait.Value)
 		}
 	}
 	if len(settings) == 0 && absent != nil {

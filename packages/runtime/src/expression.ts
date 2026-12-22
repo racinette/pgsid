@@ -41,10 +41,9 @@ export function expressionText(
   }
   const reason = requirement === undefined ? -1 : requirement()
   const description = checkruntime.checkRequirementMessage(reason)
-  // The evaluator names a setting by its configuration key, which ends in the setting's name.
   const waits = checkruntime
     .checkRequirementWaits(reason)
-    .flatMap((wait) => (wait.kind === 'Value' ? [wait.value.replace(/^.*\./u, '')] : []))
+    .flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
   throw new UnansweredError(
     name,
     description.kind === 'Value'

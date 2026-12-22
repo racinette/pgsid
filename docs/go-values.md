@@ -89,6 +89,17 @@ identifier is cut as the server cuts it, at the end of a character; it panics
 where that limit is not known and matters, and where a SQL_ASCII server cuts
 within a character. `==` does not compile on these types.
 
+A row's string says nothing of its column's collation, so a schema's package
+has a function for each text column of a table or view, each column of a domain
+over text and each array of either, giving the collation the catalog gives it,
+to be passed with the string. The database's default is given as the default
+itself, never as what it was in the database the migrations ran in; a value
+made with it takes its parts from the settings, as one given no collation does.
+C and POSIX are given whole, and any other collation by its name and whether it
+is deterministic, without the parts not implemented here, with its schema in
+the name where that is not the catalog's own. A composite column has none: each
+of its text fields has the collation its type declares, or the default.
+
 ## Native values and identifiers
 
 The integer types, the two floats, booleans, the four text types and bytea are
@@ -101,10 +112,6 @@ any number of its width and gives the number back, prints the decimal digits
 the server prints, writes a JSON number, and moves through pgx's unsigned
 integer codec of its width, refusing to scan a NULL, which goes through the
 null wrapper.
-
-A CHECK reads a string the server cannot store as the server refuses it: a NUL
-or bytes that are no UTF-8 fail with the server's error naming the bytes, under
-no setting.
 
 ## UUIDs
 
@@ -218,63 +225,6 @@ it, since Go lets a package seal an interface over its own types only. A failure
 its constructor, which panics on a value that would mean nothing, such as a
 SQLSTATE that is not five digits or capital letters.
 
-## CHECK results
-
-The types a CHECK validator takes and returns live in the runtime package, so a
-schema package declares only its own objects' types and validators, and a
-table may take any name. A CHECK input holds one value per column or domain
-value, each a value, SQL NULL, or omitted; it is made only as a value or as
-NULL, and its zero value is omitted. It takes the column's Go type, not the
-nullable form a row holds it in, so each state has one spelling: a nil slice,
-map, pointer or interface given as a value is NULL, as pgx sends it, and a
-nullable value converts from its null wrapper, or from a pointer. Each check's result names the table or domain that owns it and its
-constraint, and is either its value, true, false or NULL in the null wrapper,
-with a failure that is nil and compares equal to nil, or no value and one
-failure of three kinds: the SQL error the server raises, a check only the database decides, saying why and naming the
-settings it waits on, or one the evaluator does not support, saying
-what. A supplied value its Go type holds but no server input reads, such as a
-polygon without points, fails the whole evaluation instead: the evaluation
-returns no results and a conversion failure whose cause names the input.
-
-## CHECK validation
-
-Validating a table's or a domain's input returns nil or one failure of three
-kinds: a violation naming the false check's owner and constraint, with
-SQLSTATE 23514; an evaluation failure naming them and wrapping the SQL error
-evaluating the check raised, which it unwraps to; or the evaluation's
-conversion failure, for a supplied value its Go type holds but the server
-cannot read. Success is a nil interface, which also compares equal to nil once
-held as an error. A failure's fields are unexported and set only by its
-constructor, which panics on an empty owner, constraint or message or a missing
-error. A table's validation takes the columns given, leaving an omitted one to
-the database, or, where the schema package declares the table's struct, a
-complete row of it.
-
-A violation carries its message. A check on a value read as a domain, whether
-the domain's own validation, a table's domain column or a query's domain
-parameter, reports the server's message naming that domain, schema-qualified;
-a table's own check reports the row violating the constraint. The owner stays
-the table or domain declaring the check, so one failure type catches a
-rejection wherever it comes from, and query prevalidation returns the failure
-as the validation gives it.
-
-Query prevalidation that finds the server would fail reading a parameter, as
-its type's input or its encoding conversion refuses the value, returns an error
-naming the parameter as the query names it, or `$1` where it has no name. It
-carries the SQL error's message and SQLSTATE and unwraps to it, so unwrapping
-finds either; its fields are unexported, and its constructor panics on a
-missing error. A constraint's failure, a domain's check or NOT NULL included,
-names no parameter.
-
-The checks a query output's statements read their parameters and rows through
-are not part of the generated API: they live in an internal package beneath the
-output's root, which Go lets only that output's packages import.
-
-A domain column gives its value to the domain's checks in the domain's Go type,
-which its input takes as the column's does. A column mapped to another Go type
-than its domain's meets only the table's checks, and its parameter only the
-row's.
-
 ## Null wrappers
 
 A column, parameter, attribute or array element that may be NULL is its type in
@@ -291,36 +241,3 @@ an object when unset.
 The null wrappers that JSON Schema types and rows share live in a package of
 their own beneath the runtime package, which names the same types. JSON Schema
 types import only that package, so they can be used without the driver.
-
-## CHECK inputs
-
-Generated CHECK validators take the values queries take and read each one as
-the server reads the parameter; the evaluator's own representation of a value
-is not part of the generated API. A value sent as text, such as a text search
-value, money, an OID alias, a log sequence number or a JSON document, goes
-through its type's own input in the evaluator under the connection's settings,
-or those given, and text whose reading depends on the database, such as a
-role or relation name or a nonzero amount of money read through the session's
-monetary locale, is left to the server. Shapes are read as the server stores
-them: a box with its corners ordered, a polygon with the bounding box of its
-points, and a circle with a negative radius or a line whose A and B are both
-zero refused. A nil pointer, slice or interface is SQL NULL, and a JSON null
-document is a value.
-
-The column's type modifier applies as it does on input: a varchar longer than
-its length fails, and trailing spaces past it are dropped. Ranges, multiranges,
-arrays and records are built through the evaluator's copies of the server's
-constructors, so bounds are ordered and canonicalized, empty ranges dropped
-from a multirange, and an array whose sub-arrays differ in length refused.
-Each bound, element and field converts through its own type and modifier, one
-of a domain type through its base type under the modifier the bottom domain of
-its chain declares, and then meets the domain's constraints, NOT NULL first and
-base domains before derived ones. The server reads a container's parts in
-order, so the first part it rejects fails the whole value, and a part that
-cannot be decided, such as an enum label the captured catalog does not list,
-leaves the whole value undecided rather than decided around that part.
-
-The server reads a supplied value before any check runs, so a value its input
-rejects fails every check that reads it, even one whose CASE would not reach
-it, and a value whose reading cannot be decided leaves each of those checks
-undecided. An input left unset stays undecided only where a check reaches it.

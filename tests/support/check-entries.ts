@@ -4,7 +4,7 @@ import * as settingArguments from '../../packages/runtime/src/setting-arguments.
 import { declaredIn } from './declared-settings.js'
 
 // Each constraint evaluation in generated checks: checkRustEvaluate(owner, constraint, row,
-// inputs, evaluate[, hint]), or checkRustEvaluation with the same arguments for a check whose
+// inputs, evaluate[, hint[, absent]]), or checkRustEvaluation with the same arguments for a check whose
 // evaluation diagnoses why it is undecided. The evaluate closure reads each input, binding the
 // reads that may fail the check before the evaluator's entry is called, and ends in that call.
 export type CheckEntryCall = {

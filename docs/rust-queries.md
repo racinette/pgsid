@@ -6,10 +6,10 @@ the crate: the directories between the crate's source directory and the tree,
 or the path the schema configuration gives when the tree lives elsewhere.
 Queries therefore need the schema tree, which also holds the values module
 every query's types come from. Because query modules are rendered apart from
-the tree, the values module holds whatever a query may name once queries are
-configured: the CHECK evaluator's numeric and text-search values, the
-dimension enums of every set of counts the mappings declare or share, and a
-reader of each type a writing query's parameter has whose reading may fail.
+the tree, the values module holds, beside the runtime crate's own types,
+whatever a query may name once queries are configured: the dimension enums of
+every set of counts the mappings declare or share, and a reader of each type a
+writing query's parameter has whose reading may fail.
 
 ## What a query generates
 

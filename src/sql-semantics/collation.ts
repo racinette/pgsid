@@ -1,3 +1,4 @@
+import type { CollationName } from '../catalog/types.js'
 import { callableIdentity } from '../postgres/builtins/catalog.js'
 import { isTextFormatCallable } from './text-format-callables.js'
 import { isLegacySimilarCallable } from './text-similar-callables.js'
@@ -842,8 +843,10 @@ export function supportsTextCallableCollation(signature: string, collation?: str
 }
 
 export type BoundCollation = {
+  // `C` where it orders and classifies characters as C does, by either of its names.
   kind: 'C' | 'deterministic' | 'other'
-  identity: string | number
+  // Of a collation the catalog names, what `collationIdentity` gives it.
+  identity: string
   default?: true
   explicit?: true
   nondeterministic?: true
@@ -853,6 +856,55 @@ export const defaultCollation: BoundCollation = {
   kind: 'deterministic',
   identity: 'default',
   default: true,
+}
+
+// What tells a collation from another: `C` and `default` are pg_catalog's, and any other is its
+// schema and its name.
+export const collationIdentity = ({ schema, name }: CollationName): string =>
+  schema === 'pg_catalog' && (name === 'C' || name === 'default')
+    ? name
+    : JSON.stringify([schema, name])
+
+// Whether the identity is of a collation known by its name, and so differs from every other such.
+export const namesCollation = (identity: string): boolean =>
+  identity === 'C' || identity === 'default' || identity.startsWith('[')
+
+// A collation's name of the schema's and its own as `quote_ident` writes the two.
+export function quotedCollationName(quoted: string): CollationName | null {
+  const parts = /^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/u.exec(quoted)
+  if (!parts) return null
+  const [schema, name] = parts
+    .slice(1)
+    .map((part) => (part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part))
+  return { schema: schema!, name: name! }
+}
+
+// The collation the catalog gives a column, a domain or a composite's field. A column a caller
+// makes up may lack the name, and has the identity given in its place.
+export function catalogCollation(
+  of: {
+    collation?: CollationName | string | null
+    collationIsC?: boolean | null
+    collationIsDefault?: boolean | null
+    collationDeterministic?: boolean | null
+  },
+  unnamed = 'unnamed',
+): BoundCollation {
+  const name = typeof of.collation === 'string' ? quotedCollationName(of.collation) : of.collation
+  return {
+    kind: of.collationIsC ? 'C' : of.collationDeterministic ? 'deterministic' : 'other',
+    identity: of.collationIsDefault
+      ? 'default'
+      : name
+        ? collationIdentity(name)
+        : of.collationIsC
+          ? 'C'
+          : unnamed,
+    ...(!of.collationIsC && of.collationDeterministic === false
+      ? { nondeterministic: true as const }
+      : {}),
+    ...(of.collationIsDefault ? { default: true as const } : {}),
+  }
 }
 
 export function combineCollations(

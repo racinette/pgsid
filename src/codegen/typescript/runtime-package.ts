@@ -10,6 +10,9 @@ export const typescriptQueryableModule = `${typescriptRuntimePackage}/queryable`
 // The settings' types, and the object that holds those known of a server.
 export const typescriptSettingsModule = `${typescriptRuntimePackage}/settings`
 
+// The collations a text value carries.
+export const typescriptCollationModule = `${typescriptRuntimePackage}/pg/collation`
+
 // The numeric value.
 export const typescriptNumericModule = `${typescriptRuntimePackage}/numeric`
 

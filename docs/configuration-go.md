@@ -7,7 +7,10 @@ are relative to the config file's directory.
 
 Generated packages import each other, so each output needs its Go import path:
 pgsid finds it from the nearest enclosing `go.mod`, or takes `importPath`. The
-module needs `github.com/jackc/pgx/v5`; JSON Schema validation also needs
+module requires `github.com/racinette/pgsid/go` at the version of pgsid that
+generates it, and generation stops where it does not; that module holds the
+connection, the value types, the errors and the CHECK evaluator, and requires
+`github.com/jackc/pgx/v5`. JSON Schema validation also needs
 `github.com/santhosh-tekuri/jsonschema/v6` and `github.com/dlclark/regexp2`.
 
 ```yaml

@@ -1,7 +1,7 @@
 import { tsqueryContainerTypes } from '../catalog/tsquery-container-constants.js'
 import { tsqueryConstantTypes } from '../catalog/tsquery-constant-storage.js'
 import { arrayStorageContainerTypes } from '../catalog/array-constant-storage.js'
-import { catalogIdentifierSql as identifier } from './catalog-identities.js'
+import { catalogIdentifierSql as identifier, cCollationsSql } from './catalog-identities.js'
 import { readCatalogCompositeTypes } from './composite-types.js'
 import { compositeTypeDependencies } from '../catalog/composite-dependencies.js'
 import { readConstantStorageTypes } from './constant-storage-types.js'
@@ -368,7 +368,7 @@ async function readRangeTypeInfos(
           FROM pg_collation c JOIN pg_namespace cn ON cn.oid=c.collnamespace
           WHERE c.oid=r.rngcollation) AS collation,
         rco.collisdeterministic AS collation_deterministic,
-        CASE WHEN r.rngcollation=0 THEN NULL ELSE r.rngcollation='pg_catalog."C"'::regcollation END AS collation_is_c,
+        CASE WHEN r.rngcollation=0 THEN NULL ELSE r.rngcollation IN (${cCollationsSql}) END AS collation_is_c,
         CASE WHEN r.rngcollation=0 THEN NULL ELSE r.rngcollation='pg_catalog."default"'::regcollation END AS collation_is_default,
         ${identifier('onsp.nspname')}||'.'||${identifier('o.opcname')} AS subtype_class,
         pn.nspname AS comparator_schema,p.proname AS comparator_name,

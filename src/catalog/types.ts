@@ -38,6 +38,12 @@ export type EntityId = string
 // Tables / columns / constraints
 // ---------------------------------------------------------------------------
 
+/** A collation as `pg_collation` names it. */
+export interface CollationName {
+  schema: string
+  name: string
+}
+
 export interface ColumnInfo {
   name: string
   typeOid: number
@@ -96,10 +102,10 @@ export interface ColumnInfo {
    * already extends to collation.
    */
   collationIsDefault: boolean | null
-  /** Whether the column uses the built-in C collation. */
+  /** Whether the column's collation is `C`, or `POSIX`, which orders and classifies as `C`. */
   collationIsC?: boolean | null
-  /** Catalog collation identity used to resolve expression conflicts. */
-  collationOid?: number | null
+  /** The column's collation; null for non-collatable types. */
+  collation?: CollationName | null
   /** Identity column: `attidentity` 'a'→always, 'd'→byDefault, ''→null. */
   identity: 'always' | 'byDefault' | null
 }
@@ -364,7 +370,7 @@ export interface PartitionBoundInfo {
  * the btree comparison for list and range, the seeded hash for hash.
  */
 export type PartitionKeyColumn = {
-  collation: { schema: string; name: string } | null
+  collation: CollationName | null
   support: { schema: string; name: string } | null
 } & ({ column: string } | { column: null; expressionType: string })
 
@@ -771,11 +777,20 @@ export interface DomainInfo {
   baseTypeMod?: number
   /** Whether the base type, after unwrapping domains, has row NULL semantics. */
   isRowType?: boolean
-  /** Whether text values of this domain use the C collation. */
+  /** Whether text values of this domain have the collation `C`, or `POSIX`. */
   collationIsC?: boolean | null
   collationDeterministic?: boolean | null
   collationIsDefault?: boolean | null
-  collationOid?: number | null
+  /** The domain's collation; null for non-collatable types. */
+  collation?: CollationName | null
+  /**
+   * The collation `VALUE` has in the domain's CHECKs: the base type's own, whatever collation the
+   * domain declares.
+   */
+  valueCollation?: Pick<
+    ColumnInfo,
+    'collation' | 'collationIsC' | 'collationDeterministic' | 'collationIsDefault'
+  >
   notNull: boolean
   /** Default expression from `pg_get_expr(typdefaultbin, oid)`, or null. */
   default: string | null

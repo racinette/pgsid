@@ -208,7 +208,7 @@ function parameterColumn(
           collationIsC: domain.collationIsC === true,
           collationIsDefault: domain.collationIsDefault !== false,
           collationDeterministic: domain.collationDeterministic !== false,
-          ...(typeof domain.collationOid === 'number' ? { collationOid: domain.collationOid } : {}),
+          ...(domain.collation ? { collation: domain.collation } : {}),
         }
       : {
           collationIsC: named?.[0] === 'pg_catalog' && named[1] === 'C',

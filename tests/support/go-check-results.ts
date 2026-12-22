@@ -139,11 +139,11 @@ func TestCheckEntries(t *testing.T) {
 			return true
 		}
 		adapter, ok := call.Fun.(*ast.Ident)
-		if !ok || adapter.Name != "checkRustEvaluate" || len(call.Args) != 5 {
+		if !ok || adapter.Name != "checkRustEvaluate" || len(call.Args) != 6 {
 			return true
 		}
 		constraint, named := call.Args[1].(*ast.BasicLit)
-		evaluate, closure := call.Args[4].(*ast.FuncLit)
+		evaluate, closure := call.Args[5].(*ast.FuncLit)
 		if !named || !closure || len(evaluate.Body.List) == 0 {
 			return true
 		}

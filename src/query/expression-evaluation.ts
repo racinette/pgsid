@@ -57,7 +57,7 @@ import type { SubtreeEvaluationCatalog } from './types.js'
 // Closed expressions computed by the CHECK evaluator inside the generator. An expression yields
 // an answer only when it binds, every name it spells reaches the pg_catalog object the binder
 // chose, every call it makes is an immutable plain function, and the evaluator computes a value
-// or NULL with no setting declared; anything it cannot decide that way yields none, which every
+// or NULL with no setting known; anything it cannot decide that way yields none, which every
 // consumer reads as no knowledge.
 export interface ExpressionEvaluator {
   // Every outermost subtree under the root that names nothing and binds, evaluated at once. Each

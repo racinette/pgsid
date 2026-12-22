@@ -83,6 +83,7 @@ function columnState(c: ColumnInfo): Omit<ColumnInfo, 'typeOid'> {
     collationDeterministic: c.collationDeterministic,
     collationIsDefault: c.collationIsDefault,
     collationIsC: c.collationIsC ?? null,
+    collation: c.collation ?? null,
   }
 }
 
@@ -215,9 +216,7 @@ function functionState(f: FunctionInfo): {
  * identity is the entity id. `quotedName` is dropped as the schema and the name
  * spelled for a message.
  */
-function domainState(
-  d: DomainInfo,
-): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'collationOid' | 'quotedName'> {
+function domainState(d: DomainInfo): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'quotedName'> {
   return {
     schema: d.schema,
     name: d.name,
@@ -227,6 +226,8 @@ function domainState(
     collationIsC: d.collationIsC ?? null,
     collationDeterministic: d.collationDeterministic ?? null,
     collationIsDefault: d.collationIsDefault ?? null,
+    collation: d.collation ?? null,
+    ...(d.valueCollation ? { valueCollation: d.valueCollation } : {}),
     notNull: d.notNull,
     default: d.default,
     checks: d.checks,

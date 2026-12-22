@@ -60,6 +60,8 @@ const cParts = {
 /** A collation of the parts given; a part left out is one not implemented here. */
 export const collation: {
   (parts: Pick<Collation, 'name' | 'isDefault' | 'deterministic'> & Partial<Collation>): Collation
+  /** The database's default, whose parts a value made with it takes from the settings. */
+  readonly default: Collation
   readonly c: Collation
   readonly posix: Collation
 } = /* @__PURE__ */ Object.assign(
@@ -80,6 +82,14 @@ export const collation: {
       regexCharacterProfile: profile,
     }),
   {
+    default: Object.freeze({
+      name: 'default',
+      isDefault: true,
+      deterministic: true,
+      order: null,
+      characterType: null,
+      regexCharacterProfile: null,
+    }),
     c: Object.freeze({ name: 'C', ...cParts }),
     posix: Object.freeze({ name: 'POSIX', ...cParts }),
   },

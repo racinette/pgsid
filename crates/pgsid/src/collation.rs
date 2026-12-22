@@ -22,16 +22,36 @@ impl Collation {
     /// `C` under its other name.
     pub const POSIX: Self = Self::c_named("POSIX");
 
-    /// The database's default collation, with those of its parts the settings have.
-    pub(crate) fn database(settings: &Settings) -> Self {
+    /// The database's default, whose parts a value made with it takes from the settings.
+    pub const DEFAULT: Self = {
+        let mut default = Self::named("default", true);
+        default.is_default = true;
+        default
+    };
+
+    /// A collation of which nothing more is implemented here.
+    pub const fn named(name: &'static str, deterministic: bool) -> Self {
         Self {
-            name: Cow::Borrowed("default"),
-            is_default: true,
-            deterministic: true,
-            order: settings.default_collation,
-            character_type: settings.default_ctype,
-            regex_character_profile: settings.regex_character_profile.clone(),
+            name: Cow::Borrowed(name),
+            is_default: false,
+            deterministic,
+            order: None,
+            character_type: None,
+            regex_character_profile: None,
         }
+    }
+
+    /// The collation as a value has it: the database's default takes from the settings the parts
+    /// it lacks and they have.
+    pub(crate) fn within(&self, settings: &Settings) -> Self {
+        let mut own = self.clone();
+        if own.is_default {
+            own.order = own.order.or(settings.default_collation);
+            own.character_type = own.character_type.or(settings.default_ctype);
+            own.regex_character_profile =
+                own.regex_character_profile.or_else(|| settings.regex_character_profile.clone());
+        }
+        own
     }
 
     const fn c_named(name: &'static str) -> Self {

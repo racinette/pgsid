@@ -52,7 +52,7 @@ export type TextResult<Value> =
  * The type object of a text type. It makes a value of a string as the server reads one sent for the
  * type, and refuses what the server's encoding cannot hold with the server's error. The settings'
  * `serverEncoding` must be known: without it the call throws an `UnansweredError`. A value given
- * no collation has the database's default, with those of its parts the settings have.
+ * no collation has the database's default, which takes from the settings the parts they have.
  */
 export interface TextType<Name extends string, Value> {
   (settings: Settings, value: string, collation?: Collation): TextResult<Value>
@@ -78,19 +78,19 @@ function textType<Name extends string, Value extends Typed<Name, string> & Carri
   type: Name,
   make: (value: string, carried: Carried) => Typed<Name, string>,
   none: Typed<Name, null>,
-  defaultCollation: (settings: Settings) => Collation = databaseCollation,
+  own: Collation = collation.default,
   cut: (settings: Settings, value: string) => string = (_settings, value) => value,
 ): TextType<Name, Value> {
-  const call = (
-    settings: Settings,
-    value: string,
-    given: Collation = defaultCollation(settings),
-  ): TextResult<Value> => {
+  const call = (settings: Settings, value: string, given: Collation = own): TextResult<Value> => {
     const held = read(type, settings.serverEncoding, value)
     if ('error' in held) return { ok: false, error: held.error }
     const carried = {
       encoding: settings.serverEncoding!,
-      collation: Object.isFrozen(given) ? given : collation(given),
+      collation: given.isDefault
+        ? databaseCollation(settings, given)
+        : Object.isFrozen(given)
+          ? given
+          : collation(given),
     }
     return { ok: true, value: make(cut(settings, held.value), carried) as Value }
   }
@@ -152,6 +152,6 @@ export const name: TextType<'name', Name> = /* @__PURE__ */ textType(
   'name',
   (value, carried) => new NameValue(value, carried),
   /* @__PURE__ */ new NameValue(null),
-  () => collation.c,
+  collation.c,
   identifier,
 )

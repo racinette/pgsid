@@ -73,20 +73,23 @@ func collationPart[T interface{ Valid() bool }](function string, collation Colla
 	panic(UnansweredError{Function: function, Reason: "The collation's " + part + " is not implemented.", Collation: collation.Name(), CollationPart: part})
 }
 
-// databaseCollation is the database's default collation, with those of its parts the settings have.
-func databaseCollation(settings Settings) Collation {
-	return Collation{parts: CollationParts{
-		Name:                  "default",
-		Default:               true,
-		Deterministic:         true,
-		Order:                 presentSetting(settings.DefaultCollation),
-		CharacterType:         presentSetting(settings.DefaultCtype),
-		RegexCharacterProfile: presentSetting(settings.RegexCharacterProfile),
-	}}
+// within is the collation as a value has it: the database's default takes from the settings the
+// parts it lacks and they have.
+func (c Collation) within(settings Settings) Collation {
+	if c.parts.Default {
+		c.parts.Order = partOrSetting(c.parts.Order, settings.DefaultCollation)
+		c.parts.CharacterType = partOrSetting(c.parts.CharacterType, settings.DefaultCtype)
+		c.parts.RegexCharacterProfile = partOrSetting(c.parts.RegexCharacterProfile, settings.RegexCharacterProfile)
+	}
+	return c
 }
 
-// presentSetting is a setting, absent where it holds no value it can have.
-func presentSetting[T interface{ Valid() bool }](setting Null[T]) Null[T] {
+// partOrSetting is the part, or where it is absent the setting, absent where that holds no value it
+// can have.
+func partOrSetting[T interface{ Valid() bool }](part, setting Null[T]) Null[T] {
+	if part.Valid {
+		return part
+	}
 	if setting.Valid && setting.V.Valid() {
 		return setting
 	}

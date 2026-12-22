@@ -59,6 +59,21 @@ describe('a text value', () => {
     expect(name.must(known, 'a', german).collation).toEqual(german)
   })
 
+  it('takes the default collation as none given, and fills only what it lacks', () => {
+    const profile = collation.c.regexCharacterProfile!
+    for (const settings of [utf8, known, { ...known, regexCharacterProfile: profile }])
+      for (const of of [text, varchar, bpchar])
+        expect(of.must(settings, 'a', collation.default)).toEqual(of.must(settings, 'a'))
+    expect(name.must(known, 'a', collation.default).collation).toEqual(databaseCollation(known))
+    const own = collation({ ...collation.default, characterType: collation.c.characterType })
+    expect(text.must(known, 'a', own).collation).toEqual({
+      ...databaseCollation(known),
+      characterType: collation.c.characterType,
+    })
+    // Another collation takes nothing from the settings.
+    expect(text.must(known, 'a', german).collation).toBe(german)
+  })
+
   it('is immutable', () => {
     const value = text.must(known, 'a', { ...german })
     for (const held of [value, value.collation, value.encoding])
