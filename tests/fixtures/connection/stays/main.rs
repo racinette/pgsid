@@ -1,10 +1,14 @@
 mod db;
+mod expressions {
+    pub mod days;
+}
 mod queries {
     pub mod stays;
 }
 
 use db::pgsid::{CheckError, Client, QueryError, Timestamptz};
-use pgsid::Settings;
+use expressions::days::{day, DayParams};
+use pgsid::{Settings, TimeZone};
 use queries::stays::{get_stay, insert_stay, GetStayParams, InsertStayParams};
 
 fn outcome(result: Result<(), QueryError>) -> String {
@@ -15,6 +19,18 @@ fn outcome(result: Result<(), QueryError>) -> String {
             format!("sent {}", error.as_db_error().and_then(|db| db.constraint()).unwrap_or_default())
         }
         Err(other) => panic!("{other}"),
+    }
+}
+
+/// The day the instant falls on by the settings, or what the call panics with.
+fn starts(settings: &Settings, at: Timestamptz) -> String {
+    let params = DayParams { at: Some(at) };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| day(settings, &params))) {
+        Ok(answer) => {
+            let Some(Timestamptz::Finite(start)) = answer.unwrap() else { panic!("no finite day") };
+            start.timestamp().to_string()
+        }
+        Err(panic) => *panic.downcast::<String>().unwrap(),
     }
 }
 
@@ -30,6 +46,7 @@ async fn main() {
         sessions.push(Client::connect(client, Settings::default()).await.unwrap());
     }
     let mut outcomes = Vec::new();
+    let mut days = Vec::new();
     for client in &mut sessions {
         let mut own = Vec::new();
         for given in input["Cases"].as_array().unwrap() {
@@ -46,6 +63,11 @@ async fn main() {
             transaction.rollback().await.unwrap();
         }
         outcomes.push(own);
+        let at = || Timestamptz::Finite(text(&input["Cases"][0], "At").parse().unwrap());
+        let settings = client.settings();
+        let copied = Settings { time_zone: Some(TimeZone::new("Asia/Kolkata").unwrap()), ..settings.clone() };
+        let lacking = Settings { time_zone: None, ..settings.clone() };
+        days.push([starts(settings, at()), starts(&copied, at()), starts(&lacking, at())]);
     }
-    println!("{}", serde_json::to_string(&outcomes).unwrap());
+    println!("{}", serde_json::json!({ "outcomes": outcomes, "days": days }));
 }

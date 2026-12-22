@@ -8,9 +8,9 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { connect, ConnectionSettingsError } from '../../packages/runtime/src/connection.js'
-import type { PgContext, Settings } from '../../packages/runtime/src/context.js'
 import { fromPg, fromPglite, type Queryable } from '../../packages/runtime/src/queryable.js'
 import * as settings from '../../packages/runtime/src/settings.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -70,7 +70,7 @@ const names = [
   'extraFloatDigits',
   'xpathRecursionLimit',
   'xpathPowerOfTenBits',
-] as const satisfies readonly (keyof PgContext)[]
+] as const satisfies readonly Exclude<keyof Settings, 'strict'>[]
 
 const shown = (known: Settings): Record<string, unknown> =>
   Object.fromEntries(

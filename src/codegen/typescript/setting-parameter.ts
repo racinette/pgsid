@@ -7,7 +7,7 @@ import {
 } from '../shared/check-settings.js'
 import type { CheckHintPart, SettingCondition } from '../shared/check-diagnostics.js'
 import { factory } from './ast.js'
-import { typescriptContextModule, typescriptRuntimeHelpersModule } from './runtime-package.js'
+import { typescriptSettingsModule, typescriptRuntimeHelpersModule } from './runtime-package.js'
 
 // The settings a generated module's checks read when they run: each function that reads one, or
 // calls one that does, takes them as its first parameter.
@@ -18,7 +18,7 @@ const parameterName = 'settings'
 const readersNamespace = '_checkSettings'
 const settingsType = '_CheckSettings'
 
-type Setting = ReturnType<typeof settingParameter>['setting']
+type Setting = ReturnType<typeof settingParameter>['settings'][number]
 
 interface Reader {
   readonly helper: string
@@ -28,16 +28,10 @@ interface Reader {
 const camelCase = (name: string): string =>
   name.replace(/_([a-z0-9])/gu, (_, part: string) => part.toUpperCase())
 
-const reader = (name: SettingName): Reader =>
-  name === 'fdlibm'
-    ? { helper: 'fdlibmArgument', settings: ['trigonometry', 'mathLibrary'] }
-    : name === 'money_locale_c' || name === 'money_digits'
-      ? {
-          helper:
-            name === 'money_digits' ? 'checkMoneyDigitsArgument' : 'checkMoneyLocaleCArgument',
-          settings: ['moneyLocale', 'moneyFractionDigits'],
-        }
-      : { helper: `${camelCase(name)}Argument`, settings: [settingParameter(name).setting] }
+const reader = (name: SettingName): Reader => ({
+  helper: `${camelCase(name)}Argument`,
+  settings: settingParameter(name).settings,
+})
 
 const encodingReader: Reader = { helper: 'serverEncodingArgument', settings: ['serverEncoding'] }
 const nameReader: Reader = { helper: 'messageName', settings: ['quoteAllIdentifiers'] }
@@ -133,14 +127,9 @@ export const checksSettingReaders = typescriptSettingReaders(
     factory.createPropertyAccessExpression(factory.createIdentifier(readersNamespace), name),
 )
 
-/** The type of settings of which only some are read, of the type `typescriptSettingsImport` imports. */
-export const typescriptSettingsRead = (names: readonly string[]): ts.TypeNode =>
-  factory.createTypeReferenceNode('Pick', [
-    factory.createTypeReferenceNode(settingsType),
-    factory.createUnionTypeNode(
-      names.map((name) => factory.createLiteralTypeNode(factory.createStringLiteral(name))),
-    ),
-  ])
+/** The type of the settings, as `typescriptSettingsImport` imports it. */
+export const typescriptSettingsType = (): ts.TypeNode =>
+  factory.createTypeReferenceNode(settingsType)
 
 export const typescriptSettingsImport = (): ts.ImportDeclaration =>
   factory.createImportDeclaration(
@@ -156,7 +145,7 @@ export const typescriptSettingsImport = (): ts.ImportDeclaration =>
         ),
       ]),
     ),
-    factory.createStringLiteral(typescriptContextModule),
+    factory.createStringLiteral(typescriptSettingsModule),
   )
 
 const visitNodes = (node: ts.Node, see: (node: ts.Node) => void): void => {
@@ -166,9 +155,8 @@ const visitNodes = (node: ts.Node, see: (node: ts.Node) => void): void => {
 
 /**
  * A checks module's statements, each function that reads a setting or calls one that does taking
- * the settings first, and passing them on; and the imports of what they then name. The parameter's
- * type names the settings the function reads, itself or through another. A function `always`
- * says takes them, of any kind, whether it reads one or not.
+ * the settings first, and passing them on; and the imports of what they then name. A function
+ * `always` says takes them, whether it reads one or not.
  */
 export function withSettingsParameter(
   statements: readonly ts.Statement[],
@@ -259,10 +247,6 @@ export function withSettingsParameter(
     }
     return ts.visitEachChild(node, visit, context)
   }
-  const parameterType = (names: ReadonlySet<Setting>): ts.TypeNode =>
-    always
-      ? factory.createTypeReferenceNode(settingsType)
-      : typescriptSettingsRead([...names].sort())
   const result = ts.transform(
     [...statements],
     [
@@ -288,7 +272,7 @@ export function withSettingsParameter(
                   ? parameterName
                   : `_${parameterName}`,
                 undefined,
-                parameterType(reads.get(name)!),
+                typescriptSettingsType(),
               ),
               ...statement.parameters,
             ],

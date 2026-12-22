@@ -131,68 +131,41 @@ func settingNames() []string {
 	return names
 }
 
-func TestNewPgContextTakesEverySettingOrNamesTheOthers(t *testing.T) {
-	given := everySettingGiven()
-	context, err := NewPgContext(given)
-	if err != nil {
-		t.Fatal(err)
+func TestAbsentSettingsNamesThoseAskedThatAreNotKnown(t *testing.T) {
+	keys := make([]string, 0, 25)
+	for _, setting := range connectionSettings() {
+		keys = append(keys, setting.name)
 	}
 	names := settingNames()
-	if len(names) != 25 {
-		t.Fatal(names)
+	if len(names) != 25 || len(keys) != 25 {
+		t.Fatal(names, keys)
 	}
-	for _, name := range names {
-		// The context's own method gives the setting back.
-		got := reflect.ValueOf(context).MethodByName(name + "Setting").Call(nil)[0].Interface()
-		if want := reflect.ValueOf(given).FieldByName(name).FieldByName("V").Interface(); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: %v, not %v", name, got, want)
+	if got := AbsentSettings(Settings{}, keys...); !reflect.DeepEqual(got, keys) {
+		t.Error(got)
+	}
+	if got := AbsentSettings(everySettingGiven(), keys...); got != nil {
+		t.Error(got)
+	}
+	for index, name := range names {
+		if !strings.EqualFold(name, keys[index]) {
+			t.Fatal(name, keys[index])
 		}
-		lacking := given
-		field := reflect.ValueOf(&lacking).Elem().FieldByName(name)
-		field.SetZero()
-		var refused *ContextError
-		if _, err := NewPgContext(lacking); !errors.As(err, &refused) || !reflect.DeepEqual(refused.Missing, []string{name}) || refused.Invalid != nil || err.Error() != "pgsid: the context lacks "+name {
-			t.Errorf("%s: %v", name, err)
+		lacking := everySettingGiven()
+		reflect.ValueOf(&lacking).Elem().FieldByName(name).SetZero()
+		want := []string{keys[index]}
+		// The library says what the trigonometry is, and the locale how many digits money has.
+		if name == "Trigonometry" || name == "MoneyFractionDigits" {
+			want = nil
+		}
+		if got := AbsentSettings(lacking, keys...); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
-	var refused *ContextError
-	if _, err := NewPgContext(Settings{}); !errors.As(err, &refused) || !reflect.DeepEqual(refused.Missing, names) || err.Error() != "pgsid: the context lacks "+strings.Join(names, ", ") {
-		t.Error(err)
-	}
-	// A setting given a value it cannot have is refused beside the missing ones.
+	// A setting given a value it cannot have is not known, and one not asked for is not named.
+	given := everySettingGiven()
 	given.DateStyle.V, given.TimeZone = DateStyle{}, Null[TimeZone]{}
-	if _, err := NewPgContext(given); err == nil || err.Error() != "pgsid: the context lacks TimeZone and holds no value the setting can have for DateStyle" {
-		t.Error(err)
-	}
-}
-
-func recovered(call func()) (value any) {
-	defer func() { value = recover() }()
-	call()
-	return nil
-}
-
-func TestAPartialContextHasItsSettings(t *testing.T) {
-	zone := func(context HasTimeZone) string { return string(context.TimeZoneSetting()) }
-	style := func(context HasDateStyle) string { return context.DateStyleSetting().Format.String() }
-	partial := struct {
-		TimeZone
-		DateStyle
-	}{"UTC", DateStyle{Format: DateStyleFormatISO, Order: DateStyleOrderDMY}}
-	if zone(partial) != "UTC" || style(partial) != "ISO" || zone(TimeZone("Europe/Paris")) != "Europe/Paris" {
-		t.Error(zone(partial), style(partial))
-	}
-	// A zero value placed in a context by hand is no setting, and reading it panics.
-	partial.DateStyle, partial.TimeZone = DateStyle{}, ""
-	var refused *SettingError
-	if err, _ := recovered(func() { style(partial) }).(error); !errors.As(err, &refused) || refused.Setting != "DateStyle" {
-		t.Errorf("DateStyle: %v", err)
-	}
-	if err, _ := recovered(func() { zone(partial) }).(error); !errors.As(err, &refused) || refused.Setting != "TimeZone" {
-		t.Errorf("TimeZone: %v", err)
-	}
-	if err, _ := recovered(func() { zone(PgContext{}) }).(error); !errors.As(err, &refused) || refused.Setting != "TimeZone" {
-		t.Errorf("an empty PgContext: %v", err)
+	if got := AbsentSettings(given, "dateStyle", "arrayNulls"); !reflect.DeepEqual(got, []string{"dateStyle"}) || DateOrderArgument(given) != 0 {
+		t.Error(got)
 	}
 }
 

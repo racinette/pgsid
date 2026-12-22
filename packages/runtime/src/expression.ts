@@ -12,12 +12,13 @@ export function expressionInput(
   return { ok: true, value: { kind: 'Value', value: new TextEncoder().encode(text) } }
 }
 // The text of the value of the expression named. A value the evaluator does not answer is thrown,
-// saying why and naming the settings it waits on, where the evaluation tells them through the
-// requirement code given.
+// saying why and naming the settings it waits on: those the evaluation tells through the
+// requirement code given, or where it tells none, the absent ones among those it reads.
 export function expressionText(
   name: string,
   value: checkruntime.TextValue,
   requirement?: () => number,
+  absent?: () => readonly string[],
 ): Result<string | null, ExpressionError> {
   switch (value.kind) {
     case 'Value':
@@ -41,7 +42,7 @@ export function expressionText(
   const reason = requirement === undefined ? -1 : requirement()
   const description = checkruntime.checkRequirementMessage(reason)
   // The evaluator names a setting by its configuration key, which ends in the setting's name.
-  const settings = checkruntime
+  const waits = checkruntime
     .checkRequirementWaits(reason)
     .flatMap((wait) => (wait.kind === 'Value' ? [wait.value.replace(/^.*\./u, '')] : []))
   throw new UnansweredError(
@@ -49,7 +50,7 @@ export function expressionText(
     description.kind === 'Value'
       ? description.value.trimEnd()
       : 'The value depends on the database or the session.',
-    { settings },
+    { settings: waits.length ? waits : (absent?.() ?? []) },
   )
 }
 // The value read from the text the server would send, by the value's codec, as a query reads a

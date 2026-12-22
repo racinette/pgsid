@@ -2711,7 +2711,10 @@ export function renderTypescriptSchemaCheckArtifacts(
                           factory.createParameterDeclaration(
                             undefined,
                             undefined,
-                            kept,
+                            // One whose checks an UPDATE cannot pass by keeping reads none.
+                            referencesIdentifier(ordered, kept.text)
+                              ? kept
+                              : identifier(`_${kept.text}`),
                             undefined,
                             factory.createTypeOperatorNode(
                               ts.SyntaxKind.ReadonlyKeyword,

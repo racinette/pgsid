@@ -7,13 +7,12 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import {
-  goContext,
+  goSettings,
   pgliteSettings,
-  rustContext,
-  typescriptContext,
+  rustSettings,
+  typescriptSettings,
   type ServerSettings,
-} from '../support/expression-contexts.js'
-import { strictestDiagnostics } from '../support/strictest-typescript.js'
+} from '../support/expression-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -25,8 +24,8 @@ const run = promisify(execFile)
 // declare. The table's CHECKs and the expressions compute the same text: from constants, or for
 // each row or argument. A CASE over the constant text is one the planner folds, so the value turns
 // on what the planner computes. A CHECK leaves the row to the server and names the setting. An
-// expression function takes it from its context, answers as a session of that setting does, and
-// does not compile for a context without it.
+// expression function answers as a session of the setting it is given does, and given none throws
+// or panics naming it.
 const schema = `CREATE TABLE thirds (
   n integer,
   CONSTRAINT planned_third CHECK (n IS NULL OR (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333'),
@@ -48,12 +47,22 @@ const thirdDigits = {
 }
 const undecided = (name: string): string =>
   `${name} database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`
+// What each expression's function throws or panics with, given every setting but the digits. The
+// integer the CASE gives keeps the evaluator's reason in its binary form, which Rust reads, and not
+// in its text, so there the function names the absent setting it reads.
+const unanswered = (choice: string): string[] =>
+  Object.entries({
+    PlannedThird: thirdDigits.message,
+    RowThird: thirdDigits.message,
+    PlannedChoice: choice,
+  }).map(([name, reason]) => `pgsid: ${name} is unanswered: ${reason} (waits on extraFloatDigits)`)
+const asText = unanswered('The value depends on the database or the session.')
 const expected = [undecided('planned_third'), undecided('row_third')]
 const digits = [1, -12]
 // What a session of each number of digits answers for each expression: a value, or an SQLSTATE.
 let answers: string[][]
 let settings: ServerSettings
-const contextOf = (extraFloatDigits: number): Partial<ServerSettings> => ({
+const settingsOf = (extraFloatDigits: number): Partial<ServerSettings> => ({
   ...settings,
   extraFloatDigits,
 })
@@ -166,26 +175,18 @@ it('names in TypeScript the settings a value waits on, as the CHECKs computing i
     }),
   )
   for (const [index, count] of digits.entries()) {
-    const context = await typescriptContext(contextOf(count))
+    const known = await typescriptSettings(settingsOf(count))
     expect(
       functions
-        .map((call) => call(context, { n: 3 }))
+        .map((call) => call(known, { n: 3 }))
         .map((result) => (result.ok ? String(result.value) : result.error!.code)),
     ).toEqual(answers[index])
   }
-  await writeFile(
-    join(root, 'usage.ts'),
-    `import { plannedThird } from './generated/expressions/runtime/thirds/PlannedThird.js'
-import type { PlannedThirdContext } from './generated/expressions/types/thirds/PlannedThird.js'
-declare const complete: PlannedThirdContext
-declare const digitless: Omit<PlannedThirdContext, 'extraFloatDigits'>
-void plannedThird(complete)
-// @ts-expect-error the context does not tell the digits
-void plannedThird(digitless)
-`,
-  )
-  await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
-  expect(strictestDiagnostics([join(root, 'usage.ts')])).toEqual([])
+  const lacking = await typescriptSettings(digitless())
+  for (const [index, call] of functions.entries())
+    expect(() => call(lacking, { n: 3 })).toThrow(
+      expect.objectContaining({ message: asText[index], settings: ['extraFloatDigits'] }),
+    )
 }, 120_000)
 
 it('names in Go the settings a value waits on, as the CHECKs computing it do', async () => {
@@ -212,7 +213,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-${digits.map((count, index) => goContext(`context${index}`, contextOf(count))).join('\n')}
+${digits.map((count, index) => goSettings(`settings${index}`, settingsOf(count))).join('\n')}
 func shown[V any](value V, err error) string {
 	var failure interface{ SQLState() string }
 	if errors.As(err, &failure) {
@@ -224,16 +225,23 @@ func shown[V any](value V, err error) string {
 	return fmt.Sprint(value)
 }
 
-func answers(ctx interface {
-	PlannedThirdContext
-	RowThirdContext
-	PlannedChoiceContext
-}) []string {
+func answers(settings pgsid.Settings) []string {
 	three := int32(3)
-	planned, plannedErr := PlannedThird(ctx, PlannedThirdParams{})
-	row, rowErr := RowThird(ctx, RowThirdParams{N: pgsid.NullFromPtr(&three)})
-	choice, choiceErr := PlannedChoice(ctx, PlannedChoiceParams{})
+	planned, plannedErr := PlannedThird(settings, PlannedThirdParams{})
+	row, rowErr := RowThird(settings, RowThirdParams{N: pgsid.NullFromPtr(&three)})
+	choice, choiceErr := PlannedChoice(settings, PlannedChoiceParams{})
 	return []string{shown(planned, plannedErr), shown(row, rowErr), shown(choice, choiceErr)}
+}
+
+${goSettings('digitless', digitless())}
+func panicked(call func()) (message string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			message = fmt.Sprint(recovered)
+		}
+	}()
+	call()
+	return "answered"
 }
 
 func TestWaits(t *testing.T) {
@@ -242,11 +250,24 @@ ${digits
     (
       _,
       index,
-    ) => `	if got, want := answers(context${index}()), []string{${answers[index]!.map((answer) => JSON.stringify(answer)).join(', ')}}; fmt.Sprint(got) != fmt.Sprint(want) {
+    ) => `	if got, want := answers(settings${index}()), []string{${answers[index]!.map((answer) => JSON.stringify(answer)).join(', ')}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("got %q, want %q", got, want)
 	}`,
   )
   .join('\n')}
+	three := int32(3)
+	for index, call := range []func(pgsid.Settings){
+		func(settings pgsid.Settings) { _, _ = PlannedThird(settings, PlannedThirdParams{}) },
+		func(settings pgsid.Settings) {
+			_, _ = RowThird(settings, RowThirdParams{N: pgsid.NullFromPtr(&three)})
+		},
+		func(settings pgsid.Settings) { _, _ = PlannedChoice(settings, PlannedChoiceParams{}) },
+	} {
+		want := []string{${asText.map((message) => JSON.stringify(message)).join(', ')}}[index]
+		if got := panicked(func() { call(digitless()) }); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
 	// The same values in CHECKs are left to the server.
 	if err := public.ValidatePublicThirdsChecks(public.PublicThirdsCheckInput{N: pgsid.KnownCheckValue(int32(3))}); err != nil {
 		t.Fatalf("the CHECKs refuse the row: %v", err)
@@ -255,30 +276,13 @@ ${digits
 `,
   )
   expect(await goRun()).toBe('passed')
-  await writeFile(
-    test,
-    `package thirds
-
-import (
-	"testing"
-
-	pgsid "github.com/racinette/pgsid/go"
-)
-
-${goContext('digitless', digitless())}
-func TestWaits(t *testing.T) {
-	_, _ = PlannedThird(digitless(), PlannedThirdParams{})
-}
-`,
-  )
-  expect(await goRun()).toContain('digitlessSettings does not implement PlannedThirdContext')
 }, 600_000)
 
 it.skipIf(!cargoAvailable)(
   'names in Rust the settings a value waits on, as the CHECKs computing it do',
   async () => {
-    const cargoRun = (command: string) =>
-      run(cargo, [command, '--offline', '--quiet'], {
+    const cargoRun = () =>
+      run(cargo, ['run', '--offline', '--quiet'], {
         cwd: root,
         env: { ...process.env, CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target') },
         timeout: 900_000,
@@ -316,21 +320,31 @@ ${body}
       main(
         digits
           .map(
-            (count) => `    let ctx = ${rustContext(contextOf(count))};
-    println!("{}", shown(e::planned_third(&ctx).map(Option::unwrap).map_err(Into::into)));
-    println!("{}", shown(e::row_third(&ctx, &e::RowThirdParams { n: Some(3) }).map(Option::unwrap).map_err(Into::into)));
-    println!("{}", shown(e::planned_choice(&ctx).map_err(Into::into)));`,
+            (count) => `    let settings = ${rustSettings(settingsOf(count))};
+    println!("{}", shown(e::planned_third(&settings).map(Option::unwrap).map_err(Into::into)));
+    println!("{}", shown(e::row_third(&settings, &e::RowThirdParams { n: Some(3) }).map(Option::unwrap).map_err(Into::into)));
+    println!("{}", shown(e::planned_choice(&settings).map_err(Into::into)));`,
           )
           .join('\n'),
       ),
     )
-    expect((await cargoRun('run')).trim().split('\n')).toEqual(answers.flat())
+    expect((await cargoRun()).trim().split('\n')).toEqual(answers.flat())
     await writeFile(
       join(root, 'src/main.rs'),
       main(`    let _ = shown::<String>(Ok(String::new()));
-    let _ = e::planned_third(&${rustContext(digitless())});`),
+    let settings = ${rustSettings(digitless())};
+    let calls: [&dyn Fn(); 3] = [
+        &|| drop(e::planned_third(&settings)),
+        &|| drop(e::row_third(&settings, &e::RowThirdParams { n: Some(3) })),
+        &|| drop(e::planned_choice(&settings)),
+    ];
+    std::panic::set_hook(Box::new(|_| ()));
+    for call in calls {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call())).unwrap_err();
+        println!("{}", panic.downcast::<String>().unwrap());
+    }`),
     )
-    expect(await cargoRun('check')).toContain('HasExtraFloatDigits')
+    expect((await cargoRun()).trim().split('\n')).toEqual(unanswered(thirdDigits.message))
   },
   1_000_000,
 )

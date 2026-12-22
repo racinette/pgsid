@@ -4,7 +4,6 @@ mod client;
 mod clock;
 mod collation;
 mod connection;
-mod context;
 /// Arrays of a declared dimension count, for generated code.
 #[doc(hidden)]
 pub mod dims;
@@ -33,9 +32,6 @@ pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
 pub use clock::{Time, Timetz};
 pub use collation::Collation;
 pub use connection::{ConnectError, SettingContradiction, SettingGap};
-#[doc(hidden)]
-pub use context::context_keys;
-pub use context::{HasArrayNulls, HasByteaOutput, HasClientEncoding, HasDateStyle, HasDefaultCollation, HasDefaultCtype, HasExtraFloatDigits, HasIntervalStyle, HasMathLibrary, HasMaxIdentifierBytes, HasMoneyFractionDigits, HasMoneyLocale, HasNativeByteOrder, HasNumericLocale, HasQuoteAllIdentifiers, HasRegexCharacterProfile, HasServerEncoding, HasTimeLocale, HasTimeZone, HasTimeZoneAbbreviations, HasTrigonometry, HasXmlBinary, HasXmlOption, HasXpathPowerOfTenBits, HasXpathRecursionLimit, PgContext, Settings};
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
@@ -44,7 +40,7 @@ pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapsho
 pub use json::Json;
 pub use network::{Cidr, Inet, Macaddr, Macaddr8};
 pub use range::{Multirange, Range};
-pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IntervalStyle, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
+pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IntervalStyle, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;
 pub use temporal::{Date, Interval, Timestamp, Timestamptz};
 #[doc(hidden)]

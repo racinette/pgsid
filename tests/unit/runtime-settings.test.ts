@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
-import { context } from '../../packages/runtime/src/context.js'
 import { collation } from '../../packages/runtime/src/pg/collation.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import { UnansweredError } from '../../packages/runtime/src/unanswered.js'
@@ -130,46 +129,30 @@ describe("the settings' types", () => {
     expect(existsSync(join(repository, 'packages/runtime/src/pg.ts'))).toBe(false)
   })
 
-  it('are what a context has, each once, and what an application may give', () => {
-    const context = read('packages/runtime/src/context.ts')
-    expect(
-      [...context.matchAll(/^ {2}readonly (\w+): settings\.(\w+)$/gmu)]
+  it('are what the settings object may hold, each once, beside whether a gap fails', () => {
+    const members = (source: string, opening: RegExp, member: RegExp) =>
+      [...new RegExp(`${opening.source}\\n([^}]+)^\\}`, 'mu').exec(source)![1]!.matchAll(member)]
         .map(([, name, type]) => `${name} ${type}`)
-        .sort(),
-    ).toEqual(settingFields.map((field) => `${field.name} ${field.type}`).sort())
-
-    const goContext = read('go/context.go')
-    const goNames = settingFields.map((field) => field.go).sort()
-    const members = (type: string, member: RegExp) =>
-      [
-        ...new RegExp(`^type ${type} struct \\{\\n([^}]+)^\\}`, 'mu')
-          .exec(goContext)![1]!
-          .matchAll(member),
-      ]
-        .map((match) => match[1]!)
         .sort()
-    expect(members('everySetting', /^\t(\w+)$/gmu)).toEqual(goNames)
-    expect(members('Settings', /^\t(\w+) +Null\[\1\]$/gmu)).toEqual(goNames)
-    for (const name of goNames) {
-      expect(goContext).toContain(`type Has${name} interface{ ${name}Setting() ${name} }`)
-      expect(goContext).toMatch(new RegExp(`\\) ${name}Setting\\(\\) ${name} +\\{`, 'u'))
-      expect(
-        goContext.match(new RegExp(`refused\\.take\\("${name}", settings\\.${name}\\.`, 'gu')),
-      ).toHaveLength(1)
-      expect(goContext).toMatch(new RegExp(`^\\t\\t${name}: +settings\\.${name}\\.V,$`, 'mu'))
-    }
-
-    const lines = [
-      ...read('crates/pgsid/src/context.rs').matchAll(
-        /^ {4}(\w+) Has(\w+) (\w+) "this context lacks the `(\w+)` setting";$/gmu,
+    expect(
+      members(
+        typescript,
+        /^export interface Settings \{/u,
+        /^ {2}readonly (\w+)\?: (\w+) \| undefined$/gmu,
       ),
-    ]
-    for (const [, key, trait, type, named] of lines) {
-      expect([trait, named]).toEqual([type, key])
-      expect(key!.replaceAll('_', '')).toBe(type!.toLowerCase())
-    }
-    expect(lines.map((match) => match[3]).sort()).toEqual(
-      settingFields.map((field) => field.type).sort(),
+    ).toEqual(
+      [...settingFields.map((field) => `${field.name} ${field.type}`), 'strict boolean'].sort(),
+    )
+    expect(members(go, /^type Settings struct \{/u, /^\t(\w+) +(?:Null\[)?(\w+)\]?$/gmu)).toEqual(
+      [...settingFields.map((field) => `${field.go} ${field.go}`), 'Strict bool'].sort(),
+    )
+    expect(
+      members(rust, /^pub struct Settings \{/u, /^ {4}pub (\w+): (?:Option<)?(\w+)>?,$/gmu),
+    ).toEqual(
+      [
+        ...settingFields.map((field) => `${field.rust.toLowerCase()} ${field.type}`),
+        'strict bool',
+      ].sort(),
     )
   })
 
@@ -382,24 +365,7 @@ pub const EXTRA_FLOAT_DIGITS: ::pgsid::ExtraFloatDigits = ::pgsid::ExtraFloatDig
   })
 })
 
-describe('contexts and collations in TypeScript', () => {
-  it('hold what they are given, frozen, and refuse from unchecked code what is no setting', () => {
-    const timeZone = runtimeSettings.timeZone.must('UTC')
-    const arrayNulls = runtimeSettings.arrayNulls.must(true)
-    const made = context({ timeZone, arrayNulls })
-    expect(made).toEqual({ timeZone, arrayNulls })
-    expect(Object.isFrozen(made)).toBe(true)
-    for (const [given, name] of [
-      [{ timeZone: undefined }, 'timeZone'],
-      [{ timeZone: 'UTC' }, 'timeZone'],
-      [{ timeZone: arrayNulls }, 'timeZone'],
-      [{ timeZone, zone: 'UTC' }, 'zone'],
-    ] as const)
-      expect(() => context(given as never)).toThrow(
-        new TypeError(`pgsid: a context's ${name} must be that setting's value`),
-      )
-  })
-
+describe('collations and unanswered calls in TypeScript', () => {
   it('has C and POSIX whole, and leaves a part not given absent', () => {
     for (const [made, name] of [
       [collation.c, 'C'],

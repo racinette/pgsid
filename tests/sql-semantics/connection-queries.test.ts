@@ -9,6 +9,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { fromPg, type Queryable } from '../../packages/runtime/src/queryable.js'
 import * as int4 from '../../packages/runtime/src/pg/integers.js'
+import { timeZone, type Settings } from '../../packages/runtime/src/settings.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { connected } from '../support/connected.js'
@@ -39,6 +40,9 @@ SELECT at FROM stays WHERE id = @id;
 
 type Session = { URL: string; Setup: string }
 type Outcomes = string[][]
+// What each case comes to in each session, and the day the first case's instant falls on by the
+// session's settings, by a copy of them with another zone, and by one with none.
+type Said = { outcomes: Outcomes; days: string[][] }
 type Query = (
   db: unknown,
   params: object,
@@ -56,7 +60,11 @@ const id = int4.int4.must(1)
 let root: string
 let insertStay: Query
 let getStay: Query
-const programs: { name: string; outcomes: (sessions: Session[]) => Promise<Outcomes> }[] = []
+let day: (
+  settings: object,
+  params: object,
+) => { ok: boolean; value?: { epochMicroseconds: bigint } }
+const programs: { name: string; said: (sessions: Session[]) => Promise<Said> }[] = []
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-connection-queries-'))
@@ -65,11 +73,17 @@ beforeAll(async () => {
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(join(root, 'queries/stays.sql'), queries)
+  await mkdir(join(root, 'expressions'))
+  await writeFile(
+    join(root, 'expressions/days.sql'),
+    "-- name: Day\nSELECT date_trunc('day', @at::timestamptz) AS value;\n",
+  )
   await writeFile(
     join(root, 'pgsid.yaml'),
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
     typescript:
@@ -77,16 +91,25 @@ sql:
       queries:
         out:
           queries: { types: generated/types, runtime: generated/runtime }
+      expressions:
+        out:
+          expressions: { types: generated/expressions/types, runtime: generated/expressions/runtime }
     go:
       schema: { outDir: generated/go/schema }
       queries:
         out:
           queries: generated/go/queries
+      expressions:
+        out:
+          expressions: generated/go/expressions
     rust:
       schema: { outDir: src/db }
       queries:
         out:
           queries: src/queries
+      expressions:
+        out:
+          expressions: src/expressions
 `,
   )
   const built = await buildProject({ baseDirectory: root })
@@ -95,10 +118,13 @@ sql:
     (await import(join(root, `generated/runtime/stays/${name}.ts`))) as Record<string, Query>
   insertStay = (await load('InsertStay'))['insertStay']!
   getStay = (await load('GetStay'))['getStay']!
+  day = (
+    (await import(join(root, 'generated/expressions/runtime/days/Day.ts'))) as { day: typeof day }
+  ).day
   const fixture = (name: string) => new URL(`../fixtures/connection/stays/${name}`, import.meta.url)
   const program = (name: string, binary: string) => ({
     name,
-    outcomes: async (sessions: Session[]) =>
+    said: async (sessions: Session[]) =>
       JSON.parse(
         (
           await run(binary, [], {
@@ -108,7 +134,7 @@ sql:
             },
           })
         ).stdout,
-      ) as Outcomes,
+      ) as Said,
   })
   if (goAvailable) {
     await copyFile(fixture('main.go'), join(root, 'main.go'))
@@ -145,7 +171,7 @@ async function overPg<Value>(sessions: Session[], use: (clients: pg.Client[]) =>
 }
 
 // What each case comes to in each session, every session connected before the first case.
-const typescriptOutcomes = (sessions: Session[]): Promise<Outcomes> =>
+const typescriptSaid = (sessions: Session[]): Promise<Said> =>
   overPg(sessions, async (clients) => {
     let sent = 0
     const wrapped = []
@@ -183,7 +209,46 @@ const typescriptOutcomes = (sessions: Session[]): Promise<Outcomes> =>
       }
       outcomes.push(said)
     }
-    return outcomes
+    const at = { epochMicroseconds: micros(cases[0]!.At) }
+    const starts = (settings: Settings): string => {
+      try {
+        const answer = day(settings, { at })
+        return String(answer.value!.epochMicroseconds / 1_000_000n)
+      } catch (error) {
+        return (error as Error).message
+      }
+    }
+    return {
+      outcomes,
+      days: wrapped.map(({ own: { settings } }) => [
+        starts(settings),
+        starts({ ...settings, timeZone: timeZone.must('Asia/Kolkata') }),
+        starts({ ...settings, timeZone: undefined }),
+      ]),
+    }
+  })
+
+// The same days, as each session's server answers them, and the message of the call given no zone.
+const serverDays = (sessions: Session[]): Promise<string[][]> =>
+  overPg(sessions, async (clients) => {
+    const days: string[][] = []
+    for (const client of clients) {
+      const start = async () =>
+        (
+          await client.query<{ day: string }>(
+            "SELECT extract(epoch FROM date_trunc('day', $1::timestamptz))::bigint::text AS day",
+            [cases[0]!.At],
+          )
+        ).rows[0]!.day
+      const own = await start()
+      await client.query("SET TIME ZONE 'Asia/Kolkata'")
+      days.push([
+        own,
+        await start(),
+        'pgsid: Day is unanswered: The value depends on the database or the session. (waits on timeZone)',
+      ])
+    }
+    return days
   })
 
 // The constraint the server itself refuses each case by in each session.
@@ -248,12 +313,13 @@ describe('generated queries over PGlite', () => {
     for (const [zone, outcomes] of Object.entries(expected)) {
       // One backend serves every client, so its sessions follow one another.
       const sessions = [inZone(url, zone)]
-      expect(await typescriptOutcomes(sessions), zone).toEqual([outcomes])
+      const said = { outcomes: [outcomes], days: await serverDays(sessions) }
+      expect(await typescriptSaid(sessions), zone).toEqual(said)
       expect(await serverOutcomes(sessions), zone).toEqual(refusals([outcomes]))
       for (const program of programs) {
         // The backend keeps the statements an earlier client prepared.
         await db.exec('DEALLOCATE ALL')
-        expect(await program.outcomes(sessions), `${program.name} ${zone}`).toEqual([outcomes])
+        expect(await program.said(sessions), `${program.name} ${zone}`).toEqual(said)
       }
     }
     await db.exec('RESET TIME ZONE')
@@ -315,9 +381,9 @@ describe.skipIf(serverUrl === undefined)('generated queries over a server', () =
       ['unsent arrival_day', `accepted ${seconds(cases[1]!)}`, 'sent late_label'],
       [`accepted ${seconds(cases[0]!)}`, `accepted ${seconds(cases[1]!)}`, 'sent late_label'],
     ]
-    expect(await typescriptOutcomes(sessions)).toEqual(expected)
+    const said = { outcomes: expected, days: await serverDays(sessions) }
+    expect(await typescriptSaid(sessions)).toEqual(said)
     expect(await serverOutcomes(sessions)).toEqual(refusals(expected))
-    for (const program of programs)
-      expect(await program.outcomes(sessions), program.name).toEqual(expected)
+    for (const program of programs) expect(await program.said(sessions), program.name).toEqual(said)
   }, 120_000)
 })

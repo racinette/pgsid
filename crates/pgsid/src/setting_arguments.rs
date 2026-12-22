@@ -1,114 +1,108 @@
-// Each setting a function reads, from the function's context, as the evaluator takes it. An
-// enumerated setting is given as its place among the setting's values, counted from one.
+// Each setting as the evaluator takes it: one that is absent as the value that stands for a setting
+// not known, which leaves unanswered what turns on it. An enumerated setting is given as its place
+// among the setting's values, counted from one.
 
-use crate::settings::*;
 use crate::*;
 
-pub fn server_utf8(ctx: &impl HasServerEncoding) -> bool {
-    *ctx.server_encoding() == ServerEncoding::Utf8
+pub fn server_utf8(settings: &Settings) -> bool {
+    settings.server_encoding == Some(ServerEncoding::Utf8)
 }
 
-// A context that has the setting knows it.
-pub fn server_known(ctx: &impl HasServerEncoding) -> bool {
-    let _: &ServerEncoding = ctx.server_encoding();
-    true
+pub fn server_known(settings: &Settings) -> bool {
+    settings.server_encoding.is_some()
 }
 
-pub fn client_utf8(ctx: &impl HasClientEncoding) -> bool {
-    match ctx.client_encoding() {
-        ClientEncoding::Utf8 => true,
+pub fn client_utf8(settings: &Settings) -> bool {
+    settings.client_encoding == Some(ClientEncoding::Utf8)
+}
+
+pub fn default_collation_c(settings: &Settings) -> bool {
+    settings.default_collation == Some(DefaultCollation::C)
+}
+
+pub fn default_ctype(settings: &Settings) -> i32 {
+    match settings.default_ctype {
+        None => 0,
+        Some(DefaultCtype::C) => 1,
+        Some(DefaultCtype::CUtf8) => 2,
     }
 }
 
-pub fn default_collation_c(ctx: &impl HasDefaultCollation) -> bool {
-    match ctx.default_collation() {
-        DefaultCollation::C => true,
+pub fn regex_ranges(settings: &Settings) -> &str {
+    settings.regex_character_profile.as_ref().map_or("", RegexCharacterProfile::ranges_text)
+}
+
+pub fn regex_cases(settings: &Settings) -> &str {
+    settings.regex_character_profile.as_ref().map_or("", RegexCharacterProfile::cases_text)
+}
+
+pub fn native_byte_order(settings: &Settings) -> i32 {
+    match settings.native_byte_order {
+        None => 0,
+        Some(NativeByteOrder::Little) => 1,
+        Some(NativeByteOrder::Big) => 2,
     }
 }
 
-pub fn default_ctype(ctx: &impl HasDefaultCtype) -> i32 {
-    match ctx.default_ctype() {
-        DefaultCtype::C => 1,
-        DefaultCtype::CUtf8 => 2,
+pub fn identifier_limit(settings: &Settings) -> i32 {
+    settings.max_identifier_bytes.map_or(-1, MaxIdentifierBytes::get)
+}
+
+// musl's trigonometry is fdlibm's, so a server whose library is musl has it too.
+pub fn fdlibm(settings: &Settings) -> bool {
+    settings.trigonometry == Some(Trigonometry::Fdlibm) || musl(settings)
+}
+
+pub fn musl(settings: &Settings) -> bool {
+    settings.math_library == Some(MathLibrary::Musl)
+}
+
+pub fn array_nulls(settings: &Settings) -> i32 {
+    settings.array_nulls.map_or(-1, |value| value.get().into())
+}
+
+pub fn quote_identifiers(settings: &Settings) -> i32 {
+    settings.quote_all_identifiers.map_or(-1, |value| value.get().into())
+}
+
+pub fn bytea_output(settings: &Settings) -> i32 {
+    match settings.bytea_output {
+        None => 0,
+        Some(ByteaOutput::Hex) => 1,
+        Some(ByteaOutput::Escape) => 2,
     }
 }
 
-pub fn regex_ranges(ctx: &impl HasRegexCharacterProfile) -> String {
-    ctx.regex_character_profile().ranges_text().to_owned()
+pub fn zone_abbreviations(settings: &Settings) -> bool {
+    settings.time_zone_abbreviations == Some(TimeZoneAbbreviations::Default)
 }
 
-pub fn regex_cases(ctx: &impl HasRegexCharacterProfile) -> String {
-    ctx.regex_character_profile().cases_text().to_owned()
+pub fn time_zone(settings: &Settings) -> &str {
+    settings.time_zone.as_ref().map_or("", TimeZone::as_str)
 }
 
-pub fn native_byte_order(ctx: &impl HasNativeByteOrder) -> i32 {
-    match ctx.native_byte_order() {
-        NativeByteOrder::Little => 1,
-        NativeByteOrder::Big => 2,
+pub fn interval_style(settings: &Settings) -> i32 {
+    match settings.interval_style {
+        None => 0,
+        Some(IntervalStyle::Postgres) => 1,
+        Some(IntervalStyle::PostgresVerbose) => 2,
+        Some(IntervalStyle::SqlStandard) => 3,
+        Some(IntervalStyle::Iso8601) => 4,
     }
 }
 
-pub fn identifier_limit(ctx: &impl HasMaxIdentifierBytes) -> i32 {
-    ctx.max_identifier_bytes().get()
-}
-
-pub fn fdlibm(ctx: &impl HasTrigonometry) -> bool {
-    match ctx.trigonometry() {
-        Trigonometry::Fdlibm => true,
-    }
-}
-
-pub fn musl(ctx: &impl HasMathLibrary) -> bool {
-    match ctx.math_library() {
-        MathLibrary::Musl => true,
-    }
-}
-
-pub fn array_nulls(ctx: &impl HasArrayNulls) -> i32 {
-    ctx.array_nulls().get().into()
-}
-
-pub fn quote_identifiers(ctx: &impl HasQuoteAllIdentifiers) -> i32 {
-    ctx.quote_all_identifiers().get().into()
-}
-
-pub fn bytea_output(ctx: &impl HasByteaOutput) -> i32 {
-    match ctx.bytea_output() {
-        ByteaOutput::Hex => 1,
-        ByteaOutput::Escape => 2,
-    }
-}
-
-pub fn zone_abbreviations(ctx: &impl HasTimeZoneAbbreviations) -> bool {
-    match ctx.time_zone_abbreviations() {
-        TimeZoneAbbreviations::Default => true,
-    }
-}
-
-pub fn time_zone(ctx: &impl HasTimeZone) -> String {
-    ctx.time_zone().as_str().to_owned()
-}
-
-pub fn interval_style(ctx: &impl HasIntervalStyle) -> i32 {
-    match ctx.interval_style() {
-        IntervalStyle::Postgres => 1,
-        IntervalStyle::PostgresVerbose => 2,
-        IntervalStyle::SqlStandard => 3,
-        IntervalStyle::Iso8601 => 4,
-    }
-}
-
-pub fn date_order(ctx: &impl HasDateStyle) -> i32 {
-    match ctx.date_style().order {
-        DateStyleOrder::Mdy => 1,
-        DateStyleOrder::Dmy => 2,
-        DateStyleOrder::Ymd => 3,
+pub fn date_order(settings: &Settings) -> i32 {
+    match settings.date_style.map(|style| style.order) {
+        None => 0,
+        Some(DateStyleOrder::Mdy) => 1,
+        Some(DateStyleOrder::Dmy) => 2,
+        Some(DateStyleOrder::Ymd) => 3,
     }
 }
 
 // SQL's and Postgres's output each differ by whether the day comes first.
-pub fn date_output(ctx: &impl HasDateStyle) -> i32 {
-    let style = ctx.date_style();
+pub fn date_output(settings: &Settings) -> i32 {
+    let Some(style) = &settings.date_style else { return 0 };
     let day_first = i32::from(style.order == DateStyleOrder::Dmy);
     match style.format {
         DateStyleFormat::Iso => 1,
@@ -118,56 +112,110 @@ pub fn date_output(ctx: &impl HasDateStyle) -> i32 {
     }
 }
 
-pub fn xml_option(ctx: &impl HasXmlOption) -> i32 {
-    match ctx.xml_option() {
-        XmlOption::Document => 1,
-        XmlOption::Content => 2,
+pub fn xml_option(settings: &Settings) -> i32 {
+    match settings.xml_option {
+        None => 0,
+        Some(XmlOption::Document) => 1,
+        Some(XmlOption::Content) => 2,
     }
 }
 
-pub fn xml_binary(ctx: &impl HasXmlBinary) -> i32 {
-    match ctx.xml_binary() {
-        XmlBinary::Hex => 1,
-        XmlBinary::Base64 => 2,
+pub fn xml_binary(settings: &Settings) -> i32 {
+    match settings.xml_binary {
+        None => 0,
+        Some(XmlBinary::Hex) => 1,
+        Some(XmlBinary::Base64) => 2,
     }
 }
 
-pub fn time_locale_c(ctx: &impl HasTimeLocale) -> bool {
-    match ctx.time_locale() {
-        TimeLocale::C => true,
+pub fn time_locale_c(settings: &Settings) -> bool {
+    settings.time_locale == Some(TimeLocale::C)
+}
+
+// The C locale's money is one of two fractional digits, which is what the server writes under it:
+// with any other count given the locale is not that one, and neither is known.
+pub fn money_locale_c(settings: &Settings) -> bool {
+    settings.money_locale == Some(MoneyLocale::C)
+        && settings.money_fraction_digits.map_or(2, MoneyFractionDigits::get) == 2
+}
+
+pub fn money_digits(settings: &Settings) -> i32 {
+    if money_locale_c(settings) {
+        2
+    } else if settings.money_locale.is_some() {
+        -1
+    } else {
+        settings.money_fraction_digits.map_or(-1, MoneyFractionDigits::get)
     }
 }
 
-pub fn money_locale_c(ctx: &impl HasMoneyLocale) -> bool {
-    match ctx.money_locale() {
-        MoneyLocale::C => true,
+pub fn numeric_locale_c(settings: &Settings) -> bool {
+    settings.numeric_locale == Some(NumericLocale::C)
+}
+
+pub fn float_digits(settings: &Settings) -> i32 {
+    settings.extra_float_digits.map_or(0, ExtraFloatDigits::get)
+}
+
+pub fn float_digits_known(settings: &Settings) -> bool {
+    settings.extra_float_digits.is_some()
+}
+
+pub fn xpath_recursion(settings: &Settings) -> i32 {
+    settings.xpath_recursion_limit.map_or(0, XpathRecursionLimit::get)
+}
+
+pub fn xpath_power_bits(settings: &Settings) -> &str {
+    settings.xpath_power_of_ten_bits.as_ref().map_or("", XpathPowerOfTenBits::text)
+}
+
+/// Those of the settings named, by the names a panic gives them, that are not known. The server's
+/// trigonometry is also known from its mathematics library, and its money's fractional digits from
+/// its locale.
+pub fn absent(settings: &Settings, names: &[&'static str]) -> Vec<&'static str> {
+    let known = |name: &str| match name {
+        "serverEncoding" => settings.server_encoding.is_some(),
+        "clientEncoding" => settings.client_encoding.is_some(),
+        "defaultCollation" => settings.default_collation.is_some(),
+        "defaultCtype" => settings.default_ctype.is_some(),
+        "regexCharacterProfile" => settings.regex_character_profile.is_some(),
+        "nativeByteOrder" => settings.native_byte_order.is_some(),
+        "maxIdentifierBytes" => settings.max_identifier_bytes.is_some(),
+        "trigonometry" => fdlibm(settings),
+        "mathLibrary" => settings.math_library.is_some(),
+        "arrayNulls" => settings.array_nulls.is_some(),
+        "quoteAllIdentifiers" => settings.quote_all_identifiers.is_some(),
+        "byteaOutput" => settings.bytea_output.is_some(),
+        "timeZoneAbbreviations" => settings.time_zone_abbreviations.is_some(),
+        "timeZone" => settings.time_zone.is_some(),
+        "intervalStyle" => settings.interval_style.is_some(),
+        "dateStyle" => settings.date_style.is_some(),
+        "xmlOption" => settings.xml_option.is_some(),
+        "xmlBinary" => settings.xml_binary.is_some(),
+        "timeLocale" => settings.time_locale.is_some(),
+        "moneyLocale" => settings.money_locale.is_some(),
+        "numericLocale" => settings.numeric_locale.is_some(),
+        "moneyFractionDigits" => settings.money_fraction_digits.is_some() || settings.money_locale.is_some(),
+        "extraFloatDigits" => settings.extra_float_digits.is_some(),
+        "xpathRecursionLimit" => settings.xpath_recursion_limit.is_some(),
+        "xpathPowerOfTenBits" => settings.xpath_power_of_ten_bits.is_some(),
+        _ => panic!("pgsid: no setting is named {name}"),
+    };
+    names.iter().copied().filter(|name| !known(name)).collect()
+}
+
+/// A name as the server's messages write it: quoted under quote_all_identifiers.
+pub fn message_name<'a>(settings: &Settings, plain: &'a str, quoted: &'a str) -> &'a str {
+    if quote_identifiers(settings) == 1 {
+        quoted
+    } else {
+        plain
     }
 }
 
-pub fn numeric_locale_c(ctx: &impl HasNumericLocale) -> bool {
-    match ctx.numeric_locale() {
-        NumericLocale::C => true,
-    }
-}
-
-pub fn money_digits(ctx: &impl HasMoneyFractionDigits) -> i32 {
-    ctx.money_fraction_digits().get()
-}
-
-pub fn float_digits(ctx: &impl HasExtraFloatDigits) -> i32 {
-    ctx.extra_float_digits().get()
-}
-
-// A context that has the setting knows it.
-pub fn float_digits_known(ctx: &impl HasExtraFloatDigits) -> bool {
-    let _: &ExtraFloatDigits = ctx.extra_float_digits();
-    true
-}
-
-pub fn xpath_recursion(ctx: &impl HasXpathRecursionLimit) -> i32 {
-    ctx.xpath_recursion_limit().get()
-}
-
-pub fn xpath_power_bits(ctx: &impl HasXpathPowerOfTenBits) -> String {
-    ctx.xpath_power_of_ten_bits().text().to_owned()
+/// A check's hint: of its sentences, those its settings leave to say.
+pub fn hint(sentences: &[(bool, &str)]) -> String {
+    let said: Vec<&str> =
+        sentences.iter().filter(|(said, _)| *said).map(|(_, sentence)| *sentence).collect();
+    said.join(" ")
 }

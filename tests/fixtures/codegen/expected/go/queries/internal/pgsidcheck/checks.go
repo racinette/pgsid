@@ -1911,7 +1911,7 @@ func checkGivenNonNull[T any](present map[string]bool, column string, field chec
 	}
 }
 func checkTextRefusal(value string, settings pgsid.Settings) (code, message string, decided bool) {
-	clientUtf8 := pgsid.CheckClientUTF8Argument(settings)
+	clientUtf8 := pgsid.ClientUTF8Argument(settings)
 	serverEncoding := pgsid.CheckServerEncodingName(settings)
 	refused := -1
 	untranslatable := -1
@@ -3087,7 +3087,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 			}
 			return pgsid.NewSQLError(code, message), true
 		}
-		return parameterJsonRead(raw, p.flag, pgsid.CheckServerUTF8Argument(settings))
+		return parameterJsonRead(raw, p.flag, pgsid.ServerUTF8Argument(settings))
 	case 'U':
 		if _, ok := rawVal.([16]byte); ok {
 			return nil, true
@@ -3442,7 +3442,7 @@ func checkPublicElement4(settings pgsid.Settings, value any) (checkruntime.Array
 	if null {
 		return checkPublicNullElement(), checkReadNote{}, true
 	}
-	return checkruntime.ArrayElementFromEnum(checkRustEnum(checkKnownValue[any](cell), pgsid.CheckClientUTF8Argument(settings), []string{"ready", "in-progress", "done"})), checkReadNote{}, true
+	return checkruntime.ArrayElementFromEnum(checkRustEnum(checkKnownValue[any](cell), pgsid.ClientUTF8Argument(settings), []string{"ready", "in-progress", "done"})), checkReadNote{}, true
 }
 func checkPublicArray3(settings pgsid.Settings, value any) (checkruntime.ArrayValue, checkReadNote, bool) {
 	return checkPublicArray(value, []int{1}, "enum:[\"public\",\"event_state\"]", 6, func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
@@ -3754,7 +3754,7 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 			return checkruntime.JsonbValue{}, checkReadNote{}, false
 		}
 		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.CheckServerUTF8Argument(settings)), checkReadNote{message: message}, true
+		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
 	})
 	if !ok {
 		return nil, checkMalformed("payload")
@@ -3765,7 +3765,7 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 			return checkruntime.JsonbValue{}, checkReadNote{}, false
 		}
 		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.CheckServerUTF8Argument(settings)), checkReadNote{message: message}, true
+		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
 	})
 	if !ok {
 		return nil, checkMalformed("audit")
@@ -3819,7 +3819,7 @@ func evaluateBillingEventsConstraints(settings pgsid.Settings, row billingEvents
 	var unreadChecks []checkEvaluation
 	if row.State.set {
 		fault := func() *checkReadFault {
-			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.CheckClientUTF8Argument(settings), []string{"pending", "paid"}))
+			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.ClientUTF8Argument(settings), []string{"pending", "paid"}))
 			return fault
 		}()
 		if fault != nil {
@@ -3861,7 +3861,7 @@ func evaluatePublicEventsConstraints(settings pgsid.Settings, row publicEventsCh
 	var unreadChecks []checkEvaluation
 	if row.State.set {
 		fault := func() *checkReadFault {
-			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.CheckClientUTF8Argument(settings), []string{"ready", "in-progress", "done"}))
+			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.ClientUTF8Argument(settings), []string{"ready", "in-progress", "done"}))
 			return fault
 		}()
 		if fault != nil {

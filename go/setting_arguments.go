@@ -1,71 +1,81 @@
 package pgsid
 
-import "strconv"
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
 
-// Each Argument function gives a setting a function reads, from the function's context, as the
-// evaluator takes it. They are for generated code. An enumerated setting is given as its place
-// among the setting's values, counted from one, which is what its type counts them by.
+// Each Argument function gives a setting as the evaluator takes it: one that is absent, or holds
+// no value it can have, as the value that stands for a setting not known, which leaves unanswered
+// what turns on it. An enumerated setting is given as its place among the setting's values,
+// counted from one, which is what its type counts them by. They are for generated code.
 
-func ServerUTF8Argument(ctx HasServerEncoding) bool {
-	return givenSetting(ctx.ServerEncodingSetting(), "ServerEncoding") == ServerEncodingUTF8
+func ServerUTF8Argument(settings Settings) bool {
+	return knownSetting(settings.ServerEncoding) == ServerEncodingUTF8
 }
-func ServerKnownArgument(ctx HasServerEncoding) bool {
-	return givenSetting(ctx.ServerEncodingSetting(), "ServerEncoding").Valid()
+func ServerKnownArgument(settings Settings) bool {
+	return knownSetting(settings.ServerEncoding).Valid()
 }
-func ClientUTF8Argument(ctx HasClientEncoding) bool {
-	return givenSetting(ctx.ClientEncodingSetting(), "ClientEncoding") == ClientEncodingUTF8
+func ClientUTF8Argument(settings Settings) bool {
+	return knownSetting(settings.ClientEncoding) == ClientEncodingUTF8
 }
-func DefaultCollationCArgument(ctx HasDefaultCollation) bool {
-	return givenSetting(ctx.DefaultCollationSetting(), "DefaultCollation") == DefaultCollationC
+func DefaultCollationCArgument(settings Settings) bool {
+	return knownSetting(settings.DefaultCollation) == DefaultCollationC
 }
-func DefaultCtypeArgument(ctx HasDefaultCtype) int {
-	return int(givenSetting(ctx.DefaultCtypeSetting(), "DefaultCtype"))
+func DefaultCtypeArgument(settings Settings) int {
+	return int(knownSetting(settings.DefaultCtype))
 }
-func RegexRangesArgument(ctx HasRegexCharacterProfile) string {
-	return givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").rangesText
+func RegexRangesArgument(settings Settings) string {
+	return knownSetting(settings.RegexCharacterProfile).rangesText
 }
-func RegexCasesArgument(ctx HasRegexCharacterProfile) string {
-	return givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").casesText
+func RegexCasesArgument(settings Settings) string {
+	return knownSetting(settings.RegexCharacterProfile).casesText
 }
-func NativeByteOrderArgument(ctx HasNativeByteOrder) int {
-	return int(givenSetting(ctx.NativeByteOrderSetting(), "NativeByteOrder"))
+func NativeByteOrderArgument(settings Settings) int {
+	return int(knownSetting(settings.NativeByteOrder))
 }
-func IdentifierLimitArgument(ctx HasMaxIdentifierBytes) int {
-	return int(givenSetting(ctx.MaxIdentifierBytesSetting(), "MaxIdentifierBytes"))
+func IdentifierLimitArgument(settings Settings) int {
+	if limit := settings.MaxIdentifierBytes; limit.Valid && limit.V.Valid() {
+		return int(limit.V)
+	}
+	return -1
 }
-func FdlibmArgument(ctx HasTrigonometry) bool {
-	return givenSetting(ctx.TrigonometrySetting(), "Trigonometry") == TrigonometryFdlibm
+
+// FdlibmArgument also holds where the library is musl, whose trigonometry is fdlibm's.
+func FdlibmArgument(settings Settings) bool {
+	return knownSetting(settings.Trigonometry) == TrigonometryFdlibm || MuslArgument(settings)
 }
-func MuslArgument(ctx HasMathLibrary) bool {
-	return givenSetting(ctx.MathLibrarySetting(), "MathLibrary") == MathLibraryMusl
+func MuslArgument(settings Settings) bool {
+	return knownSetting(settings.MathLibrary) == MathLibraryMusl
 }
-func ArrayNullsArgument(ctx HasArrayNulls) int {
-	return toggleArgument(bool(ctx.ArrayNullsSetting()))
+func ArrayNullsArgument(settings Settings) int {
+	return knownToggle(bool(settings.ArrayNulls.V), settings.ArrayNulls.Valid)
 }
-func QuoteIdentifiersArgument(ctx HasQuoteAllIdentifiers) int {
-	return toggleArgument(bool(ctx.QuoteAllIdentifiersSetting()))
+func QuoteIdentifiersArgument(settings Settings) int {
+	return knownToggle(bool(settings.QuoteAllIdentifiers.V), settings.QuoteAllIdentifiers.Valid)
 }
-func ByteaOutputArgument(ctx HasByteaOutput) int {
-	return int(givenSetting(ctx.ByteaOutputSetting(), "ByteaOutput"))
+func ByteaOutputArgument(settings Settings) int {
+	return int(knownSetting(settings.ByteaOutput))
 }
-func ZoneAbbreviationsArgument(ctx HasTimeZoneAbbreviations) bool {
-	return givenSetting(ctx.TimeZoneAbbreviationsSetting(), "TimeZoneAbbreviations") == TimeZoneAbbreviationsDefault
+func ZoneAbbreviationsArgument(settings Settings) bool {
+	return knownSetting(settings.TimeZoneAbbreviations) == TimeZoneAbbreviationsDefault
 }
-func TimeZoneArgument(ctx HasTimeZone) string {
-	return string(givenSetting(ctx.TimeZoneSetting(), "TimeZone"))
+func TimeZoneArgument(settings Settings) string {
+	return string(knownSetting(settings.TimeZone))
 }
-func IntervalStyleArgument(ctx HasIntervalStyle) int {
-	return int(givenSetting(ctx.IntervalStyleSetting(), "IntervalStyle"))
+func IntervalStyleArgument(settings Settings) int {
+	return int(knownSetting(settings.IntervalStyle))
 }
-func DateOrderArgument(ctx HasDateStyle) int {
-	return int(givenSetting(ctx.DateStyleSetting(), "DateStyle").Order)
+func DateOrderArgument(settings Settings) int {
+	return int(knownSetting(settings.DateStyle).Order)
 }
 
 // DateOutputArgument is 1 for ISO, 2 and 3 for SQL, 4 and 5 for Postgres, each by whether the day
 // comes first, and 6 for German.
-func DateOutputArgument(ctx HasDateStyle) int {
-	style := givenSetting(ctx.DateStyleSetting(), "DateStyle")
-	output := 4
+func DateOutputArgument(settings Settings) int {
+	style := knownSetting(settings.DateStyle)
+	output := 0
 	switch style.Format {
 	case DateStyleFormatISO:
 		return 1
@@ -73,49 +83,135 @@ func DateOutputArgument(ctx HasDateStyle) int {
 		return 6
 	case DateStyleFormatSQL:
 		output = 2
+	case DateStyleFormatPostgres:
+		output = 4
 	}
 	if style.Order == DateStyleOrderDMY {
 		output++
 	}
 	return output
 }
-func XMLOptionArgument(ctx HasXMLOption) int {
-	return int(givenSetting(ctx.XMLOptionSetting(), "XMLOption"))
+func XMLOptionArgument(settings Settings) int {
+	return int(knownSetting(settings.XMLOption))
 }
 
 // XMLBinaryArgument is 1 for hex and 2 for base64.
-func XMLBinaryArgument(ctx HasXMLBinary) int {
-	if givenSetting(ctx.XMLBinarySetting(), "XMLBinary") == XMLBinaryHex {
+func XMLBinaryArgument(settings Settings) int {
+	switch knownSetting(settings.XMLBinary) {
+	case XMLBinaryHex:
 		return 1
+	case XMLBinaryBase64:
+		return 2
 	}
-	return 2
+	return 0
 }
-func TimeLocaleCArgument(ctx HasTimeLocale) bool {
-	return givenSetting(ctx.TimeLocaleSetting(), "TimeLocale") == TimeLocaleC
-}
-func MoneyLocaleCArgument(ctx HasMoneyLocale) bool {
-	return givenSetting(ctx.MoneyLocaleSetting(), "MoneyLocale") == MoneyLocaleC
-}
-func NumericLocaleCArgument(ctx HasNumericLocale) bool {
-	return givenSetting(ctx.NumericLocaleSetting(), "NumericLocale") == NumericLocaleC
-}
-func MoneyDigitsArgument(ctx HasMoneyFractionDigits) int {
-	return int(givenSetting(ctx.MoneyFractionDigitsSetting(), "MoneyFractionDigits"))
-}
-func FloatDigitsArgument(ctx HasExtraFloatDigits) int {
-	return int(givenSetting(ctx.ExtraFloatDigitsSetting(), "ExtraFloatDigits"))
-}
-func FloatDigitsKnownArgument(ctx HasExtraFloatDigits) bool {
-	return givenSetting(ctx.ExtraFloatDigitsSetting(), "ExtraFloatDigits").Valid()
-}
-func XPathRecursionArgument(ctx HasXPathRecursionLimit) int {
-	return int(givenSetting(ctx.XPathRecursionLimitSetting(), "XPathRecursionLimit"))
-}
-func XPathPowerBitsArgument(ctx HasXPathPowerOfTenBits) string {
-	return givenSetting(ctx.XPathPowerOfTenBitsSetting(), "XPathPowerOfTenBits").text
+func TimeLocaleCArgument(settings Settings) bool {
+	return knownSetting(settings.TimeLocale) == TimeLocaleC
 }
 
-func toggleArgument(value bool) int {
+// MoneyLocaleCArgument holds for the C locale's money of two fractional digits, which is what
+// the server writes under it: with any other count given the locale is not that one.
+func MoneyLocaleCArgument(settings Settings) bool {
+	digits := knownSetting(settings.MoneyFractionDigits)
+	return knownSetting(settings.MoneyLocale) == MoneyLocaleC &&
+		(!settings.MoneyFractionDigits.Valid || digits == 2)
+}
+func NumericLocaleCArgument(settings Settings) bool {
+	return knownSetting(settings.NumericLocale) == NumericLocaleC
+}
+func MoneyDigitsArgument(settings Settings) int {
+	switch {
+	case MoneyLocaleCArgument(settings):
+		return 2
+	case knownSetting(settings.MoneyLocale) == MoneyLocaleC,
+		!settings.MoneyFractionDigits.Valid,
+		!settings.MoneyFractionDigits.V.Valid():
+		return -1
+	}
+	return int(settings.MoneyFractionDigits.V)
+}
+func FloatDigitsArgument(settings Settings) int {
+	if digits := settings.ExtraFloatDigits; digits.Valid && digits.V.Valid() {
+		return int(digits.V)
+	}
+	return 0
+}
+func FloatDigitsKnownArgument(settings Settings) bool {
+	return settings.ExtraFloatDigits.Valid && settings.ExtraFloatDigits.V.Valid()
+}
+func XPathRecursionArgument(settings Settings) int {
+	return int(knownSetting(settings.XPathRecursionLimit))
+}
+func XPathPowerBitsArgument(settings Settings) string {
+	return knownSetting(settings.XPathPowerOfTenBits).text
+}
+
+// AbsentSettings gives those of the settings named, by the names an UnansweredError gives them,
+// that are not known. The server's trigonometry is also known from its mathematics library, and its
+// money's fractional digits from its locale.
+func AbsentSettings(settings Settings, names ...string) []string {
+	var absent []string
+	for _, setting := range connectionSettings() {
+		if !slices.Contains(names, setting.name) ||
+			setting.name == "trigonometry" && FdlibmArgument(settings) ||
+			setting.name == "moneyFractionDigits" && knownSetting(settings.MoneyLocale).Valid() {
+			continue
+		}
+		if _, valid, given := setting.given(&settings); !given || !valid {
+			absent = append(absent, setting.name)
+		}
+	}
+	return absent
+}
+
+// CheckServerEncodingName is the server's encoding by its name, empty where it is not known.
+func CheckServerEncodingName(settings Settings) string {
+	if encoding := knownSetting(settings.ServerEncoding); encoding.Valid() {
+		return encoding.String()
+	}
+	return ""
+}
+
+// CheckMessageName is a name as the server's messages write it: quoted under quote_all_identifiers.
+func CheckMessageName(settings Settings, plain, quoted string) string {
+	if QuoteIdentifiersArgument(settings) == 1 {
+		return quoted
+	}
+	return plain
+}
+
+// CheckHint is a check's hint: of its sentences, those its settings leave to say.
+func CheckHint(sentences ...string) string {
+	said := make([]string, 0, len(sentences))
+	for _, sentence := range sentences {
+		if sentence != "" {
+			said = append(said, sentence)
+		}
+	}
+	return strings.Join(said, " ")
+}
+
+// CheckHintWhen is a sentence of a hint where the settings leave it to say.
+func CheckHintWhen(said bool, sentence string) string {
+	if said {
+		return sentence
+	}
+	return ""
+}
+
+// A setting's value where it is given one it can have, else its type's zero value.
+func knownSetting[T interface{ Valid() bool }](setting Null[T]) T {
+	if setting.Valid && setting.V.Valid() {
+		return setting.V
+	}
+	var none T
+	return none
+}
+
+func knownToggle(value, known bool) int {
+	if !known {
+		return -1
+	}
 	if value {
 		return 1
 	}

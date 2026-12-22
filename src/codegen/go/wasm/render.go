@@ -37,6 +37,7 @@ type wireField struct {
 type wireNode struct {
 	Kind        string      `json:"kind"`
 	Name        string      `json:"name,omitempty"`
+	Doc         string      `json:"doc,omitempty"`
 	Value       string      `json:"value,omitempty"`
 	Type        *wireNode   `json:"type,omitempty"`
 	Left        *wireNode   `json:"left,omitempty"`
@@ -328,6 +329,12 @@ func declaration(node *wireNode) (ast.Decl, error) {
 			result.Recv, err = fieldList(node.Receiver)
 			if err != nil {
 				return nil, err
+			}
+		}
+		if node.Doc != "" {
+			result.Doc = &ast.CommentGroup{}
+			for _, line := range strings.Split(node.Doc, "\n") {
+				result.Doc.List = append(result.Doc.List, &ast.Comment{Text: "// " + line})
 			}
 		}
 		return result, nil

@@ -70,8 +70,8 @@ export async function pgliteSettings(pg: PGlite): Promise<ServerSettings> {
   }
 }
 
-// A context of the settings as a TypeScript program makes one.
-export async function typescriptContext(
+// The settings as a TypeScript program makes them.
+export async function typescriptSettings(
   settings: Partial<ServerSettings>,
 ): Promise<Record<string, unknown>> {
   const constructors = (await import(typescriptRuntimeModule('settings'))) as Record<
@@ -113,20 +113,19 @@ function goSetting(name: string, value: unknown): string {
     : `pgsid.MustParse${goSettingName(name)}(${JSON.stringify(value)})`
 }
 
-// Go declarations of a function giving a context of the settings, whose type embeds each.
-export const goContext = (name: string, settings: Partial<ServerSettings>): string => {
-  const entries = Object.entries(settings)
-  return `type ${name}Settings struct {
-${entries.map(([key]) => `\tpgsid.${goSettingName(key)}`).join('\n')}
-}
-
-func ${name}() ${name}Settings {
-	return ${name}Settings{
-${entries.map(([key, value]) => `\t\t${goSettingName(key)}: ${goSetting(key, value)},`).join('\n')}
+// The Go declaration of a function giving the settings.
+export const goSettings = (name: string, settings: Partial<ServerSettings>): string =>
+  `func ${name}() pgsid.Settings {
+	return pgsid.Settings{
+${Object.entries(settings)
+  .map(
+    ([key, value]) =>
+      `\t\t${goSettingName(key)}: pgsid.Null[pgsid.${goSettingName(key)}]{V: ${goSetting(key, value)}, Valid: true},`,
+  )
+  .join('\n')}
 	}
 }
 `
-}
 
 const snake = (name: string): string =>
   name.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`)
@@ -149,12 +148,8 @@ function rustSetting(name: string, value: unknown): string {
   return `${JSON.stringify(value)}.parse::<${type}>().unwrap()`
 }
 
-// A Rust expression of a context of the settings.
-export const rustContext = (settings: Partial<ServerSettings>): string =>
-  `pgsid::context! { ${Object.entries(settings)
-    .map(([name, value]) => `${snake(name)}: ${rustSetting(name, value)}`)
-    .join(', ')} }`
-
-/** Whether a generated expression function takes a context, by the text declaring it. */
-export const takesContext = (source: string): boolean =>
-  /\bctx\b\s*(?::|[A-Z]\w*Context\b)/u.test(source)
+// A Rust expression of the settings.
+export const rustSettings = (settings: Partial<ServerSettings>): string =>
+  `pgsid::Settings { ${Object.entries(settings)
+    .map(([name, value]) => `${snake(name)}: Some(${rustSetting(name, value)}), `)
+    .join('')}..Default::default() }`

@@ -1944,12 +1944,10 @@ export interface SupportedExpressionEntry {
   readonly settings: readonly SettingName[]
 }
 
-// What a setting read from a context can be: the encoding of the server is any it can have, and
-// every other truth value says that the setting is known or has the one value it can have.
+// What a setting read from settings that may lack it can be.
 const settingOutcome = (name: SettingName): Val => {
   const { type } = settingParameter(name)
-  if (type !== 'bool') return type === 'i32' ? INT_ANY : OPAQUE
-  return name === 'server_utf8' ? BOOL_ANY : BOOL_TRUE
+  return type === 'bool' ? BOOL_ANY : type === 'i32' ? INT_ANY : OPAQUE
 }
 
 export class ExpressionModuleOutcomeAnalyzer {
@@ -2099,7 +2097,10 @@ export class ExpressionModuleOutcomeAnalyzer {
           typeof arg === 'number'
             ? intOf(BigInt(arg))
             : arg.kind === 'setting'
-              ? settingOutcome(arg.name)
+              ? // A driver of text in Rust, whose strings are UTF-8, writes no other encoding.
+                arg.name === 'client_utf8'
+                ? BOOL_TRUE
+                : settingOutcome(arg.name)
               : arg.kind === 'int4'
                 ? this.analyzer.makeValueEnum('Int4Value', { value: intOf(BigInt(arg.value)) })
                 : this.analyzer.makeValueEnum('OidValue', { value: intOf(BigInt(arg.value)) }),

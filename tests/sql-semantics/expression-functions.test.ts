@@ -11,11 +11,11 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 import {
-  goContext,
+  goSettings,
   pgliteSettings,
-  typescriptContext,
+  typescriptSettings,
   type ServerSettings,
-} from '../support/expression-contexts.js'
+} from '../support/expression-settings.js'
 
 // Every expression is generated twice: as an expression function the generated code evaluates,
 // and as a query PostgreSQL answers. Both return the same public value through the same codecs,
@@ -157,10 +157,10 @@ let db: PGlite
 type Outcome = { ok: true; value: unknown } | { ok: false; error: { kind: string; code?: string } }
 let expressionsModule: Record<string, (...args: unknown[]) => unknown>
 let infallibleExpressions: Set<string>
-// The expressions whose functions take a context, and the one a client of the database has.
-let contextual: Set<string>
+// The expressions whose functions take settings, and those a client of the database has.
+let reading: Set<string>
 let settings: ServerSettings
-let context: Record<string, unknown>
+let known: Record<string, unknown>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let uuid: (text: string) => unknown
@@ -235,16 +235,15 @@ sql:
   )
   expressionsModule = {}
   infallibleExpressions = new Set()
-  contextual = new Set()
+  reading = new Set()
   queriesModule = {}
   for (const name of Object.keys(expressions)) {
     const dts = await readFile(join(root, `generated/expressions/types/values/${name}.ts`), 'utf8')
     if (!dts.includes(`export type ${name}Error`)) infallibleExpressions.add(name)
-    if (dts.includes(`export type ${name}Context`)) contextual.add(name)
-    Object.assign(
-      expressionsModule,
-      await import(join(root, `generated/expressions/runtime/values/${name}.ts`)),
-    )
+    const runtime = join(root, `generated/expressions/runtime/values/${name}.ts`)
+    if ((await readFile(runtime, 'utf8')).includes('(settings: pgsidSettings.Settings'))
+      reading.add(name)
+    Object.assign(expressionsModule, await import(runtime))
     Object.assign(
       queriesModule,
       await import(join(root, `generated/queries/runtime/values/${name}.ts`)),
@@ -269,7 +268,7 @@ sql:
   db = new PGlite()
   await db.exec(schema)
   settings = await pgliteSettings(db)
-  context = await typescriptContext(settings)
+  known = await typescriptSettings(settings)
   // A generated function holds for every argument, so it takes the plan made without the
   // arguments' values: the server's generic plan, where a parameter is never a constant.
   await db.exec('SET plan_cache_mode = force_generic_plan')
@@ -304,7 +303,7 @@ const expected = async (name: string, args: unknown[]): Promise<string> => {
   return shown({ ok: true, value: (result.value as { value: unknown }).value })
 }
 const given = (name: string, args: readonly unknown[]): unknown[] =>
-  contextual.has(name) ? [context, ...args] : [...args]
+  reading.has(name) ? [known, ...args] : [...args]
 const actual = (name: string, args: unknown[]): string => {
   const raw = expressionsModule[name[0]!.toLowerCase() + name.slice(1)]!(...given(name, args))
   if (infallibleExpressions.has(name)) return shown({ ok: true, value: raw })
@@ -547,8 +546,8 @@ import type { ReplacedError } from './generated/expressions/runtime/values/Repla
 import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
 import { pg } from '@pgsid/runtime'
 import type { ConversionError, ExpressionError, Result, SqlError } from '@pgsid/runtime/queryable'
-import type { PgContext } from '@pgsid/runtime/context'
-declare const ctx: PgContext
+import type { Settings } from '@pgsid/runtime'
+declare const settings: Settings
 declare function expectType<T>(value: T): void
 // An integer parameter takes its type's value, which its type object makes.
 const int4 = (value: number) => pg.int4.must(value).value
@@ -556,7 +555,7 @@ declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })
 expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
 if (!result.ok) expectType<'sql' | 'conversion'>(result.error.kind)
-const ord = ordered(ctx, { a: 'a', b: 'b' })
+const ord = ordered(settings, { a: 'a', b: 'b' })
 // @ts-expect-error a value left to the database is thrown, not returned
 if (!ord.ok && ord.error.kind === 'database') void ord
 // @ts-expect-error a value the evaluator does not compute is thrown, not returned
@@ -590,11 +589,11 @@ expectType<QueriedCode>('22033')
 expectType<QueriedCode>('22038')
 expectType<Extract<ReplacedError, { kind: 'sql' }>['code']>('22023')
 expectType<Result<pg.Int4 | null, ExpressionError>>(positional(int4(5), int4(7)))
-expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label(ctx, { mood: 'calm' }))
+expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label(settings, { mood: 'calm' }))
 // @ts-expect-error a numeric is the numeric module's value, not its text
 discounted({ price: '1', rate: null })
 // @ts-expect-error an enum takes its labels only
-label(ctx, { mood: 'quiet' })
+label(settings, { mood: 'quiet' })
 // @ts-expect-error an integer parameter takes its type's value, not a bare number
 sum({ a: 1, b: int4(2) })
 void numeric
@@ -675,7 +674,7 @@ void numeric
     ])
   })
 
-  it('answers by the settings of its context what the database decides', async () => {
+  it('answers by the settings it is given what the database decides', async () => {
     // The collation orders the texts, and the character type maps their case.
     for (const [name, args] of [
       ['Ordered', [{ a: 'a', b: 'b' }]],
@@ -1076,12 +1075,12 @@ func called(function reflect.Value, params reflect.Value) (results []reflect.Val
 	}()
 	arguments := []reflect.Value{params}
 	if function.Type().NumIn() == 2 {
-		arguments = []reflect.Value{reflect.ValueOf(serverContext()), params}
+		arguments = []reflect.Value{reflect.ValueOf(serverSettings()), params}
 	}
 	return function.Call(arguments), nil
 }
 
-${goContext('serverContext', settings)}
+${goSettings('serverSettings', settings)}
 
 func TestExpressions(t *testing.T) {
 	data, err := os.ReadFile("cases.json")
@@ -1205,7 +1204,7 @@ func TestConversion(t *testing.T) {
 		t.Errorf("an array of one dimension where two are declared: %v", err)
 	}
 	// A parameter its declared dimensions refuse is never sent.
-	if _, err := Extended(serverContext(), ExtendedParams{Grid: pgsid.Null[[][]pgsid.Null[int32]]{V: [][]pgsid.Null[int32]{elements([]int32{1, 2}), elements([]int32{3})}, Valid: true}}); kind(err) != "conversion" {
+	if _, err := Extended(serverSettings(), ExtendedParams{Grid: pgsid.Null[[][]pgsid.Null[int32]]{V: [][]pgsid.Null[int32]{elements([]int32{1, 2}), elements([]int32{3})}, Valid: true}}); kind(err) != "conversion" {
 		t.Errorf("a ragged array parameter: %v", err)
 	}
 }

@@ -1,6 +1,6 @@
 //! The facts of a database and its sessions that a value's reading or a function's answer can
-//! turn on. Each is a type of its own, and a function that depends on one takes it as an
-//! argument, so that a setting cannot be left out or given in another's place. A client
+//! turn on. Each is a type of its own, so that a setting cannot be given in another's place, and a
+//! function that reads any takes [`Settings`], which holds those that are known. A client
 //! keeps those its server reported and the application gave; a project's generated settings module
 //! holds those the project declares, as constants.
 
@@ -474,4 +474,37 @@ impl XpathPowerOfTenBits {
     pub fn words(&self) -> &[u64] {
         &self.0
     }
+}
+
+/// What is known of a server: any of the settings, and whether one that neither the application
+/// nor the server gives fails the connection, which only connecting reads. A setting that is
+/// absent is not known, which leaves unanswered what turns on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub server_encoding: Option<ServerEncoding>,
+    pub client_encoding: Option<ClientEncoding>,
+    pub default_collation: Option<DefaultCollation>,
+    pub default_ctype: Option<DefaultCtype>,
+    pub regex_character_profile: Option<RegexCharacterProfile>,
+    pub native_byte_order: Option<NativeByteOrder>,
+    pub max_identifier_bytes: Option<MaxIdentifierBytes>,
+    pub trigonometry: Option<Trigonometry>,
+    pub math_library: Option<MathLibrary>,
+    pub array_nulls: Option<ArrayNulls>,
+    pub quote_all_identifiers: Option<QuoteAllIdentifiers>,
+    pub bytea_output: Option<ByteaOutput>,
+    pub time_zone_abbreviations: Option<TimeZoneAbbreviations>,
+    pub time_zone: Option<TimeZone>,
+    pub interval_style: Option<IntervalStyle>,
+    pub date_style: Option<DateStyle>,
+    pub xml_option: Option<XmlOption>,
+    pub xml_binary: Option<XmlBinary>,
+    pub time_locale: Option<TimeLocale>,
+    pub money_locale: Option<MoneyLocale>,
+    pub numeric_locale: Option<NumericLocale>,
+    pub money_fraction_digits: Option<MoneyFractionDigits>,
+    pub extra_float_digits: Option<ExtraFloatDigits>,
+    pub xpath_recursion_limit: Option<XpathRecursionLimit>,
+    pub xpath_power_of_ten_bits: Option<XpathPowerOfTenBits>,
+    pub strict: bool,
 }

@@ -2596,7 +2596,7 @@ export function emitCheckRustEvaluator(
         continue
       }
       for (const name of settingNames)
-        if (Object.hasOwn(given.settings, settingParameter(name).setting))
+        if (settingParameter(name).settings.some((item) => Object.hasOwn(given.settings, item)))
           applied.set(name, settingLiteral(settingArguments([name], given.settings)[0]!))
     }
     return applied

@@ -177,7 +177,7 @@ impl EventsCheckInput {
     }
 
     fn domain_checks(&self, settings: &::pgsid::Settings, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
-        vec![("source_id", ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), super::public::EventId::check_constraints(settings, self.source_id.as_ref()))]
+        vec![("source_id", ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), super::public::EventId::check_constraints(settings, self.source_id.as_ref()))]
     }
 
     fn row(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {

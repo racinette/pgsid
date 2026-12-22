@@ -9,9 +9,10 @@ import {
 } from '../shared/array-dimensions.js'
 import { plannedExpressionFunction } from '../../query/expression-functions.js'
 import {
-  contextSettings,
   settingConstant,
   settingNames,
+  settingsReadBy,
+  settingsWaitedOn,
   type SettingName,
 } from '../shared/check-settings.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
@@ -55,9 +56,9 @@ import {
 import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
 import {
-  typescriptContextModule,
   typescriptEvaluatorModule,
   typescriptQueryableModule,
+  typescriptSettingsModule,
 } from './runtime-package.js'
 
 export interface RenderTypescriptExpressionOptions {
@@ -78,7 +79,7 @@ export interface TypescriptExpressionArtifacts {
   diagnostics: readonly TypescriptQueryDiagnostic[]
 }
 
-// The runtime package's reader of a setting from a context, as the evaluator takes it.
+// The runtime package's reader of a setting as the evaluator takes it.
 const typescriptSettingArgument = (name: SettingName): string => `${camelCase(name)}Argument`
 
 function typescriptParameterInputFact(
@@ -441,13 +442,7 @@ export function renderTypescriptExpressionArtifacts(
       (conversion.settings.includes(setting) &&
         entriesRead.some((item) => item.inputs.some((input) => convertedInput(input.name)))),
   )
-  const contextName = settingsRead.length ? `${name}Context` : null
-  const typeNames = [
-    ...(contextName === null ? [] : [contextName]),
-    `${name}Params`,
-    `${name}Value`,
-    ...(fallible ? [`${name}Error`] : []),
-  ]
+  const typeNames = [`${name}Params`, `${name}Value`, ...(fallible ? [`${name}Error`] : [])]
   const paramsName = `${name}Params`
   const valueTypeName = `${name}Value`
   const errorName = `${name}Error`
@@ -464,32 +459,7 @@ export function renderTypescriptExpressionArtifacts(
   const types = withTypescriptJsonValue(
     printFile([
       ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
-      ...(contextName === null
-        ? []
-        : [typesNamespaceImport('pgsidContext', typescriptContextModule)]),
       ...importDeclarations(imports),
-      ...(contextName === null
-        ? []
-        : [
-            factory.createTypeAliasDeclaration(
-              [exportModifier],
-              contextName,
-              undefined,
-              factory.createTypeReferenceNode('Pick', [
-                factory.createTypeReferenceNode(
-                  factory.createQualifiedName(
-                    factory.createIdentifier('pgsidContext'),
-                    'PgContext',
-                  ),
-                ),
-                factory.createUnionTypeNode(
-                  contextSettings(settingsRead).map((setting) =>
-                    factory.createLiteralTypeNode(factory.createStringLiteral(setting)),
-                  ),
-                ),
-              ]),
-            ),
-          ]),
       factory.createTypeAliasDeclaration([exportModifier], paramsName, undefined, paramsType),
       factory.createTypeAliasDeclaration([exportModifier], valueTypeName, undefined, value),
       ...(fallible
@@ -568,12 +538,14 @@ export function renderTypescriptExpressionArtifacts(
       inputs,
     )
   // The call of an entry, its text read as the server would send it, and where the entry's value
-  // may name settings it waits on, the call giving the requirement code that names them. A value
-  // the evaluator does not answer is thrown under the expression's name.
+  // may name settings it waits on, the call giving the requirement code that names them; and the
+  // absent ones among those the entry and its inputs' conversions read. A value the evaluator does
+  // not answer is thrown under the expression's name.
   const textOf = (
     called: {
       entryName: string
       requirementEntryName?: string
+      inputs: readonly { name: string }[]
       settings: readonly SettingName[]
     },
     given: ts.Expression[],
@@ -582,18 +554,36 @@ export function renderTypescriptExpressionArtifacts(
       ...given,
       ...called.settings.map((setting) => factory.createIdentifier(settingConstant(setting))),
     ]
+    const read = settingsWaitedOn([
+      ...called.settings,
+      ...(called.inputs.some((input) => convertedInput(input.name)) ? conversion.settings : []),
+    ])
+    const lazily = (value: ts.Expression): ts.Expression =>
+      factory.createArrowFunction(
+        undefined,
+        undefined,
+        [],
+        undefined,
+        factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+        value,
+      )
     return factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
       factory.createStringLiteral(analysis.query.name),
       entryCall(called.entryName, inputs),
       ...(called.requirementEntryName
+        ? [lazily(entryCall(called.requirementEntryName, inputs))]
+        : read.length
+          ? [factory.createIdentifier('undefined')]
+          : []),
+      ...(read.length
         ? [
-            factory.createArrowFunction(
-              undefined,
-              undefined,
-              [],
-              undefined,
-              factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-              entryCall(called.requirementEntryName, inputs),
+            lazily(
+              factory.createCallExpression(factory.createIdentifier('absentSettings'), undefined, [
+                factory.createIdentifier('settings'),
+                factory.createArrayLiteralExpression(
+                  read.map((setting) => factory.createStringLiteral(setting)),
+                ),
+              ]),
             ),
           ]
         : []),
@@ -675,23 +665,25 @@ export function renderTypescriptExpressionArtifacts(
           factory.createCallExpression(factory.createIdentifier('expectOk'), undefined, [decoded]),
         ),
       ]
-  const wrapper = factory.createFunctionDeclaration(
+  const declaration = factory.createFunctionDeclaration(
     [exportModifier],
     undefined,
     functionName,
     undefined,
     [
-      ...(contextName === null
-        ? []
-        : [
+      ...(settingsRead.length
+        ? [
             factory.createParameterDeclaration(
               undefined,
               undefined,
-              'ctx',
+              'settings',
               undefined,
-              factory.createTypeReferenceNode(contextName),
+              factory.createTypeReferenceNode(
+                factory.createQualifiedName(factory.createIdentifier('pgsidSettings'), 'Settings'),
+              ),
             ),
-          ]),
+          ]
+        : []),
       factory.createParameterDeclaration(
         undefined,
         positional ? factory.createToken(ts.SyntaxKind.DotDotDotToken) : undefined,
@@ -711,7 +703,7 @@ export function renderTypescriptExpressionArtifacts(
             factory.createCallExpression(
               factory.createIdentifier(typescriptSettingArgument(setting)),
               undefined,
-              [factory.createIdentifier('ctx')],
+              [factory.createIdentifier('settings')],
             ),
           ),
         ),
@@ -741,6 +733,14 @@ export function renderTypescriptExpressionArtifacts(
       true,
     ),
   )
+  const wrapper = settingsRead.length
+    ? ts.addSyntheticLeadingComment(
+        declaration,
+        ts.SyntaxKind.MultiLineCommentTrivia,
+        `* Reads the settings ${settingsReadBy(settingsRead).join(', ')}. `,
+        true,
+      )
+    : declaration
 
   const namespaceImport = (alias: string, specifier: string): ts.ImportDeclaration =>
     factory.createImportDeclaration(
@@ -764,6 +764,9 @@ export function renderTypescriptExpressionArtifacts(
         factory.createStringLiteral(options.typesModuleSpecifier),
       ),
       namespaceImport('pgsid', typescriptQueryableModule),
+      ...(settingsRead.length
+        ? [typesNamespaceImport('pgsidSettings', typescriptSettingsModule)]
+        : []),
       namespaceImport('_checkRust', options.checkRustModuleSpecifier),
       ...(inputNames.length
         ? [

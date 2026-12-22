@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import type { Settings } from '../../packages/runtime/src/context.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
 import * as settingArguments from '../../packages/runtime/src/setting-arguments.js'
 import { declaredIn } from './declared-settings.js'
 

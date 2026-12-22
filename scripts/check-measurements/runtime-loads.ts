@@ -16,7 +16,6 @@ const entries: readonly (readonly [string, string])[] = [
     "the package root (the settings' types and the version, which a generated settings module imports)",
     'index.js',
   ],
-  ['contexts', 'context.js'],
   ["the settings' constructors", 'settings.js'],
   ['collations', 'pg/collation.js'],
   ['query support', 'queryable.js'],

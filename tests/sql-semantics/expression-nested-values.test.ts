@@ -8,11 +8,11 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import {
-  goContext,
-  rustContext,
-  typescriptContext,
+  goSettings,
+  rustSettings,
+  typescriptSettings,
   type ServerSettings,
-} from '../support/expression-contexts.js'
+} from '../support/expression-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -164,7 +164,7 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
     fromPglite(db: PGlite): unknown
   }
   const queryable = fromPglite(db)
-  const context = await typescriptContext(settings)
+  const known = await typescriptSettings(settings)
   for (const name of Object.keys(expressions)) {
     const expression = (
       await import(join(root, `generated/expressions/runtime/values/${name}.ts`))
@@ -174,13 +174,13 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
     ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
     const answer = await query(queryable, params[name]!)
     expect(answer, name).toEqual({ ok: true, value: { value: answers[name] } })
-    const given = name === 'Moods' ? [context, params[name]!] : [params[name]!]
+    const given = name === 'Moods' ? [known, params[name]!] : [params[name]!]
     expect(expression(...given), name).toEqual({ ok: true, value: answers[name] })
   }
   for (const [name, { text }] of Object.entries(typedNulls)) {
     const expression = (
       await import(join(root, `generated/expressions/runtime/values/${name}.ts`))
-    )[lower(name)] as (context: object, params: object) => { ok: boolean; value?: unknown }
+    )[lower(name)] as (settings: object, params: object) => { ok: boolean; value?: unknown }
     const query = (await import(join(root, `generated/queries/runtime/values/${name}.ts`)))[
       lower(name)
     ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
@@ -188,7 +188,7 @@ it('reads the NULLs inside a returned value in TypeScript, as the server answers
       const answer = await query(queryable, { n, v: text })
       expect(answer.ok, name).toBe(true)
       expect(answer.value!.value === null, name).toBe(n === 0)
-      expect(expression(context, { n, v: text }), name).toEqual({
+      expect(expression(known, { n, v: text }), name).toEqual({
         ok: true,
         value: answer.value!.value,
       })
@@ -223,7 +223,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 )
 
-${goContext('serverContext', settings)}
+${goSettings('serverSettings', settings)}
 func ptr[T any](value T) *T { return &value }
 
 func TestNested(t *testing.T) {
@@ -236,13 +236,13 @@ func TestNested(t *testing.T) {
 	fmt.Printf("case Pairs: %v %v\\n", pairs, pairsErr)
 	held, heldErr := Held(HeldParams{N: one})
 	fmt.Printf("case Held: %v %v\\n", held, heldErr)
-	moods, moodsErr := Moods(serverContext(), MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
+	moods, moodsErr := Moods(serverSettings(), MoodsParams{Mood: pgsid.NullFromPtr(ptr("calm"))})
 	fmt.Printf("case Moods: %v %v\\n", moods, moodsErr)
 	for _, n := range []int32{1, 0} {
 ${Object.entries(typedNulls)
   .map(
     ([name, { text }]) => `		{
-			value, err := ${name}(serverContext(), ${name}Params{N: pgsid.NullFromPtr(&n), V: pgsid.NullFromPtr(ptr(${JSON.stringify(text)}))})
+			value, err := ${name}(serverSettings(), ${name}Params{N: pgsid.NullFromPtr(&n), V: pgsid.NullFromPtr(ptr(${JSON.stringify(text)}))})
 			fmt.Printf("case ${name} %d: %v %v\\n", n, value, err)
 		}`,
   )
@@ -305,12 +305,12 @@ fn main() {
     println!("{:?}", paired(&PairedParams { n: Some(1) }));
     println!("{:?}", pairs(&PairsParams { n: Some(1) }));
     println!("{:?}", held(&HeldParams { n: Some(1) }));
-    println!("{:?}", moods(&${rustContext(settings)}, &MoodsParams { mood: Some("calm".to_owned()) }));
+    println!("{:?}", moods(&${rustSettings(settings)}, &MoodsParams { mood: Some("calm".to_owned()) }));
     for n in [1, 0] {
 ${Object.entries(typedNulls)
   .map(
     ([name, { text }]) =>
-      `        println!("{:?}", ${snake(name)}(&${rustContext(settings)}, &${name}Params { n: Some(n), v: Some(${JSON.stringify(text)}.to_owned()) }));`,
+      `        println!("{:?}", ${snake(name)}(&${rustSettings(settings)}, &${name}Params { n: Some(n), v: Some(${JSON.stringify(text)}.to_owned()) }));`,
   )
   .join('\n')}
     }

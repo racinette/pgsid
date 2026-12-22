@@ -258,7 +258,7 @@ describe('CHECK evaluator block builder', () => {
         '}',
       ].join('\n'),
     )
-    expect(() => entryFunction('f', [{ name: 'a', type: '&str' }], 'T', [], 'a')).toThrow(
+    expect(() => entryFunction('f', [{ name: 'a', type: '&mut T' }], 'T', [], 'a')).toThrow(
       'Invalid Rust type',
     )
   })

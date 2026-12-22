@@ -1,10 +1,7 @@
-import type { PgContext } from './context.js'
+import type { Settings } from './settings.js'
 
-// Each setting a function reads, as the evaluator takes it, from the function's context or from
-// settings that may lack it: one that is absent is given as the value that stands for a setting
-// not known, which leaves undecided what turns on it.
-
-type Has<Name extends keyof PgContext> = { readonly [Key in Name]?: PgContext[Key] | undefined }
+// Each setting as the evaluator takes it: one that is absent as the value that stands for a setting
+// not known, which leaves unanswered what turns on it.
 
 // A setting's place among the values it can have, counted from one.
 const place = (values: readonly string[], value: string | undefined): number =>
@@ -22,144 +19,143 @@ const written = <Key extends object>(write: (setting: Key) => string) => {
     return text
   }
 }
-const rangesText = written((setting: PgContext['regexCharacterProfile']) =>
+const rangesText = written((setting: NonNullable<Settings['regexCharacterProfile']>) =>
   setting.value.ranges.join(','),
 )
-const casesText = written((setting: PgContext['regexCharacterProfile']) =>
+const casesText = written((setting: NonNullable<Settings['regexCharacterProfile']>) =>
   setting.value.cases.join(','),
 )
-const powersText = written((setting: PgContext['xpathPowerOfTenBits']) =>
+const powersText = written((setting: NonNullable<Settings['xpathPowerOfTenBits']>) =>
   setting.value.map((word) => word.toString(16).padStart(16, '0')).join(''),
 )
 
-export function serverUtf8Argument(ctx: Has<'serverEncoding'>): boolean {
-  return ctx.serverEncoding?.value === 'UTF8'
+export function serverUtf8Argument(settings: Settings): boolean {
+  return settings.serverEncoding?.value === 'UTF8'
 }
-export function serverKnownArgument(ctx: Has<'serverEncoding'>): boolean {
-  return ctx.serverEncoding?.value !== undefined
+export function serverKnownArgument(settings: Settings): boolean {
+  return settings.serverEncoding?.value !== undefined
 }
-export function clientUtf8Argument(ctx: Has<'clientEncoding'>): boolean {
-  return ctx.clientEncoding?.value === 'UTF8'
+export function clientUtf8Argument(settings: Settings): boolean {
+  return settings.clientEncoding?.value === 'UTF8'
 }
-export function defaultCollationCArgument(ctx: Has<'defaultCollation'>): boolean {
-  return ctx.defaultCollation?.value === 'C'
+export function defaultCollationCArgument(settings: Settings): boolean {
+  return settings.defaultCollation?.value === 'C'
 }
-export function defaultCtypeArgument(ctx: Has<'defaultCtype'>): number {
-  return place(['C', 'C.UTF-8'], ctx.defaultCtype?.value)
+export function defaultCtypeArgument(settings: Settings): number {
+  return place(['C', 'C.UTF-8'], settings.defaultCtype?.value)
 }
-export function regexRangesArgument(ctx: Has<'regexCharacterProfile'>): string {
-  return rangesText(ctx.regexCharacterProfile)
+export function regexRangesArgument(settings: Settings): string {
+  return rangesText(settings.regexCharacterProfile)
 }
-export function regexCasesArgument(ctx: Has<'regexCharacterProfile'>): string {
-  return casesText(ctx.regexCharacterProfile)
+export function regexCasesArgument(settings: Settings): string {
+  return casesText(settings.regexCharacterProfile)
 }
-export function nativeByteOrderArgument(ctx: Has<'nativeByteOrder'>): number {
-  return place(['little', 'big'], ctx.nativeByteOrder?.value)
+export function nativeByteOrderArgument(settings: Settings): number {
+  return place(['little', 'big'], settings.nativeByteOrder?.value)
 }
-export function identifierLimitArgument(ctx: Has<'maxIdentifierBytes'>): number {
-  return ctx.maxIdentifierBytes?.value ?? -1
+export function identifierLimitArgument(settings: Settings): number {
+  return settings.maxIdentifierBytes?.value ?? -1
 }
 // musl's trigonometry is fdlibm's, so a server whose library is musl has it too.
-export function fdlibmArgument(ctx: Has<'trigonometry' | 'mathLibrary'>): boolean {
-  return ctx.trigonometry?.value === 'fdlibm' || ctx.mathLibrary?.value === 'musl'
+export function fdlibmArgument(settings: Settings): boolean {
+  return settings.trigonometry?.value === 'fdlibm' || settings.mathLibrary?.value === 'musl'
 }
-export function muslArgument(ctx: Has<'mathLibrary'>): boolean {
-  return ctx.mathLibrary?.value === 'musl'
+export function muslArgument(settings: Settings): boolean {
+  return settings.mathLibrary?.value === 'musl'
 }
-export function arrayNullsArgument(ctx: Has<'arrayNulls'>): number {
-  return toggle(ctx.arrayNulls?.value)
+export function arrayNullsArgument(settings: Settings): number {
+  return toggle(settings.arrayNulls?.value)
 }
-export function quoteIdentifiersArgument(ctx: Has<'quoteAllIdentifiers'>): number {
-  return toggle(ctx.quoteAllIdentifiers?.value)
+export function quoteIdentifiersArgument(settings: Settings): number {
+  return toggle(settings.quoteAllIdentifiers?.value)
 }
-export function byteaOutputArgument(ctx: Has<'byteaOutput'>): number {
-  return place(['hex', 'escape'], ctx.byteaOutput?.value)
+export function byteaOutputArgument(settings: Settings): number {
+  return place(['hex', 'escape'], settings.byteaOutput?.value)
 }
-export function zoneAbbreviationsArgument(ctx: Has<'timeZoneAbbreviations'>): boolean {
-  return ctx.timeZoneAbbreviations?.value === 'Default'
+export function zoneAbbreviationsArgument(settings: Settings): boolean {
+  return settings.timeZoneAbbreviations?.value === 'Default'
 }
-export function timeZoneArgument(ctx: Has<'timeZone'>): string {
-  return ctx.timeZone?.value ?? ''
+export function timeZoneArgument(settings: Settings): string {
+  return settings.timeZone?.value ?? ''
 }
-export function intervalStyleArgument(ctx: Has<'intervalStyle'>): number {
+export function intervalStyleArgument(settings: Settings): number {
   return place(
     ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'],
-    ctx.intervalStyle?.value,
+    settings.intervalStyle?.value,
   )
 }
-export function dateOrderArgument(ctx: Has<'dateStyle'>): number {
-  return place(['MDY', 'DMY', 'YMD'], ctx.dateStyle?.value.order)
+export function dateOrderArgument(settings: Settings): number {
+  return place(['MDY', 'DMY', 'YMD'], settings.dateStyle?.value.order)
 }
 // 1 for ISO, 2 and 3 for SQL, 4 and 5 for Postgres, each by whether the day comes first, and 6 for
 // German.
-export function dateOutputArgument(ctx: Has<'dateStyle'>): number {
-  if (ctx.dateStyle === undefined) return 0
-  const { format, order } = ctx.dateStyle.value
+export function dateOutputArgument(settings: Settings): number {
+  if (settings.dateStyle === undefined) return 0
+  const { format, order } = settings.dateStyle.value
   if (format === 'ISO') return 1
   if (format === 'German') return 6
   return (format === 'SQL' ? 2 : 4) + (order === 'DMY' ? 1 : 0)
 }
-export function xmlOptionArgument(ctx: Has<'xmlOption'>): number {
-  return place(['document', 'content'], ctx.xmlOption?.value)
+export function xmlOptionArgument(settings: Settings): number {
+  return place(['document', 'content'], settings.xmlOption?.value)
 }
-export function xmlBinaryArgument(ctx: Has<'xmlBinary'>): number {
-  return place(['hex', 'base64'], ctx.xmlBinary?.value)
+export function xmlBinaryArgument(settings: Settings): number {
+  return place(['hex', 'base64'], settings.xmlBinary?.value)
 }
-export function timeLocaleCArgument(ctx: Has<'timeLocale'>): boolean {
-  return ctx.timeLocale?.value === 'C'
+export function timeLocaleCArgument(settings: Settings): boolean {
+  return settings.timeLocale?.value === 'C'
 }
-export function moneyLocaleCArgument(ctx: Has<'moneyLocale'>): boolean {
-  return ctx.moneyLocale?.value === 'C'
-}
-export function numericLocaleCArgument(ctx: Has<'numericLocale'>): boolean {
-  return ctx.numericLocale?.value === 'C'
-}
-export function moneyDigitsArgument(ctx: Has<'moneyFractionDigits'>): number {
-  return ctx.moneyFractionDigits?.value ?? -1
-}
-export function floatDigitsArgument(ctx: Has<'extraFloatDigits'>): number {
-  return ctx.extraFloatDigits?.value ?? 0
-}
-export function floatDigitsKnownArgument(ctx: Has<'extraFloatDigits'>): boolean {
-  return ctx.extraFloatDigits?.value !== undefined
-}
-export function xpathRecursionArgument(ctx: Has<'xpathRecursionLimit'>): number {
-  return ctx.xpathRecursionLimit?.value ?? 0
-}
-export function xpathPowerBitsArgument(ctx: Has<'xpathPowerOfTenBits'>): string {
-  return powersText(ctx.xpathPowerOfTenBits)
-}
-// A CHECK takes the C locale's money for one of two fractional digits, which is what the server
-// writes under it: with any other count given the locale is not that one, and neither is known.
-export function checkMoneyLocaleCArgument(
-  settings: Has<'moneyLocale' | 'moneyFractionDigits'>,
-): boolean {
+// The C locale's money is one of two fractional digits, which is what the server writes under it:
+// with any other count given the locale is not that one, and neither is known.
+export function moneyLocaleCArgument(settings: Settings): boolean {
   return settings.moneyLocale?.value === 'C' && (settings.moneyFractionDigits?.value ?? 2) === 2
 }
-export function checkMoneyDigitsArgument(
-  settings: Has<'moneyLocale' | 'moneyFractionDigits'>,
-): number {
+export function numericLocaleCArgument(settings: Settings): boolean {
+  return settings.numericLocale?.value === 'C'
+}
+export function moneyDigitsArgument(settings: Settings): number {
   const digits = settings.moneyFractionDigits?.value
   if (settings.moneyLocale?.value === 'C') return digits === undefined || digits === 2 ? 2 : -1
   return digits ?? -1
 }
+export function floatDigitsArgument(settings: Settings): number {
+  return settings.extraFloatDigits?.value ?? 0
+}
+export function floatDigitsKnownArgument(settings: Settings): boolean {
+  return settings.extraFloatDigits?.value !== undefined
+}
+export function xpathRecursionArgument(settings: Settings): number {
+  return settings.xpathRecursionLimit?.value ?? 0
+}
+export function xpathPowerBitsArgument(settings: Settings): string {
+  return powersText(settings.xpathPowerOfTenBits)
+}
 // The encoding text a driver sends is read by: true for UTF8, the name of another one known, and
 // false for one that is not.
-export function serverEncodingArgument(
-  settings: Has<'serverEncoding'>,
-): boolean | 'SQL_ASCII' | 'LATIN1' {
+export function serverEncodingArgument(settings: Settings): boolean | 'SQL_ASCII' | 'LATIN1' {
   const encoding = settings.serverEncoding?.value
   return encoding === 'UTF8' || (encoding ?? false)
 }
 // A name as the server's messages write it: quoted under quote_all_identifiers.
-export function messageName(
-  settings: Has<'quoteAllIdentifiers'>,
-  plain: string,
-  quoted: string,
-): string {
+export function messageName(settings: Settings, plain: string, quoted: string): string {
   return settings.quoteAllIdentifiers?.value ? quoted : plain
 }
 // A check's hint: of its sentences, those its settings leave to say.
 export function checkHint(sentences: readonly (string | false)[]): string {
   return sentences.filter((sentence) => sentence !== false).join(' ')
+}
+/**
+ * Those of the settings named that are not known. The server's trigonometry is also known from its
+ * mathematics library, and its money's fractional digits from its locale.
+ */
+export function absentSettings(
+  settings: Settings,
+  names: readonly Exclude<keyof Settings, 'strict'>[],
+): readonly string[] {
+  return names.filter(
+    (name) =>
+      settings[name] === undefined &&
+      !(name === 'trigonometry' && fdlibmArgument(settings)) &&
+      !(name === 'moneyFractionDigits' && settings.moneyLocale !== undefined),
+  )
 }

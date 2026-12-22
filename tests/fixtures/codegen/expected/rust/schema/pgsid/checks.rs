@@ -833,7 +833,7 @@ fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided
 }
 
 fn part_2(settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(settings, ::pgsid::CheckValue::from(value)), 0)
+    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(settings, ::pgsid::CheckValue::from(value)), 0)
 }
 
 fn part_1(settings: &::pgsid::Settings, value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {

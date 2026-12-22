@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"example.com/stays/generated/go/expressions/days"
 	"example.com/stays/generated/go/queries/stays"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -35,6 +36,17 @@ func outcome(err error) string {
 	panic(err)
 }
 
+// The day the instant falls on by the settings, or what the call panics with.
+func day(settings pgsid.Settings, at pgsid.Timestamptz) (said string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			said = fmt.Sprint(recovered)
+		}
+	}()
+	start, _ := must(days.Day(settings, days.DayParams{At: pgsid.Null[pgsid.Timestamptz]{V: at, Valid: true}})).V.Time()
+	return fmt.Sprint(start.Unix())
+}
+
 func main() {
 	ctx := context.Background()
 	var input struct {
@@ -55,7 +67,7 @@ func main() {
 		must(conn.Exec(ctx, item.Setup))
 		sessions = append(sessions, session{conn, must(pgsid.Connect(ctx, conn, pgsid.Settings{}))})
 	}
-	outcomes := [][]string{}
+	outcomes, starts := [][]string{}, [][]string{}
 	for _, item := range sessions {
 		own := []string{}
 		for _, given := range input.Cases {
@@ -74,6 +86,10 @@ func main() {
 			}
 		}
 		outcomes = append(outcomes, own)
+		at := pgsid.TimestamptzOf(must(time.Parse(time.RFC3339, input.Cases[0].At)))
+		copied, lacking := item.own.Settings(), item.own.Settings()
+		copied.TimeZone.V, lacking.TimeZone = pgsid.MustNewTimeZone("Asia/Kolkata"), pgsid.Null[pgsid.TimeZone]{}
+		starts = append(starts, []string{day(item.own.Settings(), at), day(copied, at), day(lacking, at)})
 	}
-	fmt.Println(string(must(json.Marshal(outcomes))))
+	fmt.Println(string(must(json.Marshal(map[string]any{"outcomes": outcomes, "days": starts}))))
 }

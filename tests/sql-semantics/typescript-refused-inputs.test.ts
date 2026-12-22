@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { malformedInput } from './check-evaluations.js'
-import { typescriptContext } from '../support/expression-contexts.js'
+import { typescriptSettings } from '../support/expression-settings.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
@@ -361,13 +361,13 @@ describe('generated expression functions', () => {
   it('return a parameter no driver sends as a conversion error', async () => {
     const { labelled } = (await import(
       join(root, 'generated/expressions/runtime/values/Labelled.ts')
-    )) as { labelled(context: unknown, params: Record<string, unknown>): Outcome }
+    )) as { labelled(settings: unknown, params: Record<string, unknown>): Outcome }
     const { doubled } = (await import(
       join(root, 'generated/expressions/runtime/values/Doubled.ts')
     )) as { doubled(params: Record<string, unknown>): Outcome }
-    const context = await typescriptContext({})
-    expect(labelled(context, { label: 'a' })).toEqual({ ok: true, value: 'a!' })
-    expect(labelled(context, { label: 'a\ud800' })).toEqual({
+    const known = await typescriptSettings({})
+    expect(labelled(known, { label: 'a' })).toEqual({ ok: true, value: 'a!' })
+    expect(labelled(known, { label: 'a\ud800' })).toEqual({
       ok: false,
       error: expect.objectContaining({
         kind: 'conversion',

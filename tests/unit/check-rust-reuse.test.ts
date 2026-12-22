@@ -114,8 +114,11 @@ it('emits a check once for every preparation reading alike', async () => {
       prepareCheckRustGroupParts([{ expression: check, identity }], under).parts!.evaluatorItems
     const first = prepare(expression)
     expect(prepare(structuredClone(expression))[0]).toBe(first[0])
-    // Another context, or another identity, is another emission, printed alike here.
-    const other = prepare(expression, {})
+    // The settings are read when a check runs, so a context that differs in them is the same
+    // emission. One that chooses another lowering, or another identity, is another, printed alike
+    // here.
+    expect(prepare(expression, { timeZone: 'UTC' })[0]).toBe(first[0])
+    const other = prepare(expression, { rowOrder: 'sorted' })
     expect(other[0]).not.toBe(first[0])
     expect(other).toEqual(first)
     const renamed = prepareCheckRustGroupParts(

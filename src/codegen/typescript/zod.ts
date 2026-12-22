@@ -10,7 +10,7 @@ import { encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
-import { typescriptSettingsImport, typescriptSettingsRead } from './setting-parameter.js'
+import { typescriptSettingsImport, typescriptSettingsType } from './setting-parameter.js'
 
 // zod v4 schemas for each table's select, insert and update shapes. Fields take exactly the values
 // the generated queries send: booleans, safe integers, bigints, text without a lone surrogate,
@@ -372,7 +372,7 @@ export function renderTypescriptZodSchemas(input: {
                     undefined,
                     'settings',
                     undefined,
-                    typescriptSettingsRead(reads),
+                    typescriptSettingsType(),
                   ),
                 ]
               : []),

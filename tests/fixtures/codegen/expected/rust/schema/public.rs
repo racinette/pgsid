@@ -152,7 +152,7 @@ impl postgres_types::ToSql for DefaultEventId {
 
 impl DefaultEventId {
     pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
-        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.default_event_id", "NOT NULL", "value", ::pgsid::check_settings::message_name(settings, "domain default_event_id does not allow null values", "domain \"default_event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.default_event_id", "NOT NULL", "value", ::pgsid::setting_arguments::message_name(settings, "domain default_event_id does not allow null values", "domain \"default_event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
@@ -180,7 +180,7 @@ impl DefaultEventId {
 
     /// The first CHECK of the domain the value fails, as the server would report it.
     pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        ::pgsid::validate_domain_checks(::pgsid::check_settings::message_name(settings, "default_event_id", "\"default_event_id\""), self.evaluate_checks(settings))
+        ::pgsid::validate_domain_checks(::pgsid::setting_arguments::message_name(settings, "default_event_id", "\"default_event_id\""), self.evaluate_checks(settings))
     }
 }
 
@@ -217,7 +217,7 @@ impl postgres_types::ToSql for EventId {
 
 impl EventId {
     pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
-        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", ::pgsid::check_settings::message_name(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", ::pgsid::setting_arguments::message_name(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
@@ -245,7 +245,7 @@ impl EventId {
 
     /// The first CHECK of the domain the value fails, as the server would report it.
     pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        ::pgsid::validate_domain_checks(::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), self.evaluate_checks(settings))
+        ::pgsid::validate_domain_checks(::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), self.evaluate_checks(settings))
     }
 }
 
@@ -321,7 +321,7 @@ impl EventsCheckInput {
     }
 
     fn domain_checks(&self, settings: &::pgsid::Settings, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
-        vec![("id", ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), EventId::check_constraints(settings, self.id.as_ref())), ("default_id", ::pgsid::check_settings::message_name(settings, "default_event_id", "\"default_event_id\""), DefaultEventId::check_constraints(settings, self.default_id.as_ref()))]
+        vec![("id", ::pgsid::setting_arguments::message_name(settings, "event_id", "\"event_id\""), EventId::check_constraints(settings, self.id.as_ref())), ("default_id", ::pgsid::setting_arguments::message_name(settings, "default_event_id", "\"default_event_id\""), DefaultEventId::check_constraints(settings, self.default_id.as_ref()))]
     }
 
     fn row(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
@@ -334,7 +334,7 @@ impl EventsCheckInput {
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.payload, "public.events", "payload", || {
-            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::check_settings::server_utf8(settings)));
+            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::setting_arguments::server_utf8(settings)));
             super::pgsid::checks::latin1_text_fault(settings, &self.payload, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
@@ -342,7 +342,7 @@ impl EventsCheckInput {
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.audit, "public.events", "audit", || {
-            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::check_settings::server_utf8(settings)));
+            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::setting_arguments::server_utf8(settings)));
             super::pgsid::checks::latin1_text_fault(settings, &self.audit, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),

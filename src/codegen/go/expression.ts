@@ -22,12 +22,14 @@ import {
 } from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
 import {
-  contextSettings,
   settingConstant,
   settingNames,
+  settingsReadBy,
+  settingsWaitedOn,
   type SettingName,
 } from '../shared/check-settings.js'
 import { settingFields } from '../shared/settings.js'
+import { goSettingArgument, goSettings, goSettingsParameter } from './setting-parameter.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import {
@@ -79,19 +81,6 @@ export interface GoExpressionPackage {
   failures: ReadonlyMap<string, readonly string[]>
   diagnostics: readonly GoExpressionDiagnostic[]
 }
-
-// The runtime package's reader of a setting from a context, as the evaluator takes it.
-const goSettingArgument = (name: SettingName): string =>
-  `${name
-    .split('_')
-    .map((word) =>
-      word === 'utf8' || word === 'xml'
-        ? word.toUpperCase()
-        : word === 'xpath'
-          ? 'XPath'
-          : word[0]!.toUpperCase() + word.slice(1),
-    )
-    .join('')}Argument`
 
 // A parameter reaches the evaluator as the text pgx would send for it, and the value comes back as
 // the text the server would send, which pgx reads into the type a query would scan. The type map
@@ -153,9 +142,9 @@ func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
 	return value, nil
 }
 // The text of the value of the expression named. A value the evaluator does not answer panics,
-// saying why and naming the settings it waits on, where the evaluation tells them through the
-// requirement code given.
-func expressionText(name string, value checkruntime.TextValue, requirement func() int) (*string, pgsid.ExpressionFailure) {
+// saying why and naming the settings it waits on: those the evaluation tells through the
+// requirement code given, or where it tells none, the absent ones among those it reads.
+func expressionText(name string, value checkruntime.TextValue, requirement func() int, absent func() []string) (*string, pgsid.ExpressionFailure) {
 	switch value.Kind {
 	case checkruntime.TextValueValue:
 		return &value.Value, nil
@@ -180,6 +169,9 @@ func expressionText(name string, value checkruntime.TextValue, requirement func(
 		if wait.Kind == checkruntime.TextValueValue {
 			settings = append(settings, wait.Value[strings.LastIndexByte(wait.Value, '.')+1:])
 		}
+	}
+	if len(settings) == 0 && absent != nil {
+		settings = absent()
 	}
 	why := "The value depends on the database or the session."
 	if description := checkruntime.CheckRequirementMessage(reason); description.Kind == checkruntime.TextValueValue {
@@ -585,6 +577,7 @@ export function renderGoExpressionPackage(
         converted: textReadsEncoding(field.oid, types),
       }
     })
+    const converted = new Set(inputNames.filter((_, position) => inputs[position]!.converted))
     // The settings the evaluation reads: those of the entries and, where a parameter's text can
     // hold a character other than an ASCII one, those its conversion reads.
     const settingsRead = settingNames.filter(
@@ -617,14 +610,19 @@ export function renderGoExpressionPackage(
         ],
       )
     // An entry's text, and where its value can name settings it waits on, the function giving the
-    // requirement code that names them.
+    // requirement code that names them; and the one giving the absent ones among those the entry
+    // and its inputs' conversions read.
     const textOf = (called: {
       entryName: string
       requirementEntryName?: string
       inputs: readonly { name: string }[]
       settings: readonly SettingName[]
-    }): GoExpression =>
-      go.call(id('expressionText'), [
+    }): GoExpression => {
+      const read = settingsWaitedOn([
+        ...called.settings,
+        ...(called.inputs.some(({ name }) => converted.has(name)) ? conversion.settings : []),
+      ])
+      return go.call(id('expressionText'), [
         go.string(analysis.query.name),
         entryCall(called.entryName, called),
         called.requirementEntryName === undefined
@@ -635,7 +633,23 @@ export function renderGoExpressionPackage(
               results: [{ type: id('int') }],
               body: [go.return(entryCall(called.requirementEntryName, called))],
             },
+        read.length === 0
+          ? id('nil')
+          : {
+              kind: 'function-literal',
+              parameters: [],
+              results: [{ type: go.slice(id('string')) }],
+              body: [
+                go.return(
+                  go.call(go.selector(id('pgsid'), 'AbsentSettings'), [
+                    goSettings(),
+                    ...read.map(go.string),
+                  ]),
+                ),
+              ],
+            },
       ])
+    }
     const text = id('text')
     const reader = `read${name}`
     const scan = (target: GoExpression): GoStatement =>
@@ -662,10 +676,7 @@ export function renderGoExpressionPackage(
       ])
     const body: GoStatement[] = [
       ...settingsRead.map((setting) =>
-        go.assign(
-          [id(settingConstant(setting))],
-          [go.call(go.selector(id('pgsid'), goSettingArgument(setting)), [id('ctx')])],
-        ),
+        go.assign([id(settingConstant(setting))], [goSettingArgument(setting)]),
       ),
       go.variable('rawErr', go.selector(id('pgsid'), 'ExpressionFailure')),
       ...inputs.flatMap(({ field, variable, received, converted }) => {
@@ -776,21 +787,6 @@ export function renderGoExpressionPackage(
       go.return(),
     ]
     const declarations: GoDeclaration[] = [
-      ...(settingsRead.length
-        ? [
-            go.type(
-              `${name}Context`,
-              go.interface(
-                contextSettings(settingsRead).map((setting) => ({
-                  type: go.selector(
-                    id('pgsid'),
-                    `Has${settingFields.find((item) => item.name === setting)!.go}`,
-                  ),
-                })),
-              ),
-            ),
-          ]
-        : []),
       go.type(
         `${name}Params`,
         go.struct(
@@ -814,7 +810,7 @@ export function renderGoExpressionPackage(
       go.function(
         name,
         [
-          ...(settingsRead.length ? [{ names: ['ctx'], type: id(`${name}Context`) }] : []),
+          ...(settingsRead.length ? [goSettingsParameter()] : []),
           { names: ['params'], type: id(`${name}Params`) },
         ],
         fallible
@@ -824,6 +820,13 @@ export function renderGoExpressionPackage(
             ]
           : [{ names: ['value'], type: result }],
         body,
+        undefined,
+        undefined,
+        settingsRead.length
+          ? `${name} reads the settings ${settingsReadBy(settingsRead)
+              .map((setting) => settingFields.find((item) => item.name === setting)!.go)
+              .join(', ')}.`
+          : undefined,
       ),
       go.function(
         reader,

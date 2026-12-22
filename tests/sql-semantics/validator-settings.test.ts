@@ -100,7 +100,7 @@ it('take the settings only where a check reads one, in TypeScript', async () => 
   await writeFile(
     join(root, 'usage.ts'),
     `import { pg } from '@pgsid/runtime'
-import type { Settings } from '@pgsid/runtime/context'
+import type { Settings } from '@pgsid/runtime/settings'
 import * as checks from './generated/schema/public/checks.js'
 import type { Late, Positive } from './generated/schema/public/domains.js'
 const n = (value: number) => pg.int4.must(value).value

@@ -3,13 +3,9 @@
 include!("values.rs");
 include!("evaluator-values.rs");
 
-/// The settings of a context as the evaluator takes them, for generated code.
+/// Settings as the evaluator takes them, for generated code.
 #[doc(hidden)]
 pub mod setting_arguments;
-
-/// Settings that may lack one, as the evaluator takes them, for generated CHECKs.
-#[doc(hidden)]
-pub mod check_settings;
 
 /// The CHECK evaluator, for generated code.
 #[doc(hidden)]

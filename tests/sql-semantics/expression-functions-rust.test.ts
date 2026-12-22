@@ -8,7 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
-import { pgliteSettings, rustContext } from '../support/expression-contexts.js'
+import { pgliteSettings, rustSettings } from '../support/expression-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // Every expression is generated twice: as an expression function, and as a query tokio-postgres
@@ -608,7 +608,7 @@ const cases: [string, Parameter[]][] = [
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
 const undecided: [string, Parameter[]][] = [['Ratio', ['NaN', '1']]]
-// Values the settings of the context decide: the collation, the character type and the XML option,
+// Values the settings decide: the collation, the character type and the XML option,
 // which reads XML that is content but no document, or neither.
 cases.push(
   ['Ordered', ['a', 'b']],
@@ -703,8 +703,8 @@ sql:
       new RegExp(`pub fn ${snake(name)}\\([^{]*\\) -> ::core::result::Result<`, 'u').test(
         generatedRust,
       )
-    const takesContext = (name: string) =>
-      new RegExp(`pub fn ${snake(name)}\\(ctx: `, 'u').test(generatedRust)
+    const takesSettings = (name: string) =>
+      new RegExp(`pub fn ${snake(name)}\\(settings: `, 'u').test(generatedRust)
     const block = (name: string, parameters: Parameter[], check: string): string => {
       const shape = shapes.get(name)!
       const fields = shape.fields.map((field, index) => {
@@ -716,7 +716,7 @@ sql:
         return `${snake(field)}: ${value}`
       })
       const params = fields.length ? `e::${name}Params { ${fields.join(', ')} }` : null
-      const given = [takesContext(name) ? '&ctx' : null, params ? '&params' : null]
+      const given = [takesSettings(name) ? '&settings' : null, params ? '&params' : null]
       const rawCall = `e::${snake(name)}(${given.filter(Boolean).join(', ')})`
       const call = isRustFallible(name)
         ? `${rawCall}.map_err(ExpressionError::from)`
@@ -826,7 +826,7 @@ async fn main() {
     // A generated function holds for every argument, so it takes the plan made without the
     // arguments' values: the server's generic plan, where a parameter is never a constant.
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();
-    let ctx = ${rustContext(settings)};
+    let settings = ${rustSettings(settings)};
     let mut failures = Vec::new();
     let mut outcomes = [0u32; 3];
     // Check narrowed Rust return types directly: infallible positive + closed per-code QuotientError.

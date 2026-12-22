@@ -15,47 +15,46 @@ export const loweringChoices = ({ rowOrder }: CheckExecutionContext): LoweringCh
 
 export type SettingArgument = boolean | number | string
 
+type Setting = Exclude<keyof CheckExecutionContext, 'rowOrder'>
+
 type SettingParameter = {
   readonly type: 'bool' | 'i32' | '&str'
-  // The setting whose value the argument is made from.
-  readonly setting: Exclude<keyof CheckExecutionContext, 'rowOrder'>
+  // The settings whose values the argument is made from, its own first.
+  readonly settings: readonly Setting[]
   readonly unknown: SettingArgument
   readonly argument: (settings: CheckExecutionContext) => SettingArgument
 }
 
 const flag = (
-  setting: SettingParameter['setting'],
+  settings: Setting | readonly Setting[],
   argument: (settings: CheckExecutionContext) => boolean,
-): SettingParameter => ({ type: 'bool', setting, unknown: false, argument })
+): SettingParameter => ({ type: 'bool', settings: [settings].flat(), unknown: false, argument })
 
 // The place of the setting's value among those it can have, counted from one.
-const choice = (
-  setting: SettingParameter['setting'],
-  values: readonly unknown[],
-): SettingParameter => ({
+const choice = (setting: Setting, values: readonly unknown[]): SettingParameter => ({
   type: 'i32',
-  setting,
+  settings: [setting],
   unknown: 0,
   argument: (settings) => values.indexOf(settings[setting]) + 1,
 })
 
 const count = (
-  setting: SettingParameter['setting'],
+  settings: Setting | readonly Setting[],
   unknown: number,
   argument: (settings: CheckExecutionContext) => number | undefined,
 ): SettingParameter => ({
   type: 'i32',
-  setting,
+  settings: [settings].flat(),
   unknown,
   argument: (settings) => argument(settings) ?? unknown,
 })
 
 const text = (
-  setting: SettingParameter['setting'],
+  setting: Setting,
   argument: (settings: CheckExecutionContext) => string | undefined,
 ): SettingParameter => ({
   type: '&str',
-  setting,
+  settings: [setting],
   unknown: '',
   argument: (settings) => argument(settings) ?? '',
 })
@@ -93,7 +92,7 @@ const parameters = {
   identifier_limit: count('maxIdentifierBytes', -1, (settings) => settings.maxIdentifierBytes),
   // musl's trigonometry is fdlibm's, so a server whose library is musl has it too.
   fdlibm: flag(
-    'trigonometry',
+    ['trigonometry', 'mathLibrary'],
     (settings) => settings.trigonometry === 'fdlibm' || settings.mathLibrary === 'musl',
   ),
   musl: flag('mathLibrary', (settings) => settings.mathLibrary === 'musl'),
@@ -125,9 +124,9 @@ const parameters = {
   xml_option: choice('xmlOption', ['document', 'content']),
   xml_binary: choice('xmlBinary', ['hex', 'base64']),
   time_locale_c: flag('timeLocale', (settings) => settings.timeLocale === 'C'),
-  money_locale_c: flag('moneyLocale', moneyTextCLocale),
+  money_locale_c: flag(['moneyLocale', 'moneyFractionDigits'], moneyTextCLocale),
   numeric_locale_c: flag('numericLocale', (settings) => settings.numericLocale === 'C'),
-  money_digits: count('moneyFractionDigits', -1, moneyContextFractionDigits),
+  money_digits: count(['moneyFractionDigits', 'moneyLocale'], -1, moneyContextFractionDigits),
   float_digits: count('extraFloatDigits', 0, (settings) => settings.extraFloatDigits),
   float_digits_known: flag(
     'extraFloatDigits',
@@ -156,12 +155,19 @@ export const rangeComparisonSettings = ['default_collation_c', 'server_utf8'] as
 
 export const settingParameter = (name: SettingName): SettingParameter => parameters[name]
 
-// The settings of a context that the parameters are made from, each once.
-export const contextSettings = (
-  names: readonly SettingName[],
-): readonly SettingParameter['setting'][] => [
+// The setting of each parameter, each once: what an answer left open by the parameter waits on.
+export const settingsWaitedOn = (names: readonly SettingName[]): readonly Setting[] => [
   ...new Set(
-    settingNames.flatMap((name) => (names.includes(name) ? [parameters[name].setting] : [])),
+    settingNames.flatMap((name) =>
+      names.includes(name) ? settingParameter(name).settings.slice(0, 1) : [],
+    ),
+  ),
+]
+
+// The settings that the parameters are made from, each once.
+export const settingsReadBy = (names: readonly SettingName[]): readonly Setting[] => [
+  ...new Set(
+    settingNames.flatMap((name) => (names.includes(name) ? settingParameter(name).settings : [])),
   ),
 ]
 

@@ -41,7 +41,7 @@ import {
   UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
-import { rustSettings, rustSettingsParameter } from './setting-parameter.js'
+import { rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
 import { rustSettingsItems, rustVersionAssertion } from './settings.js'
 import { generatorVersion } from '../shared/generator-version.js'
@@ -1284,6 +1284,7 @@ function parameterReaders(
     )
     const value = read(input, input.rustType)
     const taken = element ? rust.path('N') : parameterType
+    const decided = value ? fault(input, input.rustType, rust.ident('reading')) : null
     return [
       {
         kind: 'fn',
@@ -1298,7 +1299,7 @@ function parameterReaders(
             }
           : {}),
         parameters: [
-          rustSettingsParameter(value ? rustSettings() : null),
+          rustSettingsParameter([value, decided]),
           {
             pattern: rust.binding('parameter'),
             type: rust.ref(rust.path('str'), 'static'),
@@ -1318,15 +1319,13 @@ function parameterReaders(
               {
                 kind: 'closure',
                 parameters: [],
-                body: value
-                  ? {
-                      kind: 'block',
-                      statements: [
-                        rust.let('reading', value),
-                        rust.return(fault(input, input.rustType, rust.ident('reading'))),
-                      ],
-                    }
-                  : rust.call(rust.stdValue('Some'), checksExpression('Fault', 'Unsupported')),
+                body:
+                  value && decided
+                    ? {
+                        kind: 'block',
+                        statements: [rust.let('reading', value), rust.return(decided)],
+                      }
+                    : rust.call(rust.stdValue('Some'), checksExpression('Fault', 'Unsupported')),
               },
             ),
           ),

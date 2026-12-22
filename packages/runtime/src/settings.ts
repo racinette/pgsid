@@ -1,6 +1,6 @@
 // The facts of a database and its sessions that a value's reading or a function's answer can turn
-// on. Each is a type of its own, and a function that depends on one takes it as an argument, so
-// that a setting cannot be left out or given in another's place. A connection keeps
+// on. Each is a type of its own, so that a setting cannot be given in another's place, and a function
+// that reads any takes `Settings`, which holds those that are known. A connection keeps
 // those its server reported and the application gave; a project's generated settings module holds
 // those the project declares, as constants.
 
@@ -279,3 +279,37 @@ export const xpathPowerOfTenBits = constructor(
 
 export type ClientEncoding = Setting<'clientEncoding', 'UTF8'>
 export const clientEncoding = oneOf('clientEncoding', ['UTF8'])
+
+/**
+ * What is known of a server: any of the settings, and whether one that neither the application nor
+ * the server gives fails the connection, which only connecting reads. A setting that is absent is
+ * not known, which leaves unanswered what turns on it.
+ */
+export interface Settings {
+  readonly serverEncoding?: ServerEncoding | undefined
+  readonly clientEncoding?: ClientEncoding | undefined
+  readonly defaultCollation?: DefaultCollation | undefined
+  readonly defaultCtype?: DefaultCtype | undefined
+  readonly regexCharacterProfile?: RegexCharacterProfile | undefined
+  readonly nativeByteOrder?: NativeByteOrder | undefined
+  readonly maxIdentifierBytes?: MaxIdentifierBytes | undefined
+  readonly trigonometry?: Trigonometry | undefined
+  readonly mathLibrary?: MathLibrary | undefined
+  readonly arrayNulls?: ArrayNulls | undefined
+  readonly quoteAllIdentifiers?: QuoteAllIdentifiers | undefined
+  readonly byteaOutput?: ByteaOutput | undefined
+  readonly timeZoneAbbreviations?: TimeZoneAbbreviations | undefined
+  readonly timeZone?: TimeZone | undefined
+  readonly intervalStyle?: IntervalStyle | undefined
+  readonly dateStyle?: DateStyle | undefined
+  readonly xmlOption?: XmlOption | undefined
+  readonly xmlBinary?: XmlBinary | undefined
+  readonly timeLocale?: TimeLocale | undefined
+  readonly moneyLocale?: MoneyLocale | undefined
+  readonly numericLocale?: NumericLocale | undefined
+  readonly moneyFractionDigits?: MoneyFractionDigits | undefined
+  readonly extraFloatDigits?: ExtraFloatDigits | undefined
+  readonly xpathRecursionLimit?: XpathRecursionLimit | undefined
+  readonly xpathPowerOfTenBits?: XpathPowerOfTenBits | undefined
+  readonly strict?: boolean | undefined
+}

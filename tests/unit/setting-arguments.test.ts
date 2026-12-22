@@ -11,7 +11,12 @@ import { goSettingArgument } from '../../src/codegen/go/setting-parameter.js'
 import { printRustItems, rust } from '../../src/codegen/rust/ast.js'
 import { rustSettingRead } from '../../src/codegen/rust/setting-parameter.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
-import { settingArguments, settingNames } from '../../src/codegen/shared/check-settings.js'
+import {
+  settingArguments,
+  settingNames,
+  settingsWaitedOn,
+} from '../../src/codegen/shared/check-settings.js'
+import { settingFields } from '../../src/codegen/shared/settings.js'
 import { checksSettingReaders } from '../../src/codegen/typescript/setting-parameter.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { goDeclared, rustDeclaration, settingsOf } from '../support/declared-settings.js'
@@ -200,3 +205,16 @@ fn main() {
     await rm(root, { recursive: true, force: true })
   }
 }, 600_000)
+
+it('names the settings asked that are absent, in TypeScript', () => {
+  const names = settingsWaitedOn(settingNames)
+  expect([...names].sort()).toEqual(settingFields.map((field) => field.name).sort())
+  expect(readers.absentSettings({}, names)).toEqual(names)
+  const every = settingsOf(contexts[1])
+  expect(readers.absentSettings(every, names)).toEqual([])
+  for (const name of names)
+    expect(readers.absentSettings({ ...every, [name]: undefined }, names), name).toEqual(
+      // The library says what the trigonometry is, and the locale how many digits money has.
+      name === 'trigonometry' || name === 'moneyFractionDigits' ? [] : [name],
+    )
+})

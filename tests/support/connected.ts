@@ -1,5 +1,5 @@
 import type * as connection from '../../packages/runtime/src/connection.js'
-import type { Settings } from '../../packages/runtime/src/context.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
 import type { Queryable } from '../../packages/runtime/src/queryable.js'
 import { typescriptRuntimeModule } from './typescript-runtime.js'
 

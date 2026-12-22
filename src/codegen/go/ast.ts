@@ -63,6 +63,7 @@ export type GoDeclaration =
   | {
       kind: 'function'
       name: string
+      doc?: string
       typeParams?: GoField[]
       receiver?: GoField[]
       parameters: GoField[]
@@ -196,9 +197,11 @@ export const go = {
     body: GoStatement[],
     receiver?: GoField[],
     typeParams?: GoField[],
+    doc?: string,
   ): GoDeclaration => ({
     kind: 'function',
     name,
+    ...(doc ? { doc } : {}),
     parameters,
     results,
     body,

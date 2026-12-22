@@ -117,9 +117,7 @@ describe('Go codegen target', () => {
     const support = target.renderSupport!()
     expect(support.diagnostics).toEqual([])
     expect(support.artifacts[0]?.path).toBe('/workspace/internal/queries/pgsid/pgx/db.go')
-    expect(support.artifacts[0]?.content).toContain(
-      'QueryRow(ctx context.Context, sql string, args ...any) pgx.Row',
-    )
+    expect(support.artifacts[0]?.content).toContain('type DBTX = pgsid.DBTX')
     expect(target.renderSchema).toBeUndefined()
   })
 

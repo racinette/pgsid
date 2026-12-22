@@ -1,5 +1,4 @@
 import { connectionSettingsQuery } from './connection-query.js'
-import type { PgContext, Settings } from './context.js'
 import { collation, type Collation } from './pg/collation.js'
 import {
   queryResult,
@@ -9,8 +8,10 @@ import {
   type SqlError,
 } from './queryable.js'
 import * as settings from './settings.js'
+import type { Settings } from './settings.js'
 
-type SettingName = keyof PgContext
+type SettingName = Exclude<keyof Settings, 'strict'>
+type SettingOf<Name extends SettingName> = NonNullable<Settings[Name]>
 
 /** A setting neither the application nor the server gives, and why. */
 export type SettingGap = { readonly setting: SettingName; readonly reason: string }
@@ -113,9 +114,9 @@ export async function connect(
 type Reader<Name extends SettingName> = {
   // The setting of the text the server's answer has for it, or nothing where it is no value the
   // setting can have.
-  readonly read: (text: string) => PgContext[Name] | undefined
+  readonly read: (text: string) => SettingOf<Name> | undefined
   // The text the server's answer has where the server has the setting.
-  readonly text: (setting: PgContext[Name]) => string
+  readonly text: (setting: SettingOf<Name>) => string
 }
 
 const reader = <Value>(
@@ -188,12 +189,12 @@ export function connectionSettings(
   { readonly settings: Settings; readonly gaps: readonly SettingGap[] },
   ConnectionSettingsError
 > {
-  const known: { -readonly [Name in SettingName]?: PgContext[Name] } = {}
+  const known: { -readonly [Name in SettingName]?: SettingOf<Name> } = {}
   const gaps: SettingGap[] = []
   const contradictions: SettingContradiction[] = []
   const take = <Name extends SettingName>(setting: Name, server: string | null): void => {
     const { read, text } = readers[setting] as Reader<Name>
-    const own = given[setting] as PgContext[Name] | undefined
+    const own = given[setting] as SettingOf<Name> | undefined
     if (own !== undefined) {
       if (own?.name !== setting)
         throw new TypeError(`pgsid: the settings' ${setting} must be that setting's value`)

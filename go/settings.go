@@ -7,8 +7,8 @@ import (
 )
 
 // The facts of a database and its sessions that a value's reading or a function's answer can turn
-// on. Each is a type of its own, and a function that depends on one takes it as an argument, so
-// that a setting cannot be left out or given in another's place. A connection keeps
+// on. Each is a type of its own, so that a setting cannot be given in another's place, and a function
+// that reads any takes Settings, which holds those that are known. A connection keeps
 // those its server reported and the application gave; a project's generated settings package holds
 // those the project declares, as constants.
 
@@ -746,3 +746,36 @@ func (value XPathPowerOfTenBits) Valid() bool { return len(value.words) > 0 }
 
 // Words is a copy of the words.
 func (value XPathPowerOfTenBits) Words() []uint64 { return slices.Clone(value.words) }
+
+// Settings is what is known of a server: any of the settings, and whether one that neither the
+// application nor the server gives fails the connection, which only connecting reads. A setting
+// that is absent, or holds no value it can have, is not known, which leaves unanswered what turns
+// on it.
+type Settings struct {
+	ServerEncoding        Null[ServerEncoding]
+	ClientEncoding        Null[ClientEncoding]
+	DefaultCollation      Null[DefaultCollation]
+	DefaultCtype          Null[DefaultCtype]
+	RegexCharacterProfile Null[RegexCharacterProfile]
+	NativeByteOrder       Null[NativeByteOrder]
+	MaxIdentifierBytes    Null[MaxIdentifierBytes]
+	Trigonometry          Null[Trigonometry]
+	MathLibrary           Null[MathLibrary]
+	ArrayNulls            Null[ArrayNulls]
+	QuoteAllIdentifiers   Null[QuoteAllIdentifiers]
+	ByteaOutput           Null[ByteaOutput]
+	TimeZoneAbbreviations Null[TimeZoneAbbreviations]
+	TimeZone              Null[TimeZone]
+	IntervalStyle         Null[IntervalStyle]
+	DateStyle             Null[DateStyle]
+	XMLOption             Null[XMLOption]
+	XMLBinary             Null[XMLBinary]
+	TimeLocale            Null[TimeLocale]
+	MoneyLocale           Null[MoneyLocale]
+	NumericLocale         Null[NumericLocale]
+	MoneyFractionDigits   Null[MoneyFractionDigits]
+	ExtraFloatDigits      Null[ExtraFloatDigits]
+	XPathRecursionLimit   Null[XPathRecursionLimit]
+	XPathPowerOfTenBits   Null[XPathPowerOfTenBits]
+	Strict                bool
+}

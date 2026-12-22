@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
-import { typescriptContext } from '../support/expression-contexts.js'
+import { typescriptSettings } from '../support/expression-settings.js'
 import { acceptedNumeric } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -123,15 +123,15 @@ it('writes one support directory per runtime output root, shared by its query an
   // Same-named expressions of two files keep entries of their own.
   expect(declared.filter((name) => /ExpressionsFirstShout/u.test(name)).length).toBeGreaterThan(0)
   expect(declared.filter((name) => /ExpressionsSecondShout/u.test(name)).length).toBeGreaterThan(0)
-  const context = await typescriptContext({})
+  const known = await typescriptSettings({})
   for (const file of ['first', 'second']) {
     const { shout } = (await import(join(root, `generated/runtime/${file}/Shout.ts`))) as {
       shout(
-        context: unknown,
+        settings: unknown,
         params: { value: string },
       ): { ok: true; value: string | null } | { ok: false }
     }
-    expect(shout(context, { value: 'a' }), file).toEqual({ ok: true, value: `a${file}` })
+    expect(shout(known, { value: 'a' }), file).toEqual({ ok: true, value: `a${file}` })
   }
   // The evaluations call the package's evaluator, by the modules that hold what they call.
   expect(checks).toContain('from "@pgsid/runtime/internal/evaluator/checkruntime/values"')

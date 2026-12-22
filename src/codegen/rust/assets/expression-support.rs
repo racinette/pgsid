@@ -26,9 +26,9 @@ fn expression_text(name: &str, value: &(dyn postgres_types::ToSql + Sync), ty: &
 }
 
 // The value of the expression named. A value the evaluator does not answer panics, saying why and
-// naming the settings it waits on, where the evaluation tells them through the requirement code
-// given.
-fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_types::Type, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<V, ExpressionError> {
+// naming the settings it waits on: those the evaluation tells through the requirement code given,
+// or where it tells none, the absent ones among those it reads.
+fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_types::Type, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32, absent: impl FnOnce() -> Vec<&'static str>) -> Result<V, ExpressionError> {
     let raw: Option<Vec<u8>> = match value {
         ::pgsid::evaluator::checkruntime::ByteaValue::Value(bytes) => Some(bytes),
         ::pgsid::evaluator::checkruntime::ByteaValue::Null => None,
@@ -54,7 +54,10 @@ fn expression_value<V: postgres_types::FromSqlOwned>(name: &str, ty: &postgres_t
                     _ => None,
                 })
                 .collect();
-            let settings: Vec<&str> = waits.iter().filter_map(|key| key.rsplit('.').next()).collect();
+            let mut settings: Vec<&str> = waits.iter().filter_map(|key| key.rsplit('.').next()).collect();
+            if settings.is_empty() {
+                settings = absent();
+            }
             match ::pgsid::evaluator::checkruntime::check_requirement_message(reason) {
                 ::pgsid::evaluator::checkruntime::TextValue::Value(message) => ::pgsid::unanswered(name, message.trim_end(), &settings, None),
                 _ => ::pgsid::unanswered(name, "The value depends on the database or the session.", &settings, None),
@@ -76,6 +79,6 @@ fn expression_message(error: ::pgsid::evaluator::checkruntime::SqlError) -> Stri
     ::pgsid::evaluator::checkruntime::sql_error_message(error).message.to_owned()
 }
 
-fn expression_read(name: &str, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<(), ExpressionError> {
-    expression_value::<Option<Vec<u8>>>(name, &postgres_types::Type::BYTEA, value, requirement).map(|_| ())
+fn expression_read(name: &str, value: ::pgsid::evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32, absent: impl FnOnce() -> Vec<&'static str>) -> Result<(), ExpressionError> {
+    expression_value::<Option<Vec<u8>>>(name, &postgres_types::Type::BYTEA, value, requirement, absent).map(|_| ())
 }

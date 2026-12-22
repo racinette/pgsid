@@ -6,7 +6,7 @@ import { rustRuntime } from './type-mapping.js'
 // The settings generated checks read when they run, from the parameter that passes them on.
 
 const parameterName = 'settings'
-const readersModule = 'check_settings'
+const readersModule = 'setting_arguments'
 
 const settingsType = rust.ref(rust.path(...rustRuntime, 'Settings'))
 

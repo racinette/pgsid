@@ -1834,7 +1834,7 @@ func evaluateBillingEventsConstraints(settings pgsid.Settings, row billingEvents
 	var unreadChecks []checkEvaluation
 	if row.State.set {
 		fault := func() *checkReadFault {
-			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.CheckClientUTF8Argument(settings), []string{"pending", "paid"}))
+			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.ClientUTF8Argument(settings), []string{"pending", "paid"}))
 			return fault
 		}()
 		if fault != nil {

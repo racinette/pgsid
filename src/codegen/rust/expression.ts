@@ -64,14 +64,15 @@ import {
   rangeTypeProfile,
 } from '../../sql-semantics/range-profiles.js'
 import {
-  contextSettings,
   rangeComparisonSettings,
   settingBinding,
   settingNames,
-  settingParameter,
+  settingsReadBy,
+  settingsWaitedOn,
   type SettingName,
 } from '../shared/check-settings.js'
 import { settingFields } from '../shared/settings.js'
+import { rustSettingRead, rustSettings, rustSettingsParameter } from './setting-parameter.js'
 import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
 import { rangeConstruction, rangeSupport } from './check-containers.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
@@ -218,13 +219,12 @@ export function renderRustExpressionModule(
     modules: config.sql.codegen?.rust?.schema?.names ?? {},
   }
   const described = new Map<number, DescribedType>()
-  // The settings the function being written reads from its context.
+  // The settings the function being written reads.
   const settingsRead = new Set<SettingName>()
   const settingArgument = (name: SettingName): RustExpression => {
     if (name === 'client_utf8') return rust.bool(driverClientUtf8)
     settingsRead.add(name)
-    const binding = rust.ident(settingBinding(name))
-    return settingParameter(name).type === '&str' ? rust.ref_(binding) : binding
+    return rust.ident(settingBinding(name))
   }
   const readerContext: ReaderContext = {
     described,
@@ -410,7 +410,25 @@ export function renderRustExpressionModule(
     }
     // An entry's value and, called only for a value the database decides, the requirement code
     // naming the settings it waits on, where the entry's value can name any; the value takes
-    // copies of the inputs the requirement's entry is then given.
+    // copies of the inputs the requirement's entry is then given. And the absent ones among the
+    // settings the entry and the parameters' reading read.
+    const parameterSettings = [...settingsRead]
+    const absentSettings = (settings: readonly SettingName[]): RustExpression => {
+      const read = settingsWaitedOn([
+        ...settings.filter((setting) => setting !== 'client_utf8'),
+        ...parameterSettings,
+      ])
+      if (!read.length) return rust.stdValue('Vec', 'new')
+      return {
+        kind: 'closure',
+        parameters: [],
+        body: rust.call(
+          rust.expressionPath(...rustRuntime, 'setting_arguments', 'absent'),
+          rustSettings(),
+          rust.ref_({ kind: 'array', items: read.map((setting) => rust.string(setting)) }),
+        ),
+      }
+    }
     const answer = (
       item: {
         entryName: string
@@ -430,6 +448,7 @@ export function renderRustExpressionModule(
             ? rust.number(-1)
             : called(item.requirementEntryName, item, copied),
       },
+      absentSettings(item.settings),
     ]
     // The server reads every parameter, in turn, before it plans the statement.
     for (const reading of readings)
@@ -662,45 +681,35 @@ export function renderRustExpressionModule(
         ),
       ]
     }
+    const settingReads = settings.map((setting) =>
+      rust.let(settingBinding(setting), rustSettingRead(setting)),
+    )
     items.push({
       kind: 'fn',
       name: rustFieldName(name),
       visibility: 'pub',
-      doc: `The value of ${name}, computed as the server would compute it.`,
-      parameters: [
+      doc: [
+        `The value of ${name}, computed as the server would compute it.`,
         ...(settings.length
           ? [
-              {
-                pattern: rust.binding('ctx'),
-                type: rust.ref({
-                  kind: 'impl',
-                  bounds: contextSettings(settings).map((setting) =>
-                    rust.path(
-                      ...rustRuntime,
-                      `Has${settingFields.find((item) => item.name === setting)!.type}`,
-                    ),
-                  ),
-                }),
-              },
+              '',
+              `Reads the settings ${settingsReadBy(settings)
+                .map(
+                  (setting) =>
+                    `\`${settingFields.find((item) => item.name === setting)!.rust.toLowerCase()}\``,
+                )
+                .join(', ')}.`,
             ]
           : []),
+      ].join('\n'),
+      parameters: [
+        ...(settings.length ? [rustSettingsParameter(settingReads)] : []),
         ...(parameters.length
           ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
           : []),
       ],
       result: fnResult,
-      body: [
-        ...settings.map((setting) =>
-          rust.let(
-            settingBinding(setting),
-            rust.call(
-              rust.expressionPath(...rustRuntime, 'setting_arguments', setting),
-              rust.ident('ctx'),
-            ),
-          ),
-        ),
-        ...fnBody,
-      ],
+      body: [...settingReads, ...fnBody],
     })
   }
 
@@ -883,7 +892,7 @@ function receiveFunction(
 }
 
 // What a reader of a value inside a parameter needs: the types the statement reaches, the settings
-// of the function's context, and the evaluator entry checking a domain's value, where there is one.
+// the function is given, and the evaluator entry checking a domain's value, where there is one.
 interface ReaderContext {
   described: ReadonlyMap<number, DescribedType>
   setting: (name: SettingName) => RustExpression
@@ -905,7 +914,7 @@ const evaluatorPath = (...segments: string[]): string[] =>
 const evaluatorCall = (name: string, ...args: RustExpression[]): RustExpression =>
   rust.call(rust.expressionPath(...evaluatorPath(...name.split('::'))), ...args)
 
-// A range's comparison under the settings of the function's context.
+// A range's comparison under the settings the function is given.
 const comparisonCode =
   (readers: ReaderContext) =>
   (code: number): RustExpression =>

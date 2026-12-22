@@ -2,7 +2,7 @@ import type { CheckHintPart, SettingCondition } from '../shared/check-diagnostic
 import type { SettingArgument, SettingName } from '../shared/check-settings.js'
 import { go, type GoDeclaration, type GoExpression, type GoField } from './ast.js'
 
-// The settings a generated check file reads when it runs: each function that reads one, or calls
+// The settings generated code reads when it runs. In a check file, each function that reads one, or calls
 // one that does, takes them as its first parameter.
 
 const parameterName = 'settings'
@@ -10,7 +10,8 @@ const parameterName = 'settings'
 /** The settings, as the functions of a check file name them. */
 export const goSettings = (): GoExpression => go.ident(parameterName)
 
-const settingsParameter = (): GoField => ({
+/** The parameter that gives a function the settings. */
+export const goSettingsParameter = (): GoField => ({
   names: [parameterName],
   type: go.selector(go.ident('pgsid'), 'Settings'),
 })
@@ -52,7 +53,7 @@ const pgsid = (name: string, args: GoExpression[]): GoExpression =>
 
 /** A setting as the evaluator takes it. */
 export const goSettingArgument = (name: SettingName): GoExpression =>
-  pgsid(`Check${readers[name]}Argument`, [goSettings()])
+  pgsid(`${readers[name]}Argument`, [goSettings()])
 
 /** A name as the server's messages write it. */
 export const goMessageName = (
@@ -178,7 +179,7 @@ export function withGoSettingsParameter(
     return {
       ...item,
       parameters: takes.has(item.name)
-        ? [settingsParameter(), ...item.parameters]
+        ? [goSettingsParameter(), ...item.parameters]
         : item.parameters,
       body: pass(item.body) as typeof item.body,
     }

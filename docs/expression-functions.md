@@ -113,11 +113,21 @@ computed. What is left is computed the way the executor runs it: a CASE branch,
 a COALESCE argument or a subquery row that is never reached raises nothing. A
 subquery's own constant parts are computed as its rows are read.
 
+An expression whose evaluation reads session or server settings takes them as
+its function's first argument, and one that reads none takes none; the
+function's documentation lists those it reads. They are the same object a
+connection gives and a validator takes, passed as it is in TypeScript, by value in Go
+and by reference in Rust, so one process may answer as several sessions would.
+Every setting is optional, and an absent one is not known: a call whose answer
+does not depend on it is answered all the same.
+
 A value that depends on a setting the caller does not give, such as the text of
 a floating-point value without the digit setting, or on the
 database itself, such as the collation's order of texts, is undecided, and the
 call unanswered. That means only the database can compute the value; it is not
-an error in the expression.
+an error in the expression. TypeScript and Go exchange a value as text, so a
+value whose text follows a setting, such as a timestamp with time zone, depends
+on it there.
 
 ## Results
 
@@ -150,6 +160,7 @@ the expression: PostgreSQL has an answer, and this evaluator does not. It
 throws in TypeScript and panics in Go and Rust, whether the database decides
 the value or the evaluator does not implement a behaviour it needs, and an
 expression that can fail in no other way returns its value directly. The
-message names the expression, the reason, and the settings that would
-answer it. A CHECK of the same expression never throws for it: a
+message names the expression, the reason, and the settings it waits on: those
+the evaluator tells, or where it tells none, every absent one among those the
+function reads. A CHECK of the same expression never throws for it: a
 validator has the server to leave the row to, and reports both states.

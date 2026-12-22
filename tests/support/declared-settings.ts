@@ -1,7 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import ts from 'typescript'
-import type { Settings } from '../../packages/runtime/src/context.js'
+import type { Settings } from '../../packages/runtime/src/settings.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import { printRustItems } from '../../src/codegen/rust/ast.js'
 import { rustSettingsItems } from '../../src/codegen/rust/settings.js'
@@ -65,7 +65,7 @@ const takesSettings = (statement: ts.Statement): statement is ts.FunctionDeclara
   ts.isFunctionDeclaration(statement) &&
   /^(?:evaluate|validate|with)[A-Z]/u.test(statement.name?.text ?? '') &&
   statement.parameters[0]?.name.getText() === 'settings' &&
-  statement.parameters[0].type?.getText().startsWith('Pick<') === true
+  statement.parameters[0].type?.getText() === '_CheckSettings'
 
 /**
  * TypeScript modules whose validators take the settings last, and where none are given, as
@@ -82,7 +82,12 @@ export function declareTypescript(
   const declaredBy = new Map(
     files.map(([path, file]) => [
       path,
-      new Set(file.statements.flatMap((item) => (takesSettings(item) ? [item.name!.text] : []))),
+      // The queries' own module is given them by each query.
+      new Set(
+        path.endsWith(join('pgsid', 'checks.ts'))
+          ? []
+          : file.statements.flatMap((item) => (takesSettings(item) ? [item.name!.text] : [])),
+      ),
     ]),
   )
   return new Map(
@@ -117,7 +122,7 @@ export function declareTypescript(
           ? imported.get(callee.expression.getText())?.has(callee.name.text) === true
           : own.has(callee.getText()) || imported.has(callee.getText())
       const visit = (node: ts.Node): void => {
-        if (ts.isStatement(node) && takesSettings(node)) {
+        if (ts.isStatement(node) && takesSettings(node) && own.has(node.name!.text)) {
           declares = true
           last(node.parameters, `${node.parameters[0]!.getText()} = _declaredSettings`)
         }
@@ -136,7 +141,7 @@ export function declareTypescript(
         declares
           ? `${text}
 import * as _declared from '@pgsid/runtime/settings'
-import type { Settings as _DeclaredSettings } from '@pgsid/runtime/context'
+import type { Settings as _DeclaredSettings } from '@pgsid/runtime/settings'
 ${marker}${JSON.stringify(plain(declared))}
 const _declaredSettings: _DeclaredSettings = ${typescriptValue(declared)}
 `
@@ -208,7 +213,7 @@ const declareTypescriptQueries = (source: string, declared: CheckExecutionContex
     .replace(/\bdb: pgsid\.Connection\b/gu, 'db: pgsid.Queryable')
     .replace(/\bdb\.settings\b/gu, '_declaredSettings')}
 import * as _declared from '@pgsid/runtime/settings'
-import type { Settings as _DeclaredSettings } from '@pgsid/runtime/context'
+import type { Settings as _DeclaredSettings } from '@pgsid/runtime/settings'
 export const _declaredSettings: _DeclaredSettings = ${typescriptValue(declared)}
 `
 
@@ -362,7 +367,8 @@ export async function declareGenerated(
         )
         .concat(source.includes('func ReadCheckParameter[') ? goHandedOver(source) : '')
     else if (path.endsWith(`${sep}pgsid${sep}checks.rs`)) given = source + rustDeclaration(declared)
-    else if (!path.includes(`${sep}pgsid${sep}`))
+    // An expression's function says which settings it reads, and is given them.
+    else if (!path.includes(`${sep}pgsid${sep}`) && !source.includes('/// Reads the settings '))
       given = declareRust(source, 'super::pgsid::checks')
     if (given !== source) await writeFile(path, given)
   }

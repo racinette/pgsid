@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../support/declared-settings.js'
-import { goContext } from '../support/expression-contexts.js'
+import { goSettings } from '../support/expression-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // Without a Go schema output, an output's own package declares the catalog's enums and
@@ -128,13 +128,13 @@ sql:
       ],
       expressions: [
         'M pgsid.Null[pgsiddb.Mood] `db:"m"`',
-        'func Calmer(ctx CalmerContext, params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
+        'func Calmer(settings pgsid.Settings, params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
         'Ms pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
-        'func FirstMood(ctx FirstMoodContext, params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
+        'func FirstMood(settings pgsid.Settings, params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
-        'func PairLeft(ctx PairLeftContext, params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
+        'func PairLeft(settings pgsid.Settings, params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
-        'func Bumped(ctx BumpedContext, params BumpedParams) (value pgsiddb.Pair, err BumpedFailure) {',
+        'func Bumped(settings pgsid.Settings, params BumpedParams) (value pgsiddb.Pair, err BumpedFailure) {',
       ],
       checkInput: [
         'Id pgsid.CheckValue[int32]',
@@ -187,7 +187,7 @@ import (
 	"example.com/shared/generated/values"
 )
 
-${goContext('session', { serverEncoding: 'UTF8', clientEncoding: 'UTF8', arrayNulls: true })}
+${goSettings('session', { serverEncoding: 'UTF8', clientEncoding: 'UTF8', arrayNulls: true })}
 func code(err error) string {
 	var failure interface{ SQLState() string }
 	if errors.As(err, &failure) {

@@ -1,7 +1,7 @@
 use pgsid::{
-    context, ArrayNulls, Collation, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits,
-    HasArrayNulls, HasDateStyle, HasTimeZone, RegexCharacterProfile, ServerEncoding, Settings,
-    TimeZone, XpathPowerOfTenBits,
+    ArrayNulls, Collation, DateStyle, DateStyleFormat, DateStyleOrder, ExtraFloatDigits,
+    MathLibrary, MoneyLocale, RegexCharacterProfile, ServerEncoding, Settings, TimeZone,
+    XpathPowerOfTenBits,
 };
 
 // Each setting is a constant of its own type.
@@ -53,40 +53,27 @@ fn the_version_constant_is_the_manifest_version() {
     assert_eq!(pgsid::VERSION, env!("CARGO_PKG_VERSION"));
 }
 
-fn clock(context: &(impl HasTimeZone + HasDateStyle)) -> String {
-    format!("{} {}", context.time_zone(), context.date_style().format)
-}
-
-fn zone(context: impl HasTimeZone) -> String {
-    context.time_zone().to_string()
-}
-
-#[test]
-fn a_context_has_the_settings_listed_in_any_order() {
-    let two = context! { time_zone: TIME_ZONE, date_style: DATE_STYLE };
-    let more = context! {
-        array_nulls: ARRAY_NULLS,
-        date_style: DATE_STYLE,
-        time_zone: TimeZone::new(String::from("UTC")).unwrap(),
-    };
-    assert_eq!(clock(&two), "Europe/Paris ISO");
-    assert_eq!(clock(&more), "UTC ISO");
-    assert!(more.array_nulls().get());
-    // A value may be a variable of its setting's name.
-    let time_zone = TIME_ZONE;
-    assert_eq!(zone(context! { time_zone: time_zone }), "Europe/Paris");
-    // One setting is a context, as are a reference to a context and a trait object of one.
-    assert_eq!(zone(TIME_ZONE), "Europe/Paris");
-    assert_eq!(zone(&two), "Europe/Paris");
-    assert_eq!(zone(&more as &dyn HasTimeZone), "UTC");
-}
-
 #[test]
 fn settings_are_each_optional() {
     let assumed = Settings { time_zone: Some(TIME_ZONE), strict: true, ..Settings::default() };
     assert_eq!(assumed.time_zone, Some(TIME_ZONE));
     assert_eq!(assumed.server_encoding, None);
     assert!(assumed.strict && !Settings::default().strict);
+}
+
+#[test]
+fn names_the_settings_asked_that_are_absent() {
+    let absent = pgsid::setting_arguments::absent;
+    let names =
+        ["timeZone", "dateStyle", "trigonometry", "mathLibrary", "moneyLocale", "moneyFractionDigits"];
+    assert_eq!(absent(&Settings::default(), &names), names);
+    let known = Settings { time_zone: Some(TIME_ZONE), ..Settings::default() };
+    assert_eq!(absent(&known, &names), names[1..]);
+    // The library says what the trigonometry is, and the locale how many digits money has.
+    let known = Settings { math_library: Some(MathLibrary::Musl), ..Settings::default() };
+    assert_eq!(absent(&known, &names[2..4]), Vec::<&str>::new());
+    let known = Settings { money_locale: Some(MoneyLocale::C), ..Settings::default() };
+    assert_eq!(absent(&known, &names[4..]), Vec::<&str>::new());
 }
 
 #[test]

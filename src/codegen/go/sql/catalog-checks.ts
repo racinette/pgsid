@@ -3545,7 +3545,7 @@ const goTextRefusalSource = `// checkTextRefusal is where the server refuses tex
 // characters, and a refused byte is named in another message. The session then decides the text,
 // and the message names the encodings it depends on.
 func checkTextRefusal(value string, settings pgsid.Settings) (code, message string, decided bool) {
-  clientUtf8 := pgsid.CheckClientUTF8Argument(settings)
+  clientUtf8 := pgsid.ClientUTF8Argument(settings)
   serverEncoding := pgsid.CheckServerEncodingName(settings)
   refused := -1
   untranslatable := -1
@@ -4380,7 +4380,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
       if code == "22021" && !binary && !parameterTextWindow(raw) { return nil, false }
       return pgsid.NewSQLError(code, message), true
     }
-    return parameterJsonRead(raw, p.flag, pgsid.CheckServerUTF8Argument(settings))
+    return parameterJsonRead(raw, p.flag, pgsid.ServerUTF8Argument(settings))
   case 'U':
     if _, ok := rawVal.([16]byte); ok { return nil, true }
     if valuer, ok := rawVal.(pgtype.UUIDValuer); ok {

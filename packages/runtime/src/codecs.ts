@@ -1,5 +1,5 @@
-import type { PgContext } from './context.js'
 import { ConversionError, type PgsidJson, type Result } from './queryable.js'
+import type { Settings } from './settings.js'
 import type { Cid, Float4, Int2, Int4, Int8, Oid, Xid, Xid8 } from './pg/typed.js'
 
 // Values sent are chosen so the server reads them the same way under every session setting: hex
@@ -993,19 +993,13 @@ const styleRefusal = (setting: string, style: string | undefined): never => {
           '", which is not read here',
   )
 }
-export function dateStyleText(
-  settings: { readonly dateStyle?: PgContext['dateStyle'] | undefined },
-  value: string | null,
-): string | null {
+export function dateStyleText(settings: Settings, value: string | null): string | null {
   const style = settings.dateStyle?.value
   return value === null || style?.format === 'ISO'
     ? value
     : styleRefusal('dateStyle', style && style.format + ', ' + style.order)
 }
-export function intervalStyleText(
-  settings: { readonly intervalStyle?: PgContext['intervalStyle'] | undefined },
-  value: string | null,
-): string | null {
+export function intervalStyleText(settings: Settings, value: string | null): string | null {
   const style = settings.intervalStyle?.value
   return value === null || style === 'postgres' || style === 'iso_8601'
     ? value
