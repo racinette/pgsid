@@ -9,6 +9,7 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 import * as _pgsidChecks from "../pgsid/checks.js";
 import * as _pgsidCheckRefinements from "@pgsid/runtime/internal/check-refinements";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidSettingArguments from "@pgsid/runtime/internal/setting-arguments";
 export const updateEventParamsSchema = z.object({
     "payload": z.custom<globalThis.NonNullable<UpdateEventParams["payload"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeJson(value, "payload")), { error: "Expected a value for payload" }),
     "note": z.custom<globalThis.NonNullable<UpdateEventParams["note"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeText(value, "note")), { error: "Expected a value for note" }).nullable(),
@@ -74,7 +75,7 @@ export function validateUpdateEventParamsPayloadPublicEventsPayload(value: unkno
 } {
     return _jsonSchemas.validateEventPayload(value);
 }
-export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): globalThis.Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError> | pgsid.ParameterReadingFailure> {
+export async function updateEvent(db: pgsid.Connection, params: UpdateEventParams): globalThis.Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError> | pgsid.ParameterReadingFailure> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
@@ -83,19 +84,19 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
     if (input2 !== null && typeof input2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input2.refused) };
     const input3 = _pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id");
-    const refused1 = _pgsidCodecs.encodedBytesRefusal(jsonInput1, false, false);
+    const refused1 = _pgsidCodecs.encodedBytesRefusal(jsonInput1, _pgsidSettingArguments.clientUtf8Argument(db.settings), _pgsidSettingArguments.serverEncodingArgument(db.settings));
     if (refused1 !== null && refused1 !== undefined)
-        return { ok: false, error: new pgsid.SqlError("22021", refused1 as string), parameter: "payload" };
-    const input1Refused = _pgsidCodecs.encodedJsonbRefusal(jsonInput1, false);
+        return { ok: false, error: new pgsid.SqlError(refused1.code, refused1.message), parameter: "payload" };
+    const input1Refused = _pgsidCodecs.encodedJsonbRefusal(jsonInput1, _pgsidSettingArguments.serverUtf8Argument(db.settings));
     if (input1Refused !== null && input1Refused !== undefined)
         return { ok: false, error: new pgsid.SqlError(input1Refused.code, input1Refused.message), parameter: "payload" };
-    const refused2 = _pgsidCodecs.encodedBytesRefusal(input2, false, false);
+    const refused2 = _pgsidCodecs.encodedBytesRefusal(input2, _pgsidSettingArguments.clientUtf8Argument(db.settings), _pgsidSettingArguments.serverEncodingArgument(db.settings));
     if (refused2 !== null && refused2 !== undefined)
-        return { ok: false, error: new pgsid.SqlError("22021", refused2 as string), parameter: "note" };
-    const refused3 = _pgsidCodecs.encodedBytesRefusal(input3, false, false);
+        return { ok: false, error: new pgsid.SqlError(refused2.code, refused2.message), parameter: "note" };
+    const refused3 = _pgsidCodecs.encodedBytesRefusal(input3, _pgsidSettingArguments.clientUtf8Argument(db.settings), _pgsidSettingArguments.serverEncodingArgument(db.settings));
     if (refused3 !== null && refused3 !== undefined)
-        return { ok: false, error: new pgsid.SqlError("22021", refused3 as string), parameter: "id" };
-    const checked1 = _pgsidChecks.evaluatePublicEventsChecksFilled({ "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
+        return { ok: false, error: new pgsid.SqlError(refused3.code, refused3.message), parameter: "id" };
+    const checked1 = _pgsidChecks.evaluatePublicEventsChecksFilled(db.settings, { "payload": params["payload"] === null || params["payload"] === undefined ? null : undefined }, ["id", "state", "created_at", ...params["payload"] === null || params["payload"] === undefined ? [] : ["payload"]], ["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]);
     {
         const validation = _pgsidChecks.checkFirstFailure(checked1);
         if (!validation.ok) {

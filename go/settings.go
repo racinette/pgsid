@@ -1,11 +1,16 @@
 package pgsid
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // The facts of a database and its sessions that a value's reading or a function's answer can turn
 // on. Each is a type of its own, and a function that depends on one takes it as an argument, so
-// that a setting cannot be left out or given in another's place. Nothing here keeps a setting: a
-// project's generated settings package holds those the project declares, as constants.
+// that a setting cannot be left out or given in another's place. A connection keeps
+// those its server reported and the application gave; a project's generated settings package holds
+// those the project declares, as constants.
 
 // SettingError says that a value is not one a setting can have.
 type SettingError struct {
@@ -637,7 +642,11 @@ func (value DateStyle) Valid() bool { return value.Format.Valid() && value.Order
 // code points: for each run of characters its first, its last and the classes it is in, the runs
 // covering every code point in order; and for each character with another case, the character,
 // its lower case and its upper case, in the characters' order. The zero value is no profile.
-type RegexCharacterProfile struct{ ranges, cases []int32 }
+type RegexCharacterProfile struct {
+	ranges, cases []int32
+	// Each part as an expression reads it.
+	rangesText, casesText string
+}
 
 // NewRegexCharacterProfile refuses ranges that do not cover every code point in order, and case
 // mappings that are not in their characters' order. It keeps copies of both.
@@ -673,7 +682,10 @@ func NewRegexCharacterProfile(ranges, cases []int32) (RegexCharacterProfile, err
 		}
 		previous = cases[index]
 	}
-	return RegexCharacterProfile{ranges: slices.Clone(ranges), cases: slices.Clone(cases)}, nil
+	return RegexCharacterProfile{
+		ranges: slices.Clone(ranges), cases: slices.Clone(cases),
+		rangesText: decimalText(ranges), casesText: decimalText(cases),
+	}, nil
 }
 
 // MustNewRegexCharacterProfile is NewRegexCharacterProfile for parts known to be a profile, and
@@ -693,7 +705,11 @@ func (value RegexCharacterProfile) Cases() []int32 { return slices.Clone(value.c
 
 // XPathPowerOfTenBits is the binary64 words of the decimal powers XPath's number reading
 // multiplies by, in order. The zero value is no words.
-type XPathPowerOfTenBits struct{ words []uint64 }
+type XPathPowerOfTenBits struct {
+	words []uint64
+	// The words as an expression reads them.
+	text string
+}
 
 // NewXPathPowerOfTenBits refuses anything but 632 strictly increasing words of positive finite
 // binary64 numbers. It keeps a copy.
@@ -712,7 +728,11 @@ func NewXPathPowerOfTenBits(words []uint64) (XPathPowerOfTenBits, error) {
 		}
 		previous = word
 	}
-	return XPathPowerOfTenBits{words: slices.Clone(words)}, nil
+	var text strings.Builder
+	for _, word := range words {
+		fmt.Fprintf(&text, "%016x", word)
+	}
+	return XPathPowerOfTenBits{words: slices.Clone(words), text: text.String()}, nil
 }
 
 // MustNewXPathPowerOfTenBits is NewXPathPowerOfTenBits for words known to be the powers, and

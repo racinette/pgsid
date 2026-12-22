@@ -37,6 +37,9 @@ export function jsonText<T = PgsidJsonValue>(text: string): PgsidJson<T> {
     },
   }) as PgsidJson<T>
 }
+// What generated queries run through, which connecting to a server gives.
+export type { Connection } from './connection.js'
+// What a driver's connection is asked through.
 export interface Queryable {
   queryText(sql: string, values: readonly (string | null)[]): Promise<QueryText>
 }

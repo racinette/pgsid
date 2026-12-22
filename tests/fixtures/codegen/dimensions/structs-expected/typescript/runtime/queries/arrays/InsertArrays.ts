@@ -4,7 +4,7 @@ export type { InsertArraysParams } from "../../../types/queries/arrays/InsertArr
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const insertArraysSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES ($1, $2, $3, $4, $5);";
-export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertArrays(db: pgsid.Connection, params: InsertArraysParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

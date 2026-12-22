@@ -22,7 +22,7 @@ export function validateMergePayloadParamsPayloadPublicItemsPayload(value: unkno
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function mergePayload(db: pgsid.Queryable, params: MergePayloadParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function mergePayload(db: pgsid.Connection, params: MergePayloadParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput2 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput2 !== null && typeof jsonInput2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput2.refused) };

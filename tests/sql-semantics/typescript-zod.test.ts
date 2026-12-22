@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of table shapes: fields accept what the generated queries send, and CHECKs

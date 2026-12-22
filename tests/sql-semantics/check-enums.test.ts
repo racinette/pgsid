@@ -13,8 +13,8 @@ import {
   prepareCheckRust,
   printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
 import { assertEvaluatorDialect } from '../../tools/check-transpiler/typescript/evaluator-dialect.js'

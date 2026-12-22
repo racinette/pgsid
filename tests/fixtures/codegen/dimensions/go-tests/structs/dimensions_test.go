@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"example.com/pgsidtest"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func present[T any](value T) pgsid.Null[T] { return pgsid.Null[T]{V: value, Vali
 // left to refuse is a nested list that is no rectangle.
 func TestRaggedInputsRejectBeforeEveryExecutor(t *testing.T) {
 	db := &arrayDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	ctx := context.Background()
 	ragged := pgsid.D2[element]{{e(1), e(2)}, {e(3)}}
 	raggedError(t, q.InsertFromCte(ctx, InsertFromCteParams{Matrix: present([][]element{{e(1)}}), Flexible: present[pgsid.Array1Or2[element]](ragged)}))
@@ -41,7 +42,7 @@ func TestRaggedInputsRejectBeforeEveryExecutor(t *testing.T) {
 
 func TestValidInputIsSentByItsDimensions(t *testing.T) {
 	db := &arrayDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	matrix := [][]element{{e(1), e(2)}}
 	flexible := pgsid.D2[element]{{e(1), e(2)}, {e(3), e(4)}}
 	input := InsertFromCteParams{Matrix: present(matrix), Flexible: present[pgsid.Array1Or2[element]](flexible)}
@@ -74,7 +75,7 @@ func TestValidInputIsSentByItsDimensions(t *testing.T) {
 
 func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 	db := &arrayDB{row: encoded(t, []int32{1, 2}, [][]int32{{1, 2}, {3, 4}}, [][][]int32{{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}}, [][]int32{{1, 2}, {3, 4}}, nil, [][]int32{{1, 2}})}
-	row, err := New(db).GetArrays(context.Background(), GetArraysParams{Id: e(1)})
+	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).GetArrays(context.Background(), GetArraysParams{Id: e(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 		t.Fatalf("cube was reshaped incorrectly: %s", raw)
 	}
 	db.row = encoded(t, [][][]int32{{{1}}})
-	_, err = New(db).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{e(1)}, Id: e(1)})
+	_, err = New(pgsidtest.Connection(db, pgsid.Settings{})).ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{e(1)}, Id: e(1)})
 	depthError(t, err, "ReturnFlexible", "flexible")
 	if !strings.Contains(err.Error(), `sql.codegen.go.mappings.column["public.arrays.flexible"].dimensions allows 1 or 2`) {
 		t.Fatalf("the error does not name the setting: %v", err)
@@ -102,7 +103,7 @@ func TestReadsFixedShapesAndUnionCounts(t *testing.T) {
 
 func TestEmptyAndSQLNullAreSeparate(t *testing.T) {
 	db := &arrayDB{row: encoded(t, []int32{})}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	row, err := q.ReturnFlexible(context.Background(), ReturnFlexibleParams{Flexible: pgsid.D1[element]{}, Id: e(1)})
 	if empty, ok := row.Flexible.(pgsid.D1[element]); err != nil || !ok || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty array read as %#v, %v", row, err)
@@ -128,7 +129,7 @@ func TestEmptyAndSQLNullAreSeparate(t *testing.T) {
 
 func TestSharedParameterIntersectsDestinationDimensions(t *testing.T) {
 	db := &arrayDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	// The destinations share two dimensions alone, so the parameter is that nested list.
 	if err := q.SharedDimensions(context.Background(), SharedDimensionsParams{Shared: [][]element{{e(1), e(2)}, {e(3), e(4)}}}); err != nil {
 		t.Fatal(err)

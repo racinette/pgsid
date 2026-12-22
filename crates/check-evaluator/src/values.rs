@@ -576,32 +576,31 @@ pub fn check_requirement_for_outcome(input: CheckOutcome, reason: i32) -> i32 {
 pub fn check_requirement_message(reason: i32) -> TextValue {
     if reason <= 0 || reason > 2047 { return TextValue::Unknown; };
     let mut output = String::new();
-    if (reason/1)%2 != 0 { output.push_str("XPath decimal conversion needs sql.codegen.checks.xpathPowerOfTenBits captured from the target PostgreSQL. "); };
+    if (reason/1)%2 != 0 { output.push_str("XPath decimal conversion needs xpathPowerOfTenBits captured from the target PostgreSQL. "); };
     if (reason/2)%2 != 0 { output.push_str("XPath evaluation reaches a cyclic XML traversal that cannot be completed locally. "); };
     if (reason/4)%2 != 0 { output.push_str("The reached XPath operation or XML serialization is not implemented by the local evaluator. "); };
-    if (reason/8)%2 != 0 { output.push_str("XPath evaluation needs sql.codegen.checks.xpathRecursionLimit for the target PostgreSQL XML library. "); };
-    if (reason/16)%2 != 0 { output.push_str("XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session. "); };
+    if (reason/8)%2 != 0 { output.push_str("XPath evaluation needs xpathRecursionLimit for the target PostgreSQL XML library. "); };
+    if (reason/16)%2 != 0 { output.push_str("XPath numeric XML output needs extraFloatDigits matching the PostgreSQL session. "); };
     if (reason/32)%2 != 0 { output.push_str("XPath document serialization depends on unavailable native XML notation ordering. "); };
-    if (reason/64)%2 != 0 { output.push_str("XPath evaluation needs sql.codegen.checks.serverEncoding: UTF8. "); };
+    if (reason/64)%2 != 0 { output.push_str("XPath evaluation needs serverEncoding: UTF8. "); };
     if (reason/128)%2 != 0 { output.push_str("XPath evaluation needs the original XML storage bytes for this rendered value. "); };
     if (reason/256)%2 != 0 { output.push_str("XPath evaluation needs complete namespace mapping values. "); };
     if (reason/512)%2 != 0 { output.push_str("A text the check builds is longer than the longest string or array the JavaScript engine holds; the server builds it or runs out of memory, which no setting declares. "); };
-    if (reason/1024)%2 != 0 { output.push_str("XPath number text near a power-of-ten log10 boundary needs sql.codegen.checks.mathLibrary: musl. "); };
+    if (reason/1024)%2 != 0 { output.push_str("XPath number text near a power-of-ten log10 boundary needs mathLibrary: musl. "); };
     if output.as_str() == "" { return TextValue::Unknown; };
     TextValue::Value(output)
 }
 
-// The execution settings a requirement code waits on, each by the name the project declares it
-// under: declaring them would decide what the code leaves unknown. A cause that no setting
-// decides names none.
+// The settings a requirement code waits on, each by its name: knowing them would decide what the
+// code leaves unknown. A cause that no setting decides names none.
 pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
     let mut waits: Vec<TextValue> = Vec::new();
     if reason <= 0 || reason > 2047 { return waits; };
-    if (reason/1)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathPowerOfTenBits")); };
-    if (reason/8)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathRecursionLimit")); };
-    if (reason/16)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.extraFloatDigits")); };
-    if (reason/64)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.serverEncoding")); };
-    if (reason/1024)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.mathLibrary")); };
+    if (reason/1)%2 != 0 { waits.push(make_text_value("xpathPowerOfTenBits")); };
+    if (reason/8)%2 != 0 { waits.push(make_text_value("xpathRecursionLimit")); };
+    if (reason/16)%2 != 0 { waits.push(make_text_value("extraFloatDigits")); };
+    if (reason/64)%2 != 0 { waits.push(make_text_value("serverEncoding")); };
+    if (reason/1024)%2 != 0 { waits.push(make_text_value("mathLibrary")); };
     waits
 }
 

@@ -43,6 +43,7 @@ mod queries {
 
 use std::ops::Bound;
 
+use pgsid::Settings;
 use db::pgsid::{Client, Multirange, Range, TypeCache};
 use db::public::{CalmSpans, Mood, Spanned, Spans};
 use queries::spans as q;
@@ -94,7 +95,7 @@ async fn main() {
     };
 
     // A client with types of its own looks the types up on its first query, once.
-    let mut first = Client::new(connect(&url).await);
+    let mut first = Client::connect(connect(&url).await, Settings::default()).await.unwrap();
     phase(&first, "fresh").await;
     for _ in 0..2 {
         echoed(q::echo(&first, &echo).await.unwrap().unwrap());
@@ -115,7 +116,7 @@ async fn main() {
     phase(&first, "shared").await;
     let types: TypeCache = first.types().clone();
     let mut other = connect(&url).await;
-    let second = Client::with_types(&other, types.clone());
+    let second = Client::connect_with_types(&other, Settings::default(), types.clone()).await.unwrap();
     echoed(q::echo(&second, &echo).await.unwrap().unwrap());
     let kept = q::kept(&second).await.unwrap();
     assert_eq!(kept.len(), 2);
@@ -127,7 +128,7 @@ async fn main() {
 
     // Types of its own look the types up again, on the same connection, here in a transaction.
     phase(&first, "own").await;
-    let mut third = Client::new(&mut other);
+    let mut third = Client::connect(&mut other, Settings::default()).await.unwrap();
     let transaction = third.transaction().await.unwrap();
     echoed(q::echo(&transaction, &echo).await.unwrap().unwrap());
     transaction.rollback().await.unwrap();
@@ -135,7 +136,7 @@ async fn main() {
     // A table's row read from a statement run directly, through a client whose types have looked
     // nothing up, looks the row's types up once, and a second row looks nothing up.
     phase(&first, "raw").await;
-    let fresh = Client::new(first.get_ref());
+    let fresh = Client::connect(first.get_ref(), Settings::default()).await.unwrap();
     let rows = fresh.query("SELECT id, f, m FROM spans ORDER BY id", &[]).await.unwrap();
     let row = Spans::from_row(&fresh, &rows[0]).await.unwrap();
     assert_eq!((row.id, row.f, row.m), (1, Some(sorted.clone()), Some(m.clone())));
@@ -147,7 +148,7 @@ async fn main() {
     // declared multiranges with no call but the query: the first statement looks its types up,
     // the second, which the client prepared beforehand, looks nothing up.
     phase(&first, "query").await;
-    let direct = Client::new(first.get_ref());
+    let direct = Client::connect(first.get_ref(), Settings::default()).await.unwrap();
     let rows = direct.query("SELECT $1::floatmultirange AS f, $2::moodmultirange AS m", &[&f, &m]).await.unwrap();
     let back: Multirange<f64> = direct.read_column(&rows[0], "f").await.unwrap();
     assert_eq!(back, sorted.clone());

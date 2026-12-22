@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { placeGoRuntimeIn } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 

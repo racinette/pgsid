@@ -1,4 +1,7 @@
 import ts from 'typescript'
+import type { Settings } from '../../packages/runtime/src/context.js'
+import * as settingArguments from '../../packages/runtime/src/setting-arguments.js'
+import { declaredIn } from './declared-settings.js'
 
 // Each constraint evaluation in generated checks: checkRustEvaluate(owner, constraint, row,
 // inputs, evaluate[, hint]), or checkRustEvaluation with the same arguments for a check whose
@@ -14,31 +17,12 @@ export type CheckEntryCall = {
   entry: ts.PropertyAccessExpression
   // Each input argument of the entry call, a bound read resolved to the expression it binds.
   args: ts.Expression[]
-  // The values of the settings the call passes after its inputs, as the module declares them; a
-  // module that imports them from another does not tell them.
+  // The values of the settings the call passes after its inputs, under the settings declared for
+  // the module.
   settings: () => SettingValue[]
 }
 
 type SettingValue = string | number | boolean
-
-// The settings a module declares, each a constant of a literal value.
-function declaredSettings(file: ts.SourceFile): Map<string, SettingValue> {
-  const literal = (node: ts.Expression): SettingValue => {
-    if (ts.isStringLiteral(node)) return node.text
-    if (node.kind === ts.SyntaxKind.TrueKeyword) return true
-    if (node.kind === ts.SyntaxKind.FalseKeyword) return false
-    const value = Number(node.getText(file))
-    if (Number.isNaN(value)) throw new Error(`no literal setting: ${node.getText(file)}`)
-    return value
-  }
-  const settings = new Map<string, SettingValue>()
-  for (const statement of file.statements)
-    if (ts.isVariableStatement(statement))
-      for (const { name, initializer } of statement.declarationList.declarations)
-        if (ts.isIdentifier(name) && /^setting[A-Z]/u.test(name.text) && initializer)
-          settings.set(name.text, literal(initializer))
-  return settings
-}
 
 const helperCallName = (expression: ts.Expression): string | undefined =>
   ts.isIdentifier(expression)
@@ -60,17 +44,16 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
     typeof source === 'string'
       ? ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
       : source
-  const declared = declaredSettings(file)
+  const declared = declaredIn(file.text)
   const calls: CheckEntryCall[] = []
-  const settingName = (arg: ts.Expression): string | undefined => {
-    const name = helperCallName(arg)
-    return name !== undefined && /^setting[A-Z]/u.test(name) ? name : undefined
-  }
-  const settingValue = (name: string): SettingValue => {
-    const value = declared.get(name)
-    if (value === undefined) throw new Error(`the module declares no ${name}`)
-    return value
-  }
+  const settingName = (arg: ts.Expression): keyof typeof settingArguments | undefined =>
+    ts.isCallExpression(arg) &&
+    ts.isPropertyAccessExpression(arg.expression) &&
+    arg.expression.expression.getText(file) === '_checkSettings'
+      ? (arg.expression.name.text as keyof typeof settingArguments)
+      : undefined
+  const settingValue = (name: keyof typeof settingArguments): SettingValue =>
+    (settingArguments[name] as unknown as (settings: Settings) => SettingValue)(declared)
   let count = 0
   const visit = (node: ts.Node): void => {
     const adapter = ts.isCallExpression(node) ? helperCallName(node.expression) : undefined

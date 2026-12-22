@@ -159,9 +159,9 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
             reason: format!("How the server reads the value given for {input} depends on the database or the session."),
         },
         Fault::Encoding => ::pgsid::CheckFailure::Database {
-            waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
+            waits: vec!["serverEncoding".to_owned()],
             reason: format!(
-                "How the server converts the text given for {input} depends on the server encoding, which is not declared UTF8."
+                "How the server converts the text given for {input} depends on the server encoding, which is not known to be UTF8."
             ),
         },
         Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
@@ -786,7 +786,13 @@ fn read_message(error: SqlError) -> String {
 /// reads it, refusing a NUL byte there as the text's wrap does. Characters beyond ASCII ahead of it
 /// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too: the text
 /// is then undecided.
-fn encoding_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+fn encoding_refusal(settings: &::pgsid::Settings, value: &str) -> Option<TextValue> {
+    let server_utf8 = match settings.server_encoding {
+        Some(::pgsid::ServerEncoding::Utf8) => true,
+        Some(::pgsid::ServerEncoding::SqlAscii) => return encoded_refusal(value, false),
+        Some(::pgsid::ServerEncoding::Latin1) => return encoded_refusal(value, true),
+        None => false,
+    };
     let converted = match value.find('\0') {
         Some(nul) => &value[..nul],
         None => value,
@@ -803,26 +809,26 @@ pub fn text_fault(value: &TextValue) -> Option<Fault> {
         _ => None,
     }
 }
-pub fn text(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
+pub fn text(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
-pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
+pub fn text_value(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
-pub fn name_text(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::name(value))
+pub fn name_text(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::name(value))
 }
-pub fn refcursor_text(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8)
+pub fn refcursor_text(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value)
         .or_else(|| value.contains('\0').then(|| ::pgsid::wrap::text(value)))
         .unwrap_or_else(|| make_refcursor_text_value(value))
 }
 
-/// Text conversion under a declared non-UTF8 server encoding: mode 2 is SQL_ASCII, mode 3 is
-/// LATIN1. NUL bytes fail with 22021; under LATIN1 characters past U+00FF fail with 22P05; valid
-/// non-ASCII text is accepted by conversion and left unsupported by the evaluator.
-fn encoded_refusal(value: &str, mode: u8) -> Option<TextValue> {
-    if mode == 2 {
+/// Text conversion under SQL_ASCII or LATIN1. NUL bytes fail with 22021; under LATIN1 characters
+/// past U+00FF fail with 22P05; valid non-ASCII text is accepted by conversion and left
+/// unsupported by the evaluator.
+fn encoded_refusal(value: &str, latin1: bool) -> Option<TextValue> {
+    if !latin1 {
         if value.contains('\0') {
             return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
         }
@@ -843,17 +849,8 @@ fn encoded_refusal(value: &str, mode: u8) -> Option<TextValue> {
     non_ascii.then_some(TextValue::Unimplemented)
 }
 
-pub fn text_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::text(value))
-}
-pub fn text_value_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::text(value))
-}
-pub fn name_text_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| ::pgsid::wrap::name(value))
-}
-pub fn refcursor_text_encoded(value: &str, mode: u8) -> TextValue {
-    encoded_refusal(value, mode).unwrap_or_else(|| make_refcursor_text_value(value))
+fn latin1_server(settings: &::pgsid::Settings) -> bool {
+    settings.server_encoding == Some(::pgsid::ServerEncoding::Latin1)
 }
 
 /// Under LATIN1, the first untranslatable character (> U+00FF) ahead of any NUL byte, carrying the
@@ -870,17 +867,22 @@ pub fn latin1_fault(value: &str) -> Option<Fault> {
     None
 }
 pub fn latin1_text_fault<T>(
+    settings: &::pgsid::Settings,
     value: &::pgsid::CheckValue<T>,
     check: impl FnOnce(&T) -> Option<Fault>,
     fallback: Option<Fault>,
 ) -> Option<Fault> {
     match value {
-        ::pgsid::CheckValue::Value(v) => check(v).or(fallback),
+        ::pgsid::CheckValue::Value(v) if latin1_server(settings) => check(v).or(fallback),
         _ => fallback,
     }
 }
-pub fn latin1_part<T>(text: &str, part: Result<T, Fault>) -> Result<T, Fault> {
-    match latin1_fault(text) {
+pub fn latin1_part<T>(
+    settings: &::pgsid::Settings,
+    part: Result<T, Fault>,
+    fault: impl FnOnce() -> Option<Fault>,
+) -> Result<T, Fault> {
+    match latin1_server(settings).then(fault).flatten() {
         Some(fault) => Err(fault),
         None => part,
     }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import {
   goContext,
   rustContext,

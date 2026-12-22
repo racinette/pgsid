@@ -75,22 +75,18 @@ domain's applies as the domain's input reads the parameter.
 
 ## Execution assumptions
 
-The CHECK settings describe the target PostgreSQL deployment. They do not inspect
-the machine running generated Go or TypeScript. Declare byte order explicitly
-when constraints use PostgreSQL hashes that depend on native byte layout:
+The settings a check is evaluated under describe the PostgreSQL deployment, never
+the machine running the generated code. A query takes them from its connection,
+which asked the server; a validator called without one takes them from its
+caller, in every target as its first argument. A TypeScript validator's type
+names the settings it reads, and one that reads none takes none. A setting left
+out is not known, and what turns on it is undecided.
 
-```yaml
-sql:
-  codegen:
-    checks:
-      nativeByteOrder: little
-```
-
-Both `little` and `big` select arithmetic that runs consistently in every target
+A constraint whose PostgreSQL hash depends on native byte layout needs the
+server's byte order. Both `little` and `big` select arithmetic that runs consistently in every target
 language. Omitting this setting leaves an affected hash uncertain unless both
-orders produce the same result. Non-ASCII text hashes also require the declared
-`serverEncoding: UTF8` setting. These assumptions do not supply deployment
-catalog identities or session settings.
+orders produce the same result. Non-ASCII text hashes also require the
+server encoding to be UTF8.
 Floating NaN hashes remain uncertain because byte order does not establish the
 PostgreSQL build's canonical NaN bits.
 

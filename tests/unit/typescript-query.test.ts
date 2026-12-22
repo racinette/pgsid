@@ -202,7 +202,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).not.toContain('export function')
     expect(types).not.toContain('export const')
     expect(runtime).toContain(
-      'export async function getEvent(db: pgsid.Queryable, params: GetEventParams)',
+      'export async function getEvent(db: pgsid.Connection, params: GetEventParams)',
     )
     expect(runtime).toContain(
       'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 2)',
@@ -370,7 +370,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).toContain(
       'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string | _PgsidPg.Typed<"text", string> ]',
     )
-    expect(runtime).toContain('db: pgsid.Queryable, ...params: DeleteOldParams')
+    expect(runtime).toContain('db: pgsid.Connection, ...params: DeleteOldParams')
     expect(runtime).toContain('return { ok: true, value: result.value.rowCount ?? 0 }')
   })
 })

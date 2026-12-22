@@ -15,7 +15,7 @@ export const getEventRowSchema = z.object({
     "metadata": z.custom<globalThis.NonNullable<GetEventRow["metadata"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeComposite(value, [["event", _pgsidCodecs.encodeInt8]], "metadata")), { error: "Expected a value for metadata" }).nullable()
 });
 export const getEventSql = "SELECT id, source_id, state, metadata FROM billing.events WHERE id = $1;";
-export async function getEvent(db: pgsid.Queryable, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
+export async function getEvent(db: pgsid.Connection, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

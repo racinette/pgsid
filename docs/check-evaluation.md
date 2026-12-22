@@ -28,8 +28,7 @@ without an answer fails in one of three ways. An evaluation error carries the
 SQLSTATE and message the server raises and stops validation. Undecided for the
 database means only the server can answer: a required column was omitted, or
 the answer depends on its catalog, session, settings or platform. It says why,
-and names the declarable settings it waits on, where declaring them would
-decide it; every target gives the same reason and settings for the same
+and names the settings it waits on, where knowing them would decide it; every target gives the same reason and settings for the same
 cause. Unsupported means the evaluator does not
 support what the constraint reaches, saying what: a gap in the generator, not a
 property of PostgreSQL. Both undecided kinds let the write reach PostgreSQL,
@@ -108,7 +107,7 @@ supported expression or value subset is unsupported, saying why, and keeps its
 place in the result order. So is one nested deeper than the generator's
 recursive walks can follow, which is measured on its parse tree before it is
 bound. An operation that waits only
-on an undeclared database setting, such as JSONB ordering without the declared
+on a setting that is not known, such as JSONB ordering without the default
 collation, is unknown by itself, so the rest of its constraint can still
 decide.
 
@@ -121,16 +120,15 @@ The server converts text from the session's client encoding before any input
 function reads it and rejects a NUL byte with SQLSTATE 22021. Characters beyond
 ASCII convert to the server encoding, which may lack one of them and reject it
 instead, and under another client encoding the bytes a driver sends are other
-characters. So text beyond ASCII is unknown unless both encodings are declared
-UTF8, and text holding a NUL is unknown unless the client encoding is declared
-UTF8 and only ASCII precedes the NUL or the server encoding is declared UTF8
-too; the unknown result names the encodings left undeclared. The target
+characters. So text beyond ASCII is unknown unless both encodings are known to
+be UTF8, and text holding a NUL is unknown unless the client encoding is known
+to be UTF8 and only ASCII precedes the NUL or the server encoding is known to
+be UTF8 too; the unknown result names the encodings that are not known. The target
 representation of a SQL error carries its SQLSTATE back through the existing
 validation API.
 
-Collation-dependent text operations require a matching declared execution
-contract. Localized calendar template names also require the declared time
-locale; ordinary English names and numeric fields do not. Instant calendar
+Collation-dependent text operations require the settings that decide
+them. Localized calendar template names also require the time locale; ordinary English names and numeric fields do not. Instant calendar
 fields use the session timezone, while fractional seconds can remain known
 without it. Input templates follow PostgreSQL field and separator rules; an
 explicit numeric offset supplies instant interpretation independently of the

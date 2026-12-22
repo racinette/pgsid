@@ -43,7 +43,7 @@ export type GoExpression =
   | { kind: 'number'; value: string }
   | { kind: 'call'; expression: GoExpression; arguments: GoExpression[] }
   | { kind: 'unary'; operator: '&' | '*' | '!'; expression: GoExpression }
-  | { kind: 'binary'; operator: '!=' | '==' | '&&'; left: GoExpression; right: GoExpression }
+  | { kind: 'binary'; operator: '!=' | '==' | '&&' | '||'; left: GoExpression; right: GoExpression }
   | { kind: 'composite'; type: GoExpression; elements: GoExpression[] }
   | { kind: 'key-value'; left: GoExpression; right: GoExpression }
 

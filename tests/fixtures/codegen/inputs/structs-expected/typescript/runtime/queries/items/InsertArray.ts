@@ -22,7 +22,7 @@ export function validateInsertArrayParamsPayloadPublicItemsNumbers(value: unknow
 } {
     return _jsonSchemas.validateNumbers(value);
 }
-export async function insertArray(db: pgsid.Queryable, params: InsertArrayParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertArray(db: pgsid.Connection, params: InsertArrayParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = params["payload"] === null ? null : _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

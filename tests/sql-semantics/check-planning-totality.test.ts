@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { plannedFirst, serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { importTypescriptChecks } from './check-production.js'
 import type { CheckResult } from '../support/check-server-results.js'
 

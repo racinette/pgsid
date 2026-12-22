@@ -1,3 +1,4 @@
+import { anySettingName } from '../../support/setting-names.js'
 import { assembleCheckRust } from '../../../src/codegen/shared/check-rust-source.js'
 import type { FunctionMetadata } from '../../../src/postgres/builtins/catalog.js'
 import { expect, it } from 'vitest'
@@ -58,9 +59,9 @@ it('identifies only the selected catalog temporal casts and reports timezone and
     expect(probe.fullyBound, callableIdentity(cast)).toBe(true)
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
-    expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toContain(
-      'sql.codegen.checks.timeZone',
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
+    expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toMatch(
+      /\btimeZone\b/u,
     )
     expect(checkUnknownMessage(probe.expression).includes('transaction local date')).toBe(
       cast.args[0] === 'pg_catalog."time"',
@@ -97,7 +98,7 @@ it('admits selected stable instant arithmetic with explicit conditional calendar
     expect(probe.fullyBound, callableIdentity(item)).toBe(true)
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
   }
 })
 
@@ -129,16 +130,16 @@ it('keeps explicit-zone arithmetic tied to the native overload and exposes order
     expect(probe.fullyBound).toBe(true)
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     const message = checkUnknownMessage(probe.expression)
-    expect(message).toContain('sql.codegen.checks.timeZone')
-    expect(message).toContain('sql.codegen.checks.timeZoneAbbreviations')
-    expect(message).toContain('sql.codegen.checks.maxIdentifierBytes')
+    expect(message).toMatch(/\btimeZone\b/u)
+    expect(message).toMatch(/\btimeZoneAbbreviations\b/u)
+    expect(message).toMatch(/\bmaxIdentifierBytes\b/u)
     expect(
       checkUnknownMessage(probe.expression, undefined, {
         timeZone: 'UTC',
         timeZoneAbbreviations: 'Default',
         maxIdentifierBytes: 63,
       }),
-    ).not.toContain('sql.codegen.checks.')
+    ).not.toMatch(anySettingName)
   }
 })
 
@@ -160,9 +161,7 @@ it('classifies explicit timezone truncation with native lookup requirements inde
     { name: 'zone', typeName: 'pg_catalog.text' },
   ])
   expect(probe.fullyBound).toBe(true)
-  expect(checkUnknownMessage(probe.expression)).toContain(
-    'sql.codegen.checks.timeZoneAbbreviations',
-  )
+  expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZoneAbbreviations\b/u)
 })
 
 it('classifies only text timestamp timezone conversions for ordered native lookup context', () => {
@@ -186,9 +185,7 @@ it('classifies only text timestamp timezone conversions for ordered native looku
       { name: 'v', typeName: item.args[1]! },
     ])
     expect(probe.fullyBound).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain(
-      'sql.codegen.checks.timeZoneAbbreviations',
-    )
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZoneAbbreviations\b/u)
   }
 })
 
@@ -237,7 +234,7 @@ it('admits the selected stable text/timetz conversion while retaining the transa
     maxIdentifierBytes: 63,
   })
   expect(message).toContain('transaction start instant')
-  expect(message).not.toContain('sql.codegen.checks.')
+  expect(message).not.toMatch(anySettingName)
 })
 
 it('admits only session timestamptz truncation with unit-build and conditional timezone facts', () => {
@@ -270,12 +267,12 @@ it('admits only session timestamptz truncation with unit-build and conditional t
   expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
   expect(readsSessionState(probe.expression)).toBe(true)
   const message = checkUnknownMessage(probe.expression)
-  expect(message).toContain('sql.codegen.checks.timeZone')
-  expect(message).toContain('sql.codegen.checks.maxIdentifierBytes')
+  expect(message).toMatch(/\btimeZone\b/u)
+  expect(message).toMatch(/\bmaxIdentifierBytes\b/u)
   expect(message).not.toContain('timeZoneAbbreviations')
   expect(
     checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC', maxIdentifierBytes: 63 }),
-  ).not.toContain('sql.codegen.checks.')
+  ).not.toMatch(anySettingName)
   const literal = bindProbe("date_trunc('day',timestamptz '2000-01-01 00:00+00') IS NOT NULL", [])
   expect(literal.fullyBound).toBe(true)
   expect(constantCheckExpression(literal.expression)).toBe(false)
@@ -305,12 +302,12 @@ it('admits only selected session timestamptz field overloads with conditional ti
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
     const message = checkUnknownMessage(probe.expression)
-    expect(message).toContain('sql.codegen.checks.timeZone')
-    expect(message).toContain('sql.codegen.checks.maxIdentifierBytes')
+    expect(message).toMatch(/\btimeZone\b/u)
+    expect(message).toMatch(/\bmaxIdentifierBytes\b/u)
     expect(message).not.toContain('timeZoneAbbreviations')
     expect(
       checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC', maxIdentifierBytes: 63 }),
-    ).not.toContain('sql.codegen.checks.')
+    ).not.toMatch(anySettingName)
     const literal = bindProbe(
       `pg_catalog.${item.name}('epoch',timestamptz '2000-01-01 00:00+00') IS NOT NULL`,
       [],
@@ -333,7 +330,7 @@ it('admits the selected mixed local/instant comparison callbacks and preserves t
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
     expect(probe.preparation.kind, callableIdentity(item)).toBe('supported')
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
     const operators = builtinCallables().filter(
       (op) => op.kind === 'operator' && op.implementation === callableIdentity(item),
     )
@@ -385,10 +382,10 @@ it('admits the three native local timezone aliases and keeps the timetz name loo
       expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
       expect(readsSessionState(probe.expression)).toBe(true)
       const message = checkUnknownMessage(probe.expression)
-      expect(message).toContain('sql.codegen.checks.timeZone')
+      expect(message).toMatch(/\btimeZone\b/u)
       expect(message.includes('transaction start instant')).toBe(clock)
-      expect(message.includes('sql.codegen.checks.maxIdentifierBytes')).toBe(clock)
-      expect(message.includes('sql.codegen.checks.timeZoneAbbreviations')).toBe(clock)
+      expect(message.includes('maxIdentifierBytes')).toBe(clock)
+      expect(message.includes('timeZoneAbbreviations')).toBe(clock)
     }
   }
 })
@@ -426,10 +423,10 @@ it('admits only selected instant constructors with validation-first timezone and
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
     const message = checkUnknownMessage(probe.expression)
-    expect(message).toContain('sql.codegen.checks.timeZone')
-    expect(message.includes('sql.codegen.checks.timeZoneAbbreviations')).toBe(explicit)
+    expect(message).toMatch(/\btimeZone\b/u)
+    expect(message.includes('timeZoneAbbreviations')).toBe(explicit)
     expect(message.includes('transaction start instant')).toBe(false)
-    expect(message.includes('sql.codegen.checks.serverEncoding')).toBe(explicit)
+    expect(message.includes('serverEncoding')).toBe(explicit)
   }
   const immutable = bindProbe('pg_catalog.make_timestamp(y,m,d,h,n,s) IS NOT NULL', [
     ...['y', 'm', 'd', 'h', 'n'].map((name) => ({ name, typeName: 'pg_catalog.int4' })),
@@ -464,9 +461,9 @@ it('admits only native instant range and duration-overlap signatures with condit
       expect(probe.preparation.kind, callableIdentity(item)).toBe('supported')
       expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
       expect(readsSessionState(probe.expression)).toBe(true)
-      expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
-      expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toContain(
-        'sql.codegen.checks.',
+      expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
+      expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toMatch(
+        anySettingName,
       )
     }
   }
@@ -523,7 +520,7 @@ it('admits timestamp template overloads with conditional locale/casing and insta
     expect(probe.fullyBound).toBe(true)
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeLocale')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeLocale\b/u)
     expect(
       checkUnknownMessage(probe.expression, undefined, {
         timeZone: 'UTC',
@@ -531,7 +528,7 @@ it('admits timestamp template overloads with conditional locale/casing and insta
         defaultCollation: 'C',
         defaultCtype: 'C',
       }),
-    ).not.toContain('sql.codegen.checks.')
+    ).not.toMatch(anySettingName)
     expect(temporalArithmeticRequirements(item)?.some((r) => r.setting === 'lc_time')).toBe(true)
   }
 })
@@ -578,8 +575,8 @@ it('admits only text-template date/instant parsers with conditional context', ()
     expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
     expect(readsSessionState(probe.expression)).toBe(true)
     const message = checkUnknownMessage(probe.expression)
-    expect(message).toContain('sql.codegen.checks.timeLocale')
-    expect(message).toContain('sql.codegen.checks.timeZoneAbbreviations')
+    expect(message).toMatch(/\btimeLocale\b/u)
+    expect(message).toMatch(/\btimeZoneAbbreviations\b/u)
     expect(message).not.toContain('maxIdentifierBytes')
     expect(
       checkUnknownMessage(probe.expression, undefined, {
@@ -590,7 +587,7 @@ it('admits only text-template date/instant parsers with conditional context', ()
         defaultCtype: 'C',
         serverEncoding: 'UTF8',
       }),
-    ).not.toContain('sql.codegen.checks.')
+    ).not.toMatch(anySettingName)
     expect(
       temporalArithmeticRequirements(item)?.every(
         (r) => r.owner === 'tests/sql-semantics/check-datetime-templates.test.ts',
@@ -620,9 +617,9 @@ it('threads timezone only into the native two-instant calendar age overload', ()
   ])
   expect(probe.fullyBound).toBe(true)
   expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
-  expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
-  expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toContain(
-    'sql.codegen.checks.',
+  expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
+  expect(checkUnknownMessage(probe.expression, undefined, { timeZone: 'UTC' })).not.toMatch(
+    anySettingName,
   )
   expect(temporalArithmeticRequirements(item)).toMatchObject([
     {
@@ -655,15 +652,15 @@ it('identifies the date legacy-field wrapper and its build/encoding requirements
   expect(probe.fullyBound).toBe(true)
   expect(hasUncertain(portableCheckAtoms(probe.expression))).toBe(false)
   const message = checkUnknownMessage(probe.expression)
-  expect(message).toContain('sql.codegen.checks.maxIdentifierBytes')
-  expect(message).toContain('sql.codegen.checks.serverEncoding')
-  expect(message).not.toContain('sql.codegen.checks.timeZone')
+  expect(message).toMatch(/\bmaxIdentifierBytes\b/u)
+  expect(message).toMatch(/\bserverEncoding\b/u)
+  expect(message).not.toMatch(/\btimeZone\b/u)
   expect(
     checkUnknownMessage(probe.expression, undefined, {
       maxIdentifierBytes: 63,
       serverEncoding: 'UTF8',
     }),
-  ).not.toContain('sql.codegen.checks.')
+  ).not.toMatch(anySettingName)
   expect(
     temporalArithmeticRequirements(item)?.every(
       (r) => r.owner === 'tests/sql-semantics/check-temporal-scalars.test.ts',

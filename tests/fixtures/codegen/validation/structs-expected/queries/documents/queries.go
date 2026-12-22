@@ -2,13 +2,17 @@
 
 package documents
 
-import pgsid "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+import (
+	pgsidpgx "example.com/pgsid-validation/generated/queries/pgsid/pgx"
+	pgsid "github.com/racinette/pgsid/go"
+)
 
 type Queries struct {
-	db pgsid.DBTX
+	db       pgsid.DBTX
+	settings pgsid.Settings
 }
 
-func New(db pgsid.DBTX) *Queries {
-	pgsid.Prepare(db)
-	return &Queries{db: db}
+func New(conn *pgsid.Connection) *Queries {
+	pgsidpgx.Prepare(conn.DB())
+	return &Queries{db: conn.DB(), settings: conn.Settings()}
 }

@@ -4,7 +4,7 @@ export type { ReturnManyParams, ReturnManyRow } from "../../../types/queries/arr
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const returnManySql = "UPDATE arrays SET flexible = $1 RETURNING flexible;";
-export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): globalThis.Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
+export async function returnMany(db: pgsid.Connection, params: ReturnManyParams): globalThis.Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

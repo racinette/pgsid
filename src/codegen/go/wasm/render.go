@@ -512,7 +512,7 @@ func expression(node *wireNode) (ast.Expr, error) {
 		if node.Kind == "key-value" {
 			return &ast.KeyValueExpr{Key: left, Value: right}, nil
 		}
-		operators := map[string]token.Token{"!=": token.NEQ, "==": token.EQL, "&&": token.LAND}
+		operators := map[string]token.Token{"!=": token.NEQ, "==": token.EQL, "&&": token.LAND, "||": token.LOR}
 		operator, ok := operators[node.Operator]
 		if !ok {
 			return nil, fmt.Errorf("unsupported binary operator %q", node.Operator)

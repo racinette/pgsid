@@ -1641,19 +1641,19 @@ func checkGivenNonNull[T any](present map[string]bool, column string, field chec
 }
 
 const (
-	checkClientEncoding = "the client encoding, which is not declared UTF8"
-	checkServerEncoding = "the server encoding, which is not declared UTF8"
-	checkBothEncodings  = "the client and server encodings, which are not declared UTF8"
+	checkClientEncoding = "the client encoding, which is not known to be UTF8"
+	checkServerEncoding = "the server encoding, which is not known to be UTF8"
+	checkBothEncodings  = "the client and server encodings, which are not known to be UTF8"
 )
 
 func checkEncodingWaits(encodings string) []string {
 	switch encodings {
 	case checkClientEncoding:
-		return []string{"sql.codegen.checks.clientEncoding"}
+		return []string{"clientEncoding"}
 	case checkServerEncoding:
-		return []string{"sql.codegen.checks.serverEncoding"}
+		return []string{"serverEncoding"}
 	case checkBothEncodings:
-		return []string{"sql.codegen.checks.clientEncoding", "sql.codegen.checks.serverEncoding"}
+		return []string{"clientEncoding", "serverEncoding"}
 	}
 	return nil
 }
@@ -1668,23 +1668,27 @@ func checkPublicElement1(value any) (checkruntime.ArrayElement, checkReadNote, b
 	}
 	return checkruntime.ArrayElementFromInt8(part0), checkReadNote{}, true
 }
-func checkPublicDomain2(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
-	return checkPublicDomainCell(value, "event_id", true, checkPublicElement1, checkPublicDomainChecks0, 0)
+func checkPublicDomain2(settings pgsid.Settings, value any) (checkruntime.ArrayElement, checkReadNote, bool) {
+	return checkPublicDomainCell(value, pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), true, checkPublicElement1, func(value any) ([]checkEvaluation, bool, bool) {
+		return checkPublicDomainChecks0(settings, value)
+	}, 0)
 }
-func checkPublicComposite0(value any) (checkruntime.CompositeValue, checkReadNote, bool) {
-	part0, message0, ok := checkPublicComposite(value, "billing.event_metadata", []string{"Event"}, []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){checkPublicDomain2})
+func checkPublicComposite0(settings pgsid.Settings, value any) (checkruntime.CompositeValue, checkReadNote, bool) {
+	part0, message0, ok := checkPublicComposite(value, "billing.event_metadata", []string{"Event"}, []func(value any) (checkruntime.ArrayElement, checkReadNote, bool){func(value any) (checkruntime.ArrayElement, checkReadNote, bool) {
+		return checkPublicDomain2(settings, value)
+	}})
 	if !ok {
 		return checkruntime.CompositeValue{}, checkReadNote{}, false
 	}
 	return checkruntime.CompositeFromCoercedPlan(part0, checkruntime.CompositeTypePlan{Kind: checkruntime.CompositeTypePlanValue, Value: checkruntime.CompositeTypeContext{Nodes: []checkruntime.CompositeTypeNode{checkruntime.CompositeTypeNode{TypeName: "billing.event_metadata", Kind: 44, ElementType: "", Child: 0, Fields: []int{1}, BoundProfile: checkruntime.RangeBoundContext{Nodes: []checkruntime.RangeBoundProfile{}}}, checkruntime.CompositeTypeNode{TypeName: "pg_catalog.int8", Kind: 3, ElementType: "", Child: 0, Fields: []int{}, BoundProfile: checkruntime.RangeBoundContext{Nodes: []checkruntime.RangeBoundProfile{checkruntime.RangeBoundProfile{TypeName: "pg_catalog.int8", Kind: 3, Comparison: 0, Canonical: 1, MissingComparison: true, ElementType: "", Child: 0, EnumLabels: "", EnumCount: -1, Fields: []checkruntime.RangeBoundField{}}}}}}}}), message0, true
 }
-func checkPublicDomainChecks0(value any) ([]checkEvaluation, bool, bool) {
+func checkPublicDomainChecks0(settings pgsid.Settings, value any) ([]checkEvaluation, bool, bool) {
 	cell, null := checkPublicCell(value)
 	given, ok := checkPublicOptional[public.EventId](cell, null)
 	if !ok {
 		return nil, false, false
 	}
-	results, err := evaluatePublicEventIdDomainChecksFrom(PublicEventIdCheckInput{Value: given})
+	results, err := evaluatePublicEventIdDomainChecksFrom(settings, PublicEventIdCheckInput{Value: given})
 	if err != nil {
 		return nil, false, false
 	}
@@ -1790,47 +1794,47 @@ func (e checkEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
 func (e checkEvaluation) Relation() (string, bool) {
 	return e.relation, e.named
 }
-func evaluateBillingEventsConstraintsFrom(input BillingEventsCheckInput) ([]checkEvaluation, error) {
+func evaluateBillingEventsConstraintsFrom(settings pgsid.Settings, input BillingEventsCheckInput) ([]checkEvaluation, error) {
 	nulls := map[string]bool{}
 	checkGiven(nulls, "id", checkFrom(input.Id))
 	checkGiven(nulls, "source_id", checkFrom(input.SourceId))
 	checkGiven(nulls, "state", checkFrom(input.State))
 	field0, message0, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.Metadata)), func(value EventMetadata) (checkruntime.CompositeValue, checkReadNote, bool) {
-		return checkPublicComposite0(value)
+		return checkPublicComposite0(settings, value)
 	})
 	if !ok {
 		return nil, checkMalformed("metadata")
 	}
-	return evaluateBillingEventsConstraints(billingEventsCheckInput{Id: checkFrom(input.Id), SourceId: checkFrom(input.SourceId), State: checkFrom(input.State), Metadata: field0, eager: true, messages: map[string]checkReadNote{"metadata": message0}, nulls: nulls, filled: checkFilled(input.filled, []string{})})
+	return evaluateBillingEventsConstraints(settings, billingEventsCheckInput{Id: checkFrom(input.Id), SourceId: checkFrom(input.SourceId), State: checkFrom(input.State), Metadata: field0, eager: true, messages: map[string]checkReadNote{"metadata": message0}, nulls: nulls, filled: checkFilled(input.filled, []string{})})
 }
-func evaluateBillingEventsChecksFrom(input BillingEventsCheckInput) ([]checkEvaluation, error) {
-	return checkChecksAlone(evaluateBillingEventsConstraintsFrom(input))
+func evaluateBillingEventsChecksFrom(settings pgsid.Settings, input BillingEventsCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluateBillingEventsConstraintsFrom(settings, input))
 }
-func EvaluateBillingEventsConstraints(input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
-	return checkPublicEvaluations(evaluateBillingEventsConstraintsFrom(input))
+func EvaluateBillingEventsConstraints(settings pgsid.Settings, input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluateBillingEventsConstraintsFrom(settings, input))
 }
-func EvaluateBillingEventsChecks(input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
-	return checkPublicEvaluations(evaluateBillingEventsChecksFrom(input))
+func EvaluateBillingEventsChecks(settings pgsid.Settings, input BillingEventsCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluateBillingEventsChecksFrom(settings, input))
 }
-func evaluatePublicEventIdDomainConstraintsFrom(input PublicEventIdCheckInput) ([]checkEvaluation, error) {
+func evaluatePublicEventIdDomainConstraintsFrom(settings pgsid.Settings, input PublicEventIdCheckInput) ([]checkEvaluation, error) {
 	nulls := map[string]bool{}
 	checkGiven(nulls, "value", checkFrom(input.Value))
-	return evaluatePublicEventIdDomainConstraints(publicEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
+	return evaluatePublicEventIdDomainConstraints(settings, publicEventIdCheckInput{Value: checkFrom(input.Value), eager: true, nulls: nulls})
 }
-func evaluatePublicEventIdDomainChecksFrom(input PublicEventIdCheckInput) ([]checkEvaluation, error) {
-	return checkChecksAlone(evaluatePublicEventIdDomainConstraintsFrom(input))
+func evaluatePublicEventIdDomainChecksFrom(settings pgsid.Settings, input PublicEventIdCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluatePublicEventIdDomainConstraintsFrom(settings, input))
 }
-func EvaluatePublicEventIdDomainConstraints(input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
-	return checkPublicEvaluations(evaluatePublicEventIdDomainConstraintsFrom(input))
+func EvaluatePublicEventIdDomainConstraints(settings pgsid.Settings, input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluatePublicEventIdDomainConstraintsFrom(settings, input))
 }
-func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
-	return checkPublicEvaluations(evaluatePublicEventIdDomainChecksFrom(input))
+func EvaluatePublicEventIdDomainChecks(settings pgsid.Settings, input PublicEventIdCheckInput) ([]pgsid.CheckEvaluation, error) {
+	return checkPublicEvaluations(evaluatePublicEventIdDomainChecksFrom(settings, input))
 }
-func evaluateBillingEventsConstraints(row billingEventsCheckInput) ([]checkEvaluation, error) {
+func evaluateBillingEventsConstraints(settings pgsid.Settings, row billingEventsCheckInput) ([]checkEvaluation, error) {
 	var unreadChecks []checkEvaluation
 	if row.State.set {
 		fault := func() *checkReadFault {
-			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, false, []string{"pending", "paid"}))
+			_, fault := checkRustReadEnumValue(row.State.set, "state", checkRustEnum(row.State, pgsid.CheckClientUTF8Argument(settings), []string{"pending", "paid"}))
 			return fault
 		}()
 		if fault != nil {
@@ -1865,10 +1869,10 @@ func evaluateBillingEventsConstraints(row billingEventsCheckInput) ([]checkEvalu
 	}()
 	return checkColumns{"id", "source_id", "state", "metadata"}.readFirst(checkUnreadMerge(unreadChecks, bodyRes, bodyErr))
 }
-func evaluateBillingEventsChecks(row billingEventsCheckInput) ([]checkEvaluation, error) {
-	return checkChecksAlone(evaluateBillingEventsConstraints(row))
+func evaluateBillingEventsChecks(settings pgsid.Settings, row billingEventsCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluateBillingEventsConstraints(settings, row))
 }
-func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]checkEvaluation, error) {
+func evaluatePublicEventIdDomainConstraints(settings pgsid.Settings, row publicEventIdCheckInput) ([]checkEvaluation, error) {
 	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
 		value0, ok := checkRustInt8(row.Value)
 		if !ok {
@@ -1883,23 +1887,23 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]chec
 	if err != nil {
 		return nil, err
 	}
-	return checkDomainOrder([]checkEvaluation{}, []checkEvaluation{checkNotNull(row.nulls, nil, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values"), check0}), nil
+	return checkDomainOrder([]checkEvaluation{}, []checkEvaluation{checkNotNull(row.nulls, nil, "public.event_id", "NOT NULL", "value", pgsid.CheckMessageName(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values")), check0}), nil
 }
-func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]checkEvaluation, error) {
-	return checkChecksAlone(evaluatePublicEventIdDomainConstraints(row))
+func evaluatePublicEventIdDomainChecks(settings pgsid.Settings, row publicEventIdCheckInput) ([]checkEvaluation, error) {
+	return checkChecksAlone(evaluatePublicEventIdDomainConstraints(settings, row))
 }
-func ValidateBillingEventsChecks(input BillingEventsCheckInput) pgsid.CheckValidationFailure {
-	return checkRowFailure([]string{"id", "source_id", "state", "metadata"}, checkStage{domain: "event_id", column: "source_id", evaluate: func() ([]checkEvaluation, error) {
-		return evaluatePublicEventIdDomainConstraintsFrom(PublicEventIdCheckInput{Value: input.SourceId})
+func ValidateBillingEventsChecks(settings pgsid.Settings, input BillingEventsCheckInput) pgsid.CheckValidationFailure {
+	return checkRowFailure([]string{"id", "source_id", "state", "metadata"}, checkStage{domain: pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), column: "source_id", evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventIdDomainConstraintsFrom(settings, PublicEventIdCheckInput{Value: input.SourceId})
 	}}, checkStage{evaluate: func() ([]checkEvaluation, error) {
-		return evaluateBillingEventsConstraintsFrom(input)
+		return evaluateBillingEventsConstraintsFrom(settings, input)
 	}})
 }
-func ValidateBillingEventsRow(row Events) pgsid.CheckValidationFailure {
-	return ValidateBillingEventsChecks(BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOfNull(row.Metadata)})
+func ValidateBillingEventsRow(settings pgsid.Settings, row Events) pgsid.CheckValidationFailure {
+	return ValidateBillingEventsChecks(settings, BillingEventsCheckInput{Id: pgsid.KnownCheckValue(row.Id), SourceId: pgsid.KnownCheckValue(row.SourceId), State: pgsid.KnownCheckValue(row.State), Metadata: pgsid.CheckValueOfNull(row.Metadata)})
 }
-func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]checkEvaluation, error) {
-		return evaluatePublicEventIdDomainConstraintsFrom(input)
+func ValidatePublicEventIdDomainChecks(settings pgsid.Settings, input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
+	return checkFirstFailure(checkStage{domain: pgsid.CheckMessageName(settings, "event_id", "\"event_id\""), evaluate: func() ([]checkEvaluation, error) {
+		return evaluatePublicEventIdDomainConstraintsFrom(settings, input)
 	}})
 }

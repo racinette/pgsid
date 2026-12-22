@@ -9,7 +9,7 @@ export const getEventLinuxRowSchema = z.object({
     "value": z.custom<globalThis.NonNullable<GetEventLinuxRow["value"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt4(value, "value")), { error: "Expected a value for value" })
 });
 export const getEventLinuxSql = "SELECT 1 AS value;";
-export async function getEventLinux(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetEventLinuxRow | undefined, pgsid.QueryError>> {
+export async function getEventLinux(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetEventLinuxRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventLinuxSql, [], 1);

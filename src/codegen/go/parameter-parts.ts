@@ -1,8 +1,8 @@
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
-import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { go, type GoExpression } from './ast.js'
 import { goName } from './names.js'
+import { goMessageName } from './setting-parameter.js'
 import {
   domainMessageName,
   hasRuntimePlanning,
@@ -67,7 +67,7 @@ export function goParameterParts(
   oid: number | undefined,
   types: readonly DescribedType[],
   catalog: CatalogSnapshot,
-  config: Config,
+  settings: GoExpression,
 ): { part: GoExpression; binary: boolean; container: boolean } | null {
   const described = new Map(types.map((type) => [type.oid, type]))
   let container = false
@@ -85,7 +85,7 @@ export function goParameterParts(
       catalog.enums,
       catalog.rangeTypes,
       catalog.compositeTypeGraph,
-      config.sql.codegen?.checks,
+      {},
       catalog.functions,
       catalog.tables,
     )
@@ -160,8 +160,10 @@ export function goParameterParts(
           ? part('ParameterUnread')
           : part('ParameterDomain', [
               go.string(chain[0]!.quotedName),
-              go.string(
-                domainMessageName(chain[0]!, config.sql.codegen?.checks?.quoteAllIdentifiers),
+              goMessageName(
+                domainMessageName(chain[0]!),
+                domainMessageName(chain[0]!, true),
+                settings,
               ),
               go.ident(notNull ? 'true' : 'false'),
               go.ident(checked ? 'true' : 'false'),

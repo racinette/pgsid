@@ -8,7 +8,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { plannedFirst, serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { checkDatabaseHints } from '../../src/codegen/shared/check-diagnostics.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { importTypescriptChecks } from './check-production.js'
 
 // load_domaintype_info plans a domain's own CHECKs, then each base domain's, each level's in the

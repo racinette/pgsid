@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 
 it('preserves raw range query arguments and database rejection while exposing typed SQL-coerced CHECK inputs', async () => {

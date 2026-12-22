@@ -4,6 +4,7 @@ import (
 	"context"
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	"example.com/pgsid-nulls/generated/schema/jsonschemas"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -55,7 +56,7 @@ func TestNestedSchemaIdentityAndCodecs(t *testing.T) {
 		member, []byte(`null`), []byte(`{"label":""}`),
 		[]byte(`{"enabled":false}`), []byte(`{"id":7,"next":{"id":8}}`),
 	}}}
-	row, err := New(db).GetParts(context.Background(), GetPartsParams{})
+	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).GetParts(context.Background(), GetPartsParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestNestedSchemaIdentityAndCodecs(t *testing.T) {
 		t.Fatalf("nested states changed: %+v", row)
 	}
 	db.row.values = [][]byte{nil, nil, nil, nil, nil, nil, nil}
-	row, err = New(db).GetParts(context.Background(), GetPartsParams{})
+	row, err = New(pgsidtest.Connection(db, pgsid.Settings{})).GetParts(context.Background(), GetPartsParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestNestedSchemaIdentityAndCodecs(t *testing.T) {
 		t.Fatal("SQL NULL marked valid")
 	}
 	db.row.values = [][]byte{[]byte(`{"enabled":false}`)}
-	function, err := New(db).GetNestedFunction(context.Background(), GetNestedFunctionParams{})
+	function, err := New(pgsidtest.Connection(db, pgsid.Settings{})).GetNestedFunction(context.Background(), GetNestedFunctionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ export type { GetAccessParams, GetAccessRow } from "../../../types/queries/array
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getAccessSql = "SELECT matrix[1][2] AS element, matrix[1] AS incomplete,\nmatrix[1:2][1:2] AS sliced, flexible[1:2] AS flexible_slice FROM arrays;";
-export async function getAccess(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetAccessRow | undefined, pgsid.QueryError>> {
+export async function getAccess(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetAccessRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

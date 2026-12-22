@@ -9,6 +9,10 @@ table's row, so a row can be checked before it is written.
 
 ## Values given to an evaluation
 
+An evaluation takes the settings to evaluate under, as a client learned them from
+its server or as the caller knows them; a setting left out leaves undecided what
+turns on it.
+
 Every input is omitted, SQL NULL or a value, and omitted until given. An
 omitted input leaves undecided each check that reaches it and nothing else: a
 check that is decided without the input, such as one whose other operand
@@ -23,7 +27,7 @@ A value the server's input would refuse fails every check that reads it with
 that error, before any check runs, because the server refuses the row while
 reading it. A value whose reading depends on what the evaluation cannot know,
 such as text holding a NUL byte or text beyond ASCII under a server encoding
-not declared UTF8, leaves those checks undecided.
+not known to be UTF8, leaves those checks undecided.
 
 ## Containers
 
@@ -53,11 +57,11 @@ constraint that refuses a part of a value it reads, which carries the server's
 error too; undecided
 because only the database decides it, saying why; or undecided because the
 evaluator does not support what the check reaches, saying what. A check the
-database decides names the declarable settings it waits on, where declaring
-them would decide it: a setting the evaluation found it needs, whether the
+database decides names the settings it waits on, where knowing them would
+decide it: a setting the evaluation found it needs, whether the
 server would compute that part for the row or while it plans. One that waits on
 an omitted input, on a value whose reading the session decides, or on anything
-no setting declares, names none. Its reason names the omitted inputs the check
+no setting decides, names none. Its reason names the omitted inputs the check
 reads, or the input whose reading the session decides, or what the evaluation
 reached where the evaluation says.
 

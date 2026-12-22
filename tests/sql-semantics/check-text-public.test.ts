@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 

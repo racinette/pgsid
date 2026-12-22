@@ -22,7 +22,7 @@ export function validateInsertMaybeParamsPayloadPublicItemsMaybe(value: unknown)
 } {
     return _jsonSchemas.validateMaybe(value);
 }
-export async function insertMaybe(db: pgsid.Queryable, params: InsertMaybeParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertMaybe(db: pgsid.Connection, params: InsertMaybeParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = params["payload"] === null ? null : _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

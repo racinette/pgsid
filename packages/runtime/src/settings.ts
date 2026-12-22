@@ -1,7 +1,8 @@
 // The facts of a database and its sessions that a value's reading or a function's answer can turn
 // on. Each is a type of its own, and a function that depends on one takes it as an argument, so
-// that a setting cannot be left out or given in another's place. Nothing here keeps a setting: a
-// project's generated settings module holds those the project declares, as constants.
+// that a setting cannot be left out or given in another's place. A connection keeps
+// those its server reported and the application gave; a project's generated settings module holds
+// those the project declares, as constants.
 
 const made = Symbol('pgsid.setting')
 

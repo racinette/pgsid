@@ -65,22 +65,22 @@ fn requirement_waits_name_only_the_declarable_settings() {
             })
             .collect()
     };
-    assert_eq!(waits(1), ["sql.codegen.checks.xpathPowerOfTenBits"]);
-    assert_eq!(waits(8), ["sql.codegen.checks.xpathRecursionLimit"]);
-    assert_eq!(waits(16), ["sql.codegen.checks.extraFloatDigits"]);
-    assert_eq!(waits(64), ["sql.codegen.checks.serverEncoding"]);
-    assert_eq!(waits(1024), ["sql.codegen.checks.mathLibrary"]);
+    assert_eq!(waits(1), ["xpathPowerOfTenBits"]);
+    assert_eq!(waits(8), ["xpathRecursionLimit"]);
+    assert_eq!(waits(16), ["extraFloatDigits"]);
+    assert_eq!(waits(64), ["serverEncoding"]);
+    assert_eq!(waits(1024), ["mathLibrary"]);
     for code in [2, 4, 32, 128, 256, 512] {
         assert!(waits(code).is_empty(), "{code}");
     }
     assert_eq!(
         waits(2047),
         [
-            "sql.codegen.checks.xpathPowerOfTenBits",
-            "sql.codegen.checks.xpathRecursionLimit",
-            "sql.codegen.checks.extraFloatDigits",
-            "sql.codegen.checks.serverEncoding",
-            "sql.codegen.checks.mathLibrary",
+            "xpathPowerOfTenBits",
+            "xpathRecursionLimit",
+            "extraFloatDigits",
+            "serverEncoding",
+            "mathLibrary",
         ]
     );
     for invalid in [-1, 0, 2048] {

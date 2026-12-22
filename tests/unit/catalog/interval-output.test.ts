@@ -29,13 +29,13 @@ it('keeps interval output session-stable and reports missing context through SQL
   ]) {
     const probe = bindProbe(sql, columns)
     expect(probe.fullyBound, sql).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.intervalStyle')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\bintervalStyle\b/u)
     expect(
       checkUnknownMessage(probe.expression, undefined, { intervalStyle: 'postgres' }),
-    ).not.toContain('sql.codegen.checks.intervalStyle')
+    ).not.toMatch(/\bintervalStyle\b/u)
   }
-  expect(checkUnknownMessage(bindProbe('value IS NOT NULL', columns).expression)).not.toContain(
-    'sql.codegen.checks.intervalStyle',
+  expect(checkUnknownMessage(bindProbe('value IS NOT NULL', columns).expression)).not.toMatch(
+    /\bintervalStyle\b/u,
   )
 })
 
@@ -48,9 +48,9 @@ it('reports missing interval input context through scalar and array conversions'
   ]) {
     const probe = bindProbe(sql, columns)
     expect(probe.fullyBound, sql).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.intervalStyle')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\bintervalStyle\b/u)
     expect(
       checkUnknownMessage(probe.expression, undefined, { intervalStyle: 'sql_standard' }),
-    ).not.toContain('sql.codegen.checks.intervalStyle')
+    ).not.toMatch(/\bintervalStyle\b/u)
   }
 })

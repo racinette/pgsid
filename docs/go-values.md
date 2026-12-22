@@ -191,7 +191,7 @@ kinds, each a type of its own that a type assertion or unwrapping tells apart,
 and no type outside the package can be one: the SQL error the server raises,
 with its SQLSTATE and message, or a conversion failure, wrapping the error that
 refused the value. A value that cannot be computed here panics, naming the
-expression, the reason and the declarable settings it waits on. A conversion fails as pgx would: a NULL where the analysis
+expression, the reason and the settings it waits on. A conversion fails as pgx would: a NULL where the analysis
 proves the value present, a text pgx cannot read into the value's type, an
 array whose number of dimensions its declaration does not allow, a ragged
 array parameter, or a parameter pgx cannot send. Both kinds are the runtime
@@ -216,7 +216,7 @@ nullable value converts from its null wrapper, or from a pointer. Each check's r
 constraint, and is either its value, true, false or NULL in the null wrapper,
 with a failure that is nil and compares equal to nil, or no value and one
 failure of three kinds: the SQL error the server raises, a check only the database decides, saying why and naming the
-declarable settings it waits on, or one the evaluator does not support, saying
+settings it waits on, or one the evaluator does not support, saying
 what. A supplied value its Go type holds but no server input reads, such as a
 polygon without points, fails the whole evaluation instead: the evaluation
 returns no results and a conversion failure whose cause names the input.
@@ -283,8 +283,8 @@ Generated CHECK validators take the values queries take and read each one as
 the server reads the parameter; the evaluator's own representation of a value
 is not part of the generated API. A value sent as text, such as a text search
 value, money, an OID alias, a log sequence number or a JSON document, goes
-through its type's own input in the evaluator under the server settings the
-project declares, and text whose reading depends on the database, such as a
+through its type's own input in the evaluator under the connection's settings,
+or those given, and text whose reading depends on the database, such as a
 role or relation name or a nonzero amount of money read through the session's
 monetary locale, is left to the server. Shapes are read as the server stores
 them: a box with its corners ordered, a polygon with the bounding box of its

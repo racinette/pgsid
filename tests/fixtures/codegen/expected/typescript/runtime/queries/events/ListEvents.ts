@@ -29,7 +29,7 @@ export function validateListEventsPayload(value: unknown): {
 } {
     return _jsonSchemas.validateEventPayload(value);
 }
-export async function listEvents(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<ListEventsRow[], pgsid.QueryError>> {
+export async function listEvents(db: pgsid.Connection): globalThis.Promise<pgsid.Result<ListEventsRow[], pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

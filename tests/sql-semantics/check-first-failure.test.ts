@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -18,7 +18,7 @@ import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 // later definite failure (and queries reject unsent when a later row or check definitely fails).
 // A row whose partition its key leaves undecided may land in any partition the key allows: its
 // outcome is decided only where every such partition gives the same. Text beyond ASCII converts to
-// a server encoding not declared UTF8 as that encoding decides, which a check reading it names.
+// a server encoding not known to be UTF8 as that encoding decides, which a check reading it names.
 // The server reads every value given before the table's checks run, so a value whose reading
 // fails rejects the row even past a check only the database decides.
 const schema = `CREATE DOMAIN dyn AS text CONSTRAINT dyn_not_user CHECK (VALUE <> current_user);
@@ -183,7 +183,7 @@ it('skips undecided checks in TypeScript to report definite failures, and refine
     error: { kind: 'violation', owner: 'public.p', constraint: 'parent_positive', relation: null },
   })
   expect(checks['validatePublicPChecks']!({ v: 1 })).toEqual({ ok: true, value: undefined })
-  // Text beyond ASCII under a server encoding not declared UTF8.
+  // Text beyond ASCII under a server encoding not known to be UTF8.
   expect(checks['validatePublicXChecks']!({ s: 'éééé' })).toEqual({ ok: true, value: undefined })
   const evaluated = (
     checks['evaluatePublicXChecks'] as unknown as (row: object) => {
@@ -193,9 +193,9 @@ it('skips undecided checks in TypeScript to report definite failures, and refine
   )({ s: 'é' })
   expect(evaluated.value[0]!.result.error).toEqual({
     kind: 'database',
-    waits: ['sql.codegen.checks.serverEncoding'],
+    waits: ['serverEncoding'],
     message:
-      'How the server converts the text given for s depends on the server encoding, which is not declared UTF8.',
+      'How the server converts the text given for s depends on the server encoding, which is not known to be UTF8.',
   })
   expect(checks['validatePublicXChecks']!({ s: 'abcd' })).toEqual({
     ok: false,
@@ -315,7 +315,7 @@ func TestFirstFailure(t *testing.T) {
 	}
 	_, failure := checks[0].Result()
 	undecided, ok := failure.(*pgsid.UndecidedDatabase)
-	if !ok || undecided.Reason() != "How the server converts the text given for s depends on the server encoding, which is not declared UTF8." || len(undecided.Waits()) != 1 || undecided.Waits()[0] != "sql.codegen.checks.serverEncoding" {
+	if !ok || undecided.Reason() != "How the server converts the text given for s depends on the server encoding, which is not known to be UTF8." || len(undecided.Waits()) != 1 || undecided.Waits()[0] != "serverEncoding" {
 		t.Errorf("text the server encoding decides: %v", failure)
 	}
 	if violation, ok := ValidatePublicXChecks(PublicXCheckInput{S: pgsid.KnownCheckValue("abcd")}).(*pgsid.CheckViolation); !ok || violation.Constraint() != "s_short" {
@@ -417,8 +417,8 @@ fn main() {
     assert_eq!(
         evaluated[0].result,
         Err(CheckFailure::Database {
-            waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
-            reason: "How the server converts the text given for s depends on the server encoding, which is not declared UTF8.".to_owned(),
+            waits: vec!["serverEncoding".to_owned()],
+            reason: "How the server converts the text given for s depends on the server encoding, which is not known to be UTF8.".to_owned(),
         })
     );
     let ascii = XCheckInput { s: CheckValue::Value("abcd".to_owned()) }.validate();

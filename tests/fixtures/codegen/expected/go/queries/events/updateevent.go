@@ -27,16 +27,16 @@ type UpdateEventRow struct {
 
 func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (UpdateEventRow, error) {
 	var reading pgsidcheck.ParameterReading
-	if err := reading.Check(pgsidcheck.CheckParameterParts("payload", params.Payload, pgsidcheck.ParameterJson(true), true, false, "")); err != nil {
+	if err := reading.Check(pgsidcheck.CheckParameterParts("payload", params.Payload, pgsidcheck.ParameterJson(true), true, q.settings)); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidcheck.CheckParameterParts("note", params.Note, pgsidcheck.ParameterText(-1), true, false, "")); err != nil {
+	if err := reading.Check(pgsidcheck.CheckParameterParts("note", params.Note, pgsidcheck.ParameterText(-1), true, q.settings)); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidcheck.CheckParameterParts("id", params.Id, pgsidcheck.ParameterFixed(), true, false, "")); err != nil {
+	if err := reading.Check(pgsidcheck.CheckParameterParts("id", params.Id, pgsidcheck.ParameterFixed(), true, q.settings)); err != nil {
 		return UpdateEventRow{}, err
 	}
-	if err := reading.Check(pgsidcheck.ReadPublicEventsChecks(pgsidcheck.PublicEventsCheckInput{Payload: pgsidcheck.NullCheckValueWhen(params.Payload, pgsidcheck.PublicEventsCheckInput{}.Payload)}, pgsidcheck.CheckFilledWhen([]string{"id", "state", "created_at"}, "payload", params.Payload), "id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at")); err != nil {
+	if err := reading.Check(pgsidcheck.ReadPublicEventsChecks(q.settings, pgsidcheck.PublicEventsCheckInput{Payload: pgsidcheck.NullCheckValueWhen(params.Payload, pgsidcheck.PublicEventsCheckInput{}.Payload)}, pgsidcheck.CheckFilledWhen([]string{"id", "state", "created_at"}, "payload", params.Payload), "id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at")); err != nil {
 		return UpdateEventRow{}, err
 	}
 	var row UpdateEventRow

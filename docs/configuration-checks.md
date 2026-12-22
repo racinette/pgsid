@@ -1,19 +1,22 @@
 # Configuration: CHECK settings
 
 Many PostgreSQL results depend on the deployment: its time zone, encodings,
-output styles, locale and C library. A generated CHECK validator cannot ask the
-server, so these keys declare what the deployment is. pgsid trusts them;
-nothing compares them with a real server.
+output styles, locale and C library. Generated code learns these settings when
+it runs. A connection asks the server for them, checks the ones the application
+gives against the answer, and reports those that stay unknown; every generated
+query decides its CHECKs and reads its values by them. A validator called
+without a connection takes the settings from its caller.
 
-An undeclared setting never becomes a guess. A result that depends on it is
+These keys write the same settings as constants, in each target's generated
+settings file, for an application to give a connection or a validator. No
+generated check, query or expression reads them. A constant is a claim about
+every server the code will talk to: a connection given one refuses a server
+that reports another value.
+
+An unknown setting never becomes a guess. A result that depends on it is
 undecided: the validator lets the write through, PostgreSQL decides, and the
-undecided result names the `sql.codegen.checks` keys it waits on. Results that
-do not depend on it (NULLs, errors, branches never taken) stay decided.
-
-Every target reads these settings: the CHECK validators of TypeScript, Go and
-Rust, the TypeScript and Go query wrappers that run them, and expression
-functions. Declare only
-what is true of every server the code will talk to.
+undecided result names the settings it waits on. Results that do not depend on
+it (NULLs, errors, branches never taken) stay decided.
 
 pgsid keeps the role a query or a write runs as out of its picture: it assumes
 that role holds every privilege the statement and its CHECKs need, so no key

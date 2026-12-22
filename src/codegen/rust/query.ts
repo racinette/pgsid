@@ -43,6 +43,7 @@ import {
   rustTypeName,
   uniqueNames,
 } from './names.js'
+import { rustMessageName } from './setting-parameter.js'
 import { renderRustRowGroups, rustRowGroupLocal, rustRowGroupTestable } from './row-groups.js'
 import { literalBase, literalItems, literalVariant } from './schema.js'
 import {
@@ -57,6 +58,9 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
+
+// The settings of the connection a query's function takes.
+const connectionSettings = (): RustExpression => rust.method(rust.ident('client'), 'settings')
 
 export interface RustQueryDiagnostic {
   code:
@@ -326,7 +330,7 @@ function queryItems(
   const declaredColumn = (index: number) =>
     columnOids[index] !== undefined && declaredMultirange(analysis, [columnOids[index]])
   const checks = inputs
-    ? writeChecks(analysis, catalog, config, context, inputs, parameters, parameterTypes, reads)
+    ? writeChecks(analysis, catalog, context, inputs, parameters, parameterTypes, reads)
     : []
   const command = analysis.query.definition.command
   const call = (method: string): RustExpression =>
@@ -839,7 +843,6 @@ const checkInputs = (
 function writeChecks(
   analysis: QueryAnalysisItem,
   catalog: CatalogSnapshot,
-  config: Config,
   context: RustTypeContext,
   inputs: CheckInputs,
   parameters: readonly { field: string; source: string; type: RustType }[],
@@ -944,10 +947,16 @@ function writeChecks(
               rust.call(
                 pgsid('read_domain_parameter'),
                 rust.string(name(number)),
-                rust.string(
-                  domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers),
+                rustMessageName(
+                  domainMessageName(domain),
+                  domainMessageName(domain, true),
+                  connectionSettings(),
                 ),
-                rust.call(rust.expressionPath(...type.path, 'check_constraints'), value),
+                rust.call(
+                  rust.expressionPath(...type.path, 'check_constraints'),
+                  connectionSettings(),
+                  value,
+                ),
               ),
             ] as const,
           ]
@@ -960,6 +969,7 @@ function writeChecks(
     const reader = (value: RustExpression) =>
       rust.call(
         rust.expressionPath(...values(context, 'parameters'), `read_${oid}`),
+        connectionSettings(),
         rust.string(name(number)),
         value,
       )
@@ -1056,8 +1066,10 @@ function writeChecks(
           pgsid('refuse_domain_null'),
           rust.method(parameter(number), 'is_none'),
           rust.string(`${domain.schema}.${domain.name}`),
-          rust.string(
-            `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
+          rustMessageName(
+            `domain ${domainMessageName(domain)} does not allow null values`,
+            `domain ${domainMessageName(domain, true)} does not allow null values`,
+            connectionSettings(),
           ),
         ),
       )
@@ -1113,6 +1125,7 @@ function writeChecks(
         rust.method(
           row,
           'validate_written',
+          connectionSettings(),
           rust.ref_(filled),
           rust.ref_({ kind: 'array', items: plan.kept.map((column) => rust.string(column)) }),
         ),

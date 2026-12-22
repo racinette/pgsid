@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 
 // zod shapes of a table with inheritance children, against the server. An INSERT, an UPDATE ONLY
 // and a conflict's update store the row in the table itself, which meets every check of the table

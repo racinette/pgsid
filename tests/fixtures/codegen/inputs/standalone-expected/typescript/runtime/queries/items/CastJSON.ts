@@ -22,7 +22,7 @@ export function validateCastJSONParamsPayloadPublicItemsPayload(value: unknown):
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function castJSON(db: pgsid.Queryable, params: CastJSONParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function castJSON(db: pgsid.Connection, params: CastJSONParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

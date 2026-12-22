@@ -822,7 +822,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (connected, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
-    let client = Client::new(&connected);
+    let client = Client::connect(&connected, pgsid::Settings::default()).await.unwrap();
     // A generated function holds for every argument, so it takes the plan made without the
     // arguments' values: the server's generic plan, where a parameter is never a constant.
     client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();

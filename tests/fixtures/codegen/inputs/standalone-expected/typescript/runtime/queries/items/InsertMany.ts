@@ -37,7 +37,7 @@ export function validateInsertManyParamsSecondPublicItemsPayload(value: unknown)
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function insertMany(db: pgsid.Queryable, params: InsertManyParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertMany(db: pgsid.Connection, params: InsertManyParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["first"], "first");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

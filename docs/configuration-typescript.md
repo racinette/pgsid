@@ -8,10 +8,12 @@ relative to the config file's directory.
 The generated code imports the `@pgsid/runtime` package, which the project
 installs at the version of pgsid that generates it (`npm install
 @pgsid/runtime`); generation stops where the nearest `node_modules` at or above
-an output lacks the package or holds another version. A query function takes
-any client through a one-method interface, `Queryable`; the package's `fromPg`
-and `fromPglite`, in `@pgsid/runtime/queryable`, adapt a node-postgres client
-and a PGlite database. Zod schemas, when enabled, import `zod/v4`, which `zod`
+an output lacks the package or holds another version. A query function takes a
+connection, which `connect`, in `@pgsid/runtime/connection`, makes of any client
+behind a one-method interface, `Queryable`; the package's `fromPg` and
+`fromPglite`, in `@pgsid/runtime/queryable`, adapt a node-postgres client or pool
+and a PGlite database. Connecting sends one read-only query for the server's
+settings. Zod schemas, when enabled, import `zod/v4`, which `zod`
 4, or 3.25 and later, provides; the package itself does not depend on zod.
 
 ```yaml

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"example.com/pgsidtest"
 	"os"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestPostgresExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queries, id := New(conn), int64(7)
+	queries, id := New(pgsidtest.Connection(conn, pgsid.Settings{})), int64(7)
 	row, err := queries.GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)})
 	if err != nil || !row.Actor.Valid || decoded(t, row.Payload).Actor.Id != 42 || decoded(t, row.Actor.V).Id != 42 || row.State != public.EventStateReady || row.Accounts != (GetEventAccountsAbsent{}) {
 		t.Fatalf("got %#v, %v", row, err)
@@ -46,7 +47,7 @@ func TestPostgresExecutor(t *testing.T) {
 	}
 
 	billingID := int64(9)
-	billingRow, err := admin.New(conn).GetEvent(ctx, admin.GetEventParams{Id: pgsid.NullFromPtr(&billingID)})
+	billingRow, err := admin.New(pgsidtest.Connection(conn, pgsid.Settings{})).GetEvent(ctx, admin.GetEventParams{Id: pgsid.NullFromPtr(&billingID)})
 	if err != nil || billingRow.Metadata.V.Event != (pgsid.Null[public.EventId]{V: 7, Valid: true}) {
 		t.Fatalf("composite got %#v, %v", billingRow, err)
 	}
@@ -64,7 +65,7 @@ func TestPostgresExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := New(pool).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)}); err != nil {
+	if _, err := New(pgsidtest.Connection(pool, pgsid.Settings{})).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)}); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := conn.Begin(ctx)
@@ -73,10 +74,10 @@ func TestPostgresExecutor(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	note := "transaction"
-	if err := New(tx).RenameEvent(ctx, RenameEventParams{Id: pgsid.NullFromPtr(&id), Note: pgsid.NullFromPtr(&note)}); err != nil {
+	if err := New(pgsidtest.Connection(tx, pgsid.Settings{})).RenameEvent(ctx, RenameEventParams{Id: pgsid.NullFromPtr(&id), Note: pgsid.NullFromPtr(&note)}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := New(tx).ListEvents(ctx)
+	rows, err := New(pgsidtest.Connection(tx, pgsid.Settings{})).ListEvents(ctx)
 	if err != nil || len(rows) != 1 || rows[0].Note != pgsid.NullFromPtr(&note) {
 		t.Fatalf("got %#v, %v", rows, err)
 	}

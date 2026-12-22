@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -433,7 +433,11 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
       Object.fromEntries(Object.keys(item.params).map((name) => [name, z.unknown()])),
     )
     // Each validated row is stored in the table written, as an INSERT's is.
-    const parsed = zod[`with${table}Checks`]!(shape, 'insert').safeParse(typescriptParams(item))
+    // A refinement that is the same for every write takes the schema alone.
+    const refined = zod[`with${table}Checks`]!
+    const parsed = (refined.length > 1 ? refined(shape, 'insert') : refined(shape)).safeParse(
+      typescriptParams(item),
+    )
     const issue = parsed.error?.issues[0]
     expect(
       parsed.success

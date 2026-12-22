@@ -12,7 +12,7 @@ export const getEventStatesRowSchema = z.object({
     "states": z.custom<globalThis.NonNullable<GetEventStatesRow["states"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeArray(value, _pgsidCodecs.encodeText, ",", [1], "states")), { error: "Expected a value for states" }).nullable()
 });
 export const getEventStatesSql = "SELECT states FROM public.events WHERE id = $1;";
-export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): globalThis.Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
+export async function getEventStates(db: pgsid.Connection, params: GetEventStatesParams): globalThis.Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventStatesSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 1);

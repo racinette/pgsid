@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -188,7 +189,7 @@ export async function usage() {
     ['PGlite', () => helpers.fromPglite(db)],
     ['node-postgres', () => helpers.fromPg(client)],
   ] as const)('round-trips geometry, JSON and text types through %s', async (_name, connect) => {
-    const queryable = connect()
+    const queryable = await connected(connect())
     const sent = rows()
     await db.exec('BEGIN')
     try {
@@ -222,7 +223,7 @@ export async function usage() {
   })
 
   it('rejects malformed geometric parameters', async () => {
-    const queryable = helpers.fromPglite(db)
+    const queryable = await connected(helpers.fromPglite(db))
     for (const [column, value] of [
       ['spot', '(1,2)'],
       ['spot', { x: 1n, y: 2 }],

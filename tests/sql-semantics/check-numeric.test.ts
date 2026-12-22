@@ -17,7 +17,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { internalCheckRows } from '../support/check-entries.js'

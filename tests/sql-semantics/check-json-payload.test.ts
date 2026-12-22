@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { jsonInputForms, invalidJsonInputForms } from './check-json-input-forms.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
@@ -251,7 +251,7 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       ok: false,
       error: expect.objectContaining({
         kind: 'database',
-        waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+        waits: ['clientEncoding', 'serverEncoding'],
       }),
     }
     expect(jsonInputForms.some(beyond)).toBe(true)

@@ -98,7 +98,6 @@ export function renderTypescriptSchemaChecks(
       deferRust: true,
       rustModuleSpecifier,
       ...(resultTypesModuleSpecifier ? { resultTypesModuleSpecifier } : {}),
-      executionContext: config.sql.codegen?.checks,
       enums: catalog.enums,
       rangeTypes: catalog.rangeTypes,
       compositeTypeGraph: catalog.compositeTypeGraph,

@@ -8,10 +8,11 @@ import {
   type GoField,
   type GoStatement,
 } from './ast.js'
-import { runtimeSource, runtimeSourceBody } from './runtime-source.js'
+import { goRuntimeModule, runtimeSource, runtimeSourceBody } from './runtime-source.js'
 import { withGeneratedHeader } from '../generated-header.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
+import { goMessageName } from './setting-parameter.js'
 import {
   domainMessageName,
   inParameterOrder,
@@ -36,6 +37,8 @@ export interface GoCheckInputPlan extends CheckInputPlan {
 }
 
 const id = go.ident
+// The connection's settings, as a query's method reads them.
+export const goQuerySettings = go.selector(id('q'), 'settings')
 const field = (name: string, type: ReturnType<typeof id>): GoField => ({ names: [name], type })
 const result = (type: ReturnType<typeof id>): GoField => ({ type })
 const member = (value: string, name: string) => go.selector(id(value), name)
@@ -68,11 +71,6 @@ export const goRegisterRuntimeFile = (): string =>
   withGeneratedHeader('go', runtimeSource('register.go'))
 
 export function renderGoExecutorInterface(catalog?: CatalogSnapshot): string {
-  const parameters = [
-    field('ctx', member('context', 'Context')),
-    field('sql', id('string')),
-    field('args', go.ellipsis(go.any())),
-  ]
   const names = goRegisteredTypeNames(catalog)
   const registration = names.length
     ? [
@@ -91,7 +89,7 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot): string {
     imports: [
       { path: 'context' },
       { path: 'github.com/jackc/pgx/v5' },
-      { path: 'github.com/jackc/pgx/v5/pgconn' },
+      { path: goRuntimeModule, alias: 'pgsid' },
     ],
     declarations: [
       go.function(
@@ -106,23 +104,7 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot): string {
           ...registration,
         ],
       ),
-      go.type(
-        'DBTX',
-        go.interface([
-          field(
-            'Exec',
-            go.functionType(parameters, [
-              result(member('pgconn', 'CommandTag')),
-              result(id('error')),
-            ]),
-          ),
-          field(
-            'Query',
-            go.functionType(parameters, [result(member('pgx', 'Rows')), result(id('error'))]),
-          ),
-          field('QueryRow', go.functionType(parameters, [result(member('pgx', 'Row'))])),
-        ]),
-      ),
+      go.alias('DBTX', member('pgsid', 'DBTX')),
     ],
   })
 }
@@ -130,16 +112,32 @@ export function renderGoExecutorInterface(catalog?: CatalogSnapshot): string {
 export function renderGoExecutorBundle(packageName: string, helperImportPath: string): string {
   return printGoFile({
     package: packageName,
-    imports: [{ path: helperImportPath, alias: 'pgsid' }],
+    imports: [
+      { path: goRuntimeModule, alias: 'pgsid' },
+      { path: helperImportPath, alias: 'pgsidpgx' },
+    ],
     declarations: [
-      go.type('Queries', go.struct([field('db', member('pgsid', 'DBTX'))])),
+      go.type(
+        'Queries',
+        go.struct([
+          field('db', member('pgsid', 'DBTX')),
+          field('settings', member('pgsid', 'Settings')),
+        ]),
+      ),
       go.function(
         'New',
-        [field('db', member('pgsid', 'DBTX'))],
+        [field('conn', go.pointer(member('pgsid', 'Connection')))],
         [result(go.pointer(id('Queries')))],
         [
-          go.expression(go.call(member('pgsid', 'Prepare'), [id('db')])),
-          go.return(go.address(go.composite(id('Queries'), [go.keyValue('db', id('db'))]))),
+          go.expression(go.call(member('pgsidpgx', 'Prepare'), [go.call(member('conn', 'DB'))])),
+          go.return(
+            go.address(
+              go.composite(id('Queries'), [
+                go.keyValue('db', go.call(member('conn', 'DB'))),
+                go.keyValue('settings', go.call(member('conn', 'Settings'))),
+              ]),
+            ),
+          ),
         ],
       ),
     ],
@@ -153,23 +151,16 @@ export function goExecutorDeclaration(
   checkInputs: readonly GoCheckInputPlan[] = [],
   // The row's groups: each field is built from its columns, which are scanned into locals.
   groups: readonly { field: string; builder: string; columns: readonly number[] }[] = [],
-  // Whether the session's client encoding is declared UTF8, and its server encoding; by parameter,
-  // how the server reads an array or composite parameter's parts, and whether pgx sends it in
-  // binary; and the domains a parameter's type may be or hold.
-  encodings: {
-    readonly clientUtf8: boolean
-    readonly serverEncoding: string
+  // By parameter, how the server reads an array or composite parameter's parts, and whether pgx
+  // sends it in binary; and the domains a parameter's type may be or hold.
+  parameterTypes: {
     readonly parts?: ReadonlyMap<
       number,
       { readonly part: GoExpression; readonly binary: boolean; readonly container: boolean }
     >
     // The catalog's domains, which the parameters' types may be or hold.
     readonly domains?: readonly DomainInfo[]
-    readonly quoteAllIdentifiers?: boolean
-  } = {
-    clientUtf8: false,
-    serverEncoding: '',
-  },
+  } = {},
 ): GoDeclaration {
   const grouped = new Set(groups.flatMap((group) => group.columns))
   const local = (column: number) => id(goRowGroupLocal(column))
@@ -395,6 +386,7 @@ export function goExecutorDeclaration(
         [read],
         [
           go.call(member('pgsidcheck', 'ReadCheckParameter'), [
+            goQuerySettings,
             go.string(parameterName),
             member('pgsidcheck', `Evaluate${group}${suffix}`),
             go.composite(member('pgsidcheck', `${group}CheckInput`), fields),
@@ -422,7 +414,7 @@ export function goExecutorDeclaration(
     tablePlans.flatMap((plan) =>
       plan.columns.flatMap(({ name: column, parameter }) =>
         (plan.table.columns.find((item) => item.name === column)?.typeMod ?? -1) >= 0 &&
-        encodings.parts?.get(parameter)
+        parameterTypes.parts?.get(parameter)
           ? [parameter]
           : [],
       ),
@@ -443,9 +435,9 @@ export function goExecutorDeclaration(
     } = parameterDomainConstraints(
       analysis.description?.parameterTypeOids?.[parameter - 1],
       analysis.description?.types,
-      encodings.domains ?? [],
+      parameterTypes.domains ?? [],
     )
-    const described = encodings.parts?.get(parameter)
+    const described = parameterTypes.parts?.get(parameter)
     // A parameter no check reads is read by its type's receive function all the same, which may
     // refuse what pgx sends: as the parts of a container are.
     const untouched = !tableRead.has(parameter) && !domainRead.has(parameter) && !constrained
@@ -465,8 +457,7 @@ export function goExecutorDeclaration(
               value,
               parts.part,
               id(parts.binary ? 'true' : 'false'),
-              id(encodings.clientUtf8 ? 'true' : 'false'),
-              go.string(encodings.serverEncoding),
+              goQuerySettings,
             ]),
           )
         : untouched
@@ -475,8 +466,7 @@ export function goExecutorDeclaration(
               go.call(member('pgsidcheck', 'CheckParameterText'), [
                 parameterName,
                 value,
-                id(encodings.clientUtf8 ? 'true' : 'false'),
-                go.string(encodings.serverEncoding),
+                goQuerySettings,
               ]),
             ),
     )
@@ -489,7 +479,11 @@ export function goExecutorDeclaration(
           go.call(member('pgsidcheck', 'CheckDomainNull'), [
             value,
             go.string(`${domain.schema}.${domain.name}`),
-            go.string(domainMessageName(domain, encodings.quoteAllIdentifiers)),
+            goMessageName(
+              domainMessageName(domain),
+              domainMessageName(domain, true),
+              goQuerySettings,
+            ),
           ]),
         ),
       )
@@ -532,7 +526,11 @@ export function goExecutorDeclaration(
       parameter,
       checked(
         go.call(go.selector(read, 'DomainFailure'), [
-          go.string(domainMessageName(domain, encodings.quoteAllIdentifiers)),
+          goMessageName(
+            domainMessageName(domain),
+            domainMessageName(domain, true),
+            goQuerySettings,
+          ),
         ]),
       ),
     )
@@ -600,7 +598,7 @@ export function goExecutorDeclaration(
     return checked(
       go.call(
         member('pgsidcheck', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-        [values, filled, ...plan.kept.map((column) => go.string(column))],
+        [goQuerySettings, values, filled, ...plan.kept.map((column) => go.string(column))],
       ),
     )
   })

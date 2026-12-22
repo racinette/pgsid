@@ -172,17 +172,17 @@ pub struct EventsCheckInput {
 
 impl EventsCheckInput {
     /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given, in the order the server meets them.
-    pub fn evaluate(&self) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[])))
+    pub fn evaluate(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[])))
     }
 
-    fn domain_checks(&self, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
-        vec![("source_id", "event_id", super::public::EventId::check_constraints(self.source_id.as_ref()))]
+    fn domain_checks(&self, settings: &::pgsid::Settings, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
+        vec![("source_id", ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), super::public::EventId::check_constraints(settings, self.source_id.as_ref()))]
     }
 
-    fn row(&self, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
+    fn row(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
         super::pgsid::checks::unread_merge(vec![super::pgsid::checks::unread_read(&self.metadata, "billing.events", "metadata", || {
-            let value = super::pgsid::checks::read(&self.metadata, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Null), super::pgsid::checks::part_0);
+            let value = super::pgsid::checks::read(&self.metadata, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Null), |value| super::pgsid::checks::part_0(settings, value));
             super::pgsid::checks::container_fault(&value, |value| match value {
                 ::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::CompositeValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
@@ -193,14 +193,14 @@ impl EventsCheckInput {
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
-    pub fn validate(&self) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        super::pgsid::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[]))
+    pub fn validate(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        super::pgsid::checks::validate_row(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[]))
     }
 
     /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.
     #[allow(dead_code)]
-    pub(crate) fn validate_written(&self, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
-        super::pgsid::checks::validate_written(&["id", "source_id", "state", "metadata"], self.domain_checks(::core::option::Option::Some(filled)), kept, self.row(::core::option::Option::Some(filled), kept))
+    pub(crate) fn validate_written(&self, settings: &::pgsid::Settings, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
+        super::pgsid::checks::validate_written(&["id", "source_id", "state", "metadata"], self.domain_checks(settings, ::core::option::Option::Some(filled)), kept, self.row(settings, ::core::option::Option::Some(filled), kept))
     }
 }
 

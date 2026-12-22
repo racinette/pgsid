@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 
 // JSON values are containers of the server's text: exact, parsed on demand, a JSON null document
 // apart from SQL NULL, and a column's JSON Schema checked when the value is read.

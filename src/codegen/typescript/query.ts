@@ -30,6 +30,7 @@ import type { CheckRustParts } from '../shared/check-rust-source.js'
 import { queryZodSchema } from './query-zod.js'
 import { typescriptRuntimeHelperRefuses, withSharedRuntimeHelpers } from './runtime-helpers.js'
 import { typescriptQueryableModule } from './runtime-package.js'
+import { typescriptSettingReaders } from './setting-parameter.js'
 import type { OutputLiterals } from '../../query/check-cases.js'
 import {
   parameterInputReading,
@@ -135,6 +136,13 @@ export interface TypescriptCheckModuleUse {
   readonly names: readonly string[]
 }
 
+// The settings of the connection a generated function takes, and their readers.
+const connectionSettings = (): ts.Expression =>
+  factory.createPropertyAccessExpression(factory.createIdentifier('db'), 'settings')
+const connectionReaders = typescriptSettingReaders(connectionSettings, (name) =>
+  factory.createIdentifier(name),
+)
+
 // The namespace a query module reaches the shared checks module through.
 const typescriptChecksNamespace = '_pgsidChecks'
 
@@ -150,7 +158,6 @@ const queryCheckRuntime = (
 ): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> =>
   renderTypescriptSchemaCheckArtifacts(tables, catalog?.domains ?? [], containerDomains, {
     rustModuleSpecifier,
-    executionContext: config.sql.codegen?.checks,
     enums: catalog?.enums,
     rangeTypes: catalog?.rangeTypes,
     compositeTypeGraph: catalog?.compositeTypeGraph,
@@ -306,7 +313,7 @@ export function renderTypescriptQueryArtifacts(
   )
   const names = new Set<string>()
   const runtimeNames = new Set([
-    'Queryable',
+    'Connection',
     'QueryValidationError',
     'ValidationIssue',
     'Result',
@@ -1084,12 +1091,6 @@ const renderQuery = (
     outputCodecs,
     options.checksModuleSpecifier !== undefined,
     options.catalog,
-    config,
-    {
-      clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
-      serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
-      serverEncoding: config.sql.codegen?.checks?.serverEncoding,
-    },
     typedParameters,
   )
   const runtimeDeclarations: ts.Statement[] = [
@@ -1276,13 +1277,6 @@ const renderWrapper = (
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
   importsChecks: boolean,
   catalog: CatalogSnapshot | undefined,
-  config: Config,
-  // Whether the session's client encoding is declared UTF8, and its server encoding.
-  encodings: {
-    readonly clientUtf8: boolean
-    readonly serverUtf8: boolean
-    readonly serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
-  },
   // The parameters that take a typed value, which every reading of them reads the value of.
   typedParameters: ReadonlySet<number>,
 ): {
@@ -1314,7 +1308,7 @@ const renderWrapper = (
       undefined,
       'db',
       undefined,
-      runtimeType('Queryable'),
+      runtimeType('Connection'),
     ),
   ]
   if (named.length) {
@@ -1662,7 +1656,8 @@ const renderWrapper = (
         parameterCodecs[parameter - 1],
         analysis.description?.types ?? [],
         catalog,
-        config,
+        connectionSettings,
+        connectionReaders,
         checkFunction,
       )
       if (!parts?.container) continue
@@ -1693,7 +1688,8 @@ const renderWrapper = (
         parameterCodecs[parameter - 1],
         analysis.description?.types ?? [],
         catalog,
-        config,
+        connectionSettings,
+        connectionReaders,
         checkFunction,
       )
       // A scalar is read by its parts where its type's input reading leaves it undecided, as that
@@ -1780,48 +1776,20 @@ const renderWrapper = (
     )
   // The codec runtime's readers the readings call.
   const readers = new Set<string>()
-  const serverEncodingArg =
-    encodings.serverEncoding === 'SQL_ASCII' || encodings.serverEncoding === 'LATIN1'
-      ? factory.createStringLiteral(encodings.serverEncoding)
-      : encodings.serverUtf8
-        ? factory.createTrue()
-        : factory.createFalse()
   for (const [parameter, text] of [...encodedTexts].sort(([left], [right]) => left - right)) {
     readers.add('encodedBytesRefusal')
     const refused = factory.createIdentifier(`refused${parameter}`)
-    const sqlError =
-      encodings.serverEncoding === 'LATIN1'
-        ? factory.createConditionalExpression(
-            factory.createStrictEquality(
-              factory.createTypeOfExpression(refused),
-              factory.createStringLiteral('string'),
-            ),
-            factory.createToken(ts.SyntaxKind.QuestionToken),
-            factory.createNewExpression(runtime('SqlError'), undefined, [
-              factory.createStringLiteral('22021'),
-              refused,
-            ]),
-            factory.createToken(ts.SyntaxKind.ColonToken),
-            factory.createNewExpression(runtime('SqlError'), undefined, [
-              factory.createPropertyAccessExpression(refused, 'code'),
-              factory.createPropertyAccessExpression(refused, 'message'),
-            ]),
-          )
-        : factory.createNewExpression(runtime('SqlError'), undefined, [
-            factory.createStringLiteral('22021'),
-            factory.createAsExpression(
-              refused,
-              factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-            ),
-          ])
+    const sqlError = factory.createNewExpression(runtime('SqlError'), undefined, [
+      factory.createPropertyAccessExpression(refused, 'code'),
+      factory.createPropertyAccessExpression(refused, 'message'),
+    ])
     reading(
       parameter,
       constant(
         refused,
         factory.createCallExpression(factory.createIdentifier('encodedBytesRefusal'), undefined, [
           text,
-          encodings.clientUtf8 ? factory.createTrue() : factory.createFalse(),
-          serverEncodingArg,
+          ...connectionReaders.encodings(),
         ]),
       ),
       factory.createIfStatement(
@@ -1872,11 +1840,7 @@ const renderWrapper = (
                               ? [
                                   'encodedJsonbRefusal',
                                   null,
-                                  [
-                                    encodings.serverUtf8
-                                      ? factory.createTrue()
-                                      : factory.createFalse(),
-                                  ],
+                                  [connectionReaders.argument('server_utf8')],
                                 ]
                               : ['encodedJsonRefusal', '22P02', []]
                             : reading.kind === 'network'
@@ -2004,8 +1968,9 @@ const renderWrapper = (
           failure(
             factory.createNewExpression(runtime('SqlError'), undefined, [
               factory.createStringLiteral('23502'),
-              factory.createStringLiteral(
-                `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
+              connectionReaders.messageName(
+                `domain ${domainMessageName(domain)} does not allow null values`,
+                `domain ${domainMessageName(domain, true)} does not allow null values`,
               ),
               factory.createStringLiteral(`${domain.schema}.${domain.name}`),
             ]),
@@ -2086,6 +2051,7 @@ const renderWrapper = (
     readThrough(
       parameter,
       factory.createCallExpression(checksOf(table.schema, table.name, 'Checks'), undefined, [
+        connectionSettings(),
         factory.createObjectLiteralExpression([
           factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
         ]),
@@ -2103,6 +2069,7 @@ const renderWrapper = (
         checksOf(domain.schema, domain.name, 'DomainConstraints'),
         undefined,
         [
+          connectionSettings(),
           factory.createObjectLiteralExpression([
             factory.createPropertyAssignment('value', raw(parameter)),
           ]),
@@ -2182,6 +2149,7 @@ const renderWrapper = (
           checksOf(plan.table.schema, plan.table.name, 'ChecksFilled'),
           undefined,
           [
+            connectionSettings(),
             row,
             filled,
             ...(plan.kept.length
@@ -2200,15 +2168,44 @@ const renderWrapper = (
     )
   })
   inputStatements.push(...readStatements)
-  const decodedRow = (values: ts.Expression) =>
-    factory.createObjectLiteralExpression(
+  // The row its columns' text decodes to, or the error of a column whose text is not read under the
+  // session's settings.
+  const decodedRow = (values: ts.Expression): ts.Statement[] => {
+    const read = factory.createObjectLiteralExpression(
       outputCodecs.map(({ name, codec }, index) =>
         factory.createPropertyAssignment(
           factory.createStringLiteral(name),
-          decodeExpression(codec, factory.createElementAccessExpression(values, index)),
+          decodeExpression(
+            codec,
+            factory.createElementAccessExpression(values, index),
+            connectionSettings,
+          ),
         ),
       ),
     )
+    if (!outputCodecs.some(({ codec }) => readsStyle(codec))) return [rowDeclaration(read)]
+    const decoded = factory.createIdentifier('decoded')
+    return [
+      constant(
+        decoded,
+        factory.createCallExpression(factory.createIdentifier('decodedRow'), undefined, [
+          factory.createArrowFunction(
+            undefined,
+            undefined,
+            [],
+            undefined,
+            undefined,
+            factory.createParenthesizedExpression(read),
+          ),
+        ]),
+      ),
+      factory.createIfStatement(
+        factory.createLogicalNot(factory.createPropertyAccessExpression(decoded, 'ok')),
+        factory.createReturnStatement(decoded),
+      ),
+      rowDeclaration(factory.createPropertyAccessExpression(decoded, 'value')),
+    ]
+  }
   const command = analysis.query.definition.command
   const returnsRows = command !== 'exec' && command !== 'execrows'
   // A query returning rows reads each as a tuple of its columns' text, so every column it decodes
@@ -2298,7 +2295,7 @@ const renderWrapper = (
         ),
         success(factory.createIdentifier('undefined')),
       ),
-      rowDeclaration(decodedRow(factory.createIdentifier('values'))),
+      ...decodedRow(factory.createIdentifier('values')),
       ...validatorStatements(validators, analysis.query.name, validationError),
       success(factory.createAsExpression(factory.createIdentifier('row'), rowType)),
     ]
@@ -2331,7 +2328,7 @@ const renderWrapper = (
         text,
         factory.createBlock(
           [
-            rowDeclaration(decodedRow(factory.createIdentifier('values'))),
+            ...decodedRow(factory.createIdentifier('values')),
             ...validatorStatements(validators, analysis.query.name, validationError),
             factory.createExpressionStatement(
               factory.createCallExpression(
@@ -2429,8 +2426,13 @@ const codecName = (codec: TypescriptCodec, direction: 'decode' | 'encode'): stri
   }`
 
 // A container converts its elements through a function, so a nested codec becomes a closure.
-const codecFunction = (codec: TypescriptCodec, direction: 'decode' | 'encode'): ts.Expression => {
-  if (codec.kind === 'scalar') return factory.createIdentifier(codecName(codec, direction))
+const codecFunction = (
+  codec: TypescriptCodec,
+  direction: 'decode' | 'encode',
+  settings?: () => ts.Expression,
+): ts.Expression => {
+  if (codec.kind === 'scalar' && !(settings && codecStyle(codec)))
+    return factory.createIdentifier(codecName(codec, direction))
   const item = factory.createIdentifier('item')
   const name = factory.createIdentifier('name')
   return factory.createArrowFunction(
@@ -2460,11 +2462,17 @@ const codecFunction = (codec: TypescriptCodec, direction: 'decode' | 'encode'): 
     ],
     undefined,
     factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-    direction === 'decode' ? decodeExpression(codec, item) : encodeExpression(codec, item, name),
+    direction === 'decode'
+      ? decodeExpression(codec, item, settings)
+      : encodeExpression(codec, item, name),
   )
 }
 
-const codecArguments = (codec: TypescriptCodec, direction: 'decode' | 'encode') =>
+const codecArguments = (
+  codec: TypescriptCodec,
+  direction: 'decode' | 'encode',
+  settings?: () => ts.Expression,
+) =>
   codec.kind === 'scalar'
     ? []
     : codec.kind === 'composite'
@@ -2473,13 +2481,13 @@ const codecArguments = (codec: TypescriptCodec, direction: 'decode' | 'encode') 
             codec.fields.map((field) =>
               factory.createArrayLiteralExpression([
                 factory.createStringLiteral(field.name),
-                codecFunction(field.codec, direction),
+                codecFunction(field.codec, direction, settings),
               ]),
             ),
           ),
         ]
       : [
-          codecFunction(codec.element, direction),
+          codecFunction(codec.element, direction, settings),
           ...(codec.kind === 'array'
             ? [
                 factory.createStringLiteral(codec.delimiter),
@@ -2491,11 +2499,45 @@ const codecArguments = (codec: TypescriptCodec, direction: 'decode' | 'encode') 
             : []),
         ]
 
-export const decodeExpression = (codec: TypescriptCodec, value: ts.Expression): ts.Expression =>
-  factory.createCallExpression(factory.createIdentifier(codecName(codec, 'decode')), undefined, [
-    value,
-    ...codecArguments(codec, 'decode'),
-  ])
+// The helper that gives a scalar's text where the session writes it in a style its decoder reads;
+// none where no setting changes the text its decoder reads.
+const codecStyle = (codec: TypescriptCodec): string | undefined =>
+  codec.kind !== 'scalar'
+    ? undefined
+    : codec.name === 'Date' || codec.name === 'Timestamp' || codec.name === 'Timestamptz'
+      ? 'dateStyleText'
+      : codec.name === 'Interval'
+        ? 'intervalStyleText'
+        : undefined
+const readsStyle = (codec: TypescriptCodec): boolean =>
+  codec.kind === 'scalar'
+    ? codecStyle(codec) !== undefined
+    : codec.kind === 'composite'
+      ? codec.fields.some((field) => readsStyle(field.codec))
+      : readsStyle(codec.element)
+
+// A value decoded from its text, which a session with the settings wrote; without them, from text
+// written in the styles the decoders read.
+export const decodeExpression = (
+  codec: TypescriptCodec,
+  value: ts.Expression,
+  settings?: () => ts.Expression,
+): ts.Expression => {
+  const style = settings && codecStyle(codec)
+  return factory.createCallExpression(
+    factory.createIdentifier(codecName(codec, 'decode')),
+    undefined,
+    [
+      style
+        ? factory.createCallExpression(factory.createIdentifier(style), undefined, [
+            settings(),
+            value,
+          ])
+        : value,
+      ...codecArguments(codec, 'decode', settings),
+    ],
+  )
+}
 
 // Whether a codec's encoder may refuse a value its type allows.
 export const encodeRefuses = (codec: TypescriptCodec): boolean =>

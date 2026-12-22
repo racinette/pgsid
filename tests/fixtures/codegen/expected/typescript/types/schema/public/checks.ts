@@ -4,8 +4,10 @@ import type { InferSelect } from "../helpers.js";
 import type * as tables from "./tables.js";
 import type * as domains from "./domains.js";
 import type { CheckEvaluations, CheckValidationResult } from "../pgsid/check-runtime.js";
-import * as _pgsidCheck from "../pgsid/check-runtime.js";
 export type { CheckFailure, CheckEvaluation, CheckInputError, CheckPartitionFailure, CheckPartitionKeyFailure, CheckEvaluations, CheckValidationFailure, CheckValidationResult } from "../pgsid/check-runtime.js";
+import type { Settings as _CheckSettings } from "@pgsid/runtime/context";
+import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
+import * as _pgsidCheck from "../pgsid/check-runtime.js";
 export type PublicEventsCheckInput = {
     [K in keyof InferSelect<tables.Events>]?: InferSelect<tables.Events>[K] | null;
 };
@@ -15,17 +17,17 @@ export type PublicDefaultEventIdCheckInput = {
 export type PublicEventIdCheckInput = {
     value?: domains.EventId | null;
 };
-function evaluatePublicEventsChecksFilled(row: PublicEventsCheckInput, filled: readonly string[]): CheckEvaluations {
+function evaluatePublicEventsChecksFilled(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: PublicEventsCheckInput, filled: readonly string[]): CheckEvaluations {
     return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { relation: "events" }), [
-        ["id", _pgsidCheck.checkColumnDomain(row, "id", evaluatePublicEventIdDomainConstraints)],
-        ["default_id", _pgsidCheck.checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)],
+        ["id", _pgsidCheck.checkColumnDomain(row, "id", (row: PublicEventIdCheckInput) => evaluatePublicEventIdDomainConstraints(settings, row))],
+        ["default_id", _pgsidCheck.checkColumnDomain(row, "default_id", (row: PublicDefaultEventIdCheckInput) => evaluatePublicDefaultEventIdDomainConstraints(settings, row))],
         ["account_id", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "account_id", () => _pgsidCheck.checkRustInt8(row, "account_id"))],
-        ["state", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "state", () => _pgsidCheck.checkRustEnum(row, "state", false, false, ["ready", "in-progress", "done"]))],
-        ["states", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "states", () => _pgsidCheck.checkRustArrayColumn(row, "states", _pgsidCheck.checkRustArrayH628hzc))],
-        ["payload", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "payload", () => _pgsidCheck.checkRustTextInputHwcse4g(Reflect.get(row, "payload"), "payload"))],
-        ["audit", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "audit", () => _pgsidCheck.checkRustTextInputHwcse4g(Reflect.get(row, "audit"), "audit"))],
-        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", _pgsidCheck.checkRustCompositeHh5kdxl))],
-        ["note", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "note", () => _pgsidCheck.checkRustText(row, "note", false, false))],
+        ["state", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "state", () => _pgsidCheck.checkRustEnum(row, "state", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings), ["ready", "in-progress", "done"]))],
+        ["states", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "states", () => _pgsidCheck.checkRustArrayColumn(row, "states", (value: unknown, name: string) => _pgsidCheck.checkRustArrayH628hzc(settings, value, name)))],
+        ["payload", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "payload", () => _pgsidCheck.checkRustTextInputHwcse4g(settings, Reflect.get(row, "payload"), "payload"))],
+        ["audit", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "audit", () => _pgsidCheck.checkRustTextInputHwcse4g(settings, Reflect.get(row, "audit"), "audit"))],
+        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => _pgsidCheck.checkRustCompositeHh5kdxl(settings, value, name)))],
+        ["note", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "note", () => _pgsidCheck.checkRustText(row, "note", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings)))],
         ["created_at", _pgsidCheck.checkRustUnreadRead(row, "public.events", "events", "created_at", () => _pgsidCheck.checkRustTimestamptz(row, "created_at"))]
     ], _pgsidCheck.checkEvaluations([
         _pgsidCheck.checkNotNull(row, "public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
@@ -34,52 +36,52 @@ function evaluatePublicEventsChecksFilled(row: PublicEventsCheckInput, filled: r
         _pgsidCheck.checkNotNull(row, "public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", filled.includes("created_at"))
     ], { relation: "events" }));
 }
-export function evaluatePublicEventsConstraints(row: PublicEventsCheckInput): CheckEvaluations {
-    return evaluatePublicEventsChecksFilled(row, ["state", "created_at"]);
+export function evaluatePublicEventsConstraints(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: PublicEventsCheckInput): CheckEvaluations {
+    return evaluatePublicEventsChecksFilled(settings, row, ["state", "created_at"]);
 }
-export function evaluatePublicEventsChecks(row: PublicEventsCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkChecksAlone(evaluatePublicEventsConstraints(row));
+export function evaluatePublicEventsChecks(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: PublicEventsCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicEventsConstraints(settings, row));
 }
-export function validatePublicEventsChecks(row: PublicEventsCheckInput): CheckValidationResult {
-    return _pgsidCheck.checkFirstFailure(evaluatePublicEventsConstraints(row));
+export function validatePublicEventsChecks(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: PublicEventsCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicEventsConstraints(settings, row));
 }
 export type PublicEventsCheckRow = {
     [K in keyof PublicEventsCheckInput]-?: globalThis.Exclude<PublicEventsCheckInput[K], undefined>;
 };
-export function validatePublicEventsRow(row: PublicEventsCheckRow): CheckValidationResult {
-    return validatePublicEventsChecks(row);
+export function validatePublicEventsRow(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: PublicEventsCheckRow): CheckValidationResult {
+    return validatePublicEventsChecks(settings, row);
 }
-export function evaluatePublicDefaultEventIdDomainConstraints(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: "default_event_id" }), [["value", null]], _pgsidCheck.checkEvaluations([
-        _pgsidCheck.checkNotNull(row, "public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", false),
+export function evaluatePublicDefaultEventIdDomainConstraints(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicDefaultEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "default_event_id", "\"default_event_id\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
+        _pgsidCheck.checkNotNull(row, "public.default_event_id", "NOT NULL", "value", _checkSettings.messageName(settings, "domain default_event_id does not allow null values", "domain \"default_event_id\" does not allow null values"), false),
         _pgsidCheck.checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustInt8(row, "value"));
             if (read0 instanceof _pgsidCheck.CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read0);
         })
-    ], { domain: "default_event_id" }));
+    ], { domain: _checkSettings.messageName(settings, "default_event_id", "\"default_event_id\"") }));
 }
-export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraints(row));
+export function evaluatePublicDefaultEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicDefaultEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraints(settings, row));
 }
-export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
-    return _pgsidCheck.checkFirstFailure(evaluatePublicDefaultEventIdDomainConstraints(row));
+export function validatePublicDefaultEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicDefaultEventIdCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicDefaultEventIdDomainConstraints(settings, row));
 }
-export function evaluatePublicEventIdDomainConstraints(row: PublicEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: "event_id" }), [["value", null]], _pgsidCheck.checkEvaluations([
-        _pgsidCheck.checkNotNull(row, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", false),
+export function evaluatePublicEventIdDomainConstraints(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "event_id", "\"event_id\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
+        _pgsidCheck.checkNotNull(row, "public.event_id", "NOT NULL", "value", _checkSettings.messageName(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), false),
         _pgsidCheck.checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustInt8(row, "value"));
             if (read0 instanceof _pgsidCheck.CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], { domain: "event_id" }));
+    ], { domain: _checkSettings.messageName(settings, "event_id", "\"event_id\"") }));
 }
-export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkChecksAlone(evaluatePublicEventIdDomainConstraints(row));
+export function evaluatePublicEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicEventIdDomainConstraints(settings, row));
 }
-export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
-    return _pgsidCheck.checkFirstFailure(evaluatePublicEventIdDomainConstraints(row));
+export function validatePublicEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicEventIdDomainConstraints(settings, row));
 }

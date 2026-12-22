@@ -3,7 +3,7 @@ import { goValidationContract, goValidationSchema } from './json-schema-validati
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
 import { checkParameterTypes, planCheckInputs } from '../shared/check-inputs.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
-import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
+import { goExecutorDeclaration, goQuerySettings, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
 import { goParameterParts } from './parameter-parts.js'
 import type { GoTypeContext } from './type-mapping.js'
@@ -55,6 +55,7 @@ import {
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
+import { goRuntimeModule } from './runtime-source.js'
 import { goCheckReadingImportPath } from './nulls.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
@@ -163,11 +164,16 @@ export function renderGoQueryArtifacts(
       types: printGoFile({
         package: packageName,
         // The helper package, for what struct nulls scan through, where a query reads any.
-        imports: normalizeGoImports(
-          imports.filter(
+        imports: normalizeGoImports([
+          ...imports.filter(
             (item) => item.as !== 'pgsidpgx' || goSelectedNames(declarations, 'pgsidpgx').size > 0,
           ),
-        ),
+          // The runtime writes names in the server's messages.
+          ...(!imports.some((item) => item.path === goRuntimeModule) &&
+          goSelectedNames(declarations, 'pgsid').has('CheckMessageName')
+            ? [{ path: goRuntimeModule }]
+            : []),
+        ]),
         declarations,
       }),
       values: goValueNames(declarations),
@@ -565,9 +571,7 @@ const renderQuery = (
 
   const command = analysis.query.definition.command
   if (executor) imports.push({ path: 'context' })
-  const encodings = {
-    clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
-    serverEncoding: config.sql.codegen?.checks?.serverEncoding ?? '',
+  const reading = {
     parts: new Map(
       checkCatalog && executor && checkPlans.length
         ? (analysis.description?.parameterTypeOids ?? []).flatMap((oid, index) => {
@@ -575,19 +579,18 @@ const renderQuery = (
               oid,
               analysis.description?.types ?? [],
               checkCatalog,
-              config,
+              goQuerySettings,
             )
             return parts ? [[index + 1, parts] as const] : []
           })
         : [],
     ),
     domains: checkCatalog?.domains ?? [],
-    quoteAllIdentifiers: config.sql.codegen?.checks?.quoteAllIdentifiers,
   }
   if (command === 'exec' || command === 'execrows') {
     if (executor)
       declarations.push(
-        goExecutorDeclaration(analysis, parameterFields, [], checkPlans, [], encodings),
+        goExecutorDeclaration(analysis, parameterFields, [], checkPlans, [], reading),
       )
     return
   }
@@ -724,7 +727,7 @@ const renderQuery = (
           builder,
           columns: group.columns,
         })),
-        encodings,
+        reading,
       ),
     )
 }

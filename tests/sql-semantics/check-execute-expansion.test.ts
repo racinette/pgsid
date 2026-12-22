@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { importTypescriptChecks } from './check-production.js'
 
 // pgsid assumes the role writing a row may execute every function the row's CHECKs, partition

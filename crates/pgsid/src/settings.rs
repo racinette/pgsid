@@ -1,10 +1,11 @@
 //! The facts of a database and its sessions that a value's reading or a function's answer can
 //! turn on. Each is a type of its own, and a function that depends on one takes it as an
-//! argument, so that a setting cannot be left out or given in another's place. Nothing in the
-//! crate keeps a setting: a project's generated settings module holds those the project declares,
-//! as constants.
+//! argument, so that a setting cannot be left out or given in another's place. A client
+//! keeps those its server reported and the application gave; a project's generated settings module
+//! holds those the project declares, as constants.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 use std::fmt;
 
 /// Says that a value is not one a setting can have.
@@ -293,6 +294,40 @@ const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
     expected: "class ranges that cover every code point in order, and case mappings in order of their characters",
 };
 
+/// The text an expression reads a long setting as, written once from the setting's own values: it
+/// adds nothing to what the setting is, so settings compare and hash without it.
+#[derive(Debug, Clone)]
+struct Written(OnceLock<String>);
+
+impl Written {
+    const fn new() -> Self {
+        Self(OnceLock::new())
+    }
+}
+
+impl PartialEq for Written {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Written {}
+
+impl std::hash::Hash for Written {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+fn decimal_text(values: &[u32]) -> String {
+    let mut text = String::with_capacity(8 * values.len());
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        text.push_str(&value.to_string());
+    }
+    text
+}
+
 /// The character classes and case mappings of the database's locale, as code points: for each
 /// run of characters its first, its last and the classes it is in, the runs covering every code
 /// point in order; and for each character with another case, the character, its lower case and
@@ -301,6 +336,8 @@ const REGEX_CHARACTER_PROFILE: SettingError = SettingError {
 pub struct RegexCharacterProfile {
     ranges: Cow<'static, [u32]>,
     cases: Cow<'static, [u32]>,
+    ranges_text: Written,
+    cases_text: Written,
 }
 
 impl RegexCharacterProfile {
@@ -343,7 +380,7 @@ impl RegexCharacterProfile {
     ) -> Result<Self, SettingError> {
         let (ranges, cases) = (ranges.into(), cases.into());
         if Self::accepts(&ranges, &cases) {
-            Ok(Self { ranges, cases })
+            Ok(Self { ranges, cases, ranges_text: Written::new(), cases_text: Written::new() })
         } else {
             Err(REGEX_CHARACTER_PROFILE)
         }
@@ -355,7 +392,24 @@ impl RegexCharacterProfile {
         if !Self::accepts(ranges, cases) {
             panic!("pgsid: RegexCharacterProfile must be class ranges that cover every code point in order, and case mappings in order of their characters");
         }
-        Self { ranges: Cow::Borrowed(ranges), cases: Cow::Borrowed(cases) }
+        Self {
+            ranges: Cow::Borrowed(ranges),
+            cases: Cow::Borrowed(cases),
+            ranges_text: Written::new(),
+            cases_text: Written::new(),
+        }
+    }
+
+    /// The ranges as an expression reads them.
+    #[doc(hidden)]
+    pub fn ranges_text(&self) -> &str {
+        self.ranges_text.0.get_or_init(|| decimal_text(&self.ranges))
+    }
+
+    /// The case mappings as an expression reads them.
+    #[doc(hidden)]
+    pub fn cases_text(&self) -> &str {
+        self.cases_text.0.get_or_init(|| decimal_text(&self.cases))
     }
 
     pub fn ranges(&self) -> &[u32] {
@@ -374,7 +428,7 @@ const XPATH_POWER_OF_TEN_BITS: SettingError = SettingError {
 
 /// The binary64 words of the decimal powers XPath's number reading multiplies by, in order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct XpathPowerOfTenBits(Cow<'static, [u64]>);
+pub struct XpathPowerOfTenBits(Cow<'static, [u64]>, Written);
 
 impl XpathPowerOfTenBits {
     const fn accepts(words: &[u64]) -> bool {
@@ -396,7 +450,7 @@ impl XpathPowerOfTenBits {
     pub fn new(words: impl Into<Cow<'static, [u64]>>) -> Result<Self, SettingError> {
         let words = words.into();
         if Self::accepts(&words) {
-            Ok(Self(words))
+            Ok(Self(words, Written::new()))
         } else {
             Err(XPATH_POWER_OF_TEN_BITS)
         }
@@ -408,7 +462,13 @@ impl XpathPowerOfTenBits {
         if !Self::accepts(words) {
             panic!("pgsid: XpathPowerOfTenBits must be 632 strictly increasing words of positive finite binary64 numbers");
         }
-        Self(Cow::Borrowed(words))
+        Self(Cow::Borrowed(words), Written::new())
+    }
+
+    /// The words as an expression reads them.
+    #[doc(hidden)]
+    pub fn text(&self) -> &str {
+        self.1 .0.get_or_init(|| self.0.iter().map(|word| format!("{word:016x}")).collect())
     }
 
     pub fn words(&self) -> &[u64] {

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -227,6 +228,7 @@ describe('TypeScript wire codecs', () => {
       `import pg from 'pg'
 import { PGlite } from '@electric-sql/pglite'
 import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { connect } from '@pgsid/runtime/connection'
 import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
@@ -234,15 +236,20 @@ import { pg as pgsidPg } from '@pgsid/runtime'
 // An integer parameter takes its type's value, which its type object makes.
 const id = pgsidPg.int4.must(1)
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
-  const read = await getWire(fromPg(pool), { id })
+  const connected = await connect(fromPg(pool))
+  if (!connected.ok) return connected.error.kind
+  const connection = connected.value
+  const read = await getWire(connection, { id })
   if (!read.ok) return read.error.kind
   const row = read.value
-  await getWire(fromPg(client), { id })
-  await db.transaction(async (tx) => getWire(fromPglite(tx), { id }))
+  await getWire(connection.with(fromPg(client)), { id })
+  await db.transaction(async (tx) => getWire(connection.with(fromPglite(tx)), { id }))
   // @ts-expect-error a driver needs its adapter
   await getWire(pool, { id })
+  // @ts-expect-error a query needs the connection's settings
+  await getWire(fromPg(pool), { id })
   const wide: bigint | null | undefined = row?.wide
-  const again = await getWire(fromPglite(db), { id })
+  const again = await getWire(connection.with(fromPglite(db)), { id })
   const bytes: Uint8Array | null | undefined = again.ok ? again.value?.bytes : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
   const parsed = row?.binary_document?.value()
@@ -271,7 +278,7 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   }, 120_000)
 
   it.each(drivers())('round-trips every codec through %s', async (_name, connect) => {
-    const queryable = connect()
+    const queryable = await connected(connect())
     const sent = values()
     await db.exec('BEGIN')
     try {
@@ -320,7 +327,7 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   })
 
   it.each(drivers())('rejects malformed parameters before %s sees them', async (_name, connect) => {
-    const queryable = connect()
+    const queryable = await connected(connect())
     for (const [column, value] of [
       ['wide', 1],
       ['regular', 1.5],

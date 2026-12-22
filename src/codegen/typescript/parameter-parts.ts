@@ -1,6 +1,5 @@
 import ts from 'typescript'
 import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
-import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
 import {
@@ -10,6 +9,7 @@ import {
   serverCheckGroups,
 } from '../shared/check-inputs.js'
 import { parameterInputReading, type TypescriptCodec } from './sql/codecs.js'
+import type { TypescriptSettingReaders } from './setting-parameter.js'
 import { typeName } from './type-mapping.js'
 
 const { factory } = ts
@@ -155,7 +155,9 @@ export function typescriptParameterParts(
   codec: TypescriptCodec | undefined,
   types: readonly DescribedType[],
   catalog: CatalogSnapshot,
-  config: Config,
+  // The connection's settings, and how they are read.
+  connectionSettings: () => ts.Expression,
+  settings: TypescriptSettingReaders,
   // A function of the checks, as the module reaches it.
   checkFunction: (name: string) => ts.Expression = (name) => factory.createIdentifier(name),
 ): TypescriptParameterParts | null {
@@ -178,7 +180,7 @@ export function typescriptParameterParts(
       catalog.enums,
       catalog.rangeTypes,
       catalog.compositeTypeGraph,
-      config.sql.codegen?.checks,
+      {},
       catalog.functions,
       catalog.tables,
     )
@@ -186,6 +188,19 @@ export function typescriptParameterParts(
     return (
       checks.length !== declared ||
       checks.some((check) => plannedFirst(check.plan) || hasRuntimePlanning(check.plan))
+    )
+  }
+
+  // A domain's checks under the connection's settings.
+  const domainChecks = (name: string): ts.Expression => {
+    const row = factory.createIdentifier('row')
+    return factory.createArrowFunction(
+      undefined,
+      undefined,
+      [factory.createParameterDeclaration(undefined, undefined, row)],
+      undefined,
+      undefined,
+      factory.createCallExpression(checkFunction(name), undefined, [connectionSettings(), row]),
     )
   }
 
@@ -290,9 +305,7 @@ export function typescriptParameterParts(
           property('owner', factory.createStringLiteral(`${top.schema}.${top.name}`)),
           property(
             'printed',
-            factory.createStringLiteral(
-              domainMessageName(top, config.sql.codegen?.checks?.quoteAllIdentifiers),
-            ),
+            settings.messageName(domainMessageName(top), domainMessageName(top, true)),
           ),
           property('notNull', notNull ? factory.createTrue() : factory.createFalse()),
           property('base', value),
@@ -318,9 +331,7 @@ export function typescriptParameterParts(
                 undefined,
                 undefined,
                 factory.createCallExpression(checkFunction('checkParameterDomain'), undefined, [
-                  checkFunction(
-                    `evaluate${typeName(`${top.schema}_${top.name}`)}DomainConstraints`,
-                  ),
+                  domainChecks(`evaluate${typeName(`${top.schema}_${top.name}`)}DomainConstraints`),
                   item,
                 ]),
               ),
@@ -348,9 +359,13 @@ export function typescriptParameterParts(
               return kindObject('limited', [
                 property('max', factory.createNumericLiteral(typeMod - varlenaHeader)),
                 ...(callable.name === 'bpcharin' ? [property('padded', factory.createTrue())] : []),
-                ...(config.sql.codegen?.checks?.serverEncoding === 'SQL_ASCII'
-                  ? [property('bytes', factory.createTrue())]
-                  : []),
+                property(
+                  'bytes',
+                  factory.createStrictEquality(
+                    settings.encodings()[1]!,
+                    factory.createStringLiteral('SQL_ASCII'),
+                  ),
+                ),
               ])
             return other()
           }
@@ -401,11 +416,7 @@ export function typescriptParameterParts(
               return scalarCallback(
                 'encodedJsonbRefusal',
                 null,
-                [
-                  config.sql.codegen?.checks?.serverEncoding === 'UTF8'
-                    ? factory.createTrue()
-                    : factory.createFalse(),
-                ],
+                [settings.argument('server_utf8')],
                 'encodeJson',
               )
             }

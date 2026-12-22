@@ -9,7 +9,7 @@ export const getEventTestRowSchema = z.object({
     "value": z.custom<globalThis.NonNullable<GetEventTestRow["value"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt4(value, "value")), { error: "Expected a value for value" })
 });
 export const getEventTestSql = "SELECT 2 AS value;";
-export async function getEventTest(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetEventTestRow | undefined, pgsid.QueryError>> {
+export async function getEventTest(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetEventTestRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getEventTestSql, [], 1);

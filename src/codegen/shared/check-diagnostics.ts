@@ -9,6 +9,7 @@ import { rangeTypeProfile, multirangeTypeProfile } from '../../sql-semantics/ran
 import { compositeProfile, compositeFieldType } from '../../sql-semantics/composite-profiles.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
+import { settingArguments, type SettingArgument, type SettingName } from './check-settings.js'
 import { textCollationWait, type TextCollationWait } from './check-text-collation.js'
 import { isCatalogVectorTypeNames } from './check-callable-shapes.js'
 import { arrayElementFamily } from './check-array-types.js'
@@ -557,157 +558,253 @@ export function checkUnknownMessage(
   )
 }
 
-// What a CHECK's expression reaches that the server's catalog, session or settings may decide and
-// the project does not declare, as sentences; empty where it reaches none of them.
+/** A setting's argument having a value: each list holds where every one of its tests does. */
+export type SettingTest = { readonly name: SettingName; readonly value: SettingArgument }
+export type SettingCondition = readonly (readonly SettingTest[])[]
+export type CheckHintPart = { readonly text: string; readonly when: SettingCondition | null }
+
+// Where the settings do not give any one of these arguments.
+const unknown = (...names: SettingName[]): SettingCondition =>
+  names.map((name) => [{ name, value: settingArguments([name])[0]! }])
+
+// What text calls wait on, each with the settings it waits under; null under any.
+function textCollationHints(
+  expression: EvalBoolExpression,
+): ReadonlyMap<TextCollationWait, SettingCondition | null> {
+  const profile = { ranges: [], cases: [] }
+  const states: readonly [CheckExecutionContext, SettingTest[]][] = [
+    [{}, [{ name: 'default_ctype', value: 0 }]],
+    [{ defaultCtype: 'C' }, [{ name: 'default_ctype', value: 1 }]],
+    [
+      { defaultCtype: 'C.UTF-8' },
+      [
+        { name: 'default_ctype', value: 2 },
+        { name: 'regex_ranges', value: '' },
+      ],
+    ],
+    [{ defaultCtype: 'C.UTF-8', regexCharacterProfile: profile }, []],
+  ]
+  const found = states.map(([context]) => textCollationWaits(expression, context))
+  const hints = new Map<TextCollationWait, SettingCondition | null>()
+  for (const wait of new Set(found.flatMap((waits) => [...waits]))) {
+    const under = found.map((waits) => waits.has(wait))
+    if (wait === 'ordering')
+      hints.set(
+        wait,
+        textCollationWaits(expression, { defaultCollation: 'C' }).has(wait)
+          ? null
+          : unknown('default_collation_c'),
+      )
+    else if (under.every(Boolean)) hints.set(wait, null)
+    // A wait under a profile is there without one too.
+    else
+      hints.set(
+        wait,
+        states.flatMap(([, tests], index) =>
+          !under[index] || tests.length === 0 ? [] : [under[3] ? tests.slice(0, 1) : tests],
+        ),
+      )
+  }
+  return hints
+}
+
+/** The sentences left to say under the settings given. */
 export function checkDatabaseHints(
   expression: EvalBoolExpression,
   context: CheckExecutionContext = {},
 ): string {
-  let message = ''
+  return checkDatabaseHintParts(expression)
+    .filter(
+      ({ when }) =>
+        when === null ||
+        when.some((tests) =>
+          tests.every(({ name, value }) => settingArguments([name], context)[0] === value),
+        ),
+    )
+    .map(({ text }) => text)
+    .join(' ')
+}
+
+// What a CHECK's expression reaches that the server's catalog, session or settings may decide, as
+// sentences, each with the settings under which it is left to say.
+export function checkDatabaseHintParts(expression: EvalBoolExpression): readonly CheckHintPart[] {
+  const parts: CheckHintPart[] = []
+  const say = (text: string, when: SettingCondition | null = null): void => {
+    parts.push({ text, when })
+  }
   if (containsSignature(expression, catalogMetadata))
-    message +=
-      ' Metadata name rendering can require the deployment catalog and search path; captured type and collation facts do not supply deployment names.'
+    say(
+      'Metadata name rendering can require the deployment catalog and search path; captured type and collation facts do not supply deployment names.',
+    )
   if (readsSessionValue(expression))
-    message +=
-      ' The current date and time read the transaction current local date, start instant and session timezone, which a generated check does not have.'
+    say(
+      'The current date and time read the transaction current local date, start instant and session timezone, which a generated check does not have.',
+    )
   if (readsSessionName(expression))
-    message +=
-      " The current user, role, catalog and schema names are the session's, which a generated check does not have."
+    say(
+      "The current user, role, catalog and schema names are the session's, which a generated check does not have.",
+    )
   if (waitsOnSession(expression, 'search-path'))
-    message +=
-      " A SQL function body kept as text is parsed under the session's search path when the function is called, which a generated check does not have."
+    say(
+      "A SQL function body kept as text is parsed under the session's search path when the function is called, which a generated check does not have.",
+    )
   if (waitsOnSession(expression, 'temporary-schema'))
-    message +=
-      " A type name in a SQL function body kept as text is looked up first in the session's temporary schema, unless the function's search path places pg_temp later, which a generated check does not have."
+    say(
+      "A type name in a SQL function body kept as text is looked up first in the session's temporary schema, unless the function's search path places pg_temp later, which a generated check does not have.",
+    )
   if (waitsOnSession(expression, 'constraint-order'))
-    message +=
-      " The server plans a domain's CHECKs, each domain's apart, in the order the database stores them, which a generated check does not have, and two of them fail while planned with errors that differ."
+    say(
+      "The server plans a domain's CHECKs, each domain's apart, in the order the database stores them, which a generated check does not have, and two of them fail while planned with errors that differ.",
+    )
   if (waitsOnSession(expression, 'plan-cache'))
-    message +=
-      " A SQL function's query runs a custom plan or its generic plan as the session's plan cache chooses by the function's earlier calls, and the two may compute its value differently."
+    say(
+      "A SQL function's query runs a custom plan or its generic plan as the session's plan cache chooses by the function's earlier calls, and the two may compute its value differently.",
+    )
   if (containsSignature(expression, temporalCurrentAge))
-    message +=
-      ' Finite one-argument calendar age requires the transaction current local date and session timezone; static timezone settings alone do not supply that date.'
-  if (
-    containsSignature(expression, numberFormats) &&
-    (context.numericLocale === undefined || context.moneyLocale === undefined)
-  )
-    message +=
-      ' Number templates using D or G require sql.codegen.checks.numericLocale, and S or L require sql.codegen.checks.moneyLocale.'
+    say(
+      'Finite one-argument calendar age requires the transaction current local date and session timezone; static timezone settings alone do not supply that date.',
+    )
+  if (containsSignature(expression, numberFormats))
+    say(
+      'Number templates using D or G require numericLocale, and S or L require moneyLocale.',
+      unknown('numeric_locale_c', 'money_locale_c'),
+    )
   if (containsSignature(expression, temporalTimestampFormats)) {
-    if (context.timeLocale === undefined)
-      message += ' Localized temporal template names can require sql.codegen.checks.timeLocale.'
-    if (context.defaultCtype === undefined)
-      message +=
-        ' Localized temporal template casing can require sql.codegen.checks.defaultCtype or an explicit C input collation.'
+    say('Localized temporal template names can require timeLocale.', unknown('time_locale_c'))
+    say(
+      'Localized temporal template casing can require defaultCtype or an explicit C input collation.',
+      unknown('default_ctype'),
+    )
   }
   if (containsSignature(expression, temporalTemplateParsers)) {
-    if (context.timeZoneAbbreviations === undefined)
-      message +=
-        ' Temporal template abbreviation lookup can require sql.codegen.checks.timeZoneAbbreviations.'
-    if (context.serverEncoding === undefined)
-      message +=
-        ' Fixed-width non-ASCII temporal template input can require sql.codegen.checks.serverEncoding.'
+    say(
+      'Temporal template abbreviation lookup can require timeZoneAbbreviations.',
+      unknown('zone_abbreviations'),
+    )
+    say(
+      'Fixed-width non-ASCII temporal template input can require serverEncoding.',
+      unknown('server_known'),
+    )
   }
-  if (context.quoteAllIdentifiers === undefined && needsIdentifierQuote(expression))
-    message +=
-      ' Identifier quoting can require an explicit sql.codegen.checks.quoteAllIdentifiers setting.'
-  if (context.intervalStyle === undefined && needsIntervalContext(expression))
-    message +=
-      ' Interval text input or output can require an explicit sql.codegen.checks.intervalStyle setting.'
-  if (context.dateStyle === undefined && needsTemporalTextInput(expression))
-    message +=
-      ' Date and timestamp text input with short leading fields can require an explicit sql.codegen.checks.dateStyle setting.'
-  if (context.dateStyle === undefined && needsCalendarOutput(expression))
-    message +=
-      ' Calendar SQL text output can require an explicit sql.codegen.checks.dateStyle setting.'
-  if (
-    context.timeZone === undefined &&
-    (needsSessionTimezone(expression) || containsSignature(expression, temporalCasts))
-  )
-    message +=
-      ' Temporal casts, calendar arithmetic and timestamptz SQL and JSON text output can require an explicit sql.codegen.checks.timeZone setting.'
+  if (needsIdentifierQuote(expression))
+    say(
+      'Identifier quoting can require an explicit quoteAllIdentifiers setting.',
+      unknown('quote_identifiers'),
+    )
+  if (needsIntervalContext(expression))
+    say(
+      'Interval text input or output can require an explicit intervalStyle setting.',
+      unknown('interval_style'),
+    )
+  if (needsTemporalTextInput(expression))
+    say(
+      'Date and timestamp text input with short leading fields can require an explicit dateStyle setting.',
+      unknown('date_order'),
+    )
+  if (needsCalendarOutput(expression))
+    say(
+      'Calendar SQL text output can require an explicit dateStyle setting.',
+      unknown('date_order'),
+    )
+  if (needsSessionTimezone(expression) || containsSignature(expression, temporalCasts))
+    say(
+      'Temporal casts, calendar arithmetic and timestamptz SQL and JSON text output can require an explicit timeZone setting.',
+      unknown('time_zone'),
+    )
   if (containsSignature(expression, temporalExplicitZones)) {
-    if (context.timeZoneAbbreviations === undefined)
-      message +=
-        ' Timezone-name lookup can require sql.codegen.checks.timeZoneAbbreviations with matching abbreviation definitions.'
-    if (context.maxIdentifierBytes === undefined)
-      message += ' Timezone-name lookup can require sql.codegen.checks.maxIdentifierBytes.'
-    message +=
-      ' Unavailable timezone data, implicit POSIX rules and abbreviation-cache collisions can also defer lookup.'
+    say(
+      'Timezone-name lookup can require timeZoneAbbreviations with matching abbreviation definitions.',
+      unknown('zone_abbreviations'),
+    )
+    say('Timezone-name lookup can require maxIdentifierBytes.', unknown('identifier_limit'))
+    say(
+      'Unavailable timezone data, implicit POSIX rules and abbreviation-cache collisions can also defer lookup.',
+    )
   }
-  if (
-    context.serverEncoding === undefined &&
-    containsSignature(expression, instantConstructorZones)
-  )
-    message +=
-      ' Non-ASCII constructor timezone names can require sql.codegen.checks.serverEncoding.'
-  if (
-    context.maxIdentifierBytes === undefined &&
-    (containsSignature(expression, temporalSessionUnits) || needsUnitLimit(expression))
-  )
-    message += ' Temporal unit decoding can require sql.codegen.checks.maxIdentifierBytes.'
-  if (context.serverEncoding === undefined && needsUnitLimit(expression))
-    message += ' Non-ASCII temporal unit clipping can require sql.codegen.checks.serverEncoding.'
+  if (containsSignature(expression, instantConstructorZones))
+    say('Non-ASCII constructor timezone names can require serverEncoding.', unknown('server_known'))
+  if (containsSignature(expression, temporalSessionUnits) || needsUnitLimit(expression))
+    say('Temporal unit decoding can require maxIdentifierBytes.', unknown('identifier_limit'))
+  if (needsUnitLimit(expression))
+    say('Non-ASCII temporal unit clipping can require serverEncoding.', unknown('server_known'))
   if (containsSignature(expression, clockZoneLookups))
-    message +=
-      ' Timezone conversion of timetz with a variable offset can require the transaction start instant.'
+    say(
+      'Timezone conversion of timetz with a variable offset can require the transaction start instant.',
+    )
   if (containsSignature(expression, clockTimezoneCasts))
-    message +=
-      ' Time-to-timetz conversion in a variable-offset zone can also require the transaction local date.'
-  if (
-    (context.defaultCollation !== 'C' || context.serverEncoding !== 'UTF8') &&
-    containsSignature(expression, jsonbOrdering)
+    say(
+      'Time-to-timetz conversion in a variable-offset zone can also require the transaction local date.',
+    )
+  if (containsSignature(expression, jsonbOrdering))
+    say(
+      'JSONB ordering requires declared database default collation C and server encoding UTF8.',
+      unknown('default_collation_c', 'server_utf8'),
+    )
+  const collationWaits = textCollationHints(expression)
+  const wait = (name: TextCollationWait, text: string): void => {
+    const when = collationWaits.get(name)
+    if (when !== undefined) say(text, when)
+  }
+  wait(
+    'ctype',
+    "Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which defaultCtype declares.",
   )
-    message +=
-      ' JSONB ordering requires declared database default collation C and server encoding UTF8.'
-  const collationWaits = textCollationWaits(expression, context)
-  if (collationWaits.has('ctype'))
-    message +=
-      " Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which sql.codegen.checks.defaultCtype declares."
-  if (collationWaits.has('profile'))
-    message +=
-      " Regular expressions under a C.UTF-8 character type classify characters past ASCII as the server's C library does, which sql.codegen.checks.regexCharacterProfile declares."
-  if (collationWaits.has('library'))
-    message +=
-      " Case mapping and character classes past ASCII under a C.UTF-8 character type come from the server's C library."
-  if (collationWaits.has('ordering'))
-    message +=
-      " Text ordering under the database's default collation depends on that collation, which only sql.codegen.checks.defaultCollation: C declares."
-  if (collationWaits.has('declared'))
-    message +=
-      ' Text functions under an explicit collation depend on its provider and locale in the deployment catalog.'
-  if (context.extraFloatDigits === undefined && needsFloatOutput(expression))
-    message +=
-      ' Float and geometric text output can require an explicit sql.codegen.checks.extraFloatDigits setting.'
-  if (context.byteaOutput === undefined && needsByteaOutput(expression))
-    message += ' Binary text output can require an explicit sql.codegen.checks.byteaOutput setting.'
+  wait(
+    'profile',
+    "Regular expressions under a C.UTF-8 character type classify characters past ASCII as the server's C library does, which regexCharacterProfile declares.",
+  )
+  wait(
+    'library',
+    "Case mapping and character classes past ASCII under a C.UTF-8 character type come from the server's C library.",
+  )
+  wait(
+    'ordering',
+    "Text ordering under the database's default collation depends on that collation, which only defaultCollation: C declares.",
+  )
+  wait(
+    'declared',
+    'Text functions under an explicit collation depend on its provider and locale in the deployment catalog.',
+  )
+  if (needsFloatOutput(expression))
+    say(
+      'Float and geometric text output can require an explicit extraFloatDigits setting.',
+      unknown('float_digits_known'),
+    )
+  if (needsByteaOutput(expression))
+    say('Binary text output can require an explicit byteaOutput setting.', unknown('bytea_output'))
   if (needsAclRoleCatalog(expression))
-    message += ' ACL text and JSON conversion can also depend on the deployment role catalog.'
-  if (context.mathLibrary !== 'musl' && needsMathLibrary(expression))
-    message +=
-      ' Float8 exponentials, logarithms, roots, powers, hyperbolic, error and gamma functions also require sql.codegen.checks.mathLibrary: musl.'
-  if (context.mathLibrary !== 'musl' && needsMemcmpLibrary(expression))
-    message +=
-      ' A binary, text, bit, network, text search, JSONB or range comparison function result beyond its sign comes from the C library and also requires sql.codegen.checks.mathLibrary: musl.'
+    say('ACL text and JSON conversion can also depend on the deployment role catalog.')
+  if (needsMathLibrary(expression))
+    say(
+      'Float8 exponentials, logarithms, roots, powers, hyperbolic, error and gamma functions also require mathLibrary: musl.',
+      unknown('musl'),
+    )
+  if (needsMemcmpLibrary(expression))
+    say(
+      'A binary, text, bit, network, text search, JSONB or range comparison function result beyond its sign comes from the C library and also requires mathLibrary: musl.',
+      unknown('musl'),
+    )
   if (readsHeld(expression, valueBytes, ['pg_catalog.float4', 'pg_catalog.float8']))
-    message +=
-      " The hash or binary output of a float NaN reads the NaN's bits, which the server's build and platform choose and no setting declares."
+    say(
+      "The hash or binary output of a float NaN reads the NaN's bits, which the server's build and platform choose and no setting declares.",
+    )
   if (readsHeld(expression, valueHashes, ['pg_catalog."char"']))
-    message +=
-      ' A hash of a "char" past ASCII reads it as the platform\'s signed or unsigned char, which no setting declares.'
+    say(
+      'A hash of a "char" past ASCII reads it as the platform\'s signed or unsigned char, which no setting declares.',
+    )
   if (needsBuildComparison(expression))
-    message +=
-      ' A fixed-length identifier comparison result beyond its sign depends on how the server was compiled, which no setting declares.'
-  if (context.mathLibrary !== 'musl' && needsNumericLibrary(expression))
-    message +=
-      ' A numeric logarithm or power whose precision estimate falls on a rounding boundary, and a text search rank normalised by document length, also require sql.codegen.checks.mathLibrary: musl.'
-  if (
-    context.trigonometry !== 'fdlibm' &&
-    context.mathLibrary !== 'musl' &&
-    needsTrigonometry(expression)
-  )
-    message +=
-      ' Circle-to-polygon coordinate generation and float8 trigonometry also require sql.codegen.checks.trigonometry: fdlibm.'
-  return message.trim()
+    say(
+      'A fixed-length identifier comparison result beyond its sign depends on how the server was compiled, which no setting declares.',
+    )
+  if (needsNumericLibrary(expression))
+    say(
+      'A numeric logarithm or power whose precision estimate falls on a rounding boundary, and a text search rank normalised by document length, also require mathLibrary: musl.',
+      unknown('musl'),
+    )
+  if (needsTrigonometry(expression))
+    say(
+      'Circle-to-polygon coordinate generation and float8 trigonometry also require trigonometry: fdlibm.',
+      unknown('fdlibm'),
+    )
+  return parts
 }

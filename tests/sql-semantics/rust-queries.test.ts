@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -132,7 +132,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
-    let client = db::pgsid::Client::new(client);
+    let client = db::pgsid::Client::connect(client, pgsid::Settings::default()).await.unwrap();
     let mut failures = 0;
 
     let rows = list_account_payments(&client).await.unwrap();
@@ -222,8 +222,7 @@ async fn main() {
 
     // Every command checks the rows it writes before it sends the statement: a row the CHECKs
     // refuse is refused unsent with the server's error, and one they pass is sent. Text beyond ASCII
-    // reads as the server encoding, not declared here, decides, so a row holding it is sent and the
-    // server decides it.
+    // reads as the server encoding decides, which the connection asked the server for.
     let ordered = Some("new row for relation \\"spans\\" violates check constraint \\"spans_ordered\\"".to_owned());
     let label = |text: &str| Some(text.to_owned());
     check!(failures, rejection(add_span(&client, &AddSpanParams { id: 1, low: 5, high: 1, label: label("a") }).await), ordered.clone());
@@ -237,16 +236,11 @@ async fn main() {
     check!(failures, move_spans(&client, &MoveSpansParams { low: 2, high: 6, label: label("b"), id: Some(1) }).await.unwrap(), 1);
     check!(failures, add_span_returning(&client, &AddSpanReturningParams { id: 2, low: 3, high: 3, label: None }).await.unwrap(), Some(AddSpanReturningRow { id: 2, low: 3, high: 3 }));
     check!(failures, move_spans_returning(&client, &MoveSpansReturningParams { low: 0, high: 9, label: None, id: Some(2) }).await.unwrap(), vec![MoveSpansReturningRow { id: 2, low: 0, high: 9 }]);
-    let short = |error: QueryError| match error {
-        QueryError::Database(error) if error.code() == Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION) => {
-            error.as_db_error().map(|db| db.constraint() == Some("spans_label")).unwrap_or(false)
-        }
-        _ => false,
-    };
-    check!(failures, add_span(&client, &AddSpanParams { id: 3, low: 1, high: 2, label: label("éééé") }).await.map_err(short), Err(true));
-    check!(failures, move_spans(&client, &MoveSpansParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
-    check!(failures, add_span_returning(&client, &AddSpanReturningParams { id: 3, low: 1, high: 2, label: label("éééé") }).await.map_err(short), Err(true));
-    check!(failures, move_spans_returning(&client, &MoveSpansReturningParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await.map_err(short), Err(true));
+    let long = Some("new row for relation \\"spans\\" violates check constraint \\"spans_label\\"".to_owned());
+    check!(failures, rejection(add_span(&client, &AddSpanParams { id: 3, low: 1, high: 2, label: label("éééé") }).await), long.clone());
+    check!(failures, rejection(move_spans(&client, &MoveSpansParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await), long.clone());
+    check!(failures, rejection(add_span_returning(&client, &AddSpanReturningParams { id: 3, low: 1, high: 2, label: label("éééé") }).await), long.clone());
+    check!(failures, rejection(move_spans_returning(&client, &MoveSpansReturningParams { low: 1, high: 2, label: label("éééé"), id: Some(1) }).await), long.clone());
 
     // The server reads every parameter by its type before it checks a row, a WHERE parameter's
     // too: a price the CHECK refuses is refused unsent once the name is read, a name the server

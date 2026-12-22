@@ -6,6 +6,7 @@ import (
 	"example.com/pgsid-nulls/generated/queries/documentparts"
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	"example.com/pgsid-nulls/generated/schema/public"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgsid "github.com/racinette/pgsid/go"
@@ -30,7 +31,7 @@ func TestPostgresNullRoundTrips(t *testing.T) {
 	if _, err := conn.Exec(ctx, `TRUNCATE public.items; INSERT INTO public.items (id,user_id,state,payload,maybe_payload,numbers,metadata) VALUES (1,7,'ready','{"requiredValue":"ok","requiredNullable":null,"nested":{},"values":[]}', 'null', ARRAY[1,NULL,0],ROW(7,NULL,'null'::jsonb)::public.profile)`); err != nil {
 		t.Fatal(err)
 	}
-	q := New(conn)
+	q := New(pgsidtest.Connection(conn, pgsid.Settings{}))
 	id := GetItemParams{Id: pgsid.Null[int64]{V: 1, Valid: true}}
 	got, err := q.GetItem(ctx, id)
 	if err != nil {
@@ -54,7 +55,7 @@ func TestPostgresNullRoundTrips(t *testing.T) {
 	if !got.UserId.Valid || got.UserId.V != 0 || !payload.OptionalNullable.Valid || !payload.Nested.Enabled.Set || payload.Nested.Enabled.V || payload.Values[0].Valid || !payload.Values[1].Valid || got.Numbers.V[1].Valid || !got.Metadata.V.Payload.Valid {
 		t.Fatalf("roundtrip changed states: %+v", got)
 	}
-	parts, err := documentparts.New(conn).GetParts(ctx, documentparts.GetPartsParams{Id: id.Id})
+	parts, err := documentparts.New(pgsidtest.Connection(conn, pgsid.Settings{})).GetParts(ctx, documentparts.GetPartsParams{Id: id.Id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +94,14 @@ func TestPostgresNullRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := New(pool).GetItem(ctx, id); err != nil {
+	if _, err := New(pgsidtest.Connection(pool, pgsid.Settings{})).GetItem(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := New(tx).SetItem(ctx, params); err != nil {
+	if err := New(pgsidtest.Connection(tx, pgsid.Settings{})).SetItem(ctx, params); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {

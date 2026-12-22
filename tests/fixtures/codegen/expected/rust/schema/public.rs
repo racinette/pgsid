@@ -151,8 +151,8 @@ impl postgres_types::ToSql for DefaultEventId {
 }
 
 impl DefaultEventId {
-    pub(crate) fn decide_checks(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
-        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
+    pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.default_event_id", "NOT NULL", "value", ::pgsid::check_settings::message_name(settings, "domain default_event_id does not allow null values", "domain \"default_event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
@@ -164,23 +164,23 @@ impl DefaultEventId {
         })])
     }
 
-    pub(crate) fn check_constraints(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::reported(Self::decide_checks(value))
+    pub(crate) fn check_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::reported(Self::decide_checks(settings, value))
     }
 
     /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or omitted.
-    pub fn check_value(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::checks_alone(Self::check_constraints(value))
+    pub fn check_value(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(Self::check_constraints(settings, value))
     }
 
     /// Evaluates the CHECKs of public.default_event_id on the value.
-    pub fn evaluate_checks(&self) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        Self::check_value(::pgsid::CheckValue::Value(self))
+    pub fn evaluate_checks(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        Self::check_value(settings, ::pgsid::CheckValue::Value(self))
     }
 
     /// The first CHECK of the domain the value fails, as the server would report it.
-    pub fn validate_checks(&self) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        ::pgsid::validate_domain_checks("default_event_id", self.evaluate_checks())
+    pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        ::pgsid::validate_domain_checks(::pgsid::check_settings::message_name(settings, "default_event_id", "\"default_event_id\""), self.evaluate_checks(settings))
     }
 }
 
@@ -216,8 +216,8 @@ impl postgres_types::ToSql for EventId {
 }
 
 impl EventId {
-    pub(crate) fn decide_checks(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
-        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
+    pub(crate) fn decide_checks(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<super::pgsid::checks::Decided> {
+        super::pgsid::checks::domain_order(0, vec![super::pgsid::checks::not_null("public.event_id", "NOT NULL", "value", ::pgsid::check_settings::message_name(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), &value, false), super::pgsid::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::Int8Value::Unknown, ::pgsid::evaluator::checkruntime::Int8Value::Null, |value| ::pgsid::wrap::int8(&value.0));
             let reads = [super::pgsid::checks::supplied(&value, "value", match &input_value {
                 ::pgsid::evaluator::checkruntime::Int8Value::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
@@ -229,23 +229,23 @@ impl EventId {
         })])
     }
 
-    pub(crate) fn check_constraints(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::reported(Self::decide_checks(value))
+    pub(crate) fn check_constraints(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::reported(Self::decide_checks(settings, value))
     }
 
     /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or omitted.
-    pub fn check_value(value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::checks_alone(Self::check_constraints(value))
+    pub fn check_value(settings: &::pgsid::Settings, value: ::pgsid::CheckValue<&Self>) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(Self::check_constraints(settings, value))
     }
 
     /// Evaluates the CHECKs of public.event_id on the value.
-    pub fn evaluate_checks(&self) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        Self::check_value(::pgsid::CheckValue::Value(self))
+    pub fn evaluate_checks(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        Self::check_value(settings, ::pgsid::CheckValue::Value(self))
     }
 
     /// The first CHECK of the domain the value fails, as the server would report it.
-    pub fn validate_checks(&self) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        ::pgsid::validate_domain_checks("event_id", self.evaluate_checks())
+    pub fn validate_checks(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        ::pgsid::validate_domain_checks(::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), self.evaluate_checks(settings))
     }
 }
 
@@ -316,17 +316,17 @@ pub struct EventsCheckInput {
 
 impl EventsCheckInput {
     /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given, in the order the server meets them.
-    pub fn evaluate(&self) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
-        super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[])))
+    pub fn evaluate(&self, settings: &::pgsid::Settings) -> ::std::vec::Vec<::pgsid::CheckEvaluation> {
+        super::pgsid::checks::checks_alone(super::pgsid::checks::row_evaluations(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[])))
     }
 
-    fn domain_checks(&self, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
-        vec![("id", "event_id", EventId::check_constraints(self.id.as_ref())), ("default_id", "default_event_id", DefaultEventId::check_constraints(self.default_id.as_ref()))]
+    fn domain_checks(&self, settings: &::pgsid::Settings, _filled: ::core::option::Option<&[&str]>) -> ::std::vec::Vec<(&'static str, &'static str, ::std::vec::Vec<::pgsid::CheckEvaluation>)> {
+        vec![("id", ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), EventId::check_constraints(settings, self.id.as_ref())), ("default_id", ::pgsid::check_settings::message_name(settings, "default_event_id", "\"default_event_id\""), DefaultEventId::check_constraints(settings, self.default_id.as_ref()))]
     }
 
-    fn row(&self, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
+    fn row(&self, settings: &::pgsid::Settings, filled: ::core::option::Option<&[&str]>, _kept: &[&str]) -> super::pgsid::checks::Routed {
         super::pgsid::checks::unread_merge(vec![super::pgsid::checks::unread_read(&self.states, "public.events", "states", || {
-            let value = super::pgsid::checks::read(&self.states, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::ArrayValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::ArrayValue::Null), super::pgsid::checks::part_3);
+            let value = super::pgsid::checks::read(&self.states, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::ArrayValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::ArrayValue::Null), |value| super::pgsid::checks::part_3(settings, value));
             super::pgsid::checks::container_fault(&value, |value| match value {
                 ::pgsid::evaluator::checkruntime::ArrayValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::ArrayValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
@@ -334,23 +334,23 @@ impl EventsCheckInput {
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.payload, "public.events", "payload", || {
-            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(value.text(), false), false));
-            match &value {
+            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::check_settings::server_utf8(settings)));
+            super::pgsid::checks::latin1_text_fault(settings, &self.payload, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
-            }
+            })
         }), super::pgsid::checks::unread_read(&self.audit, "public.events", "audit", || {
-            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(value.text(), false), false));
-            match &value {
+            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::check_settings::server_utf8(settings)));
+            super::pgsid::checks::latin1_text_fault(settings, &self.audit, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
-            }
+            })
         }), super::pgsid::checks::unread_read(&self.metadata, "public.events", "metadata", || {
-            let value = super::pgsid::checks::read(&self.metadata, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Null), super::pgsid::checks::part_6);
+            let value = super::pgsid::checks::read(&self.metadata, ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Unknown), ::core::result::Result::Ok(::pgsid::evaluator::checkruntime::CompositeValue::Null), |value| super::pgsid::checks::part_6(settings, value));
             super::pgsid::checks::container_fault(&value, |value| match value {
                 ::pgsid::evaluator::checkruntime::CompositeValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
                 ::pgsid::evaluator::checkruntime::CompositeValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
@@ -358,8 +358,8 @@ impl EventsCheckInput {
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.note, "public.events", "note", || {
-            let value = super::pgsid::checks::read(&self.note, ::pgsid::evaluator::checkruntime::TextValue::Unknown, ::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::pgsid::checks::text_value(value, false));
-            super::pgsid::checks::text_fault(&value)
+            let value = super::pgsid::checks::read(&self.note, ::pgsid::evaluator::checkruntime::TextValue::Unknown, ::pgsid::evaluator::checkruntime::TextValue::Null, |value| super::pgsid::checks::text_value(settings, value));
+            super::pgsid::checks::latin1_text_fault(settings, &self.note, |value| super::pgsid::checks::latin1_fault(value), super::pgsid::checks::text_fault(&value))
         }), super::pgsid::checks::unread_read(&self.created_at, "public.events", "created_at", || {
             let value = super::pgsid::checks::read(&self.created_at, ::pgsid::evaluator::checkruntime::TimestamptzValue::Unknown, ::pgsid::evaluator::checkruntime::TimestamptzValue::Null, super::pgsid::checks::timestamptz);
             match &value {
@@ -372,14 +372,14 @@ impl EventsCheckInput {
     }
 
     /// The first constraint of the table the columns fail, as the server would report it.
-    pub fn validate(&self) -> ::core::result::Result<(), ::pgsid::CheckError> {
-        super::pgsid::checks::validate_row(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(::core::option::Option::None), self.row(::core::option::Option::None, &[]))
+    pub fn validate(&self, settings: &::pgsid::Settings) -> ::core::result::Result<(), ::pgsid::CheckError> {
+        super::pgsid::checks::validate_row(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(settings, ::core::option::Option::None), self.row(settings, ::core::option::Option::None, &[]))
     }
 
     /// As `validate`, for a row a statement writes, which leaves `filled` to the database that never fills them with NULL and keeps `kept` unchanged, and whether the row is decided.
     #[allow(dead_code)]
-    pub(crate) fn validate_written(&self, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
-        super::pgsid::checks::validate_written(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(::core::option::Option::Some(filled)), kept, self.row(::core::option::Option::Some(filled), kept))
+    pub(crate) fn validate_written(&self, settings: &::pgsid::Settings, filled: &[&str], kept: &[&str]) -> ::core::result::Result<bool, ::pgsid::CheckError> {
+        super::pgsid::checks::validate_written(&["id", "default_id", "account_id", "state", "states", "payload", "audit", "metadata", "note", "created_at"], self.domain_checks(settings, ::core::option::Option::Some(filled)), kept, self.row(settings, ::core::option::Option::Some(filled), kept))
     }
 }
 

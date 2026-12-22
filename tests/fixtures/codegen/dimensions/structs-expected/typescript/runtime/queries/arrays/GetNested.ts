@@ -4,7 +4,7 @@ export type { GetNestedParams, GetNestedRow } from "../../../types/queries/array
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getNestedSql = "WITH first AS (SELECT matrix, flexible FROM arrays),\nsecond AS (SELECT matrix AS renamed, flexible FROM first)\nSELECT renamed, flexible FROM second;";
-export async function getNested(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetNestedRow | undefined, pgsid.QueryError>> {
+export async function getNested(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetNestedRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null

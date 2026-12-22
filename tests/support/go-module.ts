@@ -8,14 +8,22 @@ const fixture = new URL('../fixtures/codegen/project/', import.meta.url)
 // The runtime module of this checkout, which generated Go imports.
 export const goRuntimeDirectory = fileURLToPath(new URL('../../go', import.meta.url))
 
+// The module making the connection generated queries take over what a test sends them through.
+const connectionDirectory = fileURLToPath(new URL('./go-connection', import.meta.url))
+
 const replaced = /^replace github\.com\/racinette\/pgsid\/go => .*$/mu
 
-// A go.mod's text with the runtime module replaced by this checkout's, wherever the file lies.
+// A go.mod's text with the runtime module replaced by this checkout's, wherever the file lies, and
+// the tests' connection module beside it.
 export function placeGoRuntime(manifest: string): string {
   if (!replaced.test(manifest)) throw new Error('The go.mod replaces no runtime module to place')
   return manifest.replace(
     replaced,
-    `replace github.com/racinette/pgsid/go => ${goRuntimeDirectory}`,
+    `replace github.com/racinette/pgsid/go => ${goRuntimeDirectory}
+
+require example.com/pgsidtest v0.0.0
+
+replace example.com/pgsidtest => ${connectionDirectory}`,
   )
 }
 

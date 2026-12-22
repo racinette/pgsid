@@ -225,9 +225,9 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
             reason: format!("How the server reads the value given for {input} depends on the database or the session."),
         },
         Fault::Encoding => ::pgsid::CheckFailure::Database {
-            waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
+            waits: vec!["serverEncoding".to_owned()],
             reason: format!(
-                "How the server converts the text given for {input} depends on the server encoding, which is not declared UTF8."
+                "How the server converts the text given for {input} depends on the server encoding, which is not known to be UTF8."
             ),
         },
         Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
@@ -576,7 +576,13 @@ fn read_message(error: SqlError) -> String {
 /// reads it, refusing a NUL byte there as the text's wrap does. Characters beyond ASCII ahead of it
 /// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too: the text
 /// is then undecided.
-fn encoding_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+fn encoding_refusal(settings: &::pgsid::Settings, value: &str) -> Option<TextValue> {
+    let server_utf8 = match settings.server_encoding {
+        Some(::pgsid::ServerEncoding::Utf8) => true,
+        Some(::pgsid::ServerEncoding::SqlAscii) => return encoded_refusal(value, false),
+        Some(::pgsid::ServerEncoding::Latin1) => return encoded_refusal(value, true),
+        None => false,
+    };
     let converted = match value.find('\0') {
         Some(nul) => &value[..nul],
         None => value,
@@ -594,12 +600,78 @@ pub fn text_fault(value: &TextValue) -> Option<Fault> {
     }
 }
 
-pub fn text(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
+pub fn text(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::text(value))
 }
 
-pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
-    encoding_refusal(value, server_utf8).unwrap_or_else(|| ::pgsid::wrap::text(value))
+pub fn text_value(settings: &::pgsid::Settings, value: &str) -> TextValue {
+    encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::text(value))
+}
+
+/// Text conversion under SQL_ASCII or LATIN1. NUL bytes fail with 22021; under LATIN1 characters
+/// past U+00FF fail with 22P05; valid non-ASCII text is accepted by conversion and left
+/// unsupported by the evaluator.
+fn encoded_refusal(value: &str, latin1: bool) -> Option<TextValue> {
+    if !latin1 {
+        if value.contains('\0') {
+            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
+        }
+        return (!value.is_ascii()).then_some(TextValue::Unimplemented);
+    }
+    let mut non_ascii = false;
+    for character in value.chars() {
+        if character == '\0' {
+            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
+        }
+        if (character as u32) > 0xff {
+            return Some(TextValue::Error(make_sql_error(UNTRANSLATABLE_CHARACTER)));
+        }
+        if (character as u32) >= 0x80 {
+            non_ascii = true;
+        }
+    }
+    non_ascii.then_some(TextValue::Unimplemented)
+}
+
+fn latin1_server(settings: &::pgsid::Settings) -> bool {
+    settings.server_encoding == Some(::pgsid::ServerEncoding::Latin1)
+}
+
+/// Under LATIN1, the first untranslatable character (> U+00FF) ahead of any NUL byte, carrying the
+/// character so reading_result formats the exact UTF-8 hex byte sequence.
+pub fn latin1_fault(value: &str) -> Option<Fault> {
+    for character in value.chars() {
+        if character == '\0' {
+            return None;
+        }
+        if (character as u32) > 0xff {
+            return Some(Fault::Untranslatable(character));
+        }
+    }
+    None
+}
+
+pub fn latin1_text_fault<T>(
+    settings: &::pgsid::Settings,
+    value: &::pgsid::CheckValue<T>,
+    check: impl FnOnce(&T) -> Option<Fault>,
+    fallback: Option<Fault>,
+) -> Option<Fault> {
+    match value {
+        ::pgsid::CheckValue::Value(v) if latin1_server(settings) => check(v).or(fallback),
+        _ => fallback,
+    }
+}
+
+pub fn latin1_part<T>(
+    settings: &::pgsid::Settings,
+    part: Result<T, Fault>,
+    fault: impl FnOnce() -> Option<Fault>,
+) -> Result<T, Fault> {
+    match latin1_server(settings).then(fault).flatten() {
+        Some(fault) => Err(fault),
+        None => part,
+    }
 }
 
 /// A numeric holds numeric output, which numeric input reads back unchanged.
@@ -760,14 +832,14 @@ fn first_rejection(domain: &'static str, owner: &'static str, decided: &[Decided
     Ok(())
 }
 
-fn part_2(value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
-    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), "event_id", "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(::pgsid::CheckValue::from(value)), 0)
+fn part_2(settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventId>) -> ::core::result::Result<ArrayElement, Fault> {
+    domain_cell(cell(value, |value| ::core::result::Result::Ok(array_element_from_int8(::pgsid::wrap::int8(&value.0)))), ::pgsid::check_settings::message_name(settings, "event_id", "\"event_id\""), "public.event_id", value.is_none(), true, super::super::public::EventId::decide_checks(settings, ::pgsid::CheckValue::from(value)), 0)
 }
 
-fn part_1(value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+fn part_1(settings: &::pgsid::Settings, value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("billing.event_metadata");
-    composite = append_composite_field(composite, part(&mut parts, part_2(value.event.as_ref())));
+    composite = append_composite_field(composite, part(&mut parts, part_2(settings, value.event.as_ref())));
     parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "billing.event_metadata".to_owned(),
@@ -802,11 +874,11 @@ fn part_1(value: &super::super::billing::EventMetadata) -> ::core::result::Resul
     })))
 }
 
-pub fn part_0(value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    part_1(&value)
+pub fn part_0(settings: &::pgsid::Settings, value: &super::super::billing::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+    part_1(settings, &value)
 }
 
-fn part_5(value: ::core::option::Option<&super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
+fn part_5(_settings: &::pgsid::Settings, value: ::core::option::Option<&super::super::public::EventState>) -> ::core::result::Result<ArrayElement, Fault> {
     cell(value, |value| ::core::result::Result::Ok(array_element_from_enum(self::enumeration(match value {
         super::super::public::EventState::Ready => 0,
         super::super::public::EventState::InProgress => 1,
@@ -814,27 +886,27 @@ fn part_5(value: ::core::option::Option<&super::super::public::EventState>) -> :
     }))))
 }
 
-fn part_4(value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
-    array(value, "enum:[\"public\",\"event_state\"]", 6, part_5)
+fn part_4(settings: &::pgsid::Settings, value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
+    array(value, "enum:[\"public\",\"event_state\"]", 6, |value| part_5(settings, value))
 }
 
-pub fn part_3(value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
-    part_4(&value)
+pub fn part_3(settings: &::pgsid::Settings, value: &::std::vec::Vec<::core::option::Option<super::super::public::EventState>>) -> ::core::result::Result<ArrayValue, Fault> {
+    part_4(settings, &value)
 }
 
-fn part_8(value: ::core::option::Option<&::std::string::String>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_text(self::text_value(&value, false))))
+fn part_8(settings: &::pgsid::Settings, value: ::core::option::Option<&::std::string::String>) -> ::core::result::Result<ArrayElement, Fault> {
+    cell(value, |value| latin1_part(settings, ::core::result::Result::Ok(array_element_from_text(self::text_value(settings, &value))), || latin1_fault(&value)))
 }
 
-fn part_9(value: ::core::option::Option<&::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
+fn part_9(_settings: &::pgsid::Settings, value: ::core::option::Option<&::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
     cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(self::numeric(&value))))
 }
 
-fn part_7(value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+fn part_7(settings: &::pgsid::Settings, value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
     let mut parts = parts();
     let mut composite = make_composite_fields("public.event_metadata");
-    composite = append_composite_field(composite, part(&mut parts, part_8(value.source.as_ref())));
-    composite = append_composite_field(composite, part(&mut parts, part_9(value.confidence.as_ref())));
+    composite = append_composite_field(composite, part(&mut parts, part_8(settings, value.source.as_ref())));
+    composite = append_composite_field(composite, part(&mut parts, part_9(settings, value.confidence.as_ref())));
     parts_read(&parts, || composite_from_coerced_plan(composite, CompositeTypePlan::Value(CompositeTypeContext {
         nodes: vec![CompositeTypeNode {
             type_name: "public.event_metadata".to_owned(),
@@ -889,6 +961,6 @@ fn part_7(value: &super::super::public::EventMetadata) -> ::core::result::Result
     })))
 }
 
-pub fn part_6(value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
-    part_7(&value)
+pub fn part_6(settings: &::pgsid::Settings, value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
+    part_7(settings, &value)
 }

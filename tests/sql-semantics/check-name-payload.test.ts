@@ -7,7 +7,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 it('validates SQL-coerced name strings and defers invalid encodings without imposing a deployment name width', async () => {
@@ -69,7 +69,7 @@ it('validates SQL-coerced name strings and defers invalid encodings without impo
       ok: false,
       error: expect.objectContaining({
         kind: 'database',
-        waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+        waits: ['clientEncoding', 'serverEncoding'],
       }),
     }
     expect(evaluate('é😀')).toEqual({

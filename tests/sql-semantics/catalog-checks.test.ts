@@ -16,11 +16,10 @@ import {
   lowerDomainCheck,
   lowerTableCheck,
 } from '../../src/sql-semantics/catalog-checks.js'
-import {
-  renderTypescriptSchemaCheckArtifacts,
-  typescriptCheckInputHelperNames,
-} from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaCheckArtifacts as renderGoSchemaChecks } from '../../src/codegen/go/sql/catalog-checks.js'
+import { typescriptCheckInputHelperNames } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { goCheckInputHelperNames } from '../../src/codegen/go/sql/check-inputs.js'
 import { goDeclarations } from '../support/go-declarations.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -318,9 +317,9 @@ describe('catalog CHECK lowering', () => {
         ok: false,
         error: {
           kind: 'database',
-          waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+          waits: ['clientEncoding', 'serverEncoding'],
           message:
-            'How the server converts the text given for email depends on the client and server encodings, which are not declared UTF8.',
+            'How the server converts the text given for email depends on the client and server encodings, which are not known to be UTF8.',
         },
       })
       expect(result.find((item) => item.constraint === 'id_positive')?.result).toEqual({
@@ -471,7 +470,7 @@ func TestMixedChecks(t *testing.T) {
   for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
   if _, ok := checkRustInt4(checkKnownValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
   if value, ok := checkRustInt4(checkKnownValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
-  if value, _, _ := checkRustText(checkNullValue[string](), false, ""); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  if value, _, _ := checkRustText(checkNullValue[string](), pgsid.Settings{}); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming, _ := checkRustInt4(checkKnownValue(sqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
@@ -1279,6 +1278,7 @@ func TestPartialCheckInputs(t *testing.T) {
       }
       let queries = 0
       const db = {
+        settings: {},
         queryText: async () => {
           queries++
           return { rows: [], rowCount: 1 }
@@ -1363,7 +1363,7 @@ func TestPartialCheckInputs(t *testing.T) {
       await writeGoModule(directory, 'example.com/checks')
       // The queries' check package, as the Go target renders it: with the parameters' reading,
       // and its results in the value package above the helpers.
-      const goSupport = renderGoSchemaCheckArtifacts(
+      const goSupport = renderGoSchemaChecks(
         [plans[0]!.table],
         'pgsidcheck',
         [],
@@ -1400,7 +1400,7 @@ func (db *fakeDB) Exec(context.Context, string, ...any) (struct{}, error) {
   db.calls++
   return struct{}{}, nil
 }
-type Queries struct { db *fakeDB }
+type Queries struct { db *fakeDB; settings pgsid.Settings }
 func TestCheckBeforeExec(t *testing.T) {
   db := &fakeDB{}
   queries := &Queries{db: db}

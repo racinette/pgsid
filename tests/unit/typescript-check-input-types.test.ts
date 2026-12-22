@@ -3,7 +3,7 @@ import ts from 'typescript'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 
 // The TypeScript CHECK API takes every input as its public value: no input's declared type is the
 // evaluator's own value form, so a value of that form is one its type rules out, a type error

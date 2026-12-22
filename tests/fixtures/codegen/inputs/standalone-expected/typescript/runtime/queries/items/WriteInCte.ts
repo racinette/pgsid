@@ -37,7 +37,7 @@ export function validateWriteInCteParamsPayloadPublicItemsPayload(value: unknown
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams): globalThis.Promise<pgsid.Result<WriteInCteRow | undefined, pgsid.QueryError>> {
+export async function writeInCte(db: pgsid.Connection, params: WriteInCteParams): globalThis.Promise<pgsid.Result<WriteInCteRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
 
@@ -94,14 +94,16 @@ const usage = `import {
   validatePublicLedgerRow,
   type CheckValidationFailure,
 } from './generated/schema/public/checks.js'
+import { pg } from '@pgsid/runtime'
 import type { Result } from '@pgsid/runtime/queryable'
-const complete = { id: 1, amount: null, label: null, divisor: null, codes: null, n: null, tiny: null }
+const id = pg.int4.must(1).value
+const complete = { id, amount: null, label: null, divisor: null, codes: null, n: null, tiny: null }
 validatePublicLedgerRow(complete)
 // @ts-expect-error A complete row gives every column.
-validatePublicLedgerRow({ id: 1, amount: null, label: null, divisor: null, codes: null, n: null })
+validatePublicLedgerRow({ id, amount: null, label: null, divisor: null, codes: null, n: null })
 // @ts-expect-error A complete row gives each column a value or NULL.
 validatePublicLedgerRow({ ...complete, label: undefined })
-validatePublicLedgerChecks({ id: 1 })
+validatePublicLedgerChecks({ id })
 const validated: Result<void, CheckValidationFailure> = validatePublicLedgerChecks({})
 void validated
 `

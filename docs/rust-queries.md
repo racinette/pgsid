@@ -43,9 +43,15 @@ each entry by OID, checked against the type's schema and name, so a type found
 under another name is looked up again. No query needs to be told about them,
 and nothing is held outside the clients that share them.
 
-`Client::new` wraps a client with types of its own; `Client::with_types`
-wraps one with types it shares, such as one handle made beside a pool for each
-connection it hands out. A client runs SQL itself with `query`, `query_one`,
+`Client::connect` wraps a client with types of its own;
+`Client::connect_with_types` wraps one with types it shares, such as one handle
+made beside a pool for each connection it hands out. Both send the server one
+read-only query for its settings, which generated queries decide CHECKs by. They
+take the settings the application assumes: one the server contradicts is an
+error, and one left out is filled in from the server's answer. Those that stay
+unknown are listed with their reasons, or are an error where the application
+asks for strictness. `with` wraps another client, of the same server and
+session settings, with the settings and types known already and sends nothing. A client runs SQL itself with `query`, `query_one`,
 `query_opt` and `execute`, which take SQL or a statement prepared already, as
 tokio-postgres's do, and `prepare`: each looks the statement's types up where
 the client's types lack them and sends every parameter with those types, so a
@@ -54,7 +60,7 @@ dereferences to the tokio-postgres client or transaction it wraps; `get_ref`,
 `get_mut` and `into_inner` give the wrapped value itself, which runs SQL
 without the client's types. `transaction` begins a transaction,
 or a nested one in a transaction, and `savepoint` a named nested one, each a
-client sharing the same types; `commit` and `rollback` end one.
+client sharing the same settings and types; `commit` and `rollback` end one.
 
 A row a query returns, or a table's row, whose columns are built from a
 declared multirange is read by an async `from_row` that takes the client
@@ -74,7 +80,7 @@ use db::pgsid::{Client, Multirange, TypeCache};
 // One connection, with types of its own.
 let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await?;
 tokio::spawn(connection);
-let mut client = Client::new(client);
+let mut client = Client::connect(client, pgsid::Settings::default()).await?;
 let user = create_user(&client, &params).await?;
 
 // A transaction shares the client's types.
@@ -87,7 +93,8 @@ transaction.commit().await?;
 // connection holds its tokio_postgres::Client two dereferences down.
 let types = TypeCache::new();
 let mut pooled = pool.get().await?;
-let mut client = Client::with_types(&mut **pooled, types.clone());
+let settings = pgsid::Settings::default();
+let mut client = Client::connect_with_types(&mut **pooled, settings, types.clone()).await?;
 let user = create_user(&client, &params).await?;
 let transaction = client.transaction().await?;
 set_age(&transaction, &age).await?;

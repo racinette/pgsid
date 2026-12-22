@@ -4,7 +4,7 @@ export type { GetChoiceParams, GetChoiceRow } from "../../../types/queries/array
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getChoiceSql = "SELECT CASE WHEN id > 0 THEN matrix ELSE ordinary END AS mixed FROM arrays;";
-export async function getChoice(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
+export async function getChoice(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, getChoiceSql, [], 1);

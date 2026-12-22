@@ -8,12 +8,12 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
@@ -77,9 +77,8 @@ const grantReasons = {
 }
 const thirdDigits = {
   kind: 'database',
-  waits: ['sql.codegen.checks.extraFloatDigits'],
-  message:
-    'XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
+  waits: ['extraFloatDigits'],
+  message: 'XPath numeric XML output needs extraFloatDigits matching the PostgreSQL session.',
 }
 
 let pg: PGlite
@@ -168,7 +167,7 @@ it('says why a check is undecided and what it waits on as Rust does, in TypeScri
 import { SqlError, type ExpressionError } from '@pgsid/runtime/queryable'
 const failures: CheckFailure[] = [
   new SqlError('22012', 'division by zero'),
-  { kind: 'database', message: 'The value depends on the database or the session.', waits: ['sql.codegen.checks.extraFloatDigits'] },
+  { kind: 'database', message: 'The value depends on the database or the session.', waits: ['extraFloatDigits'] },
   { kind: 'unsupported', message: 'The evaluator does not implement the behaviour the value needs.' },
 ]
 declare const failure: CheckFailure

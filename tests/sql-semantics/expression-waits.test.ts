@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import {
   goContext,
   pgliteSettings,
@@ -43,9 +43,8 @@ SELECT (xpath('1 div ' || @n::integer, '<r/>'::xml))[1]::text AS value;
 SELECT CASE WHEN (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333' THEN 1 ELSE 1 / 0 END AS value;
 `
 const thirdDigits = {
-  waits: ['sql.codegen.checks.extraFloatDigits'],
-  message:
-    'XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
+  waits: ['extraFloatDigits'],
+  message: 'XPath numeric XML output needs extraFloatDigits matching the PostgreSQL session.',
 }
 const undecided = (name: string): string =>
   `${name} database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`

@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 )
 
@@ -387,8 +387,4 @@ func RegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	return registerTypesInOrder(ctx, conn, []string{"\"public\".\"profile\"", "\"public\".\"state\"", "\"public\".\"user_id\""})
 }
 
-type DBTX interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+type DBTX = pgsid.DBTX

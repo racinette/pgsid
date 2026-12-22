@@ -1,7 +1,7 @@
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import { moneyContextFractionDigits, moneyTextCLocale } from './check-money-context.js'
 import { validRegexCharacterProfile } from './check-regex-profile.js'
-import { rust, type RustExpression, type RustType } from '../rust/ast.js'
+import { rust, type RustExpression } from '../rust/ast.js'
 
 // The settings a lowered expression reads, as the parameters its entry takes them by. A value of
 // the parameter's type stands for a setting that is not known, which leaves undecided what turns
@@ -147,11 +147,9 @@ export const settingNames = Object.keys(parameters) as readonly SettingName[]
 // The binding an entry gives a parameter.
 export const settingBinding = (name: SettingName): string => `setting_${name}`
 
-// The constant a call site gives a parameter's declared value.
+// The name a call site binds a parameter's argument by.
 export const settingConstant = (name: SettingName): string =>
   settingBinding(name).replace(/_([a-z0-9])/gu, (_, part: string) => part.toUpperCase())
-
-export const rustSettingConstant = (name: SettingName): string => settingBinding(name).toUpperCase()
 
 // What a range comparison that turns on a setting is resolved with.
 export const rangeComparisonSettings = ['default_collation_c', 'server_utf8'] as const
@@ -166,9 +164,6 @@ export const contextSettings = (
     settingNames.flatMap((name) => (names.includes(name) ? [parameters[name].setting] : [])),
   ),
 ]
-
-export const settingType = (name: SettingName): RustType =>
-  parameters[name].type === '&str' ? rust.ref(rust.path('str')) : rust.path(parameters[name].type)
 
 // The arguments an entry takes for the settings it reads, from the values known of them; a
 // setting absent there is passed as not known.

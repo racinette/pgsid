@@ -37,7 +37,7 @@ export function validateUpsertParamsSecondPublicItemsPayload(value: unknown): {
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function upsert(db: pgsid.Queryable, params: UpsertParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function upsert(db: pgsid.Connection, params: UpsertParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput2 = _pgsidCodecs.encodeJson(params["first"], "first");
     if (jsonInput2 !== null && typeof jsonInput2 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput2.refused) };

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { loadJsonSchemaDocuments } from '../../src/codegen/shared/json-schema-loader.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'

@@ -1,4 +1,5 @@
-import type { PgsidJson } from './queryable.js'
+import type { PgContext } from './context.js'
+import { ConversionError, type PgsidJson, type Result } from './queryable.js'
 import type { Cid, Float4, Int2, Int4, Int8, Oid, Xid, Xid8 } from './pg/typed.js'
 
 // Values sent are chosen so the server reads them the same way under every session setting: hex
@@ -15,22 +16,22 @@ export function encodeRefused(name: string, type: string): { readonly refused: s
 // it, and refuses a NUL byte or untranslatable character there: under a UTF8 client, the UTF-8 a
 // driver makes of the string, with PostgreSQL's message; null where nothing is refused. Characters
 // beyond ASCII ahead of any NUL convert to the server encoding: SQL_ASCII accepts valid UTF-8,
-// LATIN1 accepts U+0001..U+00FF and refuses U+0100+ with 22P05, and an undeclared server encoding
+// LATIN1 accepts U+0001..U+00FF and refuses U+0100+ with 22P05, and a server encoding not known
 // leaves it undecided (undefined).
 export function encodedBytesRefusal(
   text: string | null,
   clientUtf8: boolean,
   serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1',
-): string | { readonly code: string; readonly message: string } | null | undefined {
+): { readonly code: string; readonly message: string } | null | undefined {
   if (text === null) return null
+  const nulByte = { code: '22021', message: 'invalid byte sequence for encoding "UTF8": 0x00' }
   if (serverEncoding === 'SQL_ASCII' || serverEncoding === 'LATIN1') {
     const nul = text.indexOf(String.fromCharCode(0))
     if (!clientUtf8) return nul >= 0 || /[^\u0000-\u007f]/u.test(text) ? undefined : null
-    if (serverEncoding === 'SQL_ASCII')
-      return nul < 0 ? null : 'invalid byte sequence for encoding "UTF8": 0x00'
+    if (serverEncoding === 'SQL_ASCII') return nul < 0 ? null : nulByte
     for (let i = 0; i < text.length; i++) {
       const cp = text.codePointAt(i)!
-      if (cp === 0) return 'invalid byte sequence for encoding "UTF8": 0x00'
+      if (cp === 0) return nulByte
       if (cp > 0xff) {
         const bytes =
           cp <= 0x7ff
@@ -62,7 +63,7 @@ export function encodedBytesRefusal(
   )
     return undefined
   if (nul < 0) return null
-  return clientUtf8 ? 'invalid byte sequence for encoding "UTF8": 0x00' : undefined
+  return clientUtf8 ? nulByte : undefined
 }
 // numeric input accepts NaN, Infinity, -Infinity, and finite decimals within PG's weight and dscale limits.
 export function encodedNumericRefusal(text: string | null): string | null | undefined {
@@ -976,6 +977,48 @@ export function readTimestamp(
     BigInt(seconds - offset) * 1000000n +
     BigInt((match[7] ?? '').padEnd(6, '0'))
   )
+}
+// A date, timestamp or interval the server wrote under the session's style, given back where that is
+// one read here; a style that is not, or is not known, is a conversion error naming its setting.
+const styleRefusal = (setting: string, style: string | undefined): never => {
+  throw new ConversionError(
+    style === undefined
+      ? 'A value cannot be read: its text depends on the setting ' +
+          setting +
+          ', which is not known'
+      : 'A value cannot be read: the setting ' +
+          setting +
+          ' is "' +
+          style +
+          '", which is not read here',
+  )
+}
+export function dateStyleText(
+  settings: { readonly dateStyle?: PgContext['dateStyle'] | undefined },
+  value: string | null,
+): string | null {
+  const style = settings.dateStyle?.value
+  return value === null || style?.format === 'ISO'
+    ? value
+    : styleRefusal('dateStyle', style && style.format + ', ' + style.order)
+}
+export function intervalStyleText(
+  settings: { readonly intervalStyle?: PgContext['intervalStyle'] | undefined },
+  value: string | null,
+): string | null {
+  const style = settings.intervalStyle?.value
+  return value === null || style === 'postgres' || style === 'iso_8601'
+    ? value
+    : styleRefusal('intervalStyle', style)
+}
+// A row as its decoders read it, or the conversion error one of them met.
+export function decodedRow<Row>(read: () => Row): Result<Row, ConversionError> {
+  try {
+    return { ok: true, value: read() }
+  } catch (error) {
+    if (error instanceof ConversionError) return { ok: false, error }
+    throw error
+  }
 }
 export function decodeDate(value: string | null): string | null {
   if (value === null || value === 'infinity' || value === '-infinity') return value

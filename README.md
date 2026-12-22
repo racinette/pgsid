@@ -200,12 +200,16 @@ error that stopped it as a value:
 
 ```ts
 import pg from 'pg'
+import { connect } from '@pgsid/runtime/connection'
 import { fromPg } from '@pgsid/runtime/queryable'
 import { createUser } from './gen/ts/queries/users/CreateUser.js'
 
 const client = new pg.Client(process.env['DATABASE_URL'])
 await client.connect()
-const db = fromPg(client)
+// asks the server its settings, which queries read values and decide CHECKs by
+const connected = await connect(fromPg(client))
+if (!connected.ok) throw connected.error
+const db = connected.value
 
 const created = await createUser(db, { email: 'ada@example.com', age: 36 })
 if (created.ok) console.log(created.value) // { id: 1n, email: 'ada@example.com', age: 36 }
@@ -229,7 +233,13 @@ import (
 	"example.com/myapp/gen/go/schema/public"
 )
 
-q := users.New(conn) // conn is a *pgx.Conn, a pool or a transaction
+// conn is a *pgx.Conn or a pool; the server is asked its settings, which queries
+// decide CHECKs by, and connection.With(tx) shares them with a transaction
+connection, err := pgsid.Connect(ctx, conn, pgsid.Settings{})
+if err != nil {
+	return err
+}
+q := users.New(connection)
 
 age := int32(36)
 user, err := q.CreateUser(ctx, users.CreateUserParams{Email: "ada@example.com", Age: &age})
@@ -246,14 +256,14 @@ input := public.PublicUsersCheckInput{
 	Email: pgsid.KnownCheckValue("ada@example.com"),
 	Age:   pgsid.KnownCheckValue(int32(12)),
 }
-if failure := public.ValidatePublicUsersChecks(input); failure != nil {
+if failure := public.ValidatePublicUsersChecks(connection.Settings(), input); failure != nil {
 	fmt.Println(failure) // new row for relation "users" violates check constraint "users_age_check"
 }
 ```
 
 Beside the query packages, the helper package `<queries out>/pgsid/pgx`
 (package `pgsidpgx`, here `gen/go/queries/pgsid/pgx`) holds what they share:
-the `DBTX` interface `New` takes, and `RegisterTypes(ctx, conn)`,
+the `DBTX` interface queries are sent through, and `RegisterTypes(ctx, conn)`,
 which registers the schema's own domains, enums, composite and range types on
 a connection. Call it on each connection before running queries that use such
 types; with pgxpool, set it as the pool config's `AfterConnect`.
@@ -270,9 +280,10 @@ use db::pgsid::{CheckError, CheckValue, Client};
 use queries::users::{create_user, CreateUserParams};
 
 // inside an async function, with a connected tokio_postgres::Client, wrapped
-// with the types it looks up as it first reads or writes them (a multirange a
-// schema declares), which its transactions share
-let mut client = Client::new(client);
+// with the settings the server is asked for, which queries decide CHECKs by, and
+// the types it looks up as it first reads or writes them (a multirange a schema
+// declares); its transactions share both
+let mut client = Client::connect(client, pgsid::Settings::default()).await?;
 let params = CreateUserParams { email: "ada@example.com".into(), age: Some(36) };
 let user = create_user(&client, &params).await?;
 let transaction = client.transaction().await?;
@@ -287,7 +298,7 @@ let input = db::public::UsersCheckInput {
     age: CheckValue::Value(12),
     ..Default::default()
 };
-if let Err(CheckError::Violation { constraint, .. }) = input.validate() {
+if let Err(CheckError::Violation { constraint, .. }) = input.validate(client.settings()) {
     println!("violates {constraint}"); // violates users_age_check
 }
 ```
@@ -322,8 +333,8 @@ Every constraint has one of these outcomes:
   error carries the SQLSTATE and message the server would raise.
 - **Undecided, for the database:** only the server can answer, because a value
   was left out or the answer depends on its catalog, session settings or
-  platform. The result says why and names the settings in
-  `sql.codegen.checks` that would decide it.
+  platform. The result says why and names the settings
+  that would decide it.
 - **Unsupported:** the constraint uses something the generator cannot
   translate yet, and the result says what.
 
@@ -350,16 +361,16 @@ Where validation runs:
   unwraps to the SQL error, so `errors.As` finds either; Rust's `QueryError::Parameter` holds it as `parameter`. A constraint's
   failure, a domain's included, names no parameter.
 - Whether text reaches the server as written depends on the session's
-  encodings, which pgsid knows only from `sql.codegen.checks`. The Rust client
+  encodings, which a connection learns from the server. The Rust client
   always sets `client_encoding` to UTF8, so a NUL byte in otherwise ASCII text
-  is caught there as it is; TypeScript and Go catch it only with
-  `checks: { clientEncoding: UTF8 }` declared, and text beyond ASCII before
-  the NUL byte needs `serverEncoding` declared too, in every target. Otherwise
-  the statement is sent, and the server's error comes back as an SQL error
+  is caught there as it is; TypeScript and Go catch it only where the client
+  encoding is known to be UTF8, and text beyond ASCII before the NUL byte needs
+  the server encoding known too, in every target. Otherwise the statement is
+  sent, and the server's error comes back as an SQL error
   naming no parameter.
 - Parameters are read before sending only by a query that runs a check, since
   the server reads every parameter before it evaluates any constraint. A query
-  that runs none is sent as it is, whatever is declared, and a parameter the
+  that runs none is sent as it is, whatever the settings, and a parameter the
   server cannot read comes back as an SQL error naming no parameter.
 - The schema output's validators can be called directly in every target.
 
@@ -373,8 +384,10 @@ Limits:
   `UPDATE` that matches nothing, and is rejected only when its own values
   would fail on any row.
 - Results that depend on the deployment (its time zone, encodings, collation,
-  output styles, math library) stay undecided until you declare those settings
-  under `sql.codegen.checks`. pgsid trusts the declaration.
+  output styles, math library) are decided by the settings the connection
+  learned from the server, or those a validator's caller gives it. What the
+  server does not report, or reports with a value pgsid does not implement,
+  stays undecided unless the application gives it when it connects.
 
 ## Configuration
 

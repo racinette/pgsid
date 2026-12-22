@@ -14,12 +14,12 @@ it('names missing bytea output context only for dependent rendering paths', () =
   ]) {
     const probe = bindProbe(sql, columns)
     expect(probe.fullyBound, sql).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.byteaOutput')
-    expect(checkUnknownMessage(probe.expression, undefined, { byteaOutput: 'hex' })).not.toContain(
-      'sql.codegen.checks.byteaOutput',
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\bbyteaOutput\b/u)
+    expect(checkUnknownMessage(probe.expression, undefined, { byteaOutput: 'hex' })).not.toMatch(
+      /\bbyteaOutput\b/u,
     )
   }
   expect(
     checkUnknownMessage(bindProbe("encode(value,'hex')=expected", columns).expression),
-  ).not.toContain('sql.codegen.checks.byteaOutput')
+  ).not.toMatch(/\bbyteaOutput\b/u)
 })

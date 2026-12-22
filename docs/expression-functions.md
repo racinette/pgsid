@@ -113,9 +113,8 @@ computed. What is left is computed the way the executor runs it: a CASE branch,
 a COALESCE argument or a subquery row that is never reached raises nothing. A
 subquery's own constant parts are computed as its rows are read.
 
-The server settings the project declares for CHECK evaluation apply here too.
-A value that depends on a setting the project does not declare, such as the
-text of a floating-point value without the declared digit setting, or on the
+A value that depends on a setting the caller does not give, such as the text of
+a floating-point value without the digit setting, or on the
 database itself, such as the collation's order of texts, is undecided, and the
 call unanswered. That means only the database can compute the value; it is not
 an error in the expression.
@@ -151,6 +150,6 @@ the expression: PostgreSQL has an answer, and this evaluator does not. It
 throws in TypeScript and panics in Go and Rust, whether the database decides
 the value or the evaluator does not implement a behaviour it needs, and an
 expression that can fail in no other way returns its value directly. The
-message names the expression, the reason, and the settings whose declaration
-would answer it. A CHECK of the same expression never throws for it: a
+message names the expression, the reason, and the settings that would
+answer it. A CHECK of the same expression never throws for it: a
 validator has the server to leave the row to, and reports both states.

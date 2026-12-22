@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 )
 
@@ -387,8 +387,4 @@ func RegisterTypes(ctx context.Context, conn *pgx.Conn) error {
 	return registerTypesInOrder(ctx, conn, []string{"\"!!!\".\"event_id\"", "\"123billing\".\"event_id\"", "\"Billing\".\"event_id\"", "\"__proto__\".\"event_id\"", "\"_hidden\".\"event_id\"", "\"a/b\".\"event_id\"", "\"billing\".\"event_id\"", "\"billing-extra\".\"event_id\"", "\"billing.extra\".\"event_id\"", "\"billing_extra\".\"event_id\"", "\"café\".\"event_id\"", "\"café\".\"event_id\"", "\"con\".\"event_id\"", "\"public\".\"event_id\"", "\"schema_123billing\".\"event_id\"", "\"schema_custom\".\"event_id\"", "\"schema_e695b0e68dae\".\"event_id\"", "\"trailing.\".\"event_id\"", "\"type\".\"event_id\"", "\"with space\".\"event_id\"", "\"提供\".\"event_id\"", "\"数据\".\"event_id\"", "\"数据\".\"link\""})
 }
 
-type DBTX interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+type DBTX = pgsid.DBTX

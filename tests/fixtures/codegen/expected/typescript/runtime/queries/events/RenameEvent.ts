@@ -10,7 +10,7 @@ export const renameEventParamsSchema = z.object({
     "id": z.custom<globalThis.NonNullable<RenameEventParams["id"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt8(value, "id")), { error: "Expected a value for id" }).nullable()
 });
 export const renameEventSql = "UPDATE public.events SET note = $1 WHERE id = $2;";
-export async function renameEvent(db: pgsid.Queryable, params: RenameEventParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function renameEvent(db: pgsid.Connection, params: RenameEventParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeText(_pgsidCodecs.plainValue(params["note"]), "note");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

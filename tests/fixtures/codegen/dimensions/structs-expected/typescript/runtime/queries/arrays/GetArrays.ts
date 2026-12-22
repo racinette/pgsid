@@ -4,7 +4,7 @@ export type { GetArraysParams, GetArraysRow } from "../../../types/queries/array
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getArraysSql = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;";
-export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): globalThis.Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
+export async function getArrays(db: pgsid.Connection, params: GetArraysParams): globalThis.Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

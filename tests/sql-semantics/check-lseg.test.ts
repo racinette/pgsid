@@ -11,7 +11,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { callableIdentity, type FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import {
   runCheckParity,

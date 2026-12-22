@@ -14,7 +14,7 @@ export const getBillingEventRowSchema = z.object({
     "state": z.enum(["pending", "paid"])
 });
 export const getBillingEventSql = "SELECT id, source_id, state FROM billing.events WHERE id = $1;";
-export async function getBillingEvent(db: pgsid.Queryable, params: GetBillingEventParams): globalThis.Promise<pgsid.Result<GetBillingEventRow | undefined, pgsid.QueryError>> {
+export async function getBillingEvent(db: pgsid.Connection, params: GetBillingEventParams): globalThis.Promise<pgsid.Result<GetBillingEventRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,

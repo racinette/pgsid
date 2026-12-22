@@ -3,10 +3,10 @@ import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { parseConfigString } from '../../src/config/loader.js'
-import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { renderRustSchemaArtifacts } from '../../src/codegen/rust/schema.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 
 // The CHECK generators ask which runtime value type holds a type's values, and the Rust and Go
 // ones which public type a value has. A type without one is a value the generated code does not

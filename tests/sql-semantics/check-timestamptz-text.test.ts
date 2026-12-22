@@ -27,9 +27,9 @@ import type { TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import {
@@ -119,13 +119,13 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
   it('emits casts and literals through the same shared Rust parser', () => {
     const cast = prepare('raw::timestamptz = anchor')
     expect(cast.checks[0]!.kind).toBe('supported')
-    expect(cast.evaluatorSource).toContain('timestamptz_from_text_zone(input_raw.clone(),')
+    expect(cast.evaluatorSource).toContain('timestamptz_from_text_context(input_raw.clone(),')
     expect(prepare("anchor = TIMESTAMPTZ '2000-01-01 00:00:00+00'").evaluatorSource).toContain(
       'timestamptz_from_constant_text(',
     )
     expect(prepare('raw::timestamptz IS NULL').checks[0]!.kind).toBe('supported')
     expect(prepare('flag::timestamptz IS NULL').evaluatorSource).not.toContain(
-      'timestamptz_from_text(',
+      'timestamptz_from_text',
     )
     const expression = lowerTableCheck(table, {
       name: 'probe',

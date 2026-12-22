@@ -63,14 +63,8 @@ import {
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
-import {
-  rangeComparisonSettings,
-  settingArguments,
-  settingConstant,
-  settingNames,
-  type SettingName,
-} from '../../shared/check-settings.js'
-import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
+import { rangeComparisonSettings, type SettingName } from '../../shared/check-settings.js'
+import { checkDatabaseHintParts, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import {
   checkRustCallableNames,
   prepareCheckRustGroupParts,
@@ -93,6 +87,13 @@ import {
   type GoStatement,
 } from '../ast.js'
 import { normalizeGoImports } from '../imports.js'
+import {
+  goHint,
+  goMessageName,
+  goSettingArgument,
+  goSettings,
+  withGoSettingsParameter,
+} from '../setting-parameter.js'
 import { goCheckValueTypes } from '../nulls.js'
 import { assertUniqueGoNames, goName } from '../names.js'
 import {
@@ -129,7 +130,6 @@ import {
   goCallable,
   goCheckPublicSource,
   goMalformableAdapter,
-  textEncoding,
   type GoCheckPublicConversion,
 } from './check-public-inputs.js'
 import { createGoCheckPublicContainers } from './check-public-containers.js'
@@ -491,7 +491,7 @@ export function renderGoSchemaCheckArtifacts(
     catalog.enums,
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
-    config.sql.codegen?.checks,
+    {},
     catalog.functions,
     catalog.tables,
   )
@@ -690,7 +690,7 @@ export function renderGoSchemaCheckArtifacts(
         },
       })),
     ),
-    config.sql.codegen?.checks,
+    {},
     // A jsonpath input is read by jsonpath input, which the regular expression engine serves.
     regex ||
       tables.some((table) =>
@@ -705,13 +705,9 @@ export function renderGoSchemaCheckArtifacts(
   )
   if (rustGroup.source && !rustImportPath)
     throw new Error('Go Rust CHECK module requires an import path')
-  // The declared settings, which each check is passed those it reads of as arguments.
-  const passedSettings = new Set<SettingName>()
+  // The settings each check is passed those it reads of as arguments.
   const settingReferences = (names: readonly SettingName[]): GoExpression[] =>
-    names.map((name) => {
-      passedSettings.add(name)
-      return go.ident(settingConstant(name))
-    })
+    names.map(goSettingArgument)
   const comparisonCode = (code: number): GoExpression =>
     code < firstSettingRangeComparison
       ? go.number(code)
@@ -808,19 +804,6 @@ export function renderGoSchemaCheckArtifacts(
       ),
     ])
   }
-  const settingDeclarations = (): GoDeclaration[] => {
-    const passed = settingNames.filter((name) => passedSettings.has(name))
-    return settingArguments(passed, config.sql.codegen?.checks).map((value, index) => ({
-      kind: 'const',
-      name: settingConstant(passed[index]!),
-      expression:
-        typeof value === 'string'
-          ? go.string(value)
-          : typeof value === 'number'
-            ? go.number(value)
-            : go.ident(String(value)),
-    }))
-  }
   let rustIndex = 0
   const row = go.ident('row')
   const inputHelpers = new Set<string>()
@@ -830,9 +813,7 @@ export function renderGoSchemaCheckArtifacts(
   // Public containers reach the evaluator through converters generated per type.
   const containers = rustGroup.source
     ? createGoCheckPublicContainers({
-        context: config.sql.codegen?.checks,
         comparisonCode,
-        setting: (name) => settingReferences([name])[0]!,
         domains,
         enums: catalog.enums,
         regex: rustGroup.requiresRegex,
@@ -1027,8 +1008,7 @@ export function renderGoSchemaCheckArtifacts(
       const type =
         inputTypes.get(group)?.get(name) ?? unreadReadSpecs.get(group.name)?.get(name)?.type
       if (!type || !containers) return 'unread'
-      if (isCatalogVectorType(type))
-        return goCheckCatalogVectorConversion(type, goBase, publicBase, config.sql.codegen?.checks)
+      if (isCatalogVectorType(type)) return goCheckCatalogVectorConversion(type, goBase, publicBase)
       const converter =
         portable === 'RangeValue'
           ? containers.rangeConverter(type)
@@ -1109,13 +1089,7 @@ export function renderGoSchemaCheckArtifacts(
             ? 'unread'
             : containerTypes.has(portable)
               ? containerConversion(name, portable, exposed.resolved.type, resolveBase())
-              : goCheckPublicConversion(
-                  portable,
-                  baseOid,
-                  exposed.resolved.type,
-                  resolveBase(),
-                  config.sql.codegen?.checks,
-                )
+              : goCheckPublicConversion(portable, baseOid, exposed.resolved.type, resolveBase())
         if (!conversion || (isUnreadRead && conversion === 'unread')) {
           if (isUnreadRead) {
             unreadReadSpecs.get(group.name)?.delete(name)
@@ -1440,7 +1414,7 @@ export function renderGoSchemaCheckArtifacts(
       return go.call(go.ident(helper), [
         go.selector(row, goName(item.name)),
         ...(['checkRustName', 'checkRustRefcursor', 'checkRustText'].includes(helper)
-          ? textEncoding(config.sql.codegen?.checks)
+          ? [goSettings()]
           : []),
         ...(item.rustType === 'CompositeValue' || compositeArray
           ? [compositeContext(compositeArray ? arrayLikeElementType(item.type)! : item.type)]
@@ -1475,7 +1449,7 @@ export function renderGoSchemaCheckArtifacts(
           : []),
         ...(item.enum && !item.nullness
           ? [
-              textEncoding(config.sql.codegen?.checks)[0]!,
+              goSettingArgument('client_utf8'),
               go.composite(
                 go.slice(go.ident('string')),
                 item.enum.values.map((label) => go.string(label)),
@@ -1587,7 +1561,10 @@ export function renderGoSchemaCheckArtifacts(
         const nnDomain = notNullOnlyDomain(column, domains)
         if (nnDomain) {
           const domainOwner = `${nnDomain.domain.schema}.${nnDomain.domain.name}`
-          const message = `domain ${domainMessageName(nnDomain.domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`
+          const message = goMessageName(
+            `domain ${domainMessageName(nnDomain.domain)} does not allow null values`,
+            `domain ${domainMessageName(nnDomain.domain, true)} does not allow null values`,
+          )
           const nnIf: GoStatement = {
             kind: 'if',
             init: go.assign(
@@ -1598,7 +1575,7 @@ export function renderGoSchemaCheckArtifacts(
                   go.selector(row, 'filled'),
                   go.string(domainOwner),
                   go.string(column.name),
-                  go.string(message),
+                  message,
                 ]),
               ],
             ),
@@ -1710,7 +1687,7 @@ export function renderGoSchemaCheckArtifacts(
         const unknownMessage = checkUnknownMessage(
           plan.expression,
           prepared?.kind === 'unsupported' ? prepared.reason : undefined,
-          config.sql.codegen?.checks,
+          {},
         )
         if (prepared?.kind === 'supported') {
           // A NULL test reads the value too: a value the server's input rejects fails the check, as
@@ -1768,7 +1745,7 @@ export function renderGoSchemaCheckArtifacts(
             | {
                 readonly kind: 'supported'
                 readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
-                readonly hint: string
+                readonly hint: GoExpression
                 readonly evaluation: GoExpression
               }
             | { readonly kind: 'unsupported'; readonly reason: string }
@@ -1812,7 +1789,7 @@ export function renderGoSchemaCheckArtifacts(
               planning = {
                 kind: 'supported',
                 adapter: planAdapter,
-                hint: checkDatabaseHints(plan.planningExpression!, config.sql.codegen?.checks),
+                hint: goHint(checkDatabaseHintParts(plan.planningExpression!)),
                 evaluation: {
                   kind: 'function-literal',
                   parameters: [],
@@ -1832,7 +1809,7 @@ export function renderGoSchemaCheckArtifacts(
             adapter,
             // What the expression reaches that the database may decide, which says why the check is
             // undecided where its evaluation does not.
-            hint: checkDatabaseHints(plan.expression, config.sql.codegen?.checks),
+            hint: goHint(checkDatabaseHintParts(plan.expression)),
             // The inputs the check reads, which name the omitted ones that leave it undecided.
             inputs: [...new Set(prepared.inputs.map((item) => item.name))],
             // Each check reads its inputs inside its own evaluation, so a read that fails one check
@@ -2022,7 +1999,7 @@ export function renderGoSchemaCheckArtifacts(
       named.push(
         go.keyValue(
           'domain',
-          go.string(domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)),
+          goMessageName(domainMessageName(domain), domainMessageName(domain, true)),
         ),
       )
       if (owner.column !== undefined) named.push(go.keyValue('column', go.string(owner.column)))
@@ -2239,382 +2216,502 @@ export function renderGoSchemaCheckArtifacts(
         }
       : null)
   const evaluator = goRuntimeModule
-  const checkDeclarations: GoDeclaration[] = [
-    ...containerDeclarations,
-    ...(parameterReads
-      ? [
-          go.function(
-            'parameterDomainChecks',
-            [{ names: ['domain'], type: go.ident('string') }],
-            [{ type: go.ident('parameterDomainCheck') }, { type: go.ident('bool') }],
-            [
-              go.assign(
-                [go.ident('checks'), go.ident('ok')],
-                [
-                  go.index(
-                    go.composite(
-                      go.map(go.ident('string'), go.ident('parameterDomainCheck')),
-                      parameterDomainEntries,
+  const checkDeclarations = withGoSettingsParameter(
+    [
+      ...containerDeclarations,
+      ...(parameterReads
+        ? [
+            go.function(
+              'parameterDomainChecks',
+              [{ names: ['domain'], type: go.ident('string') }],
+              [{ type: go.ident('parameterDomainCheck') }, { type: go.ident('bool') }],
+              [
+                go.assign(
+                  [go.ident('checks'), go.ident('ok')],
+                  [
+                    go.index(
+                      go.composite(
+                        go.map(go.ident('string'), go.ident('parameterDomainCheck')),
+                        parameterDomainEntries,
+                      ),
+                      go.ident('domain'),
                     ),
-                    go.ident('domain'),
-                  ),
-                ],
-              ),
-              go.return(go.ident('checks'), go.ident('ok')),
-            ],
+                  ],
+                ),
+                go.return(go.ident('checks'), go.ident('ok')),
+              ],
+            ),
+          ]
+        : []),
+      ...readFunctions,
+      ...emitted.flatMap((group) => {
+        const { inputType, fields, kind } = group
+        const nulls = notNullInputs(group).size > 0
+        const hasUnsupported = fields.some((field) => field.unreadUnsupported)
+        return [
+          go.type(
+            internalName(inputType),
+            go.struct([
+              ...fields.filter((field) => !field.unread).map((field) => field.internal),
+              ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
+              ...(fields.some(convertedWithMessage)
+                ? [
+                    {
+                      names: ['messages'],
+                      type: go.map(go.ident('string'), go.ident('checkReadNote')),
+                    },
+                  ]
+                : []),
+              // Whether each value a NOT NULL constraint reads is NULL, by column, where it is given,
+              // and the columns whose value left to the database is not NULL.
+              ...(nulls
+                ? [
+                    { names: ['nulls'], type: go.map(go.ident('string'), go.ident('bool')) },
+                    { names: ['filled'], type: go.slice(go.ident('string')) },
+                  ]
+                : []),
+              ...(hasUnsupported
+                ? [{ names: ['unsupported'], type: go.map(go.ident('string'), go.ident('bool')) }]
+                : []),
+              // The non-generated columns an UPDATE leaves unchanged from the stored row.
+              ...(parameterReads && kind === 'table'
+                ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
+                : []),
+            ]),
+          ),
+          go.type(
+            inputType,
+            go.struct([
+              ...fields.map((field) => field.exposed),
+              // The columns a statement checking the row says are filled, where it says.
+              ...(kind === 'table' && nulls
+                ? [{ names: ['filled'], type: go.slice(go.ident('string')) }]
+                : []),
+              ...(parameterReads && kind === 'table'
+                ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
+                : []),
+            ]),
           ),
         ]
-      : []),
-    ...readFunctions,
-    ...emitted.flatMap((group) => {
-      const { inputType, fields, kind } = group
-      const nulls = notNullInputs(group).size > 0
-      const hasUnsupported = fields.some((field) => field.unreadUnsupported)
-      return [
-        go.type(
-          internalName(inputType),
-          go.struct([
-            ...fields.filter((field) => !field.unread).map((field) => field.internal),
-            ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
-            ...(fields.some(convertedWithMessage)
-              ? [
-                  {
-                    names: ['messages'],
-                    type: go.map(go.ident('string'), go.ident('checkReadNote')),
-                  },
-                ]
-              : []),
-            // Whether each value a NOT NULL constraint reads is NULL, by column, where it is given,
-            // and the columns whose value left to the database is not NULL.
-            ...(nulls
-              ? [
-                  { names: ['nulls'], type: go.map(go.ident('string'), go.ident('bool')) },
-                  { names: ['filled'], type: go.slice(go.ident('string')) },
-                ]
-              : []),
-            ...(hasUnsupported
-              ? [{ names: ['unsupported'], type: go.map(go.ident('string'), go.ident('bool')) }]
-              : []),
-            // The non-generated columns an UPDATE leaves unchanged from the stored row.
-            ...(parameterReads && kind === 'table'
-              ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
-              : []),
-          ]),
-        ),
-        go.type(
-          inputType,
-          go.struct([
-            ...fields.map((field) => field.exposed),
-            // The columns a statement checking the row says are filled, where it says.
-            ...(kind === 'table' && nulls
-              ? [{ names: ['filled'], type: go.slice(go.ident('string')) }]
-              : []),
-            ...(parameterReads && kind === 'table'
-              ? [{ names: ['kept'], type: go.slice(go.ident('string')) }]
-              : []),
-          ]),
-        ),
-      ]
-    }),
-    ...checkResultDeclarations(),
-    ...emitted.flatMap((group) => {
-      const { name, kind, fields, inputType } = group
-      const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
-      // Callers supply public values, each converted to the value the evaluator reads; a value no
-      // server input reads ends the evaluation with the conversion error naming it. A container,
-      // and a value sent as text, comes with the server's message for the error reading it raises,
-      // by input.
-      const statements: GoStatement[] = []
-      const messages: GoExpression[] = []
-      let convertedFields = 0
-      const value = (field: GoCheckInputField): GoExpression => {
-        const supplied = go.call(go.ident('checkFrom'), [
-          go.selector(go.ident('input'), goName(field.name)),
-        ])
-        if (!field.conversion) return supplied
-        const set = containerTypes.has(field.portable!)
-          ? go.call(go.ident('checkPublicNilable'), [supplied])
-          : supplied
-        const withMessage = convertedWithMessage(field)
-        const malformable = field.conversion.malformable
-        if (!malformable && !withMessage)
-          return go.call(go.ident('checkPublic'), [set, field.conversion.convert])
-        const name = go.ident(`field${convertedFields}`)
-        const message = go.ident(`message${convertedFields}`)
-        convertedFields++
-        if (withMessage)
-          messages.push({ kind: 'key-value', left: go.string(field.name), right: message })
-        const ok = go.ident(malformable ? 'ok' : '_')
-        statements.push(
-          go.assign(withMessage ? [name, message, ok] : [name, ok], [
-            go.call(go.ident(withMessage ? 'checkPublicContainer' : 'checkPublicChecked'), [
-              set,
-              field.conversion.convert,
+      }),
+      ...checkResultDeclarations(),
+      ...emitted.flatMap((group) => {
+        const { name, kind, fields, inputType } = group
+        const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
+        // Callers supply public values, each converted to the value the evaluator reads; a value no
+        // server input reads ends the evaluation with the conversion error naming it. A container,
+        // and a value sent as text, comes with the server's message for the error reading it raises,
+        // by input.
+        const statements: GoStatement[] = []
+        const messages: GoExpression[] = []
+        let convertedFields = 0
+        const value = (field: GoCheckInputField): GoExpression => {
+          const supplied = go.call(go.ident('checkFrom'), [
+            go.selector(go.ident('input'), goName(field.name)),
+          ])
+          if (!field.conversion) return supplied
+          const set = containerTypes.has(field.portable!)
+            ? go.call(go.ident('checkPublicNilable'), [supplied])
+            : supplied
+          const withMessage = convertedWithMessage(field)
+          const malformable = field.conversion.malformable
+          if (!malformable && !withMessage)
+            return go.call(go.ident('checkPublic'), [set, field.conversion.convert])
+          const name = go.ident(`field${convertedFields}`)
+          const message = go.ident(`message${convertedFields}`)
+          convertedFields++
+          if (withMessage)
+            messages.push({ kind: 'key-value', left: go.string(field.name), right: message })
+          const ok = go.ident(malformable ? 'ok' : '_')
+          statements.push(
+            go.assign(withMessage ? [name, message, ok] : [name, ok], [
+              go.call(go.ident(withMessage ? 'checkPublicContainer' : 'checkPublicChecked'), [
+                set,
+                field.conversion.convert,
+              ]),
             ]),
-          ]),
-          ...(malformable
-            ? [
-                go.if(go.not(go.ident('ok')), [
-                  go.return(
-                    go.ident('nil'),
-                    go.call(go.ident('checkMalformed'), [go.string(field.name)]),
-                  ),
-                ]),
+            ...(malformable
+              ? [
+                  go.if(go.not(go.ident('ok')), [
+                    go.return(
+                      go.ident('nil'),
+                      go.call(go.ident('checkMalformed'), [go.string(field.name)]),
+                    ),
+                  ]),
+                ]
+              : []),
+          )
+          return name
+        }
+        // Whether each value a NOT NULL constraint reads is NULL, where it is given.
+        const notNull = notNullInputs(group)
+        if (notNull.size)
+          statements.push(
+            go.assign(
+              [go.ident('nulls')],
+              [go.composite(go.map(go.ident('string'), go.ident('bool')), [])],
+            ),
+            ...[...notNull.keys()].flatMap((column) => {
+              const field = fields.find((item) => item.name === column)
+              if (!field) return []
+              return [
+                go.expression(
+                  go.call(go.ident('checkGiven'), [
+                    go.ident('nulls'),
+                    go.string(column),
+                    go.call(go.ident('checkFrom'), [
+                      go.selector(go.ident('input'), goName(field.name)),
+                    ]),
+                  ]),
+                ),
               ]
-            : []),
-        )
-        return name
-      }
-      // Whether each value a NOT NULL constraint reads is NULL, where it is given.
-      const notNull = notNullInputs(group)
-      if (notNull.size)
-        statements.push(
-          go.assign(
-            [go.ident('nulls')],
-            [go.composite(go.map(go.ident('string'), go.ident('bool')), [])],
-          ),
-          ...[...notNull.keys()].flatMap((column) => {
-            const field = fields.find((item) => item.name === column)
-            if (!field) return []
-            return [
+            }),
+          )
+        const unsupportedFields = fields.filter((field) => field.unreadUnsupported)
+        if (unsupportedFields.length)
+          statements.push(
+            go.assign(
+              [go.ident('unsupported')],
+              [go.composite(go.map(go.ident('string'), go.ident('bool')), [])],
+            ),
+            ...unsupportedFields.map((field) =>
               go.expression(
-                go.call(go.ident('checkGiven'), [
-                  go.ident('nulls'),
-                  go.string(column),
+                go.call(go.ident('checkGivenNonNull'), [
+                  go.ident('unsupported'),
+                  go.string(field.name),
                   go.call(go.ident('checkFrom'), [
                     go.selector(go.ident('input'), goName(field.name)),
                   ]),
                 ]),
               ),
-            ]
-          }),
-        )
-      const unsupportedFields = fields.filter((field) => field.unreadUnsupported)
-      if (unsupportedFields.length)
-        statements.push(
-          go.assign(
-            [go.ident('unsupported')],
-            [go.composite(go.map(go.ident('string'), go.ident('bool')), [])],
+            ),
+          )
+        const converted = go.composite(go.ident(internalName(inputType)), [
+          ...fields.flatMap((field) =>
+            field.unread ? [] : [go.keyValue(goName(field.name), value(field))],
           ),
-          ...unsupportedFields.map((field) =>
-            go.expression(
-              go.call(go.ident('checkGivenNonNull'), [
-                go.ident('unsupported'),
-                go.string(field.name),
-                go.call(go.ident('checkFrom'), [
-                  go.selector(go.ident('input'), goName(field.name)),
+          ...(rustGroup.source ? [go.keyValue('eager', go.ident('true'))] : []),
+          ...(messages.length
+            ? [
+                go.keyValue(
+                  'messages',
+                  go.composite(go.map(go.ident('string'), go.ident('checkReadNote')), messages),
+                ),
+              ]
+            : []),
+          ...(notNull.size
+            ? [
+                go.keyValue('nulls', go.ident('nulls')),
+                ...(kind === 'table'
+                  ? [
+                      go.keyValue(
+                        'filled',
+                        go.call(go.ident('checkFilled'), [
+                          go.selector(go.ident('input'), 'filled'),
+                          go.composite(
+                            go.slice(go.ident('string')),
+                            [...notNull].flatMap(([column, always]) =>
+                              always ? [go.string(column)] : [],
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ]
+                  : []),
+              ]
+            : []),
+          ...(unsupportedFields.length
+            ? [go.keyValue('unsupported', go.ident('unsupported'))]
+            : []),
+          ...(parameterReads && kind === 'table'
+            ? [go.keyValue('kept', go.selector(go.ident('input'), 'kept'))]
+            : []),
+        ])
+        // The constraints the input meets, NOT NULL ones among them, in the order the server meets
+        // them; its checks alone are those results, NOT NULL ones aside.
+        const constraints = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
+        const parameter = [{ names: ['input'], type: go.ident(inputType) }]
+        const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
+        // The exported evaluations give callers the public results; a query's reading takes the
+        // evaluator's own, which say what each read.
+        const exported = (from: string): GoStatement =>
+          go.return(
+            parameterReads
+              ? go.call(go.ident(from), [go.ident('input')])
+              : go.call(go.ident('checkPublicEvaluations'), [
+                  go.call(go.ident(from), [go.ident('input')]),
                 ]),
+          )
+        const exportedResults = parameterReads
+          ? returned
+          : [
+              { type: go.slice(go.selector(go.ident('pgsid'), 'CheckEvaluation')) },
+              { type: go.ident('error') },
+            ]
+        return [
+          go.function(goCheckFrom(constraints), parameter, returned, [
+            ...statements,
+            go.return(go.call(go.ident(internalName(constraints)), [converted])),
+          ]),
+          go.function(goCheckFrom(entry), parameter, returned, [
+            go.return(
+              go.call(go.ident('checkChecksAlone'), [
+                go.call(go.ident(goCheckFrom(constraints)), [go.ident('input')]),
               ]),
             ),
-          ),
-        )
-      const converted = go.composite(go.ident(internalName(inputType)), [
-        ...fields.flatMap((field) =>
-          field.unread ? [] : [go.keyValue(goName(field.name), value(field))],
-        ),
-        ...(rustGroup.source ? [go.keyValue('eager', go.ident('true'))] : []),
-        ...(messages.length
-          ? [
-              go.keyValue(
-                'messages',
-                go.composite(go.map(go.ident('string'), go.ident('checkReadNote')), messages),
-              ),
-            ]
-          : []),
-        ...(notNull.size
-          ? [
-              go.keyValue('nulls', go.ident('nulls')),
-              ...(kind === 'table'
-                ? [
-                    go.keyValue(
-                      'filled',
-                      go.call(go.ident('checkFilled'), [
-                        go.selector(go.ident('input'), 'filled'),
-                        go.composite(
-                          go.slice(go.ident('string')),
-                          [...notNull].flatMap(([column, always]) =>
-                            always ? [go.string(column)] : [],
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ]
-                : []),
-            ]
-          : []),
-        ...(unsupportedFields.length ? [go.keyValue('unsupported', go.ident('unsupported'))] : []),
-        ...(parameterReads && kind === 'table'
-          ? [go.keyValue('kept', go.selector(go.ident('input'), 'kept'))]
-          : []),
-      ])
-      // The constraints the input meets, NOT NULL ones among them, in the order the server meets
-      // them; its checks alone are those results, NOT NULL ones aside.
-      const constraints = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
-      const parameter = [{ names: ['input'], type: go.ident(inputType) }]
-      const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
-      // The exported evaluations give callers the public results; a query's reading takes the
-      // evaluator's own, which say what each read.
-      const exported = (from: string): GoStatement =>
-        go.return(
-          parameterReads
-            ? go.call(go.ident(from), [go.ident('input')])
-            : go.call(go.ident('checkPublicEvaluations'), [
-                go.call(go.ident(from), [go.ident('input')]),
-              ]),
-        )
-      const exportedResults = parameterReads
-        ? returned
-        : [
-            { type: go.slice(go.selector(go.ident('pgsid'), 'CheckEvaluation')) },
-            { type: go.ident('error') },
-          ]
-      return [
-        go.function(goCheckFrom(constraints), parameter, returned, [
-          ...statements,
-          go.return(go.call(go.ident(internalName(constraints)), [converted])),
-        ]),
-        go.function(goCheckFrom(entry), parameter, returned, [
-          go.return(
-            go.call(go.ident('checkChecksAlone'), [
-              go.call(go.ident(goCheckFrom(constraints)), [go.ident('input')]),
-            ]),
-          ),
-        ]),
-        go.function(constraints, parameter, exportedResults, [exported(goCheckFrom(constraints))]),
-        go.function(entry, parameter, exportedResults, [exported(goCheckFrom(entry))]),
-      ]
-    }),
-    ...emitted.flatMap(
-      ({ name, kind, source, routing, checks, entries, results, inputType, unreadChecks }) => {
-        // One check's or partition test's evaluation, as its group compiled it, with the statements
-        // computing it.
-        const evaluated = (
-          plan: object,
-          statements: GoStatement[],
-          // What the function computing it returns beside the error a malformed input ends it with.
-          failed: GoExpression = go.ident('nil'),
-        ): GoExpression => {
-          const index = entries.findIndex((item) => item.plan === plan)
-          const { owner, plan: check } = entries[index]!
-          const result = results[index]!
-          if (result.kind !== 'supported')
-            return go.call(go.ident('checkUnsupported'), [
+          ]),
+          go.function(constraints, parameter, exportedResults, [
+            exported(goCheckFrom(constraints)),
+          ]),
+          go.function(entry, parameter, exportedResults, [exported(goCheckFrom(entry))]),
+        ]
+      }),
+      ...emitted.flatMap(
+        ({ name, kind, source, routing, checks, entries, results, inputType, unreadChecks }) => {
+          // One check's or partition test's evaluation, as its group compiled it, with the statements
+          // computing it.
+          const evaluated = (
+            plan: object,
+            statements: GoStatement[],
+            // What the function computing it returns beside the error a malformed input ends it with.
+            failed: GoExpression = go.ident('nil'),
+          ): GoExpression => {
+            const index = entries.findIndex((item) => item.plan === plan)
+            const { owner, plan: check } = entries[index]!
+            const result = results[index]!
+            if (result.kind !== 'supported')
+              return go.call(go.ident('checkUnsupported'), [
+                go.string(owner),
+                go.string(check.name),
+                go.string(result.reason),
+              ])
+            const value = go.ident(
+              `check${statements.length % 2 === 0 ? statements.length / 2 : `_${dynamicCounter++}`}`,
+            )
+            const adapterCall = go.call(go.ident(result.adapter), [
               go.string(owner),
               go.string(check.name),
-              go.string(result.reason),
-            ])
-          const value = go.ident(
-            `check${statements.length % 2 === 0 ? statements.length / 2 : `_${dynamicCounter++}`}`,
-          )
-          const adapterCall = go.call(go.ident(result.adapter), [
-            go.string(owner),
-            go.string(check.name),
-            go.composite(
-              go.slice(go.ident('checkInput')),
-              result.inputs.map((name) =>
-                go.composite(go.ident('checkInput'), [
-                  go.keyValue('name', go.string(name)),
-                  go.keyValue('set', go.selector(go.selector(row, goName(name)), 'set')),
-                ]),
-              ),
-            ),
-            go.string(result.hint),
-            result.evaluation,
-          ])
-          if (parameterReads && kind === 'table' && check.keptPass) {
-            statements.push(
-              go.assign(
-                [value],
-                [go.call(go.ident('checkPassed'), [go.string(owner), go.string(check.name)])],
-              ),
-              go.if(
-                go.not(
-                  go.call(go.ident('checkAllKept'), [
-                    go.selector(row, 'kept'),
-                    ...check.inputs.map((name) => go.string(name)),
+              go.composite(
+                go.slice(go.ident('checkInput')),
+                result.inputs.map((name) =>
+                  go.composite(go.ident('checkInput'), [
+                    go.keyValue('name', go.string(name)),
+                    go.keyValue('set', go.selector(go.selector(row, goName(name)), 'set')),
                   ]),
                 ),
-                [
-                  go.variable('err', go.ident('error')),
-                  go.assign([value, go.ident('err')], [adapterCall], '='),
-                  go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
-                    go.return(failed, go.ident('err')),
-                  ]),
-                ],
               ),
+              result.hint,
+              result.evaluation,
+            ])
+            if (parameterReads && kind === 'table' && check.keptPass) {
+              statements.push(
+                go.assign(
+                  [value],
+                  [go.call(go.ident('checkPassed'), [go.string(owner), go.string(check.name)])],
+                ),
+                go.if(
+                  go.not(
+                    go.call(go.ident('checkAllKept'), [
+                      go.selector(row, 'kept'),
+                      ...check.inputs.map((name) => go.string(name)),
+                    ]),
+                  ),
+                  [
+                    go.variable('err', go.ident('error')),
+                    go.assign([value, go.ident('err')], [adapterCall], '='),
+                    go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+                      go.return(failed, go.ident('err')),
+                    ]),
+                  ],
+                ),
+              )
+              return value
+            }
+            statements.push(
+              go.assign([value, go.ident('err')], [adapterCall]),
+              go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+                go.return(failed, go.ident('err')),
+              ]),
             )
             return value
           }
-          statements.push(
-            go.assign([value, go.ident('err')], [adapterCall]),
-            go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
-              go.return(failed, go.ident('err')),
-            ]),
-          )
-          return value
-        }
-        // One check's runtime planning probe, where its planning-time constants are computed at run time.
-        let dynamicCounter = 0
-        const evaluatedPlanning = (
-          plan: object,
-          statements: GoStatement[],
-          failed: GoExpression = go.ident('nil'),
-        ): GoExpression | null => {
-          const index = entries.findIndex((item) => item.plan === plan)
-          const { owner, plan: check } = entries[index]!
-          const result = results[index]!
-          if (result.kind !== 'supported' || !result.planning) return null
-          if (result.planning.kind !== 'supported')
-            return go.call(go.ident('checkUnsupported'), [
+          // One check's runtime planning probe, where its planning-time constants are computed at run time.
+          let dynamicCounter = 0
+          const evaluatedPlanning = (
+            plan: object,
+            statements: GoStatement[],
+            failed: GoExpression = go.ident('nil'),
+          ): GoExpression | null => {
+            const index = entries.findIndex((item) => item.plan === plan)
+            const { owner, plan: check } = entries[index]!
+            const result = results[index]!
+            if (result.kind !== 'supported' || !result.planning) return null
+            if (result.planning.kind !== 'supported')
+              return go.call(go.ident('checkUnsupported'), [
+                go.string(owner),
+                go.string(check.name),
+                go.string(result.planning.reason),
+              ])
+            const value = go.ident(`planCheck${dynamicCounter++}`)
+            const adapterCall = go.call(go.ident(result.planning.adapter), [
               go.string(owner),
               go.string(check.name),
-              go.string(result.planning.reason),
+              go.ident('nil'),
+              result.planning.hint,
+              result.planning.evaluation,
             ])
-          const value = go.ident(`planCheck${dynamicCounter++}`)
-          const adapterCall = go.call(go.ident(result.planning.adapter), [
-            go.string(owner),
-            go.string(check.name),
-            go.ident('nil'),
-            go.string(result.planning.hint),
-            result.planning.evaluation,
-          ])
-          statements.push(
-            go.assign([value, go.ident('err')], [adapterCall]),
-            go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
-              go.return(failed, go.ident('err')),
-            ]),
-          )
-          return value
-        }
-        // Each check in turn after the NOT NULL constraints given, naming the relation it is
-        // checked in where it is a table's; a malformed input ends the evaluation with its
-        // conversion error. A domain's value is read after the checks it plans first.
-        const checked = (
-          plans: readonly object[],
-          relation: { name: string; named: boolean } | null,
-          notNull: readonly GoExpression[] = [],
-          planned = 0,
-          // The row's columns, where its readings are to come first.
-          columns: readonly string[] | null = null,
-        ): GoStatement[] => {
-          const planItems = plans.map((plan) => entries.find((item) => item.plan === plan)!)
-          const hasDynamic = planItems.some((item) => hasRuntimePlanning(item.plan))
-          if (!hasDynamic) {
-            const statements: GoStatement[] = []
-            const computed = plans.map((plan) => evaluated(plan, statements))
-            const evaluations = go.composite(go.slice(resultType), [
-              ...notNull,
-              ...computed.slice(planned),
-            ])
+            statements.push(
+              go.assign([value, go.ident('err')], [adapterCall]),
+              go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+                go.return(failed, go.ident('err')),
+              ]),
+            )
+            return value
+          }
+          // Each check in turn after the NOT NULL constraints given, naming the relation it is
+          // checked in where it is a table's; a malformed input ends the evaluation with its
+          // conversion error. A domain's value is read after the checks it plans first.
+          const checked = (
+            plans: readonly object[],
+            relation: { name: string; named: boolean } | null,
+            notNull: readonly GoExpression[] = [],
+            planned = 0,
+            // The row's columns, where its readings are to come first.
+            columns: readonly string[] | null = null,
+          ): GoStatement[] => {
+            const planItems = plans.map((plan) => entries.find((item) => item.plan === plan)!)
+            const hasDynamic = planItems.some((item) => hasRuntimePlanning(item.plan))
+            if (!hasDynamic) {
+              const statements: GoStatement[] = []
+              const computed = plans.map((plan) => evaluated(plan, statements))
+              const evaluations = go.composite(go.slice(resultType), [
+                ...notNull,
+                ...computed.slice(planned),
+              ])
+              const met = relation
+                ? go.call(go.ident('checkRelation'), [
+                    go.string(relation.name),
+                    go.ident(relation.named ? 'true' : 'false'),
+                    evaluations,
+                  ])
+                : go.call(go.ident('checkDomainOrder'), [
+                    go.composite(go.slice(resultType), computed.slice(0, planned)),
+                    evaluations,
+                  ])
+              return [
+                ...statements,
+                columns
+                  ? go.return(readFirst(columns, met, go.ident('nil')))
+                  : go.return(met, go.ident('nil')),
+              ]
+            }
+            const byPlanName = (a: number, b: number) =>
+              Buffer.compare(
+                Buffer.from(planItems[a]!.plan.name),
+                Buffer.from(planItems[b]!.plan.name),
+              )
+            const planCandidates = planItems.flatMap((item, idx) =>
+              plannedFirst(item.plan) || hasRuntimePlanning(item.plan) ? [idx] : [],
+            )
+            let planOrder: number[]
+            if (relation !== null) {
+              planOrder = planCandidates.sort(byPlanName)
+            } else {
+              planOrder = []
+              for (const owner of [...new Set(planItems.map((item) => item.owner))]) {
+                const own = planCandidates
+                  .filter((idx) => planItems[idx]!.owner === owner)
+                  .sort(byPlanName)
+                planOrder.push(
+                  ...own.filter((idx) => planItems[idx]!.plan.planning !== 'fails'),
+                  ...own.filter((idx) => planItems[idx]!.plan.planning === 'fails'),
+                )
+              }
+            }
+            const statements: GoStatement[] = [
+              go.variable('planChecks', go.slice(resultType)),
+              go.variable('verdictChecks', go.slice(resultType)),
+              go.assign(
+                [go.ident('stopped')],
+                [go.composite(go.map(go.ident('int'), go.ident('bool')), [])],
+              ),
+            ]
+            for (const idx of planOrder) {
+              const item = planItems[idx]!
+              if (hasRuntimePlanning(item.plan)) {
+                const probe = evaluatedPlanning(item.plan, statements)
+                if (probe) {
+                  const pName = go.ident(`probe${dynamicCounter++}`)
+                  statements.push(
+                    go.assign([pName], [probe]),
+                    go.if(go.not(go.call(go.ident('checkPlanPassed'), [pName])), [
+                      go.assign([go.selector(pName, 'planned')], [go.ident('true')], '='),
+                      go.assign(
+                        [go.ident('planChecks')],
+                        [go.call(go.ident('append'), [go.ident('planChecks'), pName])],
+                        '=',
+                      ),
+                      go.assign(
+                        [go.index(go.ident('stopped'), go.number(idx))],
+                        [go.ident('true')],
+                        '=',
+                      ),
+                    ]),
+                  )
+                  continue
+                }
+              }
+              const cName = go.ident(`staticPlan${dynamicCounter++}`)
+              const val = evaluated(item.plan, statements)
+              statements.push(
+                go.assign([cName], [val]),
+                go.assign([go.selector(cName, 'planned')], [go.ident('true')], '='),
+                go.assign(
+                  [go.ident('planChecks')],
+                  [go.call(go.ident('append'), [go.ident('planChecks'), cName])],
+                  '=',
+                ),
+              )
+            }
+            for (let idx = 0; idx < planItems.length; idx++) {
+              const item = planItems[idx]!
+              if (plannedFirst(item.plan)) continue
+              if (hasRuntimePlanning(item.plan)) {
+                const body: GoStatement[] = []
+                const val = evaluated(item.plan, body)
+                body.push(
+                  go.assign(
+                    [go.ident('verdictChecks')],
+                    [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
+                    '=',
+                  ),
+                )
+                statements.push(go.if(go.not(go.index(go.ident('stopped'), go.number(idx))), body))
+              } else {
+                const val = evaluated(item.plan, statements)
+                statements.push(
+                  go.assign(
+                    [go.ident('verdictChecks')],
+                    [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
+                    '=',
+                  ),
+                )
+              }
+            }
+            const notNullSlice = go.composite(go.slice(resultType), [...notNull])
             const met = relation
               ? go.call(go.ident('checkRelation'), [
                   go.string(relation.name),
                   go.ident(relation.named ? 'true' : 'false'),
-                  evaluations,
+                  go.call(go.ident('checkJoin'), [
+                    notNullSlice,
+                    go.ident('planChecks'),
+                    go.ident('verdictChecks'),
+                  ]),
                 ])
               : go.call(go.ident('checkDomainOrder'), [
-                  go.composite(go.slice(resultType), computed.slice(0, planned)),
-                  evaluations,
+                  go.ident('planChecks'),
+                  go.call(go.ident('checkJoin'), [notNullSlice, go.ident('verdictChecks')]),
                 ])
             return [
               ...statements,
@@ -2623,364 +2720,256 @@ export function renderGoSchemaCheckArtifacts(
                 : go.return(met, go.ident('nil')),
             ]
           }
-          const byPlanName = (a: number, b: number) =>
-            Buffer.compare(
-              Buffer.from(planItems[a]!.plan.name),
-              Buffer.from(planItems[b]!.plan.name),
-            )
-          const planCandidates = planItems.flatMap((item, idx) =>
-            plannedFirst(item.plan) || hasRuntimePlanning(item.plan) ? [idx] : [],
-          )
-          let planOrder: number[]
-          if (relation !== null) {
-            planOrder = planCandidates.sort(byPlanName)
-          } else {
-            planOrder = []
-            for (const owner of [...new Set(planItems.map((item) => item.owner))]) {
-              const own = planCandidates
-                .filter((idx) => planItems[idx]!.owner === owner)
-                .sort(byPlanName)
-              planOrder.push(
-                ...own.filter((idx) => planItems[idx]!.plan.planning !== 'fails'),
-                ...own.filter((idx) => planItems[idx]!.plan.planning === 'fails'),
-              )
-            }
-          }
-          const statements: GoStatement[] = [
-            go.variable('planChecks', go.slice(resultType)),
-            go.variable('verdictChecks', go.slice(resultType)),
-            go.assign(
-              [go.ident('stopped')],
-              [go.composite(go.map(go.ident('int'), go.ident('bool')), [])],
-            ),
-          ]
-          for (const idx of planOrder) {
-            const item = planItems[idx]!
-            if (hasRuntimePlanning(item.plan)) {
-              const probe = evaluatedPlanning(item.plan, statements)
-              if (probe) {
-                const pName = go.ident(`probe${dynamicCounter++}`)
-                statements.push(
-                  go.assign([pName], [probe]),
-                  go.if(go.not(go.call(go.ident('checkPlanPassed'), [pName])), [
-                    go.assign([go.selector(pName, 'planned')], [go.ident('true')], '='),
-                    go.assign(
-                      [go.ident('planChecks')],
-                      [go.call(go.ident('append'), [go.ident('planChecks'), pName])],
-                      '=',
-                    ),
-                    go.assign(
-                      [go.index(go.ident('stopped'), go.number(idx))],
-                      [go.ident('true')],
-                      '=',
-                    ),
-                  ]),
-                )
-                continue
-              }
-            }
-            const cName = go.ident(`staticPlan${dynamicCounter++}`)
-            const val = evaluated(item.plan, statements)
-            statements.push(
-              go.assign([cName], [val]),
-              go.assign([go.selector(cName, 'planned')], [go.ident('true')], '='),
-              go.assign(
-                [go.ident('planChecks')],
-                [go.call(go.ident('append'), [go.ident('planChecks'), cName])],
-                '=',
-              ),
-            )
-          }
-          for (let idx = 0; idx < planItems.length; idx++) {
-            const item = planItems[idx]!
-            if (plannedFirst(item.plan)) continue
-            if (hasRuntimePlanning(item.plan)) {
-              const body: GoStatement[] = []
-              const val = evaluated(item.plan, body)
-              body.push(
-                go.assign(
-                  [go.ident('verdictChecks')],
-                  [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
-                  '=',
+          // A row's results with the readings of its values first, in column order.
+          const readFirst = (
+            columns: readonly string[],
+            ...results: GoExpression[]
+          ): GoExpression =>
+            go.call(
+              go.selector(
+                go.composite(
+                  go.ident('checkColumns'),
+                  columns.map((column) => go.string(column)),
                 ),
-              )
-              statements.push(go.if(go.not(go.index(go.ident('stopped'), go.number(idx))), body))
-            } else {
-              const val = evaluated(item.plan, statements)
-              statements.push(
-                go.assign(
-                  [go.ident('verdictChecks')],
-                  [go.call(go.ident('append'), [go.ident('verdictChecks'), val])],
-                  '=',
-                ),
-              )
-            }
-          }
-          const notNullSlice = go.composite(go.slice(resultType), [...notNull])
-          const met = relation
-            ? go.call(go.ident('checkRelation'), [
-                go.string(relation.name),
-                go.ident(relation.named ? 'true' : 'false'),
-                go.call(go.ident('checkJoin'), [
-                  notNullSlice,
-                  go.ident('planChecks'),
-                  go.ident('verdictChecks'),
-                ]),
-              ])
-            : go.call(go.ident('checkDomainOrder'), [
-                go.ident('planChecks'),
-                go.call(go.ident('checkJoin'), [notNullSlice, go.ident('verdictChecks')]),
-              ])
-          return [
-            ...statements,
-            columns
-              ? go.return(readFirst(columns, met, go.ident('nil')))
-              : go.return(met, go.ident('nil')),
-          ]
-        }
-        // A row's results with the readings of its values first, in column order.
-        const readFirst = (columns: readonly string[], ...results: GoExpression[]): GoExpression =>
-          go.call(
-            go.selector(
-              go.composite(
-                go.ident('checkColumns'),
-                columns.map((column) => go.string(column)),
+                'readFirst',
               ),
-              'readFirst',
-            ),
+              results,
+            )
+          const evaluationsType = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
+          const literal = (results: GoField[], body: GoStatement[]): GoExpression => ({
+            kind: 'function-literal',
+            parameters: [],
             results,
-          )
-        const evaluationsType = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
-        const literal = (results: GoField[], body: GoStatement[]): GoExpression => ({
-          kind: 'function-literal',
-          parameters: [],
-          results,
-          body,
-        })
-        const routed = (route: CatalogRoute): GoExpression => {
-          const node = (fields: GoExpression[]) =>
-            go.address(go.composite(go.ident('checkRoute'), fields))
-          if (route.kind === 'leaf') {
-            const stored = tableOf(route.checks.relation)
-            const written = tableOf(source)
-            return node([
-              go.keyValue(
-                'checks',
-                literal(
-                  evaluationsType,
-                  checked(
-                    route.checks.checks.map((check) => check.plan),
-                    { name: route.relation.name, named: true },
-                    stored && written ? notNullEntries(stored, written) : [],
+            body,
+          })
+          const routed = (route: CatalogRoute): GoExpression => {
+            const node = (fields: GoExpression[]) =>
+              go.address(go.composite(go.ident('checkRoute'), fields))
+            if (route.kind === 'leaf') {
+              const stored = tableOf(route.checks.relation)
+              const written = tableOf(source)
+              return node([
+                go.keyValue(
+                  'checks',
+                  literal(
+                    evaluationsType,
+                    checked(
+                      route.checks.checks.map((check) => check.plan),
+                      { name: route.relation.name, named: true },
+                      stored && written ? notNullEntries(stored, written) : [],
+                    ),
                   ),
                 ),
-              ),
-            ])
-          }
-          if (route.kind === 'rejected')
-            return node([
-              go.keyValue(
-                'rejected',
-                go.call(go.selector(go.ident('pgsid'), 'NewCheckPartitionFailure'), [
-                  go.string(`${route.relation.schema}.${route.relation.name}`),
-                  go.string(route.message),
-                ]),
-              ),
-            ])
-          if (route.kind === 'unknown')
-            return node([
-              go.keyValue(
-                'unknown',
-                go.address(
-                  go.composite(go.ident('checkEvaluation'), [
-                    go.keyValue(
-                      'owner',
-                      go.string(`${route.relation.schema}.${route.relation.name}`),
-                    ),
-                    go.keyValue('constraint', go.string(route.relation.name)),
-                    go.keyValue(
-                      'failure',
-                      go.call(go.selector(go.ident('pgsid'), 'NewUndecidedDatabase'), [
-                        go.string(unknownRouteMessage(route)),
-                        go.ident('nil'),
-                      ]),
-                    ),
+              ])
+            }
+            if (route.kind === 'rejected')
+              return node([
+                go.keyValue(
+                  'rejected',
+                  go.call(go.selector(go.ident('pgsid'), 'NewCheckPartitionFailure'), [
+                    go.string(`${route.relation.schema}.${route.relation.name}`),
+                    go.string(route.message),
                   ]),
                 ),
-              ),
-            ])
-          const keys = (plan: object): GoExpression => {
-            const statements: GoStatement[] = []
-            const computed = evaluated(plan, statements, go.composite(resultType))
-            return literal(
-              [{ type: resultType }, { type: go.ident('error') }],
-              [...statements, go.return(computed, go.ident('nil'))],
-            )
-          }
-          return node([
-            ...(route.keys?.plan ? [go.keyValue('keys', keys(route.keys.plan))] : []),
-            go.keyValue(
-              'partitions',
-              go.composite(
-                go.slice(go.ident('checkPartition')),
-                route.partitions.map(({ accepts, route: next }) => {
-                  const statements: GoStatement[] = []
-                  const test = accepts.plan
-                    ? evaluated(accepts.plan, statements, go.composite(resultType))
-                    : go.call(go.ident('checkUnsupported'), [
-                        go.string(`${accepts.partition.schema}.${accepts.partition.name}`),
-                        go.string(accepts.partition.name),
-                        go.string(
-                          'The evaluator does not read the partition key of ' +
-                            `${route.relation.schema}.${route.relation.name}.`,
+              ])
+            if (route.kind === 'unknown')
+              return node([
+                go.keyValue(
+                  'unknown',
+                  go.address(
+                    go.composite(go.ident('checkEvaluation'), [
+                      go.keyValue(
+                        'owner',
+                        go.string(`${route.relation.schema}.${route.relation.name}`),
+                      ),
+                      go.keyValue('constraint', go.string(route.relation.name)),
+                      go.keyValue(
+                        'failure',
+                        go.call(go.selector(go.ident('pgsid'), 'NewUndecidedDatabase'), [
+                          go.string(unknownRouteMessage(route)),
+                          go.ident('nil'),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                ),
+              ])
+            const keys = (plan: object): GoExpression => {
+              const statements: GoStatement[] = []
+              const computed = evaluated(plan, statements, go.composite(resultType))
+              return literal(
+                [{ type: resultType }, { type: go.ident('error') }],
+                [...statements, go.return(computed, go.ident('nil'))],
+              )
+            }
+            return node([
+              ...(route.keys?.plan ? [go.keyValue('keys', keys(route.keys.plan))] : []),
+              go.keyValue(
+                'partitions',
+                go.composite(
+                  go.slice(go.ident('checkPartition')),
+                  route.partitions.map(({ accepts, route: next }) => {
+                    const statements: GoStatement[] = []
+                    const test = accepts.plan
+                      ? evaluated(accepts.plan, statements, go.composite(resultType))
+                      : go.call(go.ident('checkUnsupported'), [
+                          go.string(`${accepts.partition.schema}.${accepts.partition.name}`),
+                          go.string(accepts.partition.name),
+                          go.string(
+                            'The evaluator does not read the partition key of ' +
+                              `${route.relation.schema}.${route.relation.name}.`,
+                          ),
+                        ])
+                    return go.composite(go.ident('checkPartition'), [
+                      go.keyValue(
+                        'accepts',
+                        literal(
+                          [{ type: resultType }, { type: go.ident('error') }],
+                          [...statements, go.return(test, go.ident('nil'))],
                         ),
-                      ])
-                  return go.composite(go.ident('checkPartition'), [
+                      ),
+                      go.keyValue('route', routed(next)),
+                    ])
+                  }),
+                ),
+              ),
+              go.keyValue('otherwise', routed(route.otherwise)),
+              ...(route.undecided
+                ? [
                     go.keyValue(
-                      'accepts',
-                      literal(
-                        [{ type: resultType }, { type: go.ident('error') }],
-                        [...statements, go.return(test, go.ident('nil'))],
+                      'undecided',
+                      go.address(
+                        go.composite(go.ident('checkShared'), [
+                          go.keyValue(
+                            'owner',
+                            go.string(
+                              `${route.undecided.relation.schema}.${route.undecided.relation.name}`,
+                            ),
+                          ),
+                          go.keyValue(
+                            'constraints',
+                            go.composite(
+                              go.slice(go.ident('string')),
+                              route.undecided.checks.map((check) => go.string(check.plan.name)),
+                            ),
+                          ),
+                        ]),
                       ),
                     ),
-                    go.keyValue('route', routed(next)),
-                  ])
-                }),
-              ),
-            ),
-            go.keyValue('otherwise', routed(route.otherwise)),
-            ...(route.undecided
-              ? [
-                  go.keyValue(
-                    'undecided',
-                    go.address(
-                      go.composite(go.ident('checkShared'), [
-                        go.keyValue(
-                          'owner',
-                          go.string(
-                            `${route.undecided.relation.schema}.${route.undecided.relation.name}`,
-                          ),
-                        ),
-                        go.keyValue(
-                          'constraints',
-                          go.composite(
-                            go.slice(go.ident('string')),
-                            route.undecided.checks.map((check) => go.string(check.plan.name)),
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ),
-                ]
-              : []),
-          ])
-        }
-        const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
-        const rowParameter = [{ names: ['row'], type: go.ident(internalName(inputType)) }]
-        const constraints = internalName(
-          `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`,
-        )
-        // The checks alone, the NOT NULL constraints' results aside.
-        const alone = go.function(
-          internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
-          rowParameter,
-          returned,
-          [
-            go.return(
-              go.call(go.ident('checkChecksAlone'), [
-                go.call(go.ident(constraints), [go.ident('row')]),
-              ]),
-            ),
-          ],
-        )
-        const withUnread = (body: GoStatement[], columns: readonly string[]): GoStatement[] => {
-          if (!unreadChecks.length) return body
-          return [
-            go.variable('unreadChecks', go.slice(resultType)),
-            ...unreadChecks,
-            go.assign(
-              [go.ident('bodyRes'), go.ident('bodyErr')],
-              [
-                go.call(
-                  {
-                    kind: 'function-literal',
-                    parameters: [],
-                    results: returned,
-                    body,
-                  },
-                  [],
-                ),
-              ],
-            ),
-            go.return(
-              readFirst(
-                columns,
-                go.call(go.ident('checkUnreadMerge'), [
-                  go.ident('unreadChecks'),
-                  go.ident('bodyRes'),
-                  go.ident('bodyErr'),
+                  ]
+                : []),
+            ])
+          }
+          const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
+          const rowParameter = [{ names: ['row'], type: go.ident(internalName(inputType)) }]
+          const constraints = internalName(
+            `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`,
+          )
+          // The checks alone, the NOT NULL constraints' results aside.
+          const alone = go.function(
+            internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
+            rowParameter,
+            returned,
+            [
+              go.return(
+                go.call(go.ident('checkChecksAlone'), [
+                  go.call(go.ident(constraints), [go.ident('row')]),
                 ]),
               ),
-            ),
-          ]
-        }
-        const full = go.function(
-          constraints,
-          rowParameter,
-          returned,
-          routing
-            ? withUnread(
+            ],
+          )
+          const withUnread = (body: GoStatement[], columns: readonly string[]): GoStatement[] => {
+            if (!unreadChecks.length) return body
+            return [
+              go.variable('unreadChecks', go.slice(resultType)),
+              ...unreadChecks,
+              go.assign(
+                [go.ident('bodyRes'), go.ident('bodyErr')],
                 [
-                  go.return(
-                    readFirst(
-                      readColumnsOf.get(name) ?? [],
-                      go.call(go.ident('checkRoutedRead'), [routed(routing)]),
-                    ),
+                  go.call(
+                    {
+                      kind: 'function-literal',
+                      parameters: [],
+                      results: returned,
+                      body,
+                    },
+                    [],
                   ),
                 ],
-                readColumnsOf.get(name) ?? [],
-              )
-            : kind === 'table'
+              ),
+              go.return(
+                readFirst(
+                  columns,
+                  go.call(go.ident('checkUnreadMerge'), [
+                    go.ident('unreadChecks'),
+                    go.ident('bodyRes'),
+                    go.ident('bodyErr'),
+                  ]),
+                ),
+              ),
+            ]
+          }
+          const full = go.function(
+            constraints,
+            rowParameter,
+            returned,
+            routing
               ? withUnread(
-                  checked(
-                    checks.map((check) => check.plan),
-                    { name: source.name, named: true },
-                    ((written) => (written ? notNullEntries(written, written) : []))(
-                      tableOf(source),
+                  [
+                    go.return(
+                      readFirst(
+                        readColumnsOf.get(name) ?? [],
+                        go.call(go.ident('checkRoutedRead'), [routed(routing)]),
+                      ),
                     ),
-                    0,
-                    readColumnsOf.get(name) ?? [],
-                  ),
+                  ],
                   readColumnsOf.get(name) ?? [],
                 )
-              : ((domain) => {
-                  const planned = checks.findIndex((check) => !plannedFirst(check.plan))
-                  return checked(
-                    checks.map((check) => check.plan),
-                    null,
-                    domain
-                      ? [
-                          go.call(go.ident('checkNotNull'), [
-                            go.selector(row, 'nulls'),
-                            go.ident('nil'),
-                            go.string(`${domain.schema}.${domain.name}`),
-                            go.string('NOT NULL'),
-                            go.string('value'),
-                            go.string(
-                              `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
-                            ),
-                          ]),
-                        ]
-                      : [],
-                    planned < 0 ? checks.length : planned,
+              : kind === 'table'
+                ? withUnread(
+                    checked(
+                      checks.map((check) => check.plan),
+                      { name: source.name, named: true },
+                      ((written) => (written ? notNullEntries(written, written) : []))(
+                        tableOf(source),
+                      ),
+                      0,
+                      readColumnsOf.get(name) ?? [],
+                    ),
+                    readColumnsOf.get(name) ?? [],
                   )
-                })(domainNotNull({ kind, source })),
-        )
-        return [full, alone]
-      },
-    ),
-    ...validatorDeclarations,
-  ]
+                : ((domain) => {
+                    const planned = checks.findIndex((check) => !plannedFirst(check.plan))
+                    return checked(
+                      checks.map((check) => check.plan),
+                      null,
+                      domain
+                        ? [
+                            go.call(go.ident('checkNotNull'), [
+                              go.selector(row, 'nulls'),
+                              go.ident('nil'),
+                              go.string(`${domain.schema}.${domain.name}`),
+                              go.string('NOT NULL'),
+                              go.string('value'),
+                              goMessageName(
+                                `domain ${domainMessageName(domain)} does not allow null values`,
+                                `domain ${domainMessageName(domain, true)} does not allow null values`,
+                              ),
+                            ]),
+                          ]
+                        : [],
+                      planned < 0 ? checks.length : planned,
+                    )
+                  })(domainNotNull({ kind, source })),
+          )
+          return [full, alone]
+        },
+      ),
+      ...validatorDeclarations,
+    ],
+    // Queries call these without knowing which read a setting.
+    parameterReads ? (name) => /^(?:Evaluate|Read|parameterDomainChecks$)/u.test(name) : undefined,
+  )
   const checks = printGoFile({
     package: packageName,
     imports: normalizeGoImports([
@@ -3060,7 +3049,7 @@ ${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusal
 ${parameterReads || publicConverters.has('checkPublicTextValue') || rustGroup.source ? goTextEncodingSource : ''}
 ${parameterReads ? goParameterTextSource : ''}
 ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
-    declarations: [...settingDeclarations(), ...checkDeclarations],
+    declarations: checkDeclarations,
   })
   return {
     checks,
@@ -3509,8 +3498,8 @@ type CheckReading struct {
   err error
 }
 // ReadCheckParameter reads a parameter through the checks given it as their input.
-func ReadCheckParameter[I any](parameter string, evaluate func(I) ([]checkEvaluation, error), input I) CheckReading {
-  checks, err := evaluate(input)
+func ReadCheckParameter[I any](settings pgsid.Settings, parameter string, evaluate func(pgsid.Settings, I) ([]checkEvaluation, error), input I) CheckReading {
+  checks, err := evaluate(settings, input)
   return CheckReading{parameter: parameter, checks: checks, err: err}
 }
 // CheckUnsent is the error a statement fails with before anything is sent where a parameter holds
@@ -3552,10 +3541,12 @@ const goTextRefusalSource = `// checkTextRefusal is where the server refuses tex
 // any input function reads it: at a NUL byte or bytes that are no UTF-8 (22021), or under LATIN1
 // at a character past U+00FF (22P05), with the server's message naming the refused byte sequence.
 // Characters beyond ASCII ahead of a refused byte convert to the server encoding, which may refuse
-// one it lacks unless it is declared; under a client encoding not declared UTF8 they are other
+// one it lacks unless it is known; under a client encoding not known to be UTF8 they are other
 // characters, and a refused byte is named in another message. The session then decides the text,
 // and the message names the encodings it depends on.
-func checkTextRefusal(value string, clientUtf8 bool, serverEncoding string) (code, message string, decided bool) {
+func checkTextRefusal(value string, settings pgsid.Settings) (code, message string, decided bool) {
+  clientUtf8 := pgsid.CheckClientUTF8Argument(settings)
+  serverEncoding := pgsid.CheckServerEncodingName(settings)
   refused := -1
   untranslatable := -1
   untranslatableWidth := 0
@@ -3600,18 +3591,18 @@ func checkTextRefusal(value string, clientUtf8 bool, serverEncoding string) (cod
 }
 `
 
-// The encodings a reading of text depends on where they are not declared UTF8, as an undecided
+// The encodings a reading of text depends on where they are not known to be UTF8, as an undecided
 // reading names them, with the settings that would decide it.
 const goTextEncodingSource = `const (
-  checkClientEncoding = "the client encoding, which is not declared UTF8"
-  checkServerEncoding = "the server encoding, which is not declared UTF8"
-  checkBothEncodings = "the client and server encodings, which are not declared UTF8"
+  checkClientEncoding = "the client encoding, which is not known to be UTF8"
+  checkServerEncoding = "the server encoding, which is not known to be UTF8"
+  checkBothEncodings = "the client and server encodings, which are not known to be UTF8"
 )
 func checkEncodingWaits(encodings string) []string {
   switch encodings {
-  case checkClientEncoding: return []string{"sql.codegen.checks.clientEncoding"}
-  case checkServerEncoding: return []string{"sql.codegen.checks.serverEncoding"}
-  case checkBothEncodings: return []string{"sql.codegen.checks.clientEncoding", "sql.codegen.checks.serverEncoding"}
+  case checkClientEncoding: return []string{"clientEncoding"}
+  case checkServerEncoding: return []string{"serverEncoding"}
+  case checkBothEncodings: return []string{"clientEncoding", "serverEncoding"}
   }
   return nil
 }
@@ -3696,7 +3687,7 @@ func CheckDomainNull(value any, owner, printed string) error {
 func (r *ParameterReading) Given(any) {}
 // CheckParameterText is the error the server raises converting a parameter pgx sends as a string
 // from the client's encoding, before the parameter's input reads it.
-func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEncoding string) error {
+func CheckParameterText(parameter string, value any, settings pgsid.Settings) error {
   if nullable, ok := value.(interface { SQLValid() bool; SQLValue() any }); ok {
     if !nullable.SQLValid() { return nil }
     value = nullable.SQLValue()
@@ -3707,7 +3698,7 @@ func CheckParameterText(parameter string, value any, clientUtf8 bool, serverEnco
     text = text.Elem()
   }
   if text.Kind() != reflect.String { return nil }
-  code, message, decided := checkTextRefusal(text.String(), clientUtf8, serverEncoding)
+  code, message, decided := checkTextRefusal(text.String(), settings)
   if !decided { return errParameterUndecided }
   if message != "" { return parameterReadingFailure(parameter, pgsid.NewSQLError(code, message)) }
   return nil
@@ -3807,8 +3798,8 @@ type parameterDomainCheck struct {
 // undecided. In binary, as pgx sends a value whose parts all have a binary form, a conversion's
 // message names the bytes of the part alone; otherwise the text form's bytes, the same where the
 // bytes it names lie in the part and hold no quote or backslash, which the text form escapes.
-func CheckParameterParts(parameter string, value any, part ParameterPart, binary, clientUtf8 bool, serverEncoding string) error {
-  failure, decided := part.read(value, binary, false, clientUtf8, serverEncoding)
+func CheckParameterParts(parameter string, value any, part ParameterPart, binary bool, settings pgsid.Settings) error {
+  failure, decided := part.read(value, binary, false, settings)
   if !decided { return errParameterUndecided }
   if sql, ok := failure.(*pgsid.SQLError); ok { return parameterReadingFailure(parameter, sql) }
   return failure
@@ -4230,20 +4221,20 @@ func parameterNetworkRefusal(text string, cidr bool) string {
   return ""
 }
 // The error the server raises reading the part, true where that is decided.
-func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, serverEncoding string) (error, bool) {
+func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.Settings) (error, bool) {
   native, set := parameterValue(value)
   switch p.kind {
   case 'u': return nil, false
   case 'f': return nil, true
   case 'o': return nil, !set
   case 'c':
-    if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+    if failure, decided := p.parts[0].read(value, binary, inContainer, settings); failure != nil || !decided { return failure, decided }
     return nil, false
   case 'd':
     // Checks not evaluated here leave the value undecided once it is read.
     var checks []checkEvaluation
     planned, known := 0, !p.checked
-    if domain, ok := parameterDomainChecks(p.domain); ok && p.checked {
+    if domain, ok := parameterDomainChecks(settings, p.domain); ok && p.checked {
       if evaluated, decided, ok := domain.evaluate(value); decided && ok && (domain.planned < 0 || len(evaluated) >= domain.planned) {
         planCount := domain.planned
         if planCount < 0 {
@@ -4254,7 +4245,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
         if failure, _ := parameterDomainFailure(checks[:planned], p.printed); failure != nil { return failure, true }
       }
     }
-    if failure, _ := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil { return failure, true }
+    if failure, _ := p.parts[0].read(value, binary, inContainer, settings); failure != nil { return failure, true }
     if !set && p.notNull { return pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values"), true }
     if !known { return nil, false }
     return parameterDomainFailure(checks[planned:], p.printed)
@@ -4265,7 +4256,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
   case 't':
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     text := native.String()
-    code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
+    code, message, decided := checkTextRefusal(text, settings)
     if !decided { return nil, false }
     if message != "" {
       if code == "22021" && !binary && !parameterTextWindow(text) { return nil, false }
@@ -4275,7 +4266,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     // varchar_input and bpchar_input: past the characters the modifier allows, only spaces,
     // which they cut.
     characters := []rune(text)
-    if serverEncoding == "SQL_ASCII" {
+    if pgsid.CheckServerEncodingName(settings) == "SQL_ASCII" {
       characters = make([]rune, 0, len(text))
       for _, b := range []byte(text) { characters = append(characters, rune(b)) }
     }
@@ -4289,7 +4280,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     }
     return nil, true
   case 'e':
-    if failure, decided := ParameterText(-1).read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+    if failure, decided := ParameterText(-1).read(value, binary, inContainer, settings); failure != nil || !decided { return failure, decided }
     for _, label := range p.labels {
       if native.String() == label { return nil, true }
     }
@@ -4383,13 +4374,13 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
         raw, got = string(encoded), true
       }
     }
-    code, message, decided := checkTextRefusal(raw, clientUtf8, serverEncoding)
+    code, message, decided := checkTextRefusal(raw, settings)
     if !decided { return nil, false }
     if message != "" {
       if code == "22021" && !binary && !parameterTextWindow(raw) { return nil, false }
       return pgsid.NewSQLError(code, message), true
     }
-    return parameterJsonRead(raw, p.flag, serverEncoding == "UTF8")
+    return parameterJsonRead(raw, p.flag, pgsid.CheckServerUTF8Argument(settings))
   case 'U':
     if _, ok := rawVal.([16]byte); ok { return nil, true }
     if valuer, ok := rawVal.(pgtype.UUIDValuer); ok {
@@ -4399,7 +4390,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     }
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     text := native.String()
-    code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
+    code, message, decided := checkTextRefusal(text, settings)
     if !decided { return nil, false }
     if message != "" {
       if code == "22021" && inContainer && !parameterTextWindow(text) { return nil, false }
@@ -4417,7 +4408,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     }
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     text := native.String()
-    code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
+    code, message, decided := checkTextRefusal(text, settings)
     if !decided { return nil, false }
     if message != "" {
       if code == "22021" && inContainer && !parameterTextWindow(text) { return nil, false }
@@ -4449,11 +4440,11 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     loVal, hiVal := valuer.Bounds()
     if loType != pgtype.Unbounded {
       if _, set := parameterValue(loVal); !set { return nil, false }
-      if failure, decided := p.parts[0].read(loVal, binary, true, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+      if failure, decided := p.parts[0].read(loVal, binary, true, settings); failure != nil || !decided { return failure, decided }
     }
     if hiType != pgtype.Unbounded {
       if _, set := parameterValue(hiVal); !set { return nil, false }
-      if failure, decided := p.parts[0].read(hiVal, binary, true, clientUtf8, serverEncoding); failure != nil || !decided { return failure, decided }
+      if failure, decided := p.parts[0].read(hiVal, binary, true, settings); failure != nil || !decided { return failure, decided }
     }
     if p.compare == "" { return nil, false }
     switch p.compare {
@@ -4544,7 +4535,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     if !ok { return nil, false }
     if valuer.IsNull() { return nil, true }
     for i := 0; i < valuer.Len(); i++ {
-      if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
+      if failure, _ := p.parts[0].read(valuer.Index(i), binary, true, settings); failure != nil { return failure, true }
     }
     return nil, true
   case 'a':
@@ -4562,7 +4553,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
           if failure, _ := walk(item, depth+1); failure != nil { return failure, true }
           continue
         }
-        if failure, _ := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
+        if failure, _ := element.read(item.Interface(), binary, true, settings); failure != nil { return failure, true }
       }
       return nil, true
     }
@@ -4572,7 +4563,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, ser
     for index, name := range p.fields {
       field := native.Field(index)
       if native.Type().Field(index).Name != name || !field.CanInterface() { return nil, false }
-      if failure, _ := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil { return failure, true }
+      if failure, _ := p.parts[index].read(field.Interface(), binary, true, settings); failure != nil { return failure, true }
     }
     return nil, true
   }
@@ -5756,7 +5747,7 @@ func checkRustInt8[T any](field checkOptional[T]) (checkruntime.Int8Value, bool)
   if !value.Value.Valid { return checkruntime.Int8Null(), true }
   return checkruntime.MakeInt8Value(value.Value.Value), true
 }
-func checkRustName[T any](field checkOptional[T], clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string, bool) {
+func checkRustName[T any](field checkOptional[T], settings pgsid.Settings) (checkruntime.TextValue, string, bool) {
   if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
@@ -5765,10 +5756,10 @@ func checkRustName[T any](field checkOptional[T], clientUtf8 bool, serverEncodin
     return checkruntime.TextValue{}, "", false
   }
   if !value.Value.Valid { return checkruntime.TextNull(), "", true }
-  if text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverEncoding); text.Kind != checkruntime.TextValueValue { return text, message, true }
+  if text, message := checkPublicTextValue(value.Value.Value, settings); text.Kind != checkruntime.TextValueValue { return text, message, true }
   return pgsid.WrapName(value.Value.Value), "", true
 }
-func checkRustRefcursor[T any](field checkOptional[T], clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string, bool) {
+func checkRustRefcursor[T any](field checkOptional[T], settings pgsid.Settings) (checkruntime.TextValue, string, bool) {
   if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
@@ -5777,10 +5768,10 @@ func checkRustRefcursor[T any](field checkOptional[T], clientUtf8 bool, serverEn
     return checkruntime.TextValue{}, "", false
   }
   if !value.Value.Valid { return checkruntime.TextNull(), "", true }
-  if text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverEncoding); text.Kind != checkruntime.TextValueValue { return text, message, true }
+  if text, message := checkPublicTextValue(value.Value.Value, settings); text.Kind != checkruntime.TextValueValue { return text, message, true }
   return checkruntime.MakeRefcursorTextValue(value.Value.Value), "", true
 }
-func checkRustText[T any](field checkOptional[T], clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string, bool) {
+func checkRustText[T any](field checkOptional[T], settings pgsid.Settings) (checkruntime.TextValue, string, bool) {
   if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
@@ -5791,7 +5782,7 @@ func checkRustText[T any](field checkOptional[T], clientUtf8 bool, serverEncodin
     return checkruntime.TextValue{}, "", false
   }
   if !value.Value.Valid { return checkruntime.TextNull(), "", true }
-  text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverEncoding)
+  text, message := checkPublicTextValue(value.Value.Value, settings)
   return text, message, true
 }
 func checkRustBool[T any](field checkOptional[T]) (checkruntime.BoolValue, bool) {

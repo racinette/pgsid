@@ -167,7 +167,7 @@ afterAll(() => {
 describe('the modules of the package that need no evaluation', () => {
   it.each([
     ['queryable.js', ['queryable.js']],
-    ['codecs.js', ['codecs.js']],
+    ['codecs.js', ['codecs.js', 'queryable.js']],
     ['parameter-parts.js', ['parameter-parts.js']],
     ['check-refinements.js', ['check-refinements.js']],
   ])('%s loads no module of the evaluator', (entry, expected) => {

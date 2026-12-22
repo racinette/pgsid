@@ -22,7 +22,7 @@ export function validateSelectActorFromCteActor(value: unknown): {
 } {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].validate(value);
 }
-export async function selectActorFromCte(db: pgsid.Queryable, params: SelectActorFromCteParams): globalThis.Promise<pgsid.Result<SelectActorFromCteRow | undefined, pgsid.QueryError>> {
+export async function selectActorFromCte(db: pgsid.Connection, params: SelectActorFromCteParams): globalThis.Promise<pgsid.Result<SelectActorFromCteRow | undefined, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

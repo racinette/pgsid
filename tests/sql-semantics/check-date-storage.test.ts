@@ -15,9 +15,9 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'

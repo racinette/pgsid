@@ -4,7 +4,7 @@ export type { GetViewParams, GetViewRow } from "../../../types/queries/arrays/Ge
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const getViewSql = "SELECT matrix, flexible FROM array_view;";
-export async function getView(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<GetViewRow | undefined, pgsid.QueryError>> {
+export async function getView(db: pgsid.Connection): globalThis.Promise<pgsid.Result<GetViewRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null

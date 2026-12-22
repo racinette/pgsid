@@ -21,8 +21,8 @@ import {
   type CheckResult,
 } from '../support/check-server-results.js'
 
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'

@@ -1,0 +1,215 @@
+import type { CheckHintPart, SettingCondition } from '../shared/check-diagnostics.js'
+import type { SettingArgument, SettingName } from '../shared/check-settings.js'
+import { rust, type RustExpression, type RustStatement } from './ast.js'
+import { rustRuntime } from './type-mapping.js'
+
+// The settings generated checks read when they run, from the parameter that passes them on.
+
+const parameterName = 'settings'
+const readersModule = 'check_settings'
+
+const settingsType = rust.ref(rust.path(...rustRuntime, 'Settings'))
+
+/** The settings, as the functions given them name them. */
+export const rustSettings = (): RustExpression => rust.ident(parameterName)
+
+/** The parameter of a function that gives its body the settings, bound unused where it reads none. */
+export const rustSettingsParameter = (body: unknown) => ({
+  pattern: rust.binding(
+    mentions(body, (path) => path.length === 1 && path[0] === parameterName)
+      ? parameterName
+      : `_${parameterName}`,
+  ),
+  type: settingsType,
+})
+
+const reader = (name: string, ...args: RustExpression[]): RustExpression =>
+  rust.call(rust.expressionPath(...rustRuntime, readersModule, name), ...args)
+
+/** A setting as the evaluator takes it. */
+export const rustSettingRead = (
+  name: SettingName,
+  settings: RustExpression = rustSettings(),
+): RustExpression => reader(name, settings)
+
+/** A name as the server's messages write it. */
+export const rustMessageName = (
+  plain: string,
+  quoted: string,
+  settings: RustExpression = rustSettings(),
+): RustExpression =>
+  plain === quoted
+    ? rust.string(plain)
+    : reader('message_name', settings, rust.string(plain), rust.string(quoted))
+
+const literalOf = (value: SettingArgument): RustExpression =>
+  typeof value === 'string'
+    ? rust.string(value)
+    : typeof value === 'boolean'
+      ? rust.bool(value)
+      : value < 0
+        ? { kind: 'unary', operator: '-', operand: rust.number(-value) }
+        : rust.number(value)
+
+const joined = (operator: string, items: readonly RustExpression[]): RustExpression =>
+  items.reduce((left, right) => ({ kind: 'binary', operator, left, right }))
+
+const holds = (condition: SettingCondition): RustExpression =>
+  joined(
+    '||',
+    condition.map((tests) =>
+      joined(
+        '&&',
+        tests.map(({ name, value }): RustExpression =>
+          typeof value === 'boolean'
+            ? value
+              ? rustSettingRead(name)
+              : { kind: 'unary', operator: '!', operand: rustSettingRead(name) }
+            : typeof value === 'string' && value === ''
+              ? rust.method(rustSettingRead(name), 'is_empty')
+              : {
+                  kind: 'binary',
+                  operator: '==',
+                  left: rustSettingRead(name),
+                  right: literalOf(value),
+                },
+        ),
+      ),
+    ),
+  )
+
+/** A check's hint, of the sentences its settings leave to say. */
+export const rustHint = (parts: readonly CheckHintPart[]): RustExpression =>
+  parts.every(({ when }) => when === null)
+    ? rust.string(parts.map(({ text }) => text).join(' '))
+    : rust.ref_(
+        reader(
+          'hint',
+          rust.ref_({
+            kind: 'array',
+            items: parts.map(({ text, when }) => ({
+              kind: 'tuple',
+              items: [when === null ? rust.bool(true) : holds(when), rust.string(text)],
+            })),
+          }),
+        ),
+      )
+
+function mentions(node: unknown, found: (path: readonly string[]) => boolean): boolean {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some((item) => mentions(item, found))
+  const record = node as Record<string, unknown>
+  if (
+    record['kind'] === 'path' &&
+    Array.isArray(record['path']) &&
+    found(record['path'] as string[])
+  )
+    return true
+  return Object.values(record).some((value) => mentions(value, found))
+}
+
+// The checks module's functions that read a setting themselves.
+const readingHelpers: ReadonlySet<string> = new Set([
+  'text',
+  'text_value',
+  'name_text',
+  'refcursor_text',
+  'latin1_part',
+  'latin1_text_fault',
+])
+
+/**
+ * Which generated functions read a setting, itself or through another. Every function that others
+ * generated call takes the settings; one a project calls takes them only where it reads one, which
+ * is known once every function is generated.
+ */
+export class RustSettingReads {
+  readonly #direct = new Set<string>()
+  readonly #calls = new Map<string, Set<string>>()
+  readonly #open: {
+    name: string
+    called: string
+    parameters: unknown[]
+    body: RustStatement[]
+  }[] = []
+
+  /** Records what a function's body reads: a converter by its name, a type's checks by the type's. */
+  record(name: string, body: unknown): void {
+    const calls = this.#calls.get(name) ?? new Set()
+    this.#calls.set(name, calls)
+    mentions(body, (path) => {
+      const last = path.at(-1)!
+      if (path.includes(readersModule) || readingHelpers.has(last)) this.#direct.add(name)
+      else if (/^part_\d+$/u.test(last)) calls.add(last)
+      else if (last === 'check_constraints' || last === 'decide_checks')
+        calls.add(path.at(-2)! === 'Self' ? name : path.at(-2)!)
+      return false
+    })
+  }
+
+  /** A function a project calls, which loses the settings where nothing of `name` reads one. */
+  public<Item extends { name: string; parameters: unknown[]; body: RustStatement[] }>(
+    name: string,
+    item: Item,
+  ): Item {
+    this.record(name, item.body)
+    const settled = {
+      ...item,
+      parameters: [
+        { pattern: rust.binding(parameterName), type: settingsType },
+        ...item.parameters,
+      ],
+    }
+    this.#open.push({
+      name,
+      called: item.name,
+      parameters: settled.parameters,
+      body: settled.body,
+    })
+    return settled
+  }
+
+  /** Decides which of those take the settings, before any is printed. */
+  settle(): void {
+    const reads = new Set(this.#direct)
+    for (let grown = true; grown;) {
+      grown = false
+      for (const [name, calls] of this.#calls)
+        if (!reads.has(name) && [...calls].some((item) => reads.has(item))) {
+          reads.add(name)
+          grown = true
+        }
+    }
+    const without = this.#open.filter(({ name }) => !reads.has(name))
+    const called = new Set(without.map((item) => item.called))
+    for (const { parameters, body } of without) {
+      parameters.shift()
+      withoutSettings(body, called)
+    }
+  }
+}
+
+const isSettings = (item: RustExpression): boolean =>
+  item.kind === 'path' && item.path.length === 1 && item.path[0] === parameterName
+
+// Takes the settings from the calls of the functions that lost them, and gives every other call
+// that passes them on none of them, in place.
+function withoutSettings(node: unknown, lost: ReadonlySet<string>): void {
+  if (node === null || typeof node !== 'object') return
+  const call = node as RustExpression
+  const callee =
+    call.kind === 'method'
+      ? call.name
+      : call.kind === 'call' && call.callee.kind === 'path'
+        ? call.callee.path.at(-1)
+        : undefined
+  if ((call.kind === 'method' || call.kind === 'call') && lost.has(callee ?? ''))
+    call.arguments = call.arguments.filter((item) => !isSettings(item))
+  for (const [key, value] of Object.entries(node)) {
+    if (value !== null && typeof value === 'object' && isSettings(value as RustExpression))
+      (node as Record<string, unknown>)[key] = rust.ref_(
+        rust.call(rust.stdValue('Default', 'default')),
+      )
+    else withoutSettings(value, lost)
+  }
+}

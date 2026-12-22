@@ -1,19 +1,21 @@
 import type { DomainInfo } from '../../../catalog/types.js'
-import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
 import {
   checkRustJsonpathTextInput,
   checkRustTextInput,
-  declaredTextInputArguments,
   type TextInput,
 } from '../../shared/check-rust-value-types.js'
 import { go, type GoExpression } from '../ast.js'
+import { goSettingArgument, goSettings } from '../setting-parameter.js'
 
-// Text converters read whether the session's client encoding is declared UTF8 and the declared
-// server encoding ("" when undeclared).
-export const textEncoding = (context: CheckExecutionContext | undefined): GoExpression[] => [
-  go.ident(context?.clientEncoding === 'UTF8' ? 'true' : 'false'),
-  go.string(context?.serverEncoding ?? ''),
-]
+// An input's arguments beside its text.
+const textInputArguments = ({ args }: TextInput): GoExpression[] =>
+  args.map((value) =>
+    typeof value === 'object'
+      ? goSettingArgument(value.setting)
+      : typeof value === 'string'
+        ? go.string(value)
+        : literal(value),
+  )
 
 // The input adapters that report a supplied value no server input reads, beside the value they
 // read: such a value is malformed, and ends the whole evaluation.
@@ -169,17 +171,17 @@ func checkPublicJsonText(value any, binary bool) (string, bool) {
     dependencies: [],
     source: `// Raw bytes reach the server as sent, which converts them from the client's encoding before any
 // input function reads them, refusing some there; where the encodings decide that, the value is
-// undecided and the message names them. Under a declared non-UTF8 server encoding (SQL_ASCII or
+// undecided and the message names them. Under a known non-UTF8 server encoding (SQL_ASCII or
 // LATIN1), valid non-ASCII text is accepted by conversion but left unsupported by the evaluator.
-func checkPublicTextValue(value string, clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string) {
-  code, message, decided := checkTextRefusal(value, clientUtf8, serverEncoding)
+func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.TextValue, string) {
+  code, message, decided := checkTextRefusal(value, settings)
   if !decided { return checkruntime.TextUnknown(), message }
   if message != "" {
     state := 3452617
     if code == "22P05" { state = 3484949 }
     return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(state)}, message
   }
-  if serverEncoding == "SQL_ASCII" || serverEncoding == "LATIN1" {
+  if serverEncoding := pgsid.CheckServerEncodingName(settings); serverEncoding == "SQL_ASCII" || serverEncoding == "LATIN1" {
     for i := 0; i < len(value); i++ {
       if value[i] >= 0x80 { return checkruntime.TextUnresolved(2), "" }
     }
@@ -905,14 +907,13 @@ export const goCheckMappedFamily = (runtimeType: string, publicBase: GoExpressio
   return family !== undefined && !isGoType(publicBase, family.type)
 }
 
-// A type sent as text, read through its input function with the declared server settings, once
+// A type sent as text, read through its input function with the server settings given, once
 // the server has validated the text as it validates any, with the server's message for a refusal.
 export const goCheckTextConversion = (
   runtimeType: string,
   goBase: GoExpression,
   read: (value: GoExpression) => GoExpression,
   call: TextInput,
-  context: CheckExecutionContext = {},
 ): GoCheckPublicConversion => ({
   convert: {
     kind: 'function-literal',
@@ -925,12 +926,7 @@ export const goCheckTextConversion = (
     body: [
       go.assign(
         [go.ident('text'), go.ident('message')],
-        [
-          go.call(go.ident('checkPublicTextValue'), [
-            read(go.ident('value')),
-            ...textEncoding(context),
-          ]),
-        ],
+        [go.call(go.ident('checkPublicTextValue'), [read(go.ident('value')), goSettings()])],
       ),
       go.return(
         go.call(
@@ -938,12 +934,7 @@ export const goCheckTextConversion = (
             go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
             goCallable(call.callable),
           ),
-          [
-            go.ident('text'),
-            ...declaredTextInputArguments(call, context).map((value) =>
-              typeof value === 'string' ? go.string(value) : literal(value),
-            ),
-          ],
+          [go.ident('text'), ...textInputArguments(call)],
         ),
         go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
         go.ident('true'),
@@ -992,7 +983,6 @@ export function goCheckCatalogVectorConversion(
   type: string,
   goBase: GoExpression,
   publicBase: GoExpression,
-  context: CheckExecutionContext = {},
 ): GoCheckPublicConversion {
   const input = checkRustTextInput(type)
   const own = type === 'pg_catalog.oidvector' ? 'Oidvector' : 'Int2vector'
@@ -1002,7 +992,6 @@ export function goCheckCatalogVectorConversion(
       goBase,
       (value) => go.call(go.selector(value, 'String'), []),
       input,
-      context,
     )
   if (input && isGoType(publicBase, { package: null, name: 'string' }))
     return goCheckTextConversion(
@@ -1010,7 +999,6 @@ export function goCheckCatalogVectorConversion(
       goBase,
       (value) => go.call(go.ident('string'), [value]),
       input,
-      context,
     )
   return goCheckUnreadConversion('ArrayValue', goBase, true)
 }
@@ -1025,7 +1013,6 @@ export function goCheckPublicConversion(
   baseOid: number | undefined,
   goBase: GoExpression,
   publicBase: GoExpression,
-  context: CheckExecutionContext = {},
 ): GoCheckPublicConversion | null {
   const baseType =
     familyTypes[runtimeType] ?? (baseOid === undefined ? undefined : oidAliasTypes[baseOid])
@@ -1036,7 +1023,7 @@ export function goCheckPublicConversion(
   const text = (
     read: (value: GoExpression) => GoExpression,
     call: TextInput,
-  ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call, context)
+  ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call)
   // JSON and JSONB values are marshaled by pgx via encoding/json.Marshal (unless string/[]byte/RawMessage),
   // failing locally before sending if marshaling fails.
   const jsonText = (call: TextInput): GoCheckPublicConversion => ({
@@ -1062,7 +1049,7 @@ export function goCheckPublicConversion(
         ]),
         go.assign(
           [go.ident('text'), go.ident('message')],
-          [go.call(go.ident('checkPublicTextValue'), [go.ident('raw'), ...textEncoding(context)])],
+          [go.call(go.ident('checkPublicTextValue'), [go.ident('raw'), goSettings()])],
         ),
         go.return(
           go.call(
@@ -1070,12 +1057,7 @@ export function goCheckPublicConversion(
               go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
               goCallable(call.callable),
             ),
-            [
-              go.ident('text'),
-              ...declaredTextInputArguments(call, context).map((value) =>
-                typeof value === 'string' ? go.string(value) : literal(value),
-              ),
-            ],
+            [go.ident('text'), ...textInputArguments(call)],
           ),
           go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
           go.ident('true'),
@@ -1092,7 +1074,6 @@ export function goCheckPublicConversion(
     ],
   })
   const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
-  const utf8 = context.serverEncoding === 'UTF8'
   // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
   // the type's input reads; how it sends any other type depends on the codecs the application
   // registers, so the evaluator does not read it.
@@ -1172,7 +1153,10 @@ export function goCheckPublicConversion(
           ],
           body: [
             go.return(
-              go.call(go.ident('checkPublicInternalChar'), [go.ident('value'), literal(utf8)]),
+              go.call(go.ident('checkPublicInternalChar'), [
+                go.ident('value'),
+                goSettingArgument('server_utf8'),
+              ]),
             ),
           ],
         },

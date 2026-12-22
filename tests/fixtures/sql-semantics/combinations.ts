@@ -544,7 +544,7 @@ const mended: readonly CombinationFixture[] = [
     },
     forms: first,
     open: wrong('unknown', first),
-    named: 'sql.codegen.checks.defaultCtype',
+    named: 'defaultCtype',
   },
   {
     cause:
@@ -721,7 +721,7 @@ const mended: readonly CombinationFixture[] = [
     settings: { sql: 'SET extra_float_digits = 0', context: { extraFloatDigits: undefined } },
     forms: first,
     open: wrong('unknown', first),
-    named: 'sql.codegen.checks.extraFloatDigits',
+    named: 'extraFloatDigits',
   },
 ]
 

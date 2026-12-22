@@ -41,10 +41,10 @@ import {
   UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
+import { rustSettings, rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
 import { rustSettingsItems, rustVersionAssertion } from './settings.js'
 import { generatorVersion } from '../shared/generator-version.js'
-import { domainMessageName } from '../shared/check-inputs.js'
 import {
   planRustChecks,
   rustCheckItems,
@@ -1045,7 +1045,7 @@ function tableItems(
             }
           },
         },
-        checks.plan.context,
+        checks.plan.reads,
         {
           kind: 'table',
           table,
@@ -1073,7 +1073,7 @@ function tableItems(
                   {
                     column: column.name,
                     type: set,
-                    domain: domainMessageName(domain, checks.plan.context.quoteAllIdentifiers),
+                    domain,
                   },
                 ]
               : []
@@ -1279,7 +1279,6 @@ function parameterReaders(
             : {}),
         }),
       },
-      checkPlan.context,
       () => rust.ref_(rust.ident('value')),
       true,
     )
@@ -1299,6 +1298,7 @@ function parameterReaders(
             }
           : {}),
         parameters: [
+          rustSettingsParameter(value ? rustSettings() : null),
           {
             pattern: rust.binding('parameter'),
             type: rust.ref(rust.path('str'), 'static'),
@@ -1384,7 +1384,7 @@ export function renderRustSchemaArtifacts(
   parameterTypes?: readonly { typeName: string; typeOid: number }[],
 ): Artifact[] {
   const mappings = config?.sql.codegen?.rust?.mappings.column ?? {}
-  const checkPlan = planRustChecks(catalog, config, (domain) => literalDomain(domain))
+  const checkPlan = planRustChecks(catalog, (domain) => literalDomain(domain))
   const checkGroup = (kind: 'table' | 'domain', schema: string, name: string) =>
     checkPlan.groups.find(
       ({ group }) =>
@@ -1469,7 +1469,7 @@ export function renderRustSchemaArtifacts(
                     enumType: (schema, enumName) => rustDeclaredType(schema, enumName, context),
                     input: () => ({ type: rust.path(rustTypeName(item.name)), ...access }),
                   },
-                  checkPlan.context,
+                  checkPlan.reads,
                   { kind: 'domain', domain: item, type: rustTypeName(item.name) },
                 )
               : []),
@@ -1527,10 +1527,10 @@ export function renderRustSchemaArtifacts(
       })
     return {
       path: join(directory, `${rustSchemaModule(schema, { modules })}.rs`),
-      content: printRustFile(items),
       items,
     }
   })
+  checkPlan.reads.settle()
   return [
     {
       path: join(directory, 'mod.rs'),
@@ -1548,7 +1548,7 @@ export function renderRustSchemaArtifacts(
         [{ path: 'allow', arguments: ['dead_code', 'unused_imports'] }],
       ),
     },
-    ...artifacts.map(({ path, content }) => ({ path, content })),
+    ...artifacts.map(({ path, items }) => ({ path, content: printRustFile(items) })),
     ...rustValueArtifacts(
       join(directory, 'pgsid'),
       artifacts.flatMap((artifact) => artifact.items),

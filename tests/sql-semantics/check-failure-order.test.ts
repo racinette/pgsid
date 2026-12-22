@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { z } from 'zod/v4'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -235,7 +235,7 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
     ok: false,
     error: { kind: 'violation', owner: 'public.dpos', constraint: 'dpos_positive', domain: 'dpos' },
   })
-  // Text beyond ASCII under a server encoding not declared UTF8 leaves that reading undecided,
+  // Text beyond ASCII under a server encoding not known to be UTF8 leaves that reading undecided,
   // which is skipped so a_pos is still reported.
   expect(checks['validatePublicR3Checks']!({ n: 0, s: 'é' })).toMatchObject({
     ok: false,
@@ -672,7 +672,7 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap() });
-    let mut client = db::pgsid::Client::new(client);
+    let mut client = db::pgsid::Client::connect(client, pgsid::Settings::default()).await.unwrap();
     client.batch_execute("INSERT INTO nn (a, k) VALUES (1, 5)").await.unwrap();
     case!(client, "InsertR1", db => insert_r1(&db, &InsertR1Params { t: Some("a\\0b".to_owned()), d: Some(Dpos(-1)) }));
     case!(client, "InsertPl", db => insert_pl(&db, &InsertPlParams { n: Some(0) }));

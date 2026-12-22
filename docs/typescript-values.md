@@ -148,9 +148,12 @@ sent. A typed value is sent as the value it holds, and its NULL as NULL.
 
 Results are the server's output text, decoded by the shape of the column's
 type. Where the server offers more than one output format for a type, as for
-bytea and intervals, the decoder reads each format it can read exactly. Dates
-and timestamps are read in the ISO date style, as client libraries already
-assume; any other style fails loudly instead of being misread.
+bytea and intervals, the decoder reads each format it can read exactly. A
+query takes a connection, which knows the session's settings. Dates and
+timestamps are read in the ISO date style alone, and where the connection's date
+style is another, or is not known, reading one fails with a conversion error
+naming the setting instead of being misread; intervals do likewise for the
+interval styles without a reader.
 
 ## Results
 
@@ -174,7 +177,7 @@ cannot be NULL, or a parameter is one no driver sends. What is thrown is a
 defect, such as an argument of the wrong shape or server output a query's
 decoder cannot read, or an expression function's unanswered call: PostgreSQL
 has an answer that cannot be computed here. That error names the expression,
-the reason, and the declarable settings the answer waits on.
+the reason, and the settings the answer waits on.
 
 ## CHECK validation
 
@@ -201,8 +204,8 @@ validation over the row a statement writes, a violation failing with SQLSTATE 23
 Generated CHECK validators and query prevalidation take the same shapes and
 read them as the server reads the parameter. A value sent as text, such as a
 text search value, money or a JSON value's JSON text, goes through that type's
-own input function in the evaluator, under the server settings the project
-declares. A value the server would reject as input, such as a timestamp outside
+own input function in the evaluator, under the connection's settings or
+those a validator is given. A value the server would reject as input, such as a timestamp outside
 the input range or malformed text, fails each check that reads it with the
 server's error, even a check whose CASE would not reach it: the server would
 refuse the statement before any check ran. A supplied value whose reading

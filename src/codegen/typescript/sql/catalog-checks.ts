@@ -19,7 +19,6 @@ import {
   rangeBoundProfiles,
   arrayElementIdentity,
 } from '../../shared/check-array-types.js'
-import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
 import {
   checkRustTextInput,
   checkRustValueType,
@@ -64,12 +63,10 @@ import {
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import {
   rangeComparisonSettings,
-  settingArguments,
-  settingConstant,
-  settingNames,
+  type LoweringChoices,
   type SettingName,
 } from '../../shared/check-settings.js'
-import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
+import { checkDatabaseHintParts, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import {
   checkRustCallableNames,
   prepareCheckRustGroupParts,
@@ -90,6 +87,7 @@ import {
   printUsedFile,
 } from '../ast.js'
 import { renderTypescriptEvaluations } from '../evaluator.js'
+import { checksSettingReaders, withSettingsParameter } from '../setting-parameter.js'
 import { typescriptEvaluatorModule, typescriptRuntimeHelpersModule } from '../runtime-package.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
@@ -196,7 +194,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   selectedDomains: readonly DomainInfo[] = domains,
   options: {
     typedInputs?: boolean
-    executionContext?: CheckExecutionContext
+    executionContext?: LoweringChoices
     rustModuleSpecifier?: string
     compositeTypeGraph?: CompositeTypeGraph
     rangeTypes?: readonly RangeTypeInfo[]
@@ -232,7 +230,13 @@ export function renderTypescriptSchemaCheckArtifacts(
   rust: string | null
   // The tables and domains whose checks evaluate, as `evaluate<Schema_Name>Checks` and
   // `evaluate<Schema_Name>DomainChecks`.
-  evaluated?: readonly { kind: 'table' | 'domain'; schema: string; name: string }[]
+  // `settings` names the settings its evaluations read, which they then take first.
+  evaluated?: readonly {
+    kind: 'table' | 'domain'
+    schema: string
+    name: string
+    settings: readonly string[]
+  }[]
   // The names the checks may declare for each table or domain, with it.
   generated?: readonly { source: string; generated: string }[]
   // The evaluations translated against the runtime package's evaluator, for a caller that writes
@@ -375,13 +379,19 @@ export function renderTypescriptSchemaCheckArtifacts(
   let jsonpathReached = false
   const readCallables = new Set<string>()
   let rustIndex = 0
-  // The declared settings, which each check is passed those it reads of as arguments.
-  const passedSettings = new Set<SettingName>()
+  // The settings a check reads, which it is passed as arguments.
   const settingReferences = (names: readonly SettingName[]): ts.Expression[] =>
-    names.map((name) => {
-      passedSettings.add(name)
-      return identifier(settingConstant(name))
-    })
+    names.map(checksSettingReaders.argument)
+  // A domain's name as the server's messages write it.
+  const printedName = (domain: DomainInfo): ts.Expression =>
+    checksSettingReaders.messageName(domainMessageName(domain), domainMessageName(domain, true))
+  const domainRefusesNull = (domain: DomainInfo): ts.Expression => {
+    const message = (name: string) => `domain ${name} does not allow null values`
+    return checksSettingReaders.messageName(
+      message(domainMessageName(domain)),
+      message(domainMessageName(domain, true)),
+    )
+  }
   const comparisonCode = (code: number): ts.Expression =>
     code < firstSettingRangeComparison
       ? numberLiteral(code)
@@ -470,18 +480,8 @@ export function renderTypescriptSchemaCheckArtifacts(
           factory.createNumericLiteral(-value),
         )
       : factory.createNumericLiteral(value)
-  // Adapters reading text a driver sends read the declared client and server encodings.
-  const textEncoding = (): ts.Expression[] => [
-    options.executionContext?.clientEncoding === 'UTF8'
-      ? factory.createTrue()
-      : factory.createFalse(),
-    options.executionContext?.serverEncoding === 'SQL_ASCII' ||
-    options.executionContext?.serverEncoding === 'LATIN1'
-      ? factory.createStringLiteral(options.executionContext.serverEncoding)
-      : options.executionContext?.serverEncoding === 'UTF8'
-        ? factory.createTrue()
-        : factory.createFalse(),
-  ]
+  // Adapters reading text a driver sends read it by the client's and server's encodings.
+  const textEncoding = checksSettingReaders.encodings
   const textAdapters = new Set([
     'checkRustText',
     'checkRustName',
@@ -890,9 +890,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         return helperCall('checkRustDomainCell', [
           identifier('value'),
           identifier('name'),
-          factory.createStringLiteral(
-            domainMessageName(domain, options.executionContext?.quoteAllIdentifiers),
-          ),
+          printedName(domain),
           chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
           identifier(base),
           group
@@ -1131,7 +1129,6 @@ export function renderTypescriptSchemaCheckArtifacts(
       const unknownMessage = checkUnknownMessage(
         plan.expression,
         prepared?.kind === 'unsupported' ? prepared.reason : undefined,
-        options.executionContext,
       )
       if (prepared?.kind === 'supported') {
         const columnConverter = (item: (typeof prepared.inputs)[number], convert: string) => {
@@ -1460,7 +1457,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           | {
               readonly kind: 'supported'
               readonly adapter: 'checkRustEvaluation' | 'checkRustEvaluate'
-              readonly hint: string
+              readonly hint: readonly ts.Expression[]
               readonly evaluation: ts.ConciseBody
             }
           | { readonly kind: 'unsupported'; readonly reason: string }
@@ -1505,7 +1502,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             planning = {
               kind: 'supported',
               adapter: planAdapter,
-              hint: checkDatabaseHints(plan.planningExpression!, options.executionContext),
+              hint: checksSettingReaders.hint(checkDatabaseHintParts(plan.planningExpression!)),
               evaluation: planEvaluation,
             }
           } else {
@@ -1515,7 +1512,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         return {
           kind: 'supported' as const,
           adapter,
-          hint: checkDatabaseHints(plan.expression, options.executionContext),
+          hint: checksSettingReaders.hint(checkDatabaseHintParts(plan.expression)),
           // The inputs the check reads, which name the omitted ones that leave it undecided.
           inputs: prepared.inputs.map((item) => item.name),
           evaluation: steps.body(
@@ -1725,7 +1722,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
             result.evaluation,
           ),
-          ...(result.hint ? [factory.createStringLiteral(result.hint)] : []),
+          ...result.hint,
         ])
       : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
           factory.createStringLiteral(owner),
@@ -1735,13 +1732,13 @@ export function renderTypescriptSchemaCheckArtifacts(
   }
   const evaluationsCall = (
     items: readonly ts.Expression[],
-    label: { domain: string } | { relation: string | null },
+    label: { domain: ts.Expression } | { relation: string | null },
   ): ts.Expression =>
     factory.createCallExpression(identifier('checkEvaluations'), undefined, [
       factory.createArrayLiteralExpression(items, true),
       factory.createObjectLiteralExpression([
         'domain' in label
-          ? factory.createPropertyAssignment('domain', factory.createStringLiteral(label.domain))
+          ? factory.createPropertyAssignment('domain', label.domain)
           : factory.createPropertyAssignment(
               'relation',
               label.relation === null
@@ -1860,7 +1857,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
             result.planning.evaluation,
           ),
-          ...(result.planning.hint ? [factory.createStringLiteral(result.planning.hint)] : []),
+          ...result.planning.hint,
         ])
       : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
           factory.createStringLiteral(owner),
@@ -2285,9 +2282,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         const call = factory.createCallExpression(identifier('checkDomainNotNullOnly'), undefined, [
           row,
           factory.createStringLiteral(`${nnDomain.domain.schema}.${nnDomain.domain.name}`),
-          factory.createStringLiteral(
-            domainMessageName(nnDomain.domain, options.executionContext?.quoteAllIdentifiers),
-          ),
+          printedName(nnDomain.domain),
           factory.createStringLiteral(column.name),
           factory.createCallExpression(
             factory.createPropertyAccessExpression(filled, 'includes'),
@@ -2341,33 +2336,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 rustInputAdapters.has('checkRustNullness')))),
       )
     : []
-  const passed = settingNames.filter((name) => passedSettings.has(name))
-  const passedArguments = settingArguments(passed, options.executionContext)
-  const rustStatements = [
-    ...passed.map((name, index) =>
-      factory.createVariableStatement(
-        undefined,
-        factory.createVariableDeclarationList(
-          [
-            factory.createVariableDeclaration(
-              settingConstant(name),
-              undefined,
-              factory.createKeywordTypeNode(
-                typeof passedArguments[index] === 'boolean'
-                  ? ts.SyntaxKind.BooleanKeyword
-                  : typeof passedArguments[index] === 'number'
-                    ? ts.SyntaxKind.NumberKeyword
-                    : ts.SyntaxKind.StringKeyword,
-              ),
-              literal(passedArguments[index]),
-            ),
-          ],
-          ts.NodeFlags.Const,
-        ),
-      ),
-    ),
-    ...adapterStatements,
-  ]
+  const rustStatements = adapterStatements
   // The runtime modules beyond the evaluator's public values that the kept adapters call.
   const runtimeModules = new Set<string>()
   const collectModules = (node: ts.Node): void => {
@@ -2406,85 +2375,10 @@ export function renderTypescriptSchemaCheckArtifacts(
   const rustParts: CheckRustParts | null = rustGroupParts
   const rustFiles =
     rustParts && !options.deferRust ? { checks: renderTypescriptEvaluations([rustParts]) } : null
-  return {
-    checks: (options.embedded ? printFile : printUsedFile)([
-      ...(rustGroup.source
-        ? [
-            factory.createImportDeclaration(
-              undefined,
-              factory.createImportClause(
-                false,
-                undefined,
-                factory.createNamespaceImport(identifier('_checkRust')),
-              ),
-              factory.createStringLiteral(options.rustModuleSpecifier ?? './checks-rust/checks.js'),
-            ),
-            // The evaluator's constructors and input functions, which converters call as
-            // PostgreSQL's input does, and the runtime's uuid, whose payload a uuid's adapter reads.
-            ...(
-              [
-                ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
-                ['_checkRustRuntime', typescriptEvaluatorModule('checkruntime/runtime.ts')],
-                ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
-              ] as const
-            )
-              .filter(([module]) => runtimeModules.has(module))
-              .map(([module, specifier]) =>
-                factory.createImportDeclaration(
-                  undefined,
-                  factory.createImportClause(
-                    false,
-                    undefined,
-                    factory.createNamespaceImport(identifier(module)),
-                  ),
-                  factory.createStringLiteral(specifier),
-                ),
-              ),
-          ]
-        : []),
-      ...(typedInputs && groups.some((group) => group.kind === 'table')
-        ? [namedImport(['InferSelect'], '../helpers.js'), namespaceImport('tables', './tables.js')]
-        : []),
-      ...(typedInputs
-        ? [
-            ...new Set(
-              groups.filter((group) => group.kind === 'domain').map((group) => group.source.schema),
-            ),
-          ].map((schema) =>
-            namespaceImport(
-              domainsNamespace(schema),
-              foreignDomain(schema) ? domainTypesModule(schema) : './domains.js',
-            ),
-          )
-        : []),
-      // The result types every schema's checks share.
-      ...(options.resultTypesModuleSpecifier
-        ? [
-            factory.createImportDeclaration(
-              undefined,
-              factory.createImportClause(
-                true,
-                undefined,
-                factory.createNamedImports(
-                  typescriptCheckResultTypeNames.map((name) =>
-                    factory.createImportSpecifier(false, undefined, identifier(name)),
-                  ),
-                ),
-              ),
-              factory.createStringLiteral(options.resultTypesModuleSpecifier),
-            ),
-            factory.createExportDeclaration(
-              undefined,
-              true,
-              factory.createNamedExports(
-                typescriptPublicCheckResultTypeNames.map((name) =>
-                  factory.createExportSpecifier(false, undefined, name),
-                ),
-              ),
-              factory.createStringLiteral(options.resultTypesModuleSpecifier),
-            ),
-          ]
-        : []),
+  // A function of an embedded module takes the settings by its name, whatever it reads, since the
+  // statements that call it are generated apart from it.
+  const declarations = withSettingsParameter(
+    [
       ...typescriptSqlRuntime(['EvalValue']),
       ...checkInputStatements(inputHelpers),
       ...(options.resultTypesModuleSpecifier
@@ -2538,7 +2432,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         // table's are checked in the table, which routing replaces.
         const label =
           domain !== undefined
-            ? { domain: domainMessageName(domain, options.executionContext?.quoteAllIdentifiers) }
+            ? { domain: printedName(domain) }
             : { relation: routing ? null : source.name }
         const own = entries.slice(0, checks.length)
         const hasDynamicPlan = !routing && own.some((entry) => hasRuntimePlanning(entry.plan))
@@ -2605,9 +2499,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                   factory.createStringLiteral(`${domain.schema}.${domain.name}`),
                   factory.createStringLiteral('NOT NULL'),
                   factory.createStringLiteral('value'),
-                  factory.createStringLiteral(
-                    `domain ${domainMessageName(domain, options.executionContext?.quoteAllIdentifiers)} does not allow null values`,
-                  ),
+                  domainRefusesNull(domain),
                   factory.createFalse(),
                 ]),
               ]
@@ -2679,9 +2571,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                                 factory.createStringLiteral(`${domain.schema}.${domain.name}`),
                                 factory.createStringLiteral('NOT NULL'),
                                 factory.createStringLiteral('value'),
-                                factory.createStringLiteral(
-                                  `domain ${domainMessageName(domain, options.executionContext?.quoteAllIdentifiers)} does not allow null values`,
-                                ),
+                                domainRefusesNull(domain),
                                 factory.createFalse(),
                               ]),
                             ]
@@ -2864,6 +2754,93 @@ export function renderTypescriptSchemaCheckArtifacts(
           ...validators(name, kind),
         ]
       }),
+    ],
+    options.embedded ? (name) => /^evaluate[A-Z]/u.test(name) : undefined,
+  )
+  const imports: ts.Statement[] = [
+    ...(rustGroup.source
+      ? [
+          factory.createImportDeclaration(
+            undefined,
+            factory.createImportClause(
+              false,
+              undefined,
+              factory.createNamespaceImport(identifier('_checkRust')),
+            ),
+            factory.createStringLiteral(options.rustModuleSpecifier ?? './checks-rust/checks.js'),
+          ),
+          // The evaluator's constructors and input functions, which converters call as
+          // PostgreSQL's input does, and the runtime's uuid, whose payload a uuid's adapter reads.
+          ...(
+            [
+              ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
+              ['_checkRustRuntime', typescriptEvaluatorModule('checkruntime/runtime.ts')],
+              ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
+            ] as const
+          )
+            .filter(([module]) => runtimeModules.has(module))
+            .map(([module, specifier]) =>
+              factory.createImportDeclaration(
+                undefined,
+                factory.createImportClause(
+                  false,
+                  undefined,
+                  factory.createNamespaceImport(identifier(module)),
+                ),
+                factory.createStringLiteral(specifier),
+              ),
+            ),
+        ]
+      : []),
+    ...(typedInputs && groups.some((group) => group.kind === 'table')
+      ? [namedImport(['InferSelect'], '../helpers.js'), namespaceImport('tables', './tables.js')]
+      : []),
+    ...(typedInputs
+      ? [
+          ...new Set(
+            groups.filter((group) => group.kind === 'domain').map((group) => group.source.schema),
+          ),
+        ].map((schema) =>
+          namespaceImport(
+            domainsNamespace(schema),
+            foreignDomain(schema) ? domainTypesModule(schema) : './domains.js',
+          ),
+        )
+      : []),
+    // The result types every schema's checks share.
+    ...(options.resultTypesModuleSpecifier
+      ? [
+          factory.createImportDeclaration(
+            undefined,
+            factory.createImportClause(
+              true,
+              undefined,
+              factory.createNamedImports(
+                typescriptCheckResultTypeNames.map((name) =>
+                  factory.createImportSpecifier(false, undefined, identifier(name)),
+                ),
+              ),
+            ),
+            factory.createStringLiteral(options.resultTypesModuleSpecifier),
+          ),
+          factory.createExportDeclaration(
+            undefined,
+            true,
+            factory.createNamedExports(
+              typescriptPublicCheckResultTypeNames.map((name) =>
+                factory.createExportSpecifier(false, undefined, name),
+              ),
+            ),
+            factory.createStringLiteral(options.resultTypesModuleSpecifier),
+          ),
+        ]
+      : []),
+  ]
+  return {
+    checks: (options.embedded ? printFile : printUsedFile)([
+      ...imports,
+      ...declarations.imports,
+      ...declarations.statements,
     ]),
     rust: rustFiles?.checks ?? null,
     generated: emitted.flatMap((group) => {
@@ -2883,6 +2860,10 @@ export function renderTypescriptSchemaCheckArtifacts(
       kind: group.kind === 'domain' ? ('domain' as const) : ('table' as const),
       schema: group.source.schema,
       name: group.source.name,
+      settings:
+        declarations.settings.get(
+          `evaluate${typeName(group.name)}${group.kind === 'domain' ? 'Domain' : ''}Constraints`,
+        ) ?? [],
     })),
     rustFiles,
     ...(options.deferRust ? { rustParts } : {}),
@@ -3604,11 +3585,11 @@ function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, 
   if ((beyond && !(clientUtf8 && serverEncoding)) || (nul >= 0 && !clientUtf8)) return checkRustEncodingFault(name, clientUtf8, serverEncoding || !beyond)
   return nul < 0 ? undefined : checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
 }
-// A reading the client and server encodings decide, waiting on the ones not declared UTF8 that
+// A reading the client and server encodings decide, waiting on the ones not known to be UTF8 that
 // would decide it.
 function checkRustEncodingFault(name: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault {
-  const waits = [...(clientUtf8 ? [] : ['sql.codegen.checks.clientEncoding']), ...(serverUtf8 ? [] : ['sql.codegen.checks.serverEncoding'])]
-  return new CheckReadFault({ kind: 'database', waits, message: 'How the server converts the text given for ' + name + ' depends on the ' + (clientUtf8 ? 'server encoding' : serverUtf8 ? 'client encoding' : 'client and server encodings') + ', which ' + (clientUtf8 || serverUtf8 ? 'is' : 'are') + ' not declared UTF8.' }, name)
+  const waits = [...(clientUtf8 ? [] : ['clientEncoding']), ...(serverUtf8 ? [] : ['serverEncoding'])]
+  return new CheckReadFault({ kind: 'database', waits, message: 'How the server converts the text given for ' + name + ' depends on the ' + (clientUtf8 ? 'server encoding' : serverUtf8 ? 'client encoding' : 'client and server encodings') + ', which ' + (clientUtf8 || serverUtf8 ? 'is' : 'are') + ' not known to be UTF8.' }, name)
 }
 function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()

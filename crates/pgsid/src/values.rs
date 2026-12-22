@@ -3,6 +3,7 @@ mod check;
 mod client;
 mod clock;
 mod collation;
+mod connection;
 mod context;
 /// Arrays of a declared dimension count, for generated code.
 #[doc(hidden)]
@@ -31,6 +32,7 @@ pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, 
 pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
 pub use clock::{Time, Timetz};
 pub use collation::Collation;
+pub use connection::{ConnectError, SettingContradiction, SettingGap};
 #[doc(hidden)]
 pub use context::context_keys;
 pub use context::{HasArrayNulls, HasByteaOutput, HasClientEncoding, HasDateStyle, HasDefaultCollation, HasDefaultCtype, HasExtraFloatDigits, HasIntervalStyle, HasMathLibrary, HasMaxIdentifierBytes, HasMoneyFractionDigits, HasMoneyLocale, HasNativeByteOrder, HasNumericLocale, HasQuoteAllIdentifiers, HasRegexCharacterProfile, HasServerEncoding, HasTimeLocale, HasTimeZone, HasTimeZoneAbbreviations, HasTrigonometry, HasXmlBinary, HasXmlOption, HasXpathPowerOfTenBits, HasXpathRecursionLimit, PgContext, Settings};

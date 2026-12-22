@@ -8,7 +8,7 @@ import { z } from 'zod/v4'
 import { parseSql } from '../../src/ast.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../src/query/nullability-walk.js'
 import { catalogCheckGroups, type CatalogRoute } from '../../src/sql-semantics/catalog-checks.js'
@@ -371,23 +371,25 @@ it('types NULL into the write shapes and parameters a foreign table would store 
   })
   await writeFile(
     join(root, 'usage.ts'),
-    `import type { N, Ni, Np, Pt2 } from './generated/schema/public/tables.js'
+    `import { pg } from '@pgsid/runtime'
+import type { N, Ni, Np, Pt2 } from './generated/schema/public/tables.js'
 import type { Required } from './generated/schema/public/domains.js'
 import { insertN } from './generated/runtime/rows/InsertN.js'
 declare const one: Required
+const n = (value: number) => pg.int4.must(value).value
 export const inserted: N['insert'] = { a: null, b: one }
 export const updated: N['update'] = { a: null }
-export const routed: Np['insert'] = { k: 2, a: null }
+export const routed: Np['insert'] = { k: n(2), a: null }
 export const moved: Np['update'] = { a: null }
 export const changed: Ni['update'] = { a: null }
-export const read: N['select'] = { a: 1, b: one, c: null }
+export const read: N['select'] = { a: n(1), b: one, c: null }
 // A foreign partition written directly takes a row outside its bound.
-export const outside: Pt2['insert'] = { k: 1, v: 0 }
+export const outside: Pt2['insert'] = { k: n(1), v: n(0) }
 export const sent = (db: Parameters<typeof insertN>[0]) => insertN(db, { a: null, b: one, c: null })
 // @ts-expect-error The domain's NOT NULL binds the value before the wrapper.
-export const domain: N['insert'] = { a: 1, b: null }
+export const domain: N['insert'] = { a: n(1), b: null }
 // @ts-expect-error The domain's NOT NULL binds the parameter.
-export const unbound = (db: Parameters<typeof insertN>[0]) => insertN(db, { a: 1, b: null, c: 1 })
+export const unbound = (db: Parameters<typeof insertN>[0]) => insertN(db, { a: n(1), b: null, c: n(1) })
 // @ts-expect-error The parent stores the row an INSERT writes, under its own NOT NULL.
 export const stored: Ni['insert'] = { a: null }
 // @ts-expect-error A read keeps the NOT NULL the server's planner assumes of a foreign table.

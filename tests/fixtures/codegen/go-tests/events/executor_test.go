@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"example.com/pgsidtest"
 	"reflect"
 	"testing"
 	"time"
@@ -138,7 +139,7 @@ func TestOneDecodesValuesAndNulls(t *testing.T) {
 			})
 		}}
 	}}
-	row, err := New(db).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)})
+	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).GetEvent(ctx, GetEventParams{Id: pgsid.NullFromPtr(&id)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +165,7 @@ func decoded[T any](t *testing.T, document pgsid.JSON[T]) T {
 func TestOnePropagatesDriverErrors(t *testing.T) {
 	for _, expected := range []error{pgx.ErrNoRows, context.Canceled, errors.New("scan failed")} {
 		db := &stubDB{queryRow: func(context.Context, string, ...any) pgx.Row { return stubRow{func(...any) error { return expected }} }}
-		_, err := New(db).GetEvent(context.Background(), GetEventParams{})
+		_, err := New(pgsidtest.Connection(db, pgsid.Settings{})).GetEvent(context.Background(), GetEventParams{})
 		if !errors.Is(err, expected) {
 			t.Fatalf("got %v, want %v", err, expected)
 		}
@@ -186,7 +187,7 @@ func TestUpdateBindsParametersInSqlOrder(t *testing.T) {
 			return scanValues(dest, []datum{{pgtype.Int8OID, []byte("9")}, payload("9"), {pgtype.TextOID, []byte("1.5")}, {pgtype.TextOID, []byte(note)}})
 		}}
 	}}
-	row, err := New(db).UpdateEvent(ctx, params)
+	row, err := New(pgsidtest.Connection(db, pgsid.Settings{})).UpdateEvent(ctx, params)
 	if err != nil || row.Note != pgsid.NullFromPtr(&note) || row.Score.Ptr() == nil || *row.Score.Ptr() != "1.5" {
 		t.Fatalf("got %#v, %v", row, err)
 	}
@@ -215,7 +216,7 @@ func TestManyLifecycle(t *testing.T) {
 				}
 				return test.rows, test.queryError
 			}}
-			rows, err := New(db).ListEvents(context.Background())
+			rows, err := New(pgsidtest.Connection(db, pgsid.Settings{})).ListEvents(context.Background())
 			if !errors.Is(err, test.wantError) {
 				t.Fatalf("got %v, want %v", err, test.wantError)
 			}
@@ -245,7 +246,7 @@ func TestExecAndAffectedRows(t *testing.T) {
 			}
 			return pgconn.NewCommandTag("DELETE 3"), expected
 		}}
-		affected, err := New(db).DeleteFinishedEvents(context.Background(), DeleteFinishedEventsParams{State: pgsid.NullFromPtr(&state)})
+		affected, err := New(pgsidtest.Connection(db, pgsid.Settings{})).DeleteFinishedEvents(context.Background(), DeleteFinishedEventsParams{State: pgsid.NullFromPtr(&state)})
 		if !errors.Is(err, expected) || (err == nil && affected != 3) || (err != nil && affected != 0) {
 			t.Fatalf("got %d, %v", affected, err)
 		}
@@ -257,7 +258,7 @@ func TestExecAndAffectedRows(t *testing.T) {
 		}
 		return pgconn.NewCommandTag("UPDATE 1"), failure
 	}}
-	if err := New(db).RenameEvent(context.Background(), RenameEventParams{Note: pgsid.NullFromPtr(&note), Id: pgsid.NullFromPtr(&id)}); !errors.Is(err, failure) {
+	if err := New(pgsidtest.Connection(db, pgsid.Settings{})).RenameEvent(context.Background(), RenameEventParams{Note: pgsid.NullFromPtr(&note), Id: pgsid.NullFromPtr(&id)}); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 }

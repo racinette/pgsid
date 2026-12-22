@@ -8,6 +8,7 @@ import (
 	support "example.com/pgsid-nulls/generated/queries/pgsid/pgx"
 	"example.com/pgsid-nulls/generated/schema/jsonschemas"
 	"example.com/pgsid-nulls/generated/schema/public"
+	"example.com/pgsidtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -93,7 +94,7 @@ func row(values [][]byte) *fakeRows {
 func TestSQLNullsAndCodecs(t *testing.T) {
 	doc := []byte(`{"requiredValue":"ok","requiredNullable":null,"nested":{},"values":[]}`)
 	d := &fakeDB{rows: row([][]byte{[]byte("1"), []byte("7"), []byte("ready"), doc, []byte("null"), []byte("{1,NULL,0}"), []byte("(7,,null)"), []byte("null")})}
-	q := New(d)
+	q := New(pgsidtest.Connection(d, pgsid.Settings{}))
 	got, err := q.GetItem(context.Background(), GetItemParams{})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +142,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 }
 func TestParameters(t *testing.T) {
 	d := &fakeDB{}
-	q := New(d)
+	q := New(pgsidtest.Connection(d, pgsid.Settings{}))
 	if err := q.SetItem(context.Background(), SetItemParams{}); err != nil {
 		t.Fatal(err)
 	}

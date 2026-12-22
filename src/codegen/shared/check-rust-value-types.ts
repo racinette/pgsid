@@ -1,5 +1,4 @@
-import { settingArguments, type SettingArgument, type SettingName } from './check-settings.js'
-import type { CheckExecutionContext } from './check-rust-evaluator.js'
+import type { SettingName } from './check-settings.js'
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import { anonymousRecordProfile } from '../../sql-semantics/anonymous-records.js'
 import { compositeProfile } from '../../sql-semantics/composite-profiles.js'
@@ -126,15 +125,6 @@ export const checkRustJsonpathTextInput = (): TextInput => ({
   callable: 'jsonpath_from_text',
   args: [{ setting: 'default_collation_c' }, utf8],
 })
-
-// An input's arguments with the settings it reads as they are declared.
-export const declaredTextInputArguments = (
-  input: TextInput,
-  declared: CheckExecutionContext = {},
-): SettingArgument[] =>
-  input.args.map((argument) =>
-    typeof argument === 'object' ? settingArguments([argument.setting], declared)[0]! : argument,
-  )
 
 export function checkRustTextInput(type: string): TextInput | null {
   if (type === 'pg_catalog.tsvector')

@@ -34,11 +34,11 @@ pub fn default_ctype(ctx: &impl HasDefaultCtype) -> i32 {
 }
 
 pub fn regex_ranges(ctx: &impl HasRegexCharacterProfile) -> String {
-    decimal_text(ctx.regex_character_profile().ranges())
+    ctx.regex_character_profile().ranges_text().to_owned()
 }
 
 pub fn regex_cases(ctx: &impl HasRegexCharacterProfile) -> String {
-    decimal_text(ctx.regex_character_profile().cases())
+    ctx.regex_character_profile().cases_text().to_owned()
 }
 
 pub fn native_byte_order(ctx: &impl HasNativeByteOrder) -> i32 {
@@ -169,20 +169,5 @@ pub fn xpath_recursion(ctx: &impl HasXpathRecursionLimit) -> i32 {
 }
 
 pub fn xpath_power_bits(ctx: &impl HasXpathPowerOfTenBits) -> String {
-    ctx.xpath_power_of_ten_bits()
-        .words()
-        .iter()
-        .map(|word| format!("{word:016x}"))
-        .collect()
-}
-
-fn decimal_text(values: &[u32]) -> String {
-    let mut text = String::with_capacity(8 * values.len());
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            text.push(',');
-        }
-        text.push_str(&value.to_string());
-    }
-    text
+    ctx.xpath_power_of_ten_bits().text().to_owned()
 }

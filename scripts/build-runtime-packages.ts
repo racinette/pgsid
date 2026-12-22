@@ -153,9 +153,22 @@ const outputs = (): { directory: string; files: Files }[] => {
   ]
 }
 
+// The query a connection asks its server's settings with, which the crate holds and the other
+// packages hold copies of.
+const connectionQuery = (): string =>
+  readFileSync(join(repository, 'crates/pgsid/src/connection.sql'), 'utf8')
+
 // Each generated file that lies among files written by hand.
 const single = (): { path: string; content: string }[] => [
   { path: join(repository, 'go', 'array_unions.go'), content: goRuntimeArrayUnions() },
+  {
+    path: join(repository, 'go', 'connection_query.go'),
+    content: `package pgsid\n\n// The query whose one row has the server's settings, each as text, or NULL where the server does\n// not report it.\nconst connectionQuery = \`${connectionQuery()}\`\n`,
+  },
+  {
+    path: join(repository, 'packages/runtime/src/connection-query.ts'),
+    content: `export const connectionSettingsQuery = \`${connectionQuery()}\`\n`,
+  },
   {
     path: join(repository, 'src/codegen/go/assets', typescriptRuntimeHelpersAsset),
     content: `${JSON.stringify(typescriptRuntimeHelperFacts(), null, 2)}\n`,

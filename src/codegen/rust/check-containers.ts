@@ -25,12 +25,7 @@ import {
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
 import { domainMessageName } from '../shared/check-inputs.js'
-import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
-import {
-  rangeComparisonSettings,
-  rustSettingConstant,
-  type SettingName,
-} from '../shared/check-settings.js'
+import { rangeComparisonSettings } from '../shared/check-settings.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion, domainChainTypeMod } from '../shared/check-type-modifiers.js'
 import {
@@ -42,6 +37,13 @@ import {
 } from './ast.js'
 import { latin1TextExpression } from './checks.js'
 import { rustFieldName } from './names.js'
+import {
+  rustMessageName,
+  rustSettingRead,
+  rustSettings,
+  rustSettingsParameter,
+  type RustSettingReads,
+} from './setting-parameter.js'
 import {
   resolveRustType,
   rustCompositeType,
@@ -60,9 +62,8 @@ import {
 
 export interface RustCheckContainerOptions {
   catalog: CatalogSnapshot
-  context: CheckExecutionContext
-  // The settings whose constants the converters read, each added as one comes to read it.
-  settings: Set<SettingName>
+  // Which converters read a setting, recorded as each is generated.
+  reads: RustSettingReads
   // A domain that is an enum of literals, which gives its value rather than holding it.
   literalDomain: (domain: DomainInfo) => boolean
   // A domain's generated checks in their group's order, each by the domain it is declared on and
@@ -107,6 +108,10 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     if (!item) {
       names.set(key, null)
       return null
+    }
+    if (item.kind === 'fn') {
+      options.reads.record(name, item.body)
+      item.parameters = [rustSettingsParameter(item.body), ...item.parameters]
     }
     items.push(item)
     return name
@@ -200,7 +205,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     counts: readonly number[] = [1],
   ): RustExpression | null => {
     const reference = rust.ref_(base)
-    const container = (name: string | null) => (name ? call(name, reference) : null)
+    const container = (name: string | null) => (name ? call(name, rustSettings(), reference) : null)
     if (compositeProfile(type)) return typeMod >= 0 ? null : container(composite(type))
     if (multirangeTypeProfile(type) && !isArrayLikeType(type))
       return typeMod >= 0 ? null : container(multirange(type))
@@ -224,6 +229,12 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     const valueType = checkRustValueTypeOrNull(type)
     return valueType && prefix(valueType)
   }
+  // A converter given to what calls it with the part alone.
+  const converter = (name: string): RustExpression => ({
+    kind: 'closure',
+    parameters: [{ pattern: rust.binding('value') }],
+    body: call(name, rustSettings(), rust.ident('value')),
+  })
   // A converter's result: the value, or how reading it failed.
   const result = (type: RustType): RustType => rust.result(type, rust.path('Fault'))
   // A part from its family's value; a container's converter gives how its own parts failed it.
@@ -236,10 +247,15 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     const wrapped = ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
       ? rust.method(converted, 'map', rust.ident(`array_element_from_${valueFamily}`))
       : rust.call(rust.stdValue('Ok'), call(`array_element_from_${valueFamily}`, converted))
-    if (options.context.serverEncoding === 'LATIN1' && type && base) {
+    if (type && base) {
       const rustType = checkRustValueTypeOrNull(type)
       const text = rustType && latin1TextExpression(type, rustType, base)
-      if (text) return call('latin1_part', text, wrapped)
+      if (text)
+        return call('latin1_part', rustSettings(), wrapped, {
+          kind: 'closure',
+          parameters: [],
+          body: call('latin1_fault', text),
+        })
     }
     return wrapped
   }
@@ -301,13 +317,14 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body = call(
           'domain_cell',
           base,
-          rust.string(domainMessageName(domain, options.context.quoteAllIdentifiers)),
+          rustMessageName(domainMessageName(domain), domainMessageName(domain, true)),
           rust.string(`${domain.schema}.${domain.name}`),
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
           checks.length
             ? rust.call(
                 rust.expressionPath(...(parameter as { path: string[] }).path, 'decide_checks'),
+                rustSettings(),
                 rust.call(
                   rust.expressionPath(...values, 'CheckValue', 'from'),
                   rust.ident('value'),
@@ -345,7 +362,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       nested,
       rust.string(arrayElementIdentity(item)),
       rust.number(arrayElementFamily(item)!),
-      rust.ident(convert),
+      converter(convert),
     )
     if (!compositeProfile(item)) return array
     const plan = compositePlan(item)
@@ -405,15 +422,11 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     })
   const evaluator = (name: string): RustExpression => rust.ident(name)
   const struct = (name: string): string[] => [name]
-  // The declared settings are constants of the module the converters are in.
   const comparison = (code: number) =>
     rangeComparisonCode(
       code,
       evaluator,
-      rangeComparisonSettings.map((name) => {
-        if (code >= firstSettingRangeComparison) options.settings.add(name)
-        return rust.ident(rustSettingConstant(name))
-      }),
+      rangeComparisonSettings.map((name) => rustSettingRead(name)),
     )
   const compositePlan = (type: string): RustExpression | null => {
     const nodes = compositeNodes(type)
@@ -475,7 +488,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
             call(
               'range',
               rust.ident('value'),
-              rust.ident(bound),
+              converter(bound),
               { kind: 'closure', parameters: [], body: empty },
               {
                 kind: 'closure',
@@ -515,7 +528,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
               'multirange',
               rust.ident('value'),
               rust.string(profile.identity),
-              rust.ident(span),
+              converter(span),
               {
                 kind: 'closure',
                 parameters: [{ pattern: rust.binding('members') }],
@@ -569,6 +582,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                 { kind: 'unary', operator: '&mut ', operand: rust.ident('parts') },
                 call(
                   converters[index]!,
+                  rustSettings(),
                   rust.method(rust.field(rust.ident('value'), rustFieldName(field.name)), 'as_ref'),
                 ),
               ),

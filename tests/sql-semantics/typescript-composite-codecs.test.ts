@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -154,7 +155,7 @@ describe('TypeScript composite codecs', () => {
     ['PGlite', () => helpers.fromPglite(db)],
     ['node-postgres', () => helpers.fromPg(client)],
   ] as const)('round-trips nested composites and row types through %s', async (_name, connect) => {
-    const queryable = connect()
+    const queryable = await connected(connect())
     await db.exec('BEGIN')
     try {
       for (const row of rows) await runtime['insertPerson']!(queryable, send(row))
@@ -169,7 +170,7 @@ describe('TypeScript composite codecs', () => {
 
   it('leaves a composite domain CHECK to the database', async () => {
     await expect(
-      runtime['insertPerson']!(helpers.fromPglite(db), {
+      runtime['insertPerson']!(await connected(helpers.fromPglite(db)), {
         id: 4,
         who: null,
         everyone: null,
@@ -179,7 +180,7 @@ describe('TypeScript composite codecs', () => {
   })
 
   it('rejects malformed composite parameters', async () => {
-    const queryable = helpers.fromPglite(db)
+    const queryable = await connected(helpers.fromPglite(db))
     for (const [column, value] of [
       ['who', '(a,b)'],
       ['who', [1]],

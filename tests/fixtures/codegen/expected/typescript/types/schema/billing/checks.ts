@@ -4,16 +4,18 @@ import type { InferSelect } from "../helpers.js";
 import type * as tables from "./tables.js";
 import type * as domains1 from "../public/domains.js";
 import type { CheckEvaluations, CheckValidationResult } from "../pgsid/check-runtime.js";
-import * as _pgsidCheck from "../pgsid/check-runtime.js";
 export type { CheckFailure, CheckEvaluation, CheckInputError, CheckPartitionFailure, CheckPartitionKeyFailure, CheckEvaluations, CheckValidationFailure, CheckValidationResult } from "../pgsid/check-runtime.js";
-function checkRustCompositeHdtg9ry(value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
-    const read0 = _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", ["event"], [checkRustDomainHx31bef]);
+import type { Settings as _CheckSettings } from "@pgsid/runtime/context";
+import * as _checkSettings from "@pgsid/runtime/internal/setting-arguments";
+import * as _pgsidCheck from "../pgsid/check-runtime.js";
+function checkRustCompositeHdtg9ry(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, value: unknown, name: string): _checkRust.CompositeValue | _pgsidCheck.CheckReadFault {
+    const read0 = _pgsidCheck.checkRustPublicComposite(value, name, "billing.event_metadata", ["event"], [(value: unknown, name: string) => checkRustDomainHx31bef(settings, value, name)]);
     if (read0 instanceof _pgsidCheck.CheckReadFault)
         return read0;
     return _checkRust.compositeFromCoercedPlan(read0, { kind: "Value", value: { nodes: [{ typeName: "billing.event_metadata", kind: 44, elementType: "", child: 0, fields: [1], boundProfile: { nodes: [] } }, { typeName: "pg_catalog.int8", kind: 3, elementType: "", child: 0, fields: [], boundProfile: { nodes: [{ typeName: "pg_catalog.int8", kind: 3, comparison: 0, canonical: 1, missingComparison: true, elementType: "", child: 0, enumLabels: "", enumCount: -1, fields: [] }] } }] } });
 }
-function checkRustDomainHx31bef(value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
-    return _pgsidCheck.checkRustDomainCell(value, name, "event_id", true, _pgsidCheck.checkRustElementH2ie180, () => evaluatePublicEventIdDomainChecks({ value } as never), 0);
+function checkRustDomainHx31bef(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, value: unknown, name: string): _checkRust.ArrayElement | _pgsidCheck.CheckReadFault {
+    return _pgsidCheck.checkRustDomainCell(value, name, _checkSettings.messageName(settings, "event_id", "\"event_id\""), true, _pgsidCheck.checkRustElementH2ie180, () => evaluatePublicEventIdDomainChecks(settings, { value } as never), 0);
 }
 export type BillingEventsCheckInput = {
     [K in keyof InferSelect<tables.Events>]?: InferSelect<tables.Events>[K] | null;
@@ -21,47 +23,47 @@ export type BillingEventsCheckInput = {
 export type PublicEventIdCheckInput = {
     value?: domains1.EventId | null;
 };
-function evaluateBillingEventsChecksFilled(row: BillingEventsCheckInput, filled: readonly string[]): CheckEvaluations {
+function evaluateBillingEventsChecksFilled(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: BillingEventsCheckInput, filled: readonly string[]): CheckEvaluations {
     return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { relation: "events" }), [
         ["id", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "id", () => _pgsidCheck.checkRustInt8(row, "id"))],
-        ["source_id", _pgsidCheck.checkColumnDomain(row, "source_id", evaluatePublicEventIdDomainConstraints)],
-        ["state", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "state", () => _pgsidCheck.checkRustEnum(row, "state", false, false, ["pending", "paid"]))],
-        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", checkRustCompositeHdtg9ry))]
+        ["source_id", _pgsidCheck.checkColumnDomain(row, "source_id", (row: PublicEventIdCheckInput) => evaluatePublicEventIdDomainConstraints(settings, row))],
+        ["state", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "state", () => _pgsidCheck.checkRustEnum(row, "state", _checkSettings.clientUtf8Argument(settings), _checkSettings.serverEncodingArgument(settings), ["pending", "paid"]))],
+        ["metadata", _pgsidCheck.checkRustUnreadRead(row, "billing.events", "events", "metadata", () => _pgsidCheck.checkRustCompositeColumn(row, "metadata", (value: unknown, name: string) => checkRustCompositeHdtg9ry(settings, value, name)))]
     ], _pgsidCheck.checkEvaluations([
         _pgsidCheck.checkNotNull(row, "billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
         _pgsidCheck.checkNotNull(row, "billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", filled.includes("source_id")),
         _pgsidCheck.checkNotNull(row, "billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", filled.includes("state"))
     ], { relation: "events" }));
 }
-export function evaluateBillingEventsConstraints(row: BillingEventsCheckInput): CheckEvaluations {
-    return evaluateBillingEventsChecksFilled(row, []);
+export function evaluateBillingEventsConstraints(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: BillingEventsCheckInput): CheckEvaluations {
+    return evaluateBillingEventsChecksFilled(settings, row, []);
 }
-export function evaluateBillingEventsChecks(row: BillingEventsCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkChecksAlone(evaluateBillingEventsConstraints(row));
+export function evaluateBillingEventsChecks(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: BillingEventsCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluateBillingEventsConstraints(settings, row));
 }
-export function validateBillingEventsChecks(row: BillingEventsCheckInput): CheckValidationResult {
-    return _pgsidCheck.checkFirstFailure(evaluateBillingEventsConstraints(row));
+export function validateBillingEventsChecks(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: BillingEventsCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluateBillingEventsConstraints(settings, row));
 }
 export type BillingEventsCheckRow = {
     [K in keyof BillingEventsCheckInput]-?: globalThis.Exclude<BillingEventsCheckInput[K], undefined>;
 };
-export function validateBillingEventsRow(row: BillingEventsCheckRow): CheckValidationResult {
-    return validateBillingEventsChecks(row);
+export function validateBillingEventsRow(settings: Pick<_CheckSettings, "clientEncoding" | "quoteAllIdentifiers" | "serverEncoding">, row: BillingEventsCheckRow): CheckValidationResult {
+    return validateBillingEventsChecks(settings, row);
 }
-export function evaluatePublicEventIdDomainConstraints(row: PublicEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: "event_id" }), [["value", null]], _pgsidCheck.checkEvaluations([
-        _pgsidCheck.checkNotNull(row, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", false),
+export function evaluatePublicEventIdDomainConstraints(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkReadFirst(_pgsidCheck.checkEvaluations([], { domain: _checkSettings.messageName(settings, "event_id", "\"event_id\"") }), [["value", null]], _pgsidCheck.checkEvaluations([
+        _pgsidCheck.checkNotNull(row, "public.event_id", "NOT NULL", "value", _checkSettings.messageName(settings, "domain event_id does not allow null values", "domain \"event_id\" does not allow null values"), false),
         _pgsidCheck.checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = _pgsidCheck.checkRustRead(row, "value", _pgsidCheck.checkRustInt8(row, "value"));
             if (read0 instanceof _pgsidCheck.CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], { domain: "event_id" }));
+    ], { domain: _checkSettings.messageName(settings, "event_id", "\"event_id\"") }));
 }
-export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckEvaluations {
-    return _pgsidCheck.checkChecksAlone(evaluatePublicEventIdDomainConstraints(row));
+export function evaluatePublicEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckEvaluations {
+    return _pgsidCheck.checkChecksAlone(evaluatePublicEventIdDomainConstraints(settings, row));
 }
-export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
-    return _pgsidCheck.checkFirstFailure(evaluatePublicEventIdDomainConstraints(row));
+export function validatePublicEventIdDomainChecks(settings: Pick<_CheckSettings, "quoteAllIdentifiers">, row: PublicEventIdCheckInput): CheckValidationResult {
+    return _pgsidCheck.checkFirstFailure(evaluatePublicEventIdDomainConstraints(settings, row));
 }

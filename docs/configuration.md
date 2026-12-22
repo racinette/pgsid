@@ -249,8 +249,8 @@ that names no materialized view is an error. Example:
 
 Type: object. Optional.
 
-The generated code. It holds `checks`, the settings that CHECK evaluation
-assumes of the deployment, and one object per target: `typescript`, `go` and
+The generated code. It holds `checks`, the server settings written as
+constants for the application, and one object per target: `typescript`, `go` and
 `rust`. A target is generated exactly when its object is present, even empty.
 Every file a target generates lies under the output paths its object names. An
 output path may not be empty, nor name the project directory or a directory

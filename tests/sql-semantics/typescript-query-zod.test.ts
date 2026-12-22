@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of query parameters and rows: a field accepts what the query sends or reads, a
@@ -133,9 +134,9 @@ describe('zod v4 query schemas', () => {
     expect(issues(get.getPaymentParamsSchema, [1])).toEqual([])
     expect(issues(get.getPaymentParamsSchema, ['1'])).toEqual(['0'])
     // A row the query reads is a row its schema accepts.
-    const queryable = fromPglite(db)
-    expect(await add.addPayment(queryable, params)).toEqual({ ok: true, value: undefined })
-    const read = await get.getPayment(queryable, 1)
+    const connection = await connected(fromPglite(db))
+    expect(await add.addPayment(connection, params)).toEqual({ ok: true, value: undefined })
+    const read = await get.getPayment(connection, 1)
     if (!read.ok) throw read.error
     const row = read.value
     expect(issues(get.getPaymentRowSchema, row)).toEqual([])

@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { dirname } from 'node:path'
 import { writeFile } from 'node:fs/promises'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import {
   identifier32InputForms,

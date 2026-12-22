@@ -22,8 +22,6 @@ import {
   rangeBoundProfiles,
 } from '../../shared/check-array-types.js'
 import { compositeNodes } from '../../shared/check-composite-types.js'
-import type { SettingName } from '../../shared/check-settings.js'
-import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
 import {
   checkRustTextInput,
   checkRustValueTypeOrNull,
@@ -32,7 +30,8 @@ import { checkTypeModifierCoercion, domainChainTypeMod } from '../../shared/chec
 import { domainMessageName } from '../../shared/check-inputs.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
-import { goCallable, goMalformableAdapter, textEncoding } from './check-public-inputs.js'
+import { goMessageName, goSettingArgument, goSettings } from '../setting-parameter.js'
+import { goCallable, goMalformableAdapter } from './check-public-inputs.js'
 
 const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
 const operations = (name: string) => go.selector(go.ident('pg_catalog'), name)
@@ -89,11 +88,8 @@ const adaptedFamilies: Readonly<Record<string, string>> = {
 }
 
 export interface GoCheckPublicContainerOptions {
-  context: CheckExecutionContext | undefined
   // A range's comparison, from the code the catalog gives it.
   comparisonCode: (code: number) => GoExpression
-  // The constant holding a declared setting.
-  setting: (name: SettingName) => GoExpression
   domains: readonly DomainInfo[]
   enums: readonly EnumInfo[]
   // Whether the evaluator carries the regular expression engine jsonpath input needs.
@@ -242,11 +238,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ? runtime(goCallable(input.callable))
         : operations(goCallable(input.callable)),
       [
-        steps.text(
-          go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
-        ),
+        steps.text(go.call(go.ident('checkPublicTextValue'), [text(), goSettings()])),
         ...input.args.map((argument) =>
-          typeof argument === 'object' ? options.setting(argument.setting) : literal(argument),
+          typeof argument === 'object' ? goSettingArgument(argument.setting) : literal(argument),
         ),
       ],
     )
@@ -294,11 +288,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       helpers.add('checkPublicTextValue')
       return wrap(
         go.call(operations('JsonpathFromText'), [
-          steps.text(
-            go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
-          ),
-          options.setting('default_collation_c'),
-          options.setting('server_utf8'),
+          steps.text(go.call(go.ident('checkPublicTextValue'), [text(), goSettings()])),
+          goSettingArgument('default_collation_c'),
+          goSettingArgument('server_utf8'),
         ]),
       )
     }
@@ -354,7 +346,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           steps.checked(
             go.call(go.ident('checkPublicInternalChar'), [
               text(),
-              literal(options.context?.serverEncoding === 'UTF8'),
+              goSettingArgument('server_utf8'),
             ]),
           ),
         )
@@ -369,9 +361,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
               ? 'checkRustRefcursor'
               : 'checkRustText'
         adapters.add(textAdapter)
-        const read = steps.converted(
-          go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)]),
-        )
+        const read = steps.converted(go.call(go.ident(textAdapter), [known, goSettings()]))
         steps.message = noteOf(read.message)
         return wrap(read.value)
       }
@@ -385,7 +375,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return wrap(
           go.call(go.ident('checkRustEnum'), [
             known,
-            textEncoding(options.context)[0]!,
+            goSettingArgument('client_utf8'),
             go.composite(
               go.slice(go.ident('string')),
               labels.map((label) => go.string(label)),
@@ -469,7 +459,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         go.return(
           go.call(go.ident('checkPublicDomainCell'), [
             value,
-            go.string(domainMessageName(domain, options.context?.quoteAllIdentifiers)),
+            goMessageName(domainMessageName(domain), domainMessageName(domain, true)),
             literal(notNull),
             go.ident(base),
             evaluate,

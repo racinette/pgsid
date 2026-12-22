@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
+import { goContext } from '../support/expression-contexts.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // Without a Go schema output, an output's own package declares the catalog's enums and
@@ -127,13 +128,13 @@ sql:
       ],
       expressions: [
         'M pgsid.Null[pgsiddb.Mood] `db:"m"`',
-        'func Calmer(params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
+        'func Calmer(ctx CalmerContext, params CalmerParams) (value pgsid.Null[bool], err CalmerFailure) {',
         'Ms pgsid.Null[[]pgsid.Null[pgsiddb.Mood]] `db:"ms"`',
-        'func FirstMood(params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
+        'func FirstMood(ctx FirstMoodContext, params FirstMoodParams) (value pgsid.Null[pgsiddb.Mood], err FirstMoodFailure) {',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
-        'func PairLeft(params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
+        'func PairLeft(ctx PairLeftContext, params PairLeftParams) (value pgsid.Null[int32], err PairLeftFailure) {',
         'P pgsid.Null[pgsiddb.Pair] `db:"p"`',
-        'func Bumped(params BumpedParams) (value pgsiddb.Pair, err BumpedFailure) {',
+        'func Bumped(ctx BumpedContext, params BumpedParams) (value pgsiddb.Pair, err BumpedFailure) {',
       ],
       checkInput: [
         'Id pgsid.CheckValue[int32]',
@@ -186,6 +187,7 @@ import (
 	"example.com/shared/generated/values"
 )
 
+${goContext('session', { serverEncoding: 'UTF8', clientEncoding: 'UTF8', arrayNulls: true })}
 func code(err error) string {
 	var failure interface{ SQLState() string }
 	if errors.As(err, &failure) {
@@ -214,16 +216,16 @@ func main() {
 	input.Feeling = pgsid.KnownCheckValue(row.Feeling.V)
 	input.BothSides = pgsid.KnownCheckValue(pgsiddb.Pair{LeftSide: pgsid.NullFromPtr(&zero), RightSide: row.Feeling})
 	fmt.Println(code(pgsidcheck.ValidatePublicFeelingsChecks(input)))
-	if calmer, err := values.Calmer(values.CalmerParams{M: row.Feeling}); err == nil {
+	if calmer, err := values.Calmer(session(), values.CalmerParams{M: row.Feeling}); err == nil {
 		fmt.Println(calmer.V)
 	}
-	if first, err := values.FirstMood(values.FirstMoodParams{Ms: row.Feelings}); err == nil {
+	if first, err := values.FirstMood(session(), values.FirstMoodParams{Ms: row.Feelings}); err == nil {
 		fmt.Println(first.V)
 	}
-	if left, err := values.PairLeft(values.PairLeftParams{P: row.BothSides}); err == nil {
+	if left, err := values.PairLeft(session(), values.PairLeftParams{P: row.BothSides}); err == nil {
 		fmt.Println(left.V)
 	}
-	if bumped, err := values.Bumped(values.BumpedParams{P: row.BothSides}); err == nil {
+	if bumped, err := values.Bumped(session(), values.BumpedParams{P: row.BothSides}); err == nil {
 		fmt.Println(bumped.LeftSide.V, bumped.RightSide.V)
 	}
 }

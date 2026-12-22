@@ -42,7 +42,7 @@ func TestNamedSchemaIdentity(t *testing.T) {
 
 func TestCheckCandidateDistinguishesUnknownAndNull(t *testing.T) {
 	// The zero value of an input is an omitted one, which only the database decides.
-	missing, err := public.EvaluatePublicEventIdDomainChecks(public.PublicEventIdCheckInput{})
+	missing, err := public.EvaluatePublicEventIdDomainChecks(pgsid.Settings{}, public.PublicEventIdCheckInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestCheckCandidateDistinguishesUnknownAndNull(t *testing.T) {
 	if database.Reason() != "The check reads the omitted input value." || len(database.Waits()) != 0 {
 		t.Fatalf("missing column gave %q waiting on %v", database.Reason(), database.Waits())
 	}
-	explicit, err := public.EvaluatePublicEventIdDomainChecks(public.PublicEventIdCheckInput{
+	explicit, err := public.EvaluatePublicEventIdDomainChecks(pgsid.Settings{}, public.PublicEventIdCheckInput{
 		Value: pgsid.NullCheckValue[public.EventId](),
 	})
 	if err != nil {

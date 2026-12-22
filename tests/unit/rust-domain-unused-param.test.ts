@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 
@@ -38,7 +38,7 @@ sql:
         ),
       ).toEqual([])
       const generated = await readFile(join(root, 'src/db/public.rs'), 'utf8')
-      expect(generated).toContain('fn decide_checks(_value: ')
+      expect(generated).toContain('fn decide_checks(_settings: &::pgsid::Settings, _value: ')
       await writeFile(
         join(root, 'src/main.rs'),
         `mod db;

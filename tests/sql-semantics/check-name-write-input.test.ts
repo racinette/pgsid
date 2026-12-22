@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 it('preserves raw name parameters for database coercion and validates explicitly SQL-coerced public inputs in Go', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-name-write-'))

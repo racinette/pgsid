@@ -12,6 +12,7 @@ import { captureRegexCharacterProfile } from '../../tools/check-rust/regex-profi
 import { checkGoCacheDirectory } from '../../tools/check-rust/go-cache.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -108,6 +109,7 @@ import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.
 import type { CheckResult } from '../support/check-server-results.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { evaluating } from './check-evaluations.js'
+import { declareGenerated } from '../support/declared-settings.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goRuntimeModule } from '../../src/codegen/go/runtime-source.js'
 
@@ -1037,9 +1039,10 @@ describe('world CHECK INSERT parity', () => {
       await progress('typescript-source-write')
       await write(typescript)
       await write(go.rendered.artifacts)
+      await declareGenerated(directory, executionContext)
       checkSources = [...new Set(tables.map((table) => table.schema))].map((schema) => {
         const path = join(typescriptDirectory, typescriptSchemaDirectory(schema), 'checks.ts')
-        return { schema, path, source: typescript.find((file) => file.path === path)!.content }
+        return { schema, path, source: readFileSync(path, 'utf8') }
       })
     }
     const substitutablePath = (path: string) => join(dirname(path), 'checks-substitutable.ts')

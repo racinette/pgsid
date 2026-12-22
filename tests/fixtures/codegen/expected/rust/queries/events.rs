@@ -99,13 +99,13 @@ impl UpdateEventRow {
 /// Runs UpdateEvent and reads its first row, if it returns one.
 pub async fn update_event(client: &::pgsid::Client<impl ::pgsid::AsClient>, params: &UpdateEventParams) -> ::core::result::Result<::core::option::Option<UpdateEventRow>, ::pgsid::QueryError> {
     let mut reading = ::pgsid::ParameterReading::default();
-    reading.check(crate::db::pgsid::parameters::read_3802("payload", ::pgsid::CheckValue::Value(&params.payload)))?;
-    reading.check(crate::db::pgsid::parameters::read_25("note", ::pgsid::CheckValue::from(params.note.as_ref())))?;
+    reading.check(crate::db::pgsid::parameters::read_3802(client.settings(), "payload", ::pgsid::CheckValue::Value(&params.payload)))?;
+    reading.check(crate::db::pgsid::parameters::read_25(client.settings(), "note", ::pgsid::CheckValue::from(params.note.as_ref())))?;
     reading.check(crate::db::public::EventsCheckInput {
         payload: ::pgsid::CheckValue::Value(params.payload.clone()),
         note: ::pgsid::CheckValue::from(params.note.clone()),
         ..::core::default::Default::default()
-    }.validate_written(&::pgsid::filled_when(&["id", "state", "created_at"], &[]), &["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]).map_err(::pgsid::QueryError::Check))?;
+    }.validate_written(client.settings(), &::pgsid::filled_when(&["id", "state", "created_at"], &[]), &["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]).map_err(::pgsid::QueryError::Check))?;
     client.query(UPDATE_EVENT_SQL, &[&params.payload, &params.note, &params.id]).await?.first().map(UpdateEventRow::from_row).transpose()
 }
 

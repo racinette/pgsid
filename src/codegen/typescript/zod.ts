@@ -10,6 +10,7 @@ import { encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec } from './sql/codecs.js'
 import { typeName } from './type-mapping.js'
 import { withSharedRuntimeHelpers } from './runtime-helpers.js'
+import { typescriptSettingsImport, typescriptSettingsRead } from './setting-parameter.js'
 
 // zod v4 schemas for each table's select, insert and update shapes. Fields take exactly the values
 // the generated queries send: booleans, safe integers, bigints, text without a lone surrogate,
@@ -71,6 +72,27 @@ export const literalSchema = (literals: OutputLiterals): ts.Expression =>
           ),
         ])
 
+// An evaluator that takes settings, as a function of the row alone.
+const underSettings = (evaluator: string, settings: ts.Expression): ts.Expression => {
+  const row = identifier('row')
+  return factory.createArrowFunction(
+    undefined,
+    undefined,
+    [
+      factory.createParameterDeclaration(
+        undefined,
+        undefined,
+        row,
+        undefined,
+        factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
+      ),
+    ],
+    undefined,
+    undefined,
+    factory.createCallExpression(identifier(evaluator), undefined, [settings, row]),
+  )
+}
+
 interface Column {
   column: ColumnInfo
   notNull: boolean
@@ -88,7 +110,13 @@ export function renderTypescriptZodSchemas(input: {
   config: Config
   relations: SchemaRelationAnalyses
   // The tables and domains with a CHECK evaluator in checks.ts.
-  evaluated: readonly { kind: 'table' | 'domain'; schema: string; name: string }[]
+  evaluated: readonly {
+    kind: 'table' | 'domain'
+    schema: string
+    name: string
+    // The settings the evaluator reads, which it then takes first.
+    settings: readonly string[]
+  }[]
   // The literals each domain's CHECKs admit, keyed `schema.name`.
   domains: SchemaDomainLiterals
   storedSemantics: (column: ColumnInfo) => { notNull: boolean; hasDefault: boolean }
@@ -96,6 +124,7 @@ export function renderTypescriptZodSchemas(input: {
   if (input.tables.length === 0) return ''
   const mappings = input.config.sql.codegen?.typescript?.mappings.column ?? {}
   const domainEvaluators = new Set<string>()
+  let settingsNamed = false
   let custom = false
   const declarations: ts.Statement[] = []
   const evaluators: string[] = []
@@ -137,12 +166,14 @@ export function renderTypescriptZodSchemas(input: {
         (domain ? input.domains[`${domain.schema}.${domain.name}`] : undefined) ??
         undefined
       // A domain's own CHECKs decide its values, as domain input does.
-      const domainEvaluator =
+      const evaluatedDomain =
         domain &&
-        input.evaluated.some(
+        input.evaluated.find(
           (item) =>
             item.kind === 'domain' && item.schema === domain.schema && item.name === domain.name,
         )
+      const domainEvaluator =
+        domain && evaluatedDomain
           ? `evaluate${typeName(`${domain.schema}_${domain.name}`)}DomainConstraints`
           : null
       if (domainEvaluator) domainEvaluators.add(domainEvaluator)
@@ -180,7 +211,11 @@ export function renderTypescriptZodSchemas(input: {
           ? factory.createLogicalAnd(
               expression,
               factory.createCallExpression(identifier('pgsidDomain'), undefined, [
-                identifier(domainEvaluator),
+                // A schema is a constant, which no settings are given: a check that turns on one
+                // is left to the server.
+                evaluatedDomain!.settings.length
+                  ? underSettings(domainEvaluator, factory.createObjectLiteralExpression([]))
+                  : identifier(domainEvaluator),
                 value,
               ]),
             )
@@ -296,12 +331,20 @@ export function renderTypescriptZodSchemas(input: {
         ),
       )
     }
-    if (
-      input.evaluated.some(
-        (item) => item.kind === 'table' && item.schema === table.schema && item.name === table.name,
-      )
-    ) {
+    const evaluatedTable = input.evaluated.find(
+      (item) => item.kind === 'table' && item.schema === table.schema && item.name === table.name,
+    )
+    if (evaluatedTable) {
       const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Constraints`
+      const reads = evaluatedTable.settings
+      if (reads.length) settingsNamed = true
+      const evaluatedRow = (row: ts.Expression) =>
+        factory.createCallExpression(identifier(evaluator), undefined, [
+          ...(reads.length ? [identifier('settings')] : []),
+          row,
+        ])
+      const evaluating = () =>
+        reads.length ? underSettings(evaluator, identifier('settings')) : identifier(evaluator)
       evaluators.push(evaluator)
       const schemaType = factory.createTypeReferenceNode('S')
       const write = identifier('write')
@@ -322,6 +365,17 @@ export function renderTypescriptZodSchemas(input: {
             ),
           ],
           [
+            ...(reads.length
+              ? [
+                  factory.createParameterDeclaration(
+                    undefined,
+                    undefined,
+                    'settings',
+                    undefined,
+                    typescriptSettingsRead(reads),
+                  ),
+                ]
+              : []),
             factory.createParameterDeclaration(
               undefined,
               undefined,
@@ -354,7 +408,7 @@ export function renderTypescriptZodSchemas(input: {
                   ? factory.createConditionalExpression(
                       factory.createStrictEquality(write, factory.createStringLiteral('insert')),
                       undefined,
-                      identifier(evaluator),
+                      evaluating(),
                       undefined,
                       factory.createArrowFunction(
                         undefined,
@@ -374,14 +428,10 @@ export function renderTypescriptZodSchemas(input: {
                           ? factory.createCallExpression(
                               identifier('pgsidDomainsOnly'),
                               undefined,
-                              [
-                                factory.createCallExpression(identifier(evaluator), undefined, [
-                                  row,
-                                ]),
-                              ],
+                              [evaluatedRow(row)],
                             )
                           : factory.createCallExpression(identifier('pgsidInherited'), undefined, [
-                              factory.createCallExpression(identifier(evaluator), undefined, [row]),
+                              evaluatedRow(row),
                               factory.createArrayLiteralExpression(
                                 table.constraints
                                   .filter(
@@ -402,7 +452,7 @@ export function renderTypescriptZodSchemas(input: {
                             ]),
                       ),
                     )
-                  : identifier(evaluator),
+                  : evaluating(),
               ]),
             ),
           ]),
@@ -411,6 +461,7 @@ export function renderTypescriptZodSchemas(input: {
     }
   }
   const imports: ts.Statement[] = [
+    ...(settingsNamed ? [typescriptSettingsImport()] : []),
     factory.createImportDeclaration(
       undefined,
       factory.createImportClause(

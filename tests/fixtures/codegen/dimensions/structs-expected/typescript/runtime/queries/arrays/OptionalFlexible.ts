@@ -4,7 +4,7 @@ export type { OptionalFlexibleParams, OptionalFlexibleRow } from "../../../types
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const optionalFlexibleSql = "SELECT optional_flexible FROM arrays;";
-export async function optionalFlexible(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<OptionalFlexibleRow | undefined, pgsid.QueryError>> {
+export async function optionalFlexible(db: pgsid.Connection): globalThis.Promise<pgsid.Result<OptionalFlexibleRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, optionalFlexibleSql, [], 1);

@@ -51,7 +51,7 @@ export function validateGetEventActor(value: unknown): {
 } {
     return _jsonSchemas.validateEventPayloadActor(value);
 }
-export async function getEvent(db: pgsid.Queryable, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
+export async function getEvent(db: pgsid.Connection, params: GetEventParams): globalThis.Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null,
         string | null,
@@ -66,7 +66,10 @@ export async function getEvent(db: pgsid.Queryable, params: GetEventParams): glo
     const values = result.value[0];
     if (values === undefined)
         return { ok: true, value: undefined };
-    const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "actor": _pgsidCodecs.decodeJson(values[2]), "state": _pgsidCodecs.decodeText(values[3]), "created_at": _pgsidCodecs.decodeTimestamptz(values[4]), "joined_account_id": _pgsidCodecs.decodeInt8(values[5]), "display_name": _pgsidCodecs.decodeText(values[6]) };
+    const decoded = _pgsidCodecs.decodedRow(() => ({ "id": _pgsidCodecs.decodeInt8(values[0]), "payload": _pgsidCodecs.decodeJson(values[1]), "actor": _pgsidCodecs.decodeJson(values[2]), "state": _pgsidCodecs.decodeText(values[3]), "created_at": _pgsidCodecs.decodeTimestamptz(_pgsidCodecs.dateStyleText(db.settings, values[4])), "joined_account_id": _pgsidCodecs.decodeInt8(values[5]), "display_name": _pgsidCodecs.decodeText(values[6]) }));
+    if (!decoded.ok)
+        return decoded;
+    const row = decoded.value;
     row["payload"] = _pgsidCodecs.checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
     row["actor"] = _pgsidCodecs.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
     return { ok: true, value: row as GetEventRow };

@@ -26,15 +26,15 @@ it('retains stable calendar output preparation and reports SQL formatting indepe
     ]) {
       const probe = bindProbe(sql, columns)
       expect(probe.fullyBound, sql).toBe(true)
-      expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.dateStyle')
+      expect(checkUnknownMessage(probe.expression)).toMatch(/\bdateStyle\b/u)
       expect(
         checkUnknownMessage(probe.expression, undefined, {
           dateStyle: { format: 'ISO', order: 'MDY' },
         }),
-      ).not.toContain('sql.codegen.checks.dateStyle')
+      ).not.toMatch(/\bdateStyle\b/u)
     }
     expect(
       checkUnknownMessage(bindProbe('to_jsonb(value) IS NOT NULL', columns).expression),
-    ).not.toContain('sql.codegen.checks.dateStyle')
+    ).not.toMatch(/\bdateStyle\b/u)
   }
 })

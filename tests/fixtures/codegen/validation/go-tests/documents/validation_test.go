@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"example.com/pgsidtest"
 	"reflect"
 	"strings"
 	"sync"
@@ -143,7 +144,7 @@ func TestValidationWhenRead(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			row, err := New(&fakeDB{getDocument(c.payload)}).GetDocument(context.Background())
+			row, err := New(pgsidtest.Connection(&fakeDB{getDocument(c.payload)}, pgsid.Settings{})).GetDocument(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +162,7 @@ func TestValidationWhenRead(t *testing.T) {
 }
 
 func TestSuccessfulDecodingOptOutAndDefaults(t *testing.T) {
-	row, err := New(&fakeDB{getDocument(valid)}).GetDocument(context.Background())
+	row, err := New(pgsidtest.Connection(&fakeDB{getDocument(valid)}, pgsid.Settings{})).GetDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestSuccessfulDecodingOptOutAndDefaults(t *testing.T) {
 	}
 	r := getDocument(valid)
 	r.values[2] = []byte(strings.Replace(valid, `"mode":"b"`, `"mode":"b","extraKey":true`, 1))
-	row, err = New(&fakeDB{r}).GetDocument(context.Background())
+	row, err = New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestSuccessfulDecodingOptOutAndDefaults(t *testing.T) {
 	}
 	r = getDocument(valid)
 	r.values[3] = []byte(`{}`)
-	if row, err = New(&fakeDB{r}).GetDocument(context.Background()); err != nil {
+	if row, err = New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetDocument(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	_, err = read(t, row.Forced)
@@ -202,7 +203,7 @@ func TestSQLNullAndJSONNull(t *testing.T) {
 	for _, maybe := range [][]byte{nil, []byte("null"), []byte(`{"value":0}`)} {
 		r := getDocument(valid)
 		r.values[4] = maybe
-		row, err := New(&fakeDB{r}).GetDocument(context.Background())
+		row, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetDocument(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +223,7 @@ func TestSQLNullAndJSONNull(t *testing.T) {
 	}
 	r := getDocument(valid)
 	r.values[5] = []byte("null")
-	row, err := New(&fakeDB{r}).GetDocument(context.Background())
+	row, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetDocument(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,14 +233,14 @@ func TestSQLNullAndJSONNull(t *testing.T) {
 
 func TestProjectedAndReturningValidation(t *testing.T) {
 	for _, node := range []string{`{}`, `{"id":2,"next":{"id":0}}`, `{"id":2,"surprise":true}`} {
-		row, err := New(&fakeDB{document(node)}).GetNode(context.Background())
+		row, err := New(pgsidtest.Connection(&fakeDB{document(node)}, pgsid.Settings{})).GetNode(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = read(t, row.Node)
 		detail(t, err, "GetNode", "node")
 	}
-	row, err := New(&fakeDB{document(`{"id":2,"next":{"id":3}}`)}).GetNode(context.Background())
+	row, err := New(pgsidtest.Connection(&fakeDB{document(`{"id":2,"next":{"id":3}}`)}, pgsid.Settings{})).GetNode(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestProjectedAndReturningValidation(t *testing.T) {
 	if err := json.Unmarshal([]byte(valid), &params.Payload); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := New(&fakeDB{document(`{}`)}).UpdateDocument(context.Background(), params)
+	updated, err := New(pgsidtest.Connection(&fakeDB{document(`{}`)}, pgsid.Settings{})).UpdateDocument(context.Background(), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,23 +261,23 @@ func TestProjectedAndReturningValidation(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{}`), &params.Payload); err != nil {
 		t.Fatal(err)
 	}
-	_, err = New(&fakeDB{document(valid)}).UpdateDocument(context.Background(), params)
+	_, err = New(pgsidtest.Connection(&fakeDB{document(valid)}, pgsid.Settings{})).UpdateDocument(context.Background(), params)
 	detail(t, err, "UpdateDocument", "payload")
 	r := document("alice")
 	r.oids[0] = pgtype.TextOID
-	if _, err := New(&fakeDB{r}).GetName(context.Background()); err != nil {
+	if _, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetName(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestUnusualOutputAlias(t *testing.T) {
-	row, err := New(&fakeDB{document(`{}`)}).GetPrototype(context.Background())
+	row, err := New(pgsidtest.Connection(&fakeDB{document(`{}`)}, pgsid.Settings{})).GetPrototype(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = read(t, row.Proto)
 	detail(t, err, "GetPrototype", "__proto__")
-	if row, err = New(&fakeDB{document(valid)}).GetPrototype(context.Background()); err != nil {
+	if row, err = New(pgsidtest.Connection(&fakeDB{document(valid)}, pgsid.Settings{})).GetPrototype(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := read(t, row.Proto); err != nil {
@@ -287,7 +288,7 @@ func TestUnusualOutputAlias(t *testing.T) {
 func TestManyReadsLazilyClosesAndPreservesDriverErrors(t *testing.T) {
 	r := document(valid)
 	r.batch = [][][]byte{{[]byte(valid)}, {[]byte(`{}`)}}
-	rows, err := New(&fakeDB{r}).ListDocuments(context.Background())
+	rows, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).ListDocuments(context.Background())
 	if err != nil || len(rows) != 2 || !r.closed {
 		t.Fatalf("batch read %d rows, closed %v: %v", len(rows), r.closed, err)
 	}
@@ -299,7 +300,7 @@ func TestManyReadsLazilyClosesAndPreservesDriverErrors(t *testing.T) {
 	for _, failure := range []error{pgx.ErrNoRows, context.Canceled} {
 		r := getDocument(valid)
 		r.err = failure
-		_, err := New(&fakeDB{r}).GetDocument(context.Background())
+		_, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetDocument(context.Background())
 		if !errors.Is(err, failure) {
 			t.Fatalf("lost driver error: %v", err)
 		}
@@ -333,7 +334,7 @@ func TestScannerChecksWhenReadAndConcurrently(t *testing.T) {
 
 func TestMalformedJSONAndDecodeErrorsKeepContext(t *testing.T) {
 	for _, payload := range []string{`{`, valid + ` {}`, strings.Replace(valid, `"mode":"b"`, `"mode":"b","count":100000000000000000000`, 1)} {
-		row, err := New(&fakeDB{getDocument(payload)}).GetDocument(context.Background())
+		row, err := New(pgsidtest.Connection(&fakeDB{getDocument(payload)}, pgsid.Settings{})).GetDocument(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -355,7 +356,7 @@ func TestJSONCodecsFormatsAndDomains(t *testing.T) {
 				if format == pgx.BinaryFormatCode && oid != pgtype.JSONOID {
 					r.values[0] = append([]byte{1}, r.values[0]...)
 				}
-				row, err := New(&fakeDB{r}).GetNode(context.Background())
+				row, err := New(pgsidtest.Connection(&fakeDB{r}, pgsid.Settings{})).GetNode(context.Background())
 				if err != nil {
 					t.Fatalf("codec %d format %d: %v", oid, format, err)
 				}

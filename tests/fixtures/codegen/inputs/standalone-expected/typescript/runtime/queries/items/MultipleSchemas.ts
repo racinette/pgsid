@@ -37,7 +37,7 @@ export function validateMultipleSchemasParamsPayloadPublicItemsAudit(value: unkn
 } {
     return _jsonSchemas.validateAudit(value);
 }
-export async function multipleSchemas(db: pgsid.Queryable, params: MultipleSchemasParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function multipleSchemas(db: pgsid.Connection, params: MultipleSchemasParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

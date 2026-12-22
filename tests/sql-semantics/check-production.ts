@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import type { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import type { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import type { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
+import type { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)

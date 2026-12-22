@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject, rustDeclaration } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { writeGoModule } from '../support/go-module.js'
 import { servePglite } from '../support/pglite-server.js'
@@ -802,7 +802,9 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
     async () => {
       const query = await readFile(join(root, 'src/queries/coded.rs'), 'utf8')
       const reader = (parameter: string) => {
-        const match = new RegExp(`parameters::(read_\\d+)\\("${parameter}"`, 'u').exec(query)
+        const match = new RegExp(`parameters::(read_\\d+)\\([^,"]*, "${parameter}"`, 'u').exec(
+          query,
+        )
         if (!match) throw new Error(`InsertCoded reads ${parameter} through no reader`)
         return match[1]!
       }
@@ -815,7 +817,7 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
           ),
         ...readings.map(
           (item) =>
-            `    show_reading(${JSON.stringify(item.label)}, db::pgsid::parameters::${reader(item.parameter)}(${JSON.stringify(item.parameter)}, ${item.rust}));`,
+            `    show_reading(${JSON.stringify(item.label)}, db::pgsid::parameters::${reader(item.parameter)}(declared_settings(), ${JSON.stringify(item.parameter)}, ${item.rust}));`,
         ),
       ]
       await writeFile(
@@ -824,7 +826,7 @@ ${queryCases.map(([name, params]) => `\t\t{${JSON.stringify(name)}, InsertWritte
 
 use db::pgsid::*;
 use db::public::*;
-
+${rustDeclaration({ serverEncoding: 'UTF8' })}
 // Each case's violation of a table's own CHECK, or its error's SQLSTATE and message: a domain
 // violation's as it displays, and a domain's NOT NULL refusal's.
 fn show(label: &str, result: Result<(), CheckError>) {

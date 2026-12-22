@@ -22,7 +22,7 @@ export function validateTupleUpdateParamsFirstPublicItemsPayload(value: unknown)
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function tupleUpdate(db: pgsid.Queryable, params: TupleUpdateParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function tupleUpdate(db: pgsid.Connection, params: TupleUpdateParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["first"], "first");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

@@ -19,9 +19,9 @@ import {
   type Input,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
@@ -545,13 +545,13 @@ describe('portable Rust CHECK timestamptz', () => {
 import type { NestedInstant, ValidInstant } from './schema/public/domains.js'
 evaluatePublicTypedTemporalInputsChecks({ event_day: '2000-01-01', occurred_at: { epochMicroseconds: 0n } as NestedInstant })
 evaluatePublicTypedTemporalInputsChecks({ event_day: null, occurred_at: null })
-evaluatePublicValidInstantDomainChecks({ value: { epochMicroseconds: 0n } as ValidInstant })
+evaluatePublicValidInstantDomainChecks({}, { value: { epochMicroseconds: 0n } as ValidInstant })
 // @ts-expect-error native date objects need caller conversion
 evaluatePublicTypedTemporalInputsChecks({ occurred_at: new Date() })
 // @ts-expect-error dates and instants have different shapes
 evaluatePublicTypedTemporalInputsChecks({ event_day: { epochMicroseconds: 0n } })
 // @ts-expect-error temporal domains take the instant shape
-evaluatePublicValidInstantDomainChecks({ value: '2000-01-01' })
+evaluatePublicValidInstantDomainChecks({}, { value: '2000-01-01' })
 `,
     )
     expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])

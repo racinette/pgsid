@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -214,7 +215,7 @@ void [small, open, bareNumber, inclusive, bare, flat]
   ] as const)(
     'round-trips ranges, multiranges and range arrays through %s',
     async (_name, connect) => {
-      const queryable = connect()
+      const queryable = await connected(connect())
       await db.exec('BEGIN')
       try {
         for (const row of rows()) await runtime['insertSpan']!(queryable, row)
@@ -233,7 +234,7 @@ void [small, open, bareNumber, inclusive, bare, flat]
   )
 
   it('reads the server canonical form of discrete ranges and multiranges', async () => {
-    expect(await runtime['canonical']!(helpers.fromPglite(db))).toEqual({
+    expect(await runtime['canonical']!(await connected(helpers.fromPglite(db)))).toEqual({
       small: span(1, 6),
       days: span('2026-01-01', '2026-02-01'),
       smalls: [span(1, 6), span(8, 9)],
@@ -241,7 +242,7 @@ void [small, open, bareNumber, inclusive, bare, flat]
   })
 
   it('rejects malformed range parameters', async () => {
-    const queryable = helpers.fromPglite(db)
+    const queryable = await connected(helpers.fromPglite(db))
     for (const [column, value] of [
       ['small', '[1,2)'],
       ['small', { empty: false, lower: 1, upper: 2 }],

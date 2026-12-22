@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"example.com/pgsidtest"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 	"testing"
 
@@ -46,6 +48,7 @@ func params[T any](t *testing.T, data string) T {
 	}
 	return value
 }
+
 // sent returns the JSON text a parameter carries to the driver: a document as itself, or the
 // text a nullable document's value encodes.
 func sent(t *testing.T, value any) string {
@@ -69,7 +72,7 @@ func inputDetail(t *testing.T, err error, query, column string) {
 }
 func TestRejectsInputsBeforeEveryExecutorMode(t *testing.T) {
 	db := &inputDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	inputDetail(t, q.InsertPayload(context.Background(), params[InsertPayloadParams](t, `{"payload":{"actor":0}}`)), "InsertPayload", "payload")
 	affected, err := q.UpdatePayload(context.Background(), params[UpdatePayloadParams](t, `{"payload":{"actor":0},"id":1}`))
 	if affected != 0 {
@@ -89,7 +92,7 @@ func TestRejectsInputsBeforeEveryExecutorMode(t *testing.T) {
 }
 func TestNestedWritesAndMultipleBindings(t *testing.T) {
 	db := &inputDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	inputDetail(t, q.InsertFromCte(context.Background(), params[InsertFromCteParams](t, `{"payload":{"actor":0}}`)), "InsertFromCte", "payload")
 	_, err := q.WriteInCte(context.Background(), params[WriteInCteParams](t, `{"payload":{"actor":0}}`))
 	inputDetail(t, err, "WriteInCte", "payload")
@@ -107,7 +110,7 @@ func TestValidInputsEncodedOnceAndDriverErrorsPreserved(t *testing.T) {
 	db := &inputDB{err: failure}
 	input := params[InsertPayloadParams](t, `{"payload":{"actor":2,"next":{"actor":3}}}`)
 	before, _ := json.Marshal(input)
-	if err := New(db).InsertPayload(context.Background(), input); !errors.Is(err, failure) {
+	if err := New(pgsidtest.Connection(db, pgsid.Settings{})).InsertPayload(context.Background(), input); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal(input)
@@ -124,7 +127,7 @@ func TestValidInputsEncodedOnceAndDriverErrorsPreserved(t *testing.T) {
 }
 func TestNullsArraysAndOptOut(t *testing.T) {
 	db := &inputDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	if err := q.InsertMaybe(context.Background(), InsertMaybeParams{}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +174,7 @@ func TestNullsArraysAndOptOut(t *testing.T) {
 }
 func TestParameterMustSatisfyEveryDestination(t *testing.T) {
 	db := &inputDB{}
-	q := New(db)
+	q := New(pgsidtest.Connection(db, pgsid.Settings{}))
 	for _, document := range []string{`{"payload":{"actor":0,"label":"ok"}}`, `{"payload":{"actor":11,"label":"ok"}}`, `{"payload":{"actor":2}}`} {
 		inputDetail(t, q.MultipleSchemas(context.Background(), params[MultipleSchemasParams](t, document)), "MultipleSchemas", "payload")
 	}

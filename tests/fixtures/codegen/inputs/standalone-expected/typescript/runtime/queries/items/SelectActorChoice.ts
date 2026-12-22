@@ -30,7 +30,7 @@ export function validateSelectActorChoiceActor(value: unknown): {
     const valid = _jsonSchemas.jsonSchemaHelpers._union([() => _jsonSchemas.jsonSchemaHelpers._include(_jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].validate(value), [], _issues), () => _jsonSchemas.jsonSchemaHelpers._include(_jsonSchemas.jsonSchemaValidators["Audit"]["/properties/actor"].validate(value), [], _issues)], value, [], "anyOf", _issues);
     return { valid, issues: _issues };
 }
-export async function selectActorChoice(db: pgsid.Queryable, params: SelectActorChoiceParams): globalThis.Promise<pgsid.Result<SelectActorChoiceRow | undefined, pgsid.QueryError>> {
+export async function selectActorChoice(db: pgsid.Connection, params: SelectActorChoiceParams): globalThis.Promise<pgsid.Result<SelectActorChoiceRow | undefined, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeInt4(_pgsidCodecs.plainValue(params["id"]), "id");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

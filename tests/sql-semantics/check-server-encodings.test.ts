@@ -7,12 +7,12 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
-import { buildProject } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
@@ -163,7 +163,7 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
       if (name === 'ascii') return { ok: true, value: true }
       if (name === 'empty') return { ok: true, value: constraint === 'ts_check' ? true : false }
       if (label === 'sql_ascii_no_client' || label === 'latin1_no_client') {
-        return { ok: false, kind: 'database', waits: ['sql.codegen.checks.clientEncoding'] }
+        return { ok: false, kind: 'database', waits: ['clientEncoding'] }
       }
       if (label === 'sql_ascii') {
         if (name === 'nul' || name === 'latin1_nul' || name === 'euro_nul' || name === 'nul_euro')

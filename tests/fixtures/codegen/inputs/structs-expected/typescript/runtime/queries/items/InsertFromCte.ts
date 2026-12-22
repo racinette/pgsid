@@ -22,7 +22,7 @@ export function validateInsertFromCteParamsPayloadPublicItemsPayload(value: unkn
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function insertFromCte(db: pgsid.Queryable, params: InsertFromCteParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
+export async function insertFromCte(db: pgsid.Connection, params: InsertFromCteParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = params["payload"] === null ? null : _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

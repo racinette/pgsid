@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
+import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
@@ -179,7 +180,7 @@ describe('TypeScript temporal codecs', () => {
     ['PGlite', () => helpers.fromPglite(db)],
     ['node-postgres', () => helpers.fromPg(client)],
   ] as const)('round-trips exact temporal values through %s', async (_name, connect) => {
-    const queryable = connect()
+    const queryable = await connected(connect())
     await db.exec("BEGIN; SET TIME ZONE 'UTC'")
     try {
       for (const { moment } of cases) await runtime['insertMoment']!(queryable, moment)
@@ -220,7 +221,7 @@ describe('TypeScript temporal codecs', () => {
   })
 
   it('writes the same values under every session date and interval style', async () => {
-    const queryable = helpers.fromPglite(db)
+    const queryable = await connected(helpers.fromPglite(db))
     await db.exec('BEGIN')
     try {
       await db.exec(
@@ -237,7 +238,7 @@ describe('TypeScript temporal codecs', () => {
   })
 
   it('rejects malformed temporal parameters', async () => {
-    const queryable = helpers.fromPglite(db)
+    const queryable = await connected(helpers.fromPglite(db))
     const base = { ...cases[0]!.moment, id: 9 }
     for (const [column, value] of [
       ['day', '2026-1-1'],

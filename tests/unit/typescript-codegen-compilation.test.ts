@@ -5,7 +5,8 @@ import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { buildProject, ProjectRuntime } from '../../src/project-runtime.js'
+import { ProjectRuntime } from '../../src/project-runtime.js'
+import { buildProject } from '../support/declared-settings.js'
 import { strictestDiagnostics } from '../support/strictest-typescript.js'
 
 const roots: string[] = []

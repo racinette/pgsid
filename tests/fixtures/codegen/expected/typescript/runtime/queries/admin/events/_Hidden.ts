@@ -9,7 +9,7 @@ export const hiddenRowSchema = z.object({
     "value": z.custom<globalThis.NonNullable<HiddenRow["value"]>>(value => value !== null && value !== undefined && _pgsidCheckRefinements.pgsidAccepts(() => _pgsidCodecs.encodeInt4(value, "value")), { error: "Expected a value for value" })
 });
 export const hiddenSql = "SELECT 3 AS value;";
-export async function hidden(db: pgsid.Queryable): globalThis.Promise<pgsid.Result<HiddenRow | undefined, pgsid.QueryError>> {
+export async function hidden(db: pgsid.Connection): globalThis.Promise<pgsid.Result<HiddenRow | undefined, pgsid.QueryError>> {
     const result = await pgsid.queryRows<readonly [
         string | null
     ]>(db, hiddenSql, [], 1);

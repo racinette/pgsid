@@ -37,7 +37,7 @@ export function validateReturningManyParamsPayloadPublicItemsPayload(value: unkn
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function returningMany(db: pgsid.Queryable, params: ReturningManyParams): globalThis.Promise<pgsid.Result<ReturningManyRow[], pgsid.QueryError>> {
+export async function returningMany(db: pgsid.Connection, params: ReturningManyParams): globalThis.Promise<pgsid.Result<ReturningManyRow[], pgsid.QueryError>> {
     const jsonInput1 = _pgsidCodecs.encodeJson(params["payload"], "payload");
     if (jsonInput1 !== null && typeof jsonInput1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };

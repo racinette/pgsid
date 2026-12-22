@@ -13,7 +13,9 @@ use postgres_types::{Field, Format, FromSql, IsNull, Kind, ToSql, Type, WrongTyp
 use tokio_postgres::row::RowIndex;
 use tokio_postgres::{GenericClient, Row, Statement, Transaction};
 
+use super::connection::{known, ConnectError, Known, SettingGap, COLUMNS, QUERY};
 use super::error::QueryError;
+use super::{Collation, Settings};
 
 type BoxError = Box<dyn Error + Sync + Send>;
 
@@ -83,25 +85,55 @@ impl<T: Transact + Send + ?Sized> Transact for Box<T> {
     }
 }
 
-/// A tokio-postgres client or transaction that generated queries run through, with the types it
-/// looked up. Its `prepare`, `query`, `query_one`, `query_opt` and `execute` run SQL with those
+/// A tokio-postgres client or transaction that generated queries run through, with the
+/// settings of its server and session, which their checks read, and the types it looked up. Its `prepare`, `query`, `query_one`, `query_opt` and `execute` run SQL with those
 /// types, looking a statement's types up where they lack them; it dereferences to the
 /// tokio-postgres client or transaction for anything else, and `get_ref` gives it whole. A
-/// transaction it begins is a `Client` too, with the same types.
+/// transaction it begins is a `Client` too, with the same settings and types.
 #[derive(Debug, Clone)]
 pub struct Client<C> {
     client: C,
+    known: Arc<Known>,
     types: TypeCache,
 }
 
-impl<C> Client<C> {
-    /// Wraps a client, with types of its own, none looked up yet.
-    pub fn new(client: C) -> Self {
-        Self::with_types(client, TypeCache::default())
+impl<C: AsClient> Client<C> {
+    /// Asks the server for its settings, in one query, and wraps the client with them. A setting
+    /// given is compared with the server's, and holds where the server does not report it; one
+    /// left out is filled in. One that contradicts the server fails, and so does one that stays
+    /// empty where the settings are strict; otherwise [`Client::gaps`] says which do and why.
+    pub async fn connect(client: C, given: Settings) -> Result<Self, ConnectError> {
+        Self::connect_with_types(client, given, TypeCache::default()).await
     }
-    /// Wraps a client with types other clients share, such as the other connections of its pool.
-    pub fn with_types(client: C, types: TypeCache) -> Self {
-        Self { client, types }
+    /// [`Client::connect`], with types other clients share.
+    pub async fn connect_with_types(client: C, given: Settings, types: TypeCache) -> Result<Self, ConnectError> {
+        let rows = client.as_client().query_typed(QUERY, &[]).await?;
+        let [row] = rows.as_slice() else {
+            panic!("the server did not answer the settings query with one row");
+        };
+        let row = (0..COLUMNS).map(|column| row.try_get(column)).collect::<Result<Vec<Option<String>>, _>>()?;
+        let known = Arc::new(known(&row, given)?);
+        Ok(Self { client, known, types })
+    }
+}
+
+impl<C> Client<C> {
+    /// The same settings and types over another client whose session has those settings, such as
+    /// another connection of the same pool. Nothing is sent.
+    pub fn with<D>(&self, client: D) -> Client<D> {
+        Client { client, known: self.known.clone(), types: self.types.clone() }
+    }
+    /// The settings the application gave and the server filled in; one that is a gap is absent.
+    pub fn settings(&self) -> &Settings {
+        &self.known.settings
+    }
+    /// The settings that are absent, and why.
+    pub fn gaps(&self) -> &[SettingGap] {
+        &self.known.gaps
+    }
+    /// The database's default collation, whose parts that are gaps are absent.
+    pub fn default_collation(&self) -> Collation {
+        self.known.default_collation()
     }
     /// The types the client looked up, which it shares with each client it was given them with.
     pub fn types(&self) -> &TypeCache {
@@ -115,7 +147,7 @@ impl<C> Client<C> {
     pub fn get_mut(&mut self) -> &mut C {
         &mut self.client
     }
-    /// The client this wraps, without its types.
+    /// The client this wraps, without its settings and types.
     pub fn into_inner(self) -> C {
         self.client
     }
@@ -129,21 +161,23 @@ impl<C: AsClient> Deref for Client<C> {
 }
 
 impl<C: Transact> Client<C> {
-    /// Begins a transaction, or a nested one in a transaction, with the same types.
+    /// Begins a transaction, or a nested one in a transaction, with the same settings and
+    /// types.
     pub async fn transaction(&mut self) -> Result<Client<Transaction<'_>>, tokio_postgres::Error> {
-        let types = self.types.clone();
-        Ok(Client { client: self.client.begin().await?, types })
+        let (known, types) = (self.known.clone(), self.types.clone());
+        Ok(Client { client: self.client.begin().await?, known, types })
     }
 }
 
 impl Client<Transaction<'_>> {
-    /// Begins a nested transaction through a savepoint of the given name, with the same types.
+    /// Begins a nested transaction through a savepoint of the given name, with the same settings and
+    /// types.
     pub async fn savepoint(
         &mut self,
         name: impl Into<String>,
     ) -> Result<Client<Transaction<'_>>, tokio_postgres::Error> {
-        let types = self.types.clone();
-        Ok(Client { client: self.client.savepoint(name).await?, types })
+        let (known, types) = (self.known.clone(), self.types.clone());
+        Ok(Client { client: self.client.savepoint(name).await?, known, types })
     }
     /// Commits the transaction.
     pub async fn commit(self) -> Result<(), tokio_postgres::Error> {

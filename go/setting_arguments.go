@@ -1,10 +1,6 @@
 package pgsid
 
-import (
-	"fmt"
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 // Each Argument function gives a setting a function reads, from the function's context, as the
 // evaluator takes it. They are for generated code. An enumerated setting is given as its place
@@ -26,10 +22,10 @@ func DefaultCtypeArgument(ctx HasDefaultCtype) int {
 	return int(givenSetting(ctx.DefaultCtypeSetting(), "DefaultCtype"))
 }
 func RegexRangesArgument(ctx HasRegexCharacterProfile) string {
-	return decimalText(givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").ranges)
+	return givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").rangesText
 }
 func RegexCasesArgument(ctx HasRegexCharacterProfile) string {
-	return decimalText(givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").cases)
+	return givenSetting(ctx.RegexCharacterProfileSetting(), "RegexCharacterProfile").casesText
 }
 func NativeByteOrderArgument(ctx HasNativeByteOrder) int {
 	return int(givenSetting(ctx.NativeByteOrderSetting(), "NativeByteOrder"))
@@ -116,11 +112,7 @@ func XPathRecursionArgument(ctx HasXPathRecursionLimit) int {
 	return int(givenSetting(ctx.XPathRecursionLimitSetting(), "XPathRecursionLimit"))
 }
 func XPathPowerBitsArgument(ctx HasXPathPowerOfTenBits) string {
-	var text strings.Builder
-	for _, word := range givenSetting(ctx.XPathPowerOfTenBitsSetting(), "XPathPowerOfTenBits").words {
-		fmt.Fprintf(&text, "%016x", word)
-	}
-	return text.String()
+	return givenSetting(ctx.XPathPowerOfTenBitsSetting(), "XPathPowerOfTenBits").text
 }
 
 func toggleArgument(value bool) int {

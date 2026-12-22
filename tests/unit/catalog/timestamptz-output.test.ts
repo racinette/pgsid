@@ -36,8 +36,8 @@ it('keeps timestamptz formatting stable and separates SQL DateStyle from shared 
   ]) {
     const probe = bindProbe(sql, columns)
     expect(probe.fullyBound, sql).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.dateStyle')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\bdateStyle\b/u)
     expect(
       checkUnknownMessage(probe.expression, undefined, {
         timeZone: 'UTC',
@@ -48,7 +48,7 @@ it('keeps timestamptz formatting stable and separates SQL DateStyle from shared 
   for (const sql of ['to_jsonb(value) IS NOT NULL', 'to_jsonb(ARRAY[value]) IS NOT NULL']) {
     const probe = bindProbe(sql, columns)
     expect(probe.fullyBound, sql).toBe(true)
-    expect(checkUnknownMessage(probe.expression)).toContain('sql.codegen.checks.timeZone')
-    expect(checkUnknownMessage(probe.expression)).not.toContain('sql.codegen.checks.dateStyle')
+    expect(checkUnknownMessage(probe.expression)).toMatch(/\btimeZone\b/u)
+    expect(checkUnknownMessage(probe.expression)).not.toMatch(/\bdateStyle\b/u)
   }
 })

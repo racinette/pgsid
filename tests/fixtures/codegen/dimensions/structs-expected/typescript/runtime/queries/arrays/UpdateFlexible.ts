@@ -4,7 +4,7 @@ export type { UpdateFlexibleParams } from "../../../types/queries/arrays/UpdateF
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 export const updateFlexibleSql = "UPDATE arrays SET flexible = $1, optional_flexible = $2 WHERE id = $3;";
-export async function updateFlexible(db: pgsid.Queryable, params: UpdateFlexibleParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
+export async function updateFlexible(db: pgsid.Connection, params: UpdateFlexibleParams): globalThis.Promise<pgsid.Result<number, pgsid.QueryError>> {
     const input1 = _pgsidCodecs.encodeArray(params["flexible"], _pgsidCodecs.encodeInt4, ",", [1, 2], "flexible");
     if (input1 !== null && typeof input1 !== "string")
         return { ok: false, error: new pgsid.ConversionError(input1.refused) };

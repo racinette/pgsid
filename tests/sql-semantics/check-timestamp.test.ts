@@ -19,9 +19,9 @@ import {
   type Input,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
@@ -754,13 +754,13 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       join(root, 'consumer.ts'),
       `import { evaluatePublicUtcAgreementChecks, evaluatePublicValidLocalTimeDomainChecks } from './schema/public/checks.js'
 import type { NestedLocalTime, ValidLocalTime } from './schema/public/domains.js'
-evaluatePublicUtcAgreementChecks({ local_at: { localMicroseconds: 0n } as NestedLocalTime, instant_at: { epochMicroseconds: 0n } })
-evaluatePublicUtcAgreementChecks({ local_at: null, instant_at: { infinity: 1 } })
-evaluatePublicValidLocalTimeDomainChecks({ value: { localMicroseconds: 0n } as ValidLocalTime })
+evaluatePublicUtcAgreementChecks({}, { local_at: { localMicroseconds: 0n } as NestedLocalTime, instant_at: { epochMicroseconds: 0n } })
+evaluatePublicUtcAgreementChecks({}, { local_at: null, instant_at: { infinity: 1 } })
+evaluatePublicValidLocalTimeDomainChecks({}, { value: { localMicroseconds: 0n } as ValidLocalTime })
 // @ts-expect-error native date objects require caller conversion
-evaluatePublicUtcAgreementChecks({ local_at: new Date() })
+evaluatePublicUtcAgreementChecks({}, { local_at: new Date() })
 // @ts-expect-error an instant is not a wall-clock timestamp
-evaluatePublicUtcAgreementChecks({ instant_at: { localMicroseconds: 0n } })
+evaluatePublicUtcAgreementChecks({}, { instant_at: { localMicroseconds: 0n } })
 `,
     )
     expect(strictestDiagnostics([join(root, 'consumer.ts')])).toEqual([])
