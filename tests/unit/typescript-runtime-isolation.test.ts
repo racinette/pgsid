@@ -379,8 +379,8 @@ describe('generated modules', () => {
     expect(loaded(entry).runtime).toEqual(['check-refinements.js', 'codecs.js', 'queryable.js'])
   })
 
-  it("load for the settings module the package's root and nothing beyond it", () => {
-    expect(loaded(join(project, 'types/schema/pgsid/settings.js')).runtime).toEqual(
+  it("load for the version module the package's root and nothing beyond it", () => {
+    expect(loaded(join(project, 'types/schema/pgsid/version.js')).runtime).toEqual(
       loaded(join(built, 'index.js')).runtime,
     )
   })

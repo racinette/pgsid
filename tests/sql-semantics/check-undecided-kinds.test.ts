@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
@@ -244,17 +244,17 @@ it('returns a value its type holds and no input reads as an error naming it, in 
 it('tells an unsupported read from one the database decides in Go', async () => {
   const root = await temporary('pgsid-undecided-kinds-go-')
   // The second schema declares the server encoding the Rust and TypeScript reasons are given under.
-  for (const [directory, checks] of [
-    ['schema', ''],
-    ['utf8/schema', '\n    checks: { serverEncoding: UTF8 }'],
-  ]) {
-    const go = renderGoSchemaArtifacts(
+  for (const [directory, settings] of [
+    ['schema', {}],
+    ['utf8/schema', { serverEncoding: 'UTF8' }],
+  ] as const) {
+    const go = renderGoSchemaArtifactsUnder(settings)(
       catalog,
       parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:${checks}\n    go:\n      schema: { outDir: schema }\n`,
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
-      join(root, directory!),
+      join(root, directory),
       `kinds/${directory}`,
     )
     expect(go.diagnostics).toEqual([])
@@ -539,9 +539,9 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
     )
-    const built = await buildProject({ baseDirectory: root })
+    const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(join(root, 'src', 'main.rs'), main)
     const result = await run(cargo, ['run', '--offline', '--quiet'], {

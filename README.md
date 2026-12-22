@@ -388,6 +388,8 @@ Limits:
   learned from the server, or those a validator's caller gives it. What the
   server does not report, or reports with a value pgsid does not implement,
   stays undecided unless the application gives it when it connects.
+  [Every setting](https://github.com/racinette/pgsid/blob/main/docs/settings.md)
+  is listed with its values and what it decides.
 
 ## Configuration
 
@@ -397,8 +399,6 @@ lead to the repository, since the package holds no `docs/`):
 - [The project](https://github.com/racinette/pgsid/blob/main/docs/configuration.md):
   migrations, query and expression files, search path, PL/pgSQL checks,
   nullability analysis.
-- [CHECK settings](https://github.com/racinette/pgsid/blob/main/docs/configuration-checks.md):
-  what CHECK evaluation may assume about the deployment.
 - [TypeScript](https://github.com/racinette/pgsid/blob/main/docs/configuration-typescript.md)
 - [Go](https://github.com/racinette/pgsid/blob/main/docs/configuration-go.md)
   and [its type mappings](https://github.com/racinette/pgsid/blob/main/docs/configuration-go-mappings.md)

@@ -16,7 +16,7 @@ it('copies, rather than clones, exactly the values types that derive Copy', asyn
   const directory = new URL('../../crates/pgsid/src/', import.meta.url)
   const derived = new Set<string>()
   for (const file of await readdir(directory)) {
-    // The settings are no values of a column: generated code names their constants alone.
+    // The settings are no values of a column.
     if (file === 'settings.rs') continue
     const source = await readFile(new URL(file, directory), 'utf8')
     for (const match of source.matchAll(/#\[derive\(([^)]*)\)\]\s*pub (?:struct|enum) (\w+)/gu))

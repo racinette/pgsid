@@ -10,7 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaCheckArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
@@ -147,14 +147,17 @@ describe('CHECK list and range validators', () => {
     const typescript = renderTypescriptSchemaCheckArtifacts([table], [], [], {
       executionContext: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
     })
-    const go = renderGoSchemaCheckArtifacts(
+    const go = renderGoSchemaCheckArtifactsUnder({
+      clientEncoding: 'UTF8',
+      serverEncoding: 'UTF8',
+    })(
       [table],
       'checks',
       [],
       [],
       catalog,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go: {}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
       ),
       undefined,
       'predicate-production',

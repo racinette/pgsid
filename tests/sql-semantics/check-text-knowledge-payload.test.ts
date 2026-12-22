@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
@@ -42,9 +42,9 @@ it('validates partial text cells in public arrays and nested records', async () 
       { executionContext: options, compositeTypeGraph: catalog.compositeTypeGraph },
     )
     const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
     )
-    const go = renderGoSchemaArtifacts(
+    const go = renderGoSchemaArtifactsUnder({ defaultCollation: 'C', serverEncoding: 'UTF8' })(
       catalog,
       config,
       {},

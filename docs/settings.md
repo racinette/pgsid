@@ -1,0 +1,123 @@
+# Server and session settings
+
+Many PostgreSQL results depend on the deployment: its time zone, encodings,
+output styles, locale and C library. Generated code states none of them, so the
+same code runs against any server. It takes them as it runs, in one object of
+which every member is optional.
+
+A connection asks the server for its settings when it is made, and every
+generated query decides its CHECKs, reads its parameters and decodes its values
+by what the connection knows. The application may give settings of its own. One
+the server reports with another value refuses the connection, and one the
+server does not report holds as given. What neither gives is a gap, which the
+connection lists with the reason; an application that asks for strict settings
+is refused a connection with gaps.
+
+A validator, an expression function or a decoder called without a connection
+takes the same object from its caller: a connection's own, or one the caller
+builds.
+
+An unknown setting never becomes a guess. A result that depends on it is
+undecided: the validator lets the write through, PostgreSQL decides, and the
+undecided result names the settings it waits on. Results that do not depend on
+it (NULLs, errors, branches never taken) stay decided.
+
+Each setting is of a type of its own, whose constructor refuses a value the
+setting cannot have, so one setting cannot be given in another's place. The
+names below are those of the TypeScript object; Go and Rust write the same
+names in their own case.
+
+pgsid keeps the role a query or a write runs as out of its picture: it assumes
+that role holds every privilege the statement and its CHECKs need, so no
+setting names it.
+
+## Text and collation
+
+- `serverEncoding`: `UTF8`, `SQL_ASCII` or `LATIN1`. Text beyond ASCII is
+  decided only when both this and `clientEncoding` are `UTF8`; hashes of such
+  text, identifier truncation and XML functions need it too.
+- `clientEncoding`: `UTF8`. With `serverEncoding` as `UTF8` it decides text
+  beyond ASCII; alone it decides text holding a NUL byte after only ASCII.
+- `defaultCollation`: `C`, the database's default collation. Text comparison
+  and ordering under it are computed as C; JSONB ordering also needs
+  `serverEncoding` to be `UTF8`.
+- `defaultCtype`: `C` or `C.UTF-8`, the database's default character
+  classification, used by case mapping, case-insensitive matching and regular
+  expressions. `C.UTF-8` decides characters beyond ASCII only with
+  `regexCharacterProfile`.
+- `regexCharacterProfile`: how the server's C library classifies and case-maps
+  every code point under a `C.UTF-8` ctype, captured from the server. It has an
+  effect only with that ctype. `ranges` is a list of integer triples, of first
+  code point, last code point and class mask, covering every code point
+  contiguously. `cases` is a list of triples of code point, lower case and
+  upper case, in increasing code point order. The server reports it only for
+  `C`.
+- `maxIdentifierBytes`: an integer from `0` to `2147483647`, the server's
+  `max_identifier_length`. Truncation of names and of time zone abbreviations
+  uses it. Without it, only names every server keeps alike are decided.
+- `quoteAllIdentifiers`: a boolean, the session's `quote_all_identifiers`, used
+  by identifier quoting such as `quote_ident` and by the domain names in
+  generated error messages.
+
+## Input and output styles
+
+- `arrayNulls`: a boolean, the session's `array_nulls`: whether an unquoted
+  `NULL` in array text input is SQL NULL.
+- `byteaOutput`: `hex` or `escape`, the session's `bytea_output`, for bytea
+  text output in casts, containers and JSON.
+- `extraFloatDigits`: an integer from `-15` to `3`, the session's
+  `extra_float_digits`, for float and geometric text output.
+- `timeZone`: a name of at most `255` characters, the session's `TimeZone`,
+  read with the time zone data pgsid carries; the server must use matching
+  data. It decides conversions between local and absolute times, calendar
+  arithmetic, timestamptz output and date and time text input.
+- `timeZoneAbbreviations`: `Default`, PostgreSQL's bundled set of the session's
+  `timezone_abbreviations`. Date and time text input needs it, with `timeZone`,
+  to read any word.
+- `dateStyle`: the session's `DateStyle`, of two parts. `format` is `ISO`,
+  `SQL`, `Postgres` or `German`, the output format of dates and timestamps.
+  `order` is `MDY`, `DMY` or `YMD`, the field order date and time input gives
+  short numbers.
+- `intervalStyle`: `postgres`, `postgres_verbose`, `sql_standard` or
+  `iso_8601`, the session's `IntervalStyle`, for interval text output and the
+  sign rule of interval text input.
+- `xmlOption`: `document` or `content`, the session's `xmloption`, for XML text
+  input.
+- `xmlBinary`: `base64` or `hex`, the session's `xmlbinary`, for bytea values
+  put into XML.
+
+## Locales
+
+- `timeLocale`: `C`, the session's `lc_time`, for localized month and day names
+  (`TM` templates).
+- `numericLocale`: `C`, the session's `lc_numeric`, for `to_char` templates
+  using `D` or `G`.
+- `moneyLocale`: `C`, the session's `lc_monetary`, for money text and `to_char`
+  templates using `S` or `L`. It implies two fraction digits: with any other
+  count known, these stay undecided.
+- `moneyFractionDigits`: an integer from `0` to `10`, the money type's fraction
+  digits, for conversions between money and numeric.
+
+## The server's build
+
+A server reports its byte order only where it can be told from a hash, and its
+mathematics only where the build names itself; an application that knows them
+gives them.
+
+- `nativeByteOrder`: `little` or `big`, the server machine's byte order, which
+  some hash functions expose. Without it a hash is decided only where both
+  orders agree. Hashes of a floating NaN stay undecided either way.
+- `trigonometry`: `fdlibm`. The server computes float8 trigonometry (`sin`,
+  `cos`, `tan`, `cot`, their inverses, `atan2`, the degree variants, and
+  circle-to-polygon conversion) with fdlibm kernels.
+- `mathLibrary`: `musl`. The server is built against musl. Decides float8
+  `exp`, `ln`, `log`, `power`, `cbrt`, the hyperbolic, error and gamma
+  functions, trigonometry, numeric logarithms near a rounding boundary, and the
+  magnitude of byte-comparison results.
+- `xpathRecursionLimit`: an integer from `1` to `2147483647`, the recursion
+  limit of the server's XPath evaluator (libxml2), which no server reports.
+  Without it, XPath nested past a floor every build allows is undecided.
+- `xpathPowerOfTenBits`: exactly `632` float8 bit patterns, in strictly
+  increasing order: those the server's XPath number parser produces for each
+  power of ten it handles, captured from the server, which reports none.
+  Without them, XPath numbers with fractions or exponents are undecided.

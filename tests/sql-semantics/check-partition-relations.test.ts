@@ -252,8 +252,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # A text's hash reads its bytes in the platform's order, which PGlite's is.
-    checks: { nativeByteOrder: little }
     typescript:
       schema: { outDir: generated/schema, zod: true }
       queries:
@@ -272,7 +270,8 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-check-partition-relations')
   await writeRustCrate(join(root, 'rust'), 'pgsid-check-partition-relations')
-  const built = await buildProject({ baseDirectory: root })
+  // A text's hash reads its bytes in the platform's order, which PGlite's is.
+  const built = await buildProject({ baseDirectory: root, settings: { nativeByteOrder: 'little' } })
   expect(built.state.diagnostics).toEqual([])
   db = new PGlite()
   await db.exec(schema)

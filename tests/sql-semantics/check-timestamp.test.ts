@@ -21,7 +21,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
@@ -703,15 +703,14 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n`,
       )
-      const generated = renderGoSchemaArtifacts(
-        catalog,
-        config,
-        {},
-        join(root, 'schema'),
-        'timestampchecks/schema',
-      )
+      const generated = renderGoSchemaArtifactsUnder({
+        timeZone: 'UTC',
+        timeZoneAbbreviations: 'Default',
+        maxIdentifierBytes: 63,
+        serverEncoding: 'UTF8',
+      })(catalog, config, {}, join(root, 'schema'), 'timestampchecks/schema')
       expect(generated.diagnostics).toEqual([])
       for (const artifact of generated.artifacts) {
         await mkdir(dirname(artifact.path), { recursive: true })
@@ -740,7 +739,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
     const generated = renderTypescriptSchemaArtifacts(
       catalog,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63, serverEncoding: UTF8 }\n    typescript:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(root, 'schema'),

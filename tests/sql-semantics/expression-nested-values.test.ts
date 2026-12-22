@@ -120,7 +120,6 @@ sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { serverEncoding: UTF8, arrayNulls: true, extraFloatDigits: 1 }
     typescript:
       queries:
         out:
@@ -142,7 +141,10 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-nested-values')
   await writeRustCrate(root, 'pgsid-nested-values')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { serverEncoding: 'UTF8', arrayNulls: true, extraFloatDigits: 1 },
+  })
   expect(
     built.state.diagnostics.filter(
       (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',

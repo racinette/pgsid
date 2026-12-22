@@ -79,12 +79,6 @@ sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # What the server this runs against decides regular expressions and zone names by.
-    checks:
-      serverEncoding: UTF8
-      timeZone: UTC
-      timeZoneAbbreviations: Default
-      maxIdentifierBytes: 63
     go:
 ${go}`,
   })) {
@@ -107,7 +101,16 @@ ${go}`,
         join(project, directory),
       )
   }
-  const built = await buildProject({ baseDirectory: project })
+  // What the server this runs against decides regular expressions and zone names by.
+  const built = await buildProject({
+    baseDirectory: project,
+    settings: {
+      serverEncoding: 'UTF8',
+      timeZone: 'UTC',
+      timeZoneAbbreviations: 'Default',
+      maxIdentifierBytes: 63,
+    },
+  })
   expect(built.state.diagnostics).toEqual([])
   for (const { directory } of Object.values(placed)) {
     await run('go', ['build', '-mod=mod', './...'], join(project, directory))

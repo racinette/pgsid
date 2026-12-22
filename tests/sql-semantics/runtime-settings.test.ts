@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,22 +9,27 @@ import ts from 'typescript'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { collation } from '../../packages/runtime/src/pg/collation.js'
 import { staleRuntimePackages, writeRuntimePackages } from '../../scripts/build-runtime-packages.js'
-import { goSettingsArtifacts, renderGoVersion } from '../../src/codegen/go/settings.js'
+import { goVersionArtifact, renderGoVersion } from '../../src/codegen/go/version.js'
 import { printRustItems } from '../../src/codegen/rust/ast.js'
-import { rustSettingsItems, rustVersionAssertion } from '../../src/codegen/rust/settings.js'
+import { rustVersionAssertion } from '../../src/codegen/rust/version.js'
 import { runtimeDependency } from '../../src/codegen/runtime-version.js'
 import { generatorVersion } from '../../src/codegen/shared/generator-version.js'
-import { settingFields, type DeclaredSettings } from '../../src/codegen/shared/settings.js'
-import { renderTypescriptSettings } from '../../src/codegen/typescript/settings.js'
-import { codegenSchema } from '../../src/config/schema.js'
+import { settingFields } from '../../src/codegen/shared/settings.js'
+import { renderTypescriptVersion } from '../../src/codegen/typescript/version.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import {
+  declaredSettings,
+  goSettingValue,
+  rustSettingValue,
+  typescriptSettingValue,
+  type DeclaredSettings,
+} from '../support/setting-values.js'
 
-// A project's generated settings against each runtime package, in a program outside the
-// repository. Three projects are generated into one program: one that declares every setting, one
-// that declares a few with other values, and one that declares none. The program reads each
-// project's constants through the package's types, and what it prints is compared with what the
-// projects declare. Programs that name a setting a project does not declare, or give one setting
-// where a function takes another, must not compile.
+// An application's settings, and the version generated code states, against each runtime package,
+// in a program outside the repository. The program holds two sets of settings as constants of the
+// package's types: one of every setting, and one of a few with other values. It reads each constant
+// through its type, and what it prints is compared with what the sets hold. Programs that give one
+// setting where a function takes another must not compile.
 const repository = fileURLToPath(new URL('../../', import.meta.url))
 const run = promisify(execFile)
 const version = generatorVersion()
@@ -33,12 +38,11 @@ const other = '9.9.9'
 // The binary64 word of each decimal power from the least positive to the greatest finite.
 const powers = Array.from({ length: 632 }, (_, index) => {
   const word = new BigUint64Array(new Float64Array([Number(`1e${index - 323}`)]).buffer)[0]!
-  return word.toString(16).padStart(16, '0').toUpperCase()
+  return word.toString(16).padStart(16, '0')
 })
 
-const declare = (checks: unknown): DeclaredSettings => codegenSchema.parse({ checks }).checks ?? {}
-const projects = {
-  every: declare({
+const sets = {
+  every: {
     defaultCollation: 'C',
     defaultCtype: 'C.UTF-8',
     regexCharacterProfile: { ranges: [0, 64, 0, 65, 90, 3, 91, 0x10ffff, 0], cases: [65, 97, 65] },
@@ -64,18 +68,17 @@ const projects = {
     xpathRecursionLimit: 5000,
     xpathPowerOfTenBits: powers,
     clientEncoding: 'UTF8',
-  }),
-  few: declare({
+  },
+  few: {
     serverEncoding: 'LATIN1',
     arrayNulls: false,
     timeZone: 'UTC',
     dateStyle: { format: 'German', order: 'DMY' },
     extraFloatDigits: 1,
-  }),
-  none: declare({}),
+  },
 } satisfies Record<string, DeclaredSettings>
 
-// What a program prints of a project: each setting it declares, by the setting's name. The parts
+// What a program prints of a set: each setting it holds, by the setting's name. The parts
 // of a date style are joined, and a profile and the words are told by their lengths and ends.
 type Printed = Record<string, string | number | boolean>
 const printed = (settings: DeclaredSettings): Printed =>
@@ -96,7 +99,7 @@ const printed = (settings: DeclaredSettings): Printed =>
       return [name, value as string | number | boolean]
     }),
   )
-const wanted = { every: printed(projects.every), few: printed(projects.few) }
+const wanted = { every: printed(sets.every), few: printed(sets.few) }
 
 const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
 const goAvailable = spawnSync(goBinary, ['version'], { encoding: 'utf8' }).status === 0
@@ -147,8 +150,8 @@ const failure = async (
 beforeAll(async () => {
   if (staleRuntimePackages().length) writeRuntimePackages()
   root = await mkdtemp(join(tmpdir(), 'pgsid-runtime-settings-'))
-  // The projects cover every setting, and the two that declare any differ in each they share.
-  expect(Object.keys(projects.every)).toEqual(settingFields.map((field) => field.name))
+  // One set covers every setting, and the two differ in each they share.
+  expect(Object.keys(sets.every)).toEqual(settingFields.map((field) => field.name))
   for (const name of Object.keys(wanted.few))
     expect(wanted.few[name]).not.toEqual(wanted.every[name])
 }, 300_000)
@@ -160,7 +163,7 @@ afterAll(async () => {
 const typescriptProgram = `import { settings } from "@pgsid/runtime";
 import * as every from "./every/settings.js";
 import * as few from "./few/settings.js";
-import * as none from "./none/settings.js";
+import "./generated/version.js";
 
 // A function that depends on settings takes each as an argument of its own type.
 function clock(zone: settings.TimeZone, style: settings.DateStyle): string {
@@ -170,8 +173,8 @@ function shown(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString(16).padStart(16, "0");
   return value;
 }
-function print(project: Record<string, { readonly name: string; readonly value: unknown }>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(project).map(([name, setting]) => {
+function print(set: Record<string, { readonly name: string; readonly value: unknown }>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(set).map(([name, setting]) => {
     if (setting.name !== name) throw new Error(name + " holds " + setting.name);
     const value = setting.value;
     if (name === "dateStyle") { const parts = value as settings.DateStyle["value"]; return [name, parts.format + " " + parts.order]; }
@@ -181,22 +184,16 @@ function print(project: Record<string, { readonly name: string; readonly value: 
   }));
 }
 if (clock(every.timeZone, every.dateStyle) !== "Europe/Paris ISO" || clock(few.timeZone, every.dateStyle) !== "UTC ISO")
-  throw new Error("the projects' settings are not each project's own");
-console.log(JSON.stringify({ every: print(every), few: print(few), none: Object.keys(none) }));
+  throw new Error("the sets' settings are not each set's own");
+console.log(JSON.stringify({ every: print(every), few: print(few) }));
 `
-// Each line names a setting its project does not declare, or gives a setting where another is
-// taken; a line that compiled would leave its expectation unused, which is an error.
+// Each line gives a setting, or another value, where another setting is taken; a line that
+// compiled would leave its expectation unused, which is an error.
 const typescriptRefused = `import { settings } from "@pgsid/runtime";
 import * as every from "./every/settings.js";
-import * as few from "./few/settings.js";
-import * as none from "./none/settings.js";
 
 declare function clock(zone: settings.TimeZone, nulls: settings.ArrayNulls): void;
 clock(every.timeZone, every.arrayNulls);
-// @ts-expect-error TS2339
-none.timeZone;
-// @ts-expect-error TS2339
-few.intervalStyle;
 // @ts-expect-error TS2345
 clock(every.arrayNulls, every.arrayNulls);
 // @ts-expect-error TS2345
@@ -209,24 +206,34 @@ clock(every.timeZone, { name: "arrayNulls", value: true, toString: () => "true" 
 const encoding: settings.ClientEncoding = every.serverEncoding;
 `
 
-it("holds each TypeScript project's declared settings as constants of the package's types", async () => {
+it("holds a TypeScript application's settings as constants of the package's types", async () => {
   const real = join(repository, 'packages/runtime')
   await output(process.execPath, [tsc, '-p', '.'], { cwd: real })
   const consumer = join(root, 'typescript')
   await mkdir(join(consumer, 'node_modules/@pgsid'), { recursive: true })
   await symlink(real, join(consumer, 'node_modules/@pgsid/runtime'))
   await writeFile(join(consumer, 'package.json'), '{ "type": "module" }\n')
-  const generate = async (directory: string, generated: string, settings: DeclaredSettings) => {
-    const content = renderTypescriptSettings({
-      version: generated,
-      settings,
-      runtime: '@pgsid/runtime',
-    })
+  const write = async (directory: string, file: string, content: string) => {
     await mkdir(join(consumer, directory), { recursive: true })
-    await writeFile(join(consumer, directory, 'settings.ts'), content)
+    await writeFile(join(consumer, directory, file), content)
     return content
   }
-  for (const [name, settings] of Object.entries(projects)) await generate(name, version, settings)
+  for (const [name, settings] of Object.entries(sets))
+    await write(
+      name,
+      'settings.ts',
+      `import { settings } from "@pgsid/runtime";\n${declaredSettings(settings)
+        .map(
+          ({ field, value }) =>
+            `export const ${field.name}: settings.${field.type} = ${typescriptSettingValue(field, value, 'settings')};\n`,
+        )
+        .join('')}`,
+    )
+  await write(
+    'generated',
+    'version.ts',
+    renderTypescriptVersion({ version, runtime: '@pgsid/runtime' }),
+  )
   await writeFile(join(consumer, 'main.ts'), typescriptProgram)
   await writeFile(join(consumer, 'refused.ts'), typescriptRefused)
   const options = {
@@ -249,11 +256,9 @@ it("holds each TypeScript project's declared settings as constants of the packag
     }),
   )
   await output(process.execPath, [tsc, '-p', '.'], { cwd: consumer })
-  expect(JSON.parse(await output(process.execPath, ['out/main.js'], { cwd: consumer }))).toEqual({
-    every: { ...wanted.every, xpathPowerOfTenBits: wanted.every['xpathPowerOfTenBits'] },
-    few: wanted.few,
-    none: [],
-  })
+  expect(JSON.parse(await output(process.execPath, ['out/main.js'], { cwd: consumer }))).toEqual(
+    wanted,
+  )
   expect(runtimeDependency('typescript', consumer)?.version).toBe(version)
 
   // The refusals: every expectation of an error is met, and with the expectations taken away
@@ -274,16 +279,12 @@ it("holds each TypeScript project's declared settings as constants of the packag
     cwd: consumer,
   })
   expect(refused.match(/error TS\d+/gu)).toEqual([
-    'error TS2339',
-    'error TS2339',
     'error TS2345',
     'error TS2345',
     'error TS2345',
     'error TS2345',
     'error TS2322',
   ])
-  expect(refused).toContain("Property 'timeZone' does not exist on type")
-  expect(refused).toContain("Property 'intervalStyle' does not exist on type")
 
   // Settings objects of those settings, accepted and refused.
   await writeFile(join(consumer, 'objects.ts'), typescriptObjects)
@@ -314,8 +315,12 @@ it("holds each TypeScript project's declared settings as constants of the packag
   )
 
   // A module generated by another version neither compiles nor, unchecked, loads.
-  const stale = await generate('stale', other, {})
-  await writeFile(join(consumer, 'stale.ts'), 'import "./stale/settings.js";\n')
+  const stale = await write(
+    'stale',
+    'version.ts',
+    renderTypescriptVersion({ version: other, runtime: '@pgsid/runtime' }),
+  )
+  await writeFile(join(consumer, 'stale.ts'), 'import "./stale/version.js";\n')
   await writeFile(
     join(consumer, 'tsconfig.stale.json'),
     JSON.stringify({ compilerOptions: { ...options, noEmit: true }, files: ['stale.ts'] }),
@@ -323,17 +328,17 @@ it("holds each TypeScript project's declared settings as constants of the packag
   const unequal = await failure(process.execPath, [tsc, '-p', 'tsconfig.stale.json'], {
     cwd: consumer,
   })
-  expect(unequal).toContain('stale/settings.ts')
+  expect(unequal).toContain('stale/version.ts')
   expect(unequal).toContain(`Type '"${version}"' is not assignable to type '"${other}"'`)
   await writeFile(
-    join(consumer, 'stale/settings.js'),
+    join(consumer, 'stale/version.js'),
     ts.transpileModule(stale, {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText,
   )
   const thrown = await failure(
     process.execPath,
-    ['--input-type=module', '-e', 'await import("./stale/settings.js")'],
+    ['--input-type=module', '-e', 'await import("./stale/version.js")'],
     { cwd: consumer },
   )
   expect(thrown).toContain(`generated by pgsid ${other}`)
@@ -341,6 +346,7 @@ it("holds each TypeScript project's declared settings as constants of the packag
 }, 900_000)
 
 const goModule = 'example.com/pgsid-runtime-settings'
+const goFunctions = ['dateStyle', 'regexCharacterProfile', 'xpathPowerOfTenBits']
 const goProgram = `package main
 
 import (
@@ -351,7 +357,7 @@ import (
 	pgsid "github.com/racinette/pgsid/go"
 	every "${goModule}/every/settings"
 	few "${goModule}/few/settings"
-	_ "${goModule}/none/settings"
+	_ "${goModule}/generated/db"
 )
 
 // A function that depends on settings takes each as an argument of its own type.
@@ -361,18 +367,18 @@ func clock(zone pgsid.TimeZone, style pgsid.DateStyle) string {
 
 func main() {
 	if clock(every.TimeZone, every.DateStyle()) != "Europe/Paris ISO" || clock(few.TimeZone, every.DateStyle()) != "UTC ISO" {
-		panic("the projects' settings are not each project's own")
+		panic("the sets' settings are not each set's own")
 	}
 	profile, words := every.RegexCharacterProfile(), every.XPathPowerOfTenBits().Words()
 	ranges := profile.Ranges()
 	valid := every.DefaultCollation.Valid() && every.ServerEncoding.Valid() && every.TimeZone.Valid() && every.ExtraFloatDigits.Valid() && every.DateStyle().Valid() && profile.Valid() && every.XPathPowerOfTenBits().Valid()
 	if !valid {
-		panic("a declared setting is not a value of its type")
+		panic("a setting is not a value of its type")
 	}
-	// A copy is given out, so the profile a project holds cannot be changed through it.
+	// A copy is given out, so the profile a set holds cannot be changed through it.
 	ranges[0] = 7
 	if every.RegexCharacterProfile().Ranges()[0] != 0 {
-		panic("a project's setting changed")
+		panic("a set's setting changed")
 	}
 	printed := map[string]any{
 		"every": map[string]any{
@@ -415,10 +421,8 @@ func main() {
 	}
 }
 `
-// Each statement is its own package, since the compiler stops at a package's undefined names.
+// Each statement is its own package, so that each is refused for itself.
 const goRefusals: [string, string][] = [
-  ['var _ = none.TimeZone', 'undefined: none.TimeZone'],
-  ['var _ = few.IntervalStyle', 'undefined: few.IntervalStyle'],
   ['var _ pgsid.QuoteAllIdentifiers = every.ArrayNulls', 'cannot use every.ArrayNulls'],
   ['var _ pgsid.ClientEncoding = every.ServerEncoding', 'cannot use every.ServerEncoding'],
   ['var _ pgsid.TimeZone = every.TimeZoneAbbreviations', 'cannot use every.TimeZoneAbbreviations'],
@@ -427,7 +431,7 @@ const goRefusals: [string, string][] = [
 ]
 
 it.skipIf(!goAvailable)(
-  "holds each Go project's declared settings as constants of the module's types",
+  "holds a Go application's settings as constants of the module's types",
   async () => {
     const module = join(repository, 'go')
     const moduleFile = `module ${goModule}
@@ -448,21 +452,29 @@ replace github.com/racinette/pgsid/go => ${module}
     await mkdir(consumer)
     await writeFile(join(consumer, 'go.mod'), moduleFile)
     await cp(join(module, 'go.sum'), join(consumer, 'go.sum'))
-    for (const [name, settings] of Object.entries(projects))
-      await write(goSettingsArtifacts(join(consumer, name), settings))
-    expect((await readdir(join(consumer, 'none/settings'))).sort()).toEqual(['settings.go'])
+    // A setting Go has no constant for is a function that gives its value.
+    for (const [name, settings] of Object.entries(sets))
+      await write([
+        {
+          path: join(consumer, name, 'settings/settings.go'),
+          content: `package settings\n\nimport pgsid "github.com/racinette/pgsid/go"\n\n${declaredSettings(
+            settings,
+          )
+            .map(({ field, value }) =>
+              goFunctions.includes(field.name)
+                ? `func ${field.go}() pgsid.${field.go} { return ${goSettingValue(field, value)} }\n`
+                : `const ${field.go} pgsid.${field.go} = ${goSettingValue(field, value)}\n`,
+            )
+            .join('')}`,
+        },
+      ])
+    await write([goVersionArtifact(join(consumer, 'generated'))])
     await writeFile(join(consumer, 'main.go'), goProgram)
     await output(goBinary, ['vet', './...'], { cwd: consumer, env: goEnvironment })
     const answers = JSON.parse(
       await output(goBinary, ['run', '.'], { cwd: consumer, env: goEnvironment }),
     ) as typeof wanted
-    expect(answers).toEqual({
-      ...wanted,
-      every: {
-        ...wanted.every,
-        xpathPowerOfTenBits: String(wanted.every['xpathPowerOfTenBits']).toLowerCase(),
-      },
-    })
+    expect(answers).toEqual(wanted)
     expect(runtimeDependency('go', consumer)?.version).toBe(version)
 
     await mkdir(join(consumer, 'objects'))
@@ -483,13 +495,9 @@ replace github.com/racinette/pgsid/go => ${module}
 import (
 	pgsid "github.com/racinette/pgsid/go"
 	every "${goModule}/every/settings"
-	few "${goModule}/few/settings"
-	none "${goModule}/none/settings"
 )
 
 var _ pgsid.TimeZone = every.TimeZone
-var _ = few.TimeZone
-var _ none.Unused
 
 ${statement}
 `,
@@ -500,16 +508,14 @@ ${statement}
       env: goEnvironment,
     })
     for (const [, message] of refusals) expect(refused).toContain(message)
-    // Every package of refusals fails for its statement and for the one name that keeps the
-    // project without settings imported.
-    expect(refused.match(/undefined: none\.Unused/gu)).toHaveLength(refusals.length)
+    expect(refused.match(/^# example/gmu)).toHaveLength(refusals.length)
 
     // Code generated by another version does not compile against the module as it is.
     const stale = join(root, 'go-stale')
     await mkdir(stale)
     await writeFile(join(stale, 'go.mod'), moduleFile)
     await cp(join(module, 'go.sum'), join(stale, 'go.sum'))
-    await write(goSettingsArtifacts(join(stale, 'equal'), {}))
+    await write([goVersionArtifact(join(stale, 'equal'))])
     await output(goBinary, ['build', './...'], { cwd: stale, env: goEnvironment })
     await write([
       {
@@ -582,7 +588,7 @@ func main() {
 ${settingFields
   .map(
     (field) =>
-      `\t\t${field.go}: given[pgsid.${field.go}](every.${field.go}${['dateStyle', 'regexCharacterProfile', 'xpathPowerOfTenBits'].includes(field.name) ? '()' : ''}),`,
+      `\t\t${field.go}: given[pgsid.${field.go}](every.${field.go}${goFunctions.includes(field.name) ? '()' : ''}),`,
   )
   .join('\n')}
 	}
@@ -684,17 +690,8 @@ fn main() {
     println!("{printed}");
 }
 `
-// Each is a program of its own: the compiler reports an unknown name before it checks a type,
-// and a type before it evaluates a constant.
+// Each is a program of its own: the compiler checks a type before it evaluates a constant.
 const rustRefusals: [string, string][] = [
-  [
-    'const _: pgsid::TimeZone = none::settings::TIME_ZONE;',
-    'cannot find value `TIME_ZONE` in module `none::settings`',
-  ],
-  [
-    'const _: pgsid::IntervalStyle = few::settings::INTERVAL_STYLE;',
-    'cannot find value `INTERVAL_STYLE` in module `few::settings`',
-  ],
   [
     'const _: pgsid::QuoteAllIdentifiers = every::settings::ARRAY_NULLS;',
     'expected `QuoteAllIdentifiers`, found `ArrayNulls`',
@@ -714,17 +711,19 @@ const rustRefusals: [string, string][] = [
 ]
 
 it.skipIf(!cargoAvailable)(
-  "holds each Rust project's declared settings as constants of the crate's types",
+  "holds a Rust application's settings as constants of the crate's types",
   async () => {
     const real = join(repository, 'crates/pgsid')
-    // A project's modules as its schema module holds them: the version asserted, and the settings
-    // in a module of the project's own.
+    // The version asserted as a generated schema module asserts it, and settings beside it.
     const module = (name: string, generated: string, settings: DeclaredSettings) =>
       `#[allow(dead_code)]\nmod ${name} {\n${printRustItems([
         rustVersionAssertion(generated, ['', 'pgsid']),
-      ])}\npub mod settings {\n${printRustItems(
-        rustSettingsItems({ settings, runtime: ['', 'pgsid'] }),
-      )}}\n}`
+      ])}\npub mod settings {\n${declaredSettings(settings)
+        .map(
+          ({ field, value }) =>
+            `pub const ${field.rust.toUpperCase()}: ::pgsid::${field.type} = ${rustSettingValue(field, value)};\n`,
+        )
+        .join('')}}\n}`
     const project = async (name: string, program: string) => {
       const directory = join(root, name)
       await mkdir(join(directory, 'src'), { recursive: true })
@@ -745,7 +744,7 @@ serde_json = "1"
       await writeFile(join(directory, 'src/main.rs'), program)
       return directory
     }
-    const modules = Object.entries(projects)
+    const modules = Object.entries(sets)
       .map(([name, settings]) => module(name, version, settings))
       .join('\n\n')
     const consumer = await project('rust', rustProgram(modules))
@@ -755,13 +754,7 @@ serde_json = "1"
         env: cargoEnvironment,
       }),
     ) as typeof wanted
-    expect(answers).toEqual({
-      ...wanted,
-      every: {
-        ...wanted.every,
-        xpathPowerOfTenBits: String(wanted.every['xpathPowerOfTenBits']).toLowerCase(),
-      },
-    })
+    expect(answers).toEqual(wanted)
     expect(runtimeDependency('rust', consumer)?.version).toBe(version)
 
     const refusing = await project('rust-refused', `${modules}\n\nfn main() {}\n`)

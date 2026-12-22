@@ -371,10 +371,6 @@ sql:
   searchPath: [public]
   typecheck: { plpgsql: false }
   codegen:
-    checks:
-      quoteAllIdentifiers: true
-      clientEncoding: UTF8
-      serverEncoding: UTF8
     typescript:
       schema: { outDir: generated/schema }
       queries:
@@ -393,7 +389,10 @@ sql:
   )
   await writeGoModule(project, 'example.com/pgsid-check-domain-names')
   await writeRustCrate(join(project, 'rust'), 'pgsid-quote-all-identifiers')
-  const built = await buildProject({ baseDirectory: project })
+  const built = await buildProject({
+    baseDirectory: project,
+    settings: { quoteAllIdentifiers: true, clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
 
   const session = new PGlite()

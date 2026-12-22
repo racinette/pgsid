@@ -246,18 +246,6 @@ describe('expression outcome analysis', () => {
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   expressions: [expressions/**/*.sql]
-  codegen:
-    checks:
-      extraFloatDigits: 1
-      dateStyle: { format: ISO, order: MDY }
-      intervalStyle: postgres
-      timeZone: UTC
-      byteaOutput: hex
-      moneyLocale: C
-      moneyFractionDigits: 2
-      arrayNulls: true
-      clientEncoding: UTF8
-      serverEncoding: UTF8
 `,
       )
       const built = await buildProject({ baseDirectory: root })

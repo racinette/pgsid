@@ -15,7 +15,7 @@ export const loweringChoices = ({ rowOrder }: CheckExecutionContext): LoweringCh
 
 export type SettingArgument = boolean | number | string
 
-type Setting = Exclude<keyof CheckExecutionContext, 'rowOrder'>
+export type Setting = Exclude<keyof CheckExecutionContext, 'rowOrder'>
 
 type SettingParameter = {
   readonly type: 'bool' | 'i32' | '&str'

@@ -12,7 +12,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaCheckArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -532,14 +532,18 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
         ),
       ).toEqual(c.expected)
     const goRoot = join(root, 'public-go'),
-      goBundle = renderGoSchemaCheckArtifacts(
+      goBundle = renderGoSchemaCheckArtifactsUnder({
+        serverEncoding: 'UTF8',
+        clientEncoding: 'UTF8',
+        defaultCollation: 'C',
+      })(
         [table],
         'checks',
         catalog.domains,
         [],
         catalog,
         parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      clientEncoding: UTF8\n      defaultCollation: C\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
         ),
         undefined,
         'tsquery-public',

@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { rangeTypescriptInput, type RangeInputPayload } from '../../tools/check-rust/range-input.js'
@@ -54,10 +54,13 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
       catalog.domains,
       options,
     )
-    const generatedGo = renderGoSchemaArtifacts(
+    const generatedGo = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+    })(
       catalog,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

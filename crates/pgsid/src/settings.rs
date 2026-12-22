@@ -1,8 +1,7 @@
 //! The facts of a database and its sessions that a value's reading or a function's answer can
 //! turn on. Each is a type of its own, so that a setting cannot be given in another's place, and a
 //! function that reads any takes [`Settings`], which holds those that are known. A client
-//! keeps those its server reported and the application gave; a project's generated settings module
-//! holds those the project declares, as constants.
+//! keeps those its server reported and the application gave.
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -35,7 +34,7 @@ impl fmt::Display for SettingError {
 
 impl std::error::Error for SettingError {}
 
-// A setting that is one of a few values, each with the text the configuration writes it by.
+// A setting that is one of a few values, each with its text.
 macro_rules! setting_enum {
     ($(#[$doc:meta])* $name:ident, $setting:literal, $expected:literal; $($variant:ident = $text:literal),+) => {
         $(#[$doc])*
@@ -45,7 +44,7 @@ macro_rules! setting_enum {
         }
 
         impl $name {
-            /// The value as the configuration writes it.
+            /// The value's text.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $text,)+

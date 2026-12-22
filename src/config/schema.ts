@@ -1,6 +1,5 @@
 import { posix } from 'node:path'
 import { z } from 'zod'
-import { validRegexCharacterProfile } from '../codegen/shared/check-regex-profile.js'
 import { isPortableGoSchemaDirectory } from '../codegen/go/names.js'
 
 export type JsonValue =
@@ -276,10 +275,14 @@ const goPackageSchema = z
   .refine((name) => !goKeywords.has(name), 'Go package name cannot be a keyword')
 
 // The settings that are gone, by path, each with what a configuration still naming it is told.
-// Both chose between a pointer and the null wrapper.
+// The nulls settings chose between a pointer and the null wrapper; the checks section stated a
+// server's and its sessions' settings.
 const removedGoNulls =
   'The nulls setting is removed: a nullable value is always a pgsid.Null[T], whose Ptr method gives the pointer; delete the setting'
+const removedChecks =
+  'The checks section is removed: generated code states no server or session setting. A connection asks the server for its settings, and validators and expression functions take them as their Settings argument; delete the section, and give a value the server cannot report in the Settings the connection is made with'
 export const removedSettings: Readonly<Record<string, string>> = {
+  'sql.codegen.checks': removedChecks,
   'sql.codegen.go.nulls': removedGoNulls,
   'sql.codegen.go.jsonSchemas.nulls': removedGoNulls,
 }
@@ -374,93 +377,8 @@ export const rustCodegenSchema = z
   .strict()
   .default({})
 
-const xpathPowerOfTenBitsSchema = z
-  .array(z.string().regex(/^[0-7][0-9a-fA-F]{15}$/u))
-  .length(632)
-  .superRefine((bits, context) => {
-    if (bits.length !== 632 || bits.some((word) => !/^[0-7][0-9a-fA-F]{15}$/u.test(word))) return
-    let previous = 0n
-    for (const [index, text] of bits.entries()) {
-      const word = BigInt('0x' + text)
-      if (word <= previous || word >= 0x7ff0000000000000n) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [index],
-          message:
-            'XPath decimal powers must be strictly increasing positive finite binary64 words.',
-        })
-        return
-      }
-      previous = word
-    }
-  })
-  .transform((bits) => bits.map((word) => word.toLowerCase()))
-
-const regexCharacterProfileSchema = z
-  .object({
-    ranges: z.array(z.number().int().min(0).max(0x10ffff)).min(3),
-    cases: z.array(z.number().int().min(0).max(0x10ffff)),
-  })
-  .strict()
-  .refine(validRegexCharacterProfile, {
-    message:
-      'Regex profiles require contiguous complete class ranges and ordered single-character case mappings.',
-  })
-
-export type ServerEncoding = 'UTF8' | 'SQL_ASCII' | 'LATIN1'
-
 export const codegenSchema = z
   .object({
-    checks: z
-      .object({
-        defaultCollation: z.literal('C').optional(),
-        defaultCtype: z.enum(['C', 'C.UTF-8']).optional(),
-        regexCharacterProfile: regexCharacterProfileSchema.optional(),
-        serverEncoding: z.enum(['UTF8', 'SQL_ASCII', 'LATIN1']).optional(),
-        nativeByteOrder: z.enum(['little', 'big']).optional(),
-        maxIdentifierBytes: z.number().int().min(0).max(2147483647).optional(),
-        trigonometry: z.literal('fdlibm').optional(),
-        mathLibrary: z.literal('musl').optional(),
-        arrayNulls: z.boolean().optional(),
-        quoteAllIdentifiers: z.boolean().optional(),
-        byteaOutput: z.enum(['hex', 'escape']).optional(),
-        timeZoneAbbreviations: z.literal('Default').optional(),
-        timeZone: z
-          .string()
-          .min(1)
-          .max(255)
-          .refine((value) => !value.includes('\0'))
-          .optional(),
-        intervalStyle: z
-          .enum(['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'])
-          .optional(),
-        dateStyle: z
-          .object({
-            format: z.enum(['ISO', 'SQL', 'Postgres', 'German']),
-            order: z.enum(['MDY', 'DMY', 'YMD']),
-          })
-          .strict()
-          .optional(),
-        xmlOption: z.enum(['document', 'content']).optional(),
-        xmlBinary: z.enum(['base64', 'hex']).optional(),
-        timeLocale: z.literal('C').optional(),
-        moneyLocale: z.literal('C').optional(),
-        numericLocale: z.literal('C').optional(),
-        moneyFractionDigits: z.number().int().min(0).max(10).optional(),
-        extraFloatDigits: z.number().int().min(-15).max(3).optional(),
-        xpathRecursionLimit: z.number().int().min(1).max(2147483647).optional(),
-        xpathPowerOfTenBits: xpathPowerOfTenBitsSchema.optional(),
-        clientEncoding: z.literal('UTF8').optional(),
-      })
-      .strict()
-      .refine(
-        (context) =>
-          context.moneyLocale !== 'C' ||
-          context.moneyFractionDigits === undefined ||
-          context.moneyFractionDigits === 2,
-        { path: ['moneyFractionDigits'], message: 'C monetary locale uses two fractional digits' },
-      )
-      .optional(),
     typescript: typescriptCodegenSchema.optional(),
     go: goCodegenSchema.optional(),
     rust: rustCodegenSchema.optional(),

@@ -8,28 +8,29 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { collation } from '../../packages/runtime/src/pg/collation.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
 import { UnansweredError } from '../../packages/runtime/src/unanswered.js'
-import {
-  goVersionConstant,
-  renderGoSettings,
-  renderGoVersion,
-} from '../../src/codegen/go/settings.js'
+import { goVersionConstant, renderGoVersion } from '../../src/codegen/go/version.js'
 import { printRustItems } from '../../src/codegen/rust/ast.js'
-import { rustSettingsItems, rustVersionAssertion } from '../../src/codegen/rust/settings.js'
+import { rustVersionAssertion } from '../../src/codegen/rust/version.js'
 import {
   assertRuntimeVersions,
   runtimeDependency,
   RuntimeVersionError,
 } from '../../src/codegen/runtime-version.js'
 import { generatorVersion } from '../../src/codegen/shared/generator-version.js'
-import {
-  settingFields,
-  type DeclaredSettings,
-  type SettingMembers,
-} from '../../src/codegen/shared/settings.js'
-import { renderTypescriptSettings } from '../../src/codegen/typescript/settings.js'
-import { codegenSchema } from '../../src/config/schema.js'
+import { settingFields } from '../../src/codegen/shared/settings.js'
+import { renderTypescriptVersion } from '../../src/codegen/typescript/version.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { placeGoRuntimeIn } from '../support/go-module.js'
+import {
+  dateStyleMembers,
+  goSettingValue,
+  rustSettingValue,
+  settingMembers,
+  typescriptSettingValue,
+  type DeclaredSettings,
+  type SettingMembers,
+} from '../support/setting-values.js'
 
 const repository = fileURLToPath(new URL('../../', import.meta.url))
 const read = (path: string): string => readFileSync(join(repository, path), 'utf8')
@@ -97,21 +98,12 @@ describe('the one version number', () => {
 })
 
 describe("the settings' types", () => {
-  // The settings of the project's declaration, which each package has a type for.
-  const shape = codegenSchema.shape.checks.unwrap().innerType().shape
-  const declared = Object.keys(shape)
-  // The values the configuration accepts for a setting that is one of a few.
-  const accepted = (schema: unknown): string[] | undefined => {
-    const inner = (schema as { unwrap(): { options?: string[]; value?: unknown } }).unwrap()
-    if (inner.options) return inner.options
-    return typeof inner.value === 'string' ? [inner.value] : undefined
-  }
   const go = read('go/settings.go')
   const rust = read('crates/pgsid/src/settings.rs')
   const typescript = read('packages/runtime/src/settings.ts')
 
-  it('are one for each setting a project declares, in each target', () => {
-    expect(settingFields.map((field) => field.name)).toEqual(declared)
+  it('are one for each setting the evaluator reads, in each target', () => {
+    expect(settingFields).toHaveLength(25)
     const exported = /^pub use settings::\{([^}]+)\};$/mu.exec(
       read('crates/pgsid/src/values.rs'),
     )![1]!
@@ -149,49 +141,30 @@ describe("the settings' types", () => {
     expect(
       members(rust, /^pub struct Settings \{/u, /^ {4}pub (\w+): (?:Option<)?(\w+)>?,$/gmu),
     ).toEqual(
-      [
-        ...settingFields.map((field) => `${field.rust.toLowerCase()} ${field.type}`),
-        'strict bool',
-      ].sort(),
+      [...settingFields.map((field) => `${field.rust} ${field.type}`), 'strict bool'].sort(),
     )
   })
 
-  it('name every value the configuration accepts for an enumeration, and no other', () => {
-    const enumerations: [string, string, string, SettingMembers, string[] | undefined][] = []
+  it('name the same values of an enumeration, and no other', () => {
+    const enumerations: [string, string, string, SettingMembers][] = []
     for (const field of settingFields) {
-      if (field.shape.kind === 'enum')
-        enumerations.push([
-          field.name,
-          field.go,
-          field.type,
-          field.shape.members,
-          accepted(shape[field.name]),
-        ])
-      else if (field.shape.kind === 'dateStyle') {
-        const parts = (
-          shape.dateStyle.unwrap() as unknown as { shape: Record<string, { options: string[] }> }
-        ).shape
-        enumerations.push(
-          [
-            'dateStyle.format',
-            `${field.go}Format`,
-            `${field.type}Format`,
-            field.shape.format,
-            parts['format']!.options,
-          ],
-          [
-            'dateStyle.order',
-            `${field.go}Order`,
-            `${field.type}Order`,
-            field.shape.order,
-            parts['order']!.options,
-          ],
-        )
-      } else expect(accepted(shape[field.name]), field.name).toBeUndefined()
+      const members = settingMembers[field.name]
+      if (members) enumerations.push([field.name, field.go, field.type, members])
+      if (field.name === 'dateStyle')
+        for (const [part, name] of [
+          ['format', 'Format'],
+          ['order', 'Order'],
+        ] as const)
+          enumerations.push([
+            `dateStyle.${part}`,
+            `${field.go}${name}`,
+            `${field.type}${name}`,
+            dateStyleMembers[part],
+          ])
     }
     expect(enumerations).toHaveLength(17)
-    for (const [name, goType, rustType, members, values] of enumerations) {
-      expect(Object.keys(members), name).toEqual(values)
+    for (const [name, goType, rustType, members] of enumerations) {
+      const values = Object.keys(members)
       // Go: the constants of the type, in the values' order, and the texts they are written by.
       const constants = new RegExp(
         `^const \\(\\n((?:\\t${goType}\\w+(?: ${goType} = iota \\+ 1)?\\n)+)\\)`,
@@ -202,7 +175,7 @@ describe("the settings' types", () => {
         name,
       ).toEqual(Object.values(members).map((member) => `${goType}${member.go}`))
       expect(go.replace(/\s+/gu, ' '), name).toContain(
-        `Texts() []string { return []string{${values!.map((value) => JSON.stringify(value)).join(', ')}} }`,
+        `Texts() []string { return []string{${values.map((value) => JSON.stringify(value)).join(', ')}} }`,
       )
       // Rust: the variants of the type, each with its text.
       const variants = new RegExp(`^ {4}${rustType}, "${rustType}", "[^"]+"; (.+)$`, 'mu').exec(
@@ -214,25 +187,34 @@ describe("the settings' types", () => {
           .join(', '),
       )
     }
-    // TypeScript: each constructor accepts exactly the configuration's values.
+    // TypeScript: each constructor accepts those values, and its refusal of another lists them.
     for (const field of settingFields) {
-      if (field.shape.kind !== 'enum') continue
+      const members = settingMembers[field.name]
+      if (!members) continue
       const make = runtimeSettings[field.name] as runtimeSettings.SettingConstructor<
         string,
         string,
         string
       >
-      for (const value of Object.keys(field.shape.members)) {
+      for (const value of Object.keys(members)) {
         const made = make(value)
         expect(made.ok && made.value.value, field.name).toBe(value)
         expect(made.ok && made.value.name, field.name).toBe(field.name)
       }
       const refused = make('none of them')
       expect(!refused.ok && refused.error.setting, field.name).toBe(field.name)
+      expect(
+        !refused.ok && [...refused.error.message.matchAll(/"([^"]+)"/gu)].map((match) => match[1]),
+        field.name,
+      ).toEqual(Object.keys(members))
     }
+    const { dateStyle } = runtimeSettings
+    for (const format of Object.keys(dateStyleMembers.format))
+      for (const order of Object.keys(dateStyleMembers.order))
+        expect(dateStyle.must({ format, order }).value).toEqual({ format, order })
   })
 
-  it('are made by constructors that refuse what the configuration refuses', () => {
+  it('are made by constructors that refuse a value the setting cannot have', () => {
     const { settings: made } = { settings: runtimeSettings }
     expect(made.extraFloatDigits(3)).toMatchObject({ ok: true })
     expect(made.extraFloatDigits(4)).toMatchObject({ ok: false })
@@ -274,68 +256,68 @@ describe("the settings' types", () => {
     expect(Object.isFrozen(made.regexCharacterProfile.must(profile).value.ranges)).toBe(true)
   })
 
-  it('writes each declared setting as a constant of its type, and nothing for one not declared', () => {
-    const settings: DeclaredSettings = {
-      regexCharacterProfile: { ranges: [0, 64, 0, 65, 0x10ffff, 1], cases: [65, 97, 65] },
-      serverEncoding: 'SQL_ASCII',
-      arrayNulls: false,
-      timeZone: 'Europe/Paris',
-      dateStyle: { format: 'ISO', order: 'DMY' },
-      extraFloatDigits: -15,
-    }
-    expect(renderTypescriptSettings({ version: '0.4.0', settings, runtime: '@pgsid/runtime' }))
-      .toBe(`// Code generated by pgsid. DO NOT EDIT.
-import { settings as runtime, version } from "@pgsid/runtime";
-const generatedFor: "0.4.0" = version;
-if (generatedFor !== ("0.4.0" as string))
-    throw new Error("pgsid: this code was generated by pgsid 0.4.0, and the runtime package beside it is " + String(version));
-export const regexCharacterProfile: runtime.RegexCharacterProfile = runtime.regexCharacterProfile.must({
-    ranges: [0, 64, 0, 65, 1114111, 1],
-    cases: [65, 97, 65]
-});
-export const serverEncoding: runtime.ServerEncoding = runtime.serverEncoding.must("SQL_ASCII");
-export const arrayNulls: runtime.ArrayNulls = runtime.arrayNulls.must(false);
-export const timeZone: runtime.TimeZone = runtime.timeZone.must("Europe/Paris");
-export const dateStyle: runtime.DateStyle = runtime.dateStyle.must({
-    format: "ISO",
-    order: "DMY"
-});
-export const extraFloatDigits: runtime.ExtraFloatDigits = runtime.extraFloatDigits.must(-15);
-`)
-    // A project that declares none names only the version.
-    expect(renderTypescriptSettings({ version: '0.4.0', settings: {}, runtime: '@pgsid/runtime' }))
+  it.each([
+    ['defaultCollation', 'default', 'en_US'],
+    ['defaultCtype', 'en_US.UTF-8'],
+    ['serverEncoding', 'WIN1252'],
+    ['nativeByteOrder', 'native', 'LE'],
+    ['trigonometry', 'native', 'glibc'],
+    ['timeLocale', 'en_US'],
+    ['moneyLocale', 'en_US'],
+    ['arrayNulls', 'on', 'unknown'],
+    ['quoteAllIdentifiers', 0, 'false'],
+    ['byteaOutput', 'base64', 'HEX', true],
+    ['timeZone', 0, true],
+    ['timeZoneAbbreviations', 'Australia', true],
+    ['intervalStyle', 'default', 'POSTGRES', 0],
+    ['dateStyle', 'ISO', { format: 'ISO' }, { format: 'iso', order: 'MDY' }],
+    ['maxIdentifierBytes', -1, 1.5, '63'],
+    ['moneyFractionDigits', -1, 1.5, '2'],
+    ['extraFloatDigits', -16, 1.5],
+    ['xpathRecursionLimit', -1, 2147483648],
+    [
+      'regexCharacterProfile',
+      null,
+      {},
+      { ranges: [], cases: [] },
+      { ranges: [0], cases: [] },
+      { ranges: [1, 0x10ffff, 0], cases: [] },
+      { ranges: [0, 100, 0, 100, 0x10ffff, 0], cases: [] },
+      { ranges: [0, 0x10ffff, 16384], cases: [] },
+      { ranges: [0, 0x10ffff, 0], cases: [97] },
+      { ranges: [0, 0x10ffff, 0], cases: [97, 97, 65, 65, 97, 65] },
+      { ranges: [0, 0x10ffff, 0], cases: [0x110000, 0, 0] },
+      { ranges: [0, 0x10ffff, 0], cases: [-1, 0, 0] },
+      { ranges: [0, 0x10ffff, 0], cases: [97, 0.5, 0] },
+    ],
+  ] as const)('refuse as %s each of what it cannot be', (name, ...values) => {
+    const make = runtimeSettings[name] as (value: unknown) => { ok: boolean }
+    for (const value of values) expect(make(value).ok, JSON.stringify(value)).toBe(false)
+  })
+
+  it.each([
+    ['maxIdentifierBytes', 0, 1, 63, 2147483647],
+    ['moneyFractionDigits', 0, 1, 2, 10],
+    ['extraFloatDigits', -15, -1, 0, 1, 3],
+    ['xpathRecursionLimit', 1, 5000, 2147483647],
+    ['timeZone', 'UTC', 'America/New_York', '<+02>-02'],
+    ['arrayNulls', true, false],
+    ['quoteAllIdentifiers', true, false],
+  ] as const)('accept as %s each value it can be', (name, ...values) => {
+    const make = runtimeSettings[name] as unknown as { must(value: unknown): { value: unknown } }
+    for (const value of values) expect(make.must(value).value).toBe(value)
+  })
+})
+
+describe('the version generated code states', () => {
+  it('is compared with the runtime package in each target', () => {
+    expect(renderTypescriptVersion({ version: '0.4.0', runtime: '@pgsid/runtime' }))
       .toBe(`// Code generated by pgsid. DO NOT EDIT.
 import { version } from "@pgsid/runtime";
 const generatedFor: "0.4.0" = version;
 if (generatedFor !== ("0.4.0" as string))
     throw new Error("pgsid: this code was generated by pgsid 0.4.0, and the runtime package beside it is " + String(version));
 `)
-    const goSettings = renderGoSettings({ settings, runtime: 'github.com/racinette/pgsid/go' })
-    expect(goSettings).toBe(`// Code generated by pgsid. DO NOT EDIT.
-
-package settings
-
-import pgsid "github.com/racinette/pgsid/go"
-
-func RegexCharacterProfile() pgsid.RegexCharacterProfile {
-	return pgsid.MustNewRegexCharacterProfile([]int32{0, 64, 0, 65, 1114111, 1}, []int32{65, 97, 65})
-}
-
-const ServerEncoding = pgsid.ServerEncodingSQLASCII
-const ArrayNulls pgsid.ArrayNulls = false
-const TimeZone pgsid.TimeZone = "Europe/Paris"
-
-func DateStyle() pgsid.DateStyle {
-	return pgsid.DateStyle{Format: pgsid.DateStyleFormatISO, Order: pgsid.DateStyleOrderDMY}
-}
-
-const ExtraFloatDigits pgsid.ExtraFloatDigits = -15
-`)
-    // The package holds no variable, so nothing can assign a project's setting.
-    expect(goSettings).not.toMatch(/^var\b/mu)
-    expect(renderGoSettings({ settings: {}, runtime: 'github.com/racinette/pgsid/go' })).toBe(
-      '// Code generated by pgsid. DO NOT EDIT.\n\npackage settings\n',
-    )
     expect(renderGoVersion('0.4.0', 'github.com/racinette/pgsid/go'))
       .toBe(`// Code generated by pgsid. DO NOT EDIT.
 
@@ -345,24 +327,113 @@ import pgsid "github.com/racinette/pgsid/go"
 
 const _ = pgsid.IsVersion0_4_0
 `)
-    expect(printRustItems(rustSettingsItems({ settings, runtime: ['', 'pgsid'] })))
-      .toBe(`pub const REGEX_CHARACTER_PROFILE: ::pgsid::RegexCharacterProfile = ::pgsid::RegexCharacterProfile::declared(&[0, 64, 0, 65, 1114111, 1], &[65, 97, 65]);
-
-pub const SERVER_ENCODING: ::pgsid::ServerEncoding = ::pgsid::ServerEncoding::SqlAscii;
-
-pub const ARRAY_NULLS: ::pgsid::ArrayNulls = ::pgsid::ArrayNulls::new(false);
-
-pub const TIME_ZONE: ::pgsid::TimeZone = ::pgsid::TimeZone::declared("Europe/Paris");
-
-pub const DATE_STYLE: ::pgsid::DateStyle = ::pgsid::DateStyle::new(::pgsid::DateStyleFormat::Iso, ::pgsid::DateStyleOrder::Dmy);
-
-pub const EXTRA_FLOAT_DIGITS: ::pgsid::ExtraFloatDigits = ::pgsid::ExtraFloatDigits::declared(-15);
-`)
-    expect(rustSettingsItems({ settings: {}, runtime: ['', 'pgsid'] })).toEqual([])
     expect(printRustItems([rustVersionAssertion('0.4.0', ['', 'pgsid'])])).toContain(
       'const _: () = assert!(::pgsid::version_is("0.4.0"), ',
     )
   })
+})
+
+describe('generated code', () => {
+  // How each target's code states a setting's value: by making a value of the setting's type, by a
+  // member of a settings object written out, or by a constant of the type.
+  const names = (of: (field: (typeof settingFields)[number]) => string): string =>
+    settingFields.map(of).join('|')
+  const typescriptNames = names((field) => field.name)
+  const goTypes = names((field) => field.go)
+  const rustTypes = names((field) => field.type)
+  const states: Record<string, RegExp[]> = {
+    ts: [
+      new RegExp(`\\.(?:${typescriptNames})(?:\\.must)?\\(`, 'u'),
+      new RegExp(`\\b(?:${typescriptNames}): ?(?:["'\\d[{-]|true\\b|false\\b)`, 'u'),
+    ],
+    go: [
+      new RegExp(`\\bpgsid\\.(?:MustNew|New)?(?:${goTypes})[({]`, 'u'),
+      new RegExp(`\\b(?:const|var) \\w+ pgsid\\.(?:${goTypes})\\b`, 'u'),
+      new RegExp(`\\b(?:const|var) \\w+ = pgsid\\.(?:${goTypes})\\w*`, 'u'),
+      new RegExp(`\\bpgsid\\.Settings\\{[^}]`, 'u'),
+    ],
+    rs: [
+      new RegExp(`\\bpgsid::(?:${rustTypes})::(?:new|declared|from_str)\\b`, 'u'),
+      new RegExp(`\\b(?:const|static) \\w+: ::pgsid::(?:${rustTypes})\\b`, 'u'),
+      new RegExp(`\\bpgsid::Settings \\{`, 'u'),
+    ],
+  }
+  const stating = (kind: string, line: string): boolean =>
+    (states[kind] ?? []).some((pattern) => pattern.test(line))
+
+  it("states no setting's value in any target, and takes the settings it reads", async () => {
+    // Each way a constant of a setting is written is seen.
+    const example: Required<DeclaredSettings> = {
+      ...(Object.fromEntries(
+        Object.entries(settingMembers).map(([name, members]) => [name, Object.keys(members)[0]]),
+      ) as DeclaredSettings),
+      dateStyle: { format: 'ISO', order: 'MDY' },
+      regexCharacterProfile: { ranges: [0, 0x10ffff, 0], cases: [] },
+      maxIdentifierBytes: 63,
+      arrayNulls: true,
+      quoteAllIdentifiers: false,
+      timeZone: 'UTC',
+      moneyFractionDigits: 2,
+      extraFloatDigits: 1,
+      xpathRecursionLimit: 5000,
+      xpathPowerOfTenBits: ['0000000000000002'],
+    } as Required<DeclaredSettings>
+    for (const field of settingFields) {
+      const value = example[field.name]
+      expect(value, field.name).toBeDefined()
+      expect(
+        {
+          typescript: stating('ts', typescriptSettingValue(field, value, 'settings')),
+          go: stating('go', `const Value pgsid.${field.go} = ${goSettingValue(field, value)}`),
+          rust: stating(
+            'rs',
+            `pub const VALUE: ::pgsid::${field.type} = ${rustSettingValue(field, value)};`,
+          ),
+        },
+        field.name,
+      ).toEqual({ typescript: true, go: true, rust: true })
+    }
+
+    const root = await temporary()
+    await cp(join(repository, 'tests/fixtures/codegen/project'), root, { recursive: true })
+    await placeGoRuntimeIn(root)
+    await writeFile(
+      join(root, 'migrations/999_settings.sql'),
+      `CREATE TABLE public.readings (
+  taken timestamptz NOT NULL CHECK (extract(hour FROM taken) < 23),
+  label text NOT NULL CHECK (label::timestamptz > taken),
+  price money NOT NULL CHECK (price::numeric > 1 AND price::text <> ''),
+  data bytea NOT NULL CHECK (data::text <> 'x'),
+  span interval NOT NULL CHECK (span::text <> 'x'),
+  wave float8 NOT NULL CHECK (sin(wave) < 0.9 AND wave::text <> 'x')
+);
+`,
+    )
+    const update = await buildProject({ baseDirectory: root })
+    expect(update.state.diagnostics).toEqual([])
+    const files = Object.entries(update.state.artifacts).map(([path, { content }]) => ({
+      path: path.slice(root.length + 1),
+      kind: path.slice(path.lastIndexOf('.') + 1),
+      content,
+    }))
+    expect([...new Set(files.map((file) => file.kind))].sort()).toEqual(['go', 'rs', 'ts'])
+    expect(files.filter(({ path }) => /(?:^|\/)settings(?:\/|\.)/u.test(path))).toEqual([])
+    expect(
+      files.flatMap(({ path, kind, content }) =>
+        content.split('\n').flatMap((line) => (stating(kind, line) ? [`${path}: ${line}`] : [])),
+      ),
+    ).toEqual([])
+    // The checks of the table read the time zone, in each target from the settings given.
+    for (const [kind, reading] of [
+      ['ts', /\bsettings\b/u],
+      ['go', /settings pgsid\.Settings\b/u],
+      ['rs', /settings: &::pgsid::Settings\b/u],
+    ] as const)
+      expect(
+        files.some((file) => file.kind === kind && reading.test(file.content)),
+        kind,
+      ).toBe(true)
+  }, 120_000)
 })
 
 describe('collations and unanswered calls in TypeScript', () => {
@@ -735,9 +806,7 @@ describe('the runtime package a project depends on', () => {
     const update = await buildProject({ baseDirectory: root })
     expect(update.state.diagnostics).toEqual([])
     expect(existsSync(join(root, 'generated/go/schema/pgsid/db/version.go'))).toBe(true)
-    expect(existsSync(join(root, 'generated/go/schema/pgsid/settings/settings.go'))).toBe(true)
-    expect(existsSync(join(root, 'generated/rust/schema/pgsid/settings.rs'))).toBe(true)
-    expect(existsSync(join(root, 'generated/typescript/types/schema/pgsid/settings.ts'))).toBe(true)
+    expect(existsSync(join(root, 'generated/typescript/types/schema/pgsid/version.ts'))).toBe(true)
     expect(readFileSync(join(root, 'generated/rust/schema/mod.rs'), 'utf8')).toContain(
       `assert!(::pgsid::version_is("${version}"), `,
     )

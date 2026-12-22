@@ -695,8 +695,7 @@ export function renderRustExpressionModule(
               '',
               `Reads the settings ${settingsReadBy(settings)
                 .map(
-                  (setting) =>
-                    `\`${settingFields.find((item) => item.name === setting)!.rust.toLowerCase()}\``,
+                  (setting) => `\`${settingFields.find((item) => item.name === setting)!.rust}\``,
                 )
                 .join(', ')}.`,
             ]

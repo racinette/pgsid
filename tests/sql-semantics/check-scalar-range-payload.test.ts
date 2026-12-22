@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { go, printGoFile, type GoDeclaration } from '../../src/codegen/go/ast.js'
@@ -176,10 +176,14 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     } finally {
       await shifted.close()
     }
-    const generatedGo = renderGoSchemaArtifacts(
+    const generatedGo = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      nativeByteOrder: 'little',
+    })(
       catalog,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

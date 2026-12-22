@@ -1127,7 +1127,7 @@ expression handled and another not; the suites mostly take one feature at a time
       row's CHECKs, partition keys and partition bounds call. The server checks EXECUTE as it prepares
       a CHECK (ExecInitFunc) and fails every row with 42501 where the role lacks it, but no write is
       meant to run as a role that cannot execute its table's own CHECKs. `sql.codegen.checks.role` is
-      gone, and a config naming it gets the unrecognized-key error; so are the snapshot's EXECUTE
+      gone, and so are the snapshot's EXECUTE
       requirements per CHECK, partition key and bound (pg_roles against has_function_privilege), the
       `execute-privilege` session-state wait and the 42501 plans made from them. CHECK planning
       expands, inlines and computes a function revoked from PUBLIC as any other; queries keep their

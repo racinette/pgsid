@@ -113,8 +113,6 @@ sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # The server encoding the XPath evaluation needs, so the digits are what it waits on.
-    checks: { serverEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
       expressions:
@@ -134,7 +132,8 @@ sql:
   )
   await writeGoModule(root, 'example.com/expression-waits')
   await writeRustCrate(root, 'pgsid-expression-waits')
-  const built = await buildProject({ baseDirectory: root })
+  // The server encoding the XPath evaluation needs, so the digits are what it waits on.
+  const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
   expect(
     built.state.diagnostics.filter(
       (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',

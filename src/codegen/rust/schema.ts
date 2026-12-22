@@ -43,7 +43,7 @@ import {
 } from './type-mapping.js'
 import { rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
-import { rustSettingsItems, rustVersionAssertion } from './settings.js'
+import { rustVersionAssertion } from './version.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import {
   planRustChecks,
@@ -1563,10 +1563,6 @@ export function renderRustSchemaArtifacts(
         const checks = checkPlan.module()
         return {
           ...needs,
-          settings: rustSettingsItems({
-            settings: config?.sql.codegen?.checks ?? {},
-            runtime: rustRuntime,
-          }),
           ...(checks ? { checks: checks.items } : {}),
           ...(parameters.length ? { parameters } : {}),
         }

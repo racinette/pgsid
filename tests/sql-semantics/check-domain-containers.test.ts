@@ -319,7 +319,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { serverEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
       queries:
@@ -333,7 +332,7 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-domain-containers')
   await writeRustCrate(root, 'pgsid-domain-containers')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
   expect(built.state.diagnostics).toEqual([])
   checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
   db = new PGlite()

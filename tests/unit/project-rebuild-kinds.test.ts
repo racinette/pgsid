@@ -144,7 +144,6 @@ const initial: Inputs = {
       typecheck: { plpgsql: false },
       searchPath: ['public'],
       codegen: {
-        checks: { defaultCollation: 'C', timeZone: 'UTC' },
         typescript: {
           mappings: { column: { 'public.items.payload': { jsonSchema: 'Payload' } } },
           jsonSchemas: { types: 'ts/jsonschemas', runtime: 'ts/runtime/jsonschemas' },
@@ -229,17 +228,9 @@ const together = (...changes: readonly Change[]): Change => ({
   apply: (inputs) => changes.reduce((state, change) => change.apply(state), inputs),
 })
 
-const checks = ['sql', 'codegen', 'checks']
 const typescript = ['sql', 'codegen', 'typescript']
 const go = ['sql', 'codegen', 'go']
 const rust = ['sql', 'codegen', 'rust']
-// The binary64 words of 1e-323 through 1e308, which the settings take strictly increasing.
-const powersOfTen = Array.from({ length: 632 }, (_, index) => {
-  const view = new DataView(new ArrayBuffer(8))
-  view.setFloat64(0, Number(`1e${index - 323}`))
-  return view.getBigUint64(0).toString(16).padStart(16, '0')
-})
-
 // Each kind of catalog object added, altered and removed.
 const catalog: Change[] = [
   migration(
@@ -421,31 +412,6 @@ const settings: Change[] = [
   setting(['sql', 'analysis', 'nullability', 'materializedViews', 'overrides'], {
     'public.item_sizes': 'conservative',
   }),
-  setting([...checks, 'defaultCollation'], undefined),
-  setting([...checks, 'defaultCtype'], 'C'),
-  setting([...checks, 'regexCharacterProfile'], { ranges: [0, 0x10ffff, 0], cases: [] }),
-  setting([...checks, 'serverEncoding'], 'UTF8'),
-  setting([...checks, 'nativeByteOrder'], 'little'),
-  setting([...checks, 'maxIdentifierBytes'], 63),
-  setting([...checks, 'trigonometry'], 'fdlibm'),
-  setting([...checks, 'mathLibrary'], 'musl'),
-  setting([...checks, 'arrayNulls'], true),
-  setting([...checks, 'quoteAllIdentifiers'], false),
-  setting([...checks, 'byteaOutput'], 'hex'),
-  setting([...checks, 'timeZoneAbbreviations'], 'Default'),
-  setting([...checks, 'timeZone'], 'Europe/Berlin'),
-  setting([...checks, 'intervalStyle'], 'iso_8601'),
-  setting([...checks, 'dateStyle'], { format: 'SQL', order: 'DMY' }),
-  setting([...checks, 'xmlOption'], 'document'),
-  setting([...checks, 'xmlBinary'], 'hex'),
-  setting([...checks, 'timeLocale'], 'C'),
-  setting([...checks, 'moneyLocale'], 'C'),
-  setting([...checks, 'numericLocale'], 'C'),
-  setting([...checks, 'moneyFractionDigits'], 2),
-  setting([...checks, 'extraFloatDigits'], 1),
-  setting([...checks, 'xpathRecursionLimit'], 5000),
-  setting([...checks, 'xpathPowerOfTenBits'], powersOfTen),
-  setting([...checks, 'clientEncoding'], 'UTF8'),
   setting([...typescript, 'brands'], ['__kind']),
   setting([...typescript, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...typescript, 'jsonSchemas', 'types'], 'ts/schemas'),
@@ -484,7 +450,7 @@ const fields = (...names: readonly string[]): Change =>
   together(...names.map((name) => settings.find((change) => change.name.startsWith(`${name} `))!))
 
 // Changes made together enter the build as one input: the statements of the migrations, the files
-// of queries or expressions, the CHECK settings, one target's settings; and each alters an object
+// of queries or expressions, one target's settings; and each alters an object
 // or a field none of the others does.
 const steps: Step[] = [
   ...[
@@ -516,7 +482,6 @@ const steps: Step[] = [
     fields('sql.searchPath'),
     fields('sql.typecheck.plpgsql'),
     together(...within(['sql', 'analysis'])),
-    ...[0, 7, 14, 21].map((start) => together(...within(checks).slice(start, start + 7))),
     together(...within(typescript)),
     together(...within(go)),
     together(...within(rust)),
@@ -524,10 +489,10 @@ const steps: Step[] = [
   { changes: [named(files, 'a migration rewritten alike')], reaches: false },
   { changes: [named(files, 'an expression rewritten alike')], reaches: false },
   // Two changes in a row, each kept while the next is made.
-  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.checks.timeZone')] },
+  { changes: [together(...history.slice(0, 3)), fields('sql.codegen.go.domains')] },
   { changes: [fields('sql.searchPath'), together(...catalog.slice(9, 13))] },
   { changes: [named(files, 'a query rewritten alike'), named(files, 'a query added')] },
-  { changes: [together(...within(checks).slice(0, 7)), together(...within(typescript))] },
+  { changes: [together(...within(go)), together(...within(typescript))] },
 ]
 
 // The inputs before and after each change of a step, made in a row from the first inputs.

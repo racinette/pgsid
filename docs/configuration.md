@@ -9,7 +9,7 @@ fails loudly. An optional object written with an empty YAML value (`rust:`) is
 `null`, which is also an error; write `rust: {}` instead.
 
 These are the keys that describe the project, and `sql.codegen`, which holds
-the generated targets and the settings CHECK evaluation assumes.
+the generated targets.
 
 ```yaml
 migrations:
@@ -249,8 +249,7 @@ that names no materialized view is an error. Example:
 
 Type: object. Optional.
 
-The generated code. It holds `checks`, the server settings written as
-constants for the application, and one object per target: `typescript`, `go` and
+The generated code. It holds one object per target: `typescript`, `go` and
 `rust`. A target is generated exactly when its object is present, even empty.
 Every file a target generates lies under the output paths its object names. An
 output path may not be empty, nor name the project directory or a directory

@@ -13,7 +13,7 @@ import {
   prepareCheckRust,
   printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
@@ -333,9 +333,9 @@ describe('catalog enum CHECKs', () => {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      schema: { outDir: schema }\n`,
+        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n`,
       )
-      const generated = renderGoSchemaArtifacts(
+      const generated = renderGoSchemaArtifactsUnder({ clientEncoding: 'UTF8' })(
         catalog,
         config,
         {},

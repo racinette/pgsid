@@ -423,7 +423,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8 }
     typescript:
       queries:
         out:
@@ -450,7 +449,10 @@ afterAll(async () => {
 })
 
 it('decides unread numeric, temporal, geometric, json, network and container parameters in TypeScript and Go', async () => {
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
 
   // Import generated TypeScript queries directly and run all cases against live PGlite.

@@ -480,7 +480,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8 }
     go:
       schema: { outDir: generated/go/schema }
       queries:
@@ -501,7 +500,10 @@ afterAll(async () => {
 })
 
 it('checks a Go query writing temporal, geometric, json, range, multirange and array columns before sending', async () => {
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
   await writeFile(join(root, 'generated/go/queries/shapes/column_inputs_test.go'), goTest)
   const result = await promisify(execFile)(

@@ -660,11 +660,6 @@ sql:
   expressions: [expressions/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # The settings of the session tokio-postgres opens on the server.
-    checks:
-      serverEncoding: UTF8
-      maxIdentifierBytes: 63
-      timeZone: UTC
     rust:
       schema: { outDir: src/db }
       queries:

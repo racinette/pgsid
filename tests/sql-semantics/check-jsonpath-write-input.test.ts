@@ -30,7 +30,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { defaultCollation: C, serverEncoding: UTF8 }
     go:
       schema: { outDir: generated/schema }
       queries:
@@ -39,7 +38,10 @@ sql:
 `,
     )
     await writeGoModule(root, 'example.com/pgsid-fixture')
-    const built = await buildProject({ baseDirectory: root })
+    const built = await buildProject({
+      baseDirectory: root,
+      settings: { defaultCollation: 'C', serverEncoding: 'UTF8' },
+    })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(
       join(root, 'generated/queries/paths/jsonpath_input_test.go'),

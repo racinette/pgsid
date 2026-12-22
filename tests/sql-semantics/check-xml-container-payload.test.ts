@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
@@ -44,15 +44,14 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       { executionContext: options, compositeTypeGraph: catalog.compositeTypeGraph },
     )
     const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, clientEncoding: UTF8, xmlOption: content }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
     )
-    const go = renderGoSchemaArtifacts(
-      catalog,
-      config,
-      {},
-      join(root, 'schema'),
-      'xmlpayload/schema',
-    )
+    const go = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      clientEncoding: 'UTF8',
+      xmlOption: 'content',
+    })(catalog, config, {}, join(root, 'schema'), 'xmlpayload/schema')
     expect(go.diagnostics).toEqual([])
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')

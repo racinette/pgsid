@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -518,7 +519,7 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
 })
 
-const run = async (checks: string, cases: readonly Case[], goCases: string) => {
+const run = async (settings: CheckExecutionContext, cases: readonly Case[], goCases: string) => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-parameter-undecided-'))
   roots.push(root)
   await mkdir(join(root, 'queries'))
@@ -531,7 +532,7 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-${checks}    typescript:
+    typescript:
       queries:
         out:
           queries:
@@ -545,7 +546,7 @@ ${checks}    typescript:
 `,
   )
   await writeGoModule(root, 'example.com/pgsid-parameter-undecided')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings })
   expect(built.state.diagnostics).toEqual([])
   const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
   for (const query of new Set(cases.map((item) => item.query)))
@@ -608,9 +609,9 @@ ${checks}    typescript:
 }
 
 it('sends a statement whose earlier parameter it cannot read, under a declared UTF8 client encoding, in TypeScript and Go', async () => {
-  await run('    checks: { clientEncoding: UTF8 }\n', clientUtf8Cases, goClientUtf8Cases)
+  await run({ clientEncoding: 'UTF8' }, clientUtf8Cases, goClientUtf8Cases)
 }, 300_000)
 
 it('sends a statement whose earlier parameter holds a NUL under an undeclared client encoding, in TypeScript and Go', async () => {
-  await run('', undeclaredCases, goUndeclaredCases)
+  await run({}, undeclaredCases, goUndeclaredCases)
 }, 300_000)

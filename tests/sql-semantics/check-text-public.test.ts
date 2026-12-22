@@ -152,8 +152,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # PGlite's session converts text between UTF8 encodings, which text beyond ASCII depends on.
-    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
       queries:
@@ -163,7 +161,11 @@ sql:
             runtime: generated/runtime
 `,
   )
-  const built = await buildProject({ baseDirectory: root })
+  // PGlite's session converts text between UTF8 encodings, which text beyond ASCII depends on.
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote

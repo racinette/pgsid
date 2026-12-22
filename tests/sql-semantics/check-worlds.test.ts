@@ -994,7 +994,7 @@ describe('world CHECK INSERT parity', () => {
       }
     }
     const config = parseConfigString(
-      `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ${JSON.stringify(executionContext)}\n    typescript:\n      schema: { outDir: typescript }\n    go:\n      schema: { outDir: schema }\n`,
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    typescript:\n      schema: { outDir: typescript }\n    go:\n      schema: { outDir: schema }\n',
     )
     const queryCatalog = await buildNullabilityCatalog(catalog, {
       searchPath: config.sql.searchPath,

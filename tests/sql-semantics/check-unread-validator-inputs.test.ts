@@ -101,7 +101,6 @@ beforeAll(async () => {
 sql:
   paths: [queries/*.sql]
   codegen:
-    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
       queries:
@@ -120,7 +119,10 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-unread-inputs')
   await writeRustCrate(join(root, 'rust'), 'pgsid-unread-inputs')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
 
   undeclaredRoot = await mkdtemp(join(tmpdir(), 'pgsid-unread-undeclared-'))
@@ -134,7 +136,6 @@ sql:
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
-    checks: { clientEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
     go:
@@ -145,7 +146,10 @@ sql:
   )
   await writeGoModule(undeclaredRoot, 'example.com/pgsid-unread-undeclared')
   await writeRustCrate(join(undeclaredRoot, 'rust'), 'pgsid-unread-undeclared')
-  const undeclaredBuilt = await buildProject({ baseDirectory: undeclaredRoot })
+  const undeclaredBuilt = await buildProject({
+    baseDirectory: undeclaredRoot,
+    settings: { clientEncoding: 'UTF8' },
+  })
   expect(undeclaredBuilt.state.diagnostics).toEqual([])
 
   db = new PGlite()

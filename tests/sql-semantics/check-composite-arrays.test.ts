@@ -20,7 +20,7 @@ import {
   entryOutcome,
 } from '../support/check-server-results.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
@@ -421,10 +421,10 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
         catalog.domains,
         options,
       ),
-      generatedGo = renderGoSchemaArtifacts(
+      generatedGo = renderGoSchemaArtifactsUnder({ defaultCollation: 'C', serverEncoding: 'UTF8' })(
         catalog,
         parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8}\n    go:\n      schema: {outDir: schema}\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
         ),
         {},
         join(root, 'schema'),

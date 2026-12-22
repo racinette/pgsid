@@ -43,11 +43,11 @@ and shared by every query file routed there, holding only what some module
 calls. The client adapters, the codecs, the parameter readers, the `numeric`
 module and the CHECK evaluator are the `@pgsid/runtime` package's, which every
 module imports and none copies. The project's own translated checks and
-expressions, in `evaluations.ts`, and its settings, in `settings.ts`, live once
-under `<schema outDir>/pgsid/` when a schema output is configured, shared by
-schema, query and expression outputs alike, or under `<runtime>/pgsid/` when
-there is no schema output. The schema output has validators of its own, and a
-queries output needs no schema output.
+expressions, in `evaluations.ts`, and the version of the package it was
+generated for, in `version.ts`, live once under `<schema outDir>/pgsid/` when a
+schema output is configured, shared by schema, query and expression outputs
+alike, or under `<runtime>/pgsid/` when there is no schema output. The schema
+output has validators of its own, and a queries output needs no schema output.
 
 ## Keys
 

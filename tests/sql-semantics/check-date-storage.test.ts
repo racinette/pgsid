@@ -17,7 +17,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
@@ -322,10 +322,17 @@ it('admits projected dates through generated public row adapters and checked rec
       expect(() => evaluate({ d, expected: '', bypass: false })).toThrow(TypeError)
     const goRoot = join(root, 'go')
     await mkdir(goRoot)
-    const generated = renderGoSchemaArtifacts(
+    const generated = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      dateStyle: { format: 'ISO', order: 'MDY' },
+      timeZone: 'UTC',
+      timeZoneAbbreviations: 'Default',
+      maxIdentifierBytes: 63,
+    })(
       c,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, dateStyle: { format: ISO, order: MDY }, timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(goRoot, 'schema'),

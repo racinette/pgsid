@@ -657,7 +657,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     return name
   }
   // A column, element or field of a type sent as text is read through that type's input
-  // function, with the server settings the project declares.
+  // function, with the server settings the caller gives.
   const textConverter = (type: string): string | null => {
     const text = checkRustTextInput(type)
     if (!text) return null

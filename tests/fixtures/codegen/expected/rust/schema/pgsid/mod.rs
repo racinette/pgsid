@@ -6,7 +6,5 @@ pub use ::pgsid::*;
 
 pub mod parameters;
 
-pub mod settings;
-
 #[allow(dead_code, unused_imports, unused_variables, unused_mut, unused_assignments, irrefutable_let_patterns, non_snake_case, non_camel_case_types, clippy::all)]
 pub(super) mod checks;

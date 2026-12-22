@@ -184,18 +184,6 @@ sql:
   paths: [queries/**/*.sql]
   expressions: [expressions/**/*.sql]
   codegen:
-    # The session settings the server runs with, which the queries' values are read under.
-    checks:
-      extraFloatDigits: 1
-      dateStyle: { format: ISO, order: MDY }
-      intervalStyle: postgres
-      timeZone: UTC
-      byteaOutput: hex
-      moneyLocale: C
-      moneyFractionDigits: 2
-      arrayNulls: true
-      clientEncoding: UTF8
-      serverEncoding: UTF8
     typescript:
       queries:
         out:
@@ -211,7 +199,22 @@ sql:
 `,
   )
   await writeGoModule(root, 'example.com/expressions')
-  const built = await buildProject({ baseDirectory: root })
+  // The session settings the server runs with, which the queries' values are read under.
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: {
+      extraFloatDigits: 1,
+      dateStyle: { format: 'ISO', order: 'MDY' },
+      intervalStyle: 'postgres',
+      timeZone: 'UTC',
+      byteaOutput: 'hex',
+      moneyLocale: 'C',
+      moneyFractionDigits: 2,
+      arrayNulls: true,
+      clientEncoding: 'UTF8',
+      serverEncoding: 'UTF8',
+    },
+  })
   expect(
     built.state.diagnostics.filter(
       (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',

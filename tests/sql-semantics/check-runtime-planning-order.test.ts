@@ -97,8 +97,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks:
-      clientEncoding: UTF8
     typescript:
       schema:
         outDir: generated/ts/schema
@@ -120,7 +118,7 @@ sql:
     )
     await writeGoModule(root, 'example.com/runtime-planning-order')
     await writeRustCrate(join(root, 'rust'), 'runtime-planning-order')
-    const built = await buildProject({ baseDirectory: root })
+    const built = await buildProject({ baseDirectory: root, settings: { clientEncoding: 'UTF8' } })
     expect(built.state.diagnostics).toEqual([])
 
     // 1. TypeScript validators and queries.
@@ -452,17 +450,16 @@ CREATE TABLE t_huge_fail (
         `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
-    checks:
-      defaultCollation: C
-      clientEncoding: UTF8
-      serverEncoding: UTF8
     rust:
       schema:
         outDir: rust/src/db
 `,
       )
       await writeRustCrate(join(root, 'rust'), 'runtime-planning-huge')
-      const built = await buildProject({ baseDirectory: root })
+      const built = await buildProject({
+        baseDirectory: root,
+        settings: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+      })
       expect(built.state.diagnostics).toEqual([])
       await writeFile(
         join(root, 'rust/src/main.rs'),

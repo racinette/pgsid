@@ -7,7 +7,6 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { parseConfigString } from '../../src/config/loader.js'
 import {
   runCheckParity,
   type Input,
@@ -29,11 +28,7 @@ it('matches captured money scale casts, rounding, storage bounds, containers and
       await pg.exec(await readFile('tools/check-rust/money-context.sql', 'utf8'))
     ).flatMap((r) => r.rows)[0]!
     expect(captured['moneyFractionDigits']).toBe(2)
-    const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ' +
-        captured['moneyFractionDigits'] +
-        ' }\n',
-    ).sql.codegen!.checks!
+    const context = { moneyFractionDigits: captured['moneyFractionDigits'] as number }
     const numeric = [
       null,
       '0',
@@ -144,7 +139,7 @@ it('matches captured money scale casts, rounding, storage bounds, containers and
       )
     const catalog = await snapshotCatalog(pg),
       profiles = [
-        { name: 'captured', context: config },
+        { name: 'captured', context },
         { name: 'missing', context: {} },
       ]
     const groups = profiles.map((profile) =>

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { customRangeSchema } from './check-custom-range-fixtures.js'
@@ -142,10 +142,15 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     } finally {
       await shifted.close()
     }
-    const go = renderGoSchemaArtifacts(
+    const go = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      clientEncoding: 'UTF8',
+      serverEncoding: 'UTF8',
+      nativeByteOrder: 'little',
+    })(
       catalog,
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8, nativeByteOrder: little}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

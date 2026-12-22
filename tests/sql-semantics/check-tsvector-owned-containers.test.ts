@@ -18,7 +18,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaCheckArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { go, printGoFile } from '../../src/codegen/go/ast.js'
@@ -405,14 +405,18 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
       ),
     )
     const goRoot = join(root, 'public-go'),
-      goBundle = renderGoSchemaCheckArtifacts(
+      goBundle = renderGoSchemaCheckArtifactsUnder({
+        serverEncoding: 'UTF8',
+        defaultCollation: 'C',
+        arrayNulls: true,
+      })(
         [table],
         'checks',
         catalog.domains,
         [],
         catalog,
         parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      serverEncoding: UTF8\n      defaultCollation: C\n      arrayNulls: true\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
         ),
         undefined,
         'tsvector-owned',

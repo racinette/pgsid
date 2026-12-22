@@ -3,27 +3,26 @@ import { dirname, join, sep } from 'node:path'
 import ts from 'typescript'
 import type { Settings } from '../../packages/runtime/src/settings.js'
 import * as runtimeSettings from '../../packages/runtime/src/settings.js'
-import { printRustItems } from '../../src/codegen/rust/ast.js'
-import { rustSettingsItems } from '../../src/codegen/rust/settings.js'
 import { renderGoSchemaCheckArtifacts as renderGo } from '../../src/codegen/go/sql/catalog-checks.js'
 import { renderGoSchemaArtifacts as renderGoSchema } from '../../src/codegen/go/schema.js'
-import { renderGoSettings } from '../../src/codegen/go/settings.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { settingFields } from '../../src/codegen/shared/settings.js'
+import { renderTypescriptSchemaCheckArtifacts as renderTypescript } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { buildProject as build } from '../../src/project-runtime.js'
 import {
   declaredSettings,
-  settingFields,
+  goSettingValue,
+  rustSettingValue,
+  typescriptSettingValue,
   type DeclaredSettings,
-} from '../../src/codegen/shared/settings.js'
-import { renderTypescriptSchemaCheckArtifacts as renderTypescript } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { findConfigPath, loadConfig } from '../../src/config/loader.js'
-import { buildProject as build } from '../../src/project-runtime.js'
+} from './setting-values.js'
 
 // Suites that ask what a check decides under given settings call a project's validators with the
 // row alone. These give the validators the settings a suite declares: each function a project
 // calls that takes settings has them where the caller gives none. Its body, and every setting it
 // passes on, stay as generated.
 
-/** The runtime's settings of the values a project declares. */
+/** The runtime's settings of the values a suite declares. */
 export const settingsOf = (declared: CheckExecutionContext = {}): Settings =>
   Object.fromEntries(
     declaredSettings(plain(declared)).map(({ field, value }) => [
@@ -31,25 +30,19 @@ export const settingsOf = (declared: CheckExecutionContext = {}): Settings =>
       (runtimeSettings as unknown as Record<string, { must: (value: unknown) => unknown }>)[
         field.name
       ]!.must(
-        field.shape.kind === 'words'
+        field.name === 'xpathPowerOfTenBits'
           ? (value as readonly string[]).map((word) => BigInt(`0x${word}`))
           : value,
       ),
     ]),
   )
 
-const plain = ({ rowOrder: _, ...settings }: CheckExecutionContext): DeclaredSettings =>
-  settings as DeclaredSettings
+const plain = ({ rowOrder: _, ...settings }: CheckExecutionContext): DeclaredSettings => settings
 
 const typescriptValue = (declared: CheckExecutionContext): string =>
   `{ ${declaredSettings(plain(declared))
     .map(
-      ({ field, value }) =>
-        `${field.name}: _declared.${field.name}.must(${
-          field.shape.kind === 'words'
-            ? `[${(value as readonly string[]).map((word) => `0x${word}n`).join(', ')}]`
-            : JSON.stringify(value)
-        })`,
+      ({ field, value }) => `${field.name}: ${typescriptSettingValue(field, value, '_declared')}`,
     )
     .join(', ')} }`
 
@@ -151,24 +144,14 @@ const _declaredSettings: _DeclaredSettings = ${typescriptValue(declared)}
   )
 }
 
-/** The settings as a Go expression, and the declarations it names. */
-export const goDeclared = (
-  declared: CheckExecutionContext,
-): { value: string; functions: string } => {
-  const settings = plain(declared)
-  const source = renderGoSettings({ settings, runtime: 'pgsid' })
-  const functions = source
-    .slice(source.search(/^(?:const|func) /mu))
-    .replace(/^(const|func) (\w+)/gmu, '$1 declared$2')
-  const fields = declaredSettings(settings).map(({ field }) => {
-    const made = new RegExp(`^func ${field.go}\\(`, 'mu').test(source)
-    return `${field.go}: pgsid.Null[pgsid.${field.go}]{V: declared${field.go}${made ? '()' : ''}, Valid: true}`
-  })
-  return {
-    value: `pgsid.Settings{${fields.join(', ')}}`,
-    functions: fields.length ? functions : '',
-  }
-}
+/** The settings as a Go expression. */
+export const goDeclared = (declared: CheckExecutionContext): string =>
+  `pgsid.Settings{${declaredSettings(plain(declared))
+    .map(
+      ({ field, value }) =>
+        `${field.go}: pgsid.Null[pgsid.${field.go}]{V: ${goSettingValue(field, value)}, Valid: true}`,
+    )
+    .join(', ')}}`
 
 const goValidators = (source: string): string[] =>
   [...source.matchAll(/^func ((?:validate|evaluate)\w+)\(settings pgsid\.Settings/gimu)].map(
@@ -192,7 +175,6 @@ export function declareGo(
 ): string {
   if (!names.length) return source
   const named = `\\b(${names.join('|')})\\(`
-  const { value, functions } = goDeclared(declared)
   const given = source
     .replace(
       new RegExp(`^(func ${named}settings pgsid\\.Settings.*\\{)$`, 'gmu'),
@@ -201,9 +183,8 @@ export function declareGo(
     .replace(new RegExp(`${named}(?:q\\.)?settings(?: pgsid\\.Settings)?(?:, )?`, 'gu'), '$1(')
   return given.includes('declaredSettings()')
     ? `${given}
-func declaredSettings() pgsid.Settings { return ${value} }
-
-${functions}`
+func declaredSettings() pgsid.Settings { return ${goDeclared(declared)} }
+`
     : given
 }
 
@@ -219,16 +200,14 @@ export const _declaredSettings: _DeclaredSettings = ${typescriptValue(declared)}
 
 // The query package's constructor, over what a suite sends queries through, with the settings
 // declared.
-const declareGoQueries = (source: string, declared: CheckExecutionContext): string => {
-  const { value, functions } = goDeclared(declared)
-  return `${source
+const declareGoQueries = (source: string, declared: CheckExecutionContext): string =>
+  source
     .replace('import (', 'import (\n\t"example.com/pgsidtest"')
     .replace(
       /^func New\(conn \*pgsid\.Connection\) \*Queries \{$/mu,
-      `func New(db pgsid.DBTX) *Queries {\n\tconn := pgsidtest.Connection(db, ${value})`,
-    )}
-${functions}`
-}
+      () =>
+        `func New(db pgsid.DBTX) *Queries {\n\tconn := pgsidtest.Connection(db, ${goDeclared(declared)})`,
+    )
 
 /** A Rust schema module whose public functions use the declared settings in place of a parameter. */
 const declareRust = (source: string, module: string): string =>
@@ -243,15 +222,13 @@ const declareRust = (source: string, module: string): string =>
 
 /** The Rust function that gives the settings. */
 export const rustDeclaration = (declared: CheckExecutionContext): string => {
-  const items = rustSettingsItems({ settings: plain(declared), runtime: ['', 'pgsid'] })
   const fields = declaredSettings(plain(declared)).map(
-    ({ field }) => `${field.rust.toLowerCase()}: Some(${field.rust})`,
+    ({ field, value }) => `${field.rust}: Some(${rustSettingValue(field, value)})`,
   )
   return `
 pub fn declared_settings() -> &'static ::pgsid::Settings {
     static DECLARED: ::std::sync::OnceLock<::pgsid::Settings> = ::std::sync::OnceLock::new();
     DECLARED.get_or_init(|| {
-        ${printRustItems(items)}
         ::pgsid::Settings { ${fields.join(', ')}${fields.length === settingFields.length ? ', strict: false' : `${fields.length ? ', ' : ''}..::core::default::Default::default()`} }
     })
 }
@@ -285,45 +262,46 @@ export function renderTypescriptSchemaCheckArtifacts(
   }) as typeof artifacts
 }
 
-/** The Go checks of a schema, whose validators have the settings the configuration declares. */
-export function renderGoSchemaCheckArtifacts(
-  ...args: Parameters<typeof renderGo>
-): ReturnType<typeof renderGo> {
-  const artifacts = renderGo(...args)
-  return Object.create(artifacts, {
-    checks: {
-      value: declareGo(artifacts.checks, args[5].sql.codegen?.checks ?? {}),
-      enumerable: true,
-    },
-  }) as typeof artifacts
-}
-
-/** The Go schema packages, whose validators have the settings the configuration declares. */
-export function renderGoSchemaArtifacts(
-  ...args: Parameters<typeof renderGoSchema>
-): ReturnType<typeof renderGoSchema> {
-  const { artifacts, ...rest } = renderGoSchema(...args)
-  const validators = artifacts.flatMap(({ content }) => goValidators(content))
-  return {
-    ...rest,
-    artifacts: artifacts.map((artifact) => ({
-      ...artifact,
-      content: declareGo(artifact.content, args[1].sql.codegen?.checks ?? {}, validators),
-    })),
+/** The Go checks of a schema, whose validators have the settings declared. */
+export const renderGoSchemaCheckArtifactsUnder =
+  (declared: CheckExecutionContext) =>
+  (...args: Parameters<typeof renderGo>): ReturnType<typeof renderGo> => {
+    const artifacts = renderGo(...args)
+    return Object.create(artifacts, {
+      checks: { value: declareGo(artifacts.checks, declared), enumerable: true },
+    }) as typeof artifacts
   }
-}
+export const renderGoSchemaCheckArtifacts = renderGoSchemaCheckArtifactsUnder({})
+
+/** The Go schema packages, whose validators have the settings declared. */
+export const renderGoSchemaArtifactsUnder =
+  (declared: CheckExecutionContext) =>
+  (...args: Parameters<typeof renderGoSchema>): ReturnType<typeof renderGoSchema> => {
+    const { artifacts, ...rest } = renderGoSchema(...args)
+    const validators = artifacts.flatMap(({ content }) => goValidators(content))
+    return {
+      ...rest,
+      artifacts: artifacts.map((artifact) => ({
+        ...artifact,
+        content: declareGo(artifact.content, declared, validators),
+      })),
+    }
+  }
+export const renderGoSchemaArtifacts = renderGoSchemaArtifactsUnder({})
 
 /**
  * Builds a project and gives its validators, and the Go constructor of its queries, the settings
- * its configuration declares.
+ * a suite evaluates under. A setting not given is not known.
  */
-export async function buildProject(
-  ...args: Parameters<typeof build>
-): Promise<Awaited<ReturnType<typeof build>>> {
-  const update = await build(...args)
-  const root = args[0]?.baseDirectory ?? dirname(args[0]!.configPath!)
-  const config = loadConfig({ configPath: args[0]?.configPath ?? findConfigPath(root) })
-  await declareGenerated(root, config.sql.codegen?.checks ?? {})
+export async function buildProject({
+  settings = {},
+  ...options
+}: NonNullable<Parameters<typeof build>[0]> & {
+  readonly baseDirectory: string
+  readonly settings?: CheckExecutionContext | undefined
+}): Promise<Awaited<ReturnType<typeof build>>> {
+  const update = await build(options)
+  await declareGenerated(options.baseDirectory, settings)
   return update
 }
 

@@ -87,7 +87,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { clientEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema, zod: true }
       queries:
@@ -109,7 +108,7 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-check-failure-order')
   await writeRustCrate(join(root, 'rust'), 'pgsid-check-failure-order')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { clientEncoding: 'UTF8' } })
   expect(built.state.diagnostics).toEqual([])
   db = new PGlite()
   await db.exec(schema)

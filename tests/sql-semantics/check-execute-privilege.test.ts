@@ -64,7 +64,6 @@ beforeAll(async () => {
     `migrations: [{ tool: sql, paths: [schema.sql] }]
 sql:
   codegen:
-    checks: { clientEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
     go:
@@ -75,7 +74,7 @@ sql:
   )
   await writeGoModule(root, 'example.com/pgsid-check-execute-privilege')
   await writeRustCrate(join(root, 'rust'), 'pgsid-check-execute-privilege')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings: { clientEncoding: 'UTF8' } })
   expect(built.state.diagnostics).toEqual([])
   db = new PGlite()
   await db.exec(schema)

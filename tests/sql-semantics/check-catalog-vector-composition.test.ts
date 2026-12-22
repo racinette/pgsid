@@ -18,7 +18,7 @@ import {
 import type { CompositeInputPayload } from '../../tools/check-rust/composite-input.js'
 import { decodeCatalogVector, type CatalogVectorInput } from './check-catalog-vector-fixtures.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { type CheckResult, entryOutcome, resultCode } from '../support/check-server-results.js'
@@ -298,10 +298,14 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
       catalog.domains,
       options,
     )
-    const rendered = renderGoSchemaArtifacts(
+    const rendered = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      arrayNulls: true,
+    })(
       { ...catalog, tables: [table] },
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: {defaultCollation: C, serverEncoding: UTF8, arrayNulls: true}\n    go:\n      schema: {outDir: schema}\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: {outDir: schema}\n',
       ),
       {},
       join(root, 'schema'),

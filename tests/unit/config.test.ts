@@ -2,189 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { findConfigPath, parseConfigString } from '../../src/config/loader.js'
 
 describe('config schema', () => {
-  it('requires an explicit supported CHECK execution contract without assuming database defaults', () => {
-    const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8 }\n',
-    )
-    expect(config.sql.codegen?.checks).toEqual({ defaultCollation: 'C', serverEncoding: 'UTF8' })
-    expect(
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { trigonometry: fdlibm }\n',
-      ).sql.codegen?.checks,
-    ).toEqual({ trigonometry: 'fdlibm' })
-    expect(
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeLocale: C }\n',
-      ).sql.codegen?.checks,
-    ).toEqual({ timeLocale: 'C' })
-    for (const checks of ['{ moneyLocale: C }', '{ moneyLocale: C, moneyFractionDigits: 2 }'])
-      expect(
-        parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
-            checks +
-            '\n',
-        ).sql.codegen?.checks?.moneyLocale,
-      ).toBe('C')
-    for (const moneyFractionDigits of [0, 1, 2, 10])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { moneyFractionDigits: ${moneyFractionDigits} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ moneyFractionDigits })
-    for (const format of ['ISO', 'SQL', 'Postgres', 'German'])
-      for (const order of ['MDY', 'DMY', 'YMD'])
-        expect(
-          parseConfigString(
-            `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { dateStyle: { format: ${format}, order: ${order} } }\n`,
-          ).sql.codegen?.checks,
-        ).toEqual({ dateStyle: { format, order } })
-    for (const intervalStyle of ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { intervalStyle: ${intervalStyle} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ intervalStyle })
-    for (const timeZone of ['UTC', 'America/New_York', '<+02>-02'])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZone: '${timeZone}' }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ timeZone })
-    expect(
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { timeZoneAbbreviations: Default }\n',
-      ).sql.codegen?.checks,
-    ).toEqual({ timeZoneAbbreviations: 'Default' })
-    for (const byteaOutput of ['hex', 'escape'])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { byteaOutput: ${byteaOutput} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ byteaOutput })
-    for (const quoteAllIdentifiers of [false, true])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { quoteAllIdentifiers: ${quoteAllIdentifiers} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ quoteAllIdentifiers })
-    for (const extraFloatDigits of [-15, -1, 0, 1, 3])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { extraFloatDigits: ${extraFloatDigits}, xpathRecursionLimit: 5000 }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ extraFloatDigits, xpathRecursionLimit: 5000 })
-    for (const nativeByteOrder of ['little', 'big'])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { nativeByteOrder: ${nativeByteOrder} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ nativeByteOrder })
-    for (const maxIdentifierBytes of [0, 1, 63, 2147483647])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: ${maxIdentifierBytes} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ maxIdentifierBytes })
-    for (const arrayNulls of [true, false])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { arrayNulls: ${arrayNulls} }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ arrayNulls })
-    for (const defaultCtype of ['C', 'C.UTF-8'])
-      expect(
-        parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, defaultCtype: ${defaultCtype}, serverEncoding: UTF8 }\n`,
-        ).sql.codegen?.checks,
-      ).toEqual({ defaultCollation: 'C', defaultCtype, serverEncoding: 'UTF8' })
-    expect(
-      parseConfigString('migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen: {}\n')
-        .sql.codegen?.checks,
-    ).toBeUndefined()
-    for (const checks of [
-      '{ defaultCollation: default }',
-      '{ defaultCollation: en_US }',
-      '{ serverEncoding: WIN1252 }',
-      '{ defaultCtype: en_US.UTF-8 }',
-      '{ unknown: C }',
-      '{ arrayNulls: on }',
-      '{ arrayNulls: unknown }',
-      '{ quoteAllIdentifiers: 0 }',
-      '{ byteaOutput: base64 }',
-      '{ dateStyle: ISO }',
-      '{ timeZone: "" }',
-      '{ timeZone: 0 }',
-      '{ timeZone: true }',
-      '{ timeZoneAbbreviations: Australia }',
-      '{ timeZoneAbbreviations: true }',
-      '{ intervalStyle: default }',
-      '{ intervalStyle: POSTGRES }',
-      '{ intervalStyle: 0 }',
-      '{ dateStyle: { format: ISO } }',
-      '{ dateStyle: { format: iso, order: MDY } }',
-      '{ dateStyle: { format: ISO, order: default } }',
-      '{ byteaOutput: true }',
-      '{ byteaOutput: HEX }',
-      '{ quoteAllIdentifiers: \"false\" }',
-      '{ maxIdentifierBytes: -1 }',
-      '{ maxIdentifierBytes: 1.5 }',
-      '{ maxIdentifierBytes: 2147483648 }',
-      '{ maxIdentifierBytes: "63" }',
-      '{ nativeByteOrder: native }',
-      '{ nativeByteOrder: LE }',
-      '{ trigonometry: native }',
-      '{ trigonometry: glibc }',
-      '{ timeLocale: en_US }',
-      '{ moneyLocale: en_US }',
-      '{ moneyLocale: C, moneyFractionDigits: 0 }',
-      '{ moneyLocale: C, moneyFractionDigits: 10 }',
-      '{ moneyFractionDigits: -1 }',
-      '{ moneyFractionDigits: 11 }',
-      '{ moneyFractionDigits: 1.5 }',
-      '{ moneyFractionDigits: "2" }',
-      '{ extraFloatDigits: -16 }',
-      '{ extraFloatDigits: 4 }',
-      '{ extraFloatDigits: 1.5 }',
-      '{ xpathRecursionLimit: 0 }',
-      '{ xpathRecursionLimit: -1 }',
-      '{ xpathRecursionLimit: 2147483648 }',
-    ])
-      expect(() =>
-        parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
-            checks +
-            '\n',
-        ),
-      ).toThrow()
-  })
-
-  it('validates explicit character profiles without supplying default Unicode facts', () => {
-    const parse = (profile: unknown) =>
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ' +
-          JSON.stringify({ regexCharacterProfile: profile }) +
-          '\n',
-      ).sql.codegen!.checks!
-    const profile = { ranges: [0, 96, 0, 97, 97, 2, 98, 1114111, 0], cases: [97, 97, 65] }
-    expect(parse(profile)).toEqual({ regexCharacterProfile: profile })
-    for (const invalid of [
-      null,
-      {},
-      { ranges: [], cases: [] },
-      { ranges: [0], cases: [] },
-      { ranges: [1, 1114111, 0], cases: [] },
-      { ranges: [0, 100, 0, 100, 1114111, 0], cases: [] },
-      { ranges: [0, 1114111, 16384], cases: [] },
-      { ranges: [0, 1114111, 0], cases: [97] },
-      { ranges: [0, 1114111, 0], cases: [97, 97, 65, 65, 97, 65] },
-      { ranges: [0, 1114111, 0], cases: [1114112, 0, 0] },
-      { ranges: [0, 1114111, 0], cases: [-1, 0, 0] },
-      { ranges: [0, 1114111, 0], cases: [97, 0.5, 0] },
-      { ...profile, provider: 'host' },
-    ])
-      expect(() => parse(invalid)).toThrow()
-  })
-
   it('parses a minimal config with defaults', () => {
     const cfg = parseConfigString(`
       migrations: [{ tool: sql, paths: [migrations/*.up.sql] }]
@@ -427,6 +244,24 @@ describe('config schema', () => {
     expect(parse).not.toThrow(/Unrecognized/u)
   })
 
+  it.each(['{ defaultCollation: C, timeZone: UTC }', '{ role: writer }', '{}', ''])(
+    'refuses the removed section of settings, saying where they come from: checks: %s',
+    (checks) => {
+      const parse = (): unknown =>
+        parseConfigString(`
+      migrations: [{ tool: sql, paths: [schema.sql] }]
+      sql:
+        codegen:
+          checks: ${checks}
+          go: {}
+    `)
+      expect(parse).toThrow(
+        'Invalid config in <string>:\n  at sql.codegen.checks: The checks section is removed: generated code states no server or session setting. A connection asks the server for its settings, and validators and expression functions take them as their Settings argument; delete the section, and give a value the server cannot report in the Settings the connection is made with',
+      )
+      expect(parse).not.toThrow(/Unrecognized/u)
+    },
+  )
+
   it('still reports a key it does not know beside a removed one', () => {
     expect(() =>
       parseConfigString(`
@@ -499,19 +334,6 @@ describe('config schema', () => {
               ${option}
       `),
     ).toThrow(`at ${path}: Unrecognized key(s) in object: '${key}'`)
-  })
-
-  // pgsid assumes the role writing a row may execute every function its CHECKs call, so no
-  // setting names that role.
-  it('rejects checks.role', () => {
-    expect(() =>
-      parseConfigString(`
-        migrations: [{ tool: sql, paths: [schema.sql] }]
-        sql:
-          codegen:
-            checks: { clientEncoding: UTF8, role: writer }
-      `),
-    ).toThrow("at sql.codegen.checks: Unrecognized key(s) in object: 'role'")
   })
 
   it('rejects obsolete and unknown options instead of silently stripping them', () => {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { parseConfigString } from '../../src/config/loader.js'
+import * as settings from '../../packages/runtime/src/settings.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
   runCheckParity,
@@ -34,33 +34,38 @@ it('admits captured native XPath decimal powers through settings without assumin
       (await pg.query<{ value: string }>("SELECT current_setting('extra_float_digits')value"))
         .rows[0]!.value,
     ).toBe('-7')
-    const config = (bits: unknown) =>
-      parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      defaultCollation: C\n      serverEncoding: UTF8\n      extraFloatDigits: 1\n      xpathRecursionLimit: 5000\n      xpathPowerOfTenBits: ' +
-          JSON.stringify(bits) +
-          '\n',
-      ).sql.codegen!.checks!
-    const context = config(words.map((w) => w.toUpperCase()))
-    expect(context.xpathPowerOfTenBits).toEqual(words)
+    const under = (xpathPowerOfTenBits: readonly string[]) =>
+      ({
+        defaultCollation: 'C',
+        serverEncoding: 'UTF8',
+        extraFloatDigits: 1,
+        xpathRecursionLimit: 5000,
+        xpathPowerOfTenBits,
+      }) as const
+    const context = under(words)
+    // The runtime's constructor of the setting takes the words captured, and no other list.
+    const powers = (bits: readonly string[]) => bits.map((word) => BigInt(`0x${word}`))
+    expect(settings.xpathPowerOfTenBits.must(powers(words)).value).toEqual(powers(words))
     const invalid: unknown[] = [
       [],
-      words.slice(1),
-      [...words, '3ff0000000000000'],
+      powers(words.slice(1)),
+      powers([...words, '3ff0000000000000']),
       null,
       'pglite',
-      words.map((w, i) => (i === 0 ? 'not-hexadecimal!' : w)),
-      words.map((w, i) => (i === 0 ? '0000000000000000' : w)),
-      words.map((w, i) => (i === 631 ? '7ff0000000000000' : w)),
-      words.map((w, i) => (i === 631 ? '7ff8000000000000' : w)),
-      words.map((w, i) => (i === 100 ? words[99]! : w)),
+      words,
+      powers(words.map((w, i) => (i === 0 ? '0000000000000000' : w))),
+      powers(words.map((w, i) => (i === 631 ? '7ff0000000000000' : w))),
+      powers(words.map((w, i) => (i === 631 ? '7ff8000000000000' : w))),
+      powers(words.map((w, i) => (i === 100 ? words[99]! : w))),
     ]
-    for (const value of invalid) expect(() => config(value)).toThrow()
+    for (const value of invalid)
+      expect(settings.xpathPowerOfTenBits(value as bigint[])).toMatchObject({ ok: false })
     const alternate = [...words]
     alternate[346] = (BigInt('0x' + alternate[346]!) + 1n).toString(16).padStart(16, '0')
-    expect(config(alternate).xpathPowerOfTenBits).toEqual(alternate)
+    expect(settings.xpathPowerOfTenBits(powers(alternate))).toMatchObject({ ok: true })
     const alternateSmall = [...words]
     alternateSmall[324] = (BigInt('0x' + alternateSmall[324]!) + 1n).toString(16).padStart(16, '0')
-    expect(config(alternateSmall).xpathPowerOfTenBits).toEqual(alternateSmall)
+    expect(settings.xpathPowerOfTenBits(powers(alternateSmall))).toMatchObject({ ok: true })
     await pg.exec('SET extra_float_digits=1')
     const operations = {
         bits: "encode(float8send((xpath(p,v))[1]::text::float8),'hex')",
@@ -87,8 +92,8 @@ it('admits captured native XPath decimal powers through settings without assumin
     const profiles = [
       { name: 'captured', context },
       { name: 'absent', context: absent },
-      { name: 'alternate', context: config(alternate) },
-      { name: 'alternate_small', context: config(alternateSmall) },
+      { name: 'alternate', context: under(alternate) },
+      { name: 'alternate_small', context: under(alternateSmall) },
     ]
     const groups = profiles.map((profile) =>
       prepareCheckRustGroup(

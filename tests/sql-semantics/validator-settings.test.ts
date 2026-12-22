@@ -146,7 +146,6 @@ export const evaluated = (settings: Settings) => [
 }, 120_000)
 
 it('take the settings only where a check reads one, in Go', async () => {
-  const { value, functions } = goDeclared(known)
   await writeFile(
     join(root, 'main.go'),
     `package main
@@ -158,8 +157,6 @@ import (
 	db "example.com/validators/generated/go/schema/public"
 	pgsid "github.com/racinette/pgsid/go"
 )
-
-${functions}
 
 func validated(settings pgsid.Settings) []string {
 	number, text := pgsid.KnownCheckValue[int32], pgsid.KnownCheckValue[string]
@@ -197,7 +194,7 @@ func main() {
 	var none pgsid.Settings
 	json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"unknown": validated(none),
-		"known": validated(${value}),
+		"known": validated(${goDeclared(known)}),
 		"evaluated": []int{
 			count(db.EvaluatePublicPositiveDomainChecks(db.PublicPositiveCheckInput{})),
 			count(db.EvaluatePublicLateDomainChecks(none, db.PublicLateCheckInput{})),

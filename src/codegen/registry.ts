@@ -26,11 +26,7 @@ export function createCodegenTargets(
   // Everything a target's output depends on but the analyzed queries: a CHECK or a query may reach
   // any object of the catalog, such as a routine whose body is inlined, and what its names mean
   // turns on the search path.
-  const common = [
-    config.sql.codegen?.checks ?? null,
-    config.sql.searchPath,
-    options.catalog ? hash(stableJson(options.catalog)) : null,
-  ]
+  const common = [config.sql.searchPath, options.catalog ? hash(stableJson(options.catalog)) : null]
   const key = (...own: readonly unknown[]): string => hash(stableJson([...common, ...own]))
   const targets = [
     createTypescriptCodegenTarget(config, schemas, {

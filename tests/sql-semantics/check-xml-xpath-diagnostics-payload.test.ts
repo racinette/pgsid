@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
@@ -49,15 +49,13 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       { executionContext: options },
     )
     const config = parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, xpathRecursionLimit: 5000 }\n    go:\n      schema: { outDir: schema }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
     )
-    const go = renderGoSchemaArtifacts(
-      catalog,
-      config,
-      {},
-      join(root, 'schema'),
-      'xpathreason/schema',
-    )
+    const go = renderGoSchemaArtifactsUnder({
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      xpathRecursionLimit: 5000,
+    })(catalog, config, {}, join(root, 'schema'), 'xpathreason/schema')
     expect(go.diagnostics).toEqual([])
     const tsCalls = [...ts.checks.matchAll(/\b_checkRust\.(evaluateCheck\w+)\s*\(/gu)]
     const goCalls = go.artifacts.flatMap((artifact) => [

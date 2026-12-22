@@ -110,11 +110,10 @@ it('gives the evaluator each setting as the generator does, in Go', async () => 
     await writeGoModule(root, 'example.com/arguments')
     const runtime = 'github.com/racinette/pgsid/go'
     for (const [index, context] of contexts.entries()) {
-      const { value, functions } = goDeclared(context)
       await mkdir(join(root, `s${index}`))
       await writeFile(
         join(root, `s${index}/settings.go`),
-        `package s${index}\n\nimport pgsid "${runtime}"\n\nfunc Settings() pgsid.Settings { return ${value} }\n\n${functions}`,
+        `package s${index}\n\nimport pgsid "${runtime}"\n\nfunc Settings() pgsid.Settings { return ${goDeclared(context)} }\n`,
       )
     }
     await writeFile(

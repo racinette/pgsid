@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
@@ -52,20 +52,6 @@ type Evaluation = {
   result: CheckResult
 }
 
-it('accepts UTF8, SQL_ASCII and LATIN1 in config and rejects unknown server encodings', () => {
-  for (const encoding of ['UTF8', 'SQL_ASCII', 'LATIN1'] as const) {
-    const config = parseConfigString(
-      `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      serverEncoding: ${encoding}\n`,
-    )
-    expect(config.sql.codegen?.checks?.serverEncoding).toBe(encoding)
-  }
-  expect(() =>
-    parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks:\n      serverEncoding: WIN1252\n',
-    ),
-  ).toThrow()
-})
-
 it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
   const pg = await PGlite.create()
   const root = await mkdtemp(join(tmpdir(), 'pgsid-server-encodings-'))
@@ -109,13 +95,10 @@ it('handles SQL_ASCII and LATIN1 in TypeScript and Go validators', async () => {
         await writeFile(path, artifact.content)
       }
 
-      const entries = Object.entries(context)
-        .map(([key, value]) => `${key}: ${value}`)
-        .join(', ')
-      const go = renderGoSchemaArtifacts(
+      const go = renderGoSchemaArtifactsUnder(context)(
         { ...catalog, tables },
         parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: ${label} }\n`,
         ),
         {},
         join(root, 'go', label),
@@ -308,10 +291,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks:
-      defaultCollation: C
-      clientEncoding: UTF8
-      serverEncoding: ${encoding}
     typescript:
       queries:
         out:
@@ -327,7 +306,10 @@ sql:
 `,
       )
       await writeGoModule(proj, `encquery/${encoding.toLowerCase()}`)
-      const built = await buildProject({ baseDirectory: proj })
+      const built = await buildProject({
+        baseDirectory: proj,
+        settings: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: encoding },
+      })
       expect(built.state.diagnostics).toEqual([])
     }
 
@@ -488,9 +470,12 @@ it.skipIf(!cargoAvailable)(
         await writeFile(join(root, 'schema.sql'), validatorSchema)
         await writeFile(
           join(root, 'pgsid.yaml'),
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: ${encoding} }\n    rust:\n      schema: { outDir: src/db }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n`,
         )
-        const built = await buildProject({ baseDirectory: root })
+        const built = await buildProject({
+          baseDirectory: root,
+          settings: { defaultCollation: 'C', serverEncoding: encoding },
+        })
         expect(built.state.diagnostics).toEqual([])
         await writeFile(
           join(root, 'src', 'main.rs'),

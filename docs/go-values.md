@@ -6,10 +6,10 @@ holds the generated code requires the runtime module at the generator's own
 version: generation refuses a go.mod that does not require it, or requires
 another version, and generated code compiles against no other version. What a
 project declares itself is generated into a package of its own beside the
-schema, or beside the query support package when no schema is generated: its
-declared settings, the error type of each SQLSTATE an expression names, each
-expression's set of failures, and, without a schema output, the enums and
-composites its files name.
+schema, or beside the query support package when no schema is generated: the
+error type of each SQLSTATE an expression names, each expression's set of
+failures, and, without a schema output, the enums and composites its files
+name.
 
 ## Temporal values
 

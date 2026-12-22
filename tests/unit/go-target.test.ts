@@ -280,7 +280,6 @@ describe('Go codegen target', () => {
       '/workspace/internal/queries/pgsid/pgx/array.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
-      '/workspace/internal/queries/pgsid/settings/settings.go',
     ])
     expect(
       support.artifacts.find(
@@ -323,7 +322,6 @@ describe('Go codegen target', () => {
       '/workspace/internal/queries/pgsid/pgx/array.go',
       '/workspace/internal/queries/jsonschemas/payload.go',
       '/workspace/internal/queries/pgsid/db/version.go',
-      '/workspace/internal/queries/pgsid/settings/settings.go',
     ])
     expect(
       target.renderQueries([], target.routeQuery('queries/jsonschemas.sql')!).diagnostics,

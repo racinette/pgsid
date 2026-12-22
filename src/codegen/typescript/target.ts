@@ -22,7 +22,7 @@ import {
 } from './query.js'
 import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
-import { renderTypescriptSettings } from './settings.js'
+import { renderTypescriptVersion } from './version.js'
 import { typescriptEvaluationsModule, typescriptRuntimePackage } from './runtime-package.js'
 import { generatorVersion } from '../shared/generator-version.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
@@ -473,15 +473,14 @@ export function createTypescriptCodegenTarget(
         if (shared) artifacts.push({ kind: 'runtime', path: checksPath, content: shared.source })
       }
       const parses = options.catalog ? checkRustParses(options.catalog) : undefined
-      // The settings module goes where the evaluations do.
-      const settings = renderTypescriptSettings({
+      // The version module goes where the evaluations do.
+      const version = renderTypescriptVersion({
         version: generatorVersion(),
-        settings: config.sql.codegen?.checks ?? {},
         runtime: typescriptRuntimePackage,
       })
       for (const [evalRoot, group] of evaluatorGroups) {
         const support = supportDirectory(evalRoot)
-        artifacts.push({ kind: group.kind, path: join(support, 'settings.ts'), content: settings })
+        artifacts.push({ kind: group.kind, path: join(support, 'version.ts'), content: version })
         // One module for the root's evaluations, keeping what its files call.
         if (group.parts.length)
           artifacts.push({

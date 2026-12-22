@@ -7,7 +7,6 @@ import { configSchema } from '../../src/config/schema.js'
 // facts after it. A map's own keys are written `<name>`, an array's elements `[]`.
 const references = [
   'docs/configuration.md',
-  'docs/configuration-checks.md',
   'docs/configuration-typescript.md',
   'docs/configuration-go.md',
   'docs/configuration-go-mappings.md',

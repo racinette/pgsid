@@ -10,7 +10,7 @@ import pg from 'pg'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../support/declared-settings.js'
@@ -203,10 +203,10 @@ it('gives the server message for a refused text in TypeScript', async () => {
 it('gives the server message for refused bytes in Go', async () => {
   const tables = catalog.tables.filter((table) => table.name === 'refused')
   const directory = join(root, 'go')
-  const go = renderGoSchemaArtifacts(
+  const go = renderGoSchemaArtifactsUnder({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' })(
     { ...catalog, tables },
     parseConfigString(
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go:\n      schema: { outDir: refused }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: refused }\n',
     ),
     {},
     join(directory, 'refused'),
@@ -293,9 +293,9 @@ it.skipIf(!cargoAvailable)(
     await writeFile(join(crate, 'schema.sql'), schema)
     await writeFile(
       join(crate, 'pgsid.yaml'),
-      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
+      'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
     )
-    const built = await buildProject({ baseDirectory: crate })
+    const built = await buildProject({ baseDirectory: crate, settings: { serverEncoding: 'UTF8' } })
     expect(built.state.diagnostics).toEqual([])
     const rustBytes = (buffer: Buffer) =>
       `String::from_utf8(vec![${[...buffer].join(', ')}]).unwrap()`

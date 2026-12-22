@@ -27,7 +27,6 @@ const initial: Inputs = {
         typecheck: { plpgsql: false }
         searchPath: [public]
         codegen:
-          checks: { defaultCollation: C }
           typescript:
             queries:
               out: { queries: { types: generated/types, runtime: generated/runtime } }
@@ -79,7 +78,6 @@ describe('a project built again after its inputs change', () => {
     ['an enum gains a label', 'migration', "('open', 'done')", "('open', 'done', 'lost')"],
     ['a domain has another CHECK', 'migration', 'VALUE > 0', 'VALUE > 5'],
     ['a routine a CHECK calls has another body', 'migration', 'size > 10', 'size > 20'],
-    ['the settings CHECKs run under change', 'config', 'defaultCollation: C', 'byteaOutput: hex'],
     ['the search path changes', 'config', 'searchPath: [public]', 'searchPath: [public, other]'],
   ] as const)(
     'gives what a new process gives when %s',

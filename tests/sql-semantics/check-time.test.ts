@@ -14,7 +14,7 @@ import type { FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import {
@@ -521,10 +521,10 @@ describe('time, timetz and interval CHECK values', () => {
       { local_time: midnight, zoned_time: { kind: 'Null' }, span: zeroSpan },
     ])
       expect(() => evaluate(row)).toThrow(TypeError)
-    const generated = renderGoSchemaArtifacts(
+    const generated = renderGoSchemaArtifactsUnder({ maxIdentifierBytes: 63 })(
       { ...catalog, tables: [table] },
       parseConfigString(
-        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(folder, 'schema'),

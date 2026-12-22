@@ -100,11 +100,11 @@ it('writes one support directory per runtime output root, shared by its query an
   expect(runtime.filter((path) => path.startsWith('pgsid/'))).toEqual([
     'pgsid/checks.ts',
     'pgsid/evaluations.ts',
-    'pgsid/settings.ts',
+    'pgsid/version.ts',
   ])
   expect(runtime).toEqual(
     expect.arrayContaining([
-      'pgsid/settings.ts',
+      'pgsid/version.ts',
       'pgsid/checks.ts',
       'pgsid/evaluations.ts',
       'items/AddItem.ts',
@@ -138,7 +138,7 @@ it('writes one support directory per runtime output root, shared by its query an
   // Another root has its own support directory, with only what its files use.
   const admin = await files(join(root, 'generated/admin-runtime'))
   expect(admin).toEqual(
-    expect.arrayContaining(['pgsid/settings.ts', 'pgsid/evaluations.ts', 'tags/RelabelTag.ts']),
+    expect.arrayContaining(['pgsid/version.ts', 'pgsid/evaluations.ts', 'tags/RelabelTag.ts']),
   )
   type Numeric = {
     add(other: Numeric): Outcome
@@ -216,5 +216,5 @@ it('removes what no file of the root uses any more', async () => {
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   const runtime = await files(join(root, 'generated/runtime'))
-  expect(runtime).toEqual(['pgsid/settings.ts', 'prices/GetPrice.ts'])
+  expect(runtime).toEqual(['pgsid/version.ts', 'prices/GetPrice.ts'])
 }, 300_000)

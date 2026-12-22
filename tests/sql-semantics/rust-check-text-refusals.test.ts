@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -72,16 +73,16 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
 })
 
-const evaluate = async (checks: string, offset: number): Promise<string[]> => {
+const evaluate = async (settings: CheckExecutionContext, offset: number): Promise<string[]> => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-rust-text-refusals-'))
   roots.push(root)
   await writeRustCrate(root, 'pgsid-rust-text-refusals')
   await writeFile(join(root, 'schema.sql'), schema)
   await writeFile(
     join(root, 'pgsid.yaml'),
-    `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n${checks}    rust:\n      schema: { outDir: src/db }\n`,
+    `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n`,
   )
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings })
   expect(built.state.diagnostics).toEqual([])
   await writeFile(join(root, 'src', 'main.rs'), main)
   // Every run shares the one PGlite session, while each new client numbers its statements afresh.
@@ -107,12 +108,12 @@ const evaluate = async (checks: string, offset: number): Promise<string[]> => {
 it.skipIf(!cargoAvailable)(
   'refuses text holding a NUL byte in Rust as the server does, where the session decides it',
   async () => {
-    expect(await evaluate('', 1)).toEqual([
+    expect(await evaluate({}, 1)).toEqual([
       'ascii 22021,22021 22021',
       'wide database,database 22021',
       'plain database,database stored',
     ])
-    expect(await evaluate('    checks: { serverEncoding: UTF8 }\n', 11)).toEqual([
+    expect(await evaluate({ serverEncoding: 'UTF8' }, 11)).toEqual([
       'ascii 22021,22021 22021',
       'wide 22021,22021 22021',
       'plain Some(true),Some(true) stored',

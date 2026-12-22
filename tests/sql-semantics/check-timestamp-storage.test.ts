@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -503,10 +503,10 @@ it('admits projected and rounded timestamp rows, containers and captured constan
     }
     const goRoot = join(root, 'go')
     await mkdir(goRoot)
-    const generated = renderGoSchemaArtifacts(
+    const generated = renderGoSchemaArtifactsUnder(context)(
       { ...catalog, tables },
       parseConfigString(
-        `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: ${JSON.stringify(context)}\n    go:\n      schema: { outDir: schema }\n`,
+        'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(goRoot, 'schema'),

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaArtifactsUnder } from '../support/declared-settings.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
@@ -95,13 +95,10 @@ it('refuses text holding a NUL byte as the server does in every target, where th
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, artifact.content)
       }
-      const entries = Object.entries(context)
-        .map(([key, value]) => `${key}: ${value}`)
-        .join(', ')
-      const go = renderGoSchemaArtifacts(
+      const go = renderGoSchemaArtifactsUnder(context)(
         { ...catalog, tables: nulTable },
         parseConfigString(
-          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
+          `migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go:\n      schema: { outDir: ${label} }\n`,
         ),
         {},
         join(root, 'go', label),

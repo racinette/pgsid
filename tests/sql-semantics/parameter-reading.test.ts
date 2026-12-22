@@ -374,7 +374,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }
     typescript:
       queries:
         out:
@@ -401,7 +400,10 @@ afterAll(async () => {
 })
 
 it('fails a parameter the server refuses reading it as that parameter, in parameter order, in TypeScript and Go', async () => {
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  })
   expect(built.state.diagnostics).toEqual([])
   const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
   for (const name of [

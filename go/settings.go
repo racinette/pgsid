@@ -9,8 +9,7 @@ import (
 // The facts of a database and its sessions that a value's reading or a function's answer can turn
 // on. Each is a type of its own, so that a setting cannot be given in another's place, and a function
 // that reads any takes Settings, which holds those that are known. A connection keeps
-// those its server reported and the application gave; a project's generated settings package holds
-// those the project declares, as constants.
+// those its server reported and the application gave.
 
 // SettingError says that a value is not one a setting can have.
 type SettingError struct {
@@ -65,7 +64,7 @@ const (
 
 func defaultCollationTexts() []string { return []string{"C"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value DefaultCollation) String() string {
 	return settingText(uint8(value), defaultCollationTexts())
 }
@@ -75,7 +74,7 @@ func (value DefaultCollation) Valid() bool {
 	return value >= 1 && int(value) <= len(defaultCollationTexts())
 }
 
-// ParseDefaultCollation reads the value as the configuration writes it.
+// ParseDefaultCollation reads the value from its text.
 func ParseDefaultCollation(text string) (DefaultCollation, error) {
 	index, err := settingIndex("DefaultCollation", text, defaultCollationTexts())
 	return DefaultCollation(index), err
@@ -96,13 +95,13 @@ const (
 
 func defaultCtypeTexts() []string { return []string{"C", "C.UTF-8"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value DefaultCtype) String() string { return settingText(uint8(value), defaultCtypeTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value DefaultCtype) Valid() bool { return value >= 1 && int(value) <= len(defaultCtypeTexts()) }
 
-// ParseDefaultCtype reads the value as the configuration writes it.
+// ParseDefaultCtype reads the value from its text.
 func ParseDefaultCtype(text string) (DefaultCtype, error) {
 	index, err := settingIndex("DefaultCtype", text, defaultCtypeTexts())
 	return DefaultCtype(index), err
@@ -122,7 +121,7 @@ const (
 
 func serverEncodingTexts() []string { return []string{"UTF8", "SQL_ASCII", "LATIN1"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value ServerEncoding) String() string { return settingText(uint8(value), serverEncodingTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
@@ -130,7 +129,7 @@ func (value ServerEncoding) Valid() bool {
 	return value >= 1 && int(value) <= len(serverEncodingTexts())
 }
 
-// ParseServerEncoding reads the value as the configuration writes it.
+// ParseServerEncoding reads the value from its text.
 func ParseServerEncoding(text string) (ServerEncoding, error) {
 	index, err := settingIndex("ServerEncoding", text, serverEncodingTexts())
 	return ServerEncoding(index), err
@@ -151,7 +150,7 @@ const (
 
 func nativeByteOrderTexts() []string { return []string{"little", "big"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value NativeByteOrder) String() string {
 	return settingText(uint8(value), nativeByteOrderTexts())
 }
@@ -161,7 +160,7 @@ func (value NativeByteOrder) Valid() bool {
 	return value >= 1 && int(value) <= len(nativeByteOrderTexts())
 }
 
-// ParseNativeByteOrder reads the value as the configuration writes it.
+// ParseNativeByteOrder reads the value from its text.
 func ParseNativeByteOrder(text string) (NativeByteOrder, error) {
 	index, err := settingIndex("NativeByteOrder", text, nativeByteOrderTexts())
 	return NativeByteOrder(index), err
@@ -181,13 +180,13 @@ const (
 
 func trigonometryTexts() []string { return []string{"fdlibm"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value Trigonometry) String() string { return settingText(uint8(value), trigonometryTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value Trigonometry) Valid() bool { return value >= 1 && int(value) <= len(trigonometryTexts()) }
 
-// ParseTrigonometry reads the value as the configuration writes it.
+// ParseTrigonometry reads the value from its text.
 func ParseTrigonometry(text string) (Trigonometry, error) {
 	index, err := settingIndex("Trigonometry", text, trigonometryTexts())
 	return Trigonometry(index), err
@@ -205,13 +204,13 @@ const (
 
 func mathLibraryTexts() []string { return []string{"musl"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value MathLibrary) String() string { return settingText(uint8(value), mathLibraryTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value MathLibrary) Valid() bool { return value >= 1 && int(value) <= len(mathLibraryTexts()) }
 
-// ParseMathLibrary reads the value as the configuration writes it.
+// ParseMathLibrary reads the value from its text.
 func ParseMathLibrary(text string) (MathLibrary, error) {
 	index, err := settingIndex("MathLibrary", text, mathLibraryTexts())
 	return MathLibrary(index), err
@@ -230,13 +229,13 @@ const (
 
 func byteaOutputTexts() []string { return []string{"hex", "escape"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value ByteaOutput) String() string { return settingText(uint8(value), byteaOutputTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value ByteaOutput) Valid() bool { return value >= 1 && int(value) <= len(byteaOutputTexts()) }
 
-// ParseByteaOutput reads the value as the configuration writes it.
+// ParseByteaOutput reads the value from its text.
 func ParseByteaOutput(text string) (ByteaOutput, error) {
 	index, err := settingIndex("ByteaOutput", text, byteaOutputTexts())
 	return ByteaOutput(index), err
@@ -254,7 +253,7 @@ const (
 
 func timeZoneAbbreviationsTexts() []string { return []string{"Default"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value TimeZoneAbbreviations) String() string {
 	return settingText(uint8(value), timeZoneAbbreviationsTexts())
 }
@@ -264,7 +263,7 @@ func (value TimeZoneAbbreviations) Valid() bool {
 	return value >= 1 && int(value) <= len(timeZoneAbbreviationsTexts())
 }
 
-// ParseTimeZoneAbbreviations reads the value as the configuration writes it.
+// ParseTimeZoneAbbreviations reads the value from its text.
 func ParseTimeZoneAbbreviations(text string) (TimeZoneAbbreviations, error) {
 	index, err := settingIndex("TimeZoneAbbreviations", text, timeZoneAbbreviationsTexts())
 	return TimeZoneAbbreviations(index), err
@@ -289,13 +288,13 @@ func intervalStyleTexts() []string {
 	return []string{"postgres", "postgres_verbose", "sql_standard", "iso_8601"}
 }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value IntervalStyle) String() string { return settingText(uint8(value), intervalStyleTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value IntervalStyle) Valid() bool { return value >= 1 && int(value) <= len(intervalStyleTexts()) }
 
-// ParseIntervalStyle reads the value as the configuration writes it.
+// ParseIntervalStyle reads the value from its text.
 func ParseIntervalStyle(text string) (IntervalStyle, error) {
 	index, err := settingIndex("IntervalStyle", text, intervalStyleTexts())
 	return IntervalStyle(index), err
@@ -316,7 +315,7 @@ const (
 
 func dateStyleFormatTexts() []string { return []string{"ISO", "SQL", "Postgres", "German"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value DateStyleFormat) String() string {
 	return settingText(uint8(value), dateStyleFormatTexts())
 }
@@ -326,7 +325,7 @@ func (value DateStyleFormat) Valid() bool {
 	return value >= 1 && int(value) <= len(dateStyleFormatTexts())
 }
 
-// ParseDateStyleFormat reads the value as the configuration writes it.
+// ParseDateStyleFormat reads the value from its text.
 func ParseDateStyleFormat(text string) (DateStyleFormat, error) {
 	index, err := settingIndex("DateStyleFormat", text, dateStyleFormatTexts())
 	return DateStyleFormat(index), err
@@ -348,7 +347,7 @@ const (
 
 func dateStyleOrderTexts() []string { return []string{"MDY", "DMY", "YMD"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value DateStyleOrder) String() string { return settingText(uint8(value), dateStyleOrderTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
@@ -356,7 +355,7 @@ func (value DateStyleOrder) Valid() bool {
 	return value >= 1 && int(value) <= len(dateStyleOrderTexts())
 }
 
-// ParseDateStyleOrder reads the value as the configuration writes it.
+// ParseDateStyleOrder reads the value from its text.
 func ParseDateStyleOrder(text string) (DateStyleOrder, error) {
 	index, err := settingIndex("DateStyleOrder", text, dateStyleOrderTexts())
 	return DateStyleOrder(index), err
@@ -377,13 +376,13 @@ const (
 
 func xmlOptionTexts() []string { return []string{"document", "content"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value XMLOption) String() string { return settingText(uint8(value), xmlOptionTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value XMLOption) Valid() bool { return value >= 1 && int(value) <= len(xmlOptionTexts()) }
 
-// ParseXMLOption reads the value as the configuration writes it.
+// ParseXMLOption reads the value from its text.
 func ParseXMLOption(text string) (XMLOption, error) {
 	index, err := settingIndex("XMLOption", text, xmlOptionTexts())
 	return XMLOption(index), err
@@ -402,13 +401,13 @@ const (
 
 func xmlBinaryTexts() []string { return []string{"base64", "hex"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value XMLBinary) String() string { return settingText(uint8(value), xmlBinaryTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value XMLBinary) Valid() bool { return value >= 1 && int(value) <= len(xmlBinaryTexts()) }
 
-// ParseXMLBinary reads the value as the configuration writes it.
+// ParseXMLBinary reads the value from its text.
 func ParseXMLBinary(text string) (XMLBinary, error) {
 	index, err := settingIndex("XMLBinary", text, xmlBinaryTexts())
 	return XMLBinary(index), err
@@ -426,13 +425,13 @@ const (
 
 func timeLocaleTexts() []string { return []string{"C"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value TimeLocale) String() string { return settingText(uint8(value), timeLocaleTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value TimeLocale) Valid() bool { return value >= 1 && int(value) <= len(timeLocaleTexts()) }
 
-// ParseTimeLocale reads the value as the configuration writes it.
+// ParseTimeLocale reads the value from its text.
 func ParseTimeLocale(text string) (TimeLocale, error) {
 	index, err := settingIndex("TimeLocale", text, timeLocaleTexts())
 	return TimeLocale(index), err
@@ -450,13 +449,13 @@ const (
 
 func moneyLocaleTexts() []string { return []string{"C"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value MoneyLocale) String() string { return settingText(uint8(value), moneyLocaleTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value MoneyLocale) Valid() bool { return value >= 1 && int(value) <= len(moneyLocaleTexts()) }
 
-// ParseMoneyLocale reads the value as the configuration writes it.
+// ParseMoneyLocale reads the value from its text.
 func ParseMoneyLocale(text string) (MoneyLocale, error) {
 	index, err := settingIndex("MoneyLocale", text, moneyLocaleTexts())
 	return MoneyLocale(index), err
@@ -474,13 +473,13 @@ const (
 
 func numericLocaleTexts() []string { return []string{"C"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value NumericLocale) String() string { return settingText(uint8(value), numericLocaleTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
 func (value NumericLocale) Valid() bool { return value >= 1 && int(value) <= len(numericLocaleTexts()) }
 
-// ParseNumericLocale reads the value as the configuration writes it.
+// ParseNumericLocale reads the value from its text.
 func ParseNumericLocale(text string) (NumericLocale, error) {
 	index, err := settingIndex("NumericLocale", text, numericLocaleTexts())
 	return NumericLocale(index), err
@@ -498,7 +497,7 @@ const (
 
 func clientEncodingTexts() []string { return []string{"UTF8"} }
 
-// String is the value as the configuration writes it.
+// String is the value's text.
 func (value ClientEncoding) String() string { return settingText(uint8(value), clientEncodingTexts()) }
 
 // Valid reports whether the value is one of the type's constants.
@@ -506,7 +505,7 @@ func (value ClientEncoding) Valid() bool {
 	return value >= 1 && int(value) <= len(clientEncodingTexts())
 }
 
-// ParseClientEncoding reads the value as the configuration writes it.
+// ParseClientEncoding reads the value from its text.
 func ParseClientEncoding(text string) (ClientEncoding, error) {
 	index, err := settingIndex("ClientEncoding", text, clientEncodingTexts())
 	return ClientEncoding(index), err

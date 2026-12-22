@@ -12,7 +12,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settings.js'
-import { renderGoSchemaCheckArtifacts } from '../support/declared-settings.js'
+import { renderGoSchemaCheckArtifactsUnder } from '../support/declared-settings.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
@@ -979,14 +979,14 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
         ),
       ).toEqual(c.expected)
     const goRoot = join(root, 'public-go'),
-      goBundle = renderGoSchemaCheckArtifacts(
+      goBundle = renderGoSchemaCheckArtifactsUnder({ defaultCollation: 'C', mathLibrary: 'musl' })(
         [table],
         'checks',
         catalog.domains,
         [],
         catalog,
         parseConfigString(
-          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n    checks:\n      defaultCollation: C\n      mathLibrary: musl\n',
+          'migrations: [{ tool: sql, paths: [schema.sql] }]\nsql:\n  codegen:\n    go: {}\n',
         ),
         undefined,
         'tsvector-public',

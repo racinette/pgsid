@@ -140,7 +140,7 @@ export function memcmpMagnitude(item: BuiltinCallable): boolean {
   )
 }
 
-// A comparator whose value past its sign no declared setting tells: only its sign is computed.
+// A comparator whose value past its sign no setting tells: only its sign is computed.
 export function buildDependentComparator(item: BuiltinCallable): boolean {
   if (item.kind !== 'function') return false
   const parameters = checkRustRuntimeParameters(item.rustName)

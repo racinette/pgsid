@@ -120,8 +120,6 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    # The declared zone is no part of an expression's answer.
-    checks: { timeZone: Europe/Paris }
     typescript:
       schema: { outDir: generated/schema, zod: true }
       queries:

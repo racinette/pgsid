@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
@@ -342,7 +343,7 @@ afterAll(async () => {
   for (const root of roots) await rm(root, { recursive: true, force: true })
 })
 
-const run = async (checks: string, cases: readonly Case[], goCases: string) => {
+const run = async (settings: CheckExecutionContext, cases: readonly Case[], goCases: string) => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-parameter-input-readings-'))
   roots.push(root)
   await mkdir(join(root, 'queries'))
@@ -355,7 +356,7 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-${checks}    typescript:
+    typescript:
       queries:
         out:
           queries:
@@ -369,7 +370,7 @@ ${checks}    typescript:
 `,
   )
   await writeGoModule(root, 'example.com/pgsid-parameter-input-readings')
-  const built = await buildProject({ baseDirectory: root })
+  const built = await buildProject({ baseDirectory: root, settings })
   expect(built.state.diagnostics).toEqual([])
   const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
   for (const column of new Set(cases.map((item) => item.column)))
@@ -447,17 +448,13 @@ ${checks}    typescript:
 }
 
 it('reads a parameter no check reads through its type, under declared UTF8 encodings, in TypeScript and Go', async () => {
-  await run(
-    '    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n',
-    declaredCases,
-    goDeclaredCases,
-  )
+  await run({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' }, declaredCases, goDeclaredCases)
 }, 300_000)
 
 it('sends a statement whose text beyond ASCII the server encoding decides, in TypeScript and Go', async () => {
-  await run('    checks: { clientEncoding: UTF8 }\n', clientCases, goClientCases)
+  await run({ clientEncoding: 'UTF8' }, clientCases, goClientCases)
 }, 300_000)
 
 it('sends a statement whose text beyond ASCII the client encoding decides, in TypeScript and Go', async () => {
-  await run('', undeclaredCases, goUndeclaredCases)
+  await run({}, undeclaredCases, goUndeclaredCases)
 }, 300_000)
