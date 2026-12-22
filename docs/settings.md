@@ -13,6 +13,14 @@ server does not report holds as given. What neither gives is a gap, which the
 connection lists with the reason; an application that asks for strict settings
 is refused a connection with gaps.
 
+pgsid implements the behaviour of PostgreSQL 18.6. A connection to a server of
+another version is made all the same, and what that server cannot tell is a gap
+like any other. The connection reports the server's version, which is no
+setting: an older or newer one is neither an error nor a gap, however strict
+the settings are. Where PostgreSQL itself changed between the two versions, a
+result computed outside the server can differ from the server's, and the
+application decides whether that matters to it.
+
 A validator, an expression function or a decoder called without a connection
 takes the same object from its caller: a connection's own, or one the caller
 builds.

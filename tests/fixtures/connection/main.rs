@@ -1,4 +1,4 @@
-use pgsid::{ArrayNulls, Client, ConnectError, IdentifierInput, LongBits, MathLibrary, SettingGap, Settings, TimeZone, XpathRecursionLimit};
+use pgsid::{ArrayNulls, Client, ConnectError, IdentifierInput, LongBits, MathLibrary, SettingGap, Settings, TimeZone, Transact, XpathRecursionLimit};
 use serde_json::{json, Value};
 
 fn settings(s: &Settings) -> Value {
@@ -41,6 +41,30 @@ fn gaps(items: &[SettingGap]) -> Value {
     items.iter().map(|item| json!([item.setting, item.reason])).collect()
 }
 
+async fn report(client: &mut (impl Transact + Send), given: &Settings) -> Value {
+    match Client::connect(client, given.clone()).await {
+        Ok(mut connected) => {
+            let shared = connected.transaction().await.unwrap();
+            let collation = shared.default_collation();
+            let report = json!({
+                "settings": settings(shared.settings()),
+                "gaps": gaps(shared.gaps()),
+                "collation": [collation.name, collation.is_default, collation.order.is_some()],
+                "version": shared.server_version(),
+            });
+            shared.rollback().await.unwrap();
+            report
+        }
+        Err(error) => {
+            let text = error.to_string();
+            let ConnectError::Settings { contradictions, gaps: open } = error else { panic!("{text}") };
+            let contradictions: Value =
+                contradictions.iter().map(|item| json!([item.setting, item.given, item.server])).collect();
+            json!({ "error": text, "contradictions": contradictions, "gaps": gaps(&open) })
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let zone = Some(TimeZone::declared("Pacific/Chatham"));
@@ -63,26 +87,12 @@ async fn main() {
         tokio::spawn(connection);
         let mut reported = Vec::new();
         for item in &given {
-            match Client::connect(&mut client, item.clone()).await {
-                Ok(mut connected) => {
-                    let shared = connected.transaction().await.unwrap();
-                    let collation = shared.default_collation();
-                    reported.push(json!({
-                        "settings": settings(shared.settings()),
-                        "gaps": gaps(shared.gaps()),
-                        "collation": [collation.name, collation.is_default, collation.order.is_some()],
-                    }));
-                    shared.rollback().await.unwrap();
-                }
-                Err(error) => {
-                    let text = error.to_string();
-                    let ConnectError::Settings { contradictions, gaps: open } = error else { panic!("{text}") };
-                    let contradictions: Value =
-                        contradictions.iter().map(|item| json!([item.setting, item.given, item.server])).collect();
-                    reported.push(json!({ "error": text, "contradictions": contradictions, "gaps": gaps(&open) }));
-                }
-            }
+            reported.push(report(&mut client, item).await);
         }
+        // In a transaction, which goes on.
+        let mut transaction = client.transaction().await.unwrap();
+        reported.push(report(&mut transaction, &given[0]).await);
+        transaction.commit().await.unwrap();
         reports.insert(url.to_owned(), Value::Array(reported));
     }
     println!("{}", Value::Object(reports));

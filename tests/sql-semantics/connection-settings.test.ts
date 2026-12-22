@@ -26,7 +26,12 @@ const serverUrl = process.env['PGSID_TEST_SERVER_URL']
 
 type Gap = [setting: string, reason: string]
 type Report =
-  | { settings: Record<string, unknown>; gaps: Gap[]; collation: [string, boolean, boolean] }
+  | {
+      settings: Record<string, unknown>
+      gaps: Gap[]
+      collation: [string, boolean, boolean]
+      version: number | null
+    }
   | { error: string; contradictions: string[][]; gaps: Gap[] }
 
 const zone = settings.timeZone.must('Pacific/Chatham')
@@ -96,7 +101,7 @@ const shown = (known: Settings): Record<string, unknown> =>
 
 async function typescriptReports(db: Queryable): Promise<Report[]> {
   const reports: Report[] = []
-  for (const item of given) {
+  const report = async (item: Settings): Promise<void> => {
     const connected = await connect(db, item)
     if (connected.ok) {
       const shared = connected.value.with(db)
@@ -105,6 +110,7 @@ async function typescriptReports(db: Queryable): Promise<Report[]> {
         settings: shown(shared.settings),
         gaps: shared.gaps.map(({ setting, reason }) => [setting, reason]),
         collation: [collation.name, collation.isDefault, collation.order !== null],
+        version: shared.serverVersion ?? null,
       })
     } else {
       const { error } = connected
@@ -120,6 +126,12 @@ async function typescriptReports(db: Queryable): Promise<Report[]> {
       })
     }
   }
+  for (const item of given) await report(item)
+  // In a transaction, which goes on.
+  await db.queryText('BEGIN', [])
+  await report(given[0]!)
+  await db.queryText('SAVEPOINT after', [])
+  await db.queryText('COMMIT', [])
   return reports
 }
 
@@ -177,6 +189,12 @@ async function overPg<Value>(url: string, use: (client: pg.Client) => Promise<Va
   }
 }
 
+// Whether a statement is neither a transaction's beginning, its end nor a savepoint's.
+const asks = (sql: string): boolean =>
+  !/^(begin|commit|rollback|release|savepoint|start transaction)/iu.test(sql)
+const setting = async (db: PGlite, name: string): Promise<string> =>
+  (await db.query<{ value: string }>('SELECT current_setting($1) AS value', [name])).rows[0]!.value
+
 describe('connecting to PGlite', () => {
   it('asks one query a connection, in each target, and reads its answer alike', async () => {
     const db = await PGlite.create()
@@ -197,8 +215,9 @@ describe('connecting to PGlite', () => {
           return direct.queryText(sql, values)
         },
       })
-      expect(own).toHaveLength(given.length)
-      expect(new Set(own).size).toBe(1)
+      const asked = own.filter(asks)
+      expect(asked).toHaveLength(given.length + 1)
+      expect(new Set(asked).size).toBe(1)
       const [first] = expected as [Report]
       expect(first).toMatchObject({
         settings: {
@@ -218,8 +237,10 @@ describe('connecting to PGlite', () => {
           ['xpathPowerOfTenBits', unread],
         ],
         collation: ['default', true, true],
+        version: Number(await setting(db, 'server_version_num')),
       })
-      expect(expected.at(-1)).toMatchObject({
+      expect(expected.at(-1)).toEqual(first)
+      expect(expected.at(-2)).toMatchObject({
         contradictions: [
           [
             'identifierInput',
@@ -234,17 +255,111 @@ describe('connecting to PGlite', () => {
         statements.length = 0
         executed = 0
         expect((await program.reports([url]))[url], program.name).toEqual(expected)
-        const queries = statements.filter(
-          (sql) => !/^(begin|rollback|start transaction)/iu.test(sql),
-        )
-        expect([...new Set(queries)], program.name).toEqual([own[0]])
-        expect(executed, program.name).toBe(given.length)
+        expect([...new Set(statements.filter(asks))], program.name).toEqual([asked[0]])
+        expect(executed, program.name).toBe(given.length + 1)
       }
     } finally {
       await server.close()
       await db.close()
     }
   }, 120_000)
+})
+
+describe('connecting to a server that cannot tell a setting', () => {
+  it('leaves a gap where a function is missing or a table may not be read, in each target', async () => {
+    const db = await PGlite.create()
+    await db.exec(`
+      DELETE FROM pg_catalog.pg_proc WHERE proname = 'pg_input_is_valid';
+      REVOKE SELECT ON pg_catalog.pg_database FROM PUBLIC;
+      CREATE ROLE ordinary;
+      SET ROLE ordinary;
+    `)
+    await expect(db.query(`SELECT pg_input_is_valid('1', 'oid')`)).rejects.toThrow('does not exist')
+    await expect(db.query('SELECT datname FROM pg_database')).rejects.toThrow('permission denied')
+    const server = await servePglite(db)
+    try {
+      const expected = await typescriptReports(fromPglite(db))
+      expect(expected[0]).toMatchObject({
+        settings: { serverEncoding: 'UTF8', moneyFractionDigits: 2, mathLibrary: 'musl' },
+        gaps: [
+          ['defaultCollation', unread],
+          ['defaultCtype', unread],
+          ['regexCharacterProfile', unread],
+          ['identifierInput', unread],
+          ['xpathRecursionLimit', unread],
+          ['xpathPowerOfTenBits', unread],
+        ],
+        version: Number(await setting(db, 'server_version_num')),
+      })
+      expect(expected.at(-1)).toEqual(expected[0])
+      const url = `postgres://postgres@127.0.0.1:${server.port}/postgres?sslmode=disable`
+      for (const program of programs)
+        expect((await program.reports([url]))[url], program.name).toEqual(expected)
+    } finally {
+      await server.close()
+      await db.close()
+    }
+  }, 120_000)
+
+  it("reads the default collation of each version's pg_database", async () => {
+    const db = await PGlite.create()
+    try {
+      const own = fromPglite(db)
+      // A table in pg_database's place, which has the columns a version has.
+      const read = async (columns: Record<string, string>) => {
+        await db.exec(`
+          DROP SCHEMA IF EXISTS older CASCADE;
+          CREATE SCHEMA older;
+          CREATE TABLE older.pg_database AS SELECT current_database() AS datname
+            ${Object.entries(columns)
+              .map(([name, value]) => `, '${value}'::text AS ${name}`)
+              .join('')};
+        `)
+        const connected = await connect({
+          queryText: (sql, values) =>
+            own.queryText(sql.replaceAll('pg_catalog.pg_database', 'older.pg_database'), values),
+        })
+        if (!connected.ok) throw connected.error
+        const { settings: known, gaps } = connected.value
+        return [
+          known.defaultCollation?.value,
+          known.defaultCtype?.value,
+          known.regexCharacterProfile && 'profile',
+          ...gaps.filter(({ setting }) => /^default/u.test(setting)).map(({ reason }) => reason),
+        ]
+      }
+      const libc = { datcollate: 'POSIX', datctype: 'C' }
+      const icu = { ...libc, datlocprovider: 'i' }
+      const german = unimplemented('de-DE (icu)')
+      expect({
+        14: await read(libc),
+        '14, another locale': await read({ datcollate: 'C', datctype: 'en_US.utf8' }),
+        '15 and 16, ICU': await read({ ...icu, daticulocale: 'de-DE' }),
+        '15 and 16, libc': await read({ ...libc, datlocprovider: 'c' }),
+        '17, ICU': await read({ ...icu, datlocale: 'de-DE' }),
+        '17, builtin': await read({ ...libc, datlocprovider: 'b', datlocale: 'C.UTF-8' }),
+        'a provider of its own': await read({ ...libc, datlocprovider: 'x', datlocale: 'C' }),
+        'no column': await read({}),
+      }).toEqual({
+        14: ['C', 'C', 'profile'],
+        '14, another locale': ['C', undefined, undefined, unimplemented('en_US.utf8')],
+        '15 and 16, ICU': [undefined, undefined, undefined, german, german],
+        '15 and 16, libc': ['C', 'C', 'profile'],
+        '17, ICU': [undefined, undefined, undefined, german, german],
+        '17, builtin': [
+          undefined,
+          undefined,
+          undefined,
+          unimplemented('C.UTF-8 (builtin)'),
+          unimplemented('C.UTF-8 (builtin)'),
+        ],
+        'a provider of its own': [undefined, undefined, undefined, unread, unread],
+        'no column': [undefined, undefined, undefined, unread, unread],
+      })
+    } finally {
+      await db.close()
+    }
+  }, 60_000)
 })
 
 describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
@@ -336,10 +451,13 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       ['xpathRecursionLimit', unread],
       ['xpathPowerOfTenBits', unread],
     ]
+    const version = await overPg(serverUrl!, async (client) =>
+      Number((await client.query('SHOW server_version_num')).rows[0].server_version_num),
+    )
     const contradiction = [['timeZone', 'Pacific/Chatham', 'UTC']]
     const open = (without: string[]) => gaps.filter(([name]) => !without.includes(name))
     expect(expected[urls.plain]).toEqual([
-      { settings: filled, gaps, collation: ['default', true, false] },
+      { settings: filled, gaps, collation: ['default', true, false], version },
       { error: expect.stringContaining('defaultCollation is not known'), contradictions: [], gaps },
       {
         error:
@@ -352,6 +470,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         settings: { ...filled, mathLibrary: 'musl', xpathRecursionLimit: 100 },
         gaps: open(['mathLibrary', 'xpathRecursionLimit']),
         collation: ['default', true, false],
+        version,
       },
       {
         error: expect.any(String),
@@ -364,6 +483,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         ],
         gaps: [],
       },
+      { settings: filled, gaps, collation: ['default', true, false], version },
     ])
     expect(expected[urls.ordinary]).toEqual(expected[urls.plain])
     expect(expected[urls.changed]![0]).toEqual({
@@ -389,6 +509,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
         ...gaps.slice(8),
       ],
       collation: ['default', true, false],
+      version,
     })
     expect(expected[urls.latin]![0]).toMatchObject({
       settings: {
@@ -413,6 +534,7 @@ describe.skipIf(serverUrl === undefined)('connecting to a server', () => {
       const client = await pool.connect()
       const shared = connected.value.with(fromPg(client))
       expect(shared.settings).toBe(connected.value.settings)
+      expect(shared.serverVersion).toBe(connected.value.serverVersion)
       expect((await shared.queryText('SELECT 1', [])).rows).toEqual([['1']])
       client.release()
     } finally {

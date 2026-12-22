@@ -163,7 +163,7 @@ const single = (): { path: string; content: string }[] => [
   { path: join(repository, 'go', 'array_unions.go'), content: goRuntimeArrayUnions() },
   {
     path: join(repository, 'go', 'connection_query.go'),
-    content: `package pgsid\n\n// The query whose one row has the server's settings, each as text, or NULL where the server does\n// not report it.\nconst connectionQuery = \`${connectionQuery()}\`\n`,
+    content: `package pgsid\n\n// The query whose one row has the server's settings and then its version, each as text, or NULL\n// where the server does not report it.\nconst connectionQuery = \`${connectionQuery()}\`\n`,
   },
   {
     path: join(repository, 'packages/runtime/src/connection-query.ts'),

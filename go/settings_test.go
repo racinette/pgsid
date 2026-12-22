@@ -173,6 +173,48 @@ func TestAbsentSettingsNamesThoseAskedThatAreNotKnown(t *testing.T) {
 	}
 }
 
+func TestSettingsQueryRow(t *testing.T) {
+	settings := connectionSettings()
+	// A value of no form the setting has is a gap, and the version is absent.
+	for _, text := range []string{"", "of another version", "1.5", "99999999999", strings.Repeat("z", 256)} {
+		row := make([]*string, len(settings)+1)
+		for index := range row {
+			row[index] = &text
+		}
+		known, gaps, err := knownSettings(row, Settings{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []SettingGap
+		for _, setting := range settings {
+			// Any name may be a time zone's.
+			if setting.name != "timeZone" || text == "" || len(text) > 255 {
+				want = append(want, SettingGap{setting.name, `the server has "` + text + `", which pgsid does not implement`})
+			}
+		}
+		if known.TimeZone = (Null[TimeZone]{}); !reflect.DeepEqual(gaps, want) || !reflect.DeepEqual(known, Settings{}) {
+			t.Error(text, gaps, known)
+		}
+		if version := knownVersion(row); version.Valid {
+			t.Error(text, version)
+		}
+	}
+	version := "140025"
+	row := make([]*string, len(settings)+1)
+	if got := knownVersion(row); got.Valid {
+		t.Error(got)
+	}
+	row[len(settings)] = &version
+	if got, ok := (&Connection{version: knownVersion(row)}).With(nil).ServerVersion(); got != 140025 || !ok {
+		t.Error(got, ok)
+	}
+	_, _, err := knownSettings(row, Settings{Strict: true})
+	var refused *ConnectionSettingsError
+	if !errors.As(err, &refused) || len(refused.Gaps) != len(settings) {
+		t.Error(err)
+	}
+}
+
 func TestCollations(t *testing.T) {
 	for name, collation := range map[string]Collation{"C": CollationC(), "POSIX": CollationPOSIX()} {
 		order, ordered := collation.Order()

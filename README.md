@@ -9,7 +9,9 @@ code that evaluates them in your application, the way PostgreSQL 18.6 would,
 so a write that would certainly fail is rejected before it is sent.
 
 - **PostgreSQL:** the semantics of PostgreSQL 18.6, which is also the embedded
-  server.
+  server. The generated code connects to other versions too and can ask the
+  connection for the server's version; results can differ where PostgreSQL
+  itself changed.
 - **Targets:** TypeScript, Go (pgx v5) and Rust (tokio-postgres), all three
   stable.
 

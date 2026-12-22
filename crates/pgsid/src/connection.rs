@@ -7,8 +7,8 @@ use std::fmt;
 use crate::settings::*;
 use crate::{Collation, Settings};
 
-/// The query whose one row has the server's settings, each as text, or NULL where the server does
-/// not report it.
+/// The query whose one row has the server's settings and then its version, each as text, or NULL
+/// where the server does not report it.
 pub(crate) const QUERY: &str = include_str!("connection.sql");
 
 /// A setting neither the application nor the server gives, and why.
@@ -65,11 +65,12 @@ impl From<tokio_postgres::Error> for ConnectError {
     }
 }
 
-/// The settings a client has, with those that are absent and why.
+/// The settings a client has, with those that are absent and why, and the server's version.
 #[derive(Debug)]
 pub(crate) struct Known {
     pub settings: Settings,
     pub gaps: Vec<SettingGap>,
+    pub server_version: Option<u32>,
 }
 
 impl Known {
@@ -87,7 +88,7 @@ impl Known {
 }
 
 /// How many columns the settings query's row has.
-pub(crate) const COLUMNS: usize = 26;
+pub(crate) const COLUMNS: usize = 27;
 
 /// What the settings query's row and the settings given come to.
 pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, ConnectError> {
@@ -168,11 +169,12 @@ pub(crate) fn known(row: &[Option<String>], given: Settings) -> Result<Known, Co
         // The server's answer has none.
         xpath_power_of_ten_bits "xpathPowerOfTenBits" |_: &str| None, |_: &XpathPowerOfTenBits| "given".to_owned();
     }
+    let server_version = columns.next().flatten().and_then(|text| text.parse().ok());
     if !contradictions.is_empty() || (settings.strict && !gaps.is_empty()) {
         let gaps = if settings.strict { gaps } else { Vec::new() };
         return Err(ConnectError::Settings { contradictions, gaps });
     }
-    Ok(Known { settings, gaps })
+    Ok(Known { settings, gaps, server_version })
 }
 
 fn parsed<T: std::str::FromStr>(text: &str) -> Option<T> {
@@ -204,4 +206,36 @@ fn identifier_input(text: &str) -> Option<IdentifierInput> {
 
 fn toggled(value: bool) -> String {
     if value { "on" } else { "off" }.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_of_no_form_the_setting_has_is_a_gap() {
+        let long = "z".repeat(256);
+        for text in ["", "of another version", "1.5", "99999999999", &long] {
+            let known = known(&vec![Some(text.to_owned()); COLUMNS], Settings::default()).unwrap();
+            // Any name may be a time zone's.
+            let zone = !text.is_empty() && text.len() < 256;
+            assert_eq!(known.settings.time_zone.as_ref().map(TimeZone::as_str), zone.then_some(text));
+            assert_eq!(known.gaps.len(), COLUMNS - 1 - usize::from(zone), "{:?}", known.gaps);
+            let reason = format!("the server has \"{text}\", which pgsid does not implement");
+            assert!(known.gaps.iter().all(|gap| gap.reason == reason));
+            assert_eq!(known.server_version, None);
+        }
+    }
+
+    #[test]
+    fn the_version_is_read_beside_the_settings_and_is_no_gap() {
+        let mut row = vec![None; COLUMNS];
+        assert_eq!(known(&row, Settings::default()).unwrap().server_version, None);
+        row[COLUMNS - 1] = Some("140025".to_owned());
+        assert_eq!(known(&row, Settings::default()).unwrap().server_version, Some(140025));
+        let Err(ConnectError::Settings { gaps, .. }) = known(&row, Settings { strict: true, ..Settings::default() }) else {
+            panic!("strict settings with gaps hold");
+        };
+        assert_eq!(gaps.len(), COLUMNS - 1);
+    }
 }

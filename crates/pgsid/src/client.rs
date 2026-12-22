@@ -131,6 +131,11 @@ impl<C> Client<C> {
     pub fn gaps(&self) -> &[SettingGap] {
         &self.known.gaps
     }
+    /// The server's version, as the number its `server_version_num` is, such as 180006, or nothing
+    /// where the server does not report one. No version is refused.
+    pub fn server_version(&self) -> Option<u32> {
+        self.known.server_version
+    }
     /// The database's default collation, whose parts that are gaps are absent.
     pub fn default_collation(&self) -> Collation {
         self.known.default_collation()

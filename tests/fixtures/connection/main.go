@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgsid "github.com/racinette/pgsid/go"
 )
@@ -87,8 +88,12 @@ func main() {
 	for _, url := range strings.Fields(os.Getenv("PGSID_CONNECTION_URLS")) {
 		pool := must(pgxpool.New(ctx, url))
 		reported := []any{}
-		for _, item := range given {
-			connection, err := pgsid.Connect(ctx, pool, item)
+		// Connects through the pool, or in a transaction it then goes on with.
+		report := func(db interface {
+			pgsid.DBTX
+			Begin(context.Context) (pgx.Tx, error)
+		}, item pgsid.Settings) {
+			connection, err := pgsid.Connect(ctx, db, item)
 			var refused *pgsid.ConnectionSettingsError
 			if errors.As(err, &refused) {
 				contradictions := [][]string{}
@@ -96,22 +101,32 @@ func main() {
 					contradictions = append(contradictions, []string{item.Setting, item.Given, item.Server})
 				}
 				reported = append(reported, map[string]any{"error": err.Error(), "contradictions": contradictions, "gaps": gaps(refused.Gaps)})
-				continue
+				return
 			}
 			if err != nil {
 				panic(err)
 			}
-			tx := must(pool.Begin(ctx))
+			tx := must(db.Begin(ctx))
 			shared := connection.With(tx)
 			collation := shared.DefaultCollation()
 			_, ordered := collation.Order()
+			version, versioned := shared.ServerVersion()
 			reported = append(reported, map[string]any{
 				"settings": settings(shared.Settings()), "gaps": gaps(shared.Gaps()),
 				"collation": []any{collation.Name(), collation.IsDefault(), ordered},
+				"version":   plain(pgsid.Null[int]{V: version, Valid: versioned}, version),
 			})
 			if err := tx.Rollback(ctx); err != nil {
 				panic(err)
 			}
+		}
+		for _, item := range given {
+			report(pool, item)
+		}
+		tx := must(pool.Begin(ctx))
+		report(tx, given[0])
+		if err := tx.Commit(ctx); err != nil {
+			panic(err)
 		}
 		pool.Close()
 		reports[url] = reported

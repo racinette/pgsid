@@ -50,8 +50,10 @@ read-only query for its settings, which generated queries decide CHECKs by. They
 take the settings the application assumes: one the server contradicts is an
 error, and one left out is filled in from the server's answer. Those that stay
 unknown are listed with their reasons, or are an error where the application
-asks for strictness. `with` wraps another client, of the same server and
-session settings, with the settings and types known already and sends nothing. A client runs SQL itself with `query`, `query_one`,
+asks for strictness. A server of any version is accepted, and
+`server_version` gives its version. `with` wraps another client, of the same
+server and session settings, with the settings, version and types known already
+and sends nothing. A client runs SQL itself with `query`, `query_one`,
 `query_opt` and `execute`, which take SQL or a statement prepared already, as
 tokio-postgres's do, and `prepare`: each looks the statement's types up where
 the client's types lack them and sends every parameter with those types, so a

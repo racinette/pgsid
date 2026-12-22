@@ -1,35 +1,46 @@
-export const connectionSettingsQuery = `SELECT
+export const connectionSettingsQuery = `-- A name the server lacks, or a table the role may not read, fails a statement whole. So a column only
+-- some versions have is read through its row as JSON, and what may be missing or refused is asked in a
+-- text of its own, which ts_stat runs only once the condition before it holds.
+SELECT
   pg_catalog.current_setting('server_encoding', true) AS "serverEncoding",
   pg_catalog.current_setting('client_encoding', true) AS "clientEncoding",
-  CASE datlocprovider
-    WHEN 'c' THEN CASE WHEN datcollate IN ('C', 'POSIX') THEN 'C' ELSE datcollate END
-    WHEN 'b' THEN CASE WHEN datlocale = 'C' THEN 'C' ELSE datlocale || ' (builtin)' END
-    WHEN 'i' THEN datlocale || ' (icu)'
+  CASE d ->> 'provider'
+    WHEN 'c' THEN CASE WHEN d ->> 'collate' IN ('C', 'POSIX') THEN 'C' ELSE d ->> 'collate' END
+    WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
+    WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
   END AS "defaultCollation",
-  CASE datlocprovider
+  CASE d ->> 'provider'
     WHEN 'c' THEN CASE
-      WHEN datctype IN ('C', 'POSIX') THEN 'C'
-      WHEN datctype IN ('C.UTF-8', 'C.utf8') THEN 'C.UTF-8'
-      ELSE datctype
+      WHEN d ->> 'ctype' IN ('C', 'POSIX') THEN 'C'
+      WHEN d ->> 'ctype' IN ('C.UTF-8', 'C.utf8') THEN 'C.UTF-8'
+      ELSE d ->> 'ctype'
     END
-    WHEN 'b' THEN CASE WHEN datlocale = 'C' THEN 'C' ELSE datlocale || ' (builtin)' END
-    WHEN 'i' THEN datlocale || ' (icu)'
+    WHEN 'b' THEN CASE WHEN d ->> 'locale' = 'C' THEN 'C' ELSE (d ->> 'locale') || ' (builtin)' END
+    WHEN 'i' THEN (d ->> 'locale') || ' (icu)'
   END AS "defaultCtype",
   CASE
-    WHEN datlocprovider = 'c' AND datctype IN ('C', 'POSIX') THEN 'C'
-    WHEN datlocprovider = 'b' AND datlocale = 'C' THEN 'C'
+    WHEN d ->> 'provider' = 'c' AND d ->> 'ctype' IN ('C', 'POSIX') THEN 'C'
+    WHEN d ->> 'provider' = 'b' AND d ->> 'locale' = 'C' THEN 'C'
   END AS "regexCharacterProfile",
   CASE pg_catalog.hashtext('abcdefgh') WHEN -1960928205 THEN 'little' END AS "nativeByteOrder",
   pg_catalog.current_setting('max_identifier_length', true) AS "maxIdentifierBytes",
   CASE WHEN pg_catalog.version() LIKE '% on %-emscripten, %' THEN 'fdlibm' END AS "trigonometry",
   CASE WHEN pg_catalog.version() LIKE '% on %-emscripten, %' THEN 'musl' END AS "mathLibrary",
-  'binaryPrefix ' || CASE
-    WHEN pg_catalog.pg_input_is_valid('0b1', 'pg_catalog.oid') THEN 'on' ELSE 'off'
-  END || ', bareHexPrefix ' || CASE
-    WHEN pg_catalog.pg_input_is_valid('0x', 'pg_catalog.oid') THEN 'on' ELSE 'off'
-  END || ', longBits ' || CASE
-    WHEN pg_catalog.pg_input_is_valid('-2147483649', 'pg_catalog.oid') THEN '32' ELSE '64'
-  END AS "identifierInput",
+  CASE WHEN pg_catalog.has_function_privilege(
+    pg_catalog.to_regprocedure('pg_catalog.pg_input_is_valid(text,text)'), 'EXECUTE'
+  ) THEN (
+    SELECT word FROM pg_catalog.ts_stat($$
+      SELECT pg_catalog.array_to_tsvector(ARRAY[
+        'binaryPrefix ' || CASE
+          WHEN pg_catalog.pg_input_is_valid('0b1', 'pg_catalog.oid') THEN 'on' ELSE 'off'
+        END || ', bareHexPrefix ' || CASE
+          WHEN pg_catalog.pg_input_is_valid('0x', 'pg_catalog.oid') THEN 'on' ELSE 'off'
+        END || ', longBits ' || CASE
+          WHEN pg_catalog.pg_input_is_valid('-2147483649', 'pg_catalog.oid') THEN '32' ELSE '64'
+        END
+      ])
+    $$)
+  ) END AS "identifierInput",
   pg_catalog.current_setting('array_nulls', true) AS "arrayNulls",
   pg_catalog.current_setting('quote_all_identifiers', true) AS "quoteAllIdentifiers",
   pg_catalog.current_setting('bytea_output', true) AS "byteaOutput",
@@ -51,7 +62,24 @@ export const connectionSettingsQuery = `SELECT
   pg_catalog.scale('1'::pg_catalog.money::pg_catalog.numeric)::pg_catalog.text AS "moneyFractionDigits",
   pg_catalog.current_setting('extra_float_digits', true) AS "extraFloatDigits",
   NULL::pg_catalog.text AS "xpathRecursionLimit",
-  NULL::pg_catalog.text AS "xpathPowerOfTenBits"
-FROM pg_catalog.pg_database
-WHERE datname = pg_catalog.current_database()
+  NULL::pg_catalog.text AS "xpathPowerOfTenBits",
+  pg_catalog.current_setting('server_version_num', true) AS "serverVersion"
+FROM (
+  SELECT CASE WHEN pg_catalog.has_table_privilege('pg_catalog.pg_database', 'SELECT') THEN (
+    SELECT word::pg_catalog.jsonb FROM pg_catalog.ts_stat($$
+      SELECT pg_catalog.array_to_tsvector(ARRAY[
+        pg_catalog.jsonb_build_object(
+          'provider', COALESCE(d ->> 'datlocprovider', 'c'),
+          'collate', d ->> 'datcollate',
+          'ctype', d ->> 'datctype',
+          'locale', COALESCE(d ->> 'datlocale', d ->> 'daticulocale')
+        )::pg_catalog.text
+      ])
+      FROM (
+        SELECT pg_catalog.to_jsonb(pg_database) AS d FROM pg_catalog.pg_database
+        WHERE datname = pg_catalog.current_database()
+      ) AS own
+    $$)
+  ) END AS d
+) AS own
 `

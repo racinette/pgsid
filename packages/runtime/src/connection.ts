@@ -48,6 +48,12 @@ export class ConnectionSettingsError extends Error {
 
 export type ConnectionError = ConnectionSettingsError | SqlError | DriverError
 
+type KnownConnection = {
+  readonly settings: Settings
+  readonly gaps: readonly SettingGap[]
+  readonly serverVersion: number | undefined
+}
+
 const made = Symbol('pgsid.connection')
 
 /**
@@ -59,13 +65,19 @@ export class Connection implements Queryable {
   readonly settings: Settings
   /** The settings that are absent, and why. */
   readonly gaps: readonly SettingGap[]
+  /**
+   * The server's version, as the number its `server_version_num` is, such as 180006, or undefined
+   * where the server does not report one. No version is refused.
+   */
+  readonly serverVersion: number | undefined
   readonly #db: Queryable
   /** Called by `connect` alone. */
-  constructor(key: typeof made, db: Queryable, known: Settings, gaps: readonly SettingGap[]) {
+  constructor(key: typeof made, db: Queryable, known: KnownConnection) {
     if (key !== made) throw new TypeError('pgsid: a Connection is made by connect')
     this.#db = db
-    this.settings = known
-    this.gaps = gaps
+    this.settings = known.settings
+    this.gaps = known.gaps
+    this.serverVersion = known.serverVersion
   }
   queryText(...query: Parameters<Queryable['queryText']>): ReturnType<Queryable['queryText']> {
     return this.#db.queryText(...query)
@@ -86,7 +98,7 @@ export class Connection implements Queryable {
    * another connection of the same pool. Nothing is sent.
    */
   with(db: Queryable): Connection {
-    return new Connection(made, db, this.settings, this.gaps)
+    return new Connection(made, db, this)
   }
 }
 
@@ -103,12 +115,10 @@ export async function connect(
   const answer = await queryResult(db, connectionSettingsQuery, [])
   if (!answer.ok) return answer
   const row = answer.value.rows[0]
-  if (answer.value.rows.length !== 1 || row?.length !== settingNames.length)
+  if (answer.value.rows.length !== 1 || row?.length !== settingNames.length + 1)
     throw new Error('The server did not answer the settings query with one row of its columns')
   const read = connectionSettings(row, given)
-  return read.ok
-    ? { ok: true, value: new Connection(made, db, read.value.settings, read.value.gaps) }
-    : read
+  return read.ok ? { ok: true, value: new Connection(made, db, read.value) } : read
 }
 
 type Reader<Name extends SettingName> = {
@@ -197,10 +207,7 @@ const settingNames = Object.keys(readers) as readonly SettingName[]
 export function connectionSettings(
   row: readonly (string | null)[],
   given: Settings,
-): Result<
-  { readonly settings: Settings; readonly gaps: readonly SettingGap[] },
-  ConnectionSettingsError
-> {
+): Result<KnownConnection, ConnectionSettingsError> {
   const known: { -readonly [Name in SettingName]?: SettingOf<Name> } = {}
   const gaps: SettingGap[] = []
   const contradictions: SettingContradiction[] = []
@@ -227,10 +234,15 @@ export function connectionSettings(
       })
   }
   settingNames.forEach((setting, index) => take(setting, row[index] ?? null))
+  const version = row[settingNames.length] ?? ''
+  const serverVersion = /^[0-9]{1,9}$/u.test(version) ? Number(version) : undefined
   return contradictions.length || (given.strict === true && gaps.length)
     ? {
         ok: false,
         error: new ConnectionSettingsError(contradictions, given.strict === true ? gaps : []),
       }
-    : { ok: true, value: { settings: Object.freeze(known), gaps: Object.freeze(gaps) } }
+    : {
+        ok: true,
+        value: { settings: Object.freeze(known), gaps: Object.freeze(gaps), serverVersion },
+      }
 }

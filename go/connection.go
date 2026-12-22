@@ -48,6 +48,7 @@ type Connection struct {
 	db       DBTX
 	settings Settings
 	gaps     []SettingGap
+	version  Null[int]
 }
 
 // Connect asks the server for its settings, in one query, and gives the connection generated
@@ -57,7 +58,7 @@ type Connection struct {
 // otherwise the connection's Gaps say which do and why. A given value the setting cannot have is a
 // *SettingError.
 func Connect(ctx context.Context, db DBTX, given Settings) (*Connection, error) {
-	row := make([]*string, len(connectionSettings()))
+	row := make([]*string, len(connectionSettings())+1)
 	targets := make([]any, len(row))
 	for index := range row {
 		targets[index] = &row[index]
@@ -69,7 +70,7 @@ func Connect(ctx context.Context, db DBTX, given Settings) (*Connection, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &Connection{db: db, settings: settings, gaps: gaps}, nil
+	return &Connection{db: db, settings: settings, gaps: gaps, version: knownVersion(row)}, nil
 }
 
 // DB is the pgx connection, pool or transaction the statements are sent through.
@@ -81,6 +82,10 @@ func (c *Connection) Settings() Settings { return c.settings }
 
 // Gaps are the settings that are absent, and why.
 func (c *Connection) Gaps() []SettingGap { return slices.Clone(c.gaps) }
+
+// ServerVersion is the server's version, as the number its server_version_num is, such as 180006;
+// ok is false where the server does not report one. No version is refused.
+func (c *Connection) ServerVersion() (version int, ok bool) { return c.version.V, c.version.Valid }
 
 // DefaultCollation is the database's default collation, whose parts that are gaps are not Valid.
 func (c *Connection) DefaultCollation() Collation {
@@ -97,7 +102,7 @@ func (c *Connection) DefaultCollation() Collation {
 // With is the same settings over another connection whose session has them, such as a transaction
 // or a connection of the same pool. Nothing is sent.
 func (c *Connection) With(db DBTX) *Connection {
-	return &Connection{db: db, settings: c.settings, gaps: c.gaps}
+	return &Connection{db: db, settings: c.settings, gaps: c.gaps, version: c.version}
 }
 
 type connectionSetting struct {
@@ -249,6 +254,19 @@ func connectionSettings() []connectionSetting {
 			return XPathPowerOfTenBits{}, &SettingError{Setting: "XPathPowerOfTenBits", Expected: "given"}
 		}, func(XPathPowerOfTenBits) string { return "given" }),
 	}
+}
+
+// The server's version, which the settings query's row has after the settings.
+func knownVersion(row []*string) Null[int] {
+	text := row[len(connectionSettings())]
+	if text == nil {
+		return Null[int]{}
+	}
+	version, err := strconv.ParseUint(*text, 10, 31)
+	if err != nil {
+		return Null[int]{}
+	}
+	return Null[int]{V: int(version), Valid: true}
 }
 
 // What the settings query's row and the settings given come to.
