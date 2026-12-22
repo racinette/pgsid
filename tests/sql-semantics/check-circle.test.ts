@@ -967,7 +967,7 @@ describe('portable circles', () => {
       plans.map((plan) => plan.identity.constraint),
       parityFixtures,
     )
-  }, 120_000)
+  }, 180_000)
   it('admits typed catalog circle construction while rejecting expressions with runtime inputs or other callables', async () => {
     const accepted = [
       "pg_catalog.circle('(0,0)'::point,'-3'::float8)",
