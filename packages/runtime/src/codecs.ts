@@ -12,15 +12,6 @@ export function encodeInvalid(name: string, type: string): never {
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
-// numeric input accepts NaN, Infinity, -Infinity, and finite decimals within PG's weight and dscale limits.
-export function encodedNumericRefusal(text: string | null): string | null | undefined {
-  if (text === null || text === 'NaN' || text === 'Infinity' || text === '-Infinity') return null
-  const match = /^-?([0-9]+)(?:\.([0-9]+))?$/u.exec(text)
-  if (!match) return undefined
-  const intDigits = match[1]!.replace(/^0+/u, '').length
-  const fracDigits = (match[2] ?? '').length
-  return intDigits > 131072 || fracDigits > 16383 ? 'value overflows numeric format' : null
-}
 // date input reads ISO YYYY-MM-DD[ BC] identically under every DateStyle.
 export function encodedDateRefusal(text: string | null): string | null | undefined {
   if (text === null || text === 'infinity' || text === '-infinity') return null
@@ -514,16 +505,6 @@ export function encodeFloat4(value: unknown, name: string): string | null {
   if (value === null || value === undefined) return null
   if (typeof value !== 'number') return encodeInvalid(name, 'floating-point')
   return Object.is(value, -0) ? '-0' : String(value)
-}
-// Any copy of the numeric module makes a value this recognises; it is sent as its exact text.
-export function encodeNumeric(value: unknown, name: string): string | null {
-  if (value === null || value === undefined) return null
-  if (
-    typeof value !== 'object' ||
-    (value as Record<symbol, unknown>)[Symbol.for('pgsid.numeric')] !== true
-  )
-    return encodeInvalid(name, 'numeric')
-  return String(value)
 }
 export function decodeText(value: string | null): string | null {
   return value

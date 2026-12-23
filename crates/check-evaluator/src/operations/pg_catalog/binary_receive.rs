@@ -17,7 +17,6 @@ const RECEIVE_DATE_END_JULIAN: i32 = 2147483494;
 const RECEIVE_MIN_TIMESTAMP: i64 = -211813488000000000i64;
 const RECEIVE_END_TIMESTAMP: i64 = 9223371331200000000i64;
 const RECEIVE_TZDISP_LIMIT: i32 = 57600;
-const RECEIVE_NBASE: i32 = 10000;
 // VARBITMAXLEN: the most bits a bit string holds.
 const RECEIVE_VARBIT_MAX_LENGTH: i64 = 2147483640i64;
 // MaxAllocSize: the largest request palloc grants.
@@ -605,17 +604,18 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
             return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let wire_sign = receive_unsigned(&sign, 2) as i32;
-        // NUMERIC_POS, NUMERIC_NEG, NUMERIC_NAN, NUMERIC_PINF and NUMERIC_NINF.
-        if wire_sign != 0 && wire_sign != 16384 && wire_sign != 49152 && wire_sign != 53248 && wire_sign != 61440 {
-            return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid sign in external \"numeric\" value"));
+        let sign_refusal = numeric_wire_sign_refusal(wire_sign);
+        if let OptionalSqlError::Error(error) = sign_refusal {
+            return NumericValue::Error(error);
         };
         let scale = receive_take(sign, 2);
         if scale.failed {
             return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let dscale = receive_unsigned(&scale, 2) as i32;
-        if dscale % 16384 != dscale {
-            return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid scale in external \"numeric\" value"));
+        let scale_refusal = numeric_wire_scale_refusal(dscale);
+        if let OptionalSqlError::Error(error) = scale_refusal {
+            return NumericValue::Error(error);
         };
         let narrow_count = receive_unsigned(&length, 2) as i32;
         let count = usize::try_from(narrow_count).unwrap_or(0);
@@ -628,30 +628,14 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
                 return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let digit = receive_signed(&message, 2) as i32;
-            if digit < 0 || digit >= RECEIVE_NBASE {
-                return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid digit in external \"numeric\" value"));
+            let digit_refusal = numeric_wire_digit_refusal(digit);
+            if let OptionalSqlError::Error(error) = digit_refusal {
+                return NumericValue::Error(error);
             };
             digits.push(usize::try_from(digit).unwrap_or(0));
             index += 1;
         }
-        let mut result = NumericValue::Value(numeric_var_special(NUMERIC_SIGN_NAN));
-        if wire_sign == 53248 {
-            result = NumericValue::Value(numeric_var_special(NUMERIC_SIGN_PINF));
-        } else if wire_sign == 61440 {
-            result = NumericValue::Value(numeric_var_special(NUMERIC_SIGN_NINF));
-        } else if wire_sign != 49152 {
-            let mut var_sign: i32 = 1;
-            if wire_sign == 16384 {
-                var_sign = -1;
-            };
-            let value = NumericVar {
-                sign: var_sign,
-                weight: receive_signed(&weight, 2) as i32,
-                dscale: dscale,
-                digits: digits,
-            };
-            result = numeric_var_result(numeric_var_trunc(value, dscale));
-        };
+        let result = numeric_wire_value(receive_signed(&weight, 2) as i32, wire_sign, dscale, digits);
         if let NumericValue::Error(_) = result {
             return result;
         };

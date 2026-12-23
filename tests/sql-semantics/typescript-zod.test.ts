@@ -101,7 +101,7 @@ sql:
   zod = (await import(join(root, 'generated/schema/public/zod.ts'))) as typeof zod
   numeric = acceptedNumeric(
     (
-      (await import(typescriptRuntimeModule('numeric'))) as {
+      (await import(typescriptRuntimeModule('pg/numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

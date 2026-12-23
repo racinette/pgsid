@@ -81,7 +81,7 @@ func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 
 func pointer[T any](value T) *T { return &value }
 func numeric(text string) pgsid.Numeric {
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}

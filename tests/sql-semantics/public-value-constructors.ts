@@ -13,27 +13,22 @@ export async function publicValueConstructors(): Promise<{
   jsonText(text: string): PublicJson
   uuid(text: string): PublicUuid
 }> {
-  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
-    numeric(
-      value: string | bigint,
-    ): PublicNumeric | { ok: true; value: PublicNumeric } | { ok: false; error: Error }
-  }
-  // Suites build numerics from texts PostgreSQL already accepted, so a rejected text is a defect
-  // of the suite rather than an outcome it asserts.
-  const numeric = (value: string | bigint): PublicNumeric => {
-    const result = generated.numeric(value)
-    if (typeof value === 'bigint') return result as PublicNumeric
-    const parsed = result as { ok: true; value: PublicNumeric } | { ok: false; error: Error }
-    if (!parsed.ok) throw parsed.error
-    return parsed.value
+  const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
+    numeric: { must(value: string | bigint): PublicNumeric }
   }
   const { json, jsonText } = (await import(typescriptRuntimeModule('queryable'))) as {
     json(value: unknown): PublicJson
     jsonText(text: string): PublicJson
   }
-  // As numerics, from texts the server accepted.
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
     uuid: { must(text: string): PublicUuid }
   }
-  return { numeric, json, jsonText, uuid: (text) => uuid.must(text) }
+  // Suites build numerics and uuids from texts PostgreSQL already accepted, so a rejected text is a
+  // defect of the suite rather than an outcome it asserts.
+  return {
+    numeric: (value) => generated.numeric.must(value),
+    json,
+    jsonText,
+    uuid: (text) => uuid.must(text),
+  }
 }

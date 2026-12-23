@@ -18,8 +18,10 @@ const schema = `CREATE TABLE amounts (id integer PRIMARY KEY, exact numeric, sca
 // sends as literals.
 const main = `mod db;
 
-use db::pgsid::{Numeric, NumericError};
+use bytes::BytesMut;
 use db::public::Amounts;
+use pgsid::{Numeric, SqlError};
+use postgres_types::{ToSql, Type};
 use tokio_postgres::SimpleQueryMessage;
 
 async fn server(client: &tokio_postgres::Client, sql: &str) -> String {
@@ -34,10 +36,10 @@ async fn server(client: &tokio_postgres::Client, sql: &str) -> String {
         Err(error) => format!("error {}", error.code().unwrap().code()),
     }
 }
-fn local(value: Result<Numeric, NumericError>) -> String {
+fn local(value: Result<Numeric, SqlError>) -> String {
     match value {
         Ok(value) => value.to_string(),
-        Err(error) => format!("error {}", error.code),
+        Err(error) => format!("error {}", error.code()),
     }
 }
 fn literal(value: &Numeric) -> String {
@@ -66,10 +68,14 @@ async fn main() {
             (local(a.rem(&b)), format!("{x} % {y}")),
             (local(a.round(2)), format!("round({x}, 2)")),
             (local(a.round(-1)), format!("round({x}, -1)")),
-            (local(a.trunc(1)), format!("trunc({x}, 1)")),
+            (a.trunc(1).to_string(), format!("trunc({x}, 1)")),
             (a.neg().to_string(), format!("-{x}")),
             (a.abs().to_string(), format!("abs({x})")),
-            (a.sign().to_string(), format!("sign({x})")),
+            (a.sign().map_or("NaN".to_owned(), |sign| sign.to_string()), format!("sign({x})")),
+            (a.key(), format!("trim_scale({x})")),
+            (a.scale().map_or("none".to_owned(), |scale| scale.to_string()), format!("coalesce(scale({x})::text, 'none')")),
+            (a.is_integer().to_string(), format!("scale(trim_scale({x})) IS NOT DISTINCT FROM 0")),
+            ((a.key() == b.key()).to_string(), format!("{x} = {y}")),
             (format!("{}", match a.partial_cmp(&b).unwrap() { std::cmp::Ordering::Less => -1, std::cmp::Ordering::Equal => 0, std::cmp::Ordering::Greater => 1 }), format!("sign(numeric_cmp({x}, {y}))")),
             ((a == b).to_string(), format!("{x} = {y}")),
         ];
@@ -105,6 +111,31 @@ async fn main() {
         let list = row.list.unwrap();
         if exact != stored || row.scaled.unwrap().to_string() != "1.200" || list[0].as_ref().unwrap().to_string() != stored || list[1].is_some() || list[2].as_ref().unwrap().to_string() != "2.50" {
             eprintln!("{text} read back as {exact}, stored {stored}");
+            failures += 1;
+        }
+    }
+    // Sent and read back in binary, each value is as it was, and its bytes are those the server sends.
+    let long_fraction = format!("0.{}1", "0".repeat(16382));
+    for text in ["0", "0.00", "1.50", "-10000.5", "NaN", "Infinity", "-Infinity", "1e131071", &long_fraction] {
+        let value = Numeric::parse(text).unwrap();
+        let mut sent = BytesMut::new();
+        value.to_sql(&Type::NUMERIC, &mut sent).unwrap();
+        let row = client.query_one("SELECT $1::numeric, numeric_send($1::numeric)", &[&value]).await.unwrap();
+        let (back, bytes): (Numeric, Vec<u8>) = (row.get(0), row.get(1));
+        if !back.is_identical(&value) || back.to_string() != value.to_string() || bytes != sent {
+            eprintln!("{value} came back as {back}, sent as {sent:?}, by the server as {bytes:?}");
+            failures += 1;
+        }
+    }
+    let null: Option<Numeric> = client.query_one("SELECT $1::numeric", &[&None::<Numeric>]).await.unwrap().get(0);
+    if null.is_some() {
+        eprintln!("NULL came back as {null:?}");
+        failures += 1;
+    }
+    for double in [0.1 + 0.2, 123456789012345678.0, 5e-324, f64::MAX, f64::NAN, f64::INFINITY] {
+        let want: Numeric = client.query_one("SELECT $1::float8::numeric", &[&double]).await.unwrap().get(0);
+        if !Numeric::from_float8(double).is_identical(&want) {
+            eprintln!("{double} made {}, on the server {want}", Numeric::from_float8(double));
             failures += 1;
         }
     }

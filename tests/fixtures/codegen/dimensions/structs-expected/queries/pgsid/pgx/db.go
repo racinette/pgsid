@@ -160,6 +160,7 @@ func registerNulls(m *pgtype.Map) {
 	if _, ok := typ.Codec.(*nullableJSONCodec); ok {
 		return
 	}
+	pgsid.RegisterCodecs(m)
 	m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{tryNullScan}, m.TryWrapScanPlanFuncs...)
 	m.TryWrapEncodePlanFuncs = append([]pgtype.TryWrapEncodePlanFunc{tryNullEncode}, m.TryWrapEncodePlanFuncs...)
 	for _, oid := range []uint32{pgtype.JSONOID, pgtype.JSONBOID} {

@@ -27,16 +27,20 @@ SELECT id, exact, scaled, cost, list FROM amounts WHERE id = @id;
 const goTest = `package amounts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
+	"strings"
 	"testing"
 
 	pgsid "github.com/racinette/pgsid/go"
 	public "example.com/pgsid-numeric/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func elements[T any](values []T) []pgsid.Null[T] {
@@ -68,7 +72,7 @@ func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 }
 func numeric(t *testing.T, text string) pgsid.Numeric {
 	t.Helper()
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		t.Fatal(text, err)
 	}
@@ -92,9 +96,9 @@ func server(t *testing.T, ctx context.Context, conn *pgx.Conn, sql string, args 
 	return text
 }
 func local(value pgsid.Numeric, err error) string {
-	var numericErr *pgsid.NumericError
-	if errors.As(err, &numericErr) {
-		return "error " + numericErr.SQLState()
+	var refused *pgsid.SQLError
+	if errors.As(err, &refused) {
+		return "error " + refused.SQLState()
 	}
 	if err != nil {
 		return err.Error()
@@ -123,10 +127,24 @@ func TestArithmetic(t *testing.T) {
 			{"$1::numeric % $2::numeric", func() (pgsid.Numeric, error) { return a.Mod(b) }},
 			{"round($1::numeric, 2)", func() (pgsid.Numeric, error) { return a.Round(2) }},
 			{"round($1::numeric, -1)", func() (pgsid.Numeric, error) { return a.Round(-1) }},
-			{"trunc($1::numeric, 1)", func() (pgsid.Numeric, error) { return a.Trunc(1) }},
+			{"trunc($1::numeric, 1)", func() (pgsid.Numeric, error) { return a.Trunc(1), nil }},
 			{"-$1::numeric", func() (pgsid.Numeric, error) { return a.Neg(), nil }},
 			{"abs($1::numeric)", func() (pgsid.Numeric, error) { return a.Abs(), nil }},
-			{"sign($1::numeric)", func() (pgsid.Numeric, error) { return a.Sign(), nil }},
+			{"sign($1::numeric)", func() (pgsid.Numeric, error) {
+				sign, ok := a.Sign()
+				if !ok {
+					return pgsid.ParseNumeric("NaN")
+				}
+				return pgsid.NumericFromInt64(int64(sign)), nil
+			}},
+			{"trim_scale($1::numeric)", func() (pgsid.Numeric, error) { return pgsid.ParseNumeric(a.Key()) }},
+			{"coalesce(scale($1::numeric), -1)", func() (pgsid.Numeric, error) {
+				scale, ok := a.Scale()
+				if !ok {
+					scale = -1
+				}
+				return pgsid.NumericFromInt64(int64(scale)), nil
+			}},
 		} {
 			args := []any{a, b}
 			if !containsSecond(op.sql) {
@@ -141,8 +159,8 @@ func TestArithmetic(t *testing.T) {
 		if err := conn.QueryRow(ctx, "SELECT sign(numeric_cmp($1::numeric, $2::numeric)), $1::numeric = $2::numeric", a, b).Scan(&order, &equal); err != nil {
 			t.Fatal(err)
 		}
-		if a.Cmp(b) != order || a.Equal(b) != equal {
-			t.Errorf("order of %v: got %d %v, the server %d %v", pair, a.Cmp(b), a.Equal(b), order, equal)
+		if a.Compare(b) != order || a.Equal(b) != equal || (a.Key() == b.Key()) != equal {
+			t.Errorf("order of %v: got %d %v, the server %d %v", pair, a.Compare(b), a.Equal(b), order, equal)
 		}
 	}
 }
@@ -170,7 +188,7 @@ func TestInput(t *testing.T) {
 		} else {
 			want = echoed
 		}
-		if got := local(pgsid.NumericOf(text)); got != want {
+		if got := local(pgsid.ParseNumeric(text)); got != want {
 			t.Errorf("input %q: got %s, the server %s", text, got, want)
 		}
 	}
@@ -258,6 +276,58 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// Sent and read back, each value is as it was; its binary form is the one the server sends. A
+// connection the generated package prepared uses that form. One it did not, as a pool's, sends text
+// and reads through pgx's own numeric, which drops the scale of a zero.
+func TestRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	texts := []string{"0", "0.00", "1.50", "-10000.5", "NaN", "Infinity", "-Infinity", "1e131071", "0." + strings.Repeat("0", 16382) + "1"}
+	for _, name := range []string{"plain", "prepared"} {
+		conn := connect(t, ctx)
+		if name == "prepared" {
+			New(conn)
+		}
+		for _, text := range texts {
+			if name == "plain" && text == "0.00" {
+				continue
+			}
+			value := numeric(t, text)
+			var back pgsid.Numeric
+			var sent []byte
+			if err := conn.QueryRow(ctx, "SELECT $1::numeric, numeric_send($1::numeric)", value).Scan(&back, &sent); err != nil {
+				t.Fatal(name, err)
+			}
+			if !back.IsIdentical(value) || back.String() != value.String() {
+				t.Errorf("%s: %.40s came back as %.40s", name, value, back)
+			}
+			if name != "prepared" {
+				continue
+			}
+			local, err := conn.TypeMap().Encode(pgtype.NumericOID, pgtype.BinaryFormatCode, value, nil)
+			if err != nil || !bytes.Equal(local, sent) {
+				t.Errorf("%.40s is sent as %x, by the server as %x, %v", value, local, sent, err)
+			}
+		}
+		var list []*pgsid.Numeric
+		value := numeric(t, "1.50")
+		if err := conn.QueryRow(ctx, "SELECT $1::numeric[]", []*pgsid.Numeric{&value, nil}).Scan(&list); err != nil {
+			t.Fatal(name, err)
+		}
+		if len(list) != 2 || list[0].String() != "1.50" || list[1] != nil {
+			t.Errorf("%s: the array came back as %v", name, list)
+		}
+		for _, double := range []float64{0.1 + 0.2, 123456789012345678, 5e-324, math.MaxFloat64, math.NaN(), math.Inf(-1)} {
+			var want pgsid.Numeric
+			if err := conn.QueryRow(ctx, "SELECT $1::float8::numeric", double).Scan(&want); err != nil {
+				t.Fatal(err)
+			}
+			if got := pgsid.NumericFromFloat8(double); !got.IsIdentical(want) {
+				t.Errorf("%v made %s, on the server %s", double, got, want)
+			}
+		}
+	}
+}
+
 func TestJSON(t *testing.T) {
 	value := numeric(t, "1.500")
 	data, err := json.Marshal(value)
@@ -340,6 +410,23 @@ it.skipIf(!goAvailable)(
       throw new Error(`Go tests failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     expect(result.stdout).toContain('ok')
+
+    // The operator that would compare two values' memory does not compile.
+    await mkdir(join(root, 'compared'))
+    await writeFile(
+      join(root, 'compared/main.go'),
+      'package main\n\nimport pgsid "github.com/racinette/pgsid/go"\n\nfunc main() { println(pgsid.Numeric{} == pgsid.Numeric{}) }\n',
+    )
+    await expect(
+      promisify(execFile)(goBinary, ['vet', '-mod=readonly', './compared'], {
+        cwd: root,
+        env: {
+          ...process.env,
+          GOCACHE: join(sharedTempDirectory, 'pgsid-codegen-go-cache'),
+          GOTOOLCHAIN: 'local',
+        },
+      }),
+    ).rejects.toMatchObject({ stderr: expect.stringContaining('cannot be compared') })
   },
   300_000,
 )

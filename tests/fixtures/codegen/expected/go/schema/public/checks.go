@@ -161,7 +161,7 @@ func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzVal
 	return checkruntime.MakeStoredTimestamptzValue(micros)
 }
 func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
-	return checkruntime.MakeNumericValue(value.String())
+	return pgsid.WrapNumeric(value)
 }
 func checkPublicCell(value any) (any, bool) {
 	for {

@@ -854,11 +854,6 @@ pub fn latin1_part<T>(
     }
 }
 
-/// A numeric holds numeric output, which numeric input reads back unchanged.
-pub fn numeric(value: &::pgsid::Numeric) -> NumericValue {
-    make_numeric_value(&value.to_string())
-}
-
 // Days from 2000-01-01, which the server counts dates from, and the range it accepts.
 const DATE_OUT_OF_RANGE: u32 = 3452552;
 

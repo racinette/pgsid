@@ -199,7 +199,7 @@ func describe(err error) string {
 }
 
 func mustNumeric(text string) *pgsid.Numeric {
-	v, err := pgsid.NumericOf(text)
+	v, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}
@@ -465,14 +465,13 @@ it('decides unread numeric, temporal, geometric, json, network and container par
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
     uuid: { must(text: string): unknown }
   }
-  const numMod = (await import(typescriptRuntimeModule('numeric'))) as {
-    numeric: (value: string | bigint) => { ok: boolean; value?: unknown } | unknown
+  const numMod = (await import(typescriptRuntimeModule('pg/numeric'))) as {
+    numeric: {
+      (value: string | bigint): { ok: boolean; error?: unknown }
+      must(value: string | bigint): unknown
+    }
   }
-  const numOf = (text: string) => {
-    const r = numMod.numeric(text) as { ok: true; value: unknown }
-    return r.value
-  }
-  const numBig = (v: bigint) => numMod.numeric(v)
+  const numOf = (text: string) => numMod.numeric.must(text)
 
   const describeTs = (error: unknown): string => {
     const e = error as { code?: string; message?: string; constraint?: string } | undefined
@@ -495,14 +494,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       sql: 'INSERT INTO items (num, x) VALUES ($1, $2)',
       arg: numOf('123.45'),
       wire: '123.45',
-      key: 'num',
-    },
-    {
-      name: 'numeric overflow',
-      fn: 'insertNum',
-      sql: 'INSERT INTO items (num, x) VALUES ($1, $2)',
-      arg: numBig(10n ** 131073n),
-      wire: (10n ** 131073n).toString(),
       key: 'num',
     },
     {
@@ -990,6 +981,17 @@ it('decides unread numeric, temporal, geometric, json, network and container par
     expect(describeTs(result.error), `TS ${c.name}`).toBe(describeTs(serverErr))
     expect(sent, `TS ${c.name} sent`).toBe(0)
   }
+  // An integer past numeric's range is refused before it is a numeric, as the server refuses it.
+  const past = 10n ** 131073n
+  let refused: unknown
+  try {
+    await baseQueryable.queryText('INSERT INTO items (num) VALUES ($1)', [past.toString()])
+  } catch (error) {
+    refused = error
+  }
+  const made = numMod.numeric(past)
+  expect(made.ok).toBe(false)
+  expect(describeTs(made.error)).toBe(describeTs(refused))
 
   // Run Go cases against live PGlite + pgx.
   await writeFile(join(root, 'generated/go/queries/items/unread_test.go'), goTest)

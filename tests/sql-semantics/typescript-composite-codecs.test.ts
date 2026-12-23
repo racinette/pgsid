@@ -46,7 +46,7 @@ const read = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.map(read)
     : value && typeof value === 'object'
-      ? (value as Record<symbol, unknown>)[Symbol.for('pgsid.numeric')] === true
+      ? value.constructor?.name === 'Numeric'
         ? n(String(value))
         : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
       : value
@@ -116,7 +116,7 @@ sql:
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   numeric = acceptedNumeric(
     (
-      (await import(typescriptRuntimeModule('numeric'))) as {
+      (await import(typescriptRuntimeModule('pg/numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

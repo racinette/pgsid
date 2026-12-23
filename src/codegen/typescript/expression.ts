@@ -158,6 +158,7 @@ const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
       'Float4',
       'Text',
       'Bytea',
+      'Numeric',
       'Uuid',
     ].includes(codec.name)
   )

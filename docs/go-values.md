@@ -131,18 +131,34 @@ package does not depend on it.
 
 ## Numerics
 
-A numeric is an opaque value that keeps the server's exact text: every digit,
-its scale, NaN and the two infinities. It is made from text, which is read as
-numeric input reads it, so it accepts and refuses what the server does and
-keeps the scale written, or from an integer, and it reads back as numeric
-output writes it. Its arithmetic, rounding, truncation, sign and order are
+A numeric is an opaque value holding the number as the server stores it: every
+digit, its display scale, NaN and the two infinities; its zero value is `0`. It
+is made from text, which is read as numeric input reads it, so it accepts and
+refuses what the server does and keeps the scale written, from an integer of
+any size, or from a float as the server casts one, to fifteen significant
+digits. It reads back as numeric output writes it, and converts to the nearest
+float, or to a big integer, which a fraction, NaN and the infinities refuse
+rather than round. Its arithmetic, rounding, truncation and sign are
 PostgreSQL's own, taken from the CHECK evaluator, which the runtime module
-holds: a division keeps the scale the server chooses,
-NaN equals itself and sorts after every other value, and an operation the
-server refuses, such as a division by zero, returns the server's error with
-its SQLSTATE. Conversion to a Go float is available but loses precision. JSON
-writes the exact text as a string and reads a string or a number, and pgx
-moves the value as its numeric type, or as its text over the simple protocol.
+holds: a division keeps the scale the server chooses, and an operation the
+server refuses, such as a division by zero, returns the server's error with its
+SQLSTATE.
+
+`==` does not compile on numerics, since `1.5` and `1.50` are equal. Equality
+and order are methods that follow the server's, in which NaN equals itself and
+sorts after every other value; another tells apart equal numerics of different
+scales, and a key is the same text for equal numerics, for a map.
+
+JSON writes the exact text as a string and reads a string or a number. A
+connection the generated queries prepared or registered moves a numeric in
+pgx's binary format with no text between, and a CHECK reads the number it
+holds. Any other connection moves it as text, through pgx's own reading of a
+column, which gives a zero without its scale, `0.00` as `0`; the runtime module
+registers its codecs on such a connection's type map.
+
+A column's precision and scale are no part of a value. The server rounds what
+is written to a column of scale 2, so `1.5` comes back as the equal `1.50`, and
+refuses a value past the precision.
 
 ## Ranges
 

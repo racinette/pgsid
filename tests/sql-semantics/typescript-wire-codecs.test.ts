@@ -192,7 +192,7 @@ sql:
   ;({ json, jsonText } = helpers)
   numeric = acceptedNumeric(
     (
-      (await import(typescriptRuntimeModule('numeric'))) as {
+      (await import(typescriptRuntimeModule('pg/numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,
@@ -229,7 +229,7 @@ describe('TypeScript wire codecs', () => {
 import { PGlite } from '@electric-sql/pglite'
 import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
 import { connect } from '@pgsid/runtime/connection'
-import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
+import { numeric, type Numeric } from '@pgsid/runtime/pg/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
 import { pg as pgsidPg } from '@pgsid/runtime'
@@ -255,9 +255,9 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   const parsed = row?.binary_document?.value()
   const value: PgsidJsonValue | undefined = parsed?.ok ? parsed.value : undefined
   const sent: PgsidJson<PgsidJsonValue> = json({ a: [1, null] })
-  const exact: PgsidNumeric | null | undefined = row?.exact
-  const product = row?.exact?.mul(numeric(2n))
-  const doubled: PgsidNumeric | undefined = product?.ok ? product.value : undefined
+  const exact: Numeric | null | undefined = row?.exact
+  const product = row?.exact?.mul(numeric.must(2n))
+  const doubled: Numeric | undefined = product?.ok ? product.value : undefined
   const parsedExact = numeric('1.50')
   if (!parsedExact.ok) return parsedExact.error.code
   const sentExact: InsertWireParams['exact'] = parsedExact.value

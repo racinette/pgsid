@@ -320,7 +320,7 @@ ${grid}      schema: { outDir: src/db }
   const built = await buildProject({ baseDirectory: root, settings: { serverEncoding: 'UTF8' } })
   expect(built.state.diagnostics).toEqual([])
   checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
-  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
+  const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }
   numeric = (text) => {
@@ -546,7 +546,7 @@ func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
 }
 
 func num(text string) Amount {
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}
@@ -708,7 +708,7 @@ func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
 }
 
 func num(text string) pgsid.Numeric {
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}

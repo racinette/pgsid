@@ -6,13 +6,13 @@ use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
     make_text_value, make_xid8_bits, make_xid_value, BoolValue,
-    ByteaValue, CidValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, OidValue,
+    ByteaValue, CidValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, NumericValue, OidValue,
     TextConversion, TextValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Cid, Oid, ServerEncoding, Uuid, Xid, Xid8};
+use crate::{Cid, Numeric, Oid, ServerEncoding, Uuid, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -48,6 +48,9 @@ pub fn cid(value: &Cid) -> CidValue {
 /// The evaluator keeps the unsigned identifier's bits as a signed integer.
 pub fn xid8(value: &Xid8) -> Xid8Value {
     make_xid8_bits(value.to_u64() as i64)
+}
+pub fn numeric(value: &Numeric) -> NumericValue {
+    NumericValue::Value(value.payload().clone())
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())

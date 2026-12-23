@@ -31,17 +31,27 @@ interval holding the encoding of an infinity, is refused when written.
 
 ## Numerics
 
-A numeric is an opaque value that keeps the server's exact text: every digit,
-its scale, NaN and the two infinities. It is parsed as numeric input reads text,
-so it accepts and refuses what the server does and keeps the scale written, or
-made from an integer, and it displays as numeric output writes it. Its
-arithmetic, rounding, truncation and sign are PostgreSQL's own, taken from the
-CHECK evaluator, which the runtime crate holds. So are its equality and order:
-values equal as numbers are
-equal whatever their scales, and NaN equals itself and sorts after every other
-value. An operation the server refuses, such as a division by zero, returns
-the server's error with its SQLSTATE. JSON writes the exact text as a string
-and reads a string exactly or a number as the double it denotes.
+A numeric is an opaque value holding the number as the server stores it: every
+digit, its display scale, NaN and the two infinities. It is parsed as numeric
+input reads text, so it accepts and refuses what the server does and keeps the
+scale written, or is made from an integer, or from a double as the server casts
+one, to fifteen significant digits. It displays as numeric output writes it,
+and converts to the nearest double, or to a 64-bit integer, which a fraction,
+NaN and the infinities refuse rather than round. Its arithmetic, rounding,
+truncation and sign are PostgreSQL's own, taken from the CHECK evaluator, which
+the runtime crate holds. An operation the server refuses, such as a division by
+zero, returns the server's error with its SQLSTATE.
+
+Its equality, order and hash follow the server's order too: values equal as
+numbers are equal whatever their scales, and NaN equals itself and sorts after
+every other value. A separate test tells apart equal numerics of different
+scales. Queries move it in the binary format, and a CHECK reads the number it
+holds, with no text between. JSON writes the exact text as a string and reads a
+string exactly or a number as the double it denotes.
+
+A column's precision and scale are no part of a value. The server rounds what
+is written to a column of scale 2, so `1.5` comes back as the equal `1.50`, and
+refuses a value past the precision.
 
 ## Ranges
 

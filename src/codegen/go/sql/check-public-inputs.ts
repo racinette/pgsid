@@ -427,10 +427,7 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
   checkPublicNumeric: {
     values: ['Numeric'],
     dependencies: [],
-    source: `// A numeric value holds numeric output, which numeric input reads back unchanged.
-func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
-  return checkruntime.MakeNumericValue(value.String())
-}`,
+    source: `func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue { return pgsid.WrapNumeric(value) }`,
   },
 
   checkPublicCell: {

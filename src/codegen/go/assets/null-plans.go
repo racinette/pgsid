@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 )
 
@@ -54,12 +55,13 @@ func (invalidNullValue) Value() (driver.Value, error) {
 // A JSON container's text is its document as written, which re-encoding would compact.
 type jsonDocument interface{ Text() string }
 
-// Reads and writes the null wrappers through a type map, once.
+// Reads and writes the null wrappers and the values of the pgsid module through a type map, once.
 func registerNulls(m *pgtype.Map) {
 	typ, _ := m.TypeForOID(pgtype.JSONOID)
 	if _, ok := typ.Codec.(*nullableJSONCodec); ok {
 		return
 	}
+	pgsid.RegisterCodecs(m)
 	m.TryWrapScanPlanFuncs = append([]pgtype.TryWrapScanPlanFunc{tryNullScan}, m.TryWrapScanPlanFuncs...)
 	m.TryWrapEncodePlanFuncs = append([]pgtype.TryWrapEncodePlanFunc{tryNullEncode}, m.TryWrapEncodePlanFuncs...)
 	for _, oid := range []uint32{pgtype.JSONOID, pgtype.JSONBOID} {

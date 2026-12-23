@@ -62,7 +62,7 @@ func array[T any](values []T) pgsid.Null[[]pgsid.Null[T]] {
 }
 
 func num(text string) public.Amount {
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}

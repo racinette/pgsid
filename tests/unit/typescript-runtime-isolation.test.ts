@@ -234,7 +234,7 @@ describe('the native values', () => {
 
   it('are all the root export pg, which loads every group and no table', () => {
     const { runtime } = loaded(join(built, 'index.js'))
-    for (const group of [...groups, 'uuid']) expect(runtime).toContain(`pg/${group}.js`)
+    for (const group of [...groups, 'uuid', 'numeric']) expect(runtime).toContain(`pg/${group}.js`)
     expect(runtime).toContain('settings.js')
     expect(runtime).toContain('version.js')
     for (const table of tables) expect(runtime).not.toContain(table)
@@ -325,8 +325,21 @@ describe('the uuid', () => {
 describe('the modules of the package that evaluate', () => {
   it('loads for a numeric the evaluator modules its functions reach, and no table', () => {
     const graph = moduleGraph()
-    const { runtime } = loaded(join(built, 'numeric.js'))
-    const named = evaluatorModules(imports('numeric.js'))
+    const { runtime } = loaded(join(built, 'pg/numeric.js'))
+    // The numeric's own module, with the integer a scale is and what every value class rests on.
+    expect(runtime.filter((path) => !path.startsWith('evaluator/'))).toEqual([
+      'numeric.js',
+      'pg/integers.js',
+      'pg/numeric.js',
+      'pg/refusal.js',
+      'pg/typed.js',
+      'queryable.js',
+      'text-encoding.js',
+      'wraps.js',
+    ])
+    const named = runtime
+      .filter((path) => !path.startsWith('evaluator/'))
+      .flatMap((path) => evaluatorModules(imports(path)))
     expect(named.length).toBeGreaterThan(0)
     const reached = graph.reaches(named)
     const evaluator = evaluatorModules(runtime)
@@ -340,9 +353,13 @@ describe('the modules of the package that evaluate', () => {
     expect(
       size(runtime) / size(builtModules().filter((path) => !whole.includes(path))),
     ).toBeLessThan(0.25)
-    // The numeric codec is the numeric module and nothing more of the evaluator.
+    // The numeric codec is the numeric's class and the other codecs, and nothing more.
     expect(loaded(join(built, 'numeric-codec.js')).runtime).toEqual(
-      [...runtime, 'numeric-codec.js'].sort(),
+      [
+        ...runtime.filter((path) => path !== 'pg/numeric.js'),
+        'codecs.js',
+        'numeric-codec.js',
+      ].sort(),
     )
   })
 

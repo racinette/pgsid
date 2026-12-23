@@ -138,7 +138,7 @@ sql:
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks
-  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
+  const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }
   // The suite writes only numeric texts PostgreSQL accepts, so a rejected one is a suite defect.

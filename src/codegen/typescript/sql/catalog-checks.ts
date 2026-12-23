@@ -2357,9 +2357,13 @@ export function renderTypescriptSchemaCheckArtifacts(
     if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      ['_checkRustOperations', '_checkRustRuntime', '_checkRustText', '_checkRustUuid'].includes(
-        node.expression.text,
-      )
+      [
+        '_checkRustOperations',
+        '_checkRustRuntime',
+        '_checkRustText',
+        '_checkRustNumeric',
+        '_checkRustUuid',
+      ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
     ts.forEachChild(node, collectModules)
@@ -2790,12 +2794,13 @@ export function renderTypescriptSchemaCheckArtifacts(
           ),
           // The evaluator's constructors and input functions, which converters call as
           // PostgreSQL's input does, the runtime's conversion of text to the server's encoding,
-          // and its uuid, whose payload a uuid's adapter reads.
+          // and its numeric and uuid, whose payloads their adapters read.
           ...(
             [
               ['_checkRustOperations', typescriptEvaluatorModule('pg_catalog/operations.ts')],
               ['_checkRustRuntime', typescriptEvaluatorModule('checkruntime/runtime.ts')],
               ['_checkRustText', typescriptRuntimeHelpersModule('text-encoding')],
+              ['_checkRustNumeric', typescriptRuntimeHelpersModule('numeric-codec')],
               ['_checkRustUuid', typescriptRuntimeHelpersModule('uuid-codec')],
             ] as const
           )
@@ -3511,15 +3516,12 @@ function checkRustMacaddr8(row: object, name: string, clientUtf8: boolean, serve
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddr8Value(value)
   return checkRustInvalid(name)
 }
+// A numeric is read as a uuid is, by its payload.
 function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.numericUnknown()
   if (value === null) return _checkRust.numericNull()
-  // A value of any copy of the numeric module, read by its exact text.
-  if (typeof value === 'object' && (value as Record<symbol, unknown>)[Symbol.for('pgsid.numeric')] === true) {
-    const numeric = _checkRust.makeNumericValue(String(value))
-    if (numeric.kind === 'Value') return numeric
-  }
+  if (_checkRustNumeric.isNumeric(value)) return _checkRustNumeric.wrapNumeric(value)
   return checkRustInvalid(name)
 }
 function checkRustDate(row: object, name: string): _checkRust.DateValue | CheckReadFault {

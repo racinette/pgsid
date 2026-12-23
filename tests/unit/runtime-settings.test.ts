@@ -571,8 +571,8 @@ describe("the packages' state", () => {
       }
     expect(statics).toEqual({ 'crates/pgsid/src/uuid.rs': ['LAST_V7'] })
     // The TypeScript package's: a count the language runtime keeps of the lengths the engine
-    // refused, the time of the last version 7 uuid, and the two functions the uuid class gives its
-    // module once, as it is defined.
+    // refused, the time of the last version 7 uuid, and the functions the uuid and numeric classes
+    // give their modules once, as they are defined.
     const typescript: Record<string, string[]> = {}
     const sources = join(repository, 'packages/runtime/src')
     for (const entry of readdirSync(sources, { withFileTypes: true, recursive: true })) {
@@ -590,6 +590,7 @@ describe("the packages' state", () => {
     }
     expect(typescript).toEqual({
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
+      'numeric.ts': ['payloadOf', 'received', 'made'],
       'uuid.ts': ['payloadOf', 'made', 'lastMilliseconds', 'lastFraction'],
     })
   })

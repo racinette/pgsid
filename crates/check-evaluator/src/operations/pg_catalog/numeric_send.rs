@@ -68,30 +68,12 @@ pub fn sql__pg_catalog__numeric_send__3mnb(input: NumericValue) -> ByteaValue {
         return ByteaValue::Null;
     }
     if let NumericValue::Value(value) = input {
-        let kind = numeric_var_kind(&value);
-        let mut sign: i32 = 0;
-        if kind == 0 {
-            sign = 61440;
-        } else if kind == 2 {
-            sign = 53248;
-        } else if kind == 3 {
-            sign = 49152;
-        } else if numeric_var_signum(&value) < 0 {
-            sign = 16384;
-        }
-        let mut scale: i32 = value.dscale;
-        if kind == 0 || kind == 2 {
-            scale = 32;
-        } else if kind == 3 {
-            scale = 0;
-        }
-        let weight = value.weight;
         let count = value.digits.len() as i32;
         let mut output = bytea_empty();
         output = numeric_wire_word(output, count);
-        output = numeric_wire_word(output, weight);
-        output = numeric_wire_word(output, sign);
-        output = numeric_wire_word(output, scale);
+        output = numeric_wire_word(output, value.weight);
+        output = numeric_wire_word(output, numeric_wire_sign(&value));
+        output = numeric_wire_word(output, numeric_wire_dscale(&value));
         let mut index: usize = 0;
         while index < value.digits.len() {
             output = numeric_wire_word(output, value.digits[index] as i32);

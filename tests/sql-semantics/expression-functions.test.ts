@@ -252,7 +252,7 @@ sql:
       await import(join(root, `generated/queries/runtime/values/${name}.ts`)),
     )
   }
-  const generated = (await import(typescriptRuntimeModule('numeric'))) as {
+  const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
   }
   numeric = (text) => {
@@ -546,7 +546,7 @@ import { label } from './generated/expressions/runtime/values/Label.js'
 import { picked } from './generated/expressions/runtime/values/Picked.js'
 import type { QueriedError } from './generated/expressions/runtime/values/Queried.js'
 import type { ReplacedError } from './generated/expressions/runtime/values/Replaced.js'
-import { numeric, type PgsidNumeric } from '@pgsid/runtime/numeric'
+import { numeric, type Numeric } from '@pgsid/runtime/pg/numeric'
 import { pg } from '@pgsid/runtime'
 import type { ConversionError, ExpressionError, Result, SqlError } from '@pgsid/runtime/queryable'
 import type { Settings } from '@pgsid/runtime'
@@ -554,9 +554,9 @@ declare const settings: Settings
 declare function expectType<T>(value: T): void
 // An integer parameter takes its type's value, which its type object makes.
 const int4 = (value: number) => pg.int4.must(value).value
-declare const price: PgsidNumeric
+declare const price: Numeric
 const result = discounted({ price, rate: null })
-expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
+expectType<Result<Numeric | null, ExpressionError>>(result)
 if (!result.ok) expectType<'sql' | 'conversion'>(result.error.kind)
 const ord = ordered(settings, { a: 'a', b: 'b' })
 // @ts-expect-error a value left to the database is thrown, not returned

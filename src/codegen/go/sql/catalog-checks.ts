@@ -3896,60 +3896,6 @@ func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
   }
   return 0, false, false
 }
-func parameterNumericValid(text string) bool {
-  if text == "NaN" || text == "Infinity" || text == "-Infinity" { return true }
-  s := text
-  if strings.HasPrefix(s, "-") { s = s[1:] }
-  if s == "" { return false }
-  whole, frac, _ := strings.Cut(s, ".")
-  if whole == "" { return false }
-  for i := 0; i < len(whole); i++ { if whole[i] < '0' || whole[i] > '9' { return false } }
-  for i := 0; i < len(frac); i++ { if frac[i] < '0' || frac[i] > '9' { return false } }
-  sig := strings.TrimLeft(whole, "0")
-  return len(sig) <= 131072 && len(frac) <= 16383
-}
-func parameterNumericCmp(a, b string) (int, bool) {
-  rank := func(s string) int {
-    switch s {
-    case "-Infinity": return -2
-    case "Infinity": return 2
-    case "NaN": return 3
-    default: return 0
-    }
-  }
-  ra, rb := rank(a), rank(b)
-  if ra != 0 || rb != 0 {
-    if ra < rb { return -1, true }
-    if ra > rb { return 1, true }
-    return 0, true
-  }
-  parse := func(s string) (bool, string, string, bool) {
-    neg := strings.HasPrefix(s, "-")
-    if neg { s = s[1:] }
-    whole, frac, _ := strings.Cut(s, ".")
-    whole = strings.TrimLeft(whole, "0")
-    frac = strings.TrimRight(frac, "0")
-    if whole == "" && frac == "" { return false, "", "", true }
-    return neg, whole, frac, true
-  }
-  aneg, aw, af, aok := parse(a)
-  bneg, bw, bf, bok := parse(b)
-  if !aok || !bok { return 0, false }
-  if aneg != bneg {
-    if aneg { return -1, true }
-    return 1, true
-  }
-  cmp := 0
-  if len(aw) != len(bw) {
-    if len(aw) < len(bw) { cmp = -1 } else { cmp = 1 }
-  } else if aw != bw {
-    if aw < bw { cmp = -1 } else { cmp = 1 }
-  } else if af != bf {
-    if af < bf { cmp = -1 } else { cmp = 1 }
-  }
-  if aneg { cmp = -cmp }
-  return cmp, true
-}
 func parameterJsonRead(raw string, jsonb, serverUtf8 bool) (error, bool) {
   depth, maxDepth, inString := 0, 0, false
   for i := 0; i < len(raw); i++ {
@@ -4290,9 +4236,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     }
     return nil, false
   case 'N':
-    if num, ok := rawVal.(interface{ NumericValue() (pgtype.Numeric, error); String() string }); ok {
-      if v, err := num.NumericValue(); err == nil && v.Valid && parameterNumericValid(num.String()) { return nil, true }
-    }
+    if _, ok := rawVal.(pgsid.Numeric); ok { return nil, true }
     return nil, false
   case 'L':
     if valuer, ok := rawVal.(pgtype.LineValuer); ok {
@@ -4497,12 +4441,10 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
       lv, lok := parameterValue(loVal)
       hv, hok := parameterValue(hiVal)
       if !lok || !hok { return nil, false }
-      la, aok := lv.Interface().(interface{ String() string })
-      hb, bok := hv.Interface().(interface{ String() string })
+      lo, aok := lv.Interface().(pgsid.Numeric)
+      hi, bok := hv.Interface().(pgsid.Numeric)
       if !aok || !bok { return nil, false }
-      cmp, ok := parameterNumericCmp(la.String(), hb.String())
-      if !ok { return nil, false }
-      if cmp > 0 { return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true }
+      if lo.Compare(hi) > 0 { return pgsid.NewSQLError("22000", "range lower bound must be less than or equal to range upper bound"), true }
       return nil, true
     }
     return nil, false
@@ -5635,10 +5577,7 @@ func checkRustFloat8[T any](field checkOptional[T]) (checkruntime.Float8Value, b
 func checkRustNumeric[T any](field checkOptional[T]) checkruntime.NumericValue {
   if !field.set { return checkruntime.NumericUnknown() }
   if field.null { return checkruntime.NumericNull() }
-  if value, ok := any(field.value).(checkruntime.NumericValue); ok {
-    if value.Kind == checkruntime.NumericValueValue { return checkruntime.MakeNumericValue(checkruntime.NumericText(&value.Value)) }
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.NumericValue); ok { return value }
   if value, ok := any(field.value).(string); ok { return checkruntime.MakeNumericValue(value) }
   return checkruntime.NumericUnresolved(2)
 }
@@ -5683,10 +5622,7 @@ func checkRustInt4[T any](field checkOptional[T]) (checkruntime.Int4Value, bool)
 }
 func checkRustNullness[T any](field checkOptional[T]) checkruntime.BoolValue {
   if field.set && !field.null {
-    if value, ok := any(field.value).(checkruntime.NumericValue); ok {
-      if value.Kind == checkruntime.NumericValueValue { return checkruntime.NumericIsNull(checkruntime.MakeNumericValue(checkruntime.NumericText(&value.Value))) }
-      return checkruntime.NumericIsNull(value)
-    }
+    if value, ok := any(field.value).(checkruntime.NumericValue); ok { return checkruntime.NumericIsNull(value) }
     if value, ok := any(field.value).(checkruntime.DateValue); ok { return checkruntime.DateIsNull(value) }
     if value, ok := any(field.value).(checkruntime.PointValue); ok { return checkruntime.PointIsNull(value) }
     if value, ok := any(field.value).(checkruntime.TimeValue); ok { return checkruntime.TimeIsNull(value) }

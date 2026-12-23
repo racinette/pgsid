@@ -82,7 +82,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
       Array.isArray(value)
         ? value.map(snapshot)
         : value && typeof value === 'object'
-          ? (value as Record<symbol, unknown>)[Symbol.for('pgsid.numeric')] === true
+          ? value.constructor?.name === 'Numeric'
             ? { numeric: String(value) }
             : (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true
               ? { json: (value as { text: string }).text }

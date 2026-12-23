@@ -27,10 +27,6 @@
       "types": "./dist/queryable.d.ts",
       "default": "./dist/queryable.js"
     },
-    "./numeric": {
-      "types": "./dist/numeric.d.ts",
-      "default": "./dist/numeric.js"
-    },
     "./pg": {
       "types": "./dist/pg/index.d.ts",
       "default": "./dist/pg/index.js"
@@ -46,6 +42,10 @@
     "./pg/floats": {
       "types": "./dist/pg/floats.d.ts",
       "default": "./dist/pg/floats.js"
+    },
+    "./pg/numeric": {
+      "types": "./dist/pg/numeric.d.ts",
+      "default": "./dist/pg/numeric.js"
     },
     "./pg/text": {
       "types": "./dist/pg/text.d.ts",

@@ -144,7 +144,7 @@ sql:
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   numeric = acceptedNumeric(
     (
-      (await import(typescriptRuntimeModule('numeric'))) as {
+      (await import(typescriptRuntimeModule('pg/numeric'))) as {
         numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
       }
     ).numeric,

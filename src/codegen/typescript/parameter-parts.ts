@@ -28,7 +28,6 @@ const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []):
 
 const scalarCallback = (
   reader:
-    | 'encodedNumericRefusal'
     | 'encodedDateRefusal'
     | 'encodedTimestampRefusal'
     | 'encodedTimeRefusal'
@@ -375,9 +374,6 @@ export function typescriptParameterParts(
         switch (reading.kind) {
           case 'accepts':
             return kindObject('accepts')
-          case 'numeric':
-            readers.add('encodedNumericRefusal')
-            return scalarCallback('encodedNumericRefusal', '22003', [], 'encodeNumeric')
           case 'date':
             readers.add('encodedDateRefusal')
             return scalarCallback('encodedDateRefusal', '22008', [], 'encodeDate')

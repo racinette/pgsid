@@ -73,7 +73,7 @@ const cases: Case[] = [
 ]
 
 const typescriptProgram = `import { readFileSync } from 'node:fs'
-import { numeric } from '@pgsid/runtime/numeric'
+import { numeric } from '@pgsid/runtime/pg/numeric'
 
 const outcome = (result) => (result.ok ? { text: result.value.toString() } : { code: result.error.code })
 const value = (text) => {
@@ -113,18 +113,19 @@ type outcome struct {
 
 func of(value pgsid.Numeric, err error) outcome {
 	if err != nil {
-		var refused *pgsid.NumericError
+		var refused *pgsid.SQLError
 		if !errors.As(err, &refused) {
 			panic(err)
 		}
-		return outcome{Code: &refused.Code}
+		code := refused.SQLState()
+		return outcome{Code: &code}
 	}
 	text := value.String()
 	return outcome{Text: &text}
 }
 
 func value(text string) pgsid.Numeric {
-	value, err := pgsid.NumericOf(text)
+	value, err := pgsid.ParseNumeric(text)
 	if err != nil {
 		panic(err)
 	}
@@ -143,7 +144,7 @@ func main() {
 	outcomes := make([]outcome, 0, len(items))
 	for _, item := range items {
 		if item.Kind == "input" {
-			outcomes = append(outcomes, of(pgsid.NumericOf(item.Text)))
+			outcomes = append(outcomes, of(pgsid.ParseNumeric(item.Text)))
 			continue
 		}
 		left, right := value(item.Left), value(item.Right)
@@ -159,7 +160,7 @@ func main() {
 		case "mod":
 			outcomes = append(outcomes, of(left.Mod(right)))
 		default:
-			text := strconv.Itoa(left.Cmp(right))
+			text := strconv.Itoa(left.Compare(right))
 			outcomes = append(outcomes, outcome{Text: &text})
 		}
 	}
@@ -171,13 +172,13 @@ func main() {
 }
 `
 
-const rustProgram = `use pgsid::{Numeric, NumericError};
+const rustProgram = `use pgsid::{Numeric, SqlError};
 use serde_json::{json, Value};
 
-fn of(result: Result<Numeric, NumericError>) -> Value {
+fn of(result: Result<Numeric, SqlError>) -> Value {
     match result {
         Ok(value) => json!({ "text": value.to_string() }),
-        Err(error) => json!({ "code": error.code }),
+        Err(error) => json!({ "code": error.code() }),
     }
 }
 

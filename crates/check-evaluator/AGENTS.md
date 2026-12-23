@@ -225,10 +225,11 @@ import them. Keep schema-only helpers with their callables.
   parallel distance uses the coefficient ratio and first-line norm. Closest-point
   projection constructs a perpendicular through the point, computes its
   intersection and distance, and returns NULL when that distance is NaN.
-- Numeric payloads own exact decimal strings in `NumericValue`; targets use
-  strings or readonly wrappers for already-coerced SQL values. Reject floating
-  point inputs; malformed or unsupported representations defer. Rust validates
-  syntax and owns decimal arithmetic, scale selection, rounding and formatting.
+- A numeric payload is a `NumericVar`, the sign, weight, display scale and
+  base-10000 digits the server stores, and the public numeric of each target
+  holds one. Text is read only at input and written only at output, so convert a
+  payload by its digits. Rust owns decimal arithmetic, scale selection, rounding
+  and formatting.
   Comparisons ignore scale and signed zero; NaNs compare equal above infinities.
   Integer casts round halves away from zero; special values return 0A000, range failures 22003. Named precision modifiers round before checking digit limits.
   Hashes ignore sign/scale; binary send retains weight, sign and display scale.

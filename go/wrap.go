@@ -25,6 +25,11 @@ func WrapXID8(value XID8) checkruntime.Xid8Value {
 func WrapUUID(value UUID) checkruntime.UuidValue {
 	return checkruntime.UuidValue{Kind: checkruntime.UuidValueValue, Value: value.value}
 }
+
+// WrapNumeric shares the value's digits, which neither the evaluator nor this package changes.
+func WrapNumeric(value Numeric) checkruntime.NumericValue {
+	return checkruntime.NumericValue{Kind: checkruntime.NumericValueValue, Value: value.payload()}
+}
 func WrapBytea(value []byte) checkruntime.ByteaValue {
 	return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: bytes.Clone(value)}
 }
@@ -81,10 +86,11 @@ func UnwrapFloat4(payload int) float32 { return math.Float32frombits(uint32(int3
 func UnwrapFloat8(payload int64) float64 {
 	return math.Float64frombits(uint64(payload))
 }
-func UnwrapBytea(payload []byte) []byte         { return payload }
-func UnwrapText(payload string) string          { return payload }
-func UnwrapOID(payload int64) OID               { return OID{uint32(payload)} }
-func UnwrapXID(payload int64) XID               { return XID{uint32(payload)} }
-func UnwrapCID(payload int64) CID               { return CID{uint32(payload)} }
-func UnwrapXID8(payload int64) XID8             { return XID8{uint64(payload)} }
-func UnwrapUUID(payload checkruntime.Uuid) UUID { return UUID{payload} }
+func UnwrapBytea(payload []byte) []byte                     { return payload }
+func UnwrapText(payload string) string                      { return payload }
+func UnwrapOID(payload int64) OID                           { return OID{uint32(payload)} }
+func UnwrapXID(payload int64) XID                           { return XID{uint32(payload)} }
+func UnwrapCID(payload int64) CID                           { return CID{uint32(payload)} }
+func UnwrapXID8(payload int64) XID8                         { return XID8{uint64(payload)} }
+func UnwrapUUID(payload checkruntime.Uuid) UUID             { return UUID{payload} }
+func UnwrapNumeric(payload checkruntime.NumericVar) Numeric { return Numeric{payload} }

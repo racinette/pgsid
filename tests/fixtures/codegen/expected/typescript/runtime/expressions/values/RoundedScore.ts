@@ -4,11 +4,10 @@ export type { RoundedScoreParams, RoundedScoreValue, RoundedScoreError } from ".
 import * as pgsid from "@pgsid/runtime/queryable";
 import * as _checkRust from "../../../types/schema/pgsid/evaluations.js";
 import * as _checkRustOperations_binary_receive from "@pgsid/runtime/internal/evaluator/pg_catalog/binary_receive";
-import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
 import * as _pgsidExpression from "@pgsid/runtime/internal/expression";
 import * as _pgsidNumericCodec from "@pgsid/runtime/internal/numeric-codec";
 export function roundedScore(params: RoundedScoreParams): pgsid.Result<RoundedScoreValue, RoundedScoreError> {
-    const input1 = _pgsidExpression.expressionInput(_pgsidCodecs.encodeNumeric(params["score"], "score"));
+    const input1 = _pgsidExpression.expressionInput(_pgsidNumericCodec.encodeNumeric(params["score"], "score"));
     if (!input1.ok)
         return { ok: false, error: declaredFailure(input1.error) };
     const received1 = _checkRustOperations_binary_receive.textrecvDf5v(input1.value, false, false);

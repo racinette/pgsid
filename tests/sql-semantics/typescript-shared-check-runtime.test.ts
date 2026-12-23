@@ -151,7 +151,7 @@ it('writes one support directory per runtime output root, shared by its query an
   const numericOf = async () =>
     acceptedNumeric(
       (
-        (await import(typescriptRuntimeModule('numeric'))) as {
+        (await import(typescriptRuntimeModule('pg/numeric'))) as {
           numeric(text: string): Outcome
         }
       ).numeric,
@@ -189,7 +189,7 @@ it('writes one support directory per runtime output root, shared by its query an
   )
   const numeric = acceptedNumeric(
     (
-      (await import(typescriptRuntimeModule('numeric'))) as {
+      (await import(typescriptRuntimeModule('pg/numeric'))) as {
         numeric(text: string): { ok: true; value: unknown } | { ok: false; error: Error }
       }
     ).numeric,

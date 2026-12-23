@@ -125,29 +125,34 @@ in decides how the server reads it, whatever encoding the value was made for.
 
 ## Numerics
 
-A numeric is a `PgsidNumeric`: an exact decimal that keeps its scale, NaN and
-the infinities, and computes as PostgreSQL does. It is made only by
-`numeric(value)` from a string, read as PostgreSQL reads numeric input, or from
-a bigint; there is no conversion from a JavaScript number, whose value is
-already rounded. `toString()` (and template strings and `JSON.stringify`) gives
-its exact text, `19.90` keeping its trailing zero, and `toNumber()` the nearest
-double, losing what a double cannot hold.
+A numeric is an opaque frozen object, exact and keeping its display scale, NaN
+and the infinities, with no public constructor and no field to read. The
+numeric type's object makes one from text, read as the server's numeric input
+reads it, or from a bigint. Those and every operation the server can refuse
+return a result, whose error has the server's SQLSTATE and message, and a
+second form of the constructor throws instead. A JavaScript number is taken
+only by a constructor named for doubles, which casts it as the server casts a
+double, to fifteen significant digits, because a number may not hold the digits
+its source wrote. The same object holds the numeric type's NULL.
 
-`add`, `sub`, `mul`, `div`, `mod`, `neg`, `abs`, `round(scale?)` and
-`trunc(scale?)` compute new numerics by the same PostgreSQL arithmetic the
-CHECK evaluator uses. The operations the server can refuse return a result, so
-`div` by zero returns an error with code `22012` and an overflow `22003`, and
-so does `numeric` given text the server's numeric input rejects; `neg`, `abs`
-and `trunc`, which the server never refuses, return the numeric itself.
-`compare` and `equals` follow PostgreSQL's order, in
-which NaN equals itself and sorts after every other value; `isNaN`,
-`isInfinite` and `sign` inspect it. The operators `+`, `-`, `<` and `>` throw
+A numeric prints its exact text, a trailing zero included, in a template string
+and in JSON alike, and converts to the nearest double as the server's cast
+does, or to a bigint, which a fraction, NaN and the infinities refuse rather
+than round. Arithmetic, rounding and truncation are PostgreSQL's own, taken
+from the CHECK evaluator, and so are equality and order: `1.5` and `1.50` are
+equal, and NaN equals itself and sorts after every other value. A separate test
+tells apart equal numerics of different scales, and a key is the same text for
+equal numerics, for a map or a set. The operators `+`, `-`, `<` and `>` throw
 rather than act on the text.
 
-`numeric` and `PgsidNumeric` are exported from `@pgsid/runtime/numeric`. Each
-copy of the package accepts values made by any other, so a value made by one
-installed copy can be sent through code that imports another. The module
-computes with the evaluator's numeric operations.
+A numeric read from a row keeps the server's text and is read as a number when
+something first needs the number, so a column that is only passed on is never
+parsed; text that is no numeric throws at that point. A CHECK reads the number
+the value holds with no text between.
+
+A column's precision and scale are no part of a value. The server rounds what
+is written to a column of scale 2, so `1.005` comes back as `1.01` and `1.5` as
+the equal `1.50`, and refuses a value past the precision.
 
 ## UUIDs
 

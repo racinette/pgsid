@@ -404,7 +404,7 @@ export function payload(
         return checks('refcursor_text', rustSettings(), rust.ref_(rust.field(base, '0')))
       return checks('text_value', rustSettings(), reference)
     case 'NumericValue':
-      return checks('numeric', reference)
+      return wrap('numeric', reference)
     case 'DateValue':
       return checks('date', reference)
     case 'TimestampValue':

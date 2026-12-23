@@ -188,3 +188,37 @@ pub fn sql__pg_catalog__numeric__11bc(input: Int8Value) -> NumericValue {
     }
     numeric_unresolved(unresolved_flavor)
 }
+
+const NUMERIC_INTEGER_FRACTION_ERROR: u32 = 3452619;
+
+// Whether the value is a finite whole number, whatever its display scale.
+pub fn numeric_is_integer(value: &NumericVar) -> bool {
+    if numeric_var_kind(value) != 1 {
+        return false;
+    }
+    numeric_var_min_scale(value) == 0
+}
+
+// The whole number a value is, at scale 0. It refuses what has none: NaN and the infinities as the
+// cast to bigint does, and a value with a fraction, which that cast would round.
+pub fn numeric_exact_integer(value: NumericVar) -> NumericValue {
+    if numeric_var_kind(&value) == 3 {
+        return NumericValue::Error(make_sql_error_message(
+            NUMERIC_INTEGER_SPECIAL_ERROR,
+            "cannot convert NaN to bigint",
+        ));
+    }
+    if numeric_var_kind(&value) != 1 {
+        return NumericValue::Error(make_sql_error_message(
+            NUMERIC_INTEGER_SPECIAL_ERROR,
+            "cannot convert infinity to bigint",
+        ));
+    }
+    if numeric_is_integer(&value) {
+        return NumericValue::Value(numeric_var_strip(numeric_var_trunc(value, 0)));
+    }
+    NumericValue::Error(make_sql_error_message(
+        NUMERIC_INTEGER_FRACTION_ERROR,
+        "cannot convert a value with a fraction to bigint",
+    ))
+}

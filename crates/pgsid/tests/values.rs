@@ -8,8 +8,8 @@ fn numeric_computes_through_the_evaluator_crate() {
     assert_eq!(left.add(&right).unwrap().to_string(), "3.305");
     assert!(left < right);
     let error = left.div(&Numeric::from(0)).unwrap_err();
-    assert_eq!(error.code, "22012");
-    assert_eq!(Numeric::parse("x").unwrap_err().code, "22P02");
+    assert_eq!(error.code(), "22012");
+    assert_eq!(Numeric::parse("x").unwrap_err().code(), "22P02");
     assert!(Numeric::parse("NaN").unwrap().is_nan());
 }
 

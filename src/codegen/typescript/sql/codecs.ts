@@ -1,8 +1,4 @@
-import {
-  typescriptNumericModule,
-  typescriptQueryableModule,
-  typescriptRuntimePackage,
-} from '../runtime-package.js'
+import { typescriptQueryableModule, typescriptRuntimePackage } from '../runtime-package.js'
 import { factory, printNode } from '../ast.js'
 import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
@@ -70,7 +66,7 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Xid8: '_PgsidPg.Xid8',
   Float: 'number',
   Float4: '_PgsidPg.Float4',
-  Numeric: '_PgsidNumeric',
+  Numeric: '_PgsidPg.Numeric',
   Text: 'string',
   Bytea: 'globalThis.Uint8Array',
   Uuid: '_PgsidPg.Uuid',
@@ -93,13 +89,12 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
 
 // The value types generated declarations name are the runtime package's, imported under names that
 // start with an underscore, which no name of a table, enum or domain does: the JSON value, the
-// JSON container, which keeps the server's text and parses it on demand, the numeric, and the
-// namespace of the native types, imported for its types alone so that it loads nothing.
+// JSON container, which keeps the server's text and parses it on demand, and the namespace of the
+// value types, imported for its types alone so that it loads nothing.
 const helperTypes = [
   { local: '_PgsidPg', name: 'pg', module: typescriptRuntimePackage },
   { local: '_PgsidJsonValue', name: 'PgsidJsonValue', module: typescriptQueryableModule },
   { local: '_PgsidJson', name: 'PgsidJson', module: typescriptQueryableModule },
-  { local: '_PgsidNumeric', name: 'PgsidNumeric', module: typescriptNumericModule },
 ] as const
 
 // The imports of the helper types a printed module names, which go after the header the module
@@ -425,12 +420,11 @@ export function typescriptCodecType(codec: TypescriptCodec): string {
 
 // How the server's input reads the text the generated code sends for a parameter of a described
 // type: refusing nothing that encoder sends; by the type's own rules where the generated code ports
-// them, such as a numeric's; as an enum's label, of which a captured one is read and another may have
+// them, such as a date's; as an enum's label, of which a captured one is read and another may have
 // been added since; or undecided. A domain's input reads its base type's under the domain's type
 // modifier, which may refuse more.
 export type ParameterInputReading =
   | { readonly kind: 'accepts' }
-  | { readonly kind: 'numeric' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp' }
   | { readonly kind: 'time' }
@@ -469,9 +463,9 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   xidin: { kind: 'accepts' },
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
-  // A uuid is made by its constructor, which read it as the server reads it.
+  // A uuid and a numeric are made by their constructors, which read them as the server does.
   uuid_in: { kind: 'accepts' },
-  numeric_in: { kind: 'numeric' },
+  numeric_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp' },
   timestamptz_in: { kind: 'timestamp' },

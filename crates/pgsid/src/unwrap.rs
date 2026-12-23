@@ -1,8 +1,8 @@
 //! Each type's public value, from the payload of the evaluator's value of it. An unwrap converts
 //! and cannot fail: the evaluator holds only values of the type.
 
-use crate::evaluator::checkruntime::Uuid as UuidPayload;
-use crate::{Cid, Oid, Uuid, Xid, Xid8};
+use crate::evaluator::checkruntime::{NumericVar, Uuid as UuidPayload};
+use crate::{Cid, Numeric, Oid, Uuid, Xid, Xid8};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -43,6 +43,9 @@ pub fn cid(payload: i64) -> Cid {
 /// The evaluator keeps the unsigned identifier's bits as a signed integer.
 pub fn xid8(payload: i64) -> Xid8 {
     Xid8::new(payload as u64)
+}
+pub fn numeric(payload: NumericVar) -> Numeric {
+    Numeric::of_payload(payload)
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)

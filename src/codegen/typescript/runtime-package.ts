@@ -13,9 +13,6 @@ export const typescriptSettingsModule = `${typescriptRuntimePackage}/settings`
 // The collations a text value carries.
 export const typescriptCollationModule = `${typescriptRuntimePackage}/pg/collation`
 
-// The numeric value.
-export const typescriptNumericModule = `${typescriptRuntimePackage}/numeric`
-
 // A module of the helpers generated modules call: the codecs, the parameter readers, the CHECK
 // refinements, an expression's conversions. Each is imported by the modules that call it, so a
 // module that reads no numeric and evaluates nothing loads none of the evaluator.

@@ -19,7 +19,7 @@ const entries: readonly (readonly [string, string])[] = [
   ['codecs', 'codecs.js'],
   ['parameter readers', 'parameter-parts.js'],
   ['CHECK refinements', 'check-refinements.js'],
-  ['numeric', 'numeric.js'],
+  ['numeric', 'pg/numeric.js'],
   ['numeric codec', 'numeric-codec.js'],
   ['uuid', 'pg/uuid.js'],
   ['uuid codec', 'uuid-codec.js'],

@@ -637,11 +637,6 @@ pub fn latin1_part<T>(
     }
 }
 
-/// A numeric holds numeric output, which numeric input reads back unchanged.
-pub fn numeric(value: &::pgsid::Numeric) -> NumericValue {
-    make_numeric_value(&value.to_string())
-}
-
 // Days from 2000-01-01, which the server counts dates from, and the range it accepts.
 const DATE_OUT_OF_RANGE: u32 = 3452552;
 
@@ -862,7 +857,7 @@ fn part_8(settings: &::pgsid::Settings, value: ::core::option::Option<&::std::st
 }
 
 fn part_9(_settings: &::pgsid::Settings, value: ::core::option::Option<&::pgsid::Numeric>) -> ::core::result::Result<ArrayElement, Fault> {
-    cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(self::numeric(&value))))
+    cell(value, |value| ::core::result::Result::Ok(array_element_from_numeric(::pgsid::wrap::numeric(&value))))
 }
 
 fn part_7(settings: &::pgsid::Settings, value: &super::super::public::EventMetadata) -> ::core::result::Result<CompositeValue, Fault> {
