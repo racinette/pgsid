@@ -235,8 +235,16 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog.cidr': 'Cidr',
   'pg_catalog.macaddr': 'Macaddr',
   'pg_catalog.macaddr8': 'Macaddr8',
+  'pg_catalog.money': 'Money',
   'pg_catalog."bit"': 'Bit',
   'pg_catalog.varbit': 'Varbit',
+  'pg_catalog.point': 'Point',
+  'pg_catalog.line': 'Line',
+  'pg_catalog.lseg': 'Lseg',
+  'pg_catalog.box': 'Box',
+  'pg_catalog.path': 'Path',
+  'pg_catalog.polygon': 'Polygon',
+  'pg_catalog.circle': 'Circle',
 }
 
 // The evaluator's value of a payload type, where another type's is its too.
@@ -246,8 +254,20 @@ const payloadValueNames: Readonly<Record<string, string>> = {
   Varbit: 'Bit',
 }
 
-// The payload types that hold a value their input refuses.
-const refusedPayloads: ReadonlySet<string> = new Set(['Date', 'Timestamp', 'Timestamptz'])
+// The payload types that hold a value their input refuses, with the call that reads one: a date and
+// the timestamps the server holds past their input's range, a circle of a negative radius, and the
+// zero values that are no line, path or polygon.
+const refusingInputs: Readonly<Record<string, string>> = {
+  Date: 'checkruntime.MakeDateValue(pgsid.WrapDate(value).Value)',
+  Timestamp: 'checkruntime.MakeTimestampValue(pgsid.WrapTimestamp(value).Value)',
+  Timestamptz: 'checkruntime.MakeTimestamptzValue(pgsid.WrapTimestamptz(value).Value)',
+  Line: 'pgsid.InputLine(value)',
+  Path: 'pgsid.InputPath(value)',
+  Polygon: 'pgsid.InputPolygon(value)',
+  Circle: 'pgsid.InputCircle(value)',
+}
+// The payload types whose zero value is none of the type's, which no other target has.
+const zeroRefusals: ReadonlySet<string> = new Set(['Line', 'Path', 'Polygon'])
 
 // A parameter of a payload type as the evaluator's value, for one its input refuses the failure
 // the server reads it with; and the value of the expression named, or its failure, as
@@ -259,11 +279,7 @@ func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${held
 	if !valid {
 		return checkruntime.${held}Null()
 	}
-	return ${
-    refusedPayloads.has(name)
-      ? `checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)`
-      : `pgsid.Wrap${name}(value)`
-  }
+	return ${refusingInputs[name] ?? `pgsid.Wrap${name}(value)`}
 }
 func expression${name}(name string, value checkruntime.${held}Value, requirement func() int, absent func() []string) (*pgsid.${name}, pgsid.ExpressionFailure) {
 	if value.Kind == checkruntime.${held}ValueValue {
@@ -280,12 +296,18 @@ const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError',
 
 const id = go.ident
 
-// How a described type reaches the map: pgx's own codec, or one registered from its catalog
-// row. A base type pgx has no codec for is registered as text, as pgx registers its own
+// The OIDs of money and its array, whose codecs the null plans register.
+const moneyOid = 790
+const moneyArrayOid = 791
+const pgxKnows = (oid: number): boolean =>
+  PGX_DEFAULT_TYPES.has(oid) || oid === moneyOid || oid === moneyArrayOid
+
+// How a described type reaches the map: pgx's own codec or this package's, or one registered from
+// its catalog row. A base type pgx has no codec for is registered as text, as pgx registers its own
 // text-only types, so its value passes through the Go type's text reading and writing. A pseudo
 // type has no values to carry.
 const registration = (type: DescribedType): 'known' | 'registered' | 'unsupported' =>
-  PGX_DEFAULT_TYPES.has(type.oid) ? 'known' : type.kind === 'pseudo' ? 'unsupported' : 'registered'
+  pgxKnows(type.oid) ? 'known' : type.kind === 'pseudo' ? 'unsupported' : 'registered'
 
 export function renderGoExpressionPackage(
   analyses: readonly QueryAnalysisItem[],
@@ -601,6 +623,7 @@ export function renderGoExpressionPackage(
             canInputConversion: false,
             canInputUnsupported: false,
             payload: received,
+            ...(zeroRefusals.has(payloadNames[received]!) ? { payloadRefusal: '22P02' } : {}),
           }
         const info = goScalarTextFact(field.oid, Boolean(field.array), field.type)
         return {
@@ -1010,7 +1033,10 @@ export function renderGoExpressionPackage(
     })
   const support = printGoFile({
     package: options.packageName,
-    imports: normalizeGoImports([{ path: 'github.com/jackc/pgx/v5/pgtype' }]),
+    imports: normalizeGoImports([
+      { path: 'github.com/jackc/pgx/v5/pgtype' },
+      ...(types.has(moneyOid) ? [{ path: goRuntimeModule, as: 'pgsid' }] : []),
+    ]),
     declarations: [
       go.function(
         'expressionTypeMap',
@@ -1019,6 +1045,31 @@ export function renderGoExpressionPackage(
         [
           go.assign([id('m')], [go.call(go.selector(id('pgtype'), 'NewMap'))]),
           go.expression(go.call(id('registerNulls'), [id('m')])),
+          // The evaluator writes and reads a container's money as the C locale does.
+          ...(types.has(moneyOid)
+            ? [
+                go.expression(
+                  go.call(go.selector(id('pgsid'), 'RegisterSettings'), [
+                    id('m'),
+                    go.composite(go.selector(id('pgsid'), 'Settings'), [
+                      go.keyValue(
+                        'MoneyLocale',
+                        go.composite(
+                          go.index(
+                            go.selector(id('pgsid'), 'Null'),
+                            go.selector(id('pgsid'), 'MoneyLocale'),
+                          ),
+                          [
+                            go.keyValue('V', go.selector(id('pgsid'), 'MoneyLocaleC')),
+                            go.keyValue('Valid', go.ident('true')),
+                          ],
+                        ),
+                      ),
+                    ]),
+                  ]),
+                ),
+              ]
+            : []),
           ...registrations,
           go.return(id('m')),
         ],

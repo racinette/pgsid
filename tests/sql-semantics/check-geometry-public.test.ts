@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 // A point's subscript is one the evaluator does not support, so what the server makes of its check
 // while it plans it is not told here, and the server plans every check before any verdict: the
@@ -38,26 +39,27 @@ const empty = {
   shape: null,
   ring: null,
 }
-const point = (x: number, y: number) => ({ x, y })
-// Each case sets one column; the others stay NULL, so only that column's CHECK can decide.
-const cases: Record<string, unknown>[] = [
-  { spot: point(0, 5) },
-  { spot: point(-0.5, 5) },
-  { spot: point(Number.NaN, 0) },
-  { edge: { a: 1, b: -1, c: 0 } },
-  { edge: { a: 1, b: 0, c: -3 } },
-  { edge: { a: 0, b: 0, c: 1 } },
-  { piece: { start: point(0, 0), end: point(3, 4) } },
-  { piece: { start: point(0, 0), end: point(6, 8) } },
-  { frame: { high: point(9, 9), low: point(0, 0) } },
-  { frame: { high: point(0, 0), low: point(11, 10) } },
-  { route: { closed: false, points: [point(0, 0), point(1, 1), point(2, 2)] } },
-  { route: { closed: true, points: [point(0, 0), point(1, 1), point(2, 2), point(3, 3)] } },
-  { shape: { points: [point(0, 0), point(0, 1), point(1, 0)] } },
-  { shape: { points: [point(0, 0), point(0, 1)] } },
-  { ring: { center: point(1, 1), radius: 10 } },
-  { ring: { center: point(1, 1), radius: 10.5 } },
-  { ring: { center: point(1, 1), radius: -1 } },
+// Each case sets one column; the others stay NULL, so only that column's CHECK can decide. The last
+// circle is one only the server makes, which its input refuses.
+const cases = (
+  pg: Awaited<ReturnType<typeof publicValueConstructors>>,
+): Record<string, unknown>[] => [
+  { spot: pg.point('(0,5)') },
+  { spot: pg.point('(-0.5,5)') },
+  { spot: pg.point('(NaN,0)') },
+  { edge: pg.line('{1,-1,0}') },
+  { edge: pg.line('{1,0,-3}') },
+  { piece: pg.lseg('[(0,0),(3,4)]') },
+  { piece: pg.lseg('[(0,0),(6,8)]') },
+  { frame: pg.box('(9,9),(0,0)') },
+  { frame: pg.box('(0,0),(11,10)') },
+  { route: pg.path('[(0,0),(1,1),(2,2)]') },
+  { route: pg.path('((0,0),(1,1),(2,2),(3,3))') },
+  { shape: pg.polygon('((0,0),(0,1),(1,0))') },
+  { shape: pg.polygon('((0,0),(0,1))') },
+  { ring: pg.circle('<(1,1),10>') },
+  { ring: pg.circle('<(1,1),10.5>') },
+  { ring: pg.circle('<(1,1),-1>') },
 ]
 
 let root: string
@@ -125,7 +127,7 @@ describe('geometric CHECKs on public TypeScript values', () => {
   it('decides geometric CHECKs locally exactly as PostgreSQL does', async () => {
     const text = fromPglite(db)
     let decided = 0
-    for (const [index, change] of cases.entries()) {
+    for (const [index, change] of cases(await publicValueConstructors()).entries()) {
       const spot = 'spot' in change
       const params = spot ? { id: index + 1, ...change } : { id: index + 1, ...empty, ...change }
       const insert = spot ? insertSpot : insertWindow
@@ -150,18 +152,19 @@ describe('geometric CHECKs on public TypeScript values', () => {
     expect(decided).toBeGreaterThanOrEqual(5)
   })
 
-  it('evaluates the schema-level CHECK API on public geometric values', () => {
+  it('evaluates the schema-level CHECK API on public geometric values', async () => {
+    const pg = await publicValueConstructors()
     const results = (row: object) =>
       Object.fromEntries(
         checks
           .evaluatePublicWindowsChecks(row)
           .map(({ constraint, result }) => [constraint, result]),
       )
-    expect(results({ frame: { high: point(11, 10), low: point(0, 0) } })['small_frame']).toEqual({
+    expect(results({ frame: pg.box('(11,10),(0,0)') })['small_frame']).toEqual({
       ok: true,
       value: false,
     })
-    expect(results({ frame: { high: point(0, 0), low: point(5, 5) } })['small_frame']).toEqual({
+    expect(results({ frame: pg.box('(0,0),(5,5)') })['small_frame']).toEqual({
       ok: true,
       value: true,
     })
@@ -170,6 +173,6 @@ describe('geometric CHECKs on public TypeScript values', () => {
       error: expect.objectContaining({ kind: 'database' }),
     })
     expect(() => results({ frame: '(1,2),(0,0)' })).toThrow(TypeError)
-    expect(() => results({ ring: { center: point(0, 0), radius: 1n } })).toThrow(TypeError)
+    expect(() => results({ ring: { center: pg.point('(0,0)'), radius: 1 } })).toThrow(TypeError)
   })
 })

@@ -93,11 +93,6 @@ identifier!(Cid(u32), to_u32, Type::CID, 4, get_u32, put_u32);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Xid8(u64);
 identifier!(Xid8(u64), to_u64, Type::XID8, 8, get_u64, put_u64);
-/// A money amount in the currency's smallest unit, as the server stores it; its text depends on
-/// the session's monetary locale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Money(pub i64);
-fixed!(Money, Type::MONEY, 8, |raw| Money(raw.get_i64()), |value, out| out.put_i64(value.0));
 /// The single-byte "char" type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Char(pub u8);

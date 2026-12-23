@@ -126,7 +126,11 @@ export const familyParts: readonly FamilyPart[] = [
      BoxValue make_point_bits make_line_bits make_lseg_bits make_box_bits make_circle_bits
      make_path_value make_polygon_points box_from_points circle_parse point_from_text
      line_from_text lseg_from_text box_from_text path_from_text polygon_from_text
-     circle_from_text geometry_point_output_context sql__pg_catalog__point_eq__5be0`,
+     circle_from_text line_from_parts path_from_parts polygon_from_parts circle_from_parts
+     line_received path_received polygon_received circle_received geometry_point_output_context
+     geometry_line_output_context geometry_lseg_output_context geometry_box_output_context
+     geometry_path_output_context geometry_polygon_output_context geometry_circle_output_context
+     sql__pg_catalog__point_eq__5be0`,
   ),
   whole(
     'text-search',
@@ -151,7 +155,7 @@ export const familyParts: readonly FamilyPart[] = [
   whole(
     'money',
     ['money'],
-    `MoneyValue make_money_value money_from_text_context money_to_text_context
+    `MoneyValue make_money_value money_from_digits money_from_text_context money_to_text_context
      sql__pg_catalog__cash_eq__je3y sql__pg_catalog__cash_cmp__uvwe`,
   ),
   part(

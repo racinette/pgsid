@@ -38,7 +38,7 @@ import {
 import { rustCheckInputItems, rustSourceItems, type RustSourceModule } from './evaluator.js'
 import { createRustCheckContainers, type RustCheckContainers } from './check-containers.js'
 import { arrayLikeElementType, isCatalogVectorType } from '../../sql-semantics/expressions.js'
-import { rustDeclaredType } from './type-mapping.js'
+import { rustDeclaredType, rustValueDerive } from './type-mapping.js'
 import { rustEnumVariants } from './names.js'
 import {
   rustAbsentSettings,
@@ -267,8 +267,11 @@ export const rustInfallibleReadings: ReadonlySet<string> = new Set([
   'Macaddr8Value',
   'BitValue',
   'PointValue',
+  'LineValue',
   'LsegValue',
   'BoxValue',
+  'PathValue',
+  'PolygonValue',
   'XidValue',
   'CidValue',
   'Xid8Value',
@@ -426,17 +429,17 @@ export function payload(
     case 'ByteaValue':
       return wrap('bytea', reference)
     case 'PointValue':
-      return checks('point', reference)
+      return wrap('point', reference)
     case 'LineValue':
-      return checks('line', reference)
+      return wrap('line', reference)
     case 'LsegValue':
-      return checks('lseg', reference)
+      return wrap('lseg', reference)
     case 'BoxValue':
-      return checks('pg_box', reference)
+      return wrap('pg_box', reference)
     case 'PathValue':
-      return checks('path', reference)
+      return wrap('path', reference)
     case 'PolygonValue':
-      return checks('polygon', reference)
+      return wrap('polygon', reference)
     case 'CircleValue':
       return checks('circle', reference)
     case 'XidValue':
@@ -450,7 +453,7 @@ export function payload(
     case 'TidValue':
       return checks('tid', reference)
     case 'MoneyValue':
-      return checks('money', reference)
+      return wrap('money', reference)
     case 'InternalCharValue':
       return checks('internal_char', reference)
     case 'OidValue':
@@ -1592,7 +1595,15 @@ export function rustCheckItems(
       kind: 'struct',
       name,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq', 'Default')],
+      attributes: [
+        rustValueDerive(
+          columns.flatMap(({ type }) => type ?? []),
+          'Debug',
+          'Clone',
+          'PartialEq',
+          'Default',
+        ),
+      ],
       doc: `The columns of ${table.schema}.${table.name}, each omitted until given.`,
       fields: {
         kind: 'struct',

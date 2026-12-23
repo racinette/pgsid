@@ -1,8 +1,11 @@
 //! Each type's public value, from the payload of the evaluator's value of it. An unwrap converts
 //! and cannot fail: the evaluator holds only values of the type.
 
-use crate::evaluator::checkruntime::{BitPayload, IntervalPayload, MacAddress, NetworkAddress, NumericVar, TimetzPayload, Uuid as UuidPayload};
-use crate::{Bit, Cid, Cidr, Date, Inet, Interval, Macaddr, Macaddr8, Numeric, Oid, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
+use crate::evaluator::checkruntime::{
+    BitPayload, BoxPayload, CirclePayload, IntervalPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
+    PointPayload, PolygonPayload, TimetzPayload, Uuid as UuidPayload,
+};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -74,6 +77,9 @@ pub fn cidr(payload: NetworkAddress) -> Cidr {
 pub fn macaddr(payload: MacAddress) -> Macaddr {
     Macaddr::of_payload(payload)
 }
+pub fn money(payload: i64) -> Money {
+    Money::new(payload)
+}
 pub fn macaddr8(payload: MacAddress) -> Macaddr8 {
     Macaddr8::of_payload(payload)
 }
@@ -82,6 +88,27 @@ pub fn bit(payload: BitPayload) -> Bit {
 }
 pub fn varbit(payload: BitPayload) -> Varbit {
     Varbit::of_payload(payload)
+}
+pub fn point(payload: PointPayload) -> Point {
+    Point::of_payload(payload)
+}
+pub fn line(payload: LinePayload) -> Line {
+    Line::of_payload(payload)
+}
+pub fn lseg(payload: LsegPayload) -> Lseg {
+    Lseg::of_payload(payload)
+}
+pub fn pg_box(payload: BoxPayload) -> PgBox {
+    PgBox::of_payload(payload)
+}
+pub fn path(payload: PathPayload) -> Path {
+    Path::of_payload(payload)
+}
+pub fn polygon(payload: PolygonPayload) -> Polygon {
+    Polygon::of_payload(payload)
+}
+pub fn circle(payload: CirclePayload) -> Circle {
+    Circle::of_payload(payload)
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)

@@ -40,6 +40,7 @@ import {
   rustValues,
   UnsupportedRustTypeError,
   type RustTypeContext,
+  rustValueDerive,
 } from './type-mapping.js'
 import { rustSettingsParameter } from './setting-parameter.js'
 import { rustValueArtifacts } from './values.js'
@@ -544,7 +545,14 @@ function compositeItems(
       kind: 'struct',
       name: typeName,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [
+        rustValueDerive(
+          fields.map(({ type }) => type),
+          'Debug',
+          'Clone',
+          'PartialEq',
+        ),
+      ],
       doc,
       fields: {
         kind: 'struct',
@@ -660,7 +668,7 @@ function domainItems(
       kind: 'struct',
       name,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [rustValueDerive([base], 'Debug', 'Clone', 'PartialEq')],
       doc: `The domain ${domain.schema}.${domain.name}.`,
       fields: { kind: 'tuple', items: [{ type: base, visibility: 'pub' }] },
     },
@@ -1006,7 +1014,7 @@ function tableItems(
   // A column built from a multirange type a schema declares, which tokio-postgres knows only by
   // its name, is read through a client's types, which looked its subtype up.
   const typed = columns.map(({ column }) =>
-    rustDeclaredMultirangeReached(column.typeName, catalog, context, column.typeOid),
+    rustDeclaredMultirangeReached(column.typeName, catalog, column.typeOid),
   )
   const checkItems = checks
     ? rustCheckItems(
@@ -1088,7 +1096,14 @@ function tableItems(
       kind: 'struct',
       name,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [
+        rustValueDerive(
+          columns.map(({ type }) => type),
+          'Debug',
+          'Clone',
+          'PartialEq',
+        ),
+      ],
       doc: `A row of ${table.schema}.${table.name}.`,
       fields: {
         kind: 'struct',

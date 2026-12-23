@@ -13,14 +13,12 @@ out leaves undecided what turns on it.
 Generated CHECK validators take the values queries take and read each one as
 the server reads the parameter; the evaluator's own representation of a value
 is not part of the generated API. A value sent as text, such as a text search
-value, money, an OID alias, a log sequence number or a JSON document, goes
+value, an OID alias, a log sequence number or a JSON document, goes
 through its type's own input in the evaluator under the connection's settings,
 or those given, and text whose reading depends on the database, such as a
-role or relation name or a nonzero amount of money read through the session's
-monetary locale, is left to the server. Shapes are read as the server stores
-them: a box with its corners ordered, a polygon with the bounding box of its
-points, and a circle with a negative radius or a line whose A and B are both
-zero refused. A nil pointer, slice or interface is SQL NULL, and a JSON null
+role or relation name, is left to the server. A shape is refused as the
+server's binary input refuses it: a circle with a negative radius, and the zero
+values of a line, a path and a polygon. A nil pointer, slice or interface is SQL NULL, and a JSON null
 document is a value.
 
 The column's type modifier applies as it does on input: a varchar longer than
@@ -60,8 +58,7 @@ true, false or NULL in the null wrapper, with a failure that is nil and
 compares equal to nil, or no value and one failure of three kinds: the SQL
 error the server raises, a check only the database decides, saying why and
 naming the settings it waits on, or one the evaluator does not support, saying
-what. A supplied value its Go type holds but no server input reads, such as a
-polygon without points, fails the whole evaluation instead: the evaluation
+what. A supplied value its Go type holds but no driver sends fails the whole evaluation instead: the evaluation
 returns no results and a conversion failure whose cause names the input.
 
 A table's evaluation lists the checks of its domain columns first, in column

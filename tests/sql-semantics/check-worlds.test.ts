@@ -1,3 +1,4 @@
+import { publicValueConstructors } from './public-value-constructors.js'
 import { supportUnder, utf8C } from '../support/range-comparisons.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import {
@@ -1421,6 +1422,15 @@ describe('world CHECK INSERT parity', () => {
             catalogBoxType(column.typeName, column.typeOid, catalog.domains),
         )
         .map((column) => column.name)
+      const geometricColumns = [
+        ...pointColumns,
+        ...lineColumns,
+        ...lsegColumns,
+        ...boxColumns,
+        ...pathColumns,
+        ...polygonColumns,
+        ...circleColumns,
+      ]
       const goRow = { ...row }
       // The evaluator's own value of each input the generated code converts from a payload.
       const internalRow: Record<string, unknown> = {}
@@ -2288,8 +2298,9 @@ describe('world CHECK INSERT parity', () => {
       const evaluate = `evaluate${typeName(table.schema + '_' + table.name)}Checks`
       // Go reads its payload of each input. The evaluator entries take the evaluator's value of an
       // input without an exact public value, of one whose public reading the generated converter
-      // leaves undecided, and of an OID alias, whose public text names a catalog object; the public
-      // API reads every other input, which is then the same value.
+      // leaves undecided, of an OID alias, whose public text names a catalog object, and of a
+      // geometric value with a NaN coordinate, whose bits Go keeps and JavaScript does not; the
+      // public API reads every other input, which is then the same value.
       const owner = `${table.schema}.${table.name}`
       const entryValues = new Map(withoutPublicValue)
       for (const column of inputColumns)
@@ -2298,6 +2309,8 @@ describe('world CHECK INSERT parity', () => {
             entryValues.set(column.name, 'public converter leaves the column type undecided')
           else if (oidColumns.includes(column.name))
             entryValues.set(column.name, 'OID alias read by its catalog name')
+          else if (geometricColumns.includes(column.name) && texts[column.name]!.includes('NaN'))
+            entryValues.set(column.name, 'JavaScript keeps no bits of a NaN coordinate')
       for (const name of entryValues.keys())
         if (!Object.hasOwn(internalRow, name))
           throw new Error(
@@ -2491,13 +2504,12 @@ describe('world CHECK INSERT parity', () => {
 
   it.runIf(worlds.some((world) => world.name === '027_survey_positions'))(
     'rejects malformed point values and internal payloads and defers an unsupplied one',
-    () => {
+    async () => {
       const table = catalog.tables.find(
         (table) => table.schema === 'world_027_survey_positions' && table.name === 'survey_matches',
       )!
       const evaluate = generated[`evaluate${typeName(table.schema + '_' + table.name)}Checks`]!
-      // A point's public value is its exact float coordinates.
-      const valid = { x: 0, y: 0 }
+      const valid = (await publicValueConstructors()).point('(0,0)')
       const baseline = {
         candidate_point: valid,
         reference_point: valid,
@@ -2512,12 +2524,13 @@ describe('world CHECK INSERT parity', () => {
           ok: false,
           error: { kind: 'database', message: expect.stringMatching(/./u) },
         })
-      // Text, partial or non-number coordinates and the evaluator's payloads are not points.
+      // Text, coordinates of no point made by its constructor and the evaluator's payloads are not
+      // points.
       for (const candidate of [
         '(0,0)',
         {},
         { x: 0 },
-        { x: 0, y: '0' },
+        { x: 0, y: 0 },
         { x: 0n, y: 0n },
         [0, 0],
         { kind: 'Value', value: { x: 0n, y: 0n } },
@@ -2562,15 +2575,15 @@ describe('world CHECK INSERT parity', () => {
   )
 
   it.runIf(worlds.some((world) => world.name === '027_survey_positions'))(
-    'compares a public NaN coordinate as the server reads it, deferring only its NaN bits',
+    'compares a public NaN coordinate as the server reads it, deferring only its wire bytes',
     async () => {
       const table = catalog.tables.find(
         (table) => table.schema === 'world_027_survey_positions' && table.name === 'survey_matches',
       )!
       const evaluate = generated[`evaluate${typeName(table.schema + '_' + table.name)}Checks`]!
-      // A public NaN coordinate carries no wire bits: the server spells its own NaN for it, so a
-      // wire comparison decides where any NaN differs and stays open where only its bits could.
-      const point = { x: NaN, y: 0 }
+      // A public NaN coordinate carries no wire bits, so a comparison of values decides and one of
+      // the bytes sent stays open.
+      const point = (await publicValueConstructors()).point('(NaN,0)')
       const serverBytes = (
         await pg.query<{ wire: Uint8Array }>("SELECT point_send(point('NaN'::float8, 0)) AS wire")
       ).rows[0]!.wire
@@ -2588,17 +2601,12 @@ describe('world CHECK INSERT parity', () => {
             }),
           ).map(({ constraint, result }) => [constraint, result]),
         )
-      expect(evaluated(new Uint8Array(16))).toEqual({
-        survey_same_position: { certain: true, value: true },
-        survey_selection: { certain: true, value: false },
-        survey_coalesced: { certain: true, value: false },
-      })
-      const sameBits = evaluated(serverBytes)
-      expect(sameBits['survey_same_position']).toEqual({ certain: true, value: true })
-      for (const name of ['survey_selection', 'survey_coalesced'])
-        expect([{ certain: false }, { certain: true, value: true }], name).toContainEqual(
-          sameBits[name],
-        )
+      for (const recorded of [new Uint8Array(16), serverBytes])
+        expect(evaluated(recorded)).toEqual({
+          survey_same_position: { certain: true, value: true },
+          survey_selection: { certain: false },
+          survey_coalesced: { certain: false },
+        })
     },
   )
 

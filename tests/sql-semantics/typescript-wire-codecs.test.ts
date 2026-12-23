@@ -37,8 +37,10 @@ type Json = { text: string; value(): unknown }
 let json: (value: unknown) => Json
 let jsonText: (text: string) => Json
 let numeric: (value: string) => { toString(): string }
-// JSON values are containers and numerics numeric values, built once the generated support
-// modules are loaded.
+let point: (x: number, y: number) => unknown
+let box: (corner: unknown, opposite: unknown) => unknown
+// JSON values are containers, numerics and boxes values of their own classes, built once the
+// generated support modules are loaded.
 const values = () => [
   {
     id: 1,
@@ -60,10 +62,7 @@ const values = () => [
       [1, 2],
       [3, 4],
     ],
-    boxes: [
-      { high: { x: 1, y: 1 }, low: { x: 0, y: 0 } },
-      { high: { x: 3, y: 4 }, low: { x: 2, y: 2 } },
-    ],
+    boxes: [box(point(1, 1), point(0, 0)), box(point(3, 4), point(2, 2))],
     feeling: 'loud',
     amount: 5,
     ident: 4294967295,
@@ -138,10 +137,11 @@ const values = () => [
   },
 ]
 // The server normalizes values it stores: a real keeps float4 precision.
-// A numeric has no fields of its own to compare, so it is compared by its exact text.
+// A numeric and a box have no fields of their own to compare, so they are compared by their text.
 const stored = (value: ReturnType<typeof values>[number]) => ({
   ...value,
   exact: String(value.exact),
+  boxes: value.boxes && value.boxes.map(String),
   single: value.single === 0.1 ? Math.fround(0.1) : value.single,
 })
 
@@ -197,6 +197,10 @@ sql:
       }
     ).numeric,
   )
+  ;({ point, box } = (await import(typescriptRuntimeModule('pg/geometry'))) as {
+    point: typeof point
+    box: typeof box
+  })
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -290,9 +294,14 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
           document: Json | null
           binary_document: Json | null
           exact: { toString(): string }
+          boxes: readonly unknown[] | null
         }
         const { document: readDocument, binary_document: readBinary, ...readRest } = read
-        expect({ ...readRest, exact: String(readRest.exact) }).toEqual(rest)
+        expect({
+          ...readRest,
+          exact: String(readRest.exact),
+          boxes: readRest.boxes && readRest.boxes.map(String),
+        }).toEqual(rest)
         // A JSON value reads back as the server's text, parsed to the value sent.
         const server = (
           await db.query<{ document: string | null; binary_document: string | null }>(

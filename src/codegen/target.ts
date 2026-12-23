@@ -38,7 +38,7 @@ export interface CodegenArtifact extends CodegenOutput {
 
 export interface CodegenDiagnostic {
   code: string
-  severity: 'warning' | 'error'
+  severity: 'info' | 'warning' | 'error'
   queryId: string
   message: string
 }

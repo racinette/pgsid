@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // DBTX is what a Connection sends its statements through: a pgx connection, pool or transaction.
@@ -56,7 +57,8 @@ type Connection struct {
 // not report it; one left out is filled in. One that contradicts the server fails, and so does
 // one that stays empty where the settings are strict, each with a *ConnectionSettingsError;
 // otherwise the connection's Gaps say which do and why. A given value the setting cannot have is a
-// *SettingError.
+// *SettingError. The codecs of a pgx connection or transaction are given the settings, which the
+// text of money depends on; those of a pool's connections are not.
 func Connect(ctx context.Context, db DBTX, given Settings) (*Connection, error) {
 	row := make([]*string, len(connectionSettings())+1)
 	targets := make([]any, len(row))
@@ -70,6 +72,7 @@ func Connect(ctx context.Context, db DBTX, given Settings) (*Connection, error) 
 	if err != nil {
 		return nil, err
 	}
+	registerConnection(db, settings)
 	return &Connection{db: db, settings: settings, gaps: gaps, version: knownVersion(row)}, nil
 }
 
@@ -93,9 +96,23 @@ func (c *Connection) DefaultCollation() Collation {
 }
 
 // With is the same settings over another connection whose session has them, such as a transaction
-// or a connection of the same pool. Nothing is sent.
+// or a connection of the same pool, whose codecs are given them. Nothing is sent.
 func (c *Connection) With(db DBTX) *Connection {
+	registerConnection(db, c.settings)
 	return &Connection{db: db, settings: c.settings, gaps: c.gaps, version: c.version}
+}
+
+// registerConnection gives the settings to the codecs of a connection or a transaction; a pool has no
+// type map of its own.
+func registerConnection(db DBTX, settings Settings) {
+	switch db := db.(type) {
+	case interface{ TypeMap() *pgtype.Map }:
+		RegisterSettings(db.TypeMap(), settings)
+	case interface{ Conn() *pgx.Conn }:
+		if conn := db.Conn(); conn != nil {
+			RegisterSettings(conn.TypeMap(), settings)
+		}
+	}
 }
 
 type connectionSetting struct {

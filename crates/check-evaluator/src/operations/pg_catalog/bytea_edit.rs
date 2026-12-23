@@ -111,14 +111,14 @@ pub fn sql__pg_catalog__get_bit__thv7(input: ByteaValue, position: Int8Value) ->
         if let Int8Value::Value(offset) = position {
             let length = bytea_payload_length(&value);
             let wide_length = length as i64;
-            let bit_length = wide_length * 8i64;
-            if offset < 0i64 || offset >= bit_length {
+            let bit_count = wide_length * 8i64;
+            if offset < 0i64 || offset >= bit_count {
                 return Int4Value::Error(sql_error_with_two_i64(
                     BYTEA_ARRAY_SUBSCRIPT_ERROR,
                     "index ",
                     offset,
                     " out of valid range, 0..",
-                    bit_length - 1i64,
+                    bit_count - 1i64,
                     "",
                 ));
             }
@@ -227,14 +227,14 @@ pub fn sql__pg_catalog__set_bit__06f4(
             if let Int4Value::Value(new_value) = replacement {
                 let length = bytea_payload_length(&value);
                 let wide_length = length as i64;
-                let bit_length = wide_length * 8i64;
-                if offset < 0i64 || offset >= bit_length {
+                let bit_count = wide_length * 8i64;
+                if offset < 0i64 || offset >= bit_count {
                     return ByteaValue::Error(sql_error_with_two_i64(
                         BYTEA_ARRAY_SUBSCRIPT_ERROR,
                         "index ",
                         offset,
                         " out of valid range, 0..",
-                        bit_length - 1i64,
+                        bit_count - 1i64,
                         "",
                     ));
                 }

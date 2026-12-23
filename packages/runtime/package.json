@@ -103,6 +103,14 @@
       "types": "./dist/pg/bits.d.ts",
       "default": "./dist/pg/bits.js"
     },
+    "./pg/geometry": {
+      "types": "./dist/pg/geometry.d.ts",
+      "default": "./dist/pg/geometry.js"
+    },
+    "./pg/money": {
+      "types": "./dist/pg/money.d.ts",
+      "default": "./dist/pg/money.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

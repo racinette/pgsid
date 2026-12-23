@@ -188,6 +188,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/jsonb_edit.rs");
     include!("operations/pg_catalog/jsonb_format.rs");
     include!("operations/pg_catalog/jsonb_convert.rs");
+    include!("operations/pg_catalog/geometry_output.rs");
     include!("operations/pg_catalog/jsonb_convert_context.rs");
     include!("operations/pg_catalog/jsonb_range.rs");
     include!("operations/pg_catalog/jsonb_construct.rs");
@@ -301,8 +302,10 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/polygon_distance.rs");
     include!("operations/pg_catalog/polygon_input.rs");
     include!("operations/pg_catalog/circle_input.rs");
+    include!("operations/pg_catalog/geometry_parts.rs");
     include!("operations/pg_catalog/circle_operations.rs");
     include!("operations/pg_catalog/money_core.rs");
+    include!("operations/pg_catalog/money_parts.rs");
     include!("operations/pg_catalog/aclitem.rs");
     include!("operations/pg_catalog/tsvector_sort.rs");
     include!("operations/pg_catalog/tsvector_input.rs");
@@ -375,6 +378,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/binary.rs");
     include!("operations/pg_catalog/binary_receive_message.rs");
     include!("operations/pg_catalog/binary_receive.rs");
+    include!("operations/pg_catalog/geometry_receive.rs");
     include!("operations/pg_catalog/bit_receive.rs");
     include!("operations/pg_catalog/network_bytes.rs");
     include!("operations/pg_catalog/array_receive.rs");

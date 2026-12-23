@@ -31,6 +31,7 @@ const fixedReceives: ReadonlySet<string> = new Set([
   'oidrecv',
   'xidrecv',
   'cidrecv',
+  'cash_recv',
   'xid8recv',
   'point_recv',
   'lseg_recv',
@@ -209,13 +210,10 @@ export function goParameterParts(
           case 'numeric_recv':
             return unlimited ? part('ParameterNumeric') : other()
           case 'line_recv':
-            return part('ParameterLine')
           case 'circle_recv':
-            return part('ParameterCircle')
           case 'path_recv':
-            return part('ParameterPath')
           case 'poly_recv':
-            return part('ParameterPolygon')
+            return part('ParameterGeometry')
           case 'json_recv':
             return part('ParameterJson', [go.ident('false')])
           case 'jsonb_recv':

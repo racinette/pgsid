@@ -10,6 +10,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 const schema = `CREATE DOMAIN dpos AS integer CONSTRAINT dpos_pos CHECK (VALUE > 0);
 CREATE DOMAIN nn_int AS integer NOT NULL;
@@ -19,7 +20,7 @@ CREATE TABLE unread_scalars (
   s text,
   j json,
   v varchar(2),
-  l line,
+  c circle,
   k integer,
   CONSTRAINT k_pos CHECK (k > 0)
 );
@@ -176,7 +177,8 @@ const server = async (sql: string, params: readonly unknown[]): Promise<string> 
 
 const nulByte = '22021:invalid byte sequence for encoding "UTF8": 0x00'
 const badJson = '22P02:invalid input syntax for type json'
-const badLine = '22P02:invalid line specification: A and B cannot both be zero'
+// The server's functions make such a circle, and its input refuses it.
+const badCircle = '22P02:invalid input syntax for type circle: "<(0,0),-1>"'
 const tooLongCode = '22001'
 const domainPos = '23514:value for domain dpos violates check constraint "dpos_pos"'
 const domainNull = '23502:domain nn_int does not allow null values'
@@ -195,15 +197,15 @@ it('matches PostgreSQL 18.6 live behavior on unread columns and defaults', async
   expect(await server('INSERT INTO unread_scalars (v, k) VALUES ($1, $2)', ['abc', -1])).toMatch(
     new RegExp(`^${tooLongCode}:`),
   )
-  expect(await server('INSERT INTO unread_scalars (l, k) VALUES ($1, $2)', ['{0,0,1}', -1])).toBe(
-    badLine,
-  )
   expect(
-    await server('INSERT INTO unread_scalars (s, j, v, l, k) VALUES ($1, $2, $3, $4, $5)', [
+    await server('INSERT INTO unread_scalars (c, k) VALUES ($1, $2)', ['<(0,0),-1>', -1]),
+  ).toBe(badCircle)
+  expect(
+    await server('INSERT INTO unread_scalars (s, j, v, c, k) VALUES ($1, $2, $3, $4, $5)', [
       'ok',
       '{"a":1}',
       'ab',
-      '{1,2,3}',
+      '<(1,2),3>',
       -1,
     ]),
   ).toBe(kPos('unread_scalars'))
@@ -274,6 +276,7 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
     string,
     (row: object) => Validation
   >
+  const { circle } = await publicValueConstructors()
   const fmt = (res: Validation): string => {
     if (res.ok) return 'undecided'
     const e = res.error!
@@ -294,15 +297,15 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
     new RegExp(`^${tooLongCode}:`),
   )
   expect(
-    fmt(checks['validatePublicUnreadScalarsChecks']!({ l: { a: 0, b: 0, c: 1 }, k: -1 })),
-  ).toBe(badLine)
+    fmt(checks['validatePublicUnreadScalarsChecks']!({ c: circle('<(0,0),-1>'), k: -1 })),
+  ).toBe(badCircle)
   expect(
     fmt(
       checks['validatePublicUnreadScalarsChecks']!({
         s: 'ok',
         j: tsJson('{"a":1}'),
         v: 'ab',
-        l: { a: 1, b: 2, c: 3 },
+        c: circle('<(1,2),3>'),
         k: -1,
       }),
     ),
@@ -430,6 +433,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 )
 
@@ -458,6 +462,8 @@ func TestUnreadValidatorInputs(t *testing.T) {
 	}
 	okJSON, err := pgsid.JSONText[any]("{\\"a\\":1}")
 	if err != nil { t.Fatal(err) }
+	var held pgsid.Circle
+	if err := held.ScanCircle(pgtype.Circle{R: -1, Valid: true}); err != nil { t.Fatal(err) }
 	check("nul", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
 		S: pgsid.KnownCheckValue("a\\x00b"), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(nulByte)})
@@ -466,17 +472,17 @@ func TestUnreadValidatorInputs(t *testing.T) {
 	})); !strings.HasPrefix(got, "${tooLongCode}:") {
 		t.Errorf("tooLong: got %q", got)
 	}
-	check("badLine", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		L: pgsid.KnownCheckValue(pgsid.Line{A: 0, B: 0, C: 1}), K: pgsid.KnownCheckValue(int32(-1)),
-	})), "22P03:invalid line specification: A and B cannot both be zero")
+	check("badCircle", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
+		C: pgsid.KnownCheckValue(held), K: pgsid.KnownCheckValue(int32(-1)),
+	})), "22P03:invalid radius in external \\"circle\\" value")
 	check("validUnread", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), L: pgsid.KnownCheckValue(pgsid.Line{A: 1, B: 2, C: 3}), K: pgsid.KnownCheckValue(int32(-1)),
+		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), C: pgsid.KnownCheckValue(pgsid.MustNewCircle(pgsid.NewPoint(1, 2), 3)), K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_scalars'))})
 	check("omittedUnread", fmtFailure(ValidatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
 		K: pgsid.KnownCheckValue(int32(-1)),
 	})), ${JSON.stringify(kPos('unread_scalars'))})
 	evals, err := EvaluatePublicUnreadScalarsChecks(PublicUnreadScalarsCheckInput{
-		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), L: pgsid.KnownCheckValue(pgsid.Line{A: 1, B: 2, C: 3}), K: pgsid.KnownCheckValue(int32(5)),
+		S: pgsid.KnownCheckValue("ok"), J: pgsid.KnownCheckValue(okJSON), V: pgsid.KnownCheckValue("ab"), C: pgsid.KnownCheckValue(pgsid.MustNewCircle(pgsid.NewPoint(1, 2), 3)), K: pgsid.KnownCheckValue(int32(5)),
 	})
 	if err != nil || len(evals) != 1 || evals[0].Constraint() != "k_pos" {
 		t.Errorf("valid unread evals: %v %v", evals, err)
@@ -581,10 +587,10 @@ fn main() {
     let ok_json = Json::from_text("{\\"a\\":1}").unwrap();
     assert_eq!(fmt(UnreadScalarsCheckInput { s: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});
     assert!(fmt(UnreadScalarsCheckInput { v: CheckValue::Value("abc".to_owned()), k: CheckValue::Value(-1), ..Default::default() }.validate()).starts_with("${tooLongCode}:"));
-    assert!(fmt(UnreadScalarsCheckInput { l: CheckValue::Value(Line { a: 0.0, b: 0.0, c: 1.0 }), k: CheckValue::Value(-1), ..Default::default() }.validate()).starts_with("22P02:"));
-    assert_eq!(fmt(UnreadScalarsCheckInput { s: CheckValue::Value("ok".to_owned()), j: CheckValue::Value(ok_json.clone()), v: CheckValue::Value("ab".to_owned()), l: CheckValue::Value(Line { a: 1.0, b: 2.0, c: 3.0 }), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_scalars'))});
+    assert!(fmt(UnreadScalarsCheckInput { c: CheckValue::Value(::pgsid::unwrap::circle(::pgsid::evaluator::checkruntime::CirclePayload { x: 0, y: 0, radius: -4616189618054758400, wire_known: true })), k: CheckValue::Value(-1), ..Default::default() }.validate()).starts_with("22P03:"));
+    assert_eq!(fmt(UnreadScalarsCheckInput { s: CheckValue::Value("ok".to_owned()), j: CheckValue::Value(ok_json.clone()), v: CheckValue::Value("ab".to_owned()), c: CheckValue::Value(::pgsid::Circle::new(::pgsid::Point::new(1.0, 2.0), 3.0).unwrap()), k: CheckValue::Value(-1) }.validate()), ${JSON.stringify(kPos('unread_scalars'))});
     assert_eq!(fmt(UnreadScalarsCheckInput { k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(kPos('unread_scalars'))});
-    let evals = UnreadScalarsCheckInput { s: CheckValue::Value("ok".to_owned()), j: CheckValue::Value(ok_json), v: CheckValue::Value("ab".to_owned()), l: CheckValue::Value(Line { a: 1.0, b: 2.0, c: 3.0 }), k: CheckValue::Value(5) }.evaluate();
+    let evals = UnreadScalarsCheckInput { s: CheckValue::Value("ok".to_owned()), j: CheckValue::Value(ok_json), v: CheckValue::Value("ab".to_owned()), c: CheckValue::Value(::pgsid::Circle::new(::pgsid::Point::new(1.0, 2.0), 3.0).unwrap()), k: CheckValue::Value(5) }.evaluate();
     assert_eq!(evals.len(), 1);
     assert_eq!(evals[0].constraint, "k_pos");
     assert_eq!(fmt(UnreadOrderCheckInput { s: CheckValue::Value("a\\0b".to_owned()), d: CheckValue::Value(Dpos(-1)), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});

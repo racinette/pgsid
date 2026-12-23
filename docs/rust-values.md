@@ -114,11 +114,21 @@ lack it, wherever such a value is read or written (see
 
 ## Geometric shapes
 
-Points, lines, segments, boxes, paths, polygons and circles are structs of
-float8 coordinates, which every pair of floats is, so their fields are their
-values; the server refuses a shape its input does, such as a line whose A and
-B are both zero, and keeps a box with its upper right corner first. The box is
-named apart from the standard library's box.
+Points, lines, segments, boxes, paths, polygons and circles are types of their
+own with private fields. Each is made from its parts or parsed from text as the
+server's input reads it, and displays the server's text, which is its JSON. What
+the server's input refuses, such as a line whose A and B are both zero, a path
+or polygon without points or a circle of negative radius, is refused with its
+SQLSTATE and message, and a box keeps its upper right corner first. The server's
+own functions can compute a circle of negative radius; it is read, and refused
+when sent, as the server refuses it. Parsing panics on hexadecimal coordinates
+and on a NaN with a sign or a payload, which C libraries read differently.
+
+The server's `=` on them compares areas or lengths, or allows a tolerance, so
+they have no equality, order, hash or key, and neither has a struct that holds
+one. A test of identity compares the coordinates bit for bit, taking every NaN
+as one. The box is named as the server names it; generated code names the
+standard library's box by its path.
 
 ## Identifiers and positions
 
@@ -140,10 +150,18 @@ though they share a width. Each is made from any number of its width and gives
 the number back, prints the decimal digits the server prints, and is sent and
 read in the binary format as its unsigned bytes. A row's physical position, a
 write-ahead log position, a visibility snapshot and the single-byte char type
-are each a small type of their own, and a money amount is the integer count of
-the currency's smallest unit the server stores, since its text depends on the
-session's monetary locale. A value of an OID alias type, such as a table
+are each a small type of their own. A value of an OID alias type, such as a table
 reference, is the object identifier: the binary format carries no name.
+
+## Money
+
+A money amount is a type around the 64-bit count of the currency's smallest unit
+the server stores, in a private field. Any count makes one. It gives the count
+back and displays its digits, which are also its key and its JSON string, never
+the server's text: that depends on the session's monetary locale, and so does
+the number of fraction digits, so an amount is no decimal without a cast to
+numeric in the query. Equality, order and hash are the count's, as the server's
+are. The binary format moves the count under any locale.
 
 ## Network addresses and bit strings
 

@@ -157,7 +157,7 @@ const expressions: Record<string, string> = {
   Moody: '(@r::moody).m',
   Whole: '@r::moody',
   // Geometric values are received as their float8 coordinates, which each receive function checks
-  // as the server does: a line's A and B, a circle's radius, a path's or polygon's point count.
+  // as the server does, refusing a circle of a negative radius, which only the server makes.
   Spot: '@p::point',
   Moved: "@p::point + point '(1,1)'",
   Liner: '@l::line',
@@ -238,6 +238,19 @@ const source = (command: string) =>
 // A parameter as the server casts it from text, or as Rust source when the server would refuse
 // the cast, such as a domain value its CHECK rejects.
 type Parameter = string | null | { rust: string }
+// The queries whose values are, or hold, geometric types.
+const geometric: ReadonlySet<string> = new Set([
+  'Spot',
+  'Moved',
+  'Liner',
+  'Seg',
+  'Boxed',
+  'Traced',
+  'Shape',
+  'Ring',
+  'Spots',
+  'Placed',
+])
 const cases: [string, Parameter[]][] = [
   ['Discounted', ['100', '0.15']],
   ['Discounted', ['19.99', null]],
@@ -420,28 +433,25 @@ const cases: [string, Parameter[]][] = [
   ['Spot', ['(1.5,-2)']],
   ['Moved', ['(1,2)']],
   ['Liner', ['{1,2,3}']],
-  ['Liner', [{ rust: 'Some(db::pgsid::Line { a: 0.0, b: 0.0, c: 1.0 })' }]],
   ['Seg', ['[(0,0),(1,1)]']],
   ['Boxed', ['(2,2),(0,0)']],
   [
     'Boxed',
     [
       {
-        rust: 'Some(db::pgsid::PgBox { high: db::pgsid::Point { x: 0.0, y: 3.0 }, low: db::pgsid::Point { x: 2.0, y: 1.0 } })',
+        rust: 'Some(::pgsid::Box::new(::pgsid::Point::new(0.0, 3.0), ::pgsid::Point::new(2.0, 1.0)))',
       },
     ],
   ],
   ['Traced', ['[(0,0),(1,1)]']],
   ['Traced', ['((0,0),(1,1),(1,0))']],
-  ['Traced', [{ rust: 'Some(db::pgsid::Path { closed: false, points: vec![] })' }]],
   ['Shape', ['((0,0),(1,1),(1,0))']],
-  ['Shape', [{ rust: 'Some(db::pgsid::Polygon { points: vec![] })' }]],
   ['Ring', ['<(0,0),2>']],
   [
     'Ring',
     [
       {
-        rust: 'Some(db::pgsid::Circle { center: db::pgsid::Point { x: 0.0, y: 0.0 }, radius: -1.0 })',
+        rust: 'Some(::pgsid::unwrap::circle(::pgsid::evaluator::checkruntime::CirclePayload { x: 0, y: 0, radius: -4616189618054758400, wire_known: true }))',
       },
     ],
   ],
@@ -761,12 +771,18 @@ fn unanswered(name: &str, function: &str, call: impl FnOnce(), failures: &mut Ve
     }
 }
 
-async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
+// A geometric type has no equality, and what it shows holds every coordinate.
+fn shown<V: std::fmt::Debug>(ours: &V, theirs: &V) -> bool {
+    format!("{ours:?}") == format!("{theirs:?}")
+}
+
+async fn compare<V: FromSqlOwned + std::fmt::Debug>(
     client: &Client<&tokio_postgres::Client>,
     name: &str,
     sql: &str,
     params: &[&(dyn ToSql + Sync)],
     ours: Result<V, ExpressionError>,
+    same: fn(&V, &V) -> bool,
     failures: &mut Vec<String>,
     outcomes: &mut [u32; 3],
 ) {
@@ -775,7 +791,7 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
         (Ok(value), Ok(row)) => {
             outcomes[0] += 1;
             match client.read_column::<_, V>(&row, 0).await {
-                Ok(expected) if expected == value => {}
+                Ok(expected) if same(&expected, &value) => {}
                 expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
             }
         }
@@ -822,7 +838,7 @@ async fn main() {
     let q_err = e::quotient(&e::QuotientParams { a: Some(1), b: Some(0) }).unwrap_err();
     assert!(matches!(q_err, e::QuotientError::Sql { code: e::QuotientSqlCode::Code22012, .. }));
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
+${cases.map(([name, parameters]) => block(name, parameters, `compare(&client, NAME, SQL, &[SENT], CALL, ${geometric.has(name) ? 'shown' : 'PartialEq::eq'}, &mut failures, &mut outcomes).await;`)).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'unanswered(NAME, FUNCTION, || drop(CALL), &mut failures);')).join('\n')}
 ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql(ref error)) if error.code() == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
     for failure in &failures {
@@ -848,7 +864,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 196 65 3')
+    expect(result.stdout).toContain('outcomes 196 62 3')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

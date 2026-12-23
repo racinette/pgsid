@@ -72,6 +72,7 @@ const typedConverters: Readonly<Record<string, { name: string; type?: string }>>
   'pg_catalog.inet': { name: 'checkPublicInet', type: 'Inet' },
   'pg_catalog.cidr': { name: 'checkPublicCidr', type: 'Cidr' },
   MacaddrValue: { name: 'checkPublicMacaddr', type: 'Macaddr' },
+  MoneyValue: { name: 'checkPublicMoney', type: 'Money' },
   Macaddr8Value: { name: 'checkPublicMacaddr8', type: 'Macaddr8' },
   'pg_catalog."bit"': { name: 'checkPublicBit', type: 'Bit' },
   'pg_catalog.varbit': { name: 'checkPublicVarbit', type: 'Varbit' },

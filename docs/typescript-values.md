@@ -26,10 +26,9 @@ plain language values. A range is either `{ empty: true }` or has a lower and an
 upper bound, each `{ value, inclusive }` or `null` when unbounded, so an
 unbounded side has no inclusivity to state. An empty range is a value without
 points, distinct from SQL NULL, and a null bound is unbounded, unlike an
-infinite one. Bounds take the shape of the range's subtype, and a multirange is
-the list of its ranges. A composite value, and a relation's row, is an object of
-its fields, each in its own type's shape. A timestamp and a timestamp with time
-zone are frozen values of a class each, holding the server's count of
+infinite one. A multirange is the list of its ranges. A composite value, and a
+relation's row, is an object of its fields. A timestamp and a timestamp with
+time zone are frozen values of a class each, holding the server's count of
 microseconds, infinities included. A timestamp gives its fields; an instant
 gives the microseconds since the Unix epoch, as a numeric, and is made from
 them, from a JavaScript date, from ISO 8601 text with an offset, or from any
@@ -37,19 +36,17 @@ text by the settings the call is given. An interval is a frozen value too, whose
 months, days and microseconds stay apart as the server keeps them. It is made
 from its parts, from those counts, or from an ISO 8601 duration, the text it
 prints. A month equals thirty days and a day 24 hours, so equal intervals can
-differ: they share a key, and a separate test tells them apart. Geometric values
-are objects of exact float coordinates. A JSON value is a container of the
-server's JSON text, `PgsidJson<T>`: `text` is that text, exactly, and `value()`
-parses it with `JSON.parse` on first use, so numbers become JavaScript numbers.
+differ: they share a key, and a separate test tells them apart. A JSON value is
+a container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
+exactly, and `value()` parses it with `JSON.parse` on first use.
 `value()` returns the parsed value, or the error when the text does not parse
 or, for a column with a JSON Schema, when the value does not match it, as a
 `QueryValidationError` naming the query and column. A JSON null document is a
 container whose value is null, while SQL NULL is `null`. Values to send are
 built with `json(value)`, which serializes, or `jsonText(text)`, which sends the
 text as written, both exported from `@pgsid/runtime/queryable`; a parameter's
-JSON Schema is checked before it is sent. Money, XML and text search values are
-the server's canonical text, as client libraries already return them; money's
-text depends on the server's monetary locale, so it is not reinterpreted.
+JSON Schema is checked before it is sent. XML and text search values are the
+server's canonical text, as client libraries already return them.
 
 ## Native numbers and typed values
 
@@ -135,14 +132,12 @@ server's SQLSTATE and message. A JavaScript number is taken only by a
 constructor named for doubles, which casts it as the server casts a double, to
 fifteen significant digits.
 
-A numeric prints its exact text, a trailing zero included, in a template string
-and in JSON alike, and converts to the nearest double as the server's cast does,
-or to a bigint, which a fraction, NaN and the infinities refuse rather than
-round. Arithmetic, rounding and truncation are PostgreSQL's own, taken from the
-CHECK evaluator, and so are equality and order: `1.5` and `1.50` are equal, and
-NaN equals itself and sorts after every other value. A separate test tells apart
-equal numerics of different scales, and a key is the same text for equal
-numerics, for a map or a set. The operators throw.
+A numeric prints its exact text, a trailing zero included, and converts to the
+nearest double as the server's cast does, or to a bigint, which a fraction, NaN
+and the infinities refuse. Arithmetic, rounding, equality and order are
+PostgreSQL's own: `1.5` and `1.50` are equal, and NaN equals itself and sorts
+after every other value. A separate test tells apart equal numerics of different
+scales, and a key is the same text for equal ones. The operators throw.
 
 A numeric read from a row keeps the server's text and is read as a number when
 something first needs the number; text that is no numeric throws at that point.
@@ -153,55 +148,59 @@ the equal `1.50`, and refuses a value past the precision.
 
 ## UUIDs
 
-A UUID is an opaque object holding the sixteen bytes the server stores, with no
-public constructor and no field to read. One is made from text, read as the
-server's uuid input reads it, or from sixteen bytes, which it copies. Both
-return a result with the server's SQLSTATE and message for what is refused. Two
-more functions generate a random version 4 UUID and a version 7 one, whose
-leading bits are the Unix time in milliseconds followed by the fraction of the
-millisecond, kept increasing within one copy of the runtime.
+A UUID is an opaque object holding the sixteen bytes the server stores. One is
+made from text, read as the server's uuid input reads it, or from sixteen bytes,
+which it copies. Both return a result. Two more functions generate a random
+version 4 UUID and a version 7 one, increasing within one copy.
 
-A UUID gives back its canonical text, which a string conversion, a template
-string and JSON write; a fresh copy of its bytes; and its version, or null when
-its variant is not the standard one. The other operators throw. A uuid parameter
-takes only such an object, so a string does not compile. A CHECK reads the bytes
-with no text between, which only a UUID made by the same copy of the runtime
-package offers; one made by another copy is refused as a value of the wrong
-shape.
+A UUID gives back its canonical text, a fresh copy of its bytes, and its
+version, or null when its variant is not the standard one. The operators throw.
+A UUID made by another copy of the runtime package is refused.
 
 ## Dates and times of day
 
 A date, a time and a time with time zone are opaque frozen objects holding the
-counts the server stores, with no public constructor. One is made from its
-fields, from ISO 8601 text, a date also from the day a JavaScript date reads in
-UTC or in the process's zone, a time from a count of microseconds, and a zoned
-time from a time and an offset. Every one returns a result with the server's
-SQLSTATE and message for what is refused, a field that is no 32-bit integer
-among it. The text is the one form the value prints, since the others the server
-reads depend on the session. The two infinite dates are constants.
+counts the server stores. One is made from its fields, from ISO 8601 text, a
+date also from the day a JavaScript date reads in UTC or in the process's zone,
+a time from a count of microseconds, and a zoned time from a time and an offset.
+Every one returns a result and prints ISO text. The infinite dates are
+constants.
 
-Years are astronomical everywhere: 1 BC is year 0. A date prints four-digit
-years plainly and others with a sign and six digits or more, a time always has
-six fraction digits, 24:00:00 is a value of its own after every other, and an
-offset is given in seconds east of UTC. The text is the value's JSON and its key
-in a map or a set. Equality and order are the server's, so two zoned times at
-different offsets are never equal, even when they name one moment; the operators
-throw. A CHECK reads the stored counts with no text between.
+Years are astronomical everywhere: 1 BC is year 0. The time 24:00:00 is after
+every other, and an offset is in seconds east of UTC. The text is the value's
+JSON and its key. Equality and order are the server's, so two zoned times at
+different offsets are never equal; the operators throw.
 
 ## Network addresses and bit strings
 
 An inet, a cidr, the two MAC addresses, a bit and a varbit are opaque frozen
-objects with no public constructor. One is made from text, read as the server's
-input reads it, or from its parts: an address's bytes and prefix length, a MAC
-address's bytes, a bit string's booleans. Both return a result with the server's
-SQLSTATE and message for what is refused. An inet converts to the network a cidr
-holds, losing the bits right of its prefix, and a cidr to an inet. A bit string
-carries no column length, which the server applies when it is written.
+objects, made with a result from text the server's input reads, or from parts:
+an address's bytes and prefix length, a MAC address's bytes, a bit string's
+booleans. An inet converts to the network a cidr holds, losing the bits right of
+its prefix, and a cidr to an inet. A bit string carries no column length.
 
-Each gives back its parts and its canonical text, which is its JSON and its key
-in a map or a set, where a cidr takes an inet's. Equality and order are the
-server's: addresses by family, then the bits both prefixes cover, prefix length
-and address; bit strings by their bits, then length. The operators throw.
+Each gives back its parts and its canonical text, which is its JSON and its key,
+where a cidr takes an inet's. Equality and order are the server's: addresses by
+family, then the bits both prefixes cover, prefix length and address; bit
+strings by their bits, then length. The operators throw.
+
+## Geometric shapes
+
+Points, lines, segments, boxes, paths, polygons and circles are opaque frozen
+objects made from coordinates or from text as the server reads it. A line, path,
+polygon and circle return a result. A box keeps its upper right corner first.
+Each gives back its parts and its text, which is its JSON. They have no
+equality, order or key, since the server's `=` compares areas or allows a
+tolerance, but an identity test.
+
+## Money
+
+A money amount is an opaque frozen count of the currency's smallest unit, made
+from a bigint. It has equality, order and a key, and prints the count's digits.
+The wire is the server's text, which depends on the locale, so a query exchanges
+money only where the connection's `moneyLocale` is `C`; elsewhere it fails with
+an error naming the setting, sending nothing. Generation notes each such query;
+a cast to numeric avoids it.
 
 ## Sending and reading
 
@@ -270,19 +269,19 @@ validation over the row a statement writes, a violation failing with SQLSTATE 23
 
 Generated CHECK validators and query prevalidation take the same shapes and read
 them as the server reads the parameter. A value sent as text, such as a text
-search value, money or a JSON value's JSON text, goes through that type's own
-input function in the evaluator, under the connection's settings or those a
-validator is given. A value the server would reject as input, such as a
-timestamp outside the input range or malformed text, fails each check that reads
-it with the server's error, even a check whose CASE would not reach it: the
-server would refuse the statement before any check ran. A supplied value whose
-reading cannot be decided, such as an enum label the captured catalog does not
-list, leaves each check that reads it undecided for the same reason. A column
-left out stays undecided only where a check actually reaches it. A value of the
-wrong shape is a type error, also where a check only tests the value for NULL. A
-typed value is read as the value it holds, and a typed NULL as NULL. A value its
-type allows that no driver sends, such as a fractional integer or text holding a
-lone surrogate, leaves no statement for the server to check, so evaluating and
+search value or a JSON value's JSON text, goes through that type's own input
+function in the evaluator, under the connection's settings or those a validator
+is given. A value the server would reject as input, such as a timestamp outside
+the input range or malformed text, fails each check that reads it with the
+server's error, even a check whose CASE would not reach it: the server would
+refuse the statement before any check ran. A supplied value whose reading cannot
+be decided, such as an enum label the captured catalog does not list, leaves
+each check that reads it undecided for the same reason. A column left out stays
+undecided only where a check actually reaches it. A value of the wrong shape is
+a type error, also where a check only tests the value for NULL. A typed value is
+read as the value it holds, and a typed NULL as NULL. A value its type allows
+that no driver sends, such as a fractional integer or text holding a lone
+surrogate, leaves no statement for the server to check, so evaluating and
 validating return a conversion failure naming the input instead of any check's
 result.
 

@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	checkruntime "github.com/racinette/pgsid/go/checkruntime"
-	"math"
 	"net"
 	"net/netip"
 	"reflect"
@@ -2123,16 +2122,7 @@ func ParameterInterval() ParameterPart {
 func ParameterNumeric() ParameterPart {
 	return ParameterPart{kind: 'N'}
 }
-func ParameterLine() ParameterPart {
-	return ParameterPart{kind: 'L'}
-}
-func ParameterCircle() ParameterPart {
-	return ParameterPart{kind: 'C'}
-}
-func ParameterPath() ParameterPart {
-	return ParameterPart{kind: 'P'}
-}
-func ParameterPolygon() ParameterPart {
+func ParameterGeometry() ParameterPart {
 	return ParameterPart{kind: 'G'}
 }
 func ParameterJson(jsonb bool) ParameterPart {
@@ -2646,54 +2636,15 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 			return nil, true
 		}
 		return nil, false
-	case 'L':
-		if valuer, ok := rawVal.(pgtype.LineValuer); ok {
-			v, err := valuer.LineValue()
-			if err != nil || !v.Valid {
-				return nil, false
-			}
-			if math.Abs(v.A) <= 1e-6 && math.Abs(v.B) <= 1e-6 {
-				return pgsid.NewSQLError("22P03", "invalid line specification: A and B cannot both be zero"), true
-			}
-			return nil, true
-		}
-		return nil, false
-	case 'C':
-		if valuer, ok := rawVal.(pgtype.CircleValuer); ok {
-			v, err := valuer.CircleValue()
-			if err != nil || !v.Valid {
-				return nil, false
-			}
-			if v.R < 0 {
-				return pgsid.NewSQLError("22P03", "invalid radius in external \"circle\" value"), true
-			}
-			return nil, true
-		}
-		return nil, false
-	case 'P':
-		if valuer, ok := rawVal.(pgtype.PathValuer); ok {
-			v, err := valuer.PathValue()
-			if err != nil || !v.Valid {
-				return nil, false
-			}
-			if len(v.P) == 0 || len(v.P) >= 134217726 {
-				return pgsid.NewSQLError("22P03", "invalid number of points in external \"path\" value"), true
-			}
-			return nil, true
-		}
-		return nil, false
 	case 'G':
-		if valuer, ok := rawVal.(pgtype.PolygonValuer); ok {
-			v, err := valuer.PolygonValue()
-			if err != nil || !v.Valid {
-				return nil, false
-			}
-			if len(v.P) == 0 || len(v.P) >= 134217725 {
-				return pgsid.NewSQLError("22P03", "invalid number of points in external \"polygon\" value"), true
-			}
-			return nil, true
+		refused, ok := pgsid.GeometryRefusal(rawVal)
+		if !ok {
+			return nil, false
 		}
-		return nil, false
+		if refused != nil {
+			return refused, true
+		}
+		return nil, true
 	case 'J':
 		var raw string
 		got := false

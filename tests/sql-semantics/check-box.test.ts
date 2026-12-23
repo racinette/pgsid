@@ -23,6 +23,7 @@ import { boxInputForms, deferredBoxPlatformForms } from './check-box-input-forms
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -518,7 +519,8 @@ describe('portable boxes', () => {
     const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    const value = { high: { x: 3, y: 4 }, low: { x: 0, y: 0 } }
+    const { box } = await publicValueConstructors()
+    const value = box('(3,4),(0,0)')
     const wire = Buffer.from(
       '4008000000000000401000000000000000000000000000000000000000000000',
       'hex',
@@ -541,16 +543,18 @@ describe('portable boxes', () => {
       absent: { ok: true, value: false },
     }
     expect(evaluate(value)).toEqual(knownResults)
-    // The server orders a box's corners on input, so a public box names either corner first.
-    expect(evaluate({ high: value.low, low: value.high })).toEqual(knownResults)
+    // The server orders a box's corners on input, so its text names either corner first.
+    expect(evaluate(box('(0,0),(3,4)'))).toEqual(knownResults)
     // box_in orders corners with float8_lt, which sorts NaN above every number.
-    for (const [text, edge] of [
-      ['((0,4),(NaN,0))', { high: { x: 0, y: 4 }, low: { x: NaN, y: 0 } }],
-      ['((Infinity,0),(NaN,-1))', { high: { x: Infinity, y: 0 }, low: { x: NaN, y: -1 } }],
-    ] as const) {
+    for (const text of ['((0,4),(NaN,0))', '((Infinity,0),(NaN,-1))']) {
+      const edge = box(text)
       const stored = (await pg.query<{ wire: Uint8Array }>('SELECT box_send($1::box) wire', [text]))
         .rows[0]!.wire
-      expect(evaluate(edge, edge, Buffer.from(stored))['wire']).toEqual({ ok: true, value: true })
+      // The server gives a text's NaN bits of its own.
+      expect(evaluate(edge, edge, Buffer.from(stored))).toMatchObject({
+        wire: { ok: false, error: { kind: 'database' } },
+        same: { ok: true, value: true },
+      })
     }
     expect(Object.values(evaluate(undefined))).toEqual(
       Array.from({ length: 4 }, () => ({
@@ -568,7 +572,7 @@ describe('portable boxes', () => {
     for (const edge of [
       '((0,0),(3,4))',
       { high: { x: 3n, y: 4 }, low: { x: 0, y: 0 } },
-      { high: { x: 3, y: 4 }, low: { x: 0, y: '0' } },
+      { high: { x: 3, y: 4 }, low: { x: 0, y: 0 } },
       { high: { x: 3, y: 4 } },
       { high: { x: 3, y: 4 }, low: null },
       { kind: 'Value', value: payload },

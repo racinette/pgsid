@@ -192,7 +192,7 @@ import them. Keep schema-only helpers with their callables.
   raw parameters requiring assignment rounding defer. Bit carriers preserve
   all payloads. Run the float suites and sensor measurement INSERT world.
 - Point coordinates retain IEEE bits in immutable signed bigint carriers.
-  SQL-coerced public inputs use checked payload wrappers; malformed inputs defer.
+  A public point crosses as its coordinates' payload, which nothing refuses.
   Construction and binary output preserve SQL-coerced coordinate bits. Arithmetic
   retains coordinate values but marks computed NaN bit patterns as unavailable;
   binary output defers for those payloads while geometric comparisons remain
@@ -210,25 +210,25 @@ import them. Keep schema-only helpers with their callables.
   their catalog chain; domain enforcement remains a separate coercion boundary.
   Geometric text output requires explicit floating rendering settings.
   Run the point suites and survey position INSERT world.
-- Line coefficients retain signed IEEE carriers in immutable payloads. Public
-  inputs validate the nondegenerate coefficient pair before preserving binary
-  precision metadata. Equality compares proportional coefficients with checked
-  floating arithmetic and short-circuits unequal components; NaNs select exact
-  SQL floating equality for every coefficient. Orientation uses coefficient
-  tolerances. Binary output preserves the original coefficient bits. Typed NULLs,
-  nested domains, CASE and COALESCE use the line wrapper. Run the line foundation
-  and raw write suites and the axis guide INSERT world.
-  Text input accepts coefficient triples and point pairs, sharing the geometric
-  numeric tokenizer. Coincident points return 22P02 during input and 22023 in the
-  point constructor. Literal preparation precedes lazy branches; runtime casts
-  preserve branch laziness. Unconstrained domain chains unwrap before input;
-  enforced domains remain a separate coercion boundary. Computed NaN coefficients
-  retain semantic values and defer binary output; unused NaN coordinates do not
-  prevent a finite selected coefficient from retaining its exact bits.
-  Hexadecimal and extended NaN input forms require a platform contract.
-  Line relations use checked coefficient arithmetic and retain evaluation of
-  intersection coordinates even when the caller needs only a predicate.
-  Identical or sufficiently parallel lines have no unique intersection.
+- Line coefficients retain signed IEEE carriers in immutable payloads. The
+  constructor from parts refuses a degenerate coefficient pair as text input does,
+  and binary receive as the server's does, by one rule. Equality compares
+  proportional coefficients with checked floating arithmetic and short-circuits
+  unequal components; NaNs select exact SQL floating equality for every
+  coefficient. Orientation uses coefficient tolerances. Binary output preserves
+  the original coefficient bits. Typed NULLs, nested domains, CASE and COALESCE
+  use the line wrapper. Run the line foundation and raw write suites and the axis
+  guide INSERT world. Text input accepts coefficient triples and point pairs,
+  sharing the geometric numeric tokenizer. Coincident points return 22P02 during
+  input and 22023 in the point constructor. Literal preparation precedes lazy
+  branches; runtime casts preserve branch laziness. Unconstrained domain chains
+  unwrap before input; enforced domains remain a separate coercion boundary.
+  Computed NaN coefficients retain semantic values and defer binary output; unused
+  NaN coordinates do not prevent a finite selected coefficient from retaining its
+  exact bits. Hexadecimal and extended NaN input forms require a platform
+  contract. Line relations use checked coefficient arithmetic and retain
+  evaluation of intersection coordinates even when the caller needs only a
+  predicate. Identical or sufficiently parallel lines have no unique intersection.
   Intersection coordinates normalize signed zero and mark computed NaN bits
   unavailable. Line-to-line distance returns zero after a successful intersection;
   parallel distance uses the coefficient ratio and first-line norm. Closest-point
@@ -531,7 +531,6 @@ import them. Keep schema-only helpers with their callables.
 - Line segments retain both endpoints in their original order, including coincident
   endpoints. Equality compares corresponding points; ordering compares lengths
   with geometric tolerance. Midpoints preserve checked addition before division.
-  SQL-coerced public inputs retain four IEEE carriers and binary precision metadata.
   Point-pair text decoding shares the geometric grammar without line degeneracy
   checks. Run the line-segment and raw write suites and the axis guide INSERT world.
   Segment intersections promote supporting lines, check segment containment and
@@ -571,31 +570,34 @@ import them. Keep schema-only helpers with their callables.
   tests in both targets before adding syntax.
 
 - Circle centers and radii retain signed IEEE carriers, including negative radii
-  produced by SQL constructors. Text input rejects negative radii; public inputs
-  preserve already-coerced stored values. Area comparisons use geometric
-  tolerances and checked radius-squared multiplication before multiplication by pi.
-  Center and radius selection recover precise finite components when another
-  component has computed NaN bits. Unconstrained domains, literals, runtime casts,
-  typed NULLs, CASE and COALESCE share the circle wrapper. Circle-to-box conversion
-  preserves corner positions even when a negative radius inverts their order.
-  Relations compare checked center-to-edge arithmetic; circle containment uses
-  geometric tolerances while point containment uses exact distance bounds.
-  Equality and inequality can both be false for NaN areas. Distances clamp only
-  negative results to zero. Translation preserves radius bits; complex rotation
-  and scaling reuse point arithmetic before scaling the radius by the point norm.
-  Run the circle and raw write suites and axis guide INSERT world.
+  produced by SQL constructors, which public values can hold. Text input, the
+  constructor from parts and binary receive each reject one with its own error.
+  Area comparisons use geometric tolerances and checked radius-squared
+  multiplication before multiplication by pi. Center and radius selection recover
+  precise finite components when another component has computed NaN bits.
+  Unconstrained domains, literals, runtime casts, typed NULLs, CASE and COALESCE
+  share the circle wrapper. Circle-to-box conversion preserves corner positions
+  even when a negative radius inverts their order. Relations compare checked
+  center-to-edge arithmetic; circle containment uses geometric tolerances while
+  point containment uses exact distance bounds. Equality and inequality can both
+  be false for NaN areas. Distances clamp only negative results to zero.
+  Translation preserves radius bits; complex rotation and scaling reuse point
+  arithmetic before scaling the radius by the point norm. Run the circle and raw
+  write suites and axis guide INSERT world.
 
-- Money payloads carry signed stored units, preserving every bigint bit. Public
-  callers supply already SQL-coerced wrappers; currency strings and native
-  numbers defer. Integer arithmetic checks each operation; floating scaling
-  converts stored units to float8 before arithmetic and rounds ties to even.
-  Binary send preserves units. English word output uses a fixed hundred units
-  per dollar, including the signed minimum. Catalog reads capture rendered
-  money constants as exact units while restoring monetary locale settings.
-  Runtime text input recognizes context-free zero forms; other input grammar,
-  numeric/integer casts and output require a monetary context boundary.
-  Domains, CASE, COALESCE, NULLIF, extrema and null-safe equality use the money
-  wrapper. Run the money and raw write suites and money transfer INSERT world.
+- Money payloads carry signed stored units, preserving every bigint bit. A
+  public amount is that count and crosses as the payload; the constructor from
+  decimal digits refuses a count past 64 bits, for a target whose integers are
+  unbounded. Integer arithmetic checks each operation, naming money in its range
+  error; floating scaling converts stored units to float8 before arithmetic and
+  rounds ties to even. Binary send preserves units. English word output uses a
+  fixed hundred units per dollar, including the signed minimum. Catalog reads
+  capture rendered money constants as exact units while restoring monetary
+  locale settings. Runtime text input recognizes context-free zero forms; other
+  input grammar, numeric/integer casts and output require a monetary context
+  boundary. Domains, CASE, COALESCE, NULLIF, extrema and null-safe equality use
+  the money wrapper. Run the money and raw write suites and money transfer
+  INSERT world.
 
 - OID payloads retain unsigned 32-bit values in signed 64-bit carriers. Binary
   int4 casts reinterpret the low word; bigint casts validate the unsigned range.
@@ -665,7 +667,8 @@ import them. Keep schema-only helpers with their callables.
   open paths and preserves each checked floating operation. Text input shares
   geometric number parsing and retains flat and delimited path forms. Raw query
   parameters defer database coercion. Run path core, payload and write suites and
-  route-plan INSERT cases.
+  route-plan INSERT cases. The constructor from parts and binary receive refuse
+  a path without points, each with its own error.
 
 - Path concatenation requires two open paths and appends their points in order;
   either closed input produces SQL NULL. Check the stored count bound before
@@ -692,12 +695,14 @@ import them. Keep schema-only helpers with their callables.
   carry exact bounds; validate their extrema without replacing signed-zero bits.
   Missing bounds derive only when extrema have unique precise bit patterns.
   Ambiguous bounds retain known non-NULL state and binary length while their
-  bytes defer. Point count, polygon send, cyclic/reversed geometric equality,
-  closed-path conversion and point containment remain independent of that cache.
-  Fresh text/path constructors compute their own bounds; box conversion preserves
-  its corner-order tie behavior. Open path conversion returns 22023. Polygon
-  text rejects open delimiters before parsing coordinates. Run the polygon
-  suites and survey parcel INSERT world for runtime and public adapter parity.
+  bytes defer. The constructor from parts computes the bounds as text input does
+  and refuses a polygon without points. Point count, polygon send,
+  cyclic/reversed geometric equality, closed-path conversion and point
+  containment remain independent of that cache. Fresh text/path constructors
+  compute their own bounds; box conversion preserves its corner-order tie
+  behavior. Open path conversion returns 22023. Polygon text rejects open
+  delimiters before parsing coordinates. Run the polygon suites and survey
+  parcel INSERT world for runtime and public adapter parity.
 
 - Refcursor names retain nominal SQL identity over owned text. Explicit string
   casts preserve cursor contents and bpchar output spaces through shared catalog

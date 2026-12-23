@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors, type PublicMoney } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
@@ -60,6 +61,7 @@ type Json = { text: string }
 const cases = (
   json: (value: unknown) => Json,
   jsonText: (text: string) => Json,
+  money: (units: bigint) => PublicMoney,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => [
   { docs: ['a b', 'c'] },
   { docs: ['a b c'] },
@@ -71,9 +73,8 @@ const cases = (
   { grants: ['postgres=r/postgres'] },
   { grants: ['postgres=r/postgres', '=w/postgres'] },
   { grants: ['postgres=?/postgres'] },
-  { cashes: ['1.50'] },
-  { cashes: ['-1', '2'] },
-  { cashes: ['abc'] },
+  { cashes: [money(150n)] },
+  { cashes: [money(-100n), money(200n)] },
   { infos: [json({ a: 1 })] },
   { infos: [json({ b: 1 }), json({ a: 1 })] },
   { infos: [json('a')] },
@@ -99,15 +100,15 @@ const cases = (
   { snaps: ['5:9:6,7'] },
   { snaps: ['1:1:'] },
   { snaps: ['9:5:'] },
-  { meta: { doc: 'a b', cash: '1' } },
-  { meta: { doc: 'a b c', cash: '1' } },
-  { meta: { doc: 'a', cash: '-1' } },
-  { meta: { doc: "'a", cash: '1' } },
+  { meta: { doc: 'a b', cash: money(100n) } },
+  { meta: { doc: 'a b c', cash: money(100n) } },
+  { meta: { doc: 'a', cash: money(-100n) } },
+  { meta: { doc: "'a", cash: money(100n) } },
   { metas: [{ info: json({ a: 1 }) }] },
   { metas: [{ info: json({ b: 1 }) }] },
   { metas: [{ info: jsonText(' { "a" : null } ') }] },
-  { meta: { doc: 'a', cash: '1', info: jsonText('[1,  2]') } },
-  { metas: [{ cash: 'abc' }] },
+  { meta: { doc: 'a', cash: money(100n), info: jsonText('[1,  2]') } },
+  { metas: [{ cash: money(100n) }] },
   { span: span('0/10', '0/20') },
   { span: span('0/10', '2/0') },
   { span: span('0/20', '0/10') },
@@ -121,6 +122,7 @@ const cases = (
 ]
 
 let root: string
+let money: (units: bigint) => PublicMoney
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -135,6 +137,7 @@ let checks: {
 }
 
 beforeAll(async () => {
+  ;({ money } = await publicValueConstructors())
   root = await mkdtemp(join(tmpdir(), 'pgsid-container-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -155,8 +158,16 @@ sql:
             runtime: generated/runtime
 `,
   )
-  const built = await buildProject({ baseDirectory: root })
-  expect(built.state.diagnostics).toEqual([])
+  const built = await buildProject({
+    baseDirectory: root,
+    settings: { moneyLocale: 'C' },
+  })
+  // The insert sends money, whose text depends on the session's monetary locale.
+  expect(built.state.diagnostics).toEqual([
+    expect.objectContaining({
+      diagnostic: expect.objectContaining({ code: 'money-locale', severity: 'info' }),
+    }),
+  ])
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
@@ -186,7 +197,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText).entries()) {
+    for (const [index, change] of cases(support.json, support.jsonText, money).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -206,9 +217,8 @@ describe('CHECKs on text-valued elements in public containers', () => {
       if (calls === 0) decided++
       else expect({ shown, calls }).toEqual({ shown, calls: 1 })
     }
-    // CHECK violations and malformed element text are decided before the server; money and XML
-    // input read session settings the project does not declare, and ACL input reads roles. A
-    // record with a money field is undecided as a whole, since the server reads every field.
+    // CHECK violations and malformed element text are decided before the server; XML
+    // input reads a session setting the project does not declare, and ACL input reads roles.
     expect(decided).toBeGreaterThanOrEqual(19)
   })
 
@@ -227,7 +237,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
       { infos: [support.json({ a: 1 }), 'a'] },
       { raws: [[1, 2]] },
       { raws: [{ text: '{}' }] },
-      { meta: { doc: 'a', cash: '1', info: { a: 1 } } },
+      { meta: { doc: 'a', cash: money(100n), info: { a: 1 } } },
       { metas: [{ info: '{"a": 1}' }] },
     ])
       await expect(
@@ -267,6 +277,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
       [{ docs: [1] }, 'short_docs'],
       [{ docs: [{ kind: 'Value', value: { lexemes: [] } }] }, 'short_docs'],
       [{ cashes: [150n] }, 'positive_cashes'],
+      [{ cashes: ['1.50'] }, 'positive_cashes'],
       [{ infos: [{ a: 1n }] }, 'has_a'],
       // A JSON element or field is a container, so a plain value or a look-alike is malformed.
       [{ infos: [{ a: 1 }] }, 'has_a'],

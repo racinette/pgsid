@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
+import { publicValueConstructors, type PublicMoney } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Types whose public TypeScript value is the server's text (JSON values as their container's text,
@@ -61,6 +62,7 @@ type Json = { text: string }
 const cases = (
   json: (value: unknown) => Json,
   jsonText: (text: string) => Json,
+  money: (units: bigint) => PublicMoney,
 ): Partial<Record<(typeof columns)[number], unknown>>[] => [
   { body: 'a b' },
   { body: 'a b c' },
@@ -68,9 +70,8 @@ const cases = (
   { query: 'a & b' },
   { query: 'a & (b | c)' },
   { query: 'a &' },
-  { cash: '1.50' },
-  { cash: '-1' },
-  { cash: 'abc' },
+  { cash: money(150n) },
+  { cash: money(-100n) },
   { place: '(0,0)' },
   { place: '(1,2)' },
   { place: '(1,' },
@@ -126,6 +127,7 @@ const cases = (
 ]
 
 let root: string
+let money: (units: bigint) => PublicMoney
 let db: PGlite
 let insertNote: (db: unknown, params: unknown) => Promise<unknown>
 let support: {
@@ -141,6 +143,7 @@ let checks: {
 let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
+  ;({ money } = await publicValueConstructors())
   root = await mkdtemp(join(tmpdir(), 'pgsid-text-checks-'))
   await mkdir(join(root, 'queries'))
   await writeFile(join(root, 'schema.sql'), schema)
@@ -164,9 +167,14 @@ sql:
   // PGlite's session converts text between UTF8 encodings, which text beyond ASCII depends on.
   const built = await buildProject({
     baseDirectory: root,
-    settings: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+    settings: { clientEncoding: 'UTF8', serverEncoding: 'UTF8', moneyLocale: 'C' },
   })
-  expect(built.state.diagnostics).toEqual([])
+  // The insert sends money, whose text depends on the session's monetary locale.
+  expect(built.state.diagnostics).toEqual([
+    expect.objectContaining({
+      diagnostic: expect.objectContaining({ code: 'money-locale', severity: 'info' }),
+    }),
+  ])
   ;({ insertNote } = (await import(join(root, 'generated/runtime/notes/InsertNote.ts'))) as {
     insertNote: typeof insertNote
   })
@@ -195,7 +203,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText).entries()) {
+    for (const [index, change] of cases(support.json, support.jsonText, money).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -269,6 +277,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       [{ body: { kind: 'Value', value: { lexemes: [], nativeBytes: 0 } } }, 'few_lexemes'],
       [{ body: { kind: 'Unknown' } }, 'few_lexemes'],
       [{ cash: 150n }, 'positive_cash'],
+      [{ cash: '1.50' }, 'positive_cash'],
       [{ ident: 1n }, 'large_oid'],
       [{ tx8: 5 }, 'past_five'],
       [{ flag: 97 }, 'not_a'],

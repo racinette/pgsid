@@ -885,86 +885,15 @@ pub fn timestamptz(value: &::pgsid::Timestamptz) -> TimestamptzValue {
     }
 }
 
-fn bits(value: f64) -> i64 {
-    value.to_bits() as i64
-}
-// float8_lt: NaN sorts above every number and equals itself.
-fn float8_lt(left: f64, right: f64) -> bool {
-    !left.is_nan() && (right.is_nan() || left < right)
-}
-
-pub fn point(value: &::pgsid::Point) -> PointValue {
-    make_point_bits(bits(value.x), bits(value.y))
-}
-
 const INVALID_TEXT_REPRESENTATION: u32 = 3484946;
 
-/// line_in refuses coefficients A and B both within 1e-6 of zero.
-pub fn line(value: &::pgsid::Line) -> LineValue {
-    if value.a.abs() <= 1e-6 && value.b.abs() <= 1e-6 {
-        return LineValue::Error(make_sql_error(INVALID_TEXT_REPRESENTATION));
-    }
-    make_line_bits(bits(value.a), bits(value.b), bits(value.c))
-}
-
-pub fn lseg(value: &::pgsid::Lseg) -> LsegValue {
-    make_lseg_bits(bits(value.start.x), bits(value.start.y), bits(value.end.x), bits(value.end.y))
-}
-
-/// box_in orders the corners, so either order is the same box.
-pub fn pg_box(value: &::pgsid::PgBox) -> BoxValue {
-    let (mut high, mut low) = (value.high, value.low);
-    if float8_lt(high.x, low.x) {
-        std::mem::swap(&mut high.x, &mut low.x);
-    }
-    if float8_lt(high.y, low.y) {
-        std::mem::swap(&mut high.y, &mut low.y);
-    }
-    make_box_bits(bits(high.x), bits(high.y), bits(low.x), bits(low.y))
-}
-
-fn points(points: &[::pgsid::Point]) -> Vec<PointPayload> {
-    points.iter().map(|point| PointPayload { x: bits(point.x), y: bits(point.y), wire_known: true }).collect()
-}
-
-/// path_in and poly_in refuse a shape without points.
-pub fn path(value: &::pgsid::Path) -> PathValue {
-    if value.points.is_empty() {
-        return PathValue::Error(make_sql_error(INVALID_TEXT_REPRESENTATION));
-    }
-    make_path_value(PathPayload { closed: value.closed, points: points(&value.points) })
-}
-
-/// poly_in keeps the bounding box of the points in order.
-pub fn polygon(value: &::pgsid::Polygon) -> PolygonValue {
-    let Some(first) = value.points.first() else {
-        return PolygonValue::Error(make_sql_error(INVALID_TEXT_REPRESENTATION));
-    };
-    let (mut low, mut high) = (*first, *first);
-    for point in &value.points[1..] {
-        if float8_lt(point.x, low.x) {
-            low.x = point.x;
-        }
-        if float8_lt(high.x, point.x) {
-            high.x = point.x;
-        }
-        if float8_lt(point.y, low.y) {
-            low.y = point.y;
-        }
-        if float8_lt(high.y, point.y) {
-            high.y = point.y;
-        }
-    }
-    let bounds = make_box_bits(bits(high.x), bits(high.y), bits(low.x), bits(low.y));
-    make_polygon_value(PolygonPayload { points: points(&value.points), bounds })
-}
-
-/// circle_in refuses a negative radius.
+/// A circle's payload, but for one the server's functions make and its input refuses, of a negative
+/// radius.
 pub fn circle(value: &::pgsid::Circle) -> CircleValue {
-    if value.radius < 0.0 {
-        return CircleValue::Error(make_sql_error(INVALID_TEXT_REPRESENTATION));
+    match ::pgsid::wrap::circle(value) {
+        CircleValue::Value(payload) => circle_received(payload),
+        read => read,
     }
-    make_circle_bits(bits(value.center.x), bits(value.center.y), bits(value.radius))
 }
 
 pub fn pg_lsn(value: &::pgsid::PgLsn) -> PgLsnValue {
@@ -975,10 +904,6 @@ pub fn tid(value: &::pgsid::Tid) -> TidValue {
 }
 pub fn oid_alias(value: &::pgsid::OidAlias) -> OidValue {
     make_oid_value(i64::from(value.0))
-}
-/// A money amount is the count of the currency's smallest unit the server stores.
-pub fn money(value: &::pgsid::Money) -> MoneyValue {
-    make_money_value(value.0)
 }
 pub fn internal_char(value: &::pgsid::Char) -> InternalCharValue {
     make_internal_char_value(i32::from(value.0))

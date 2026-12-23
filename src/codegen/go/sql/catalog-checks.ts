@@ -3003,7 +3003,6 @@ export function renderGoSchemaCheckArtifacts(
       ...(parameterReads
         ? [
             { path: 'encoding/json' },
-            { path: 'math' },
             { path: 'net' },
             { path: 'net/netip' },
             { path: 'reflect' },
@@ -3031,7 +3030,6 @@ export function renderGoSchemaCheckArtifacts(
         ? [{ path: 'unicode/utf8' }]
         : []),
       ...(rustInputAdapters.has('checkRustFloat4') ? [{ path: 'math' }, { path: 'reflect' }] : []),
-      ...(publicPackages.has('math') ? [{ path: 'math' }] : []),
       ...(publicPackages.has('reflect') ? [{ path: 'reflect' }] : []),
       ...(publicPackages.has('strconv') ? [{ path: 'strconv' }] : []),
       ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
@@ -3750,7 +3748,7 @@ func ParameterLabel(labels ...string) ParameterPart { return ParameterPart{kind:
 // ParameterChecked is a part read as part is, whose value may be refused after that, NULL too.
 func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
 // ParameterDate, ParameterTimestamp, ParameterTime, ParameterTimetz, ParameterInterval,
-// ParameterNumeric, ParameterLine, ParameterCircle, ParameterPath, ParameterPolygon, ParameterJson,
+// ParameterNumeric, ParameterGeometry, ParameterJson,
 // ParameterUuid, ParameterNetwork, ParameterMacaddr, ParameterBits, ParameterRange and
 // ParameterMultirange model what pgx sends and what PostgreSQL's receive/input functions accept or
 // refuse.
@@ -3760,10 +3758,7 @@ func ParameterTime() ParameterPart { return ParameterPart{kind: 'M'} }
 func ParameterTimetz() ParameterPart { return ParameterPart{kind: 'Z'} }
 func ParameterInterval() ParameterPart { return ParameterPart{kind: 'I'} }
 func ParameterNumeric() ParameterPart { return ParameterPart{kind: 'N'} }
-func ParameterLine() ParameterPart { return ParameterPart{kind: 'L'} }
-func ParameterCircle() ParameterPart { return ParameterPart{kind: 'C'} }
-func ParameterPath() ParameterPart { return ParameterPart{kind: 'P'} }
-func ParameterPolygon() ParameterPart { return ParameterPart{kind: 'G'} }
+func ParameterGeometry() ParameterPart { return ParameterPart{kind: 'G'} }
 func ParameterJson(jsonb bool) ParameterPart { return ParameterPart{kind: 'J', flag: jsonb} }
 func ParameterUuid() ParameterPart { return ParameterPart{kind: 'U'} }
 func ParameterNetwork(cidr bool) ParameterPart { return ParameterPart{kind: 'W', flag: cidr} }
@@ -4149,38 +4144,11 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
   case 'N':
     if _, ok := rawVal.(pgsid.Numeric); ok { return nil, true }
     return nil, false
-  case 'L':
-    if valuer, ok := rawVal.(pgtype.LineValuer); ok {
-      v, err := valuer.LineValue()
-      if err != nil || !v.Valid { return nil, false }
-      if math.Abs(v.A) <= 1e-6 && math.Abs(v.B) <= 1e-6 { return pgsid.NewSQLError("22P03", "invalid line specification: A and B cannot both be zero"), true }
-      return nil, true
-    }
-    return nil, false
-  case 'C':
-    if valuer, ok := rawVal.(pgtype.CircleValuer); ok {
-      v, err := valuer.CircleValue()
-      if err != nil || !v.Valid { return nil, false }
-      if v.R < 0 { return pgsid.NewSQLError("22P03", "invalid radius in external \\"circle\\" value"), true }
-      return nil, true
-    }
-    return nil, false
-  case 'P':
-    if valuer, ok := rawVal.(pgtype.PathValuer); ok {
-      v, err := valuer.PathValue()
-      if err != nil || !v.Valid { return nil, false }
-      if len(v.P) == 0 || len(v.P) >= 134217726 { return pgsid.NewSQLError("22P03", "invalid number of points in external \\"path\\" value"), true }
-      return nil, true
-    }
-    return nil, false
   case 'G':
-    if valuer, ok := rawVal.(pgtype.PolygonValuer); ok {
-      v, err := valuer.PolygonValue()
-      if err != nil || !v.Valid { return nil, false }
-      if len(v.P) == 0 || len(v.P) >= 134217725 { return pgsid.NewSQLError("22P03", "invalid number of points in external \\"polygon\\" value"), true }
-      return nil, true
-    }
-    return nil, false
+    refused, ok := pgsid.GeometryRefusal(rawVal)
+    if !ok { return nil, false }
+    if refused != nil { return refused, true }
+    return nil, true
   case 'J':
     var raw string
     got := false
@@ -5280,7 +5248,7 @@ func checkRustPolygon[T any](field checkOptional[T]) checkruntime.PolygonValue {
   if field.null { return checkruntime.PolygonNull() }
   if value, ok := any(field.value).(checkruntime.PolygonValue); ok {
     if value.Kind == checkruntime.PolygonValueValue { return checkruntime.MakePolygonValue(value.Value) }
-    if value.Kind == checkruntime.PolygonValueUnknown || value.Kind == checkruntime.PolygonValueNull || value.Kind == checkruntime.PolygonValueError { return value }
+    return value
   }
   return checkruntime.PolygonUnresolved(2)
 }
@@ -5289,7 +5257,7 @@ func checkRustPath[T any](field checkOptional[T]) checkruntime.PathValue {
   if field.null { return checkruntime.PathNull() }
   if value, ok := any(field.value).(checkruntime.PathValue); ok {
     if value.Kind == checkruntime.PathValueValue { return checkruntime.MakePathValue(value.Value) }
-    if value.Kind == checkruntime.PathValueUnknown || value.Kind == checkruntime.PathValueNull || value.Kind == checkruntime.PathValueError { return value }
+    return value
   }
   return checkruntime.PathUnresolved(2)
 }
@@ -5302,9 +5270,7 @@ func checkRustCircle[T any](field checkOptional[T]) checkruntime.CircleValue {
 func checkRustBox[T any](field checkOptional[T]) checkruntime.BoxValue {
   if !field.set { return checkruntime.BoxUnknown() }
   if field.null { return checkruntime.BoxNull() }
-  if value, ok := any(field.value).(checkruntime.BoxValue); ok {
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.BoxValue); ok { return value }
   return checkruntime.BoxUnresolved(2)
 }
 func checkRustLseg[T any](field checkOptional[T]) checkruntime.LsegValue {
@@ -5328,9 +5294,7 @@ func checkRustLine[T any](field checkOptional[T]) checkruntime.LineValue {
 func checkRustPoint[T any](field checkOptional[T]) checkruntime.PointValue {
   if !field.set { return checkruntime.PointUnknown() }
   if field.null { return checkruntime.PointNull() }
-  if value, ok := any(field.value).(checkruntime.PointValue); ok {
-    return value
-  }
+  if value, ok := any(field.value).(checkruntime.PointValue); ok { return value }
   return checkruntime.PointUnresolved(2)
 }
 func checkRustTime[T any](field checkOptional[T]) checkruntime.TimeValue {

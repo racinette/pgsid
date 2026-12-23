@@ -54,6 +54,7 @@ import {
   rustRuntime,
   UnsupportedRustTypeError,
   type RustTypeContext,
+  rustValueDerive,
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
@@ -500,8 +501,15 @@ export function renderRustExpressionModule(
       'pg_catalog.cidr:::pgsid::Cidr',
       'pg_catalog.macaddr:::pgsid::Macaddr',
       'pg_catalog.macaddr8:::pgsid::Macaddr8',
+      'pg_catalog.money:::pgsid::Money',
       'pg_catalog."bit":::pgsid::Bit',
       'pg_catalog.varbit:::pgsid::Varbit',
+      'pg_catalog.point:::pgsid::Point',
+      'pg_catalog.line:::pgsid::Line',
+      'pg_catalog.lseg:::pgsid::Lseg',
+      'pg_catalog.box:::pgsid::Box',
+      'pg_catalog.path:::pgsid::Path',
+      'pg_catalog.polygon:::pgsid::Polygon',
     ])
     const rustParamFact = (position: number): BinaryParameterInputFact => {
       const fact = receivedParamFact(position)
@@ -612,7 +620,14 @@ export function renderRustExpressionModule(
         kind: 'struct',
         name: paramsName,
         visibility: 'pub',
-        attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+        attributes: [
+          rustValueDerive(
+            parameters.map(({ type }) => type),
+            'Debug',
+            'Clone',
+            'PartialEq',
+          ),
+        ],
         doc: `The parameters of ${name}.`,
         fields: {
           kind: 'struct',

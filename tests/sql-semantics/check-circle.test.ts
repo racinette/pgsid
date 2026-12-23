@@ -26,6 +26,7 @@ import { circleInputForms, deferredCirclePlatformForms } from './check-circle-in
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -713,7 +714,7 @@ describe('portable circles', () => {
     const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    const value = { center: { x: 0, y: 0 }, radius: 3 }
+    const value = (await publicValueConstructors()).circle('<(0,0),3>')
     const wire = Buffer.from('000000000000000000000000000000004008000000000000', 'hex')
     type Result = CheckResult
     const evaluate = (
@@ -742,7 +743,7 @@ describe('portable circles', () => {
     for (const disk of [
       '((0,0),(3,4))',
       { center: { x: 0n, y: 0 }, radius: 3 },
-      { center: { x: 0, y: 0 }, radius: '0' },
+      { center: { x: 0, y: 0 }, radius: 3 },
       { center: { x: 0, y: 0 } },
       { kind: 'Value', value: { x: 0n, y: 0n, radius: 0x4008000000000000n } },
       { kind: 'Unknown' },
@@ -1031,11 +1032,12 @@ describe('portable circles', () => {
           .evaluatePublicGuideDiskConstructionsChecks(row)
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
+    const { box, circle, point } = await publicValueConstructors()
     const row = {
-      position: { x: NaN, y: 1 },
+      position: point('(NaN,1)'),
       radius_value: NaN,
       region: null,
-      recorded_disk: { center: { x: NaN, y: 1 }, radius: NaN },
+      recorded_disk: circle('<(NaN,1),NaN>'),
       recorded_disk_wire: null,
       recorded_circumscribed: null,
       recorded_box_wire: null,
@@ -1057,13 +1059,13 @@ describe('portable circles', () => {
     expect(
       evaluate({
         ...row,
-        recorded_disk: { center: { x: 1.7e308, y: 0 }, radius: 1.7e308 },
+        recorded_disk: circle('<(1.7e+308,0),1.7e+308>'),
       }).disk_inscribe,
     ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) })
     expect(
       evaluate({
         ...row,
-        region: { high: { x: 1e308, y: 1 }, low: { x: 1e308, y: 0 } },
+        region: box('(1e+308,1),(1e+308,0)'),
       }).disk_circumscribe,
     ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) })
     // The payload format the public API used to take is no value of these columns.

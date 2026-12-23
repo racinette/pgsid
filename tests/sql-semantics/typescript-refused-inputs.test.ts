@@ -10,7 +10,7 @@ import { typescriptSettings } from '../support/expression-settings.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
-// surrogate in text or a polygon without points, is returned as an error, as a Go value its type
+// surrogate in text, is returned as an error, as a Go value its type
 // allows and the server cannot read is. A value its type rules out is still a type error. A domain column's parameter meets its domain's checks before the
 // query is sent, also where a mapping gives the column a JSON Schema's type and where no schema
 // output is generated.
@@ -149,7 +149,6 @@ describe('the schema-level CHECK API', () => {
     const checks = await load()
     for (const [input, value] of [
       ['label', 'a\ud800'],
-      ['area', { points: [] }],
       ['counts', [1, 2.5]],
       ['amount', 1.5],
     ] as const) {
@@ -174,6 +173,7 @@ describe('the schema-level CHECK API', () => {
       ['span', { months: 1, days: 0, microseconds: 0n }],
       ['span', 'P1M'],
       ['area', '((0,0))'],
+      ['area', { points: [] }],
     ] as const)
       expect(() => checks['evaluatePublicItemsChecks']!({ [input]: value }), input).toThrow(
         TypeError,

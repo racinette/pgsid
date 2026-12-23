@@ -12,14 +12,12 @@ failures, and, without a schema output, the enums and composites its files name.
 
 ## Dates and times of day
 
-A date is a struct around the server's own count of days, so it holds every date
-the server does, the two infinities among them, and its zero value is
-2000-01-01, the day the count starts from. A time is a count of microseconds
+A date is a struct around the server's own count of days, the two infinities
+among them, and its zero value is 2000-01-01. A time is a count of microseconds
 from midnight to 24:00:00, and a time with time zone adds the offset east of UTC
-it was read at. The fields are unexported: each value is made from its parts, a
-time also from its count and a zoned one from a time and an offset, from what a
-Go time reads in its own location, or from ISO 8601 text, the one form the value
-prints. What the server refuses is returned as an error with its SQLSTATE and
+it was read at. Each value is made from its parts, a time also from its count
+and a zoned one from a time and an offset, from what a Go time reads in its own
+location, or from ISO 8601 text, the one form the value prints. What the server refuses is returned as an error with its SQLSTATE and
 message, and a form of each panics instead. Years are astronomical, so 1 BC is
 year 0.
 
@@ -50,10 +48,7 @@ outside the range among it, never wrapped.
 Both are parsed from the ISO 8601 text they print, an instant's with an offset.
 Any other text the server takes for an instant is read by a function that takes
 the settings, and panics where the text turns on one that is absent or on the
-server's clock. Equality, order, key and JSON are as a date's. pgx moves both in
-its binary format; the text of the simple protocol is read whole on a connection
-the generated queries prepared or registered, where pgx alone stops at the year
-9999 and at some years BC.
+server's clock. Equality, order, key and JSON are as a date's.
 
 ## Intervals
 
@@ -71,7 +66,7 @@ message, and a form of each panics instead.
 can hold different counts: the server reckons a month as thirty days and a day as
 24 hours. Equality and order are methods and give the server's answer, a key is
 the same string for equal intervals and serves a map, and a separate test tells
-apart equal intervals of different counts.
+apart equal intervals.
 
 It implements pgx's typed scanner and valuer interfaces, so pgx moves it in its
 binary format without any registration, and in the text format of the simple
@@ -88,8 +83,8 @@ unexported fields. The zero inet and cidr are 0.0.0.0/0, the zero MAC address
 is all zeros and the zero bit string is empty. Each is parsed from text as the
 server's input reads it, or made from its parts: bytes, a standard library
 address or prefix, booleans. What the server refuses is returned as an error
-with its SQLSTATE and message, and an address with a zone, which an inet does
-not hold, as an error of its own; a form of each panics instead. An inet
+with its SQLSTATE and message, and an address with a zone as an error of its
+own; a form of each panics instead. An inet
 converts to the network a cidr holds, losing the bits right of its prefix, and
 a cidr to an inet. A bit string carries no column length, which the server
 applies when it is written.
@@ -103,11 +98,25 @@ registration, and as text over the simple protocol.
 
 ## Geometric shapes
 
-Points, lines, segments, boxes, paths, polygons and circles are structs of
-float8 coordinates, which every pair of floats is, so their fields are their
-values; the server refuses a shape its input does, such as a line whose A and B
-are both zero, and keeps a box with its upper right corner first. pgx moves them
-in binary, and over the simple protocol as the text pgx writes for them.
+Points, lines, segments, boxes, paths, polygons and circles are structs with
+unexported fields. Each is made from its parts or parsed from text as the
+server's input reads it, and prints the server's text, which is its JSON. What
+the input refuses, such as a line whose A and B are both zero or a path without
+points, is returned as an error with its SQLSTATE and message; the zero line,
+path and polygon are such values, and fail when sent. A box keeps its upper right corner first. `==` does not compile,
+and there is no equality, order or key, since the server's `=` compares areas or
+lengths, or allows a tolerance: a test of identity compares the coordinates. pgx
+moves them in binary, and as text over the simple protocol.
+
+## Money
+
+A money amount is a struct around the 64-bit count of the currency's smallest
+unit, unexported. Any count makes one; it gives the count back, prints its
+digits, which are also its key and JSON string, and compares by it, as `==`
+does. pgx moves the count in binary under any monetary locale. The simple
+protocol's text depends on that locale: it needs `moneyLocale`, which a
+connection made with its settings gives the codec, and a pool's connections need
+given where they are made; without it the exchange fails naming the setting.
 
 ## Text values
 
@@ -117,10 +126,8 @@ is a string type of its own, since pgx reads that type in binary, which only
 its own value takes: the text is rendered from it, and parsed back to be sent.
 
 The catalog vectors, oidvector and int2vector, are slice types of their own,
-of OIDs and of smallints. pgx has no codec for them, so it sends and reads
-them as their text, the numbers separated by spaces, which the types' input
-and output functions read and write. A nil vector is the empty one, never
-NULL: a nullable column holds one in the null wrapper.
+of OIDs and of smallints, which pgx sends and reads as their text. A nil vector
+is the empty one, never NULL.
 
 ## Text for functions
 
@@ -156,9 +163,7 @@ its epoch are each a struct of their own around the unsigned number, in an
 unexported field: one cannot be passed for another though they share a width,
 `<` does not compile on them, and `==` compares the numbers. Each is made from
 any number of its width and gives the number back, prints the decimal digits
-the server prints, writes a JSON number, and moves through pgx's unsigned
-integer codec of its width, refusing to scan a NULL, which goes through the
-null wrapper.
+the server prints, and writes a JSON number.
 
 ## UUIDs
 
@@ -168,12 +173,8 @@ returning the server's SQLSTATE and message for text the server refuses, or made
 from a slice of exactly sixteen bytes, which it copies; a form of each panics
 instead. It gives back its bytes, its canonical text and its version, which a
 variant other than the standard one leaves absent, and generates random version
-4 UUIDs and version 7 ones, whose leading bits are the Unix time in milliseconds
-followed by the fraction of the millisecond, kept increasing within one process.
-pgx moves it through its uuid codec, refusing to scan a NULL, which goes through
-the null wrapper; JSON writes and reads its canonical text as a string. A CHECK
-reads the bytes with no text between. Conversion to and from Google's uuid
-package lives in a module of its own.
+4 UUIDs and increasing version 7 ones. JSON holds its text as a string.
+Conversion to and from Google's uuid package lives in a module of its own.
 
 ## Numerics
 
@@ -196,9 +197,8 @@ scales, and a key is the same text for equal numerics, for a map.
 JSON writes the exact text as a string and reads a string or a number. A
 connection the generated queries prepared or registered moves a numeric in
 pgx's binary format with no text between, and a CHECK reads the number it
-holds. Any other connection moves it as text, through pgx's own reading of a
-column, which gives a zero without its scale, `0.00` as `0`; the runtime module
-registers its codecs on such a connection's type map.
+holds. Any other connection moves it as text, which gives `0.00` as `0`; the
+runtime module registers its codecs on such a connection's type map.
 
 A column's precision and scale are no part of a value. The server rounds what
 is written to a column of scale 2, so `1.5` comes back as the equal `1.50`, and

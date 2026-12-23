@@ -1,7 +1,7 @@
 import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
-import { isRustStd, printRustType, rust, type RustType } from './ast.js'
+import { isRustStd, printRustType, rust, type RustAttribute, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
 
 // Where generated code stands relative to the generated module root, so that a type of another
@@ -48,7 +48,7 @@ const values: Readonly<Record<string, string>> = {
   point: 'Point',
   line: 'Line',
   lseg: 'Lseg',
-  box: 'PgBox',
+  box: 'Box',
   path: 'Path',
   polygon: 'Polygon',
   circle: 'Circle',
@@ -116,7 +116,7 @@ export const rustCopyValues: ReadonlySet<string> = new Set([
   'Point',
   'Line',
   'Lseg',
-  'PgBox',
+  'Box',
   'Circle',
 ])
 const copyPrimitives: ReadonlySet<string> = new Set([
@@ -292,6 +292,28 @@ export const rustCompositeType = (
     ? rustDeclaredType(schema, name, context)
     : rustRowType(schema, name, context)
 
+// The values without a `PartialEq`: the server has no equality of a geometric type that is the
+// values' own.
+const unequalValues: ReadonlySet<string> = new Set([
+  'point',
+  'line',
+  'lseg',
+  'box',
+  'path',
+  'polygon',
+  'circle',
+])
+
+/** The derive attribute of a generated type, without `PartialEq` where a type it holds has none. */
+export function rustValueDerive(
+  held: readonly RustType[],
+  ...names: readonly string[]
+): RustAttribute {
+  const unequal = (type: RustType): boolean =>
+    type.kind === 'path' && (type.unequal === true || (type.generics ?? []).some(unequal))
+  return rust.derive(...names.filter((name) => name !== 'PartialEq' || !held.some(unequal)))
+}
+
 /**
  * The Rust type of a SQL type, not counting nullability. `pgType` is the catalog's spelling,
  * possibly schema-qualified and with `[]` for an array.
@@ -315,13 +337,18 @@ export function resolveRustType(
     composite,
     relation,
   } = namedType(pgType, catalog, typeOid)
-  if (domain) return rustDeclaredType(domain.schema, domain.name, context)
+  // A declared type has no equality where a value of it holds one of a type that has none.
+  const held = (type: RustType): RustType =>
+    type.kind === 'path' && unequalReached(pgType, catalog, typeOid)
+      ? { ...type, unequal: true }
+      : type
+  if (domain) return held(rustDeclaredType(domain.schema, domain.name, context))
   if (enumeration) return rustDeclaredType(enumeration.schema, enumeration.name, context)
-  if (composite) return rustDeclaredType(composite.schema, composite.name, context)
+  if (composite) return held(rustDeclaredType(composite.schema, composite.name, context))
   const rowType = (found: TableInfo | ViewInfo): RustType => {
     if (!rustRowTypeDeclared(found, catalog))
       throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
-    return rustRowType(found.schema, found.name, context)
+    return held(rustRowType(found.schema, found.name, context))
   }
   if (relation) return rowType(relation)
   const range = rangeSubtype(schema, name, catalog)
@@ -331,7 +358,11 @@ export function resolveRustType(
   }
   const alias = isBuiltin ? builtinName(name) : ''
   if (alias === 'json' || alias === 'jsonb') return rustValues(context, 'Json')
-  if (values[alias]) return rustValues(context, values[alias])
+  if (values[alias])
+    return {
+      ...rustValues(context, values[alias]),
+      ...(unequalValues.has(alias) ? { unequal: true } : {}),
+    }
   const type = builtin[alias]
   if (type) return type
   throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
@@ -361,46 +392,59 @@ function namedType(pgType: string, catalog: CatalogSnapshot, typeOid?: number) {
   }
 }
 
-/**
- * Whether a type is built from a multirange type a schema declares, which tokio-postgres knows only
- * by its name, so that a value of it is read through a client's types: the type itself, an array's
- * element, a domain's base, a range's subtype, or a field of a composite or a relation's row type.
- */
-export function rustDeclaredMultirangeReached(
+// The type a type reaches that `found` tells: the type itself, an array's element, a domain's base,
+// a range's subtype, or a field of a composite or a relation's row type.
+function typeReached(
   pgType: string,
   catalog: CatalogSnapshot,
-  context: RustTypeContext,
+  found: (named: ReturnType<typeof namedType>) => boolean,
   typeOid?: number,
   seen: Set<string> = new Set(),
 ): boolean {
   if (pgType.endsWith('[]'))
-    return rustDeclaredMultirangeReached(pgType.slice(0, -2), catalog, context, undefined, seen)
+    return typeReached(pgType.slice(0, -2), catalog, found, undefined, seen)
   const key = `${typeOid ?? ''} ${pgType}`
   if (seen.has(key)) return false
   seen.add(key)
-  const reached = (type: string, oid?: number) =>
-    rustDeclaredMultirangeReached(type, catalog, context, oid, seen)
-  const { schema, name, domain, enumeration, composite, relation } = namedType(
-    pgType,
-    catalog,
-    typeOid,
-  )
+  const reached = (type: string, oid?: number) => typeReached(type, catalog, found, oid, seen)
+  const named = namedType(pgType, catalog, typeOid)
+  const { schema, name, domain, enumeration, composite, relation } = named
   if (domain) return reached(domain.baseTypeName, domain.baseTypeOid)
   if (enumeration) return false
   if (composite)
     return composite.attributes.some((attribute) => reached(attribute.typeName, attribute.typeOid))
-  const row = (found: TableInfo | ViewInfo) =>
-    found.columns.some((column) => reached(column.typeName, column.typeOid))
-  if (relation) return row(relation)
+  if (relation) return relation.columns.some((column) => reached(column.typeName, column.typeOid))
+  if (found(named)) return true
   const range = rangeSubtype(schema, name, catalog)
-  if (range)
-    return range.kind === 'range'
-      ? reached(range.subtype)
-      : catalog.rangeTypes.some(
-          (item) => item.multirangeName === name && item.multirangeSchema === schema,
-        )
-  return false
+  return range !== null && range !== undefined && reached(range.subtype)
 }
+
+/**
+ * Whether a type is built from a multirange type a schema declares, which tokio-postgres knows only
+ * by its name, so that a value of it is read through a client's types.
+ */
+export const rustDeclaredMultirangeReached = (
+  pgType: string,
+  catalog: CatalogSnapshot,
+  typeOid?: number,
+): boolean =>
+  typeReached(
+    pgType,
+    catalog,
+    ({ schema, name }) =>
+      catalog.rangeTypes.some(
+        (item) => item.multirangeName === name && item.multirangeSchema === schema,
+      ),
+    typeOid,
+  )
+
+const unequalReached = (pgType: string, catalog: CatalogSnapshot, typeOid?: number): boolean =>
+  typeReached(
+    pgType,
+    catalog,
+    ({ name, builtin }) => builtin && unequalValues.has(builtinName(name)),
+    typeOid,
+  )
 
 // A domain's base type, as the domain's newtype holds it.
 export const rustDomainBase = (

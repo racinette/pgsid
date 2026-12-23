@@ -11,7 +11,8 @@ import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settin
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 it('validates SQL-coerced path point lists, partial states and binary precision through the public TypeScript API', async () => {
   const pg = await PGlite.create(),
@@ -49,16 +50,8 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    const float = (bits: bigint): number => {
-      const view = new DataView(new ArrayBuffer(8))
-      view.setBigInt64(0, bits)
-      return view.getFloat64(0)
-    }
-    const points = [
-        { x: 0, y: 0 },
-        { x: 3, y: 4 },
-      ],
-      value = { closed: false, points }
+    const { path } = await publicValueConstructors()
+    const value = path('[(0,0),(3,4)]')
     const wire = (
       await pg.query<{ wire: Uint8Array }>("SELECT path_send('[(0,0),(3,4)]'::path) wire")
     ).rows[0]!.wire
@@ -77,13 +70,8 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     }
     expect(evaluate(value)).toEqual(known)
     expect(
-      evaluate(value, {
-        closed: true,
-        points: [
-          { x: float(99n), y: float(99n) },
-          { x: float(100n), y: float(100n) },
-        ],
-      }),
+      // Coordinates below the normal doubles are read back to their bits.
+      evaluate(value, path('((4.9e-322,4.9e-322),(4.94e-322,4.94e-322))')),
     ).toEqual(known)
     expect(Object.values(evaluate(undefined))).toEqual(
       Array.from({ length: 4 }, () => ({
@@ -95,23 +83,11 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
       { x: 0n, y: 0n, wireKnown: true },
       { x: 0x4008000000000000n, y: 0x4010000000000000n, wireKnown: true },
     ]
-    // A path without points is one no input reads.
-    expect(
-      module.evaluatePublicPathPayloadsChecks({
-        route: { closed: false, points: [] },
-        reference: value,
-        expected: wire,
-      }),
-    ).toEqual(malformedInput('route'))
     for (const bad of [
       '[(0,0),(3,4)]',
-      { closed: 'false', points },
-      { points },
-      { closed: false },
-      { closed: false, points: [null] },
-      { closed: false, points: [{ x: 0, y: 0n }] },
-      { closed: false, points: [{ x: '0', y: 0 }] },
-      { closed: false, points: [{ x: 0 }] },
+      // The parts of a path are none without its constructor.
+      { closed: false, points: [{ x: 0, y: 0 }] },
+      { closed: false, points: [] },
       { kind: 'Value', value: { closed: false, points: payloadPoints } },
       { kind: 'Value', value: { closed: false, points: [] } },
       { kind: 'Value', value: { closed: 'false', points: payloadPoints } },
@@ -130,7 +106,7 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
       present: { ok: true, value: false },
       absent: { ok: true, value: true },
     })
-    expect(evaluate({ closed: false, points: [{ x: 0, y: 0 }] }).cardinality).toEqual({
+    expect(evaluate(path('[(0,0)]')).cardinality).toEqual({
       ok: true,
       value: false,
     })
@@ -171,8 +147,6 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     const failed = { kind: 'Error', value: { state: parseInt('22012', 36) } }
     expect(Object.values(rows(failed))).toEqual(Array.from({ length: 4 }, () => failed))
     expect(runtime.makePathValue({ closed: false, points: [] }).kind).not.toBe('Value')
-    expect(points).toHaveLength(2)
-    expect(points[1]).toEqual({ x: 3, y: 4 })
     expect(payloadPoints[1]!.x).toBe(0x4008000000000000n)
   } finally {
     await pg.close()

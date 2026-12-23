@@ -26,15 +26,29 @@ INSERT INTO shapes (${columns}) VALUES (@id, @spot, @edge, @piece, @frame, @rout
 SELECT ${columns} FROM shapes WHERE id = @id;
 `
 
-const point = (x: number, y: number) => ({ x, y })
 type Json = { text: string; value(): unknown }
 let json: (value: unknown) => Json
 let jsonText: (text: string) => Json
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
 // The columns whose values hold no field of their own, so they are compared by class and text.
-const opaque = ['mask', 'host', 'net', 'mac', 'ident'] as const
+const opaque = [
+  'spot',
+  'edge',
+  'piece',
+  'frame',
+  'route',
+  'area',
+  'ring',
+  'price',
+  'mask',
+  'host',
+  'net',
+  'mac',
+  'ident',
+] as const
 const named = (row: Record<string, unknown>) => ({
   ...row,
+  spots: (row['spots'] as (object | null)[]).map((spot) => spot && String(spot)),
   ...Object.fromEntries(
     opaque.map((name) => {
       const value = row[name] as object | null
@@ -44,22 +58,22 @@ const named = (row: Record<string, unknown>) => ({
 })
 // Coordinates include values a decimal rendering could lose: signed zero, the smallest subnormal,
 // NaN and infinities. Text types read back as the server's canonical text; a JSON value is a
-// container of it, built once the generated support module is loaded, and a uuid, an address and a
-// bit string the value its constructor makes.
+// container of it, built once the generated support module is loaded, and a uuid, a geometric value,
+// an address, an amount and a bit string the value its constructor makes.
 const rows = () =>
   [
     {
       id: 1,
-      spot: point(0.1, -0),
-      edge: { a: 1, b: -1, c: 5e-324 },
-      piece: { start: point(1, 2), end: point(Number.NaN, 4) },
-      frame: { high: point(3, 4), low: point(1, 2) },
-      route: { closed: false, points: [point(0, 0), point(1, 1), point(2.5, -1e300)] },
-      area: { points: [point(0, 0), point(0, 1), point(1, 0)] },
-      ring: { center: point(Number.POSITIVE_INFINITY, 1), radius: 2 },
-      spots: [point(1, 2), null],
+      spot: made.point('(0.1,-0)'),
+      edge: made.line('{1,-1,5e-324}'),
+      piece: made.lseg('[(1,2),(NaN,4)]'),
+      frame: made.box('(3,4),(1,2)'),
+      route: made.path('[(0,0),(1,1),(2.5,-1e+300)]'),
+      area: made.polygon('((0,0),(0,1),(1,0))'),
+      ring: made.circle('<(Infinity,1),2>'),
+      spots: [made.point('(1,2)'), null],
       document: json({ nested: [1, 'two', null, { deep: true }], text: 'quote " backslash \\' }),
-      price: '$1,234.56',
+      price: made.money(123456n),
       mask: made.varbit('0101'),
       host: made.inet('192.168.0.1/24'),
       net: made.cidr('10.0.0.0/8'),
@@ -75,12 +89,12 @@ const rows = () =>
       edge: null,
       piece: null,
       frame: null,
-      route: { closed: true, points: [point(1, 1)] },
+      route: made.path('((1,1))'),
       area: null,
       ring: null,
       spots: [],
       document: json('a JSON string'),
-      price: '-$0.01',
+      price: made.money(-1n),
       mask: made.varbit(''),
       host: made.inet('::1'),
       net: null,
@@ -137,7 +151,9 @@ sql:
 `,
   )
   const built = await buildProject({ baseDirectory: root })
-  expect(built.state.diagnostics).toEqual([])
+  // Both queries exchange money, whose text depends on the session's monetary locale.
+  const note: unknown = expect.objectContaining({ code: 'money-locale', severity: 'info' })
+  expect(built.state.diagnostics.map(({ diagnostic }) => diagnostic)).toEqual([note, note])
   const exported = {}
   for (const name of ['InsertShape', 'GetShape'])
     Object.assign(exported, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
@@ -233,12 +249,13 @@ export async function usage() {
     const queryable = await connected(helpers.fromPglite(db))
     for (const [column, value] of [
       ['spot', '(1,2)'],
-      ['spot', { x: 1n, y: 2 }],
-      ['edge', { a: 1, b: 2 }],
-      ['piece', { start: point(1, 2) }],
-      ['route', { points: [point(1, 1)] }],
-      ['area', { points: point(1, 1) }],
-      ['ring', { center: point(1, 1), radius: '2' }],
+      ['spot', { x: 1, y: 2 }],
+      ['edge', { a: 1, b: 2, c: 3 }],
+      ['piece', made.box('(3,4),(1,2)')],
+      ['frame', made.lseg('[(1,2),(3,4)]')],
+      ['route', made.polygon('((1,1))')],
+      ['area', { points: [made.point('(1,1)')] }],
+      ['ring', '<(1,1),2>'],
       ['document', () => 0],
       // A JSON value is sent only as a container.
       ['document', { nested: [1] }],
@@ -252,6 +269,8 @@ export async function usage() {
       ['mac', '08:00:2b:01:02:03'],
       ['net', made.inet('10.0.0.0/8')],
       ['mask', made.bit('0101')],
+      ['price', '$1,234.56'],
+      ['price', 123456n],
     ] as const)
       await expect(
         runtime['insertShape']!(queryable, { ...rows()[1], id: 9, [column]: value }),

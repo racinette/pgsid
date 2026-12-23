@@ -89,7 +89,7 @@ func (db *recordingLsegDB) Exec(ctx context.Context, sql string, arguments ...an
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingLsegDB{}
  queries:=New(db)
- position:=values.Lseg{Start:values.Point{},End:values.Point{X:3,Y:4}}
+ position:=values.NewLseg(values.Point{},values.NewPoint(3,4))
  domainPosition:=schema.NestedEdge(position)
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
@@ -100,7 +100,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
- position:=values.Lseg{End:values.Point{X:3,Y:4}}
+ position:=values.NewLseg(values.Point{},values.NewPoint(3,4))
  domainPosition:=schema.NestedEdge(position)
  input:=pgsidcheck.PublicLsegWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicLsegWritesChecks(input);err!=nil {t.Fatal(err)}

@@ -79,6 +79,7 @@ const expressions: Record<string, string> = {
   Positional: '$1::integer - $2::integer',
   Located: 'point(@x::double precision, @y::double precision)',
   Priced: '@amount::money * 2',
+  Prices: '@amounts::money[]',
   Zoned: "@at::timetz + interval '1 hour'",
   Logged: '@lsn::pg_lsn + 16',
   Member: '@n::integer IN (VALUES (1), (2), (@m::integer))',
@@ -171,6 +172,7 @@ let date: (text: string) => unknown
 let timestamp: Awaited<ReturnType<typeof publicValueConstructors>>['timestamp']
 let timestamptz: typeof timestamp
 let interval: Awaited<ReturnType<typeof publicValueConstructors>>['interval']
+let money: Awaited<ReturnType<typeof publicValueConstructors>>['money']
 let json: (text: string) => unknown
 let queryable: unknown
 let UnansweredError: new (...args: never[]) => Error
@@ -267,7 +269,7 @@ sql:
     uuid(text: string): Result<unknown, unknown>
   }
   uuid = (text) => must(uuids.uuid(text))
-  ;({ date, timestamp, timestamptz, interval } = await publicValueConstructors())
+  ;({ date, timestamp, timestamptz, interval, money } = await publicValueConstructors())
   const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
     jsonText(text: string): unknown
   }
@@ -326,6 +328,9 @@ describe('expression functions in TypeScript', () => {
     ['Discounted', [{ price: numeric('19.99'), rate: null }]],
     ['Rounded', [{ amount: numeric('2.675'), places: 2 }]],
     ['Rounded', [{ amount: numeric('NaN'), places: 0 }]],
+    ['Priced', [{ amount: money(125n) }]],
+    ['Priced', [{ amount: money(9223372036854775807n) }]],
+    ['Prices', [{ amounts: [money(125n), null, money(-100000n)] }]],
     ['Sum', [{ a: 2, b: 40 }]],
     ['Sum', [{ a: 2147483647, b: 1 }]],
     ['Wide', [{ a: 3037000500n, b: 3037000500n }]],
@@ -535,7 +540,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 115, errors: 42 })
+    expect(outcomes).toEqual({ values: 117, errors: 43 })
   })
   it('types parameters, narrowed outcomes, and per-code SQL errors in TypeScript', async () => {
     await writeFile(
@@ -753,16 +758,16 @@ void numeric
     })
   })
   it('fails as reading into the value type fails, for a text its codec cannot read', async () => {
-    const located = (await fed('Located', "{ kind: 'Value', value: 'not a point' }"))['located']!(
-      ...given('Located', [{ x: 1.5, y: -2 }]),
+    const listed = (await fed('Listed', "{ kind: 'Value', value: 'not an array' }"))['listed']!(
+      ...given('Listed', [{ a: 1, b: 2 }]),
     ) as {
       ok: boolean
       error?: { kind: string; message: string; cause?: unknown }
     }
-    expect({ ok: located.ok, kind: located.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
+    expect({ ok: listed.ok, kind: listed.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
     // The codec's own error is kept as the cause, its message as the failure's.
-    expect(located.error?.cause).toBeInstanceOf(Error)
-    expect(located.error?.message).toBe((located.error?.cause as Error).message)
+    expect(listed.error?.cause).toBeInstanceOf(Error)
+    expect(listed.error?.message).toBe((listed.error?.cause as Error).message)
   })
   it('keeps the first row when a WHERE equality makes DISTINCT constant', async () => {
     // With x = 1 in WHERE, PostgreSQL's planner proves DISTINCT x constant and stops at the first row.
@@ -859,8 +864,10 @@ const goCases: [string, (string | null)[]][] = [
   ['Granted', ['=r/\u0000postgres']],
   ['Located', ['1.5', '-2']],
   ['Positional', ['5', '7']],
-  // Types pgx registers no codec for, which pass through the Go types' text reading and writing.
   ['Priced', ['$1.25']],
+  ['Priced', ['$92,233,720,368,547,758.07']],
+  ['Prices', ['{$1.25,NULL,"-$1,000.00"}']],
+  // Types pgx registers no codec for, which pass through the Go types' text reading and writing.
   ['Zoned', ['10:00:00+02']],
   ['Logged', ['16/B374D848']],
   ['Member', ['2', '5']],
@@ -979,7 +986,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 116, errors: 41 })
+    expect(outcomes).toEqual({ values: 117, errors: 42 })
     for (const [name, params, code] of goChosen)
       cases.push({
         name,
@@ -1202,10 +1209,10 @@ func TestConversion(t *testing.T) {
 	if _, err := readPicked(nil); kind(err) != "conversion" || err.Error() != "pgsid: The value is NULL, which its type cannot hold" {
 		t.Errorf("a NULL where the value cannot be NULL: %v", err)
 	}
-	unreadable := "not a point"
-	_, err := readLocated(&unreadable)
+	unreadable := "not an array"
+	_, err := readListed(&unreadable)
 	if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil || err.Error() != conversion.Unwrap().Error() {
-		t.Errorf("an unreadable point: %v", err)
+		t.Errorf("an unreadable array: %v", err)
 	}
 	// The value declares two dimensions, so an array of one fails as a query's column does.
 	flat := "{1,2}"

@@ -56,6 +56,7 @@ import {
   rustValues,
   UnsupportedRustTypeError,
   type RustTypeContext,
+  rustValueDerive,
 } from './type-mapping.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
@@ -314,7 +315,14 @@ function queryItems(
       kind: 'struct',
       name: claim(paramsName),
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [
+        rustValueDerive(
+          parameters.map(({ type }) => type),
+          'Debug',
+          'Clone',
+          'PartialEq',
+        ),
+      ],
       doc: `The parameters of ${analysis.query.name}.`,
       fields: {
         kind: 'struct',
@@ -600,7 +608,14 @@ function queryItems(
       kind: 'struct',
       name: rowName,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [
+        rustValueDerive(
+          outputNames.flatMap((_, index) => setTypes[index] ?? []),
+          'Debug',
+          'Clone',
+          'PartialEq',
+        ),
+      ],
       doc: `A row of ${analysis.query.name}.`,
       fields: { kind: 'struct', items: rowFields.map(({ value: _, ...field }) => field) },
     },

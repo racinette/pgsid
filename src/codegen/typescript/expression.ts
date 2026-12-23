@@ -112,8 +112,16 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
   'pg_catalog.cidr': objectPayload('Cidr'),
   'pg_catalog.macaddr': objectPayload('Macaddr'),
   'pg_catalog.macaddr8': objectPayload('Macaddr8'),
+  'pg_catalog.money': objectPayload('Money'),
   'pg_catalog."bit"': objectPayload('Bit'),
   'pg_catalog.varbit': objectPayload('Varbit'),
+  'pg_catalog.point': objectPayload('Point'),
+  'pg_catalog.line': objectPayload('Line'),
+  'pg_catalog.lseg': objectPayload('Lseg'),
+  'pg_catalog.box': objectPayload('Box'),
+  'pg_catalog.path': objectPayload('Path'),
+  'pg_catalog.polygon': objectPayload('Polygon'),
+  'pg_catalog.circle': objectPayload('Circle'),
 }
 
 function typescriptParameterInputFact(

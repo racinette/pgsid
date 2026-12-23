@@ -16,13 +16,15 @@ import { connected } from '../support/connected.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // A type whose every value is made from its text alone, whatever the session's settings: `name` is
-// the SQL type and its TypeScript object, `type` the name of its Go and Rust types.
+// the SQL type and the TypeScript constructor that reads a text, unless `parse` names that, and
+// `type` the name of its Go and Rust types.
 export type TextValueType = {
   readonly name: string
   // The type as a query names it, where its name alone means it with a length.
   readonly sql?: string
   readonly module: string
   readonly type: string
+  readonly parse?: string
   readonly texts: readonly string[]
   // The texts of values equal texts share a key by: the server's text of the value cast to it.
   readonly keyedAs?: string
@@ -51,6 +53,9 @@ export type TextValueFamily = {
   readonly mistaken: readonly (readonly [reason: string, line: string])[]
   // Whether Go compares two values by its own operator.
   readonly comparable: boolean
+  // Set where the server gives the types no equality and no order that is the values' own: values
+  // are then identical exactly where the server writes both by one text.
+  readonly identical?: true
   // What takes each payload to the evaluator in the generated TypeScript, and what its adapter
   // would read a text with.
   readonly adapters: Readonly<Record<string, string>>
@@ -60,6 +65,7 @@ type Value = {
   key(): string
   toJSON(): string
   equals(other: unknown): boolean
+  isIdentical(other: unknown): boolean
   compare(other: unknown): number
 }
 type Made = { ok: true; value: Value } | { ok: false; error: { code: string; message: string } }
@@ -71,13 +77,19 @@ type Oracle = {
   type: TextValueType
   accepted: Expected[]
   refused: Refused[]
-  // One sign for each pair of accepted texts, row by row.
+  // One sign for each pair of accepted texts, row by row: that of their order, or whether they are
+  // identical.
   order: string
 }
 type Failure = { code?: string; constraint?: string; message?: string }
 type Result = { ok: true; value?: unknown } | { ok: false; error: Failure }
 
 const sqlName = (type: TextValueType): string => type.sql ?? type.name
+// Whether the value sent is the one the server reads the text as.
+const sameValue = (family: TextValueFamily, type: TextValueType): string => {
+  const values = [`$1::${sqlName(type)}`, `$2::text::${sqlName(type)}`]
+  return values.map((value) => (family.identical ? `(${value})::text` : value)).join(' = ')
+}
 const pascal = (name: string) =>
   name.replace(/(?:^|_)([a-z])/gu, (_, letter: string) => letter.toUpperCase())
 const quoted = (text: string) => JSON.stringify(text)
@@ -85,7 +97,7 @@ const quoted = (text: string) => JSON.stringify(text)
 const rustQuoted = (text: string) =>
   `"${[...text].map((letter) => (/[\w .:/-]/u.test(letter) ? letter : `\\u{${letter.codePointAt(0)!.toString(16)}}`)).join('')}"`
 
-async function oracleOf(db: PGlite, type: TextValueType): Promise<Oracle> {
+async function oracleOf(db: PGlite, type: TextValueType, identical: boolean): Promise<Oracle> {
   const accepted: Expected[] = []
   const refused: Refused[] = []
   for (const text of type.texts)
@@ -100,6 +112,15 @@ async function oracleOf(db: PGlite, type: TextValueType): Promise<Oracle> {
       const { code, message } = error as { code: string; message: string }
       refused.push({ text, code, message })
     }
+  if (identical)
+    return {
+      type,
+      accepted,
+      refused,
+      order: accepted
+        .flatMap((a) => accepted.map((b) => (a.canonical === b.canonical ? '=' : '!')))
+        .join(''),
+    }
   const { rows } = await db.query<{ signs: string }>(
     `SELECT string_agg(CASE WHEN a.v = b.v THEN '=' WHEN a.v < b.v THEN '<' ELSE '>' END, ''
         ORDER BY a.i, b.i) AS signs
@@ -113,6 +134,7 @@ async function oracleOf(db: PGlite, type: TextValueType): Promise<Oracle> {
 const goSource = (family: TextValueFamily, oracles: readonly Oracle[]): string => {
   const module = `example.com/pgsid-${family.name}`
   const columns = Object.entries(family.columns)
+  const { identical } = family
   return `package held
 
 import (
@@ -199,12 +221,11 @@ ${oracles
 			t.Fatalf("%s: %v", c[0], err)
 		}
 		held = append(held, value)
-		if value.String() != c[1] || value.Key() != c[2] {
-			t.Errorf("%s is %s with the key %s, not %s with %s", c[0], value, value.Key(), c[1], c[2])
+		${identical ? 'if value.String() != c[1] {\n\t\t\tt.Errorf("%s is %s, not %s", c[0], value, c[1])' : 'if value.String() != c[1] || value.Key() != c[2] {\n\t\t\tt.Errorf("%s is %s with the key %s, not %s with %s", c[0], value, value.Key(), c[1], c[2])'}
 		}
 		var decoded pgsid.${type.type}
 		encoded, err := json.Marshal(value)
-		if err != nil || json.Unmarshal(encoded, &decoded) != nil || !decoded.Equal(value) {
+		if err != nil || json.Unmarshal(encoded, &decoded) != nil || !decoded.${identical ? 'IsIdentical' : 'Equal'}(value) {
 			t.Errorf("%s is %s in JSON, read as %v, %v", c[0], encoded, decoded, err)
 		}
 		// The two formats, each sent and read.
@@ -214,7 +235,7 @@ ${oracles
 		}
 		var read pgsid.${type.type}
 		var same bool
-		if err := conn.QueryRow(ctx, ${quoted(`SELECT $1::${sqlName(type)}, $1::${sqlName(type)} = $2::text::${sqlName(type)}`)}, pgx.QueryExecModeSimpleProtocol, value, c[0]).Scan(&read, &same); err != nil || !same || read.String() != c[1] {
+		if err := conn.QueryRow(ctx, ${quoted(`SELECT $1::${sqlName(type)}, ${sameValue(family, type)}`)}, pgx.QueryExecModeSimpleProtocol, value, c[0]).Scan(&read, &same); err != nil || !same || read.String() != c[1] {
 			t.Errorf("%s read as %v by the simple protocol, %v", c[0], read, err)
 		}
 	}
@@ -226,11 +247,15 @@ ${oracles
 	order := ""
 	for _, a := range held {
 		for _, b := range held {
-			sign := map[int]string{-1: "<", 0: "=", 1: ">"}[a.Compare(b)]
+${
+  identical
+    ? '\t\t\tsign := map[bool]string{true: "=", false: "!"}[a.IsIdentical(b)]\n'
+    : `			sign := map[int]string{-1: "<", 0: "=", 1: ">"}[a.Compare(b)]
 			if a.Equal(b) != (sign == "=") {
 				t.Errorf("%s and %s: equality and order differ", a, b)
 			}
-			order += sign
+`
+}			order += sign
 		}
 	}
 	if order != ${quoted(order)} {
@@ -278,6 +303,10 @@ ${family.judged
 
 const rustSource = (family: TextValueFamily, oracles: readonly Oracle[]): string => {
   const names = Object.keys(family.columns)
+  const { identical } = family
+  const differs = identical
+    ? (left: string, right: string) => `!${left}.is_identical(&${right})`
+    : (left: string, right: string) => `${left} != ${right}`
   return `#![allow(unused_imports, unused_parens)]
 mod db;
 
@@ -331,8 +360,8 @@ ${Object.entries(family.columns)
         insert(&client, &row).await.unwrap();
         let back = client.query_one(&format!("SELECT {COLUMNS} FROM held WHERE n = $1"), &[&row.n]).await.unwrap();
         let back = Held::from_row(&back).unwrap();
-        if back != row {
-            eprintln!("{} read back as {back:?}", row.n);
+        if ${identical ? 'format!("{back:?}") != format!("{row:?}")' : 'back != row'} {
+            eprintln!("{row:?} read back as {back:?}");
             failures += 1;
         }
     }
@@ -342,15 +371,17 @@ ${oracles
         let mut held = Vec::new();
         for (text, canonical, key) in [${accepted.map((row) => `(${rustQuoted(row.text)}, ${rustQuoted(row.canonical)}, ${rustQuoted(row.key)})`).join(', ')}] {
             let value = pgsid::${type.type}::parse(text).unwrap();
-            let row = client.query_one(${quoted(`SELECT $1::${sqlName(type)}, $1 = $2::text::${sqlName(type)}`)}, &[&value, &text]).await.unwrap();
+            let row = client.query_one(${quoted(`SELECT $1::${sqlName(type)}, ${sameValue(family, type)}`)}, &[&value, &text]).await.unwrap();
             let json = serde_json::to_string(&value).unwrap();
-            if (value.to_string().as_str(), value.key().as_str()) != (canonical, key)
-                || row.get::<_, pgsid::${type.type}>(0) != value
+            let shown = value.to_string();
+            let keyed = ${identical ? 'key.to_owned()' : 'value.key()'};
+            if (shown.as_str(), keyed.as_str()) != (canonical, key)
+                || ${differs(`row.get::<_, pgsid::${type.type}>(0)`, 'value')}
                 || !row.get::<_, bool>(1)
                 || json != format!("\\"{canonical}\\"")
-                || serde_json::from_str::<pgsid::${type.type}>(&json).unwrap() != value
+                || ${differs(`serde_json::from_str::<pgsid::${type.type}>(&json).unwrap()`, 'value')}
             {
-                eprintln!("${type.name} {text} is {value} with the key {}, {json} in JSON, and sent as {row:?}", value.key());
+                eprintln!("${type.name} {text} is {value} with the key {keyed}, {json} in JSON, and sent as {row:?}");
                 failures += 1;
             }
             held.push(value);
@@ -365,13 +396,17 @@ ${oracles
         let mut order = String::new();
         for a in &held {
             for b in &held {
-                let sign = a.cmp(b);
+${
+  identical
+    ? "                order.push(if a.is_identical(b) { '=' } else { '!' });\n"
+    : `                let sign = a.cmp(b);
                 if (a == b) != sign.is_eq() || a == b && hash(a) != hash(b) {
                     eprintln!("${type.name} {a} and {b}: equality, order and hash differ");
                     failures += 1;
                 }
                 order.push(match sign { Ordering::Less => '<', Ordering::Equal => '=', Ordering::Greater => '>' });
-            }
+`
+}            }
         }
         if order != ${quoted(order)} {
             eprintln!("${type.name} order {order}");
@@ -387,7 +422,7 @@ ${oracles
         row.${column} = Some(${family.columns[column]!.domain ?? ''}(pgsid::${type}::parse(${rustQuoted(text)}).unwrap()));
         let (local, stored) = (evaluated(&row), insert(&client, &row).await);
         if local != code(&stored) {
-            eprintln!("${column} ${text}: evaluated {local:?}, the server answered {stored:?}");
+            eprintln!("${column} ${text.replace(/[{}]/gu, '$&$&')}: evaluated {local:?}, the server answered {stored:?}");
             failures += 1;
         }
     }
@@ -461,7 +496,8 @@ sql:
     db = await PGlite.create()
     await db.exec(family.schema)
     oracles = []
-    for (const type of family.types) oracles.push(await oracleOf(db, type))
+    for (const type of family.types)
+      oracles.push(await oracleOf(db, type, family.identical === true))
     server = await servePglite(db)
   }, 300_000)
 
@@ -510,18 +546,16 @@ sql:
       expect(shown(read.value)).toEqual(shown(row))
     }
     for (const { type, accepted, refused, order } of oracles) {
-      const make = pg[type.name]!
+      const make = pg[type.parse ?? type.name]!
       const held: Value[] = []
       for (const { text, canonical, key } of accepted) {
         const made = make(text)
         if (!made.ok) throw new Error(`${type.name} ${text}: ${made.error.message}`)
         const { value } = made
         held.push(value)
-        expect([String(value), value.key(), value.toJSON()], text).toEqual([
-          canonical,
-          key,
-          canonical,
-        ])
+        expect([String(value), family.identical ? key : value.key(), value.toJSON()], text).toEqual(
+          [canonical, key, canonical],
+        )
         expect(shown(await query[`echo${type.type}`]!(queryable, { v: value })), text).toEqual({
           ok: true,
           value: { v: `${type.type} ${canonical}` },
@@ -534,6 +568,7 @@ sql:
         })
       const signs = held.flatMap((a) =>
         held.map((b) => {
+          if (family.identical) return a.isIdentical(b) ? '=' : '!'
           const sign = a.compare(b)
           expect(a.equals(b)).toBe(sign === 0)
           return sign < 0 ? '<' : sign > 0 ? '>' : '='
@@ -550,11 +585,11 @@ sql:
           (error: Failure) => `${error.code} ${error.constraint ?? ''}`,
         )
       seen.add(stored)
-      const name = family.types.find((item) => item.type === type)!.name
+      const named = family.types.find((item) => item.type === type)!
       const result = await query['insertHeld']!(queryable, {
         n: 30 + index,
         ...unset,
-        [column]: must(pg[name]!(text)),
+        [column]: must(pg[named.parse ?? named.name]!(text)),
       })
       expect(
         // The generated error of a check names it, where the server's error names none.
@@ -583,9 +618,13 @@ sql:
     }
     for (const { type } of family.types) {
       const source = new RegExp(`func checkPublic${type}\\([^]*?\\n\\}`, 'u').exec(go)
-      expect(source?.[0], type).toContain(`pgsid.Wrap${type}(value)`)
+      // A type with a value the server refuses is received, which refuses it.
+      expect(source?.[0], type).toMatch(
+        new RegExp(`pgsid\\.(?:Wrap|Receive)${type}\\(value\\)`, 'u'),
+      )
       expect(source![0]).not.toMatch(/FromText|FromLiteral|String\(\)|Parse/u)
-      expect(rust).toContain(`::pgsid::wrap::${type.toLowerCase()}`)
+      // `box` is a word of Rust's own.
+      expect(rust).toContain(`::pgsid::wrap::${type === 'Box' ? 'pg_box' : type.toLowerCase()}`)
     }
   }, 120_000)
 
@@ -596,7 +635,7 @@ sql:
 import type { InsertHeldParams } from './generated/ts/types/held/InsertHeld.js'
 declare const row: InsertHeldParams
 export const right: InsertHeldParams = { ...row }
-export const read = [${family.types.map(({ name, texts }) => `pg.must(pg.${name}(${quoted(texts[0]!)}))`).join(', ')}]
+export const read = [${family.types.map(({ name, parse, texts }) => `pg.must(pg.${parse ?? name}(${quoted(texts[0]!)}))`).join(', ')}]
 ${family.mistaken.map(([reason, line]) => `// @ts-expect-error ${reason}\n${line}`).join('\n')}
 `,
     )

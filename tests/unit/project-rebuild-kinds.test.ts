@@ -738,7 +738,12 @@ describe('a project built again in one process after a change of each kind', () 
     await same(initial)
     const first = await built(initial)
     expect(Object.keys(first.files).length).toBeGreaterThan(100)
-    expect(first.diagnostics).toEqual([])
+    // One query exchanges money, whose text depends on the session's monetary locale.
+    expect(first.diagnostics).toEqual([
+      expect.objectContaining({
+        diagnostic: expect.objectContaining({ code: 'money-locale', severity: 'info' }),
+      }),
+    ])
   }, 300_000)
 
   for (const step of steps) {

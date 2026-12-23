@@ -89,7 +89,7 @@ func (db *recordingPolygonDB) Exec(ctx context.Context, sql string, arguments ..
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingPolygonDB{}
  queries:=New(db)
- position:=values.Polygon{Points:[]values.Point{{},{X:3,Y:4}}}
+ position:=values.MustNewPolygon([]values.Point{{},values.NewPoint(3,4)})
  domainPosition:=schema.NestedEdge(position)
  wire:=[]byte{0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
@@ -100,14 +100,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0}
- position:=values.Polygon{Points:[]values.Point{{},{X:3,Y:4}}}
+ position:=values.MustNewPolygon([]values.Point{{},values.NewPoint(3,4)})
  domainPosition:=schema.NestedEdge(position)
  input:=pgsidcheck.PublicPolygonWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicPolygonWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicPolygonWritesChecks(input);err==nil {t.Fatal("public polygon CHECK did not reject wrong wire bytes")}
- moved:=values.Polygon{Points:[]values.Point{{X:1},{X:3,Y:4}}}
+ moved:=values.MustNewPolygon([]values.Point{values.NewPoint(1,0),values.NewPoint(3,4)})
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(moved)
  if err:=pgsidcheck.ValidatePublicPolygonWritesChecks(input);err==nil {t.Fatal("changed polygon coordinate kept the old wire bytes")}

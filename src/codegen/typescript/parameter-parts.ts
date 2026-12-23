@@ -31,10 +31,7 @@ const scalarCallback = (
     | 'dateRefusal'
     | 'timestampRefusal'
     | 'timestamptzRefusal'
-    | 'encodedLineRefusal'
-    | 'encodedCircleRefusal'
-    | 'encodedPathRefusal'
-    | 'encodedPolygonRefusal'
+    | 'circleRefusal'
     | 'encodedJsonRefusal'
     | 'encodedJsonbRefusal',
   code: string | null,
@@ -373,18 +370,9 @@ export function typescriptParameterParts(
           case 'timestamp':
             readers.add(`${reading.type}Refusal`)
             return scalarCallback(`${reading.type}Refusal`, '22008', [])
-          case 'line':
-            readers.add('encodedLineRefusal')
-            return scalarCallback('encodedLineRefusal', '22P02', [], 'encodeLine')
           case 'circle':
-            readers.add('encodedCircleRefusal')
-            return scalarCallback('encodedCircleRefusal', '22P02', [], 'encodeCircle')
-          case 'path':
-            readers.add('encodedPathRefusal')
-            return scalarCallback('encodedPathRefusal', '22P02', [], 'encodePath')
-          case 'polygon':
-            readers.add('encodedPolygonRefusal')
-            return scalarCallback('encodedPolygonRefusal', '22P02', [], 'encodePolygon')
+            readers.add('circleRefusal')
+            return scalarCallback('circleRefusal', '22P02', [])
           case 'json':
             if (reading.binary) {
               readers.add('encodedJsonbRefusal')

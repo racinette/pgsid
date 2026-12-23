@@ -460,6 +460,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     ByteaValue: 'checkRustBytea',
     MacaddrValue: 'checkRustMacaddr',
     Macaddr8Value: 'checkRustMacaddr8',
+    MoneyValue: 'checkRustMoney',
     NetworkValue: 'checkRustNetwork',
     XidValue: 'checkRustXid',
     CidValue: 'checkRustCid',
@@ -522,7 +523,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustTime',
     'checkRustTimetz',
     'checkRustInterval',
+    'checkRustPoint',
     'checkRustLine',
+    'checkRustLseg',
+    'checkRustBox',
     'checkRustCircle',
     'checkRustPath',
     'checkRustPolygon',
@@ -537,6 +541,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustUuid',
     'checkRustMacaddr',
     'checkRustMacaddr8',
+    'checkRustMoney',
     'checkRustNetwork',
     'checkRustName',
     'checkRustRefcursor',
@@ -1163,7 +1168,6 @@ export function renderTypescriptSchemaCheckArtifacts(
               'TsqueryValue',
               'TsvectorValue',
               'AclitemValue',
-              'MoneyValue',
             ].includes(item.rustType)
           )
             throw new Error(`CHECK input ${item.name} of ${item.type} must read its public text`)
@@ -1251,40 +1255,40 @@ export function renderTypescriptSchemaCheckArtifacts(
                                                               ? 'checkRustMacaddr'
                                                               : item.rustType === 'Macaddr8Value'
                                                                 ? 'checkRustMacaddr8'
-                                                                : item.rustType === 'NetworkValue'
-                                                                  ? 'checkRustNetwork'
-                                                                  : item.rustType === 'NumericValue'
-                                                                    ? 'checkRustNumeric'
-                                                                    : item.rustType === 'DateValue'
-                                                                      ? 'checkRustDate'
+                                                                : item.rustType === 'MoneyValue'
+                                                                  ? 'checkRustMoney'
+                                                                  : item.rustType === 'NetworkValue'
+                                                                    ? 'checkRustNetwork'
+                                                                    : item.rustType ===
+                                                                        'NumericValue'
+                                                                      ? 'checkRustNumeric'
                                                                       : item.rustType ===
-                                                                          'TimestampValue'
-                                                                        ? 'checkRustTimestamp'
+                                                                          'DateValue'
+                                                                        ? 'checkRustDate'
                                                                         : item.rustType ===
-                                                                            'TimestamptzValue'
-                                                                          ? 'checkRustTimestamptz'
-                                                                          : item.nullness
-                                                                            ? 'checkRustNullness'
-                                                                            : item.enum
-                                                                              ? 'checkRustEnum'
-                                                                              : item.rustType ===
-                                                                                  'Int2Value'
-                                                                                ? 'checkRustInt2'
+                                                                            'TimestampValue'
+                                                                          ? 'checkRustTimestamp'
+                                                                          : item.rustType ===
+                                                                              'TimestamptzValue'
+                                                                            ? 'checkRustTimestamptz'
+                                                                            : item.nullness
+                                                                              ? 'checkRustNullness'
+                                                                              : item.enum
+                                                                                ? 'checkRustEnum'
                                                                                 : item.rustType ===
-                                                                                    'Int4Value'
-                                                                                  ? 'checkRustInt4'
+                                                                                    'Int2Value'
+                                                                                  ? 'checkRustInt2'
                                                                                   : item.rustType ===
-                                                                                      'Int8Value'
-                                                                                    ? 'checkRustInt8'
+                                                                                      'Int4Value'
+                                                                                    ? 'checkRustInt4'
                                                                                     : item.rustType ===
-                                                                                        'TextValue'
-                                                                                      ? 'checkRustText'
-                                                                                      : 'checkRustBool'
+                                                                                        'Int8Value'
+                                                                                      ? 'checkRustInt8'
+                                                                                      : item.rustType ===
+                                                                                          'TextValue'
+                                                                                        ? 'checkRustText'
+                                                                                        : 'checkRustBool'
           rustInputAdapters.add(helper)
-          if (helper === 'checkRustPolygon') {
-            rustInputAdapters.add('checkRustPath')
-            rustInputAdapters.add('checkRustBox')
-          }
           if (
             item.rustType !== 'LineValue' &&
             item.rustType !== 'LsegValue' &&
@@ -2219,10 +2223,6 @@ export function renderTypescriptSchemaCheckArtifacts(
                             : scalarAdapters[rustType]
         if (!helper) return unsupported()
         rustInputAdapters.add(helper)
-        if (helper === 'checkRustPolygon') {
-          rustInputAdapters.add('checkRustPath')
-          rustInputAdapters.add('checkRustBox')
-        }
         const inputHelper = {
           Int2Value: 'checkInputInteger',
           Int4Value: 'checkInputInteger',
@@ -2367,7 +2367,9 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustInterval',
         '_checkRustNetwork',
         '_checkRustMacaddr',
+        '_checkRustMoney',
         '_checkRustBits',
+        '_checkRustGeometry',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2815,7 +2817,9 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustInterval', typescriptRuntimeHelpersModule('interval-codec')],
               ['_checkRustNetwork', typescriptRuntimeHelpersModule('network-codec')],
               ['_checkRustMacaddr', typescriptRuntimeHelpersModule('macaddr-codec')],
+              ['_checkRustMoney', typescriptRuntimeHelpersModule('money-codec')],
               ['_checkRustBits', typescriptRuntimeHelpersModule('bits-codec')],
+              ['_checkRustGeometry', typescriptRuntimeHelpersModule('geometry-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3234,81 +3238,6 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   }
   return parts.done() ?? _checkRust.finishArrayArguments(args)
 }
-// Public coordinates are numbers; the server's geometric payloads keep each float's exact bits.
-function checkRustFloatBits(value: unknown, name: string): bigint {
-  if (typeof value !== 'number') return checkRustInvalid(name)
-  const view = new DataView(new ArrayBuffer(8))
-  view.setFloat64(0, value)
-  return view.getBigInt64(0)
-}
-function checkRustPointBits(value: unknown, name: string): [bigint, bigint] {
-  if (!value || typeof value !== 'object' || !('x' in value) || !('y' in value)) return checkRustInvalid(name)
-  return [checkRustFloatBits(value.x, name), checkRustFloatBits(value.y, name)]
-}
-function checkRustPublicPoint(value: object, name: string): _checkRust.PointValue {
-  return _checkRust.makePointBits(...checkRustPointBits(value, name))
-}
-function checkRustPublicLine(value: object, name: string): _checkRust.LineValue | CheckReadFault {
-  if (!('a' in value) || !('b' in value) || !('c' in value)) return checkRustInvalid(name)
-  const a = checkRustFloatBits(value.a, name), b = checkRustFloatBits(value.b, name), c = checkRustFloatBits(value.c, name)
-  // line_in rejects coefficients that FPzero (within 1e-6 of zero) both.
-  if (Math.abs(value.a as number) <= 1e-6 && Math.abs(value.b as number) <= 1e-6) return checkRustSqlFault('22P02', 'invalid line specification: A and B cannot both be zero')
-  return _checkRust.makeLineBits(a, b, c)
-}
-function checkRustPublicLseg(value: object, name: string): _checkRust.LsegValue {
-  if (!('start' in value) || !('end' in value)) return checkRustInvalid(name)
-  return _checkRust.makeLsegBits(...checkRustPointBits(value.start, name), ...checkRustPointBits(value.end, name))
-}
-function checkRustPublicBox(value: object, name: string): _checkRust.BoxValue {
-  if (!('high' in value) || !('low' in value) || !value.high || !value.low || typeof value.high !== 'object' || typeof value.low !== 'object' || !('x' in value.high) || !('y' in value.high) || !('x' in value.low) || !('y' in value.low)) return checkRustInvalid(name)
-  const { high, low } = value as { high: { x: unknown; y: unknown }; low: { x: unknown; y: unknown } }
-  if (typeof high.x !== 'number' || typeof high.y !== 'number' || typeof low.x !== 'number' || typeof low.y !== 'number') return checkRustInvalid(name)
-  // box_in orders the corners with float8_lt, which sorts NaN above every number, so either corner
-  // order describes the same box.
-  const swapX = checkRustFloat8Lt(high.x, low.x), swapY = checkRustFloat8Lt(high.y, low.y)
-  const highX = swapX ? low.x : high.x, lowX = swapX ? high.x : low.x
-  const highY = swapY ? low.y : high.y, lowY = swapY ? high.y : low.y
-  return _checkRust.makeBoxBits(checkRustFloatBits(highX, name), checkRustFloatBits(highY, name), checkRustFloatBits(lowX, name), checkRustFloatBits(lowY, name))
-}
-function checkRustPublicCircle(value: object, name: string): _checkRust.CircleValue | CheckReadFault {
-  if (!('center' in value) || !('radius' in value) || typeof value.radius !== 'number') return checkRustInvalid(name)
-  if (value.radius < 0) return checkRustSqlFault('22P02', 'invalid input syntax for type circle')
-  return _checkRust.makeCircleBits(...checkRustPointBits(value.center, name), checkRustFloatBits(value.radius, name))
-}
-function checkRustPublicPoints(value: unknown, name: string): { x: bigint; y: bigint }[] {
-  if (!Array.isArray(value)) return checkRustInvalid(name)
-  return value.map((point) => {
-    const [x, y] = checkRustPointBits(point, name)
-    return { x, y }
-  })
-}
-// A path or polygon without points is one no input reads.
-function checkRustPublicPath(value: object, name: string): _checkRust.PathValue | CheckReadFault {
-  if (!('closed' in value) || typeof value.closed !== 'boolean' || !('points' in value)) return checkRustInvalid(name)
-  const points = checkRustPublicPoints(value.points, name)
-  if (points.length === 0) return checkRustMalformed(name)
-  return _checkRust.makePathValue({ closed: value.closed, points: points.map(({ x, y }) => ({ x, y, wireKnown: true })) })
-}
-function checkRustPublicPolygon(value: object, name: string): _checkRust.PolygonValue | CheckReadFault {
-  if (!('points' in value)) return checkRustInvalid(name)
-  const points = checkRustPublicPoints(value.points, name)
-  if (points.length === 0) return checkRustMalformed(name)
-  // poly_in caches the bounding box make_bound_box computes from the points in order.
-  const coordinates = (value.points as { x: number; y: number }[])
-  let lowX = coordinates[0]!.x, highX = lowX, lowY = coordinates[0]!.y, highY = lowY
-  for (const point of coordinates.slice(1)) {
-    if (checkRustFloat8Lt(point.x, lowX)) lowX = point.x
-    if (checkRustFloat8Lt(highX, point.x)) highX = point.x
-    if (checkRustFloat8Lt(point.y, lowY)) lowY = point.y
-    if (checkRustFloat8Lt(highY, point.y)) highY = point.y
-  }
-  const bounds = _checkRust.makeBoxBits(checkRustFloatBits(highX, name), checkRustFloatBits(highY, name), checkRustFloatBits(lowX, name), checkRustFloatBits(lowY, name))
-  return _checkRust.makePolygonValue({ points: points.map(({ x, y }) => ({ x, y, wireKnown: true })), bounds })
-}
-// float8_lt: NaN sorts above every number and equals itself.
-function checkRustFloat8Lt(left: number, right: number): boolean {
-  return !Number.isNaN(left) && (Number.isNaN(right) || left < right)
-}
 function checkRustXid8(row: object, name: string): _checkRust.Xid8Value | CheckReadFault {
   const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xid8Unknown()
@@ -3327,54 +3256,57 @@ function checkRustOid(row: object, name: string): _checkRust.OidValue | CheckRea
   const read = checkRustUnsigned32(value, name, 'oid')
   return read instanceof CheckReadFault ? read : _checkRust.makeOidValue(read)
 }
-function checkRustPolygon(row: object, name: string): _checkRust.PolygonValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.polygonUnknown()
-  if (value === null) return _checkRust.polygonNull()
-  if (value && typeof value === 'object') return checkRustPublicPolygon(value, name)
-  return checkRustInvalid(name)
-}
-function checkRustPath(row: object, name: string): _checkRust.PathValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pathUnknown()
-  if (value === null) return _checkRust.pathNull()
-  if (value && typeof value === 'object') return checkRustPublicPath(value, name)
-  return checkRustInvalid(name)
-}
-function checkRustCircle(row: object, name: string): _checkRust.CircleValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.circleUnknown()
-  if (value === null) return _checkRust.circleNull()
-  if (value && typeof value === 'object') return checkRustPublicCircle(value, name)
-  return checkRustInvalid(name)
-}
-function checkRustBox(row: object, name: string): _checkRust.BoxValue {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.boxUnknown()
-  if (value === null) return _checkRust.boxNull()
-  if (value && typeof value === 'object') return checkRustPublicBox(value, name)
-  return checkRustInvalid(name)
-}
-function checkRustLseg(row: object, name: string): _checkRust.LsegValue {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.lsegUnknown()
-  if (value === null) return _checkRust.lsegNull()
-  if (value && typeof value === 'object') return checkRustPublicLseg(value, name)
+// Geometric values are read as a uuid is, by their payloads.
+function checkRustPoint(row: object, name: string): _checkRust.PointValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pointUnknown()
+  if (value === null) return _checkRust.pointNull()
+  if (_checkRustGeometry.isPoint(value)) return _checkRustGeometry.wrapPoint(value)
   return checkRustInvalid(name)
 }
 function checkRustLine(row: object, name: string): _checkRust.LineValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.lineUnknown()
   if (value === null) return _checkRust.lineNull()
-  if (value && typeof value === 'object') return checkRustPublicLine(value, name)
+  if (_checkRustGeometry.isLine(value)) return _checkRustGeometry.wrapLine(value)
   return checkRustInvalid(name)
 }
-function checkRustPoint(row: object, name: string): _checkRust.PointValue {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pointUnknown()
-  if (value === null) return _checkRust.pointNull()
-  if (value && typeof value === 'object') return checkRustPublicPoint(value, name)
+function checkRustLseg(row: object, name: string): _checkRust.LsegValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.lsegUnknown()
+  if (value === null) return _checkRust.lsegNull()
+  if (_checkRustGeometry.isLseg(value)) return _checkRustGeometry.wrapLseg(value)
   return checkRustInvalid(name)
+}
+function checkRustBox(row: object, name: string): _checkRust.BoxValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.boxUnknown()
+  if (value === null) return _checkRust.boxNull()
+  if (_checkRustGeometry.isBox(value)) return _checkRustGeometry.wrapBox(value)
+  return checkRustInvalid(name)
+}
+function checkRustPath(row: object, name: string): _checkRust.PathValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pathUnknown()
+  if (value === null) return _checkRust.pathNull()
+  if (_checkRustGeometry.isPath(value)) return _checkRustGeometry.wrapPath(value)
+  return checkRustInvalid(name)
+}
+function checkRustPolygon(row: object, name: string): _checkRust.PolygonValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.polygonUnknown()
+  if (value === null) return _checkRust.polygonNull()
+  if (_checkRustGeometry.isPolygon(value)) return _checkRustGeometry.wrapPolygon(value)
+  return checkRustInvalid(name)
+}
+// A circle is read by its payload too, but for one the server holds and its input refuses.
+function checkRustCircle(row: object, name: string): _checkRust.CircleValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.circleUnknown()
+  if (value === null) return _checkRust.circleNull()
+  if (!_checkRustGeometry.isCircle(value)) return checkRustInvalid(name)
+  const refused = _checkRustGeometry.circleRefusal(value)
+  return refused === null ? _checkRustGeometry.wrapCircle(value) : checkRustSqlFault('22P02', refused)
 }
 // Times are read as a uuid is, by their payloads.
 function checkRustTime(row: object, name: string): _checkRust.TimeValue | CheckReadFault {
@@ -3460,6 +3392,13 @@ function checkRustMacaddr8(row: object, name: string): _checkRust.Macaddr8Value 
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddr8Unknown()
   if (value === null) return _checkRust.macaddr8Null()
   if (_checkRustMacaddr.isMacaddr8(value)) return _checkRustMacaddr.wrapMacaddr8(value)
+  return checkRustInvalid(name)
+}
+function checkRustMoney(row: object, name: string): _checkRust.MoneyValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.moneyUnknown()
+  if (value === null) return _checkRust.moneyNull()
+  if (_checkRustMoney.isMoney(value)) return _checkRustMoney.wrapMoney(value)
   return checkRustInvalid(name)
 }
 // A numeric is read as a uuid is, by its payload.

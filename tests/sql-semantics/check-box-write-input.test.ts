@@ -89,7 +89,7 @@ func (db *recordingBoxDB) Exec(ctx context.Context, sql string, arguments ...any
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingBoxDB{}
  queries:=New(db)
- position:=values.Box{High:values.Point{X:3,Y:4},Low:values.Point{}}
+ position:=values.NewBox(values.NewPoint(3,4),values.Point{})
  domainPosition:=schema.NestedEdge(position)
  wire:=[]byte{0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
@@ -100,14 +100,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x40,0x08,0,0,0,0,0,0,0x40,0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
- position:=values.Box{High:values.Point{X:3,Y:4}}
+ position:=values.NewBox(values.NewPoint(3,4),values.Point{})
  domainPosition:=schema.NestedEdge(position)
  input:=pgsidcheck.PublicBoxWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err==nil {t.Fatal("public box CHECK did not reject wrong wire bytes")}
- swapped:=values.Box{Low:values.Point{X:3,Y:4}}
+ swapped:=values.NewBox(values.Point{},values.NewPoint(3,4))
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(swapped)
  if err:=pgsidcheck.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal("box with swapped corners lost its canonical wire form",err)}

@@ -91,8 +91,8 @@ func (db *recordingMoneyDB) Exec(ctx context.Context, sql string, arguments ...a
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingMoneyDB{}
  queries:=New(db)
- var position string="1.25"
- var domainPosition schema.NestedEdge="1.25"
+ position:=values.NewMoney(125)
+ var domainPosition schema.NestedEdge=schema.NestedEdge(position)
  wire:=[]byte{0,0,0,0,0,0,0,125}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -102,19 +102,19 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0}
- var position string=" 00 "
- var domainPosition schema.NestedEdge="0"
+ position:=values.NewMoney(0)
+ var domainPosition schema.NestedEdge=schema.NestedEdge(position)
  input:=pgsidcheck.PublicMoneyWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicMoneyWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicMoneyWritesChecks(input);err==nil {t.Fatal("public money CHECK did not reject wrong wire bytes")}
- var amount string="1.25"
+ amount:=values.NewMoney(125)
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(amount)
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicMoneyWritesChecks(input)) {
-  _,failure:=check.Result();_,sql:=failure.(interface{SQLState() string})
-  if check.Constraint()=="position_wire" && (failure==nil || sql) {t.Fatal("nonzero money text was read without the session's monetary locale")}
+  result,failure:=check.Result()
+  if check.Constraint()=="position_wire" && (failure!=nil || !result.Valid || result.V) {t.Fatal("an amount was not read without the session's monetary locale",result,failure)}
  }
 }
 `,

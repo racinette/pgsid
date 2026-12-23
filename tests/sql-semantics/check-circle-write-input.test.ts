@@ -89,7 +89,7 @@ func (db *recordingCircleDB) Exec(ctx context.Context, sql string, arguments ...
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingCircleDB{}
  queries:=New(db)
- position:=values.Circle{Center:values.Point{},Radius:3}
+ position:=values.MustNewCircle(values.Point{},3)
  domainPosition:=schema.NestedEdge(position)
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
@@ -100,17 +100,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0x08,0,0,0,0,0,0}
- position:=values.Circle{Radius:3}
+ position:=values.MustNewCircle(values.Point{},3)
  domainPosition:=schema.NestedEdge(position)
  input:=pgsidcheck.PublicCircleWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("public circle CHECK did not reject wrong wire bytes")}
- negative:=values.Circle{Radius:-1.5}
- input.Expected=values.KnownCheckValue(wire)
- input.Position=values.KnownCheckValue(negative)
- if err:=pgsidcheck.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("circle with a negative radius was accepted")}
+ if _,err:=values.NewCircle(values.Point{},-1.5);err==nil {t.Fatal("circle with a negative radius was made")}
 }
 `,
     )

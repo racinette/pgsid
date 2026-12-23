@@ -85,7 +85,7 @@ const publicScalars = {
     [1, 0, 0n],
     [0, 60, 0n],
   ],
-  'pg_catalog.money': [],
+  'pg_catalog.money': [-100n, 0n, 200n],
   'pg_catalog."char"': ['', 'A', '\\377'],
   'pg_catalog.oid': [0, 2147483648, 4294967295],
   'pg_catalog.xid8': [0n, 9223372036854775808n, 18446744073709551615n],
@@ -143,8 +143,6 @@ it('validates public scalar range payloads, compiled support and snapshots indep
         defaultCollation: 'C' as const,
         serverEncoding: 'UTF8' as const,
         nativeByteOrder: 'little' as const,
-        // Money bounds are the server's text, read under the declared monetary locale.
-        moneyLocale: 'C' as const,
       }
     const ts = renderTypescriptSchemaCheckArtifacts(
       catalog.tables,
@@ -232,19 +230,6 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       lower: { value: lower, inclusive: true },
       upper: { value: upper, inclusive: true },
     })
-    // Money is the server's text under its monetary locale.
-    const moneyBounds = async (first: string, last: string) => {
-      const index = scalarRangeBackends.findIndex((p) => p.kind === 31)
-      const bounds = async (text: string) =>
-        (
-          await pg.query<{ lower: string; upper: string }>(
-            `SELECT lower($1::"Scalar.Public".span_${index})::text AS lower, upper($1::"Scalar.Public".span_${index})::text AS upper`,
-            [text],
-          )
-        ).rows[0]!
-      const [low, high] = [await bounds(first), await bounds(last)]
-      return [low.lower, low.upper, high.upper] as const
-    }
     type Result = CheckResult
     const map = (results: { constraint: string; result: Result }[]): Record<string, Result> =>
       Object.fromEntries(results.map((r) => [r.constraint, r.result]))
@@ -294,8 +279,8 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       // Public bounds take the subtype's own shape, JSON as containers; a public array always
       // starts at 1.
       const [pa, pb, pc] =
-        backend.kind === 31
-          ? await moneyBounds(first, last)
+        backend.type === 'pg_catalog.money'
+          ? publicScalars[backend.type]!.map((value) => constructors.money(value as bigint))
           : backend.type === 'pg_catalog.jsonb'
             ? publicScalars[backend.type]!.map((value) => constructors.json(value))
             : backend.type === 'pg_catalog.uuid'

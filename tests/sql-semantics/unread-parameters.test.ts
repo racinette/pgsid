@@ -276,16 +276,20 @@ func TestUnreadParameters(t *testing.T) {
 	tsOk := pgsid.MustTimestampFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
 	tstzOk := pgsid.MustTimestamptzFromTime(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC))
 	ivOk := pgsid.IntervalOf(1, 2, 3000)
-	pt := pgsid.Point{X: 1, Y: 2}
-	ls := pgsid.Lseg{Start: pt, End: pgsid.Point{X: 3, Y: 4}}
-	bx := pgsid.Box{High: pgsid.Point{X: 3, Y: 4}, Low: pt}
-	lnOk := pgsid.Line{A: 1, B: 1, C: 0}
-	lnBad := pgsid.Line{A: 0, B: 0, C: 1}
-	ciOk := pgsid.Circle{Center: pt, Radius: 2}
-	ciBad := pgsid.Circle{Center: pt, Radius: -1}
-	paOk := pgsid.Path{Closed: true, Points: []pgsid.Point{pt}}
-	paBad := pgsid.Path{Closed: true}
-	poOk := pgsid.Polygon{Points: []pgsid.Point{pt, {X: 2, Y: 0}, {X: 0, Y: 2}}}
+	pt := pgsid.NewPoint(1, 2)
+	ls := pgsid.NewLseg(pt, pgsid.NewPoint(3, 4))
+	bx := pgsid.NewBox(pgsid.NewPoint(3, 4), pt)
+	lnOk := pgsid.MustNewLine(1, 1, 0)
+	lnBad := pgsid.Line{}
+	ciOk := pgsid.MustNewCircle(pt, 2)
+	var ciBad pgsid.Circle
+	// The server sends such a circle, and its input refuses it.
+	if err := ciBad.ScanCircle(pgtype.Circle{P: pgtype.Vec2{X: 1, Y: 2}, R: -1, Valid: true}); err != nil {
+		t.Fatal(err)
+	}
+	paOk := pgsid.MustNewPath([]pgsid.Point{pt}, true)
+	paBad := pgsid.Path{}
+	poOk := pgsid.MustNewPolygon([]pgsid.Point{pt, pgsid.NewPoint(2, 0), pgsid.NewPoint(0, 2)})
 	poBad := pgsid.Polygon{}
 	jOk := mustJson(${JSON.stringify('{"a":1}')})
 	jbOk := mustJson(${JSON.stringify('{"a":1}')})
@@ -594,7 +598,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'point valid',
       fn: 'insertPt',
       sql: 'INSERT INTO items (pt, x) VALUES ($1, $2)',
-      arg: { x: 1, y: 2 },
+      arg: temporal.point('(1,2)'),
       wire: '(1,2)',
       key: 'pt',
     },
@@ -602,7 +606,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'lseg valid',
       fn: 'insertLs',
       sql: 'INSERT INTO items (ls, x) VALUES ($1, $2)',
-      arg: { start: { x: 1, y: 2 }, end: { x: 3, y: 4 } },
+      arg: temporal.lseg('[(1,2),(3,4)]'),
       wire: '[(1,2),(3,4)]',
       key: 'ls',
     },
@@ -610,7 +614,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'box valid',
       fn: 'insertBx',
       sql: 'INSERT INTO items (bx, x) VALUES ($1, $2)',
-      arg: { high: { x: 3, y: 4 }, low: { x: 1, y: 2 } },
+      arg: temporal.box('(3,4),(1,2)'),
       wire: '(3,4),(1,2)',
       key: 'bx',
     },
@@ -618,23 +622,15 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'line valid',
       fn: 'insertLn',
       sql: 'INSERT INTO items (ln, x) VALUES ($1, $2)',
-      arg: { a: 1, b: 1, c: 0 },
+      arg: temporal.line('{1,1,0}'),
       wire: '{1,1,0}',
-      key: 'ln',
-    },
-    {
-      name: 'line zero AB',
-      fn: 'insertLn',
-      sql: 'INSERT INTO items (ln, x) VALUES ($1, $2)',
-      arg: { a: 0, b: 0, c: 1 },
-      wire: '{0,0,1}',
       key: 'ln',
     },
     {
       name: 'circle valid',
       fn: 'insertCi',
       sql: 'INSERT INTO items (ci, x) VALUES ($1, $2)',
-      arg: { center: { x: 1, y: 2 }, radius: 2 },
+      arg: temporal.circle('<(1,2),2>'),
       wire: '<(1,2),2>',
       key: 'ci',
     },
@@ -642,7 +638,7 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'circle negative radius',
       fn: 'insertCi',
       sql: 'INSERT INTO items (ci, x) VALUES ($1, $2)',
-      arg: { center: { x: 1, y: 2 }, radius: -1 },
+      arg: temporal.circle('<(1,2),-1>'),
       wire: '<(1,2),-1>',
       key: 'ci',
     },
@@ -650,32 +646,16 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'path valid',
       fn: 'insertPa',
       sql: 'INSERT INTO items (pa, x) VALUES ($1, $2)',
-      arg: { closed: true, points: [{ x: 1, y: 2 }] },
+      arg: temporal.path('((1,2))'),
       wire: '((1,2))',
-      key: 'pa',
-    },
-    {
-      name: 'path empty',
-      fn: 'insertPa',
-      sql: 'INSERT INTO items (pa, x) VALUES ($1, $2)',
-      arg: { closed: true, points: [] },
-      wire: '()',
       key: 'pa',
     },
     {
       name: 'polygon valid',
       fn: 'insertPo',
       sql: 'INSERT INTO items (po, x) VALUES ($1, $2)',
-      arg: { points: [{ x: 1, y: 2 }] },
+      arg: temporal.polygon('((1,2))'),
       wire: '((1,2))',
-      key: 'po',
-    },
-    {
-      name: 'polygon empty',
-      fn: 'insertPo',
-      sql: 'INSERT INTO items (po, x) VALUES ($1, $2)',
-      arg: { points: [] },
-      wire: '()',
       key: 'po',
     },
     {

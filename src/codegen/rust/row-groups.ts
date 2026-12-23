@@ -1,4 +1,5 @@
 import type { RowGroup, RowGroupMember, RowGroupTest } from '../shared/row-groups.js'
+import { rustValueDerive } from './type-mapping.js'
 import {
   rustStdPath,
   rust,
@@ -122,7 +123,14 @@ export function renderRustRowGroups(
       kind: 'enum',
       name: typeName,
       visibility: 'pub',
-      attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+      attributes: [
+        rustValueDerive(
+          group.columns.flatMap((column) => columns.set[column] ?? []),
+          'Debug',
+          'Clone',
+          'PartialEq',
+        ),
+      ],
       doc: `The forms the ${group.name} columns of a ${queryName} row take.`,
       variants: [],
     }

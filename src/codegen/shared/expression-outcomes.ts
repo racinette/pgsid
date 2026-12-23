@@ -1900,13 +1900,12 @@ export function evaluatorFunctionOutcome(
   return summarizeVal(analyzer.analyzeFunction(functionName, args))
 }
 
-// 22008, datetime_field_overflow, as the evaluator holds a SQLSTATE.
-const payloadRefusal = Number.parseInt('22008', 36)
-// The payload types that hold a value their input refuses.
-const payloadsRefused: ReadonlySet<string> = new Set([
-  'pg_catalog.date',
-  'pg_catalog."timestamp"',
-  'pg_catalog.timestamptz',
+// The SQLSTATE the input of a payload type refuses a value of the type with. A value of any other payload type is one its input reads.
+const payloadRefusals: ReadonlyMap<string, string> = new Map([
+  ['pg_catalog.date', '22008'],
+  ['pg_catalog."timestamp"', '22008'],
+  ['pg_catalog.timestamptz', '22008'],
+  ['pg_catalog.circle', '22P02'],
 ])
 
 export interface TextParameterInputFact {
@@ -1919,6 +1918,8 @@ export interface TextParameterInputFact {
   readonly canInputUnsupported: boolean
   /** The payload type of a parameter handed over as the evaluator's value, not as text. */
   readonly payload?: string
+  /** The SQLSTATE the input refuses a value of the target's type with, where the target alone has one. */
+  readonly payloadRefusal?: string
 }
 
 export interface BinaryParameterInputFact {
@@ -2006,14 +2007,14 @@ export class ExpressionModuleOutcomeAnalyzer {
       if (param.canInputConversion) inputConversion = true
       if (param.canInputUnsupported) inputUnsupported = true
       if (param.payload !== undefined) {
-        // A date or a timestamp the server holds and its input refuses is handed over as that
-        // failure; the input of the other types refuses no value of theirs.
+        // A value the target holds and the type's input refuses is handed over as that failure.
+        const refusal = param.payloadRefusal ?? payloadRefusals.get(param.payload)
         receivedByInput.set(
           inputName,
           this.analyzer.makeValueEnum(checkRustValueType(param.payload), {
             value: true,
             null: param.nullable,
-            errors: payloadsRefused.has(param.payload) ? [payloadRefusal] : [],
+            errors: refusal === undefined ? [] : [Number.parseInt(refusal, 36)],
           }),
         )
         continue

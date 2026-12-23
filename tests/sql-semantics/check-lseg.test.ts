@@ -23,6 +23,7 @@ import { lsegInputForms, deferredLsegPlatformForms } from './check-lseg-input-fo
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -471,7 +472,7 @@ describe('portable line segments', () => {
     const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    const value = { start: { x: 0, y: 0 }, end: { x: 3, y: 4 } }
+    const value = (await publicValueConstructors()).lseg('[(0,0),(3,4)]')
     const wire = Buffer.from(
       '0000000000000000000000000000000040080000000000004010000000000000',
       'hex',
@@ -510,7 +511,7 @@ describe('portable line segments', () => {
     for (const edge of [
       '[(0,0),(3,4)]',
       { start: { x: 0n, y: 0 }, end: { x: 3, y: 4 } },
-      { start: { x: 0, y: 0 }, end: { x: 3, y: '4' } },
+      { start: { x: 0, y: 0 }, end: { x: 3, y: 4 } },
       { start: { x: 0, y: 0 } },
       { start: { x: 0, y: 0 }, end: null },
       { kind: 'Value', value: payload },

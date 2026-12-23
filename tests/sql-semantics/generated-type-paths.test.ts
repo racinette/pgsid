@@ -251,7 +251,10 @@ describe.each([
     await writeFile(join(directory, 'package.json'), '{ "type": "module" }\n')
     await symlink(resolve('node_modules'), join(directory, 'node_modules'))
     const built = await buildProject({ baseDirectory: directory })
-    expect(built.state.diagnostics).toEqual([])
+    // Each query that exchanges money is noted.
+    expect(
+      built.state.diagnostics.filter(({ diagnostic }) => diagnostic.code !== 'money-locale'),
+    ).toEqual([])
     const files = (await readdir(join(directory, 'ts'), { recursive: true }))
       .filter((file) => file.endsWith('.ts'))
       .map((file) => join(directory, 'ts', file))

@@ -6,7 +6,8 @@ import { rustStringLiteral } from '../shared/rust-literals.js'
 // layout rustfmt gives code of this shape.
 
 export type RustType =
-  | { kind: 'path'; path: string[]; generics?: RustType[] }
+  // `unequal` marks a type that has no `PartialEq`, which nothing printed shows.
+  | { kind: 'path'; path: string[]; generics?: RustType[]; unequal?: boolean }
   | { kind: 'reference'; type: RustType; mutable?: boolean; lifetime?: string }
   | { kind: 'tuple'; items: RustType[] }
   | { kind: 'slice'; type: RustType }

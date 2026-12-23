@@ -75,7 +75,7 @@ async fn insert(client: &tokio_postgres::Client, row: &Scalars) {
         .unwrap();
 }
 fn point(x: f64, y: f64) -> Point {
-    Point { x, y }
+    Point::new(x, y)
 }
 
 #[tokio::main]
@@ -88,17 +88,17 @@ async fn main() {
         clock: Some(Time::from_microseconds(86_400_000_000).unwrap()),
         zoned: Some(Timetz::of(Time::from_microseconds(45_296_000_001).unwrap(), -(5 * 3600 + 30 * 60)).unwrap()),
         spot: Some(point(1.5, -2.0)),
-        edge: Some(Line { a: 1.0, b: -1.0, c: 0.0 }),
-        seg: Some(Lseg { start: point(0.0, 0.0), end: point(3.0, 4.0) }),
-        area: Some(PgBox { high: point(3.0, 4.0), low: point(0.0, 0.0) }),
-        route: Some(Path { closed: false, points: vec![point(0.0, 0.0), point(1.0, 1.0)] }),
-        shape: Some(Polygon { points: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)] }),
-        ring: Some(Circle { center: point(1.0, 1.0), radius: 2.5 }),
+        edge: Some(Line::new(1.0, -1.0, 0.0).unwrap()),
+        seg: Some(Lseg::new(point(0.0, 0.0), point(3.0, 4.0))),
+        area: Some(Box::new(point(3.0, 4.0), point(0.0, 0.0))),
+        route: Some(Path::new(vec![point(0.0, 0.0), point(1.0, 1.0)], false).unwrap()),
+        shape: Some(Polygon::new(vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)]).unwrap()),
+        ring: Some(Circle::new(point(1.0, 1.0), 2.5).unwrap()),
         ident: Some(Uuid::from_bytes([0xa0, 0xee, 0xbc, 0x99, 0x9c, 0x0b, 0x4e, 0xf8, 0xbb, 0x6d, 0x6b, 0xb9, 0xbd, 0x38, 0x0a, 0x11])),
         tx: Some(Xid::new(4_294_967_295)),
         cmd: Some(Cid::new(7)),
         tx8: Some(Xid8::new(18_446_744_073_709_551_615)),
-        cash: Some(Money(-123_456)),
+        cash: Some(Money::new(-123_456)),
         letter: Some(Char(b'Q')),
         position: Some(Tid { block: 4_294_967_295, offset: 65_535 }),
         location: Some(PgLsn(0x16_B374_D848)),

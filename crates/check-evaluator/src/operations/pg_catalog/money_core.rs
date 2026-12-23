@@ -28,6 +28,40 @@ fn money_from_units(input: Int8Value) -> MoneyValue {
     };
     money_unresolved(unresolved_flavor)
 }
+// What an operation on two present operands gives, whose own range error is named for money; an
+// error an operand brought is that operand's.
+fn money_computed(left: Int8Value, right: Int8Value, units: Int8Value) -> MoneyValue {
+    if let Int8Value::Value(_) = left {
+        if let Int8Value::Value(_) = right {
+            if let Int8Value::Error(error) = units {
+                if error.state == SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE {
+                    return MoneyValue::Error(make_sql_error_message(
+                        SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                        "money out of range",
+                    ));
+                };
+                return MoneyValue::Error(error);
+            };
+        };
+    };
+    money_from_units(units)
+}
+fn money_sum(left: Int8Value, right: Int8Value) -> MoneyValue {
+    let units = sql__pg_catalog__int8pl__1v1h(left.clone(), right.clone());
+    money_computed(left, right, units)
+}
+fn money_difference(left: Int8Value, right: Int8Value) -> MoneyValue {
+    let units = sql__pg_catalog__int8mi__jasl(left.clone(), right.clone());
+    money_computed(left, right, units)
+}
+fn money_product(left: Int8Value, right: Int8Value) -> MoneyValue {
+    let units = sql__pg_catalog__int8mul__6t1m(left.clone(), right.clone());
+    money_computed(left, right, units)
+}
+fn money_quotient(left: Int8Value, right: Int8Value) -> MoneyValue {
+    let units = sql__pg_catalog__int8div__8s66(left.clone(), right.clone());
+    money_computed(left, right, units)
+}
 fn money_compare(left: MoneyValue, right: MoneyValue) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let MoneyValue::Unknown = left { unresolved_flavor = 1; };
@@ -149,7 +183,14 @@ fn money_float_scale(
     } else {
         scaled = sql__pg_catalog__float8mul__d3nd(amount, factor);
     };
-    money_from_units(sql__pg_catalog__int8__kmmw(scaled))
+    if let Float8Value::Error(error) = scaled {
+        return MoneyValue::Error(error);
+    };
+    money_computed(
+        Int8Value::Value(0i64),
+        Int8Value::Value(0i64),
+        sql__pg_catalog__int8__kmmw(scaled),
+    )
 }
 fn money_ratio(left: MoneyValue, right: MoneyValue) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
@@ -194,21 +235,15 @@ pub fn sql__pg_catalog__cash_div_flt8__6g71(left: MoneyValue, right: Float8Value
 }
 
 pub fn sql__pg_catalog__cash_div_int2__yp7r(left: MoneyValue, right: Int2Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8div__8s66(
-        money_units(left),
-        int2_to_int8(right),
-    ))
+    money_quotient(money_units(left), int2_to_int8(right))
 }
 
 pub fn sql__pg_catalog__cash_div_int4__3op1(left: MoneyValue, right: Int4Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8div__8s66(
-        money_units(left),
-        sql__pg_catalog__int8__mzac(right),
-    ))
+    money_quotient(money_units(left), sql__pg_catalog__int8__mzac(right))
 }
 
 pub fn sql__pg_catalog__cash_div_int8__sl5w(left: MoneyValue, right: Int8Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8div__8s66(money_units(left), right))
+    money_quotient(money_units(left), right)
 }
 
 pub fn sql__pg_catalog__cash_eq__je3y(left: MoneyValue, right: MoneyValue) -> BoolValue {
@@ -232,10 +267,7 @@ pub fn sql__pg_catalog__cash_lt__f73x(left: MoneyValue, right: MoneyValue) -> Bo
 }
 
 pub fn sql__pg_catalog__cash_mi__7yce(left: MoneyValue, right: MoneyValue) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mi__jasl(
-        money_units(left),
-        money_units(right),
-    ))
+    money_difference(money_units(left), money_units(right))
 }
 
 pub fn sql__pg_catalog__cash_mul_flt4__q24l(left: MoneyValue, right: Float4Value) -> MoneyValue {
@@ -247,21 +279,15 @@ pub fn sql__pg_catalog__cash_mul_flt8__0u49(left: MoneyValue, right: Float8Value
 }
 
 pub fn sql__pg_catalog__cash_mul_int2__nkic(left: MoneyValue, right: Int2Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(
-        money_units(left),
-        int2_to_int8(right),
-    ))
+    money_product(money_units(left), int2_to_int8(right))
 }
 
 pub fn sql__pg_catalog__cash_mul_int4__pvtl(left: MoneyValue, right: Int4Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(
-        money_units(left),
-        sql__pg_catalog__int8__mzac(right),
-    ))
+    money_product(money_units(left), sql__pg_catalog__int8__mzac(right))
 }
 
 pub fn sql__pg_catalog__cash_mul_int8__p531(left: MoneyValue, right: Int8Value) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(money_units(left), right))
+    money_product(money_units(left), right)
 }
 
 pub fn sql__pg_catalog__cash_ne__jd85(left: MoneyValue, right: MoneyValue) -> BoolValue {
@@ -269,10 +295,7 @@ pub fn sql__pg_catalog__cash_ne__jd85(left: MoneyValue, right: MoneyValue) -> Bo
 }
 
 pub fn sql__pg_catalog__cash_pl__foc4(left: MoneyValue, right: MoneyValue) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8pl__1v1h(
-        money_units(left),
-        money_units(right),
-    ))
+    money_sum(money_units(left), money_units(right))
 }
 
 pub fn sql__pg_catalog__cashlarger__v6lj(left: MoneyValue, right: MoneyValue) -> MoneyValue {
@@ -292,19 +315,13 @@ pub fn sql__pg_catalog__flt8_mul_cash__flum(left: Float8Value, right: MoneyValue
 }
 
 pub fn sql__pg_catalog__int2_mul_cash__p4kk(left: Int2Value, right: MoneyValue) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(
-        int2_to_int8(left),
-        money_units(right),
-    ))
+    money_product(int2_to_int8(left), money_units(right))
 }
 
 pub fn sql__pg_catalog__int4_mul_cash__rag1(left: Int4Value, right: MoneyValue) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(
-        sql__pg_catalog__int8__mzac(left),
-        money_units(right),
-    ))
+    money_product(sql__pg_catalog__int8__mzac(left), money_units(right))
 }
 
 pub fn sql__pg_catalog__int8_mul_cash__bg8e(left: Int8Value, right: MoneyValue) -> MoneyValue {
-    money_from_units(sql__pg_catalog__int8mul__6t1m(left, money_units(right)))
+    money_product(left, money_units(right))
 }

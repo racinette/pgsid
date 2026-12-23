@@ -24,6 +24,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -502,17 +503,15 @@ describe('portable stored money', () => {
     await pg.exec('RESET lc_monetary')
   }, 180_000)
 
-  it('validates SQL-coerced minor-unit carriers and retains known stored literal comparisons in the public API', async () => {
+  it('validates amounts under any monetary locale and retains known stored literal comparisons in the public API', async () => {
     await pg.exec(`CREATE TABLE money_payloads(amount money,reference money,expected bytea,
       CONSTRAINT wire CHECK(cash_send(amount)=expected),CONSTRAINT same CHECK(cash_eq(amount,reference)),
       CONSTRAINT present CHECK(amount IS NOT NULL),CONSTRAINT absent CHECK(amount IS NULL),
       CONSTRAINT price CHECK(amount >= '1.25'::money))`)
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'money_payloads')!
-    // The session reads money under the C monetary locale, and the project declares the same.
-    const bundle = renderTypescriptSchemaCheckArtifacts([table], catalog.domains, catalog.domains, {
-        executionContext: { moneyLocale: 'C' },
-      }),
+    // No setting is given: an amount is read with no text of it between.
+    const bundle = renderTypescriptSchemaCheckArtifacts([table], catalog.domains, catalog.domains),
       target = join(directory, 'public')
     await mkdir(target)
     await writeFile(join(target, 'package.json'), '{"type":"module"}\n')
@@ -542,9 +541,10 @@ describe('portable stored money', () => {
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
     const expectedWire = Buffer.from('000000000000007d', 'hex')
+    const { money } = await publicValueConstructors()
     const evaluate = (
       amount: unknown,
-      reference: unknown = '1.25',
+      reference: unknown = money(125n),
       expected: unknown = expectedWire,
     ): Record<string, Result> =>
       Object.fromEntries(
@@ -588,33 +588,19 @@ describe('portable stored money', () => {
       absent: { ok: true, value: false },
       price: { ok: true, value: true },
     }
-    expect(evaluate('1.25')).toEqual(known)
+    expect(evaluate(money(125n))).toEqual(known)
     expect(await server('1.25')).toEqual(known)
-    expect(evaluate('1.24').price).toEqual({ ok: true, value: false })
+    expect(evaluate(money(124n)).price).toEqual({ ok: true, value: false })
     for (const [value, text] of [
       [-9223372036854775808n, '-92233720368547758.08'],
       [9223372036854775807n, '92233720368547758.07'],
     ] as const) {
       const bytes = Buffer.alloc(8)
       bytes.writeBigInt64BE(value)
-      expect(evaluate(text, text, bytes).wire).toEqual({ ok: true, value: true })
-      expect(evaluate(text, text, bytes)).toEqual(await server(text, text, bytes))
+      const amount = money(value)
+      expect(evaluate(amount, amount, bytes).wire).toEqual({ ok: true, value: true })
+      expect(evaluate(amount, amount, bytes)).toEqual(await server(text, text, bytes))
     }
-    // Text goes through the money input function exactly as the server reads the parameter.
-    for (const text of [
-      '$1.25',
-      '125',
-      '1,25',
-      '(1.25)',
-      '-1.25',
-      '0.00',
-      '1.255',
-      'abc',
-      '',
-      '92233720368547758.08',
-      '-92233720368547758.09',
-    ])
-      expect({ text, results: evaluate(text) }).toEqual({ text, results: await server(text) })
     for (const amount of [undefined])
       expect(Object.values(evaluate(amount))).toEqual(
         Array.from({ length: 5 }, () => ({
@@ -622,7 +608,10 @@ describe('portable stored money', () => {
           error: expect.objectContaining({ kind: 'database' }),
         })),
       )
+    // An amount is the value its constructor makes, and no text or number.
     for (const amount of [
+      '1.25',
+      '',
       1.25,
       125n,
       { kind: 'Value', value: 125n },

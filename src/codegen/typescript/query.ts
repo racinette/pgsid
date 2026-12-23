@@ -86,10 +86,11 @@ export type TypescriptQueryDiagnosticCode =
   | 'json-schema-input-unsupported'
   | 'check-before-trigger'
   | 'expression-unsupported'
+  | 'money-locale'
 
 export interface TypescriptQueryDiagnostic {
   code: TypescriptQueryDiagnosticCode
-  severity: 'warning' | 'error'
+  severity: 'info' | 'warning' | 'error'
   queryId: string
   message: string
 }
@@ -656,6 +657,14 @@ const renderQuery = (
           message,
         })
     }
+  if (options.emitRuntime !== false && exchangesMoney(analysis))
+    diagnostics.push({
+      code: 'money-locale',
+      severity: 'info',
+      queryId: analysis.query.id,
+      message:
+        'The query exchanges money as text, which it reads and sends only where the connection has moneyLocale "C"; elsewhere, exchange the amount as numeric, as in amount::numeric and $1::numeric::money',
+    })
   const semanticLineage = outputLineage
   const imports: TypeImport[] = []
   const validators: RenderedValidator[] = []
@@ -1735,6 +1744,7 @@ const renderWrapper = (
         parameterCodecs[index]!,
         value,
         factory.createStringLiteral(parameterName(index + 1)),
+        connectionSettings,
       )
       const refuses = encodeRefuses(parameterCodecs[index]!)
       const read = index + 1 <= lastChecked
@@ -1819,25 +1829,19 @@ const renderWrapper = (
         ? ['dateRefusal', '22008', []]
         : reading.kind === 'timestamp'
           ? [`${reading.type}Refusal`, '22008', []]
-          : reading.kind === 'line'
-            ? ['encodedLineRefusal', '22P02', []]
-            : reading.kind === 'circle'
-              ? ['encodedCircleRefusal', '22P02', []]
-              : reading.kind === 'path'
-                ? ['encodedPathRefusal', '22P02', []]
-                : reading.kind === 'polygon'
-                  ? ['encodedPolygonRefusal', '22P02', []]
-                  : reading.binary
-                    ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
-                    : ['encodedJsonRefusal', '22P02', []]
+          : reading.kind === 'circle'
+            ? ['circleRefusal', '22P02', []]
+            : reading.binary
+              ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
+              : ['encodedJsonRefusal', '22P02', []]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
       constant(
         refused,
         factory.createCallExpression(factory.createIdentifier(reader), undefined, [
-          // A date and a timestamp are read as they are, not as the text sent.
-          reading.kind === 'date' || reading.kind === 'timestamp' ? raw(parameter) : text,
+          // Only a JSON value is read as the text sent; the others as they are.
+          reading.kind === 'json' ? text : raw(parameter),
           ...args,
         ]),
       ),
@@ -2411,7 +2415,10 @@ const codecFunction = (
   direction: 'decode' | 'encode',
   settings?: () => ts.Expression,
 ): ts.Expression => {
-  if (codec.kind === 'scalar' && !(settings && codecStyle(codec)))
+  if (
+    codec.kind === 'scalar' &&
+    !(settings && (direction === 'decode' ? codecStyle(codec) : writesStyle(codec)))
+  )
     return factory.createIdentifier(codecName(codec, direction))
   const item = factory.createIdentifier('item')
   const name = factory.createIdentifier('name')
@@ -2444,7 +2451,7 @@ const codecFunction = (
     factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
     direction === 'decode'
       ? decodeExpression(codec, item, settings)
-      : encodeExpression(codec, item, name),
+      : encodeExpression(codec, item, name, settings),
   )
 }
 
@@ -2479,6 +2486,10 @@ const codecArguments = (
             : []),
         ]
 
+// Whether a parameter or an output of the query holds money, alone or in a type built from it.
+const exchangesMoney = (analysis: QueryAnalysisItem): boolean =>
+  analysis.description?.types?.some((type) => type.name === 'pg_catalog.money') ?? false
+
 // The helper that gives a scalar's text where the session writes it in a style its decoder reads;
 // none where no setting changes the text its decoder reads.
 const codecStyle = (codec: TypescriptCodec): string | undefined =>
@@ -2488,7 +2499,12 @@ const codecStyle = (codec: TypescriptCodec): string | undefined =>
       ? 'dateStyleText'
       : codec.name === 'Interval'
         ? 'intervalStyleText'
-        : undefined
+        : codec.name === 'Money'
+          ? 'moneyLocaleText'
+          : undefined
+// Whether a scalar's encoder reads the settings too, as its text is another where they differ.
+const writesStyle = (codec: TypescriptCodec): boolean =>
+  codec.kind === 'scalar' && codec.name === 'Money'
 const readsStyle = (codec: TypescriptCodec): boolean =>
   codec.kind === 'scalar'
     ? codecStyle(codec) !== undefined
@@ -2523,15 +2539,18 @@ export const decodeExpression = (
 export const encodeRefuses = (codec: TypescriptCodec): boolean =>
   typescriptRuntimeHelperRefuses(codecName(codec, 'encode'))
 
+// A value's text for a session with the settings; without them, in the styles the evaluator reads.
 export const encodeExpression = (
   codec: TypescriptCodec,
   value: ts.Expression,
   name: ts.Expression,
+  settings?: () => ts.Expression,
 ): ts.Expression =>
   factory.createCallExpression(factory.createIdentifier(codecName(codec, 'encode')), undefined, [
     value,
-    ...codecArguments(codec, 'encode'),
+    ...codecArguments(codec, 'encode', settings),
     name,
+    ...(settings && writesStyle(codec) ? [settings()] : []),
   ])
 
 const validatorStatements = (

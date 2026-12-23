@@ -49,6 +49,7 @@ export type TypescriptScalarCodec =
   | 'Cidr'
   | 'Macaddr'
   | 'Macaddr8'
+  | 'Money'
   | 'Bit'
   | 'Varbit'
   | 'Point'
@@ -58,8 +59,6 @@ export type TypescriptScalarCodec =
   | 'Path'
   | 'Polygon'
   | 'Circle'
-
-const point = '{ readonly x: number; readonly y: number }'
 
 export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, string>> = {
   Bool: 'boolean',
@@ -87,15 +86,16 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Cidr: '_PgsidPg.Cidr',
   Macaddr: '_PgsidPg.Macaddr',
   Macaddr8: '_PgsidPg.Macaddr8',
+  Money: '_PgsidPg.Money',
   Bit: '_PgsidPg.Bit',
   Varbit: '_PgsidPg.Varbit',
-  Point: point,
-  Line: '{ readonly a: number; readonly b: number; readonly c: number }',
-  Lseg: `{ readonly start: ${point}; readonly end: ${point} }`,
-  Box: `{ readonly high: ${point}; readonly low: ${point} }`,
-  Path: `{ readonly closed: boolean; readonly points: ${point}[] }`,
-  Polygon: `{ readonly points: ${point}[] }`,
-  Circle: `{ readonly center: ${point}; readonly radius: number }`,
+  Point: '_PgsidPg.Point',
+  Line: '_PgsidPg.Line',
+  Lseg: '_PgsidPg.Lseg',
+  Box: '_PgsidPg.Box',
+  Path: '_PgsidPg.Path',
+  Polygon: '_PgsidPg.Polygon',
+  Circle: '_PgsidPg.Circle',
 }
 
 // The value types generated declarations name are the runtime package's, imported under names that
@@ -188,6 +188,7 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   cidr: 'Cidr',
   macaddr: 'Macaddr',
   macaddr8: 'Macaddr8',
+  money: 'Money',
   bit: 'Bit',
   varbit: 'Varbit',
   'bit varying': 'Varbit',
@@ -249,6 +250,7 @@ const publicCheckTypes = new Set([
   'cidr',
   'macaddr',
   'macaddr8',
+  'money',
   'bit',
   'varbit',
   'point',
@@ -263,7 +265,6 @@ const publicCheckTypes = new Set([
   'float8',
   // Types whose public value is the server's text (JSON values as their JSON text): their CHECK
   // inputs read that text through the type's own input function.
-  'money',
   'tsvector',
   'tsquery',
   'aclitem',
@@ -465,10 +466,7 @@ export type ParameterInputReading =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp'; readonly type: 'timestamp' | 'timestamptz' }
-  | { readonly kind: 'line' }
   | { readonly kind: 'circle' }
-  | { readonly kind: 'path' }
-  | { readonly kind: 'polygon' }
   | { readonly kind: 'json'; readonly binary: boolean }
   | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'undecided' }
@@ -483,9 +481,6 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   bpcharin: { kind: 'accepts' },
   namein: { kind: 'accepts' },
   byteain: { kind: 'accepts' },
-  point_in: { kind: 'accepts' },
-  lseg_in: { kind: 'accepts' },
-  box_in: { kind: 'accepts' },
   // The numbers of a native type are in its range by their type, which its constructor checked,
   // so their text is not read again.
   int2in: { kind: 'accepts' },
@@ -496,8 +491,8 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   xidin: { kind: 'accepts' },
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
-  // A uuid, a numeric, a clock, an address and a bit string are made by their constructors, which
-  // read them as the server does, and any three counts are an interval.
+  // A uuid, a numeric, a clock, an address, an amount, a bit string and a geometric value are made by their
+  // constructors, which read them as the server does, and any three counts are an interval.
   uuid_in: { kind: 'accepts' },
   numeric_in: { kind: 'accepts' },
   time_in: { kind: 'accepts' },
@@ -507,15 +502,19 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   cidr_in: { kind: 'accepts' },
   macaddr_in: { kind: 'accepts' },
   macaddr8_in: { kind: 'accepts' },
+  cash_in: { kind: 'accepts' },
   bit_in: { kind: 'accepts' },
   varbit_in: { kind: 'accepts' },
+  point_in: { kind: 'accepts' },
+  line_in: { kind: 'accepts' },
+  lseg_in: { kind: 'accepts' },
+  box_in: { kind: 'accepts' },
+  path_in: { kind: 'accepts' },
+  poly_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp', type: 'timestamp' },
   timestamptz_in: { kind: 'timestamp', type: 'timestamptz' },
-  line_in: { kind: 'line' },
   circle_in: { kind: 'circle' },
-  path_in: { kind: 'path' },
-  poly_in: { kind: 'polygon' },
   json_in: { kind: 'json', binary: false },
   jsonb_in: { kind: 'json', binary: true },
 }

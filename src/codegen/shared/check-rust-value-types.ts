@@ -137,12 +137,6 @@ export function checkRustTextInput(type: string): TextInput | null {
       callable: 'aclitem_from_text_context',
       args: [{ setting: 'identifier_limit' }, utf8],
     }
-  if (type === 'pg_catalog.money')
-    return {
-      module: 'operations',
-      callable: 'money_from_text_context',
-      args: [{ setting: 'money_locale_c' }],
-    }
   if (type === 'pg_catalog.pg_lsn')
     return { module: 'operations', callable: 'pg_lsn_from_text', args: [] }
   if (type === 'pg_catalog.tid')

@@ -15,6 +15,7 @@ mod identifiers;
 mod interval;
 mod json;
 mod macaddr;
+mod money;
 mod network;
 mod range;
 mod settings;
@@ -40,11 +41,12 @@ pub use date::Date;
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::{filled_when, given_parameter, read_domain_parameter, refuse_domain_null, ParameterReading, QueryError};
 pub use expression::ExpressionError;
-pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
-pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Xid, Xid8};
+pub use geometry::{Box, Circle, Line, Lseg, Path, Point, Polygon};
+pub use identifiers::{Char, Cid, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Xid, Xid8};
 pub use interval::{Interval, IntervalFields, IntervalParts};
 pub use json::Json;
 pub use macaddr::{Macaddr, Macaddr8};
+pub use money::Money;
 pub use network::{Cidr, Inet};
 pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
@@ -70,7 +72,7 @@ pub type CompositeFields<'t, 'a> = Vec<(&'t postgres_types::Field, Option<&'a [u
 pub fn composite_fields<'t, 'a>(
     ty: &'t postgres_types::Type,
     raw: &'a [u8],
-) -> Result<CompositeFields<'t, 'a>, Box<dyn std::error::Error + Sync + Send>> {
+) -> Result<CompositeFields<'t, 'a>, std::boxed::Box<dyn std::error::Error + Sync + Send>> {
     let fields = match ty.kind() {
         postgres_types::Kind::Composite(fields) => fields,
         _ => return Err(format!("expected composite type, got {ty}").into()),
@@ -125,7 +127,7 @@ pub fn write_composite_field<T: postgres_types::ToSql>(
     value: &T,
     ty: &postgres_types::Type,
     out: &mut bytes::BytesMut,
-) -> Result<(), Box<dyn std::error::Error + Sync + Send>> {
+) -> Result<(), std::boxed::Box<dyn std::error::Error + Sync + Send>> {
     out.extend_from_slice(&ty.oid().to_be_bytes());
     let len_pos = out.len();
     out.extend_from_slice(&[0u8; 4]);

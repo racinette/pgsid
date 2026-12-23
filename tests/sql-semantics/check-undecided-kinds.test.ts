@@ -240,19 +240,12 @@ it('refuses a NUL in text another type reads as the server does in TypeScript', 
   ).toEqual([database])
 }, 240_000)
 
-// The error Go returns for the same input: the whole evaluation fails, naming the input.
-it('returns a value its type holds and no input reads as an error naming it, in TypeScript', async () => {
+// A polygon without points is a value Go's type holds, and none of TypeScript's: its constructor
+// refuses one.
+it('takes no value a constructor would refuse, in TypeScript', async () => {
   const generated = await typescriptChecks()
-  const malformed = {
-    ok: false,
-    error: {
-      kind: 'conversion',
-      input: 'area',
-      message: 'CHECK input area holds a malformed value',
-    },
-  }
-  expect(generated.evaluatePublicShapesChecks({ area: { points: [] } })).toEqual(malformed)
-  expect(generated.validatePublicShapesChecks({ area: { points: [] } })).toEqual(malformed)
+  expect(() => generated.evaluatePublicShapesChecks({ area: { points: [] } })).toThrow(TypeError)
+  expect(() => generated.validatePublicShapesChecks({ area: { points: [] } })).toThrow(TypeError)
   expect(generated.evaluatePublicShapesChecks({})).toMatchObject({ ok: true })
 }, 240_000)
 

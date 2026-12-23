@@ -259,6 +259,7 @@ const renderQuery = (
             'pg_catalog.cidr',
             'pg_catalog.macaddr',
             'pg_catalog.macaddr8',
+            'pg_catalog.money',
             'pg_catalog."bit"',
             'pg_catalog.varbit',
             'pg_catalog."interval"',

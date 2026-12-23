@@ -34,8 +34,16 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog.cidr',
   'pg_catalog.macaddr',
   'pg_catalog.macaddr8',
+  'pg_catalog.money',
   'pg_catalog."bit"',
   'pg_catalog.varbit',
+  'pg_catalog.point',
+  'pg_catalog.line',
+  'pg_catalog.lseg',
+  'pg_catalog.box',
+  'pg_catalog.path',
+  'pg_catalog.polygon',
+  'pg_catalog.circle',
 ])
 
 // An expression function as the generated code evaluates it: the value computed from the
@@ -297,6 +305,8 @@ const payloadStyle: readonly string[] = [
   'DateStyle=ISO, YMD',
   'TimeZone=UTC',
   'IntervalStyle=postgres',
+  'lc_monetary=C',
+  'extra_float_digits=1',
 ]
 const payloadInputStyle: readonly string[] = [
   ...payloadStyle,

@@ -3,12 +3,14 @@ package pgsid
 import "github.com/jackc/pgx/v5/pgtype"
 
 // RegisterCodecs has a type map read and write this package's values as the server's own form of
-// them, and gives it timetz and its array, which pgx leaves out: an array or a composite of them
-// has no codec without its element's. A map without its codecs exchanges a Numeric as text, and
-// does not read a timestamp after the year 9999 from the text format. It changes how no other Go
-// type is read or written, replaces no timetz codec the map has, and registering again changes
-// nothing.
+// them, and gives it timetz, money and their arrays, which pgx leaves out: an array or a composite
+// of them has no codec without its element's. A map without its codecs exchanges a Numeric as text,
+// and reads neither a timestamp after the year 9999 nor an array of boxes from the text format. It
+// changes how no other Go type is read or written, replaces no timetz or money codec the map has,
+// and registering again changes nothing.
 func RegisterCodecs(m *pgtype.Map) {
+	registerMoney(m)
+	registerBoxArray(m)
 	if known, ok := m.TypeForOID(pgtype.NumericOID); ok {
 		if _, registered := known.Codec.(numericCodec); !registered {
 			m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: numericCodec{known.Codec}})

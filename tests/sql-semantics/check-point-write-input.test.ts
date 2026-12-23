@@ -87,7 +87,7 @@ func (db *recordingPointDB) Exec(ctx context.Context, sql string, arguments ...a
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingPointDB{}
  queries:=New(db)
- position:=values.Point{X:1,Y:2}
+ position:=values.NewPoint(1,2)
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),Expected:values.NullFromPtr(&wire)}
  if err:=queries.InsertPosition(context.Background(),params);err!=nil {t.Fatal(err)}
@@ -97,7 +97,7 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
- position:=values.Point{X:1,Y:2}
+ position:=values.NewPoint(1,2)
  input:=pgsidcheck.PublicPointWritesCheckInput{Position:values.KnownCheckValue(position),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicPointWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}

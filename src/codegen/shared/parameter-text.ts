@@ -17,7 +17,7 @@ export function evaluatorParameters(name: string): string[] | null {
 const asciiTypes: ReadonlySet<string> = new Set(
   (
     'bool int2 int4 int8 oid xid cid xid8 float4 float8 "numeric" date "time" timetz "timestamp" ' +
-    'timestamptz "interval" uuid bytea inet cidr macaddr macaddr8 "bit" varbit point line lseg box ' +
+    'timestamptz "interval" uuid bytea inet cidr macaddr macaddr8 money "bit" varbit point line lseg box ' +
     'path polygon circle'
   )
     .split(' ')

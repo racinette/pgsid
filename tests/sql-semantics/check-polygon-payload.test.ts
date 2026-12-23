@@ -11,7 +11,8 @@ import { renderTypescriptSchemaCheckArtifacts } from '../support/declared-settin
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
-import { evaluating, malformedInput } from './check-evaluations.js'
+import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 it('validates public polygon payloads, cached bounds, malformed inputs and partial binary precision', async () => {
   const pg = await PGlite.create(),
@@ -69,7 +70,6 @@ it('validates public polygon payloads, cached bounds, malformed inputs and parti
       lowX: boundsBytes.readBigInt64BE(16),
       lowY: boundsBytes.readBigInt64BE(24),
     }
-    const value = { points: corners }
     type Result = CheckResult
     const evaluate = (shape: unknown): Record<string, Result> =>
       Object.fromEntries(
@@ -92,6 +92,7 @@ it('validates public polygon payloads, cached bounds, malformed inputs and parti
     // A public polygon reaches the server as text, so poly_in computes its cached bounds from the
     // points in order; the server's answer for that text decides the bounds' wire bits.
     const text = `(${corners.map(({ x, y }) => `(${Object.is(x, -0) ? '-0' : x},${Object.is(y, -0) ? '-0' : y})`).join(',')})`
+    const value = (await publicValueConstructors()).polygon(text)
     const sameBounds = (
       await pg.query<{ same: boolean }>('SELECT box_send(box($1::polygon)) = $2::bytea same', [
         text,
@@ -106,21 +107,12 @@ it('validates public polygon payloads, cached bounds, malformed inputs and parti
       })),
     )
     const payloadPoints = points.map((point) => ({ ...point, wireKnown: true }))
-    // A polygon without points is one no input reads.
-    expect(
-      module.evaluatePublicPolygonPayloadsChecks({
-        shape: { points: [] },
-        expected: row.wire,
-        expected_bounds: row.bounds,
-      }),
-    ).toEqual(malformedInput('shape'))
     for (const bad of [
       '((0,0))',
       {},
-      { points: [null] },
-      { points: [{ x: 0, y: 0n }] },
-      { points: [{ x: '0', y: 0 }] },
-      { points: [{ x: 0 }] },
+      // The parts of a polygon are none without its constructor.
+      { points: corners },
+      { points: [] },
       { kind: 'Value', value: { points } },
       { kind: 'Value', value: { points, bounds } },
       { kind: 'Value', value: { points: [] } },

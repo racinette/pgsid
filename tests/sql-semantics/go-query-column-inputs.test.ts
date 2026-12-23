@@ -139,6 +139,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func given[T any](value T) *T { return &value }
+
 func elements[T any](values []T) []pgsid.Null[T] {
 	out := make([]pgsid.Null[T], len(values))
 	for index, value := range values {
@@ -263,8 +265,7 @@ func TestColumnInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	const hour = int64(3600000000)
-	point := func(x, y float64) pgsid.Point { return pgsid.Point{X: x, Y: y} }
-	pointer := func(value pgsid.Point) *pgsid.Point { return &value }
+	point := pgsid.NewPoint
 	dateOk := datePtr(pgsid.MustNewDate(2024, 6, 15))
 	dateEarly := datePtr(pgsid.MustNewDate(2020, 1, 1))
 	dateInf := datePtr(pgsid.DateInfinity)
@@ -283,21 +284,25 @@ func TestColumnInputs(t *testing.T) {
 	tstzEarly := tstzPtr(pgsid.MustTimestamptzFromTime(time.Date(2024, 1, 1, 2, 0, 0, 0, time.FixedZone("PLUS", 5*3600))))
 	tstzOutOfRange := tstzPtr(endInstant)
 
-	lineBad := &pgsid.Line{A: 0, B: 0, C: 1}
-	lineRefused := &pgsid.Line{A: 1, B: 0, C: 0}
-	lineOk := &pgsid.Line{A: 1, B: 1, C: 0}
+	lineBad := &pgsid.Line{}
+	lineRefused := given(pgsid.MustNewLine(1, 0, 0))
+	lineOk := given(pgsid.MustNewLine(1, 1, 0))
 
-	circleNeg := &pgsid.Circle{Center: point(0, 0), Radius: -1}
-	circleSmall := &pgsid.Circle{Center: point(0, 0), Radius: 1}
-	circleOk := &pgsid.Circle{Center: point(0, 0), Radius: 3}
+	circleNeg := &pgsid.Circle{}
+	// The server sends such a circle, and its input refuses it.
+	if err := circleNeg.ScanCircle(pgtype.Circle{R: -1, Valid: true}); err != nil {
+		t.Fatal(err)
+	}
+	circleSmall := given(pgsid.MustNewCircle(point(0, 0), 1))
+	circleOk := given(pgsid.MustNewCircle(point(0, 0), 3))
 
-	pathEmpty := &pgsid.Path{Closed: true}
-	pathOpen := &pgsid.Path{Closed: false, Points: []pgsid.Point{point(0, 0), point(1, 1)}}
-	pathClosed := &pgsid.Path{Closed: true, Points: []pgsid.Point{point(0, 0), point(1, 1)}}
+	pathEmpty := &pgsid.Path{}
+	pathOpen := given(pgsid.MustNewPath([]pgsid.Point{point(0, 0), point(1, 1)}, false))
+	pathClosed := given(pgsid.MustNewPath([]pgsid.Point{point(0, 0), point(1, 1)}, true))
 
 	polyEmpty := &pgsid.Polygon{}
-	polySmall := &pgsid.Polygon{Points: []pgsid.Point{point(0, 0), point(1, 1)}}
-	polyOk := &pgsid.Polygon{Points: []pgsid.Point{point(0, 0), point(1, 0), point(0, 1)}}
+	polySmall := given(pgsid.MustNewPolygon([]pgsid.Point{point(0, 0), point(1, 1)}))
+	polyOk := given(pgsid.MustNewPolygon([]pgsid.Point{point(0, 0), point(1, 0), point(0, 1)}))
 
 	jsonOk := jsonText(${JSON.stringify('  { "a" : "<>&" }  ')})
 	jsonBad := jsonText(${JSON.stringify('{"a":"other"}')})
@@ -376,28 +381,28 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzEarly)}) }},
 		{"timestamptz out of range", "INSERT INTO shapes (tstz) VALUES ($1)", tstzOutOfRange,
 			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: pgsid.NullFromPtr(tstzOutOfRange)}) }},
-		{"a point left", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(-1, 0)),
-			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pgsid.NullFromPtr(pointer(point(-1, 0)))}) }},
-		{"a point right", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(1, 0)),
-			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pgsid.NullFromPtr(pointer(point(1, 0)))}) }},
+		{"a point left", "INSERT INTO shapes (p) VALUES ($1)", given(point(-1, 0)),
+			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pgsid.NullFromPtr(given(point(-1, 0)))}) }},
+		{"a point right", "INSERT INTO shapes (p) VALUES ($1)", given(point(1, 0)),
+			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pgsid.NullFromPtr(given(point(1, 0)))}) }},
 		{"an invalid line", "INSERT INTO shapes (ln) VALUES ($1)", lineBad,
 			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: pgsid.NullFromPtr(lineBad)}) }},
 		{"a refused line", "INSERT INTO shapes (ln) VALUES ($1)", lineRefused,
 			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: pgsid.NullFromPtr(lineRefused)}) }},
 		{"a valid line", "INSERT INTO shapes (ln) VALUES ($1)", lineOk,
 			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: pgsid.NullFromPtr(lineOk)}) }},
-		{"the refused segment", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.Lseg{Start: point(-1, 0), End: point(2, 2)},
-			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: pgsid.NullFromPtr(&pgsid.Lseg{Start: point(-1, 0), End: point(2, 2)})}) }},
-		{"its reverse", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.Lseg{Start: point(2, 2), End: point(-1, 0)},
-			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: pgsid.NullFromPtr(&pgsid.Lseg{Start: point(2, 2), End: point(-1, 0)})}) }},
-		{"the refused box", "INSERT INTO shapes (b) VALUES ($1)", pgsid.Box{High: point(2, 2), Low: point(-1, -1)},
-			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(&pgsid.Box{High: point(2, 2), Low: point(-1, -1)})}) }},
-		{"the refused box given its corners swapped", "INSERT INTO shapes (b) VALUES ($1)", pgsid.Box{High: point(-1, -1), Low: point(2, 2)},
-			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(&pgsid.Box{High: point(-1, -1), Low: point(2, 2)})}) }},
-		{"the refused box given other corners", "INSERT INTO shapes (b) VALUES ($1)", pgsid.Box{High: point(-1, 2), Low: point(2, -1)},
-			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(&pgsid.Box{High: point(-1, 2), Low: point(2, -1)})}) }},
-		{"another box", "INSERT INTO shapes (b) VALUES ($1)", pgsid.Box{High: point(3, 2), Low: point(-1, -1)},
-			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(&pgsid.Box{High: point(3, 2), Low: point(-1, -1)})}) }},
+		{"the refused segment", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.NewLseg(point(-1, 0), point(2, 2)),
+			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: pgsid.NullFromPtr(given(pgsid.NewLseg(point(-1, 0), point(2, 2))))}) }},
+		{"its reverse", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.NewLseg(point(2, 2), point(-1, 0)),
+			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: pgsid.NullFromPtr(given(pgsid.NewLseg(point(2, 2), point(-1, 0))))}) }},
+		{"the refused box", "INSERT INTO shapes (b) VALUES ($1)", pgsid.NewBox(point(2, 2), point(-1, -1)),
+			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(given(pgsid.NewBox(point(2, 2), point(-1, -1))))}) }},
+		{"the refused box given its corners swapped", "INSERT INTO shapes (b) VALUES ($1)", pgsid.NewBox(point(-1, -1), point(2, 2)),
+			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(given(pgsid.NewBox(point(-1, -1), point(2, 2))))}) }},
+		{"the refused box given other corners", "INSERT INTO shapes (b) VALUES ($1)", pgsid.NewBox(point(-1, 2), point(2, -1)),
+			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(given(pgsid.NewBox(point(-1, 2), point(2, -1))))}) }},
+		{"another box", "INSERT INTO shapes (b) VALUES ($1)", pgsid.NewBox(point(3, 2), point(-1, -1)),
+			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: pgsid.NullFromPtr(given(pgsid.NewBox(point(3, 2), point(-1, -1))))}) }},
 		{"an empty path", "INSERT INTO shapes (pa) VALUES ($1)", pathEmpty,
 			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pgsid.NullFromPtr(pathEmpty)}) }},
 		{"an open path", "INSERT INTO shapes (pa) VALUES ($1)", pathOpen,
@@ -466,10 +471,10 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: array(paDomOk)}) }},
 		{"domain array violating element", "INSERT INTO shapes (pa_dom) VALUES ($1)", paDomBad,
 			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: array(paDomBad)}) }},
-		{"a domain point left", "INSERT INTO shapes (sp) VALUES ($1)", pointer(point(-1, 0)),
-			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(pointer(point(-1, 0)))}) }},
-		{"a domain point right", "INSERT INTO shapes (sp) VALUES ($1)", pointer(point(1, 0)),
-			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(pointer(point(1, 0)))}) }},
+		{"a domain point left", "INSERT INTO shapes (sp) VALUES ($1)", given(point(-1, 0)),
+			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(given(point(-1, 0)))}) }},
+		{"a domain point right", "INSERT INTO shapes (sp) VALUES ($1)", given(point(1, 0)),
+			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pgsid.NullFromPtr(given(point(1, 0)))}) }},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.arg)
 		server := describe(err)

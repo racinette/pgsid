@@ -121,16 +121,16 @@ func TestRoundTrip(t *testing.T) {
 		Id:          1,
 		Clock:       pgsid.NullFromPtr(pointer(clock(t, 45296789000))),
 		Zone:        pgsid.NullFromPtr(&zone),
-		Spot:        pgsid.NullFromPtr(&pgsid.Point{X: 1.5, Y: -2}),
-		Ray:         pgsid.NullFromPtr(&pgsid.Line{A: 1, B: -1, C: 0}),
-		Segment:     pgsid.NullFromPtr(&pgsid.Lseg{Start: pgsid.Point{}, End: pgsid.Point{X: 1, Y: 1}}),
-		Area:        pgsid.NullFromPtr(&pgsid.Box{High: pgsid.Point{}, Low: pgsid.Point{X: 2, Y: 2}}),
-		Route:       pgsid.NullFromPtr(&pgsid.Path{Points: []pgsid.Point{{}, {X: 1, Y: 1}}}),
-		Outline:     pgsid.NullFromPtr(&pgsid.Polygon{Points: []pgsid.Point{{}, {X: 1, Y: 1}, {X: 1}}}),
-		Ring:        pgsid.NullFromPtr(&pgsid.Circle{Radius: 2}),
+		Spot:        pgsid.NullFromPtr(pointer(pgsid.NewPoint(1.5, -2))),
+		Ray:         pgsid.NullFromPtr(pointer(pgsid.MustNewLine(1, -1, 0))),
+		Segment:     pgsid.NullFromPtr(pointer(pgsid.NewLseg(pgsid.Point{}, pgsid.NewPoint(1, 1)))),
+		Area:        pgsid.NullFromPtr(pointer(pgsid.NewBox(pgsid.Point{}, pgsid.NewPoint(2, 2)))),
+		Route:       pgsid.NullFromPtr(pointer(pgsid.MustNewPath([]pgsid.Point{{}, pgsid.NewPoint(1, 1)}, false))),
+		Outline:     pgsid.NullFromPtr(pointer(pgsid.MustNewPolygon([]pgsid.Point{{}, pgsid.NewPoint(1, 1), pgsid.NewPoint(1, 0)}))),
+		Ring:        pgsid.NullFromPtr(pointer(pgsid.MustNewCircle(pgsid.Point{}, 2))),
 		Words:       pgsid.NullFromPtr(pointer(pgsid.Tsvector("b a"))),
 		Transaction: pgsid.NullFromPtr(pointer(pgsid.NewXID(4294967295))),
-		Spots:       array([]pgsid.Point{{X: 1}, {Y: -0.5}}),
+		Spots:       array([]pgsid.Point{pgsid.NewPoint(1, 0), pgsid.NewPoint(0, -0.5)}),
 	}
 	if err := queries.InsertShape(ctx, params); err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The server keeps a box's upper right corner first.
-	if row.Area.V != (pgsid.Box{High: pgsid.Point{X: 2, Y: 2}, Low: pgsid.Point{}}) || row.Clock.V.Microseconds() != 45296789000 || row.Zone.V.OffsetSeconds() != 19800 {
+	if !row.Area.V.IsIdentical(pgsid.NewBox(pgsid.NewPoint(2, 2), pgsid.Point{})) || row.Clock.V.Microseconds() != 45296789000 || row.Zone.V.OffsetSeconds() != 19800 {
 		t.Fatalf("read %+v", row)
 	}
 	again := InsertShapeParams{Id: 2, Clock: row.Clock, Zone: row.Zone, Spot: row.Spot, Ray: row.Ray, Segment: row.Segment, Area: row.Area, Route: row.Route, Outline: row.Outline, Ring: row.Ring, Words: row.Words, Transaction: row.Transaction, Spots: row.Spots}

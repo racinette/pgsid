@@ -8,7 +8,8 @@ export type PublicUuid = { toString(): string }
 export type PublicDate = { toString(): string }
 export type PublicTimestamp = { toString(): string }
 export type PublicInterval = { toString(): string }
-// The addresses and the bit strings, each printing its canonical text.
+export type PublicMoney = { readonly units: bigint; toString(): string }
+// The addresses, the bit strings and the geometric values, each printing its canonical text.
 export type PublicText = { toString(): string }
 export type PublicTime = { readonly microseconds: bigint; toString(): string }
 export type PublicTimetz = {
@@ -18,8 +19,9 @@ export type PublicTimetz = {
 }
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
-// timestamps, intervals, network addresses, bit strings and JSON containers, from the runtime package generated code imports, for
-// suites that call the generated CHECK API without building a project.
+// timestamps, intervals, network addresses, money amounts, bit strings, geometric values and JSON
+// containers, from the runtime package generated code imports, for suites that call the generated
+// CHECK API without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
   json(value: unknown): PublicJson
@@ -36,8 +38,17 @@ export async function publicValueConstructors(): Promise<{
   cidr(text: string): PublicText
   macaddr(text: string): PublicText
   macaddr8(text: string): PublicText
+  money(units: bigint): PublicMoney
   bit(text: string): PublicText
   varbit(text: string): PublicText
+  point(text: string): PublicText
+  line(text: string): PublicText
+  lseg(text: string): PublicText
+  box(text: string): PublicText
+  path(text: string): PublicText
+  polygon(text: string): PublicText
+  // A circle the server sent, whose radius may be negative.
+  circle(text: string): PublicText
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string | bigint): Result<PublicNumeric, unknown>
@@ -76,9 +87,19 @@ export async function publicValueConstructors(): Promise<{
     macaddr: FromText
     macaddr8: FromText
   }
+  const { money } = (await import(typescriptRuntimeModule('pg/money'))) as {
+    money(units: bigint): Result<PublicMoney, unknown>
+  }
   const { bit, varbit } = (await import(typescriptRuntimeModule('pg/bits'))) as {
     bit: FromText
     varbit: FromText
+  }
+  const geometry = (await import(typescriptRuntimeModule('pg/geometry'))) as Record<
+    'parsePoint' | 'parseLine' | 'parseLseg' | 'parseBox' | 'parsePath' | 'parsePolygon',
+    FromText
+  >
+  const { decodeCircle } = (await import(typescriptRuntimeModule('geometry-codec'))) as {
+    decodeCircle(text: string): PublicText
   }
   // The server's count, from 2000-01-01, whose ends are the infinities.
   const stored = (microseconds: bigint | 'infinity' | '-infinity'): bigint =>
@@ -105,7 +126,15 @@ export async function publicValueConstructors(): Promise<{
     cidr: (text) => must(cidr(text)),
     macaddr: (text) => must(macaddr(text)),
     macaddr8: (text) => must(macaddr8(text)),
+    money: (units) => must(money(units)),
     bit: (text) => must(bit(text)),
     varbit: (text) => must(varbit(text)),
+    point: (text) => must(geometry.parsePoint(text)),
+    line: (text) => must(geometry.parseLine(text)),
+    lseg: (text) => must(geometry.parseLseg(text)),
+    box: (text) => must(geometry.parseBox(text)),
+    path: (text) => must(geometry.parsePath(text)),
+    polygon: (text) => must(geometry.parsePolygon(text)),
+    circle: (text) => decodeCircle(text),
   }
 }

@@ -55,8 +55,7 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
 // all is a malformed input. Converters are fixed per family; the ones a check file uses are
 // emitted with it.
-type GoPublicPackage =
-  'time' | 'math' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings' | 'json'
+type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings' | 'json'
 // `values` names the value package's types a converter's source names, which the package must
 // then declare.
 const converters: Record<
@@ -230,104 +229,40 @@ func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzVal
     dependencies: [],
     source: `func checkPublicTimetz(value pgsid.Timetz) checkruntime.TimetzValue { return pgsid.WrapTimetz(value) }`,
   },
-  checkPublicFloatBits: {
-    dependencies: [],
-    packages: ['math'],
-    source: `// Geometric payloads keep each float8's exact bits.
-func checkPublicFloatBits(value float64) int64 { return int64(math.Float64bits(value)) }
-// float8_lt: NaN sorts above every number and equals itself.
-func checkPublicFloat8Lt(left, right float64) bool { return !math.IsNaN(left) && (math.IsNaN(right) || left < right) }`,
-  },
   checkPublicPoint: {
     values: ['Point'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `func checkPublicPoint(value pgsid.Point) checkruntime.PointValue {
-  return checkruntime.MakePointBits(checkPublicFloatBits(value.X), checkPublicFloatBits(value.Y))
-}`,
+    dependencies: [],
+    source: `func checkPublicPoint(value pgsid.Point) checkruntime.PointValue { return pgsid.WrapPoint(value) }`,
   },
   checkPublicLine: {
     values: ['Line'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `// line_recv rejects coefficients A and B that are both within 1e-6 of zero with 22P03.
-func checkPublicLine(value pgsid.Line) checkruntime.LineValue {
-  if math.Abs(value.A) <= 1e-6 && math.Abs(value.B) <= 1e-6 {
-    return checkruntime.LineValue{Kind: checkruntime.LineValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid line specification: A and B cannot both be zero")}
-  }
-  return checkruntime.MakeLineBits(checkPublicFloatBits(value.A), checkPublicFloatBits(value.B), checkPublicFloatBits(value.C))
-}`,
+    dependencies: [],
+    source: `func checkPublicLine(value pgsid.Line) checkruntime.LineValue { return pgsid.ReceiveLine(value) }`,
   },
   checkPublicLseg: {
     values: ['Lseg'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `func checkPublicLseg(value pgsid.Lseg) checkruntime.LsegValue {
-  return checkruntime.MakeLsegBits(checkPublicFloatBits(value.Start.X), checkPublicFloatBits(value.Start.Y), checkPublicFloatBits(value.End.X), checkPublicFloatBits(value.End.Y))
-}`,
+    dependencies: [],
+    source: `func checkPublicLseg(value pgsid.Lseg) checkruntime.LsegValue { return pgsid.WrapLseg(value) }`,
   },
   checkPublicBox: {
     values: ['Box'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `// box_in orders the corners with float8_lt, so either corner order is the same box.
-func checkPublicBox(value pgsid.Box) checkruntime.BoxValue {
-  high, low := value.High, value.Low
-  if checkPublicFloat8Lt(high.X, low.X) { high.X, low.X = low.X, high.X }
-  if checkPublicFloat8Lt(high.Y, low.Y) { high.Y, low.Y = low.Y, high.Y }
-  return checkruntime.MakeBoxBits(checkPublicFloatBits(high.X), checkPublicFloatBits(high.Y), checkPublicFloatBits(low.X), checkPublicFloatBits(low.Y))
-}`,
-  },
-  checkPublicPoints: {
-    values: ['Point'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `func checkPublicPoints(points []pgsid.Point) []checkruntime.PointPayload {
-  result := make([]checkruntime.PointPayload, len(points))
-  for index, point := range points {
-    result[index] = checkruntime.PointPayload{X: checkPublicFloatBits(point.X), Y: checkPublicFloatBits(point.Y), WireKnown: true}
-  }
-  return result
-}`,
+    dependencies: [],
+    source: `func checkPublicBox(value pgsid.Box) checkruntime.BoxValue { return pgsid.WrapBox(value) }`,
   },
   checkPublicPath: {
     values: ['Path'],
-    dependencies: ['checkPublicPoints'],
-    source: `// pgx sends an empty path in binary; path_recv rejects npts <= 0 with 22P03.
-func checkPublicPath(value pgsid.Path) checkruntime.PathValue {
-  npts := int32(len(value.Points))
-  if npts <= 0 || npts >= 134217726 {
-    return checkruntime.PathValue{Kind: checkruntime.PathValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid number of points in external \\"path\\" value")}
-  }
-  return checkruntime.MakePathValue(checkruntime.PathPayload{Closed: value.Closed, Points: checkPublicPoints(value.Points)})
-}`,
+    dependencies: [],
+    source: `func checkPublicPath(value pgsid.Path) checkruntime.PathValue { return pgsid.ReceivePath(value) }`,
   },
   checkPublicPolygon: {
     values: ['Polygon'],
-    dependencies: ['checkPublicPoints'],
-    source: `// poly_recv rejects npts <= 0 with 22P03 and caches the bounding box make_bound_box computes.
-func checkPublicPolygon(value pgsid.Polygon) checkruntime.PolygonValue {
-  npts := int32(len(value.Points))
-  if npts <= 0 || npts >= 134217725 {
-    return checkruntime.PolygonValue{Kind: checkruntime.PolygonValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid number of points in external \\"polygon\\" value")}
-  }
-  points := checkPublicPoints(value.Points)
-  low, high := value.Points[0], value.Points[0]
-  for _, point := range value.Points[1:] {
-    if checkPublicFloat8Lt(point.X, low.X) { low.X = point.X }
-    if checkPublicFloat8Lt(high.X, point.X) { high.X = point.X }
-    if checkPublicFloat8Lt(point.Y, low.Y) { low.Y = point.Y }
-    if checkPublicFloat8Lt(high.Y, point.Y) { high.Y = point.Y }
-  }
-  bounds := checkruntime.MakeBoxBits(checkPublicFloatBits(high.X), checkPublicFloatBits(high.Y), checkPublicFloatBits(low.X), checkPublicFloatBits(low.Y))
-  return checkruntime.MakePolygonValue(checkruntime.PolygonPayload{Points: points, Bounds: bounds})
-}`,
+    dependencies: [],
+    source: `func checkPublicPolygon(value pgsid.Polygon) checkruntime.PolygonValue { return pgsid.ReceivePolygon(value) }`,
   },
   checkPublicCircle: {
     values: ['Circle'],
-    dependencies: ['checkPublicFloatBits'],
-    source: `// circle_recv rejects a negative radius with 22P03.
-func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
-  if value.Radius < 0 {
-    return checkruntime.CircleValue{Kind: checkruntime.CircleValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid radius in external \\"circle\\" value")}
-  }
-  return checkruntime.MakeCircleBits(checkPublicFloatBits(value.Center.X), checkPublicFloatBits(value.Center.Y), checkPublicFloatBits(value.Radius))
-}`,
+    dependencies: [],
+    source: `func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue { return pgsid.ReceiveCircle(value) }`,
   },
   checkPublicXid: {
     values: ['XID'],
@@ -368,6 +303,11 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
     values: ['Macaddr'],
     dependencies: [],
     source: `func checkPublicMacaddr(value pgsid.Macaddr) checkruntime.MacaddrValue { return pgsid.WrapMacaddr(value) }`,
+  },
+  checkPublicMoney: {
+    values: ['Money'],
+    dependencies: [],
+    source: `func checkPublicMoney(value pgsid.Money) checkruntime.MoneyValue { return pgsid.WrapMoney(value) }`,
   },
   checkPublicMacaddr8: {
     values: ['Macaddr8'],
@@ -742,7 +682,6 @@ const familyTypes: Readonly<Record<string, string>> = {
   TsvectorValue: 'pg_catalog.tsvector',
   TsqueryValue: 'pg_catalog.tsquery',
   AclitemValue: 'pg_catalog.aclitem',
-  MoneyValue: 'pg_catalog.money',
   PgLsnValue: 'pg_catalog.pg_lsn',
   TidValue: 'pg_catalog.tid',
   SnapshotValue: 'pg_catalog.pg_snapshot',
@@ -856,6 +795,7 @@ const ownTypeFamilies: Readonly<
     type: { package: 'pgsid', name: 'Macaddr' },
     input: { callable: 'macaddr_from_text', args: [], module: 'runtime' },
   },
+  MoneyValue: { type: { package: 'pgsid', name: 'Money' }, input: null },
   Macaddr8Value: {
     type: { package: 'pgsid', name: 'Macaddr8' },
     input: { callable: 'macaddr8_from_text', args: [], module: 'runtime' },
@@ -1115,19 +1055,19 @@ export function goCheckPublicConversion(
     case 'TimetzValue':
       return named('checkPublicTimetz')
     case 'PointValue':
-      return named('checkPublicPoint', ['math'])
+      return named('checkPublicPoint')
     case 'LineValue':
-      return named('checkPublicLine', ['math'])
+      return named('checkPublicLine')
     case 'LsegValue':
-      return named('checkPublicLseg', ['math'])
+      return named('checkPublicLseg')
     case 'BoxValue':
-      return named('checkPublicBox', ['math'])
+      return named('checkPublicBox')
     case 'PathValue':
-      return named('checkPublicPath', ['math'])
+      return named('checkPublicPath')
     case 'PolygonValue':
-      return named('checkPublicPolygon', ['math'])
+      return named('checkPublicPolygon')
     case 'CircleValue':
-      return named('checkPublicCircle', ['math'])
+      return named('checkPublicCircle')
     case 'XidValue':
       return named('checkPublicXid')
     case 'CidValue':
@@ -1140,6 +1080,8 @@ export function goCheckPublicConversion(
       return named(shared === 'pg_catalog.cidr' ? 'checkPublicCidr' : 'checkPublicInet')
     case 'MacaddrValue':
       return named('checkPublicMacaddr')
+    case 'MoneyValue':
+      return named('checkPublicMoney')
     case 'Macaddr8Value':
       return named('checkPublicMacaddr8')
     case 'BitValue':

@@ -5,6 +5,7 @@ import (
 	"math"
 
 	checkruntime "github.com/racinette/pgsid/go/checkruntime"
+	pg_catalog "github.com/racinette/pgsid/go/pg_catalog"
 )
 
 // The Wrap functions give the evaluator its value of a type from the public value, and the Unwrap
@@ -47,6 +48,34 @@ func WrapMacaddr8(value Macaddr8) checkruntime.Macaddr8Value {
 }
 func WrapBit(value Bit) checkruntime.BitValue       { return wrapBits(value.payload) }
 func WrapVarbit(value Varbit) checkruntime.BitValue { return wrapBits(value.payload) }
+func WrapPoint(value Point) checkruntime.PointValue {
+	return checkruntime.MakePointBits(floatBits(value.x), floatBits(value.y))
+}
+func WrapLine(value Line) checkruntime.LineValue {
+	return checkruntime.MakeStoredLineBits(floatBits(value.a), floatBits(value.b), floatBits(value.c))
+}
+func WrapLseg(value Lseg) checkruntime.LsegValue {
+	return checkruntime.MakeLsegBits(floatBits(value.start.x), floatBits(value.start.y), floatBits(value.end.x), floatBits(value.end.y))
+}
+func WrapBox(value Box) checkruntime.BoxValue {
+	return checkruntime.MakeBoxBits(floatBits(value.high.x), floatBits(value.high.y), floatBits(value.low.x), floatBits(value.low.y))
+}
+func WrapPath(value Path) checkruntime.PathValue {
+	return checkruntime.PathValue{Kind: checkruntime.PathValueValue, Value: value.payload}
+}
+
+// WrapPolygon gives the evaluator the bounds it calculates from the points beside them; the zero
+// value has neither.
+func WrapPolygon(value Polygon) checkruntime.PolygonValue {
+	payload := checkruntime.PolygonPayload{Points: value.points}
+	if len(value.points) == 0 {
+		return checkruntime.PolygonValue{Kind: checkruntime.PolygonValueValue, Value: payload}
+	}
+	return checkruntime.MakePolygonPoints(payload)
+}
+func WrapCircle(value Circle) checkruntime.CircleValue {
+	return checkruntime.MakeCircleBits(floatBits(value.center.x), floatBits(value.center.y), floatBits(value.radius))
+}
 func WrapTime(value Time) checkruntime.TimeValue {
 	return checkruntime.TimeValue{Kind: checkruntime.TimeValueValue, Value: value.microseconds}
 }
@@ -127,6 +156,78 @@ func UnwrapTimestamptz(payload int64) Timestamptz { return Timestamptz{payload} 
 func UnwrapInterval(payload checkruntime.IntervalPayload) Interval {
 	return IntervalOf(int32(payload.Months), int32(payload.Days), payload.Time)
 }
+func UnwrapPoint(payload checkruntime.PointPayload) Point {
+	return Point{x: bitsFloat(payload.X), y: bitsFloat(payload.Y)}
+}
+func UnwrapLine(payload checkruntime.LinePayload) Line {
+	return Line{a: bitsFloat(payload.A), b: bitsFloat(payload.B), c: bitsFloat(payload.C)}
+}
+func UnwrapLseg(payload checkruntime.LsegPayload) Lseg {
+	return NewLseg(NewPoint(bitsFloat(payload.X1), bitsFloat(payload.Y1)), NewPoint(bitsFloat(payload.X2), bitsFloat(payload.Y2)))
+}
+func UnwrapBox(payload checkruntime.BoxPayload) Box {
+	return Box{high: NewPoint(bitsFloat(payload.HighX), bitsFloat(payload.HighY)), low: NewPoint(bitsFloat(payload.LowX), bitsFloat(payload.LowY))}
+}
+func UnwrapPath(payload checkruntime.PathPayload) Path          { return Path{payload} }
+func UnwrapPolygon(payload checkruntime.PolygonPayload) Polygon { return Polygon{payload.Points} }
+func UnwrapCircle(payload checkruntime.CirclePayload) Circle {
+	return Circle{center: NewPoint(bitsFloat(payload.X), bitsFloat(payload.Y)), radius: bitsFloat(payload.Radius)}
+}
+
+// The Receive functions are the wraps of the types that hold a value their binary receive refuses:
+// one the server sent, or a zero value that is none of the type's. That value is its refusal.
+
+func ReceiveLine(value Line) checkruntime.LineValue {
+	return pg_catalog.LineReceived(WrapLine(value).Value)
+}
+func ReceivePath(value Path) checkruntime.PathValue { return pg_catalog.PathReceived(value.payload) }
+func ReceivePolygon(value Polygon) checkruntime.PolygonValue {
+	return pg_catalog.PolygonReceived(checkruntime.PolygonPayload{Points: value.points})
+}
+func ReceiveCircle(value Circle) checkruntime.CircleValue {
+	return pg_catalog.CircleReceived(WrapCircle(value).Value)
+}
+
+// The Input functions are the same wraps for a value sent as text, whose errors are the text
+// input's.
+
+func InputLine(value Line) checkruntime.LineValue {
+	return pg_catalog.LineFromParts(WrapLine(value).Value)
+}
+func InputPath(value Path) checkruntime.PathValue { return pg_catalog.PathFromParts(value.payload) }
+func InputPolygon(value Polygon) checkruntime.PolygonValue {
+	return pg_catalog.PolygonFromParts(checkruntime.PolygonPayload{Points: value.points})
+}
+func InputCircle(value Circle) checkruntime.CircleValue {
+	return pg_catalog.CircleFromParts(WrapCircle(value).Value)
+}
+
+// GeometryRefusal is the error the server's binary receive refuses a line, a path, a polygon or a
+// circle with, nil for one it takes, and false for a value of another type.
+func GeometryRefusal(value any) (refused *SQLError, ok bool) {
+	of := func(refuses bool, failure checkruntime.SqlError) (*SQLError, bool) {
+		if refuses {
+			return refusal(failure), true
+		}
+		return nil, true
+	}
+	switch value := value.(type) {
+	case Line:
+		read := ReceiveLine(value)
+		return of(read.Kind == checkruntime.LineValueError, read.Error)
+	case Path:
+		read := ReceivePath(value)
+		return of(read.Kind == checkruntime.PathValueError, read.Error)
+	case Polygon:
+		read := ReceivePolygon(value)
+		return of(read.Kind == checkruntime.PolygonValueError, read.Error)
+	case Circle:
+		read := ReceiveCircle(value)
+		return of(read.Kind == checkruntime.CircleValueError, read.Error)
+	}
+	return nil, false
+}
+
 func UnwrapTime(payload int64) Time                           { return Time{payload} }
 func UnwrapTimetz(payload checkruntime.TimetzPayload) Timetz  { return Timetz{payload} }
 func UnwrapNumeric(payload checkruntime.NumericVar) Numeric   { return Numeric{payload} }

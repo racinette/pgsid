@@ -89,7 +89,7 @@ func (db *recordingLineDB) Exec(ctx context.Context, sql string, arguments ...an
 func TestRawParametersReachDatabase(t *testing.T) {
  db:=&recordingLineDB{}
  queries:=New(db)
- position:=values.Line{A:1,B:-1,C:0}
+ position:=values.MustNewLine(1,-1,0)
  domainPosition:=schema.NestedAxis(position)
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
  params:=InsertPositionParams{Position:values.NullFromPtr(&position),DomainPosition:values.NullFromPtr(&domainPosition),Expected:values.NullFromPtr(&wire)}
@@ -100,14 +100,14 @@ func TestRawParametersReachDatabase(t *testing.T) {
 }
 func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0xbf,0xf0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
- position:=values.Line{A:1,B:-1}
+ position:=values.MustNewLine(1,-1,0)
  domainPosition:=schema.NestedAxis(position)
  input:=pgsidcheck.PublicLineWritesCheckInput{Position:values.KnownCheckValue(position),DomainPosition:values.KnownCheckValue(domainPosition),Expected:values.KnownCheckValue(wire)}
  if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=values.KnownCheckValue(wrong)
  if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("public line CHECK did not reject wrong wire bytes")}
- degenerate:=values.Line{C:1}
+ degenerate:=values.Line{}
  input.Expected=values.KnownCheckValue(wire)
  input.Position=values.KnownCheckValue(degenerate)
  if err:=pgsidcheck.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("line with zero A and B was accepted")}

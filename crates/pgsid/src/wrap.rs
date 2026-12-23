@@ -4,15 +4,15 @@
 
 use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
-    make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
-    make_text_value, make_xid8_bits, make_xid_value, BitValue, BoolValue,
-    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, Macaddr8Value, MacaddrValue, NetworkValue, NumericValue, OidValue,
+    make_int4_value, make_int8_value, make_name_text_value, make_oid_value, make_polygon_points,
+    make_text_value, make_xid8_bits, make_xid_value, BitValue, BoolValue, BoxValue,
+    ByteaValue, CidValue, CircleValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PointValue, PolygonValue,
     TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Bit, Cid, Cidr, Date, Inet, Interval, Macaddr, Macaddr8, Numeric, Oid, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -79,6 +79,9 @@ pub fn cidr(value: &Cidr) -> NetworkValue {
 pub fn macaddr(value: &Macaddr) -> MacaddrValue {
     MacaddrValue::Value(value.payload())
 }
+pub fn money(value: &Money) -> MoneyValue {
+    MoneyValue::Value(value.units())
+}
 pub fn macaddr8(value: &Macaddr8) -> Macaddr8Value {
     Macaddr8Value::Value(value.payload())
 }
@@ -87,6 +90,27 @@ pub fn bit(value: &Bit) -> BitValue {
 }
 pub fn varbit(value: &Varbit) -> BitValue {
     BitValue::Value(value.payload())
+}
+pub fn point(value: &Point) -> PointValue {
+    PointValue::Value(value.payload())
+}
+pub fn line(value: &Line) -> LineValue {
+    LineValue::Value(value.payload())
+}
+pub fn lseg(value: &Lseg) -> LsegValue {
+    LsegValue::Value(value.payload())
+}
+pub fn pg_box(value: &PgBox) -> BoxValue {
+    BoxValue::Value(value.payload())
+}
+pub fn path(value: &Path) -> PathValue {
+    PathValue::Value(value.payload())
+}
+pub fn polygon(value: &Polygon) -> PolygonValue {
+    make_polygon_points(value.payload())
+}
+pub fn circle(value: &Circle) -> CircleValue {
+    CircleValue::Value(value.payload())
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())
