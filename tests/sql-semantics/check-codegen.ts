@@ -63,6 +63,9 @@ export type GoCheckCase = {
   boxColumns?: readonly string[]
   numericColumns?: readonly string[]
   uuidColumns?: readonly string[]
+  // The columns whose evaluator value one of its functions makes of their text, by the function's
+  // name and the name of the one that gives NULL.
+  textPayloadColumns?: Readonly<Record<string, { readonly value: string; readonly null: string }>>
   timeColumns?: readonly string[]
   timetzColumns?: readonly string[]
   intervalColumns?: readonly string[]
@@ -128,6 +131,7 @@ export function renderGoCheckTests(
       nullViaValue,
       numericColumns,
       uuidColumns,
+      textPayloadColumns,
       floatColumns,
       pointColumns,
       lineColumns,
@@ -647,6 +651,18 @@ export function renderGoCheckTests(
           ),
           args,
         )
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
+        continue
+      }
+      const textPayload = textPayloadColumns?.[column.name]
+      if (options.dateRuntime && textPayload) {
+        dateRuntimeUsed = true
+        const wrapped =
+          value === null
+            ? go.call(go.selector(go.ident('checkruntime'), textPayload.null))
+            : go.call(go.selector(go.ident('checkruntime'), textPayload.value), [
+                go.string(String(value)),
+              ])
         statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }

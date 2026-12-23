@@ -230,6 +230,9 @@ export function goParameterParts(
             return part('ParameterMacaddr', [go.ident('false')])
           case 'macaddr8_recv':
             return part('ParameterMacaddr', [go.ident('true')])
+          case 'bit_recv':
+          case 'varbit_recv':
+            return unlimited ? part('ParameterBits') : other()
         }
         return other()
       }

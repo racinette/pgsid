@@ -341,6 +341,40 @@ export function catalogUuidType(
   return catalogBaseScalarType(name, oid, domains) === 'pg_catalog.uuid'
 }
 
+export function catalogNetworkType(
+  name: string,
+  oid: number | undefined,
+  domains: readonly DomainInfo[],
+): boolean {
+  const type = catalogBaseScalarType(name, oid, domains)
+  return type === 'pg_catalog.inet' || type === 'pg_catalog.cidr'
+}
+
+export function catalogMacaddrType(
+  name: string,
+  oid: number | undefined,
+  domains: readonly DomainInfo[],
+): boolean {
+  return catalogBaseScalarType(name, oid, domains) === 'pg_catalog.macaddr'
+}
+
+export function catalogMacaddr8Type(
+  name: string,
+  oid: number | undefined,
+  domains: readonly DomainInfo[],
+): boolean {
+  return catalogBaseScalarType(name, oid, domains) === 'pg_catalog.macaddr8'
+}
+
+export function catalogBitType(
+  name: string,
+  oid: number | undefined,
+  domains: readonly DomainInfo[],
+): boolean {
+  const type = catalogBaseScalarType(name, oid, domains)
+  return type === 'pg_catalog."bit"' || type === 'pg_catalog.varbit'
+}
+
 export function catalogCidType(
   name: string,
   oid: number | undefined,

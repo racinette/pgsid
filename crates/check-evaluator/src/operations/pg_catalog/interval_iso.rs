@@ -569,8 +569,8 @@ fn iso_read_interval(text: &IsoText) -> DtItm {
 }
 
 // The interval of a duration beginning with P, read as the server reads it, or of the name of an
-// infinity, and of no other text. A number below the normal doubles, which some C libraries read, is
-// refused as glibc and musl have the server refuse it.
+// infinity, and of no other text. A number below the normal doubles, which only some C libraries read,
+// is left to the server.
 pub fn interval_from_iso_text(text: &str) -> IntervalValue {
     if text == "infinity" {
         return make_interval_value(2147483647, 2147483647, 9223372036854775807i64);
@@ -579,11 +579,7 @@ pub fn interval_from_iso_text(text: &str) -> IntervalValue {
         return make_interval_value(-2147483647 - 1, -2147483647 - 1, -9223372036854775807i64 - 1i64);
     };
     let given = iso_characters(text);
-    let mut itm = iso_read_interval(&given);
-    if itm.error == DT_UNDECIDED {
-        itm = dt_itm_failed(itm, DTERR_BAD_FORMAT);
-    };
-    dt_itm_interval(itm, text)
+    dt_itm_interval(iso_read_interval(&given), text)
 }
 
 // Seconds and a fraction in microseconds, neither negative: the fraction's digits up to the last that is

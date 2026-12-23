@@ -210,7 +210,7 @@ pub fn array_carrier_probe(family:Int4Value)->BoolValue {
    return BoolValue::Value(true);
   };
   if kind==14 {
-   let original=make_bit_value("101001");
+   let original=bit_from_literal("101001");
    let encoded=array_element_from_bit(original.clone());
    if array_element_family(encoded.clone())!=14 {return BoolValue::Value(false);};
    let restored=array_element_to_bit(encoded);

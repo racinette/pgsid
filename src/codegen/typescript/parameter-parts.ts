@@ -36,9 +36,7 @@ const scalarCallback = (
     | 'encodedPathRefusal'
     | 'encodedPolygonRefusal'
     | 'encodedJsonRefusal'
-    | 'encodedJsonbRefusal'
-    | 'encodedNetworkRefusal'
-    | 'encodedMacaddrRefusal',
+    | 'encodedJsonbRefusal',
   code: string | null,
   extraArgs: readonly ts.Expression[],
   encodeFn?: string,
@@ -58,14 +56,9 @@ const scalarCallback = (
           factory.createLiteralTypeNode(factory.createNull()),
         ]),
       )
-    : reader === 'encodedNetworkRefusal' || reader === 'encodedMacaddrRefusal'
-      ? factory.createAsExpression(
-          value,
-          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-        )
-      : reader === 'dateRefusal' || reader === 'timestampRefusal' || reader === 'timestamptzRefusal'
-        ? value
-        : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
+    : reader === 'dateRefusal' || reader === 'timestampRefusal' || reader === 'timestamptzRefusal'
+      ? value
+      : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
   const sqlResult =
     code === null
       ? object([
@@ -404,16 +397,6 @@ export function typescriptParameterParts(
             }
             readers.add('encodedJsonRefusal')
             return scalarCallback('encodedJsonRefusal', '22P02', [], 'encodeJson')
-          case 'network':
-            readers.add('encodedNetworkRefusal')
-            return scalarCallback('encodedNetworkRefusal', '22P02', [
-              reading.cidr ? factory.createTrue() : factory.createFalse(),
-            ])
-          case 'macaddr':
-            readers.add('encodedMacaddrRefusal')
-            return scalarCallback('encodedMacaddrRefusal', '22P02', [
-              reading.eight ? factory.createTrue() : factory.createFalse(),
-            ])
           case 'label':
             return kindObject('label', [
               property(

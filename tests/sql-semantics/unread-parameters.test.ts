@@ -231,7 +231,6 @@ func mustJson(text string) *pgsid.JSON[any] {
 	return &v
 }
 
-func strPtr(s string) *string { return &s }
 func uuidPtr(text string) *pgsid.UUID { value := pgsid.MustParseUUID(text); return &value }
 
 // A date before the first that date_recv takes, as a cast of a timestamp in a zone west of UTC gives.
@@ -290,12 +289,10 @@ func TestUnreadParameters(t *testing.T) {
 	jbOk := mustJson(${JSON.stringify('{"a":1}')})
 	jbNul := mustJson(${JSON.stringify('{"a":"\\u0000"}')})
 	uOk := uuidPtr("550e8400-e29b-41d4-a716-446655440000")
-	ipOk := strPtr("192.168.1.1/24")
-	ipBad := strPtr("999.1.1.1")
-	netOk := strPtr("192.168.1.0/24")
-	netHostBits := strPtr("192.168.1.1/24")
-	macOk := strPtr("08:00:2b:01:02:03")
-	mac8Ok := strPtr("08:00:2b:01:02:03:04:05")
+	ipOk := pgsid.MustParseInet("192.168.1.1/24")
+	netOk := pgsid.MustParseCidr("192.168.1.0/24")
+	macOk := pgsid.MustParseMacaddr("08:00:2b:01:02:03")
+	mac8Ok := pgsid.MustParseMacaddr8("08:00:2b:01:02:03:04:05")
 	prOk := schema.Pair{D: pgsid.NullFromPtr(&dOk), N: pgsid.NullFromPtr(&badX)}
 	prBad := schema.Pair{D: pgsid.NullFromPtr(&dBad), N: pgsid.NullFromPtr(&badX)}
 	irOk := pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Exclusive(int32(5)))
@@ -369,17 +366,13 @@ func TestUnreadParameters(t *testing.T) {
 		{"uuid valid", "INSERT INTO items (u, x) VALUES ($1, $2)", uOk,
 			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet valid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipOk,
-			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(ipOk), X: pgsid.NullFromPtr(&badX)}) }},
-		{"inet invalid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipBad,
-			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(ipBad), X: pgsid.NullFromPtr(&badX)}) }},
+			func(q *Queries) error { return q.InsertIp(ctx, InsertIpParams{Ip: pgsid.NullFromPtr(&ipOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"cidr valid", "INSERT INTO items (net, x) VALUES ($1, $2)", netOk,
-			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: pgsid.NullFromPtr(netOk), X: pgsid.NullFromPtr(&badX)}) }},
-		{"cidr host bits", "INSERT INTO items (net, x) VALUES ($1, $2)", netHostBits,
-			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: pgsid.NullFromPtr(netHostBits), X: pgsid.NullFromPtr(&badX)}) }},
+			func(q *Queries) error { return q.InsertNet(ctx, InsertNetParams{Net: pgsid.NullFromPtr(&netOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"macaddr valid", "INSERT INTO items (mac, x) VALUES ($1, $2)", macOk,
-			func(q *Queries) error { return q.InsertMac(ctx, InsertMacParams{Mac: pgsid.NullFromPtr(macOk), X: pgsid.NullFromPtr(&badX)}) }},
+			func(q *Queries) error { return q.InsertMac(ctx, InsertMacParams{Mac: pgsid.NullFromPtr(&macOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"macaddr8 valid", "INSERT INTO items (mac8, x) VALUES ($1, $2)", mac8Ok,
-			func(q *Queries) error { return q.InsertMac8(ctx, InsertMac8Params{Mac8: pgsid.NullFromPtr(mac8Ok), X: pgsid.NullFromPtr(&badX)}) }},
+			func(q *Queries) error { return q.InsertMac8(ctx, InsertMac8Params{Mac8: pgsid.NullFromPtr(&mac8Ok), X: pgsid.NullFromPtr(&badX)}) }},
 		{"int4 array valid", "INSERT INTO items (ia, x) VALUES ($1, $2)", []int32{1, 2},
 			func(q *Queries) error { return q.InsertIa(ctx, InsertIaParams{Ia: array([]int32{1, 2}), X: pgsid.NullFromPtr(&badX)}) }},
 		{"date array valid", "INSERT INTO items (da, x) VALUES ($1, $2)", []pgsid.Date{dOk},
@@ -739,72 +732,32 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'inet valid',
       fn: 'insertIp',
       sql: 'INSERT INTO items (ip, x) VALUES ($1, $2)',
-      arg: '192.168.1.1/24',
+      arg: temporal.inet('192.168.1.1/24'),
       wire: '192.168.1.1/24',
-      key: 'ip',
-    },
-    {
-      name: 'inet invalid',
-      fn: 'insertIp',
-      sql: 'INSERT INTO items (ip, x) VALUES ($1, $2)',
-      arg: '999.1.1.1',
-      wire: '999.1.1.1',
       key: 'ip',
     },
     {
       name: 'cidr valid',
       fn: 'insertNet',
       sql: 'INSERT INTO items (net, x) VALUES ($1, $2)',
-      arg: '192.168.1.0/24',
+      arg: temporal.cidr('192.168.1.0/24'),
       wire: '192.168.1.0/24',
-      key: 'net',
-    },
-    {
-      name: 'cidr host bits',
-      fn: 'insertNet',
-      sql: 'INSERT INTO items (net, x) VALUES ($1, $2)',
-      arg: '192.168.1.1/24',
-      wire: '192.168.1.1/24',
       key: 'net',
     },
     {
       name: 'macaddr valid',
       fn: 'insertMac',
       sql: 'INSERT INTO items (mac, x) VALUES ($1, $2)',
-      arg: '08:00:2b:01:02:03',
+      arg: temporal.macaddr('08:00:2b:01:02:03'),
       wire: '08:00:2b:01:02:03',
-      key: 'mac',
-    },
-    {
-      name: 'macaddr invalid',
-      fn: 'insertMac',
-      sql: 'INSERT INTO items (mac, x) VALUES ($1, $2)',
-      arg: 'zz:00:2b:01:02:03',
-      wire: 'zz:00:2b:01:02:03',
       key: 'mac',
     },
     {
       name: 'macaddr8 valid',
       fn: 'insertMac8',
       sql: 'INSERT INTO items (mac8, x) VALUES ($1, $2)',
-      arg: '08:00:2b:01:02:03:04:05',
+      arg: temporal.macaddr8('08:00:2b:01:02:03:04:05'),
       wire: '08:00:2b:01:02:03:04:05',
-      key: 'mac8',
-    },
-    {
-      name: 'macaddr8 trailing spacer accepted by PG',
-      fn: 'insertMac8',
-      sql: 'INSERT INTO items (mac8, x) VALUES ($1, $2)',
-      arg: '08:00:2b:01:02:03:',
-      wire: '08:00:2b:01:02:03:',
-      key: 'mac8',
-    },
-    {
-      name: 'macaddr8 invalid',
-      fn: 'insertMac8',
-      sql: 'INSERT INTO items (mac8, x) VALUES ($1, $2)',
-      arg: 'zz:00:2b:01:02:03:04:05',
-      wire: 'zz:00:2b:01:02:03:04:05',
       key: 'mac8',
     },
     {

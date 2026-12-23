@@ -280,7 +280,6 @@ describe('Rust CHECK MAC transforms and casts', () => {
       '08:00-2b:01:02:03',
       '08:00:2b:01:02:03z',
       '08002b010203é',
-      '0x:00:2b:01:02:03',
       '100:00:2b:01:02:03',
       '-1:00:2b:01:02:03',
       '100:00:2b:01:02:03 trailing',
@@ -341,8 +340,12 @@ describe('Rust CHECK MAC transforms and casts', () => {
         )
     }
     for (const name of ['text6', 'text8'])
-      // Text past the evaluator's length cap is no database fact.
-      record(name, { ...base, raw: input('0'.repeat(257)) }, { kind: 'Unimplemented' })
+      await checkTransform(name, { ...base, raw: input('0'.repeat(257)) })
+    // One C library reads the lone prefix as zero, so the platform decides the six bytes of it.
+    const prefixed = { ...base, raw: input('0x:00:2b:01:02:03'), vraw: input('0x:00:2b:01:02:03') }
+    for (const name of ['text6', 'text6_call', 'varchar6', 'text6_null', 'input_cast6_null'])
+      record(name, prefixed, { kind: 'Unknown' })
+    for (const name of ['text8', 'text8_call', 'varchar8']) await checkTransform(name, prefixed)
     for (const name of Object.keys(transforms).filter((name) => !name.startsWith('eq'))) {
       const column = six.has(name) ? 'a' : 'd'
       if (

@@ -44,6 +44,10 @@ import {
   catalogAclitemType,
   catalogXidType,
   catalogUuidType,
+  catalogNetworkType,
+  catalogMacaddrType,
+  catalogMacaddr8Type,
+  catalogBitType,
   catalogCidType,
   catalogPgLsnType,
   catalogTidType,
@@ -127,6 +131,7 @@ import {
   goCheckPublicConversion,
   goCheckCatalogVectorConversion,
   goCheckUnreadConversion,
+  goCheckFamily,
   goCheckMappedFamily,
   goCallable,
   goCheckPublicSource,
@@ -458,6 +463,10 @@ export function renderGoSchemaCheckArtifacts(
     if (catalogAclitemType(name, oid, domains)) return 'AclitemValue'
     if (catalogXidType(name, oid, domains)) return 'XidValue'
     if (catalogUuidType(name, oid, domains)) return 'UuidValue'
+    if (catalogNetworkType(name, oid, domains)) return 'NetworkValue'
+    if (catalogMacaddrType(name, oid, domains)) return 'MacaddrValue'
+    if (catalogMacaddr8Type(name, oid, domains)) return 'Macaddr8Value'
+    if (catalogBitType(name, oid, domains)) return 'BitValue'
     if (catalogCidType(name, oid, domains)) return 'CidValue'
     if (catalogPgLsnType(name, oid, domains)) return 'PgLsnValue'
     if (catalogInternalCharType(name, oid, domains)) return 'InternalCharValue'
@@ -835,7 +844,7 @@ export function renderGoSchemaCheckArtifacts(
             if (error instanceof GoValuePackageError) return false
             throw error
           }
-          return goCheckMappedFamily(valueType, base)
+          return goCheckMappedFamily(goCheckFamily(valueType, type), base)
         },
         domainGroup: (domain) => {
           const group = groups.find(
@@ -1366,6 +1375,10 @@ export function renderGoSchemaCheckArtifacts(
         item.rustType !== 'InternalCharValue' &&
         item.rustType !== 'Xid8Value' &&
         item.rustType !== 'UuidValue' &&
+        item.rustType !== 'NetworkValue' &&
+        item.rustType !== 'MacaddrValue' &&
+        item.rustType !== 'Macaddr8Value' &&
+        item.rustType !== 'BitValue' &&
         item.rustType !== 'SnapshotValue' &&
         item.rustType !== 'RangeValue' &&
         item.rustType !== 'MultirangeValue' &&
@@ -1399,11 +1412,7 @@ export function renderGoSchemaCheckArtifacts(
                 item.rustType === 'Int4Value' ||
                 item.rustType === 'Int8Value'
               ? 'checkInputInteger'
-              : item.rustType === 'TextValue' ||
-                  item.rustType === 'NetworkValue' ||
-                  item.rustType === 'BitValue' ||
-                  item.rustType === 'MacaddrValue' ||
-                  item.rustType === 'Macaddr8Value'
+              : item.rustType === 'TextValue'
                 ? 'checkInputText'
                 : item.enum
                   ? 'checkInputText'
@@ -3719,8 +3728,9 @@ func ParameterLabel(labels ...string) ParameterPart { return ParameterPart{kind:
 func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
 // ParameterDate, ParameterTimestamp, ParameterTime, ParameterTimetz, ParameterInterval,
 // ParameterNumeric, ParameterLine, ParameterCircle, ParameterPath, ParameterPolygon, ParameterJson,
-// ParameterUuid, ParameterNetwork, ParameterMacaddr, ParameterRange and ParameterMultirange model
-// what pgx sends and what PostgreSQL's receive/input functions accept or refuse.
+// ParameterUuid, ParameterNetwork, ParameterMacaddr, ParameterBits, ParameterRange and
+// ParameterMultirange model what pgx sends and what PostgreSQL's receive/input functions accept or
+// refuse.
 func ParameterDate() ParameterPart { return ParameterPart{kind: 'D'} }
 func ParameterTimestamp(discardZone bool) ParameterPart { return ParameterPart{kind: 'T', flag: discardZone} }
 func ParameterTime() ParameterPart { return ParameterPart{kind: 'M'} }
@@ -3735,6 +3745,7 @@ func ParameterJson(jsonb bool) ParameterPart { return ParameterPart{kind: 'J', f
 func ParameterUuid() ParameterPart { return ParameterPart{kind: 'U'} }
 func ParameterNetwork(cidr bool) ParameterPart { return ParameterPart{kind: 'W', flag: cidr} }
 func ParameterMacaddr(eight bool) ParameterPart { return ParameterPart{kind: 'X', flag: eight} }
+func ParameterBits() ParameterPart { return ParameterPart{kind: 'B'} }
 func ParameterRange(subtype ParameterPart, compare string) ParameterPart {
   return ParameterPart{kind: 'R', parts: []ParameterPart{subtype}, compare: compare}
 }
@@ -3814,7 +3825,7 @@ func parameterPlain(native reflect.Value) bool {
 // dimensions only above parts that are not.
 func (p ParameterPart) slices() bool {
   switch p.kind {
-  case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'R': return false
+  case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'B', 'R': return false
   case 'c', 'd': return p.parts[0].slices()
   }
   return true
@@ -4021,146 +4032,6 @@ func parameterUuidRefusal(text string) string {
   if refused || at != len(text) { return "invalid input syntax for type uuid: \\"" + text + "\\"" }
   return ""
 }
-func parameterNetworkRefusal(text string, cidr bool) string {
-  invalid := func() string {
-    kind := "inet"
-    if cidr { kind = "cidr" }
-    return "invalid input syntax for type " + kind + ": \\"" + text + "\\""
-  }
-  if text == "" { return invalid() }
-  slash := strings.IndexByte(text, '/')
-  if slash >= 0 && strings.IndexByte(text[slash+1:], '/') >= 0 { return invalid() }
-  addrPart := text
-  if slash >= 0 { addrPart = text[:slash] }
-  family := 4
-  if strings.IndexByte(text, ':') >= 0 { family = 6 }
-  prefix := 32
-  if family == 6 { prefix = 128 }
-  if slash >= 0 {
-    mask := text[slash+1:]
-    if mask == "" || (family == 6 && len(mask) > 1 && mask[0] == '0') { return invalid() }
-    p := 0
-    for i := 0; i < len(mask); i++ {
-      if mask[i] < '0' || mask[i] > '9' { return invalid() }
-      p = p*10 + int(mask[i]-'0')
-      if p > 128 { return invalid() }
-    }
-    if (family == 4 && p > 32) || (family == 6 && p > 128) { return invalid() }
-    prefix = p
-  }
-  var words []int
-  if family == 4 {
-    var octets []int
-    if cidr && len(addrPart) > 2 && addrPart[0] == '0' && (addrPart[1] == 'x' || addrPart[1] == 'X') {
-      hex := addrPart[2:]
-      if len(hex) > 8 { return invalid() }
-      for i := 0; i < len(hex); i += 2 {
-        end := i + 2
-        pad := ""
-        if end > len(hex) { end = len(hex); pad = "0" }
-        v, err := strconv.ParseInt(hex[i:end]+pad, 16, 32)
-        if err != nil { return invalid() }
-        octets = append(octets, int(v))
-      }
-    } else {
-      parts := strings.Split(addrPart, ".")
-      if len(parts) == 0 || len(parts) > 4 { return invalid() }
-      for i, part := range parts {
-        if part == "" {
-          if !cidr && i == len(parts)-1 && len(parts) > 1 && slash >= 0 { break }
-          return invalid()
-        }
-        n := 0
-        for j := 0; j < len(part); j++ {
-          if part[j] < '0' || part[j] > '9' { return invalid() }
-          n = n*10 + int(part[j]-'0')
-          if n > 255 { return invalid() }
-        }
-        octets = append(octets, n)
-      }
-    }
-    if len(octets) == 0 { return invalid() }
-    count := len(octets)
-    if slash < 0 {
-      if cidr {
-        switch {
-        case octets[0] >= 240: prefix = 32
-        case octets[0] >= 224: prefix = 8
-        case octets[0] >= 192: prefix = 24
-        case octets[0] >= 128: prefix = 16
-        default: prefix = 8
-        }
-        if prefix < count*8 { prefix = count * 8 }
-        if prefix == 8 && octets[0] == 224 { prefix = 4 }
-      } else if count != 4 { return invalid() }
-    } else if !cidr && prefix/8 > count { return invalid() }
-    for len(octets) < 4 { octets = append(octets, 0) }
-    words = []int{octets[0]*256 + octets[1], octets[2]*256 + octets[3]}
-  } else {
-    compression, index := -1, 0
-    if strings.HasPrefix(addrPart, ":") {
-      if !strings.HasPrefix(addrPart, "::") { return invalid() }
-      compression, index = 0, 2
-    }
-    for index < len(addrPart) {
-      stop := strings.IndexByte(addrPart[index:], ':')
-      if stop < 0 { stop = len(addrPart) } else { stop += index }
-      seg := addrPart[index:stop]
-      if strings.IndexByte(seg, '.') >= 0 {
-        if stop != len(addrPart) || len(words) > 6 { return invalid() }
-        parts := strings.Split(seg, ".")
-        if len(parts) > 4 { return invalid() }
-        var octets []int
-        for i, p := range parts {
-          if p == "" {
-            if i == len(parts)-1 && slash >= 0 && len(octets) < 4 { octets = append(octets, 0); break }
-            return invalid()
-          }
-          if len(p) > 1 && p[0] == '0' { return invalid() }
-          n := 0
-          for j := 0; j < len(p); j++ {
-            if p[j] < '0' || p[j] > '9' { return invalid() }
-            n = n*10 + int(p[j]-'0')
-            if n > 255 { return invalid() }
-          }
-          octets = append(octets, n)
-        }
-        for len(octets) < 4 { octets = append(octets, 0) }
-        words = append(words, octets[0]*256+octets[1], octets[2]*256+octets[3])
-        break
-      }
-      if len(seg) == 0 || len(seg) > 4 || len(words) == 8 { return invalid() }
-      v, err := strconv.ParseInt(seg, 16, 32)
-      if err != nil { return invalid() }
-      words = append(words, int(v))
-      index = stop
-      if index < len(addrPart) {
-        index++
-        if index == len(addrPart) { return invalid() }
-        if addrPart[index] == ':' {
-          if compression >= 0 { return invalid() }
-          compression = len(words)
-          index++
-        }
-      }
-    }
-    if compression >= 0 {
-      if len(words) >= 8 { return invalid() }
-      zeros := make([]int, 8-len(words))
-      words = append(words[:compression], append(zeros, words[compression:]...)...)
-    } else if len(words) != 8 { return invalid() }
-  }
-  if cidr {
-    rem := prefix
-    for _, w := range words {
-      keep := rem
-      if keep > 16 { keep = 16 }
-      rem -= keep
-      if keep < 16 && (w&((1<<(16-keep))-1)) != 0 { return "invalid cidr value: \\"" + text + "\\"" }
-    }
-  }
-  return ""
-}
 // The error the server raises reading the part, true where that is decided.
 func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.Settings) (error, bool) {
   native, set := parameterValue(value)
@@ -4336,12 +4207,12 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     if refused := parameterUuidRefusal(text); refused != "" { return pgsid.NewSQLError("22P02", refused), true }
     return nil, true
   case 'W':
-    if _, ok := rawVal.(netip.Prefix); ok { return nil, true }
+    // A cidr's address has no bits set past its prefix, which another package's prefix may have.
+    if prefix, ok := rawVal.(netip.Prefix); ok { return nil, !p.flag || prefix == prefix.Masked() }
     if _, ok := rawVal.(netip.Addr); ok { return nil, true }
     if valuer, ok := rawVal.(pgtype.NetipPrefixValuer); ok {
-      _, err := valuer.NetipPrefixValue()
-      if err == nil { return nil, true }
-      return nil, false
+      prefix, err := valuer.NetipPrefixValue()
+      return nil, err == nil && (!p.flag || prefix == prefix.Masked())
     }
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     text := native.String()
@@ -4351,15 +4222,24 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
       if code == "22021" && inContainer && !parameterTextWindow(text) { return nil, false }
       return pgsid.NewSQLError(code, message), true
     }
-    if refused := parameterNetworkRefusal(text, p.flag); refused != "" { return pgsid.NewSQLError("22P02", refused), true }
-    return nil, true
+    var refused error
+    if p.flag { _, refused = pgsid.ParseCidr(text) } else { _, refused = pgsid.ParseInet(text) }
+    return refused, true
   case 'X':
+    if _, ok := rawVal.(pgsid.Macaddr); ok { return nil, true }
+    if _, ok := rawVal.(pgsid.Macaddr8); ok { return nil, p.flag }
     if addr, ok := rawVal.(net.HardwareAddr); ok {
       if len(addr) == 6 || (p.flag && len(addr) == 8) { return nil, true }
       return nil, false
     }
     if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     if addr, err := net.ParseMAC(native.String()); err == nil && (len(addr) == 6 || (p.flag && len(addr) == 8)) { return nil, true }
+    return nil, false
+  case 'B':
+    if valuer, ok := rawVal.(pgtype.BitsValuer); ok {
+      v, err := valuer.BitsValue()
+      if err == nil && v.Valid && len(v.Bytes) == (int(v.Len)+7)/8 { return nil, true }
+    }
     return nil, false
   case 'R':
     valuer, ok := rawVal.(pgtype.RangeValuer)
@@ -5466,18 +5346,11 @@ func checkRustTimestamptz[T any](field checkOptional[T]) checkruntime.Timestampt
   }
   return checkruntime.TimestamptzUnresolved(2)
 }
-func checkRustBit[T any](field checkOptional[T]) (checkruntime.BitValue, bool) {
-  if !field.set { return checkruntime.BitUnknown(), true }
-  value := checkInputText(field)
-  if !value.Certain { return checkruntime.BitUnresolved(2), true }
-  if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.BitValue{Kind: checkruntime.BitValueError, Error: state}, true
-    }
-    return checkruntime.BitValue{}, false
-  }
-  if !value.Value.Valid { return checkruntime.BitNull(), true }
-  return checkruntime.MakeBitValue(value.Value.Value), true
+func checkRustBit[T any](field checkOptional[T]) checkruntime.BitValue {
+  if !field.set { return checkruntime.BitUnknown() }
+  if field.null { return checkruntime.BitNull() }
+  if value, ok := any(field.value).(checkruntime.BitValue); ok { return value }
+  return checkruntime.BitUnresolved(2)
 }
 func checkRustBytea[T any](field checkOptional[T]) checkruntime.ByteaValue {
   if !field.set { return checkruntime.ByteaUnknown() }
@@ -5489,18 +5362,11 @@ func checkRustBytea[T any](field checkOptional[T]) checkruntime.ByteaValue {
   if bytes, ok := raw.([]byte); ok { return pgsid.WrapBytea(bytes) }
   return checkruntime.ByteaUnresolved(2)
 }
-func checkRustNetwork[T any](field checkOptional[T]) (checkruntime.NetworkValue, bool) {
-  if !field.set { return checkruntime.NetworkUnknown(), true }
-  value := checkInputText(field)
-  if !value.Certain { return checkruntime.NetworkUnresolved(2), true }
-  if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.NetworkValue{Kind: checkruntime.NetworkValueError, Error: state}, true
-    }
-    return checkruntime.NetworkValue{}, false
-  }
-  if !value.Value.Valid { return checkruntime.NetworkNull(), true }
-  return checkruntime.MakeNetworkValue(value.Value.Value), true
+func checkRustNetwork[T any](field checkOptional[T]) checkruntime.NetworkValue {
+  if !field.set { return checkruntime.NetworkUnknown() }
+  if field.null { return checkruntime.NetworkNull() }
+  if value, ok := any(field.value).(checkruntime.NetworkValue); ok { return value }
+  return checkruntime.NetworkUnresolved(2)
 }
 func checkRustUuid[T any](field checkOptional[T]) checkruntime.UuidValue {
   if !field.set { return checkruntime.UuidUnknown() }
@@ -5510,31 +5376,17 @@ func checkRustUuid[T any](field checkOptional[T]) checkruntime.UuidValue {
   }
   return checkruntime.UuidUnresolved(2)
 }
-func checkRustMacaddr[T any](field checkOptional[T]) (checkruntime.MacaddrValue, bool) {
-  if !field.set { return checkruntime.MacaddrUnknown(), true }
-  value := checkInputText(field)
-  if !value.Certain { return checkruntime.MacaddrUnresolved(2), true }
-  if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.MacaddrValue{Kind: checkruntime.MacaddrValueError, Error: state}, true
-    }
-    return checkruntime.MacaddrValue{}, false
-  }
-  if !value.Value.Valid { return checkruntime.MacaddrNull(), true }
-  return checkruntime.MakeMacaddrValue(value.Value.Value), true
+func checkRustMacaddr[T any](field checkOptional[T]) checkruntime.MacaddrValue {
+  if !field.set { return checkruntime.MacaddrUnknown() }
+  if field.null { return checkruntime.MacaddrNull() }
+  if value, ok := any(field.value).(checkruntime.MacaddrValue); ok { return value }
+  return checkruntime.MacaddrUnresolved(2)
 }
-func checkRustMacaddr8[T any](field checkOptional[T]) (checkruntime.Macaddr8Value, bool) {
-  if !field.set { return checkruntime.Macaddr8Unknown(), true }
-  value := checkInputText(field)
-  if !value.Certain { return checkruntime.Macaddr8Unresolved(2), true }
-  if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.Macaddr8Value{Kind: checkruntime.Macaddr8ValueError, Error: state}, true
-    }
-    return checkruntime.Macaddr8Value{}, false
-  }
-  if !value.Value.Valid { return checkruntime.Macaddr8Null(), true }
-  return checkruntime.MakeMacaddr8Value(value.Value.Value), true
+func checkRustMacaddr8[T any](field checkOptional[T]) checkruntime.Macaddr8Value {
+  if !field.set { return checkruntime.Macaddr8Unknown() }
+  if field.null { return checkruntime.Macaddr8Null() }
+  if value, ok := any(field.value).(checkruntime.Macaddr8Value); ok { return value }
+  return checkruntime.Macaddr8Unresolved(2)
 }
 func checkRustFloat4[T any](field checkOptional[T]) (checkruntime.Float4Value, bool) {
   if !field.set { return checkruntime.Float4Unknown(), true }

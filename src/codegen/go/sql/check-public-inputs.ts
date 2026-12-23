@@ -23,7 +23,6 @@ const goMalformableAdapters: ReadonlySet<string> = new Set([
   'checkRustConverted',
   'checkRustArray',
   'checkRustArrayNullness',
-  'checkRustBit',
   'checkRustBool',
   'checkRustComposite',
   'checkRustCompositeArray',
@@ -36,11 +35,8 @@ const goMalformableAdapters: ReadonlySet<string> = new Set([
   'checkRustJson',
   'checkRustJsonb',
   'checkRustJsonpath',
-  'checkRustMacaddr',
-  'checkRustMacaddr8',
   'checkRustMultirange',
   'checkRustName',
-  'checkRustNetwork',
   'checkRustRange',
   'checkRustRefcursor',
   'checkRustSnapshot',
@@ -357,6 +353,36 @@ func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
     values: ['UUID'],
     dependencies: [],
     source: `func checkPublicUuid(value pgsid.UUID) checkruntime.UuidValue { return pgsid.WrapUUID(value) }`,
+  },
+  checkPublicInet: {
+    values: ['Inet'],
+    dependencies: [],
+    source: `func checkPublicInet(value pgsid.Inet) checkruntime.NetworkValue { return pgsid.WrapInet(value) }`,
+  },
+  checkPublicCidr: {
+    values: ['Cidr'],
+    dependencies: [],
+    source: `func checkPublicCidr(value pgsid.Cidr) checkruntime.NetworkValue { return pgsid.WrapCidr(value) }`,
+  },
+  checkPublicMacaddr: {
+    values: ['Macaddr'],
+    dependencies: [],
+    source: `func checkPublicMacaddr(value pgsid.Macaddr) checkruntime.MacaddrValue { return pgsid.WrapMacaddr(value) }`,
+  },
+  checkPublicMacaddr8: {
+    values: ['Macaddr8'],
+    dependencies: [],
+    source: `func checkPublicMacaddr8(value pgsid.Macaddr8) checkruntime.Macaddr8Value { return pgsid.WrapMacaddr8(value) }`,
+  },
+  checkPublicBit: {
+    values: ['Bit'],
+    dependencies: [],
+    source: `func checkPublicBit(value pgsid.Bit) checkruntime.BitValue { return pgsid.WrapBit(value) }`,
+  },
+  checkPublicVarbit: {
+    values: ['Varbit'],
+    dependencies: [],
+    source: `func checkPublicVarbit(value pgsid.Varbit) checkruntime.BitValue { return pgsid.WrapVarbit(value) }`,
   },
   checkPublicNumeric: {
     values: ['Numeric'],
@@ -818,7 +844,42 @@ const ownTypeFamilies: Readonly<
     type: { package: 'pgsid', name: 'UUID' },
     input: { callable: 'uuid_from_text', args: [], module: 'runtime' },
   },
+  'pg_catalog.inet': {
+    type: { package: 'pgsid', name: 'Inet' },
+    input: { callable: 'network_from_text', args: [], module: 'runtime' },
+  },
+  'pg_catalog.cidr': {
+    type: { package: 'pgsid', name: 'Cidr' },
+    input: { callable: 'cidr_from_text', args: [], module: 'runtime' },
+  },
+  MacaddrValue: {
+    type: { package: 'pgsid', name: 'Macaddr' },
+    input: { callable: 'macaddr_from_text', args: [], module: 'runtime' },
+  },
+  Macaddr8Value: {
+    type: { package: 'pgsid', name: 'Macaddr8' },
+    input: { callable: 'macaddr8_from_text', args: [], module: 'runtime' },
+  },
+  'pg_catalog."bit"': {
+    type: { package: 'pgsid', name: 'Bit' },
+    input: { callable: 'bit_from_text', args: [], module: 'runtime' },
+  },
+  'pg_catalog.varbit': {
+    type: { package: 'pgsid', name: 'Varbit' },
+    input: { callable: 'bit_from_text', args: [], module: 'runtime' },
+  },
   InternalCharValue: { type: { package: null, name: 'string' }, input: null },
+}
+
+// A family by the evaluator's value type, or by its own type where two types share a value type.
+export const goCheckFamily = (runtimeType: string, type: string | undefined): string =>
+  type !== undefined && Object.hasOwn(ownTypeFamilies, type) ? type : runtimeType
+
+const sharedValueTypes: Readonly<Record<number, string>> = {
+  650: 'pg_catalog.cidr',
+  869: 'pg_catalog.inet',
+  1560: 'pg_catalog."bit"',
+  1562: 'pg_catalog.varbit',
 }
 
 // Whether a Go type is the one named, as pgsid writes it or a type mapping spells it.
@@ -833,8 +894,8 @@ const isGoType = (type: GoExpression, named: { package: 'pgsid' | null; name: st
 
 // Whether the values of a family come in a Go type other than the one its converter is written
 // for, as a type mapping makes them.
-export const goCheckMappedFamily = (runtimeType: string, publicBase: GoExpression): boolean => {
-  const family = ownTypeFamilies[runtimeType]
+export const goCheckMappedFamily = (familyName: string, publicBase: GoExpression): boolean => {
+  const family = ownTypeFamilies[familyName]
   return family !== undefined && !isGoType(publicBase, family.type)
 }
 
@@ -1008,7 +1069,11 @@ export function goCheckPublicConversion(
   // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
   // the type's input reads; how it sends any other type depends on the codecs the application
   // registers, so the evaluator does not read it.
-  const family = ownTypeFamilies[runtimeType]
+  const shared = goCheckFamily(
+    runtimeType,
+    baseOid === undefined ? undefined : sharedValueTypes[baseOid],
+  )
+  const family = ownTypeFamilies[shared]
   const oid = runtimeType === 'OidValue' && baseType === undefined
   if (
     (family && !isGoType(publicBase, family.type)) ||
@@ -1071,6 +1136,14 @@ export function goCheckPublicConversion(
       return named('checkPublicXid8')
     case 'UuidValue':
       return named('checkPublicUuid')
+    case 'NetworkValue':
+      return named(shared === 'pg_catalog.cidr' ? 'checkPublicCidr' : 'checkPublicInet')
+    case 'MacaddrValue':
+      return named('checkPublicMacaddr')
+    case 'Macaddr8Value':
+      return named('checkPublicMacaddr8')
+    case 'BitValue':
+      return named(shared === 'pg_catalog.varbit' ? 'checkPublicVarbit' : 'checkPublicBit')
     case 'NumericValue':
       return named('checkPublicNumeric')
     case 'InternalCharValue':

@@ -82,6 +82,17 @@ export interface TypescriptExpressionArtifacts {
 // The runtime package's reader of a setting as the evaluator takes it.
 const typescriptSettingArgument = (name: SettingName): string => `${camelCase(name)}Argument`
 
+// A payload's type where it is an object of the evaluator's, which the codec tells.
+const objectPayload = (name: string): { name: string; payload: ts.TypeNode } => ({
+  name,
+  payload: factory.createIndexedAccessTypeNode(
+    factory.createTypeReferenceNode('Parameters', [
+      factory.createTypeQueryNode(factory.createIdentifier(`unwrap${name}`)),
+    ]),
+    factory.createLiteralTypeNode(factory.createNumericLiteral(0)),
+  ),
+})
+
 // The names a payload type's codec goes by, and its payload's TypeScript type.
 const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNode }>> = {
   'pg_catalog.date': {
@@ -96,16 +107,13 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
     name: 'Timestamptz',
     payload: factory.createKeywordTypeNode(ts.SyntaxKind.BigIntKeyword),
   },
-  // The three counts, an object of the evaluator's, whose type the codec tells.
-  'pg_catalog."interval"': {
-    name: 'Interval',
-    payload: factory.createIndexedAccessTypeNode(
-      factory.createTypeReferenceNode('Parameters', [
-        factory.createTypeQueryNode(factory.createIdentifier('unwrapInterval')),
-      ]),
-      factory.createLiteralTypeNode(factory.createNumericLiteral(0)),
-    ),
-  },
+  'pg_catalog."interval"': objectPayload('Interval'),
+  'pg_catalog.inet': objectPayload('Inet'),
+  'pg_catalog.cidr': objectPayload('Cidr'),
+  'pg_catalog.macaddr': objectPayload('Macaddr'),
+  'pg_catalog.macaddr8': objectPayload('Macaddr8'),
+  'pg_catalog."bit"': objectPayload('Bit'),
+  'pg_catalog.varbit': objectPayload('Varbit'),
 }
 
 function typescriptParameterInputFact(

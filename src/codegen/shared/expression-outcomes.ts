@@ -1902,6 +1902,12 @@ export function evaluatorFunctionOutcome(
 
 // 22008, datetime_field_overflow, as the evaluator holds a SQLSTATE.
 const payloadRefusal = Number.parseInt('22008', 36)
+// The payload types that hold a value their input refuses.
+const payloadsRefused: ReadonlySet<string> = new Set([
+  'pg_catalog.date',
+  'pg_catalog."timestamp"',
+  'pg_catalog.timestamptz',
+])
 
 export interface TextParameterInputFact {
   readonly nullable: boolean
@@ -2000,14 +2006,14 @@ export class ExpressionModuleOutcomeAnalyzer {
       if (param.canInputConversion) inputConversion = true
       if (param.canInputUnsupported) inputUnsupported = true
       if (param.payload !== undefined) {
-        // A value the server holds and its input refuses is handed over as that failure; interval
-        // input refuses none.
+        // A date or a timestamp the server holds and its input refuses is handed over as that
+        // failure; the input of the other types refuses no value of theirs.
         receivedByInput.set(
           inputName,
           this.analyzer.makeValueEnum(checkRustValueType(param.payload), {
             value: true,
             null: param.nullable,
-            errors: param.payload === 'pg_catalog."interval"' ? [] : [payloadRefusal],
+            errors: payloadsRefused.has(param.payload) ? [payloadRefusal] : [],
           }),
         )
         continue

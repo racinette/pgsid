@@ -14,6 +14,7 @@ mod geometry;
 mod identifiers;
 mod interval;
 mod json;
+mod macaddr;
 mod network;
 mod range;
 mod settings;
@@ -29,7 +30,7 @@ mod version;
 #[doc(hidden)]
 pub mod wrap;
 
-pub use bits::BitString;
+pub use bits::{Bit, Varbit};
 pub use check::{domain_checks_decided, validate_checks, validate_domain_checks, validate_routed_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, DomainRejection, SqlError};
 pub use client::{AsClient, Client, Resolved, ToStatement, Transact, TypeCache};
 pub use clock::{Time, TimeFields, Timetz, TimetzFields};
@@ -43,7 +44,8 @@ pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, Oid, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Xid, Xid8};
 pub use interval::{Interval, IntervalFields, IntervalParts};
 pub use json::Json;
-pub use network::{Cidr, Inet, Macaddr, Macaddr8};
+pub use macaddr::{Macaddr, Macaddr8};
+pub use network::{Cidr, Inet};
 pub use range::{Multirange, Range};
 pub use settings::{ArrayNulls, ByteaOutput, ClientEncoding, DateStyle, DateStyleFormat, DateStyleOrder, DefaultCollation, DefaultCtype, ExtraFloatDigits, IdentifierInput, IntervalStyle, LongBits, MathLibrary, MaxIdentifierBytes, MoneyFractionDigits, MoneyLocale, NativeByteOrder, NumericLocale, QuoteAllIdentifiers, RegexCharacterProfile, ServerEncoding, SettingError, Settings, TimeLocale, TimeZone, TimeZoneAbbreviations, Trigonometry, XmlBinary, XmlOption, XpathPowerOfTenBits, XpathRecursionLimit};
 pub use std::ops::Bound;

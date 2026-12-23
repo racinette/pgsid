@@ -13,7 +13,7 @@ fn array_fixture_element(kind:i32)->ArrayElement {
  if kind==11 {return array_element_from_json(make_json_value("{\"a\": [1, 2]} "));};
  if kind==12 {return array_element_from_jsonb(make_jsonb_value("{\"a\": [1,2]}"));};
  if kind==13 {return array_element_from_network(make_network_value("2001:db8::1/64"));};
- if kind==14 {return array_element_from_bit(make_bit_value("101001"));};
+ if kind==14 {return array_element_from_bit(bit_from_literal("101001"));};
  if kind==15 {return array_element_from_bytea(make_bytea_value("0001ff"));};
  if kind==16 {return array_element_from_macaddr(make_macaddr_value("08:00:2b:01:02:03"));};
  if kind==17 {return array_element_from_macaddr8(make_macaddr8_value("08:00:2b:01:02:03:04:05"));};

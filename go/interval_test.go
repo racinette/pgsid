@@ -106,9 +106,7 @@ func TestIntervalTextIsReadInTheISOFormAlone(t *testing.T) {
 	if value := pgsid.MustParseInterval("PT0x1.23456789abcdefS"); !value.IsIdentical(pgsid.IntervalOf(0, 0, 1137778)) {
 		t.Errorf("a long hexadecimal number reads as %s", value)
 	}
-	if _, err := pgsid.ParseInterval("PT1e-310S"); err == nil {
-		t.Error("a number below the normal doubles is read")
-	}
+	mustBeUnanswered(t, "interval", func() { pgsid.ParseInterval("PT1e-310S") })
 }
 
 func TestIntervalFieldsHaveTheSignOfTheirCount(t *testing.T) {

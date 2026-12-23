@@ -227,13 +227,14 @@ describe('Rust CHECK bit and varbit values', () => {
       record(name, { ...base, [column]: input(null) }, { kind: 'Null' })
     }
     const error: Input = { kind: 'Error', value: { state: parseInt('22012', 36) } }
+    const refused: Input = { kind: 'Error', value: { state: parseInt('22P02', 36) } }
     const other: Input = { kind: 'Error', value: { state: parseInt('22003', 36) } }
     for (const name of ['fixed_equal', 'direct_bitcmp', 'fixed_length', 'default', 'reused']) {
       record(name, { ...base, a: { kind: 'Unknown' } }, { kind: 'Unknown' })
       record(name, { ...base, a: error }, error as Outcome)
-      // A malformed payload is not a bit string the evaluator reads, so it is not database state.
-      for (const invalid of ['2', 'b001', 'x0f', ' 001', '001 ', '０１', '0\0'])
-        record(name, { ...base, a: input(invalid) }, { kind: 'Unimplemented' })
+      // A text is read as bit input reads it.
+      for (const invalid of ['2', ' 001', '001 ', '０１', '0\0'])
+        record(name, { ...base, a: input(invalid) }, refused as Outcome)
     }
     record('fixed_equal', { ...base, a: error, b: other }, error as Outcome)
     for (const a of [{ kind: 'Unknown' }, { kind: 'Null' }] as Input[])

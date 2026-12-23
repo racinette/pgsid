@@ -584,9 +584,12 @@ describe("the packages' state", () => {
       if (names.length) typescript[path.slice(sources.length + 1)] = names
     }
     expect(typescript).toEqual({
+      'bits.ts': ['bitPayloadOf', 'bitMade', 'varbitPayloadOf', 'varbitMade'],
       'date.ts': ['payloadOf', 'made'],
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
       'interval.ts': ['payloadOf', 'made'],
+      'macaddr.ts': ['macaddrPayloadOf', 'macaddrMade', 'macaddr8PayloadOf', 'macaddr8Made'],
+      'network.ts': ['inetPayloadOf', 'inetMade', 'cidrPayloadOf', 'cidrMade'],
       'numeric.ts': ['payloadOf', 'received', 'made'],
       'time.ts': ['payloadOf', 'made'],
       'timestamp.ts': ['payloadOf', 'made'],

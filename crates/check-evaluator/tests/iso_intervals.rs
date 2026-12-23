@@ -244,7 +244,6 @@ fn text_of_another_form_is_refused() {
         "P1Y,2M",
         "P1e999Y",
         "P1e-999Y",
-        "P1e-310Y",
         "P0x0ep-9999Y",
         "P1é",
         "é",
@@ -282,6 +281,14 @@ fn text_of_another_form_is_refused() {
     }
     for text in ["P178956971Y", "P178956970Y8M"] {
         assert_eq!(read(interval_from_iso_text(text)), out_of_range(), "{text}");
+    }
+}
+
+// Only some C libraries read a number below the normal doubles.
+#[test]
+fn a_number_below_the_normal_doubles_is_left_to_the_server() {
+    for text in ["P1e-310Y", "PT-1e-310S"] {
+        assert!(interval_from_iso_text(text) == IntervalValue::Unknown, "{text}");
     }
 }
 

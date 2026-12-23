@@ -8,8 +8,7 @@ another version, and generated code compiles against no other version. What a
 project declares itself is generated into a package of its own beside the
 schema, or beside the query support package when no schema is generated: the
 error type of each SQLSTATE an expression names, each expression's set of
-failures, and, without a schema output, the enums and composites its files
-name.
+failures, and, without a schema output, the enums and composites its files name.
 
 ## Dates and times of day
 
@@ -31,9 +30,8 @@ the same in every target. A Go time is given back except where none is the same:
 for an infinity and for 24:00:00. pgx moves dates and times in its binary format
 and a time with time zone as its text; pgx has no codec for that type, so a
 connection the generated queries prepared or registered is given one, which its
-arrays and the composites that hold one need.
-Scanning a NULL goes through the null wrapper, and a CHECK reads the counts with
-no text between.
+arrays and composites holding one need. Scanning a NULL goes through the null
+wrapper, and a CHECK reads the counts with no text between.
 
 ## Timestamps
 
@@ -45,9 +43,9 @@ timestamp is made from its seven fields, which it gives back, or from what a Go
 time reads in its own location. An instant has no fields, since they would need
 a time zone it does not hold; it is made from a Go time, whatever its location,
 or from the microseconds since the Unix epoch, which it gives back as a numeric,
-because the last three decades of the range do not fit 64 bits. A Go time is
-given back in UTC, and none for an infinity. What the server refuses is returned
-as its error, a Go time far outside the range among it, never wrapped.
+since the range does not fit 64 bits. A Go time is given back in UTC, and none
+for an infinity. What the server refuses is returned as its error, a Go time far
+outside the range among it, never wrapped.
 
 Both are parsed from the ISO 8601 text they print, an instant's with an offset.
 Any other text the server takes for an instant is read by a function that takes
@@ -83,6 +81,26 @@ and JSON use; the other styles are refused rather than misread. A NULL needs the
 null wrapper around a value of any of these types; scanning one into the value
 itself is an error.
 
+## Network addresses and bit strings
+
+An inet, a cidr, the two MAC addresses, a bit and a varbit are structs with
+unexported fields. The zero inet and cidr are 0.0.0.0/0, the zero MAC address
+is all zeros and the zero bit string is empty. Each is parsed from text as the
+server's input reads it, or made from its parts: bytes, a standard library
+address or prefix, booleans. What the server refuses is returned as an error
+with its SQLSTATE and message, and an address with a zone, which an inet does
+not hold, as an error of its own; a form of each panics instead. An inet
+converts to the network a cidr holds, losing the bits right of its prefix, and
+a cidr to an inet. A bit string carries no column length, which the server
+applies when it is written.
+
+`==` gives the server's equality for the addresses and does not compile on bit
+strings, which have a method for it. A method gives the server's order:
+addresses by family, then the bits both prefixes cover, prefix length and
+address; bit strings by their bits, then length. The canonical text is the JSON
+and the key, where a cidr takes an inet's. pgx moves them all in binary without
+registration, and as text over the simple protocol.
+
 ## Geometric shapes
 
 Points, lines, segments, boxes, paths, polygons and circles are structs of
@@ -93,8 +111,8 @@ in binary, and over the simple protocol as the text pgx writes for them.
 
 ## Text values
 
-Types whose public value is the server's text, such as network addresses, text
-search queries, ACL items and log sequence numbers, are strings. A text search vector
+Types whose public value is the server's text, such as text search queries, ACL
+items and log sequence numbers, are strings. A text search vector
 is a string type of its own, since pgx reads that type in binary, which only
 its own value takes: the text is rendered from it, and parsed back to be sent.
 
@@ -116,19 +134,18 @@ NUL, or a character the server's encoding has no byte for. Without a collation
 of its own a value has the database's default, with those of its parts the
 settings give. A name's is C, and a name past the server's limit on an
 identifier is cut as the server cuts it, at the end of a character; it panics
-where that limit is not known and matters, and where a SQL_ASCII server cuts
+where that limit matters and is not known, and where a SQL_ASCII server cuts
 within a character. `==` does not compile on these types.
 
-A row's string says nothing of its column's collation, so a schema's package
-has a function for each text column of a table or view, each column of a domain
-over text and each array of either, giving the collation the catalog gives it,
-to be passed with the string. The database's default is given as the default
-itself, never as what it was in the database the migrations ran in; a value
-made with it takes its parts from the settings, as one given no collation does.
-C and POSIX are given whole, and any other collation by its name and whether it
-is deterministic, without the parts not implemented here, with its schema in
-the name where that is not the catalog's own. A composite column has none: each
-of its text fields has the collation its type declares, or the default.
+A row's string says nothing of its column's collation, so a schema's package has
+a function for each text column of a table or view, each column of a domain over
+text and each array of either, giving the collation the catalog gives it, to be
+passed with the string. The database's default is given as the default itself,
+never as what it was in the database the migrations ran in. C and POSIX are
+given whole, and any other collation by its name and whether it is
+deterministic, without the parts not implemented here, with its schema in the
+name where that is not the catalog's own. A composite column has none: each of
+its text fields has the collation its type declares, or the default.
 
 ## Native values and identifiers
 
@@ -147,32 +164,29 @@ null wrapper.
 
 A UUID is a struct around its sixteen bytes, in an unexported field, so `==`
 compares the bytes. It is parsed from text as the server's uuid input reads it,
-returning the server's SQLSTATE and message for text the server refuses, or
-made from a slice of exactly sixteen bytes, which it copies; a form of each
-panics instead. It gives back its bytes, its canonical text and its version,
-which a variant other than the standard one leaves absent, and generates
-random version 4 UUIDs and version 7 ones, whose leading bits are the Unix time
-in milliseconds followed by the fraction of the millisecond, kept increasing
-within one process. pgx moves it through its uuid codec, refusing to scan a
-NULL, which goes through the null wrapper; JSON writes and reads its canonical
-text as a string. A CHECK reads the bytes with no text between. Conversion to
-and from Google's uuid package lives in a module of its own, so the value
-package does not depend on it.
+returning the server's SQLSTATE and message for text the server refuses, or made
+from a slice of exactly sixteen bytes, which it copies; a form of each panics
+instead. It gives back its bytes, its canonical text and its version, which a
+variant other than the standard one leaves absent, and generates random version
+4 UUIDs and version 7 ones, whose leading bits are the Unix time in milliseconds
+followed by the fraction of the millisecond, kept increasing within one process.
+pgx moves it through its uuid codec, refusing to scan a NULL, which goes through
+the null wrapper; JSON writes and reads its canonical text as a string. A CHECK
+reads the bytes with no text between. Conversion to and from Google's uuid
+package lives in a module of its own.
 
 ## Numerics
 
 A numeric is an opaque value holding the number as the server stores it: every
 digit, its display scale, NaN and the two infinities; its zero value is `0`. It
-is made from text, which is read as numeric input reads it, so it accepts and
-refuses what the server does and keeps the scale written, from an integer of
-any size, or from a float as the server casts one, to fifteen significant
-digits. It reads back as numeric output writes it, and converts to the nearest
-float, or to a big integer, which a fraction, NaN and the infinities refuse
-rather than round. Its arithmetic, rounding, truncation and sign are
-PostgreSQL's own, taken from the CHECK evaluator, which the runtime module
-holds: a division keeps the scale the server chooses, and an operation the
-server refuses, such as a division by zero, returns the server's error with its
-SQLSTATE.
+is made from text, which is read as numeric input reads it, keeping the scale
+written, from an integer of any size, or from a float as the server casts one,
+to fifteen significant digits. It reads back as numeric output writes it, and
+converts to the nearest float, or to a big integer, which a fraction, NaN and
+the infinities refuse rather than round. Its arithmetic, rounding, truncation
+and sign are PostgreSQL's own, taken from the CHECK evaluator, which the runtime
+module holds. An operation the server refuses, such as a division by zero,
+returns the server's error with its SQLSTATE.
 
 `==` does not compile on numerics, since `1.5` and `1.50` are equal. Equality
 and order are methods that follow the server's, in which NaN equals itself and
@@ -200,9 +214,8 @@ with no ranges it is the empty multirange, and NULL needs the null wrapper, as
 for every value of the package.
 
 What is written is sent as written; the server canonicalizes it, so a discrete
-range reads back in its canonical bounds and a multirange as its merged,
-ordered ranges. An infinite value inside a bound is a value, distinct from an
-unbounded end.
+range reads back in its canonical bounds and a multirange as its merged, ordered
+ranges. An infinite value inside a bound is a value, not an unbounded end.
 
 pgx moves ranges and multiranges in its binary format for the built-in range
 types and for the user-defined ones its type registration loads. Over the
@@ -215,34 +228,31 @@ would drop the methods pgx moves the value with.
 
 ## JSON documents
 
-A json or jsonb value is a container of the document's text, generic over the
-Go type the document decodes into: the type generated from the JSON Schema the
+A json or jsonb value is a container of the document's text, generic over the Go
+type the document decodes into: the type generated from the JSON Schema the
 column or expression is bound to, or any value when none is. The text is the
 document as written or as the server sent it, so a json column reads back its
-exact spelling, and it is decoded only when its value is asked for. A
-document's value carries the column's schema check when runtime validation is
-on, and reading the value runs the check and the decoding together, reporting
-either failure with the query and column it came from. A document sent as a
-parameter is checked before the statement runs.
+exact spelling, and it is decoded only when its value is asked for. When runtime
+validation is on, reading the value runs the column's schema check and the
+decoding together, reporting either failure with the query and column it came
+from. A document sent as a parameter is checked before the statement runs.
 
-The JSON null document is the container's zero value and a value of its own;
-SQL NULL needs the null wrapper, and generated queries read a nullable document
-through a scan target of their own, which keeps the two apart. A document in an
-array or a composite is sent as written too. Building a document from a Go
-value encodes it without escaping HTML characters, and building one from text
-accepts only a single JSON document.
+The JSON null document is the container's zero value and a value of its own; SQL
+NULL needs the null wrapper, and generated queries read a nullable document
+through a scan target of their own, which keeps the two apart. Building a
+document from a Go value encodes it without escaping HTML characters, and
+building one from text accepts only a single JSON document.
 
 ## Arrays
 
-An array has the number of dimensions its column declares, one unless a
-mapping declares another, and is never read for it from the value. One
-declared count is a nested slice of that depth, whose elements lie in the null
-wrapper, since any element may be NULL. Several counts are a sealed
-interface over the element type, which the array of each declared count, a
-nested slice of that depth, implements; an array of any other count, or of
-other elements, is not a value of the interface, so the compiler refuses it.
-The interface is shared by every column and parameter that declares the same
-counts, so a value read from one query can be written by another.
+An array has the number of dimensions its column declares, one unless a mapping
+declares another, and is never read for it from the value. One declared count is
+a nested slice of that depth, whose elements lie in the null wrapper, since any
+element may be NULL. Several counts are a sealed interface over the element
+type, which the array of each declared count, a nested slice of that depth,
+implements; an array of any other count, or of other elements, is not a value of
+the interface, so the compiler refuses it. Every column and parameter that
+declares the same counts shares the interface.
 
 A value the server returns with a count its declaration does not allow fails
 the read, and the error names the setting that declares the counts. A
@@ -259,17 +269,18 @@ kinds, each a type of its own that a type assertion or unwrapping tells apart,
 and no type outside the package can be one: the SQL error the server raises,
 with its SQLSTATE and message, or a conversion failure, wrapping the error that
 refused the value. A value that cannot be computed here panics, naming the
-expression, the reason and the settings it waits on. A conversion fails as pgx would: a NULL where the analysis
-proves the value present, a text pgx cannot read into the value's type, an
-array whose number of dimensions its declaration does not allow, a ragged
-array parameter, or a parameter pgx cannot send. Both kinds are the runtime
-package's. An expression that can fail in only some of these ways returns an
-interface of the project's own package that only those failures satisfy: an
-error of one SQLSTATE is a type of that package, and a kind of the runtime
-package is held there in a type of the same name that embeds it and unwraps to
-it, since Go lets a package seal an interface over its own types only. A failure's fields are unexported and set only by
-its constructor, which panics on a value that would mean nothing, such as a
-SQLSTATE that is not five digits or capital letters.
+expression, the reason and the settings it waits on. A conversion fails as pgx
+would: a NULL where the analysis proves the value present, a text pgx cannot
+read into the value's type, an array whose number of dimensions its declaration
+does not allow, a ragged array parameter, or a parameter pgx cannot send. Both
+kinds are the runtime package's. An expression that can fail in only some of
+these ways returns an interface of the project's own package that only those
+failures satisfy: an error of one SQLSTATE is a type of that package, and a kind
+of the runtime package is held there in a type of the same name that embeds it
+and unwraps to it, since Go lets a package seal an interface over its own types
+only. A failure's fields are unexported and set only by its constructor, which
+panics on a value that would mean nothing, such as a SQLSTATE that is not five
+digits or capital letters.
 
 ## Null wrappers
 

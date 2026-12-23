@@ -2133,6 +2133,9 @@ func ParameterNetwork(cidr bool) ParameterPart {
 func ParameterMacaddr(eight bool) ParameterPart {
 	return ParameterPart{kind: 'X', flag: eight}
 }
+func ParameterBits() ParameterPart {
+	return ParameterPart{kind: 'B'}
+}
 func ParameterRange(subtype ParameterPart, compare string) ParameterPart {
 	return ParameterPart{kind: 'R', parts: []ParameterPart{subtype}, compare: compare}
 }
@@ -2214,7 +2217,7 @@ func parameterPlain(native reflect.Value) bool {
 }
 func (p ParameterPart) slices() bool {
 	switch p.kind {
-	case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'R':
+	case 't', 'e', 'r', 'D', 'T', 'M', 'Z', 'I', 'N', 'L', 'C', 'P', 'G', 'U', 'W', 'X', 'B', 'R':
 		return false
 	case 'c', 'd':
 		return p.parts[0].slices()
@@ -2486,235 +2489,6 @@ func parameterUuidRefusal(text string) string {
 	}
 	return ""
 }
-func parameterNetworkRefusal(text string, cidr bool) string {
-	invalid := func() string {
-		kind := "inet"
-		if cidr {
-			kind = "cidr"
-		}
-		return "invalid input syntax for type " + kind + ": \"" + text + "\""
-	}
-	if text == "" {
-		return invalid()
-	}
-	slash := strings.IndexByte(text, '/')
-	if slash >= 0 && strings.IndexByte(text[slash+1:], '/') >= 0 {
-		return invalid()
-	}
-	addrPart := text
-	if slash >= 0 {
-		addrPart = text[:slash]
-	}
-	family := 4
-	if strings.IndexByte(text, ':') >= 0 {
-		family = 6
-	}
-	prefix := 32
-	if family == 6 {
-		prefix = 128
-	}
-	if slash >= 0 {
-		mask := text[slash+1:]
-		if mask == "" || (family == 6 && len(mask) > 1 && mask[0] == '0') {
-			return invalid()
-		}
-		p := 0
-		for i := 0; i < len(mask); i++ {
-			if mask[i] < '0' || mask[i] > '9' {
-				return invalid()
-			}
-			p = p*10 + int(mask[i]-'0')
-			if p > 128 {
-				return invalid()
-			}
-		}
-		if (family == 4 && p > 32) || (family == 6 && p > 128) {
-			return invalid()
-		}
-		prefix = p
-	}
-	var words []int
-	if family == 4 {
-		var octets []int
-		if cidr && len(addrPart) > 2 && addrPart[0] == '0' && (addrPart[1] == 'x' || addrPart[1] == 'X') {
-			hex := addrPart[2:]
-			if len(hex) > 8 {
-				return invalid()
-			}
-			for i := 0; i < len(hex); i += 2 {
-				end := i + 2
-				pad := ""
-				if end > len(hex) {
-					end = len(hex)
-					pad = "0"
-				}
-				v, err := strconv.ParseInt(hex[i:end]+pad, 16, 32)
-				if err != nil {
-					return invalid()
-				}
-				octets = append(octets, int(v))
-			}
-		} else {
-			parts := strings.Split(addrPart, ".")
-			if len(parts) == 0 || len(parts) > 4 {
-				return invalid()
-			}
-			for i, part := range parts {
-				if part == "" {
-					if !cidr && i == len(parts)-1 && len(parts) > 1 && slash >= 0 {
-						break
-					}
-					return invalid()
-				}
-				n := 0
-				for j := 0; j < len(part); j++ {
-					if part[j] < '0' || part[j] > '9' {
-						return invalid()
-					}
-					n = n*10 + int(part[j]-'0')
-					if n > 255 {
-						return invalid()
-					}
-				}
-				octets = append(octets, n)
-			}
-		}
-		if len(octets) == 0 {
-			return invalid()
-		}
-		count := len(octets)
-		if slash < 0 {
-			if cidr {
-				switch {
-				case octets[0] >= 240:
-					prefix = 32
-				case octets[0] >= 224:
-					prefix = 8
-				case octets[0] >= 192:
-					prefix = 24
-				case octets[0] >= 128:
-					prefix = 16
-				default:
-					prefix = 8
-				}
-				if prefix < count*8 {
-					prefix = count * 8
-				}
-				if prefix == 8 && octets[0] == 224 {
-					prefix = 4
-				}
-			} else if count != 4 {
-				return invalid()
-			}
-		} else if !cidr && prefix/8 > count {
-			return invalid()
-		}
-		for len(octets) < 4 {
-			octets = append(octets, 0)
-		}
-		words = []int{octets[0]*256 + octets[1], octets[2]*256 + octets[3]}
-	} else {
-		compression, index := -1, 0
-		if strings.HasPrefix(addrPart, ":") {
-			if !strings.HasPrefix(addrPart, "::") {
-				return invalid()
-			}
-			compression, index = 0, 2
-		}
-		for index < len(addrPart) {
-			stop := strings.IndexByte(addrPart[index:], ':')
-			if stop < 0 {
-				stop = len(addrPart)
-			} else {
-				stop += index
-			}
-			seg := addrPart[index:stop]
-			if strings.IndexByte(seg, '.') >= 0 {
-				if stop != len(addrPart) || len(words) > 6 {
-					return invalid()
-				}
-				parts := strings.Split(seg, ".")
-				if len(parts) > 4 {
-					return invalid()
-				}
-				var octets []int
-				for i, p := range parts {
-					if p == "" {
-						if i == len(parts)-1 && slash >= 0 && len(octets) < 4 {
-							octets = append(octets, 0)
-							break
-						}
-						return invalid()
-					}
-					if len(p) > 1 && p[0] == '0' {
-						return invalid()
-					}
-					n := 0
-					for j := 0; j < len(p); j++ {
-						if p[j] < '0' || p[j] > '9' {
-							return invalid()
-						}
-						n = n*10 + int(p[j]-'0')
-						if n > 255 {
-							return invalid()
-						}
-					}
-					octets = append(octets, n)
-				}
-				for len(octets) < 4 {
-					octets = append(octets, 0)
-				}
-				words = append(words, octets[0]*256+octets[1], octets[2]*256+octets[3])
-				break
-			}
-			if len(seg) == 0 || len(seg) > 4 || len(words) == 8 {
-				return invalid()
-			}
-			v, err := strconv.ParseInt(seg, 16, 32)
-			if err != nil {
-				return invalid()
-			}
-			words = append(words, int(v))
-			index = stop
-			if index < len(addrPart) {
-				index++
-				if index == len(addrPart) {
-					return invalid()
-				}
-				if addrPart[index] == ':' {
-					if compression >= 0 {
-						return invalid()
-					}
-					compression = len(words)
-					index++
-				}
-			}
-		}
-		if compression >= 0 {
-			if len(words) >= 8 {
-				return invalid()
-			}
-			zeros := make([]int, 8-len(words))
-			words = append(words[:compression], append(zeros, words[compression:]...)...)
-		} else if len(words) != 8 {
-			return invalid()
-		}
-	}
-	if cidr {
-		rem := prefix
-		for _, w := range words {
-			keep := rem
-			if keep > 16 {
-				keep = 16
-			}
-			rem -= keep
-			if keep < 16 && (w&((1<<(16-keep))-1)) != 0 {
-				return "invalid cidr value: \"" + text + "\""
-			}
-		}
-	}
-	return ""
-}
 func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.Settings) (error, bool) {
 	native, set := parameterValue(value)
 	switch p.kind {
@@ -2979,18 +2753,15 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, true
 	case 'W':
-		if _, ok := rawVal.(netip.Prefix); ok {
-			return nil, true
+		if prefix, ok := rawVal.(netip.Prefix); ok {
+			return nil, !p.flag || prefix == prefix.Masked()
 		}
 		if _, ok := rawVal.(netip.Addr); ok {
 			return nil, true
 		}
 		if valuer, ok := rawVal.(pgtype.NetipPrefixValuer); ok {
-			_, err := valuer.NetipPrefixValue()
-			if err == nil {
-				return nil, true
-			}
-			return nil, false
+			prefix, err := valuer.NetipPrefixValue()
+			return nil, err == nil && (!p.flag || prefix == prefix.Masked())
 		}
 		if native.Kind() != reflect.String || !parameterPlain(native) {
 			return nil, false
@@ -3006,11 +2777,20 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 			}
 			return pgsid.NewSQLError(code, message), true
 		}
-		if refused := parameterNetworkRefusal(text, p.flag); refused != "" {
-			return pgsid.NewSQLError("22P02", refused), true
+		var refused error
+		if p.flag {
+			_, refused = pgsid.ParseCidr(text)
+		} else {
+			_, refused = pgsid.ParseInet(text)
 		}
-		return nil, true
+		return refused, true
 	case 'X':
+		if _, ok := rawVal.(pgsid.Macaddr); ok {
+			return nil, true
+		}
+		if _, ok := rawVal.(pgsid.Macaddr8); ok {
+			return nil, p.flag
+		}
 		if addr, ok := rawVal.(net.HardwareAddr); ok {
 			if len(addr) == 6 || (p.flag && len(addr) == 8) {
 				return nil, true
@@ -3022,6 +2802,14 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		if addr, err := net.ParseMAC(native.String()); err == nil && (len(addr) == 6 || (p.flag && len(addr) == 8)) {
 			return nil, true
+		}
+		return nil, false
+	case 'B':
+		if valuer, ok := rawVal.(pgtype.BitsValuer); ok {
+			v, err := valuer.BitsValue()
+			if err == nil && v.Valid && len(v.Bytes) == (int(v.Len)+7)/8 {
+				return nil, true
+			}
 		}
 		return nil, false
 	case 'R':

@@ -45,6 +45,12 @@ export type TypescriptScalarCodec =
   | 'Time'
   | 'Timetz'
   | 'Interval'
+  | 'Inet'
+  | 'Cidr'
+  | 'Macaddr'
+  | 'Macaddr8'
+  | 'Bit'
+  | 'Varbit'
   | 'Point'
   | 'Line'
   | 'Lseg'
@@ -77,6 +83,12 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Time: '_PgsidPg.Time',
   Timetz: '_PgsidPg.Timetz',
   Interval: '_PgsidPg.Interval',
+  Inet: '_PgsidPg.Inet',
+  Cidr: '_PgsidPg.Cidr',
+  Macaddr: '_PgsidPg.Macaddr',
+  Macaddr8: '_PgsidPg.Macaddr8',
+  Bit: '_PgsidPg.Bit',
+  Varbit: '_PgsidPg.Varbit',
   Point: point,
   Line: '{ readonly a: number; readonly b: number; readonly c: number }',
   Lseg: `{ readonly start: ${point}; readonly end: ${point} }`,
@@ -159,6 +171,13 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   timetz: 'Timetz',
   'time with time zone': 'Timetz',
   interval: 'Interval',
+  inet: 'Inet',
+  cidr: 'Cidr',
+  macaddr: 'Macaddr',
+  macaddr8: 'Macaddr8',
+  bit: 'Bit',
+  varbit: 'Varbit',
+  'bit varying': 'Varbit',
   point: 'Point',
   line: 'Line',
   lseg: 'Lseg',
@@ -168,12 +187,13 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   circle: 'Circle',
 }
 
-// Long SQL spellings of the temporal types name the same built-in types.
+// Long SQL spellings of the temporal types and of varbit name the same built-in types.
 const aliasNames: Readonly<Record<string, string>> = {
   'timestamp without time zone': 'timestamp',
   'timestamp with time zone': 'timestamptz',
   'time without time zone': 'time',
   'time with time zone': 'timetz',
+  'bit varying': 'varbit',
 }
 
 const aliases: Readonly<Record<string, string>> = {
@@ -212,6 +232,12 @@ const publicCheckTypes = new Set([
   'time',
   'timetz',
   'interval',
+  'inet',
+  'cidr',
+  'macaddr',
+  'macaddr8',
+  'bit',
+  'varbit',
   'point',
   'line',
   'lseg',
@@ -431,8 +457,6 @@ export type ParameterInputReading =
   | { readonly kind: 'path' }
   | { readonly kind: 'polygon' }
   | { readonly kind: 'json'; readonly binary: boolean }
-  | { readonly kind: 'network'; readonly cidr: boolean }
-  | { readonly kind: 'macaddr'; readonly eight: boolean }
   | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'undecided' }
 
@@ -459,13 +483,19 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   xidin: { kind: 'accepts' },
   cidin: { kind: 'accepts' },
   float4in: { kind: 'accepts' },
-  // A uuid, a numeric and a clock are made by their constructors, which read them as the server
-  // does, and any three counts are an interval.
+  // A uuid, a numeric, a clock, an address and a bit string are made by their constructors, which
+  // read them as the server does, and any three counts are an interval.
   uuid_in: { kind: 'accepts' },
   numeric_in: { kind: 'accepts' },
   time_in: { kind: 'accepts' },
   timetz_in: { kind: 'accepts' },
   interval_in: { kind: 'accepts' },
+  inet_in: { kind: 'accepts' },
+  cidr_in: { kind: 'accepts' },
+  macaddr_in: { kind: 'accepts' },
+  macaddr8_in: { kind: 'accepts' },
+  bit_in: { kind: 'accepts' },
+  varbit_in: { kind: 'accepts' },
   date_in: { kind: 'date' },
   timestamp_in: { kind: 'timestamp', type: 'timestamp' },
   timestamptz_in: { kind: 'timestamp', type: 'timestamptz' },
@@ -475,10 +505,6 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   poly_in: { kind: 'polygon' },
   json_in: { kind: 'json', binary: false },
   jsonb_in: { kind: 'json', binary: true },
-  inet_in: { kind: 'network', cidr: false },
-  cidr_in: { kind: 'network', cidr: true },
-  macaddr_in: { kind: 'macaddr', eight: false },
-  macaddr8_in: { kind: 'macaddr', eight: true },
 }
 
 export function parameterInputReading(

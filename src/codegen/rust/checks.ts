@@ -262,6 +262,10 @@ export const rustInfallibleReadings: ReadonlySet<string> = new Set([
   'TimeValue',
   'TimetzValue',
   'IntervalValue',
+  'NetworkValue',
+  'MacaddrValue',
+  'Macaddr8Value',
+  'BitValue',
   'PointValue',
   'LsegValue',
   'BoxValue',
@@ -456,19 +460,13 @@ export function payload(
         ? wrap('oid', reference)
         : checks('oid_alias', reference)
     case 'NetworkValue':
-      return rust.call(
-        evaluator(
-          'checkruntime',
-          input.type === 'pg_catalog.cidr' ? 'cidr_from_text' : 'network_from_text',
-        ),
-        text(shown),
-      )
+      return wrap(input.type === 'pg_catalog.cidr' ? 'cidr' : 'inet', reference)
     case 'MacaddrValue':
-      return rust.call(evaluator('checkruntime', 'macaddr_from_text'), text(shown))
+      return wrap('macaddr', reference)
     case 'Macaddr8Value':
-      return rust.call(evaluator('checkruntime', 'macaddr8_from_text'), text(shown))
+      return wrap('macaddr8', reference)
     case 'BitValue':
-      return rust.call(evaluator('checkruntime', 'bit_from_text'), text(shown))
+      return wrap(input.type === 'pg_catalog.varbit' ? 'varbit' : 'bit', reference)
     case 'JsonValue':
     case 'JsonbValue':
       return textInput(

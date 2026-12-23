@@ -375,6 +375,8 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/binary.rs");
     include!("operations/pg_catalog/binary_receive_message.rs");
     include!("operations/pg_catalog/binary_receive.rs");
+    include!("operations/pg_catalog/bit_receive.rs");
+    include!("operations/pg_catalog/network_bytes.rs");
     include!("operations/pg_catalog/array_receive.rs");
     include!("operations/pg_catalog/range_receive.rs");
     include!("operations/pg_catalog/row_sources.rs");

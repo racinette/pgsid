@@ -2097,28 +2097,18 @@ pub fn network_from_case_guard(value: CheckOutcome) -> NetworkValue {
 }
 
 pub fn make_network_value(value: &str) -> NetworkValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 256 {
-        return network_unresolved(unresolved_flavor);
+    let read = network_parse(value, false);
+    if let NetworkValue::Error(_) = read {
+        return network_unresolved(0);
     }
-    let parsed = network_parse(value, false);
-    if let NetworkValue::Error(_) = parsed {
-        return network_unresolved(unresolved_flavor);
-    }
-    parsed
+    read
 }
 pub fn make_cidr_value(value: &str) -> NetworkValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 256 {
-        return network_unresolved(unresolved_flavor);
+    let read = network_parse(value, true);
+    if let NetworkValue::Error(_) = read {
+        return network_unresolved(0);
     }
-    let parsed = network_parse(value, true);
-    if let NetworkValue::Error(_) = parsed {
-        return network_unresolved(unresolved_flavor);
-    }
-    parsed
+    read
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2154,43 +2144,6 @@ pub fn bit_from_case_guard(value: CheckOutcome) -> BitValue {
         return BitValue::Error(error);
     }
     bit_unresolved(unresolved_flavor)
-}
-// A bit string from its digits alone, without a prefix.
-pub fn make_bit_value(value: &str) -> BitValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 2147483640 {
-        return bit_unresolved(unresolved_flavor);
-    }
-    let mut output = bytea_empty();
-    let mut length: i32 = 0;
-    let mut pending: i32 = 0;
-    let mut held: i32 = 0;
-    let mut index: usize = 0;
-    while index < chars.len() {
-        if chars[index] != '0' && chars[index] != '1' {
-            return bit_unresolved(unresolved_flavor);
-        }
-        pending = pending * 2;
-        if chars[index] == '1' {
-            pending = pending + 1;
-        }
-        held = held + 1;
-        length = length + 1;
-        if held == 8 {
-            output.push(pending as u8);
-            pending = 0;
-            held = 0;
-        }
-        index += 1;
-    }
-    if held > 0 {
-        output.push((pending * bit_power(8 - held)) as u8);
-    }
-    BitValue::Value(BitPayload {
-        bytes: output,
-        length: length,
-    })
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2292,17 +2245,11 @@ pub fn macaddr_from_case_guard(value: CheckOutcome) -> MacaddrValue {
     macaddr_unresolved(unresolved_flavor)
 }
 pub fn make_macaddr_value(value: &str) -> MacaddrValue {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 256 {
-        return macaddr_unresolved(unresolved_flavor);
+    let read = macaddr_from_text(TextValue::Value(value.to_owned()));
+    if let MacaddrValue::Error(_) = read {
+        return macaddr_unresolved(0);
     }
-    let text = MacText { chars };
-    let parsed = macaddr_parse(&text);
-    if parsed.valid == false {
-        return macaddr_unresolved(unresolved_flavor);
-    }
-    MacaddrValue::Value(parsed.address)
+    read
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2340,17 +2287,11 @@ pub fn macaddr8_from_case_guard(value: CheckOutcome) -> Macaddr8Value {
     macaddr8_unresolved(unresolved_flavor)
 }
 pub fn make_macaddr8_value(value: &str) -> Macaddr8Value {
-    let unresolved_flavor: i32 = 0;
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() > 256 {
-        return macaddr8_unresolved(unresolved_flavor);
+    let read = macaddr8_from_text(TextValue::Value(value.to_owned()));
+    if let Macaddr8Value::Error(_) = read {
+        return macaddr8_unresolved(0);
     }
-    let text = MacText { chars };
-    let parsed = macaddr8_parse(&text);
-    if parsed.valid == false {
-        return macaddr8_unresolved(unresolved_flavor);
-    }
-    Macaddr8Value::Value(parsed.address)
+    read
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

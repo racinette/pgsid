@@ -108,6 +108,14 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     root = await mkdtemp(join(tmpdir(), 'pgsid-scalar-range-payload-')),
     run = promisify(execFile)
   const constructors = await publicValueConstructors()
+  const fromText: Record<string, (text: string) => unknown> = {
+    'pg_catalog.inet': constructors.inet,
+    'pg_catalog.cidr': constructors.cidr,
+    'pg_catalog.macaddr': constructors.macaddr,
+    'pg_catalog.macaddr8': constructors.macaddr8,
+    'pg_catalog."bit"': constructors.bit,
+    'pg_catalog.varbit': constructors.varbit,
+  }
   try {
     let schema =
       'CREATE SCHEMA "Scalar.Public";' +
@@ -302,7 +310,11 @@ it('validates public scalar range payloads, compiled support and snapshots indep
                     ? publicScalars[backend.type]!.map((value) =>
                         constructors.interval(...(value as [number, number, bigint])),
                       )
-                    : publicScalars[backend.type]!
+                    : backend.type in fromText
+                      ? publicScalars[backend.type]!.map((value) =>
+                          fromText[backend.type]!(value as string),
+                        )
+                      : publicScalars[backend.type]!
       const publicRow = {
           v: span(pa, pb),
           w: span(pb, pc),

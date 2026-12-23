@@ -5,14 +5,14 @@
 use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value,
-    make_text_value, make_xid8_bits, make_xid_value, BoolValue,
-    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, NumericValue, OidValue,
+    make_text_value, make_xid8_bits, make_xid_value, BitValue, BoolValue,
+    ByteaValue, CidValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, Macaddr8Value, MacaddrValue, NetworkValue, NumericValue, OidValue,
     TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, UuidValue, Xid8Value, XidValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::text_arguments::TextArgument;
-use crate::{Cid, Date, Interval, Numeric, Oid, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Xid, Xid8};
+use crate::{Bit, Cid, Cidr, Date, Inet, Interval, Macaddr, Macaddr8, Numeric, Oid, ServerEncoding, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -69,6 +69,24 @@ pub fn timestamptz(value: &Timestamptz) -> TimestamptzValue {
 }
 pub fn interval(value: &Interval) -> IntervalValue {
     IntervalValue::Value(value.payload())
+}
+pub fn inet(value: &Inet) -> NetworkValue {
+    NetworkValue::Value(value.payload())
+}
+pub fn cidr(value: &Cidr) -> NetworkValue {
+    NetworkValue::Value(value.payload())
+}
+pub fn macaddr(value: &Macaddr) -> MacaddrValue {
+    MacaddrValue::Value(value.payload())
+}
+pub fn macaddr8(value: &Macaddr8) -> Macaddr8Value {
+    Macaddr8Value::Value(value.payload())
+}
+pub fn bit(value: &Bit) -> BitValue {
+    BitValue::Value(value.payload())
+}
+pub fn varbit(value: &Varbit) -> BitValue {
+    BitValue::Value(value.payload())
 }
 pub fn uuid(value: &Uuid) -> UuidValue {
     UuidValue::Value(value.payload())

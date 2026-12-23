@@ -353,6 +353,7 @@ export async function runCheckParity(
     if (prefix === 'timestamp' || prefix === 'timestamptz')
       return `make_stored_${prefix}_value(${literal})`
     if (prefix === 'xid8') return `make_xid8_bits(${literal})`
+    if (prefix === 'bit') return `bit_from_literal(${literal})`
     return `make_${prefix}_value(${literal})`
   }
   const projectedInput = (input: Input, nullness?: true): Input => {
@@ -498,7 +499,9 @@ export async function runCheckParity(
       runtime(
         ['Date', 'Timestamp', 'Timestamptz'].includes(prefix)
           ? 'MakeStored' + prefix + 'Value'
-          : 'Make' + prefix + (prefix === 'Xid8' || prefix === 'PgLsn' ? 'Bits' : 'Value'),
+          : prefix === 'Bit'
+            ? 'BitFromLiteral'
+            : 'Make' + prefix + (prefix === 'Xid8' || prefix === 'PgLsn' ? 'Bits' : 'Value'),
       ),
       [value],
     )
@@ -1143,6 +1146,9 @@ func TestChecksMatchPostgres(t *testing.T) {
     throw new Error(error.stdout + error.stderr, { cause: error })
   })
   const generated = await import(pathToFileURL(join(directory, 'typescript/checks.ts')).href)
+  const evaluatorRuntime = await import(
+    pathToFileURL(join(directory, 'typescript/checkruntime/runtime.ts')).href
+  )
   const operations = await import(
     pathToFileURL(join(directory, 'typescript/pg_catalog/operations.ts')).href
   )
@@ -1335,7 +1341,7 @@ func TestChecksMatchPostgres(t *testing.T) {
           (input.type === 'pg_catalog."bit"' || input.type === 'pg_catalog.varbit') &&
           value.kind === 'Value'
         )
-          return generated.makeBitValue(value.value)
+          return evaluatorRuntime.bitFromLiteral(value.value)
         if (input.type === 'pg_catalog.bytea' && value.kind === 'Value')
           return generated.makeByteaValue(value.value)
         if (input.type === 'pg_catalog.int2' && value.kind === 'Value')

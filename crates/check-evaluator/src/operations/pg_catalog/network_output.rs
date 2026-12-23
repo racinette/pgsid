@@ -203,6 +203,16 @@ fn network_output(input: NetworkValue, mode: i32) -> TextValue {
     text_unresolved(unresolved_flavor)
 }
 
+// inet_out and cidr_out: an inet's prefix only where it is shorter than the address, a cidr's
+// always.
+#[doc(hidden)]
+pub fn network_to_text(input: NetworkValue, cidr: bool) -> TextValue {
+    if cidr {
+        return network_output(input, 1);
+    };
+    network_output(input, 2)
+}
+
 pub fn sql__pg_catalog__host__h4jb(input: NetworkValue) -> TextValue {
     network_output(input, 0)
 }

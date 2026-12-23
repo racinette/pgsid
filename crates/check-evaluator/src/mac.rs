@@ -38,7 +38,9 @@ fn mac_space(ch: char) -> bool {
     ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u{000b}' || ch == '\u{000c}'
 }
 
-fn mac_scan_hex(text: &MacText, start: usize, width: usize) -> MacScanned {
+// One %x of sscanf. A 0x that no digit follows reads as zero where `bare_prefix` says so, which is
+// what glibc does, and as no number otherwise, which is what musl does.
+fn mac_scan_hex(text: &MacText, start: usize, width: usize, bare_prefix: bool) -> MacScanned {
     let mut index = start;
     while index < text.chars.len() && mac_space(text.chars[index]) {
         index += 1;
@@ -56,6 +58,7 @@ fn mac_scan_hex(text: &MacText, start: usize, width: usize) -> MacScanned {
         && text.chars[index + 1].to_ascii_lowercase() == 'x'
     {
         index += 2;
+        digits = bare_prefix;
     }
     let mut value: i64 = 0i64;
     let mut significant: usize = 0;
@@ -88,7 +91,7 @@ fn mac_scan_hex(text: &MacText, start: usize, width: usize) -> MacScanned {
     }
 }
 
-fn macaddr_format(text: &MacText, format: usize) -> MacParsed {
+fn macaddr_format(text: &MacText, format: usize, bare_prefix: bool) -> MacParsed {
     let mut index: usize = 0;
     let mut byte_index: usize = 0;
     let mut bytes: Vec<MacByte> = Vec::new();
@@ -98,7 +101,7 @@ fn macaddr_format(text: &MacText, format: usize) -> MacParsed {
         width = 0;
     }
     while byte_index < 6 {
-        let scanned = mac_scan_hex(text, index, width);
+        let scanned = mac_scan_hex(text, index, width, bare_prefix);
         if scanned.valid == false {
             return mac_invalid();
         }
@@ -163,16 +166,26 @@ fn macaddr_format(text: &MacText, format: usize) -> MacParsed {
     }
 }
 
-fn macaddr_parse(text: &MacText) -> MacParsed {
+fn macaddr_parse(value: &str, bare_prefix: bool) -> MacaddrValue {
+    let chars: Vec<char> = value.chars().collect();
+    let text = MacText { chars };
     let mut format: usize = 0;
     while format < 7 {
-        let parsed = macaddr_format(text, format);
-        if parsed.valid || parsed.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
-            return parsed;
+        let parsed = macaddr_format(&text, format, bare_prefix);
+        if parsed.valid {
+            return MacaddrValue::Value(parsed.address);
+        }
+        if parsed.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
+            return MacaddrValue::Error(sql_error_with_text(
+                SQL_ERROR_NUMERIC_OUT_OF_RANGE,
+                "invalid octet value in \"macaddr\" value: \"",
+                value,
+                "\"",
+            ));
         }
         format += 1;
     }
-    mac_invalid()
+    MacaddrValue::Error(sql_error_invalid_input("macaddr", value))
 }
 
 fn macaddr8_parse(text: &MacText) -> MacParsed {
@@ -293,24 +306,13 @@ pub fn macaddr_from_text(input: TextValue) -> MacaddrValue {
         return MacaddrValue::Null;
     }
     if let TextValue::Value(value) = input {
-        let chars: Vec<char> = value.chars().collect();
-        if chars.len() > 256 {
-            return macaddr_unresolved(unresolved_flavor);
+        // The server reads each octet with its C library's sscanf, and those libraries differ on a
+        // 0x without digits: only the server can say what it makes of a text that turns on that.
+        let read = macaddr_parse(value.as_str(), true);
+        if read == macaddr_parse(value.as_str(), false) {
+            return read;
         }
-        let text = MacText { chars };
-        let parsed = macaddr_parse(&text);
-        if parsed.valid == false {
-            if parsed.state == SQL_ERROR_NUMERIC_OUT_OF_RANGE {
-                return MacaddrValue::Error(sql_error_with_text(
-                    SQL_ERROR_NUMERIC_OUT_OF_RANGE,
-                    "invalid octet value in \"macaddr\" value: \"",
-                    value.as_str(),
-                    "\"",
-                ));
-            }
-            return MacaddrValue::Error(sql_error_invalid_input("macaddr", value.as_str()));
-        }
-        return MacaddrValue::Value(parsed.address);
+        return MacaddrValue::Unknown;
     }
     macaddr_unresolved(unresolved_flavor)
 }
@@ -331,9 +333,6 @@ pub fn macaddr8_from_text(input: TextValue) -> Macaddr8Value {
     }
     if let TextValue::Value(value) = input {
         let chars: Vec<char> = value.chars().collect();
-        if chars.len() > 256 {
-            return macaddr8_unresolved(unresolved_flavor);
-        }
         let text = MacText { chars };
         let parsed = macaddr8_parse(&text);
         if parsed.valid == false {

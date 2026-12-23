@@ -643,7 +643,7 @@ const arrayElementOutput = (
   else if ([11, 12, 14, 16, 17, 18, 34, 35, 37, 38, 39, 40, 42, 43, 46, 47, 48].includes(family))
     conversion = invoke(`${prefix}_to_text`, scalar)
   else if (family === 13)
-    conversion = invoke('array_network_output', scalar, bool(elementType === 'pg_catalog.cidr'))
+    conversion = invoke('network_to_text', scalar, bool(elementType === 'pg_catalog.cidr'))
   else if (family === 19 || family === 20)
     conversion = invoke(
       `setting_${prefix}_output`,

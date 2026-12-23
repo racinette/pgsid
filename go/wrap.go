@@ -37,6 +37,16 @@ func WrapTimestamptz(value Timestamptz) checkruntime.TimestamptzValue {
 func WrapInterval(value Interval) checkruntime.IntervalValue {
 	return checkruntime.MakeIntervalValue(int(value.months), int(value.days), value.microseconds)
 }
+func WrapInet(value Inet) checkruntime.NetworkValue { return value.held.wrap() }
+func WrapCidr(value Cidr) checkruntime.NetworkValue { return value.held.wrap() }
+func WrapMacaddr(value Macaddr) checkruntime.MacaddrValue {
+	return checkruntime.MacaddrValue{Kind: checkruntime.MacaddrValueValue, Value: value.payload()}
+}
+func WrapMacaddr8(value Macaddr8) checkruntime.Macaddr8Value {
+	return checkruntime.Macaddr8Value{Kind: checkruntime.Macaddr8ValueValue, Value: value.payload()}
+}
+func WrapBit(value Bit) checkruntime.BitValue       { return wrapBits(value.payload) }
+func WrapVarbit(value Varbit) checkruntime.BitValue { return wrapBits(value.payload) }
 func WrapTime(value Time) checkruntime.TimeValue {
 	return checkruntime.TimeValue{Kind: checkruntime.TimeValueValue, Value: value.microseconds}
 }
@@ -117,6 +127,12 @@ func UnwrapTimestamptz(payload int64) Timestamptz { return Timestamptz{payload} 
 func UnwrapInterval(payload checkruntime.IntervalPayload) Interval {
 	return IntervalOf(int32(payload.Months), int32(payload.Days), payload.Time)
 }
-func UnwrapTime(payload int64) Time                          { return Time{payload} }
-func UnwrapTimetz(payload checkruntime.TimetzPayload) Timetz { return Timetz{payload} }
-func UnwrapNumeric(payload checkruntime.NumericVar) Numeric  { return Numeric{payload} }
+func UnwrapTime(payload int64) Time                           { return Time{payload} }
+func UnwrapTimetz(payload checkruntime.TimetzPayload) Timetz  { return Timetz{payload} }
+func UnwrapNumeric(payload checkruntime.NumericVar) Numeric   { return Numeric{payload} }
+func UnwrapInet(payload checkruntime.NetworkAddress) Inet     { return Inet{unwrapNetwork(payload)} }
+func UnwrapCidr(payload checkruntime.NetworkAddress) Cidr     { return Cidr{unwrapNetwork(payload)} }
+func UnwrapMacaddr(payload checkruntime.MacAddress) Macaddr   { return macaddrOf(payload) }
+func UnwrapMacaddr8(payload checkruntime.MacAddress) Macaddr8 { return macaddr8Of(payload) }
+func UnwrapBit(payload checkruntime.BitPayload) Bit           { return Bit{payload} }
+func UnwrapVarbit(payload checkruntime.BitPayload) Varbit     { return Varbit{payload} }

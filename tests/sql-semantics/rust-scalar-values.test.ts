@@ -52,7 +52,6 @@ const names = columns.map(([name]) => name)
 // store the same, and a value whose text Rust writes is compared with the server's text for it.
 const main = `mod db;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use db::pgsid::*;
 use db::public::Scalars;
@@ -104,12 +103,12 @@ async fn main() {
         position: Some(Tid { block: 4_294_967_295, offset: 65_535 }),
         location: Some(PgLsn(0x16_B374_D848)),
         snap: Some(Snapshot { xmin: 10, xmax: 20, running: vec![11, 15] }),
-        host: Some(Inet { address: IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1)), prefix: 24 }),
-        net: Some(Cidr { address: IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0)), prefix: 32 }),
-        mac: Some(Macaddr([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03])),
-        mac8: Some(Macaddr8([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03, 0x04, 0x05])),
-        flags: Some(BitString::parse("1010").unwrap()),
-        vflags: Some(BitString::parse("101").unwrap()),
+        host: Some(Inet::of(&[192, 168, 0, 1], 24).unwrap()),
+        net: Some(Cidr::parse("2001:db8::/32").unwrap()),
+        mac: Some(Macaddr::from_bytes([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03])),
+        mac8: Some(Macaddr8::from_bytes([0x08, 0x00, 0x2b, 0x01, 0x02, 0x03, 0x04, 0x05])),
+        flags: Some(Bit::parse("1010").unwrap()),
+        vflags: Some(Varbit::parse("101").unwrap()),
         doc: Some(Xml("<a b=\\"c\\">x &amp; y</a>".to_owned())),
         path_expr: Some(Jsonpath("$.a[*] ? (@ > 1)".to_owned())),
         words: Some(Tsvector("b:2B a:1A,3 'it''s':4".to_owned())),

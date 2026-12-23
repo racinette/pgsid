@@ -13,11 +13,12 @@ export function evaluatorParameters(name: string): string[] | null {
 }
 
 // The types whose values the generated code writes as ASCII text itself. Any other type's value may
-// be a text the program gives, an enum's or an address's too, which holds any character.
+// be a text the program gives, an enum's too, which holds any character.
 const asciiTypes: ReadonlySet<string> = new Set(
   (
     'bool int2 int4 int8 oid xid cid xid8 float4 float8 "numeric" date "time" timetz "timestamp" ' +
-    'timestamptz "interval" uuid bytea point line lseg box path polygon circle'
+    'timestamptz "interval" uuid bytea inet cidr macaddr macaddr8 "bit" varbit point line lseg box ' +
+    'path polygon circle'
   )
     .split(' ')
     .map((name) => `pg_catalog.${name}`),

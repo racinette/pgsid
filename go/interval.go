@@ -80,9 +80,14 @@ func IntervalOf(months, days int32, microseconds int64) Interval {
 // ParseInterval reads an ISO 8601 duration, whatever begins with P, as the server reads it: with
 // weeks, a sign and a fraction in any field, the form P0001-02-03T04:05:06, and seconds rounded to
 // six digits; and infinity and -infinity. No other form the server takes is read, since those depend
-// on the session.
+// on the session. It panics with an UnansweredError where the server's C library decides the text: one
+// with a number too small for a normal double.
 func ParseInterval(text string) (Interval, error) {
-	return intervalResult(pg_catalog.IntervalFromIsoText(text))
+	read := pg_catalog.IntervalFromIsoText(text)
+	if read.Kind == checkruntime.IntervalValueUnknown {
+		panic(UnansweredError{Function: "interval", Reason: "The server's C library decides how it reads a number below the normal doubles."})
+	}
+	return intervalResult(read)
 }
 
 // MustParseInterval is ParseInterval for text known to be an interval; it panics on any other.

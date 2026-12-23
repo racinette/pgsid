@@ -8,8 +8,6 @@ const RECEIVE_DATETIME_VALUE_OUT_OF_RANGE: u32 = 3452552;
 const RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT: u32 = 3452553;
 const RECEIVE_NAME_TOO_LONG: u32 = 6819626;
 const RECEIVE_INTERNAL_ERROR: u32 = 56966976;
-const RECEIVE_STRING_DATA_LENGTH_MISMATCH: u32 = 3452622;
-const RECEIVE_STRING_DATA_RIGHT_TRUNCATION: u32 = 3452545;
 
 const RECEIVE_USECS_PER_DAY: i64 = 86400000000i64;
 const RECEIVE_POSTGRES_EPOCH_JDATE: i64 = 2451545i64;
@@ -17,8 +15,6 @@ const RECEIVE_DATE_END_JULIAN: i32 = 2147483494;
 const RECEIVE_MIN_TIMESTAMP: i64 = -211813488000000000i64;
 const RECEIVE_END_TIMESTAMP: i64 = 9223371331200000000i64;
 const RECEIVE_TZDISP_LIMIT: i32 = 57600;
-// VARBITMAXLEN: the most bits a bit string holds.
-const RECEIVE_VARBIT_MAX_LENGTH: i64 = 2147483640i64;
 // MaxAllocSize: the largest request palloc grants.
 const RECEIVE_MAX_ALLOC_SIZE: i64 = 1073741823i64;
 
@@ -980,84 +976,6 @@ pub fn sql__pg_catalog__pg_lsn_recv__680y(input: ByteaValue, whole: bool) -> PgL
     pg_lsn_unresolved(flavor)
 }
 
-// bit_recv and varbit_recv: the bit count, checked against VARBITMAXLEN and the type modifier,
-// then the bytes holding that many bits, the first bit the high one; the bits past the count are
-// zeroed (VARBIT_PAD), so only the counted bits remain.
-fn bit_receive_context(input: ByteaValue, modifier: Int4Value, varying: bool, whole: bool) -> BitValue {
-    let flavor = receive_flavor(input.clone());
-    if let ByteaValue::Error(error) = input {
-        return BitValue::Error(error);
-    };
-    if input == ByteaValue::Null {
-        return BitValue::Null;
-    };
-    let mut typmod: i32 = -1;
-    if let Int4Value::Value(value) = modifier {
-        typmod = value;
-    };
-    if let ByteaValue::Value(data) = input {
-        let counted = receive_take(receive_buffer(data), 4);
-        if counted.failed {
-            return BitValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
-        };
-        let length = receive_signed(&counted, 4);
-        if length < 0i64 || length > RECEIVE_VARBIT_MAX_LENGTH {
-            return BitValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid length in external bit string"));
-        };
-        let wide_typmod = typmod as i64;
-        if varying == false && typmod > 0 && length != wide_typmod {
-            return BitValue::Error(sql_error_with_two_i64(
-                RECEIVE_STRING_DATA_LENGTH_MISMATCH,
-                "bit string length ",
-                length,
-                " does not match type bit(",
-                wide_typmod,
-                ")",
-            ));
-        };
-        if varying && typmod > 0 && length > wide_typmod {
-            return BitValue::Error(sql_error_with_i64(
-                RECEIVE_STRING_DATA_RIGHT_TRUNCATION,
-                "bit string too long for type bit varying(",
-                wide_typmod,
-                ")",
-            ));
-        };
-        let narrow_bytes = ((length + 7i64) / 8i64) as i32;
-        let message = receive_take(counted, usize::try_from(narrow_bytes).unwrap_or(0));
-        if message.failed {
-            return BitValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
-        };
-        if receive_unread(&message, whole) {
-            return BitValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
-        };
-        let mut bits = bytea_empty();
-        let start = message.cursor - usize::try_from(narrow_bytes).unwrap_or(0);
-        let count = length as i32;
-        let spare = count % 8;
-        let mut index = start;
-        while index < message.cursor {
-            let mut byte = message.bytes[index] as i32;
-            if spare != 0 && index + 1 == message.cursor {
-                let unused = bit_power(8 - spare);
-                byte = byte / unused * unused;
-            };
-            bits.push(byte as u8);
-            index += 1;
-        }
-        return BitValue::Value(BitPayload { bytes: bits, length: count });
-    };
-    bit_unresolved(flavor)
-}
-
-pub fn sql__pg_catalog__bit_recv__hulp(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> BitValue {
-    bit_receive_context(input, modifier, false, whole)
-}
-
-pub fn sql__pg_catalog__varbit_recv__ulp5(input: ByteaValue, _element: OidValue, modifier: Int4Value, whole: bool) -> BitValue {
-    bit_receive_context(input, modifier, true, whole)
-}
-
 // A fixed number of bytes as an unsigned integer, which xidrecv, cidrecv and tidrecv read with
 // pq_getmsgint (a block number of four bytes, then an offset of two, for a tid).
 fn receive_fixed_unsigned(input: ByteaValue, count: usize, whole: bool) -> Int8Value {
@@ -1183,79 +1101,6 @@ pub fn sql__pg_catalog__regrolerecv__tzdp(input: ByteaValue, whole: bool) -> Oid
 }
 pub fn sql__pg_catalog__regcollationrecv__hzdx(input: ByteaValue, whole: bool) -> OidValue {
     sql__pg_catalog__oidrecv__aga1(input, whole)
-}
-
-// macaddr_recv reads six bytes; macaddr8_recv reads eight, or six from a six-byte message, with
-// FF:FE between the third and fourth, each with pq_getmsgbyte.
-fn mac_receive_context(input: ByteaValue, wide: bool, whole: bool) -> MacaddrValue {
-    let flavor = receive_flavor(input.clone());
-    if let ByteaValue::Error(error) = input {
-        return MacaddrValue::Error(error);
-    };
-    if input == ByteaValue::Null {
-        return MacaddrValue::Null;
-    };
-    if let ByteaValue::Value(data) = input {
-        let message = receive_buffer(data);
-        let mut count: usize = 6;
-        let mut padded = false;
-        if wide {
-            count = 8;
-            padded = message.bytes.len() == 6;
-            if padded {
-                count = 6;
-            };
-        };
-        let taken = receive_take(message, count);
-        if taken.failed {
-            return MacaddrValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
-        };
-        if receive_unread(&taken, whole) {
-            return MacaddrValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid message format"));
-        };
-        let bytes = taken.bytes;
-        let mut octets: Vec<usize> = Vec::new();
-        let mut index: usize = 0;
-        while index < count {
-            if padded && index == 3 {
-                octets.push(255);
-                octets.push(254);
-            };
-            octets.push(bytes[index] as usize);
-            index += 1;
-        }
-        while octets.len() < 8 {
-            octets.push(0);
-        }
-        return MacaddrValue::Value(MacAddress {
-            word0: (octets[0] as i32) * 256 + (octets[1] as i32),
-            word1: (octets[2] as i32) * 256 + (octets[3] as i32),
-            word2: (octets[4] as i32) * 256 + (octets[5] as i32),
-            word3: (octets[6] as i32) * 256 + (octets[7] as i32),
-        });
-    };
-    macaddr_unresolved(flavor)
-}
-
-pub fn sql__pg_catalog__macaddr_recv__28ms(input: ByteaValue, whole: bool) -> MacaddrValue {
-    mac_receive_context(input, false, whole)
-}
-
-pub fn sql__pg_catalog__macaddr8_recv__kzl1(input: ByteaValue, whole: bool) -> Macaddr8Value {
-    let received = mac_receive_context(input, true, whole);
-    let mut flavor: i32 = 0;
-    if let MacaddrValue::Unknown = received { flavor = 1; };
-    if let MacaddrValue::Unimplemented = received { flavor = 2; };
-    if let MacaddrValue::Error(error) = received {
-        return Macaddr8Value::Error(error);
-    };
-    if received == MacaddrValue::Null {
-        return Macaddr8Value::Null;
-    };
-    if let MacaddrValue::Value(address) = received {
-        return Macaddr8Value::Value(address);
-    };
-    macaddr8_unresolved(flavor)
 }
 
 // network_recv: the family, the mask bits, the ignored cidr flag and the address length, each one

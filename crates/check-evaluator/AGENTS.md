@@ -246,16 +246,16 @@ import them. Keep schema-only helpers with their callables.
   Transcendentals use decimal series with private float estimates; integer powers use repeated squaring.
   Products use bounded base-10000 limbs. Run numeric operation suites and shipment INSERT parity.
 - Inet and cidr share an immutable address payload with a family, prefix length,
-  and sixteen-bit address words. Public row inputs use already SQL-coerced
-  strings; the shared Rust parser handles IPv4, compressed IPv6, and embedded
-  IPv4. CIDR literals also accept abbreviated/classful and hexadecimal IPv4,
-  and reject host bits by deferring malformed representations. Invalid inputs
-  defer, as do oversized spellings. Comparisons order family, common network
+  and sixteen-bit address words. The shared Rust parser handles IPv4, compressed
+  IPv6, and embedded IPv4, and answers every text. CIDR text also accepts
+  abbreviated/classful and hexadecimal IPv4, and rejects host bits. An address
+  is also made from its bytes and a prefix, refused with 22P03 as the receive
+  functions refuse them. Comparisons order family, common network
   bits, prefix length, then host bits. Containment and overlap compare network
   bits, and CIDR implicitly relabels to INET using the catalog binary cast.
   CASE and COALESCE promote mixed CIDR/INET arms to INET. Runtime text/varchar
-  casts share the parser but return SQLSTATE 22P02 for malformed syntax or CIDR
-  host bits. Already-coerced public inputs continue to defer malformed spellings.
+  casts share the parser and return SQLSTATE 22P02 for malformed syntax or CIDR
+  host bits.
   Addition and subtraction preserve the input prefix and check address overflow;
   address differences ignore prefixes, require equal families, and check the
   bigint range after PostgreSQL's address-width subtraction. Subtracting the
@@ -278,12 +278,13 @@ import them. Keep schema-only helpers with their callables.
   for native/target and public INSERT parity.
 - Macaddr and macaddr8 have distinct Copy wrappers over network-order sixteen-bit
   words. Comparisons use unsigned byte order and direct comparators return signed
-  unit results. Public adapters accept SQL-coerced strings; malformed and oversized
-  spellings defer. Runtime text/varchar casts return 22P02 for syntax and 22003 for
+  unit results. Runtime text/varchar casts return 22P02 for syntax and 22003 for
   invalid macaddr octets, preserving scanf's unsigned accumulation and int narrowing.
   Rust parsing preserves grouped macaddr forms, consistent macaddr8 separators,
-  six-byte expansion with FF:FE, and macaddr8 trailing-character behavior. Spellings
-  beyond the parser's input bound defer. Bitwise operations retain the full width;
+  six-byte expansion with FF:FE, and macaddr8 trailing-character behavior. A macaddr
+  octet `0x` without digits is zero to glibc's scanf and refused by musl's, so a
+  text the two read differently is Unknown; the public constructors read it as
+  glibc does. Bitwise operations retain the full width;
   truncation keeps the first three bytes; set7bit sets the universal/local bit.
   Both inter-type casts are implicit in the catalog; narrowing requires middle
   FF:FE bytes and returns 22003 otherwise. CASE selects its type with ELSE first;
@@ -355,10 +356,10 @@ import them. Keep schema-only helpers with their callables.
   their count, as PostgreSQL stores them. The bits of the last byte past the
   count are zero; every function that builds a payload keeps them so, and a
   range or composite refuses an element that does not (`bit_payload_valid`).
-  Leading zeros, trailing zeros, and empty values are preserved. Public inputs
-  are already SQL-coerced strings, which `make_bit_value` packs; nonbinary
-  spellings defer. Literals accept binary and hexadecimal
-  notation through the Rust decoder. Comparisons inspect padded bytes before
+  Leading zeros, trailing zeros, and empty values are preserved. Literals accept
+  binary and hexadecimal notation through the Rust decoder, which refuses a text
+  past the longest bit string with 54000 before it reads a digit. Bytes and a
+  count make a bit string too, their padding cleared. Comparisons inspect padded bytes before
   bit length, and direct comparators preserve the first unequal byte difference.
   Length returns bits; octet length rounds up. Both types implicitly relabel
   without modifying contents, and mixed operators prefer varbit. CASE considers

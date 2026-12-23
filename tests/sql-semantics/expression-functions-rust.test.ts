@@ -456,7 +456,7 @@ const cases: [string, Parameter[]][] = [
     'Flags',
     [
       {
-        rust: 'Some(db::public::Flagged { f: Some(db::pgsid::BitString(vec![true, false])), v: None })',
+        rust: 'Some(db::public::Flagged { f: Some(db::pgsid::Bit::from_bools(&[true, false]).unwrap()), v: None })',
       },
     ],
   ],
@@ -464,7 +464,7 @@ const cases: [string, Parameter[]][] = [
     'Flags',
     [
       {
-        rust: 'Some(db::public::Flagged { f: None, v: Some(db::pgsid::BitString(vec![true, false, true])) })',
+        rust: 'Some(db::public::Flagged { f: None, v: Some(db::pgsid::Varbit::from_bools(&[true, false, true]).unwrap()) })',
       },
     ],
   ],
@@ -478,14 +478,6 @@ const cases: [string, Parameter[]][] = [
   ['Host', ['192.168.1.5/24']],
   ['Host', ['2001:db8::1/64']],
   ['Network', ['10.0.0.0/8']],
-  [
-    'Network',
-    [
-      {
-        rust: 'Some(db::pgsid::Cidr { address: std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)), prefix: 8 })',
-      },
-    ],
-  ],
   ['Relation', ['pg_class']],
   ['Typed', ['integer']],
   ['Snap', ['10:20:12,15']],
@@ -856,7 +848,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 196 66 3')
+    expect(result.stdout).toContain('outcomes 196 65 3')
 
     // The generated modules compile with no warning, and clippy's default lints find nothing in
     // them.

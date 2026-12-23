@@ -245,8 +245,6 @@ describe('portable Rust CHECK MAC addresses', () => {
         '08:00:2b:01:02:03 trailing',
         '08:00:2b:01:02:03:04:05:06',
         '100:00:2b:01:02:03',
-        '0x0800010203',
-        '0x:00:2b:01:02:03',
         '08002b010203é',
         '08002b010203💾',
       ]) {
@@ -255,6 +253,13 @@ describe('portable Rust CHECK MAC addresses', () => {
         })
         record(type + '_eq', { [a]: input(spelling), [b]: input(zero) }, { kind: 'Unimplemented' })
       }
+      // One C library reads the lone prefix as zero, so the platform decides the six bytes of it.
+      for (const spelling of ['0x:00:2b:01:02:03', '0x0800010203'])
+        record(
+          type + '_eq',
+          { [a]: input(spelling), [b]: input(zero) },
+          { kind: type === 'macaddr' ? 'Unknown' : 'Unimplemented' },
+        )
       // Malformed address values are no database fact.
       for (const spelling of ['0'.repeat(257), '08002b010203\0'])
         record(type + '_eq', { [a]: input(spelling), [b]: input(zero) }, { kind: 'Unimplemented' })

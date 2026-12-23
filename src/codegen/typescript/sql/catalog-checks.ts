@@ -490,10 +490,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustJsonText',
     'checkRustInternalChar',
     'checkRustEnum',
-    'checkRustBit',
-    'checkRustMacaddr',
-    'checkRustMacaddr8',
-    'checkRustNetwork',
   ])
   // A scalar adapter reads a row; a converter hands it a one-field row named after the value.
   const oneFieldRow = () =>
@@ -2369,6 +2365,9 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustTimestamp',
         '_checkRustTimestamptz',
         '_checkRustInterval',
+        '_checkRustNetwork',
+        '_checkRustMacaddr',
+        '_checkRustBits',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2814,6 +2813,9 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustTimestamp', typescriptRuntimeHelpersModule('timestamp-codec')],
               ['_checkRustTimestamptz', typescriptRuntimeHelpersModule('timestamptz-codec')],
               ['_checkRustInterval', typescriptRuntimeHelpersModule('interval-codec')],
+              ['_checkRustNetwork', typescriptRuntimeHelpersModule('network-codec')],
+              ['_checkRustMacaddr', typescriptRuntimeHelpersModule('macaddr-codec')],
+              ['_checkRustBits', typescriptRuntimeHelpersModule('bits-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3412,11 +3414,13 @@ function checkRustFloat8(row: object, name: string): _checkRust.Float8Value {
   if (typeof value === 'number') return Number.isNaN(value) ? { kind: 'UnspecifiedNan' } : _checkRust.makeFloat8Value(value)
   return checkRustInvalid(name)
 }
-function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.BitValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+// A bit and a varbit are read as a uuid is, by their payloads.
+function checkRustBit(row: object, name: string): _checkRust.BitValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.bitUnknown()
   if (value === null) return _checkRust.bitNull()
-  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeBitValue(value)
+  if (_checkRustBits.isBit(value)) return _checkRustBits.wrapBit(value)
+  if (_checkRustBits.isVarbit(value)) return _checkRustBits.wrapVarbit(value)
   return checkRustInvalid(name)
 }
 function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | CheckReadFault {
@@ -3426,11 +3430,13 @@ function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | Chec
   if (!(value instanceof Uint8Array)) return checkRustInvalid(name)
   return { kind: 'Value', value }
 }
-function checkRustNetwork(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.NetworkValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+// An inet and a cidr are read as a uuid is, by their payloads.
+function checkRustNetwork(row: object, name: string): _checkRust.NetworkValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.networkUnknown()
   if (value === null) return _checkRust.networkNull()
-  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeNetworkValue(value)
+  if (_checkRustNetwork.isInet(value)) return _checkRustNetwork.wrapInet(value)
+  if (_checkRustNetwork.isCidr(value)) return _checkRustNetwork.wrapCidr(value)
   return checkRustInvalid(name)
 }
 // A uuid holds the evaluator's payload, which the check reads as it is. A uuid made by another copy
@@ -3442,18 +3448,18 @@ function checkRustUuid(row: object, name: string): _checkRust.UuidValue | CheckR
   if (_checkRustUuid.isUuid(value)) return _checkRustUuid.wrapUuid(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.MacaddrValue | CheckReadFault {
-  const value = Reflect.get(row, name)
+function checkRustMacaddr(row: object, name: string): _checkRust.MacaddrValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddrUnknown()
   if (value === null) return _checkRust.macaddrNull()
-  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddrValue(value)
+  if (_checkRustMacaddr.isMacaddr(value)) return _checkRustMacaddr.wrapMacaddr(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr8(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.Macaddr8Value | CheckReadFault {
-  const value = Reflect.get(row, name)
+function checkRustMacaddr8(row: object, name: string): _checkRust.Macaddr8Value | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddr8Unknown()
   if (value === null) return _checkRust.macaddr8Null()
-  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddr8Value(value)
+  if (_checkRustMacaddr.isMacaddr8(value)) return _checkRustMacaddr.wrapMacaddr8(value)
   return checkRustInvalid(name)
 }
 // A numeric is read as a uuid is, by its payload.

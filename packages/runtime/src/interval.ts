@@ -17,6 +17,7 @@ import {
 import { SqlError, type Result } from './queryable.js'
 import { constructor, must, partRefusal, result, type Constructor } from './pg/results.js'
 import { Typed, typedToken, type NullType } from './pg/typed.js'
+import { UnansweredError } from './unanswered.js'
 
 // The interval's class and type object, with the payload accessors the codec and the checks read:
 // the public module re-exports the class and the type object alone. The evaluator modules named here
@@ -193,7 +194,13 @@ const fromCounts = (months: number, days: number, microseconds: bigint): Interva
 }
 const fromText = (text: string): IntervalResult => {
   if (typeof text !== 'string') throw new TypeError('An interval is parsed from a string')
-  return result(intervalFromIsoText(text), made)
+  const read = intervalFromIsoText(text)
+  if (read.kind === 'Unknown')
+    throw new UnansweredError(
+      'interval',
+      "The server's C library decides how it reads a number below the normal doubles.",
+    )
+  return result(read, made)
 }
 
 export interface IntervalType
@@ -212,7 +219,9 @@ export interface IntervalType
   /**
    * Reads an ISO 8601 duration, whatever begins with P, as the server reads it: with weeks, a sign
    * and a fraction in any field, the form P0001-02-03T04:05:06, and seconds rounded to six digits.
-   * No other form the server takes is read, since those depend on the session.
+   * No other form the server takes is read, since those depend on the session. Throws an
+   * UnansweredError where the server's C library decides the text: one with a number too small for
+   * a normal double.
    */
   readonly parse: Constructor<[text: string], Interval>
   readonly infinity: Interval

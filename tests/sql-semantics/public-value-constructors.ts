@@ -6,6 +6,8 @@ export type PublicUuid = { toString(): string }
 export type PublicDate = { toString(): string }
 export type PublicTimestamp = { toString(): string }
 export type PublicInterval = { toString(): string }
+// The addresses and the bit strings, each printing its canonical text.
+export type PublicText = { toString(): string }
 export type PublicTime = { readonly microseconds: bigint; toString(): string }
 export type PublicTimetz = {
   readonly microseconds: bigint
@@ -14,7 +16,7 @@ export type PublicTimetz = {
 }
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
-// timestamps, intervals and JSON containers, from the runtime package generated code imports, for
+// timestamps, intervals, network addresses, bit strings and JSON containers, from the runtime package generated code imports, for
 // suites that call the generated CHECK API without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
@@ -28,6 +30,12 @@ export async function publicValueConstructors(): Promise<{
   timestamp(microseconds: bigint | 'infinity' | '-infinity'): PublicTimestamp
   timestamptz(microseconds: bigint | 'infinity' | '-infinity'): PublicTimestamp
   interval(months: number, days: number, microseconds: bigint): PublicInterval
+  inet(text: string): PublicText
+  cidr(text: string): PublicText
+  macaddr(text: string): PublicText
+  macaddr8(text: string): PublicText
+  bit(text: string): PublicText
+  varbit(text: string): PublicText
 }> {
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric: { must(value: string | bigint): PublicNumeric }
@@ -59,6 +67,19 @@ export async function publicValueConstructors(): Promise<{
       of: { must(months: number, days: number, microseconds: bigint): PublicInterval }
     }
   }
+  type FromText = { must(text: string): PublicText }
+  const { inet, cidr } = (await import(typescriptRuntimeModule('pg/network'))) as {
+    inet: FromText
+    cidr: FromText
+  }
+  const { macaddr, macaddr8 } = (await import(typescriptRuntimeModule('pg/macaddr'))) as {
+    macaddr: FromText
+    macaddr8: FromText
+  }
+  const { bit, varbit } = (await import(typescriptRuntimeModule('pg/bits'))) as {
+    bit: FromText
+    varbit: FromText
+  }
   // The server's count, from 2000-01-01, whose ends are the infinities.
   const stored = (microseconds: bigint | 'infinity' | '-infinity'): bigint =>
     microseconds === 'infinity'
@@ -80,5 +101,11 @@ export async function publicValueConstructors(): Promise<{
     timestamp: (microseconds) => unwrapTimestamp(stored(microseconds)),
     timestamptz: (microseconds) => unwrapTimestamptz(stored(microseconds)),
     interval: (months, days, microseconds) => interval.of.must(months, days, microseconds),
+    inet: (text) => inet.must(text),
+    cidr: (text) => cidr.must(text),
+    macaddr: (text) => macaddr.must(text),
+    macaddr8: (text) => macaddr8.must(text),
+    bit: (text) => bit.must(text),
+    varbit: (text) => varbit.must(text),
   }
 }

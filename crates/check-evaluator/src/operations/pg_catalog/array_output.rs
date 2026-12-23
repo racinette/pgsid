@@ -140,13 +140,6 @@ pub fn array_unsupported_output(input: ArrayElement) -> TextValue {
     text_unresolved(unresolved_flavor)
 }
 
-pub fn array_network_output(input: NetworkValue, cidr: bool) -> TextValue {
-    if cidr {
-        return network_output(input, 1);
-    };
-    network_output(input, 2)
-}
-
 fn array_output_quote(input: &str, delimiter: char) -> String {
     let characters: Vec<char> = input.chars().collect();
     let mut quote = characters.len() == 0;

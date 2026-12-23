@@ -10,6 +10,7 @@ import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 
 const schema = `CREATE TABLE shapes (
   id integer PRIMARY KEY, spot point, edge line, piece lseg, frame box, route path, area polygon,
@@ -29,11 +30,22 @@ const point = (x: number, y: number) => ({ x, y })
 type Json = { text: string; value(): unknown }
 let json: (value: unknown) => Json
 let jsonText: (text: string) => Json
-let uuid: { must(text: string): object }
+let made: Awaited<ReturnType<typeof publicValueConstructors>>
+// The columns whose values hold no field of their own, so they are compared by class and text.
+const opaque = ['mask', 'host', 'net', 'mac', 'ident'] as const
+const named = (row: Record<string, unknown>) => ({
+  ...row,
+  ...Object.fromEntries(
+    opaque.map((name) => {
+      const value = row[name] as object | null
+      return [name, value && [value.constructor, String(value)]]
+    }),
+  ),
+})
 // Coordinates include values a decimal rendering could lose: signed zero, the smallest subnormal,
 // NaN and infinities. Text types read back as the server's canonical text; a JSON value is a
-// container of it, built once the generated support module is loaded, and a uuid the value its
-// type object makes.
+// container of it, built once the generated support module is loaded, and a uuid, an address and a
+// bit string the value its type object makes.
 const rows = () =>
   [
     {
@@ -48,11 +60,11 @@ const rows = () =>
       spots: [point(1, 2), null],
       document: json({ nested: [1, 'two', null, { deep: true }], text: 'quote " backslash \\' }),
       price: '$1,234.56',
-      mask: '0101',
-      host: '192.168.0.1/24',
-      net: '10.0.0.0/8',
-      mac: '08:00:2b:01:02:03',
-      ident: uuid.must('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
+      mask: made.varbit('0101'),
+      host: made.inet('192.168.0.1/24'),
+      net: made.cidr('10.0.0.0/8'),
+      mac: made.macaddr('08:00:2b:01:02:03'),
+      ident: made.uuid('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
       markup: '<a href="x">text</a>',
       words: "'cat':1 'sat':2",
       search: "'cat' & 'sat'",
@@ -69,8 +81,8 @@ const rows = () =>
       spots: [],
       document: json('a JSON string'),
       price: '-$0.01',
-      mask: '',
-      host: '::1',
+      mask: made.varbit(''),
+      host: made.inet('::1'),
       net: null,
       mac: null,
       ident: null,
@@ -132,7 +144,7 @@ sql:
   runtime = succeeding(exported)
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
   ;({ json, jsonText } = helpers)
-  ;({ uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as { uuid: typeof uuid })
+  made = await publicValueConstructors()
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -198,13 +210,8 @@ export async function usage() {
       for (const { document, ...row } of sent) {
         const { document: read, ...rest } = (await runtime['getShape']!(queryable, {
           id: row.id,
-        })) as { document: Json | null; ident: object | null }
-        // A uuid holds no field of its own, so it is compared by its text.
-        expect({ ...rest, ident: rest.ident && String(rest.ident) }).toEqual({
-          ...row,
-          ident: row.ident && String(row.ident),
-        })
-        expect(rest.ident === null || rest.ident.constructor === row.ident?.constructor).toBe(true)
+        })) as { document: Json | null }
+        expect(named(rest)).toEqual(named(row))
         // A JSON value reads back as the server's text, parsed to the value sent.
         const server = (
           await db.query<{ text: string | null }>(
@@ -237,8 +244,14 @@ export async function usage() {
       ['document', { nested: [1] }],
       ['document', 'a JSON string'],
       ['document', { text: '{}' }],
-      // A uuid is sent only as the value its type object makes.
+      // These are sent only as the values their type objects make.
       ['ident', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'],
+      ['mask', '0101'],
+      ['host', '10.0.0.1'],
+      ['net', '10.0.0.0/8'],
+      ['mac', '08:00:2b:01:02:03'],
+      ['net', made.inet('10.0.0.0/8')],
+      ['mask', made.bit('0101')],
     ] as const)
       await expect(
         runtime['insertShape']!(queryable, { ...rows()[1], id: 9, [column]: value }),

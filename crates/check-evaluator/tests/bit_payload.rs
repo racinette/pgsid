@@ -3,9 +3,9 @@ use pgsid_check_evaluator::{
     append_composite_type_field, append_composite_type_node, append_range_bound_profile,
     array_element_from_bit, array_element_to_bit, bit_from_literal, bit_payload_valid, bit_to_text,
     composite_from_coerced_plan, empty_composite_type_plan, empty_range_bound_context,
-    make_bit_value, make_coerced_range_value, range_unknown_support, ArrayElement, BitPayload,
-    BitValue, BoolValue, ByteaValue, CompositePayload, CompositeTypePlan, CompositeValue,
-    Int4Value, Int8Value, OidValue, RangePayload, RangeValue, TextValue,
+    make_coerced_range_value, range_unknown_support, ArrayElement, BitPayload, BitValue, BoolValue,
+    ByteaValue, CompositePayload, CompositeTypePlan, CompositeValue, Int4Value, Int8Value,
+    OidValue, RangePayload, RangeValue, TextValue,
 };
 
 const VARBIT: &str = "pg_catalog.varbit";
@@ -141,10 +141,6 @@ fn text_reads_into_the_packed_form_and_prints_back() {
             };
             assert_eq!(parts(&read), parts(&packed(&digits)), "{digits}");
         }
-        let BitValue::Value(made) = make_bit_value(&digits) else {
-            panic!("{digits} was not made");
-        };
-        assert_eq!(parts(&made), parts(&packed(&digits)), "{digits}");
         assert_eq!(shown(value(&digits)), Ok(digits));
     }
     for (text, digits) in [
@@ -171,12 +167,35 @@ fn text_reads_into_the_packed_form_and_prints_back() {
             "{text}"
         );
     }
-    for text in ["b01", "x1f", "012", " 01"] {
-        assert!(
-            matches!(make_bit_value(text), BitValue::Unimplemented),
-            "{text}"
+}
+
+// The server measures the text before it reads a digit.
+#[test]
+fn a_text_past_the_longest_bit_string_is_refused_before_its_digits_are_read() {
+    let longer = format!("x{}g", "0".repeat(536870910));
+    let refused = Err((
+        8584704,
+        "bit string length exceeds the maximum allowed (2147483640)".to_owned(),
+    ));
+    assert_eq!(shown(bit_from_literal(&longer)), refused);
+}
+
+#[test]
+fn bytes_and_a_count_make_a_bit_string() {
+    for digits in samples() {
+        let made = packed(&digits);
+        assert_eq!(
+            shown(bit_from_bytes(made.bytes, i64::from(made.length))),
+            Ok(digits)
         );
     }
+    assert_eq!(shown(bit_from_bytes(vec![0xff], 3)), Ok("111".to_owned()));
+    let state = |bytes, count| shown(bit_from_bytes(bytes, count)).map_err(|(state, _)| state);
+    let code = |text| Err(u32::from_str_radix(text, 36).unwrap());
+    assert_eq!(state(vec![], 1), code("08P01"));
+    assert_eq!(state(vec![0, 0], 8), code("22P03"));
+    assert_eq!(state(vec![], -1), code("22P03"));
+    assert_eq!(state(vec![], 2147483641), code("54000"));
 }
 
 #[test]

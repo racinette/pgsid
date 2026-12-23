@@ -147,10 +147,22 @@ reference, is the object identifier: the binary format carries no name.
 
 ## Network addresses and bit strings
 
-An inet value is a host address with its prefix length and a cidr value a
-network of the same parts, both on the standard library's address type. MAC
-addresses are their bytes, and a bit string is its bits. Each writes the text
-the server writes for it.
+An inet, a cidr, the two MAC addresses, a bit and a varbit are types of their own
+with private fields. Each is parsed from text as the server's input reads it, or
+made from its parts: an address's bytes and its prefix length, a MAC address's
+bytes, a bit string's booleans; an inet also from a standard library address.
+What the server refuses is refused with its SQLSTATE and message, a cidr with
+bits right of its prefix among it. An inet converts to the network a cidr holds,
+losing the bits right of its prefix, and a cidr to an inet. A bit string carries
+no column length, which the server applies when it is written. Parsing a MAC
+address or an interval panics on the rare text that C libraries read differently,
+since only the server can answer it.
+
+Each displays the server's canonical text, which is its JSON and its key, where
+a cidr takes an inet's. Equality, order and hash are the server's: addresses by
+family, then the bits both prefixes cover, prefix length and address; bit
+strings by their bits, then length. All move in the binary format, and a CHECK
+reads them with no text between.
 
 ## Text for functions
 

@@ -125,8 +125,13 @@ fn iso_text_is_read_and_no_other() {
 fn numbers_of_any_size_are_read_or_refused() {
     let read = Interval::parse("PT0x1.23456789abcdefS").unwrap();
     assert!(read.is_identical(&Interval::of(0, 0, 1_137_778)));
-    let error = Interval::parse("PT1e-310S").unwrap_err();
-    assert_eq!(error.to_string(), Interval::parse("PT1e-400S").unwrap_err().to_string().replace("400", "310"));
+    assert!(Interval::parse("PT1e-400S").is_err());
+}
+
+#[test]
+#[should_panic(expected = "pgsid: interval is unanswered: The server's C library")]
+fn a_number_below_the_normal_doubles_is_unanswered() {
+    let _ = Interval::parse("PT1e-310S");
 }
 
 #[test]

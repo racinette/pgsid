@@ -82,25 +82,19 @@ export interface ResolvedGoType {
 }
 
 const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImport[] }>> = {
-  bit: { type: 'string' },
   bool: { type: 'bool' },
   bpchar: { type: 'string' },
   bytea: { type: '[]byte' },
   char: { type: 'string' },
-  cidr: { type: 'string' },
   float4: { type: 'float32' },
   float8: { type: 'float64' },
-  inet: { type: 'string' },
   int2: { type: 'int16' },
   int4: { type: 'int32' },
   int8: { type: 'int64' },
-  macaddr: { type: 'string' },
-  macaddr8: { type: 'string' },
   money: { type: 'string' },
   name: { type: 'string' },
   refcursor: { type: 'string' },
   text: { type: 'string' },
-  varbit: { type: 'string' },
   varchar: { type: 'string' },
   xml: { type: 'string' },
   // Types whose public value is their text, as the server writes it.
@@ -127,13 +121,18 @@ const defaultTypes: Readonly<Record<string, { type: string; imports?: GoTypeImpo
 // Types the pgsid package owns, so that every value PostgreSQL holds, infinities included, has
 // one.
 const pgsidTypes: Readonly<Record<string, string>> = {
+  bit: 'Bit',
   box: 'Box',
   cid: 'CID',
+  cidr: 'Cidr',
   circle: 'Circle',
   date: 'Date',
+  inet: 'Inet',
   interval: 'Interval',
   line: 'Line',
   lseg: 'Lseg',
+  macaddr: 'Macaddr',
+  macaddr8: 'Macaddr8',
   numeric: 'Numeric',
   oid: 'OID',
   oidvector: 'Oidvector',
@@ -147,6 +146,7 @@ const pgsidTypes: Readonly<Record<string, string>> = {
   timetz: 'Timetz',
   tsvector: 'Tsvector',
   uuid: 'UUID',
+  varbit: 'Varbit',
   xid: 'XID',
   xid8: 'XID8',
 }

@@ -195,7 +195,7 @@ describe('pg.interval', () => {
       'P2147483647M2147483647DT9223372036854.775807S',
       '',
       'p1y',
-      // Numbers past what a double holds: rounded, or of no normal double.
+      // Numbers past what a double holds: rounded, or of no double.
       'PT0x1.23456789abcdefS',
       'PT0x7ffffffffff.ff6S',
       'PT0x7ffffffffff.ffaS',
@@ -205,7 +205,6 @@ describe('pg.interval', () => {
       'P0x100000000000000000000p-80D',
       'PT0x0ep-99999S',
       'PT0x0.0p-99999S',
-      'PT1e-310S',
       'PT1e-400S',
       'PT0e-400S',
       'PT1e400S',
@@ -216,6 +215,8 @@ describe('pg.interval', () => {
         ),
         text,
       ).toEqual(((made) => (made.ok ? counts(made.value) : shown(made)))(interval.parse(text)))
+    // Only some C libraries read a number below the normal doubles.
+    expect(() => interval.parse('PT1e-310S')).toThrow('interval is unanswered')
     // The server reads these, by rules a session's settings enter or as another style's.
     for (const text of ['1 year', '-P1Y', '01:02:03', ' P1Y', '+infinity']) {
       expect(await refusal('$1::text::interval', [text]), text).toMatch(/^(?:accepted|22007)/u)

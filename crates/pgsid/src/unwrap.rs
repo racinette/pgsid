@@ -1,8 +1,8 @@
 //! Each type's public value, from the payload of the evaluator's value of it. An unwrap converts
 //! and cannot fail: the evaluator holds only values of the type.
 
-use crate::evaluator::checkruntime::{IntervalPayload, NumericVar, TimetzPayload, Uuid as UuidPayload};
-use crate::{Cid, Date, Interval, Numeric, Oid, Time, Timestamp, Timestamptz, Timetz, Uuid, Xid, Xid8};
+use crate::evaluator::checkruntime::{BitPayload, IntervalPayload, MacAddress, NetworkAddress, NumericVar, TimetzPayload, Uuid as UuidPayload};
+use crate::{Bit, Cid, Cidr, Date, Inet, Interval, Macaddr, Macaddr8, Numeric, Oid, Time, Timestamp, Timestamptz, Timetz, Uuid, Varbit, Xid, Xid8};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -64,6 +64,24 @@ pub fn timestamptz(payload: i64) -> Timestamptz {
 }
 pub fn interval(payload: IntervalPayload) -> Interval {
     Interval::of_payload(payload)
+}
+pub fn inet(payload: NetworkAddress) -> Inet {
+    Inet::of_payload(payload)
+}
+pub fn cidr(payload: NetworkAddress) -> Cidr {
+    Cidr::of_payload(payload)
+}
+pub fn macaddr(payload: MacAddress) -> Macaddr {
+    Macaddr::of_payload(payload)
+}
+pub fn macaddr8(payload: MacAddress) -> Macaddr8 {
+    Macaddr8::of_payload(payload)
+}
+pub fn bit(payload: BitPayload) -> Bit {
+    Bit::of_payload(payload)
+}
+pub fn varbit(payload: BitPayload) -> Varbit {
+    Varbit::of_payload(payload)
 }
 pub fn uuid(payload: UuidPayload) -> Uuid {
     Uuid::of_payload(payload)

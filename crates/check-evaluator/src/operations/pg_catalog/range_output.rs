@@ -151,7 +151,7 @@ fn range_output_bound(input: ArrayElement, kind: i32, cidr: bool, alias_mode: i3
         return array_boolean_output(array_element_to_bool(input));
     };
     if kind == 13 {
-        return array_network_output(array_element_to_network(input), cidr);
+        return network_to_text(array_element_to_network(input), cidr);
     };
     if kind == 14 {
         return bit_to_text(array_element_to_bit(input));

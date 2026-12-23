@@ -87,6 +87,18 @@
       "types": "./dist/pg/interval.d.ts",
       "default": "./dist/pg/interval.js"
     },
+    "./pg/network": {
+      "types": "./dist/pg/network.d.ts",
+      "default": "./dist/pg/network.js"
+    },
+    "./pg/macaddr": {
+      "types": "./dist/pg/macaddr.d.ts",
+      "default": "./dist/pg/macaddr.js"
+    },
+    "./pg/bits": {
+      "types": "./dist/pg/bits.d.ts",
+      "default": "./dist/pg/bits.js"
+    },
     "./pg/collation": {
       "types": "./dist/pg/collation.d.ts",
       "default": "./dist/pg/collation.js"

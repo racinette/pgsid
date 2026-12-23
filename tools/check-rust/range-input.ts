@@ -232,7 +232,7 @@ export function rangeRustCell(cell: RangeInputCell): string {
   // A payload PostgreSQL never stores has no text, so it is written out.
   if (cell.kind === 'Bit')
     return bitInputStored(cell.value)
-      ? `array_element_from_bit(make_bit_value(${rustStringLiteral(bitInputText(cell.value))}))`
+      ? `array_element_from_bit(bit_from_literal(${rustStringLiteral(bitInputText(cell.value))}))`
       : `ArrayElement::Bit(BitPayload {bytes:vec![${cell.value.bytes.join(',')}],length:${cell.value.length}})`
   if (cell.kind === 'Jsonb') {
     const nodes = cell.value.nodes.map(

@@ -73,6 +73,16 @@ func mustPanic(t *testing.T, call func()) {
 	call()
 }
 
+func mustBeUnanswered(t *testing.T, function string, call func()) {
+	t.Helper()
+	defer func() {
+		if failure, ok := recover().(pgsid.UnansweredError); !ok || failure.Function != function {
+			t.Errorf("%s is answered", function)
+		}
+	}()
+	call()
+}
+
 func TestNumericFromIntegersAndDoubles(t *testing.T) {
 	for _, value := range []int64{math.MinInt64, -1, 0, 5, 10_000, math.MaxInt64} {
 		made := pgsid.NumericFromInt64(value)

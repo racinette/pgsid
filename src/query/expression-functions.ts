@@ -30,6 +30,12 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog."timestamp"',
   'pg_catalog.timestamptz',
   'pg_catalog."interval"',
+  'pg_catalog.inet',
+  'pg_catalog.cidr',
+  'pg_catalog.macaddr',
+  'pg_catalog.macaddr8',
+  'pg_catalog."bit"',
+  'pg_catalog.varbit',
 ])
 
 // An expression function as the generated code evaluates it: the value computed from the

@@ -162,7 +162,6 @@ pub(crate) fn bit_payload_text(value: &BitPayload) -> String {
 }
 
 pub fn bit_from_literal(value: &str) -> BitValue {
-    let unresolved_flavor: i32 = 0;
     let chars: Vec<char> = value.chars().collect();
     let mut index: usize = 0;
     let mut hexadecimal = false;
@@ -175,8 +174,19 @@ pub fn bit_from_literal(value: &str) -> BitValue {
             hexadecimal = true;
         }
     }
-    if chars.len() > 536870910 {
-        return bit_unresolved(unresolved_flavor);
+    // The server measures the text in bytes, and before it reads a digit.
+    let mut size = text_build_octets(value);
+    if index > 0 {
+        size = size - 1i64;
+    }
+    if hexadecimal {
+        size = size * 4i64;
+    }
+    if size > 2147483640i64 {
+        return BitValue::Error(make_sql_error_message(
+            SQL_ERROR_PROGRAM_LIMIT,
+            "bit string length exceeds the maximum allowed (2147483640)",
+        ));
     }
     let mut output = bytea_empty();
     let mut length: i32 = 0;

@@ -62,6 +62,7 @@ import {
   catalogTemporalType,
   catalogNumericType,
   catalogUuidType,
+  catalogBaseScalarType,
   catalogFloatType,
   catalogPointType,
   catalogLineType,
@@ -699,13 +700,16 @@ const serverText: Record<string, (value: string) => string> = {}
 const publicValueSource = `import { decodeArray, decodeInt8, decodeXid8, decodeBool, decodeBox, decodeBytea, decodeCircle, decodeComposite, decodeDate, decodeFloat, decodeFloat4, decodeInt2, decodeInt4, decodeOid, decodeXid, decodeCid, decodeJson, decodeLine, decodeLseg, decodeMultirange, decodeNumeric, decodePath, decodePoint, decodePolygon, decodeRange, decodeText, decodeTime, decodeTimestamp, decodeTimestamptz, decodeTimetz, encodeArray, encodeInt8, encodeXid8, encodeBool, encodeBox, encodeBytea, encodeCircle, encodeComposite, encodeDate, encodeFloat, encodeFloat4, encodeInt2, encodeInt4, encodeOid, encodeXid, encodeCid, encodeJson, encodeLine, encodeLseg, encodeMultirange, encodeNumeric, encodePath, encodePoint, encodePolygon, encodeRange, encodeText, encodeTime, encodeTimestamp, encodeTimestamptz, encodeTimetz } from '@pgsid/runtime/internal/runtime'
 import { decodeInterval, encodeInterval } from '@pgsid/runtime/internal/interval-codec'
 import { decodeUuid, encodeUuid } from '@pgsid/runtime/internal/uuid-codec'
+import { decodeCidr, decodeInet, encodeCidr, encodeInet } from '@pgsid/runtime/internal/network-codec'
+import { decodeMacaddr, decodeMacaddr8, encodeMacaddr, encodeMacaddr8 } from '@pgsid/runtime/internal/macaddr-codec'
+import { decodeBit, decodeVarbit, encodeBit, encodeVarbit } from '@pgsid/runtime/internal/bits-codec'
 type Codec =
   | { kind: 'scalar'; name: string }
   | { kind: 'array'; element: Codec; delimiter: string; dimensions: readonly number[]; setting: string }
   | { kind: 'range' | 'multirange'; element: Codec }
   | { kind: 'composite'; fields: readonly { name: string; codec: Codec }[] }
-const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int2: decodeInt2, Int4: decodeInt4, Oid: decodeOid, Xid: decodeXid, Cid: decodeCid, Int8: decodeInt8, Xid8: decodeXid8, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle, Uuid: decodeUuid }
-const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid }
+const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int2: decodeInt2, Int4: decodeInt4, Oid: decodeOid, Xid: decodeXid, Cid: decodeCid, Int8: decodeInt8, Xid8: decodeXid8, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle, Uuid: decodeUuid, Inet: decodeInet, Cidr: decodeCidr, Macaddr: decodeMacaddr, Macaddr8: decodeMacaddr8, Bit: decodeBit, Varbit: decodeVarbit }
+const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int2: encodeInt2, Int4: encodeInt4, Oid: encodeOid, Xid: encodeXid, Cid: encodeCid, Int8: encodeInt8, Xid8: encodeXid8, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle, Uuid: encodeUuid, Inet: encodeInet, Cidr: encodeCidr, Macaddr: encodeMacaddr, Macaddr8: encodeMacaddr8, Bit: encodeBit, Varbit: encodeVarbit }
 export function publicDecoder(codec: Codec): (value: string | null) => unknown {
   if (codec.kind === 'scalar') return scalarDecoders[codec.name]!
   if (codec.kind === 'composite') {
@@ -749,6 +753,16 @@ const normalized = (results: readonly { constraint: string; result: CheckResult 
           ? { certain: false, unimplemented: true }
           : { certain: false },
   }))
+
+// The Go evaluator's functions that make a value of its server's text, by its type.
+const textPayloads: Readonly<Record<string, { readonly value: string; readonly null: string }>> = {
+  'pg_catalog.inet': { value: 'MakeNetworkValue', null: 'NetworkNull' },
+  'pg_catalog.cidr': { value: 'MakeCidrValue', null: 'NetworkNull' },
+  'pg_catalog.macaddr': { value: 'MakeMacaddrValue', null: 'MacaddrNull' },
+  'pg_catalog.macaddr8': { value: 'MakeMacaddr8Value', null: 'Macaddr8Null' },
+  'pg_catalog."bit"': { value: 'BitFromLiteral', null: 'BitNull' },
+  'pg_catalog.varbit': { value: 'BitFromLiteral', null: 'BitNull' },
+}
 
 describe('world CHECK INSERT parity', () => {
   let pg: PGlite
@@ -1185,6 +1199,13 @@ describe('world CHECK INSERT parity', () => {
             catalogUuidType(column.typeName, column.typeOid, catalog.domains),
         )
         .map((column) => column.name)
+      const textPayloadColumns = Object.fromEntries(
+        table.columns.flatMap((column) => {
+          const type = catalogBaseScalarType(column.typeName, column.typeOid, catalog.domains)
+          const functions = column.generated === 'none' && type && textPayloads[type]
+          return functions ? [[column.name, functions] as const] : []
+        }),
+      )
       const floatColumns = table.columns
         .filter(
           (column) =>
@@ -2378,6 +2399,7 @@ describe('world CHECK INSERT parity', () => {
         row: goRow,
         numericColumns,
         uuidColumns,
+        textPayloadColumns,
         floatColumns,
         pointColumns,
         lineColumns,

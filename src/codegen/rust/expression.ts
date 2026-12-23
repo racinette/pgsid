@@ -496,6 +496,12 @@ export function renderRustExpressionModule(
       'pg_catalog.oid:::pgsid::Oid',
       'pg_catalog."char":i8',
       'pg_catalog.uuid:::pgsid::Uuid',
+      'pg_catalog.inet:::pgsid::Inet',
+      'pg_catalog.cidr:::pgsid::Cidr',
+      'pg_catalog.macaddr:::pgsid::Macaddr',
+      'pg_catalog.macaddr8:::pgsid::Macaddr8',
+      'pg_catalog."bit":::pgsid::Bit',
+      'pg_catalog.varbit:::pgsid::Varbit',
     ])
     const rustParamFact = (position: number): BinaryParameterInputFact => {
       const fact = receivedParamFact(position)

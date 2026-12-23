@@ -31,7 +31,7 @@ import { domainMessageName } from '../../shared/check-inputs.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
 import { goMessageName, goSettingArgument, goSettings } from '../setting-parameter.js'
-import { goCallable, goMalformableAdapter } from './check-public-inputs.js'
+import { goCallable, goCheckFamily, goMalformableAdapter } from './check-public-inputs.js'
 
 const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
 const operations = (name: string) => go.selector(go.ident('pg_catalog'), name)
@@ -52,7 +52,7 @@ const noMessage = go.composite(go.ident('checkReadNote'))
 const noteOf = (message: GoExpression): GoExpression =>
   go.composite(go.ident('checkReadNote'), [go.keyValue('message', message)])
 
-// The fixed converters each family's public value goes through, by runtime value type.
+// The fixed converters each family's public value goes through, by its family.
 const typedConverters: Readonly<Record<string, { name: string; type?: string }>> = {
   DateValue: { name: 'checkPublicDate', type: 'Date' },
   TimestampValue: { name: 'checkPublicTimestamp', type: 'Timestamp' },
@@ -69,6 +69,12 @@ const typedConverters: Readonly<Record<string, { name: string; type?: string }>>
   CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
   NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
   UuidValue: { name: 'checkPublicUuid', type: 'UUID' },
+  'pg_catalog.inet': { name: 'checkPublicInet', type: 'Inet' },
+  'pg_catalog.cidr': { name: 'checkPublicCidr', type: 'Cidr' },
+  MacaddrValue: { name: 'checkPublicMacaddr', type: 'Macaddr' },
+  Macaddr8Value: { name: 'checkPublicMacaddr8', type: 'Macaddr8' },
+  'pg_catalog."bit"': { name: 'checkPublicBit', type: 'Bit' },
+  'pg_catalog.varbit': { name: 'checkPublicVarbit', type: 'Varbit' },
 }
 // Families whose input adapter reads any public value of the family's Go types.
 const adaptedFamilies: Readonly<Record<string, string>> = {
@@ -78,11 +84,7 @@ const adaptedFamilies: Readonly<Record<string, string>> = {
   BoolValue: 'checkRustBool',
   Float4Value: 'checkRustFloat4',
   Float8Value: 'checkRustFloat8',
-  BitValue: 'checkRustBit',
   ByteaValue: 'checkRustBytea',
-  MacaddrValue: 'checkRustMacaddr',
-  Macaddr8Value: 'checkRustMacaddr8',
-  NetworkValue: 'checkRustNetwork',
 }
 
 export interface GoCheckPublicContainerOptions {
@@ -292,7 +294,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ]),
       )
     }
-    const typed = typedConverters[valueType]
+    const typed = typedConverters[goCheckFamily(valueType, type)]
     // How pgx sends a value of a mapped type inside a container depends on the codecs the
     // application registers.
     if (typed && options.mapped(type, valueType)) return null

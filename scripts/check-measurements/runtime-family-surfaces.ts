@@ -103,7 +103,7 @@ export const familyParts: readonly FamilyPart[] = [
     ['inet', 'cidr', 'macaddr', 'macaddr8'],
     `NetworkAddress MacAddress NetworkValue MacaddrValue Macaddr8Value make_network_value
      make_cidr_value make_macaddr_value make_macaddr8_value network_from_text cidr_from_text
-     macaddr_from_text macaddr8_from_text network_cidr_host_bits_zero array_network_output
+     network_from_parts macaddr_from_text macaddr8_from_text network_cidr_host_bits_zero network_to_text
      network_output macaddr_to_text macaddr8_to_text sql__pg_catalog__cidr__6idb
      sql__pg_catalog__macaddr_recv__28ms sql__pg_catalog__macaddr8_recv__kzl1
      sql__pg_catalog__text__99pc sql__pg_catalog__network_eq__i7hn
@@ -114,7 +114,8 @@ export const familyParts: readonly FamilyPart[] = [
   whole(
     'bit-strings',
     ['bit', 'varbit'],
-    `BitValue make_bit_value bit_from_text bit_from_literal bit_to_text
+    `BitValue bit_from_text bit_from_bytes bit_from_literal
+     bit_to_text
      sql__pg_catalog__biteq__320u sql__pg_catalog__bitcmp__2r1v sql__pg_catalog__varbiteq__d8r9
      sql__pg_catalog__varbitcmp__vqwo sql__pg_catalog__bit__eqck sql__pg_catalog__varbit__7ap7`,
   ),

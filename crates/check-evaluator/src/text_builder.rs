@@ -173,3 +173,26 @@ pub fn text_signed_number(value: i64) -> String {
     }
     output
 }
+
+// The size of a text in UTF8 bytes.
+pub(crate) fn text_build_octets(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    let mut size: i64 = 0i64;
+    let mut index: usize = 0;
+    while index < characters.len() {
+        let code = characters[index] as i32;
+        let mut width: i64 = 1i64;
+        if code >= 128 {
+            width = 2i64;
+        }
+        if code >= 2048 {
+            width = 3i64;
+        }
+        if code >= 65536 {
+            width = 4i64;
+        }
+        size = size + width;
+        index += 1;
+    }
+    size
+}

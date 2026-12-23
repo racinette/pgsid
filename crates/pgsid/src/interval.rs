@@ -89,9 +89,18 @@ impl Interval {
     /// Reads an ISO 8601 duration, whatever begins with `P`, as the server reads it: with weeks, a
     /// sign and a fraction in any field, the form `P0001-02-03T04:05:06`, and seconds rounded to six
     /// digits; and `infinity` and `-infinity`. No other form the server takes is read, since those
-    /// depend on the session.
+    /// depend on the session. Panics where the server's C library decides the text: one with a number
+    /// too small for a normal double.
     pub fn parse(text: &str) -> Result<Self, SqlError> {
-        Self::made(operations::interval_from_iso_text(text))
+        match operations::interval_from_iso_text(text) {
+            runtime::IntervalValue::Unknown => super::unanswered(
+                "interval",
+                "The server's C library decides how it reads a number below the normal doubles.",
+                &[],
+                None,
+            ),
+            read => Self::made(read),
+        }
     }
 
     pub fn is_finite(&self) -> bool {

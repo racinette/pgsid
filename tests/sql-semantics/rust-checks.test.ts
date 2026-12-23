@@ -63,7 +63,6 @@ CREATE TABLE boxes (
 // left undecided would compare nothing, so none may be.
 const main = `mod db;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use db::pgsid::*;
 use db::public::*;
@@ -85,7 +84,7 @@ fn base(id: i32) -> Items {
         ratio: Some(0.5),
         flag: Some(true),
         feeling: Some(Mood::Happy),
-        host: Some(Inet { address: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), prefix: 32 }),
+        host: Some(Inet::parse("10.0.0.1").unwrap()),
         doc: Some(Json::from_text(r#"{"k": 1}"#).unwrap()),
         big: Some(5),
         spot: Some(Point { x: 1.0, y: 2.0 }),
@@ -116,7 +115,7 @@ async fn main() {
         ("empty span", Items { span: Some(Interval::of(0, 0, 0)), ..base(14) }),
         ("NaN ratio", Items { ratio: Some(f64::NAN), ..base(15) }),
         ("sad", Items { feeling: Some(Mood::Sad), ..base(16) }),
-        ("IPv6 host", Items { host: Some(Inet { address: IpAddr::V6(Ipv6Addr::LOCALHOST), prefix: 128 }), ..base(17) }),
+        ("IPv6 host", Items { host: Some(Inet::parse("::1").unwrap()), ..base(17) }),
         ("document without the key", Items { doc: Some(Json::from_text(r#"{"j": 1}"#).unwrap()), ..base(18) }),
         ("big", Items { big: Some(100), ..base(19) }),
         ("distant spot", Items { spot: Some(Point { x: 20.0, y: 0.0 }), ..base(20) }),

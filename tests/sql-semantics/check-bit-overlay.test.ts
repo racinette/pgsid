@@ -239,7 +239,11 @@ describe('Rust CHECK bit overlay', () => {
       record('omitted', { ...known, [column]: unknown }, { kind: 'Unknown' })
       record('omitted', { ...known, [column]: error }, error as Outcome)
     }
-    record('bounded', { ...known, a: input('b101') }, { kind: 'Unimplemented' })
+    record(
+      'bounded',
+      { ...known, a: input('2') },
+      { kind: 'Error', value: { state: parseInt('22P02', 36) } },
+    )
     record('omitted', { ...known, count: error, expected: input('111010101') }, { kind: 'True' })
     record('lazy', { ...known, a: error, skip: input(true) }, { kind: 'True' })
     record('defaulted', { ...known, a: error, expected: input('101010101') }, { kind: 'True' })

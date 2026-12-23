@@ -1460,8 +1460,6 @@ SELECT now();
 SELECT to_regclass(@name::text)::oid;
 -- name: Padded
 SELECT @code::char(3);
--- name: Address
-SELECT @address::inet;
 -- name: Letter
 SELECT @letter::"char";
 -- name: Named
@@ -1478,7 +1476,6 @@ SELECT twice(@n::integer);
         // The types whose casts to text run functions of their own, as the cast catalog lists
         // them, a domain over one included; a boolean is the one rendered as its output writes it.
         [
-          ['Address', "a pg_catalog.inet value's cast to text runs"],
           ['Clock', 'it calls a routine that is not immutable'],
           ['Letter', 'a pg_catalog."char" value\'s cast to text runs'],
           ['Named', "a pg_catalog.name value's cast to text runs"],

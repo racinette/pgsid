@@ -231,31 +231,49 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog."timestamp"': 'Timestamp',
   'pg_catalog.timestamptz': 'Timestamptz',
   'pg_catalog."interval"': 'Interval',
+  'pg_catalog.inet': 'Inet',
+  'pg_catalog.cidr': 'Cidr',
+  'pg_catalog.macaddr': 'Macaddr',
+  'pg_catalog.macaddr8': 'Macaddr8',
+  'pg_catalog."bit"': 'Bit',
+  'pg_catalog.varbit': 'Varbit',
 }
+
+// The evaluator's value of a payload type, where another type's is its too.
+const payloadValueNames: Readonly<Record<string, string>> = {
+  Inet: 'Network',
+  Cidr: 'Network',
+  Varbit: 'Bit',
+}
+
+// The payload types that hold a value their input refuses.
+const refusedPayloads: ReadonlySet<string> = new Set(['Date', 'Timestamp', 'Timestamptz'])
 
 // A parameter of a payload type as the evaluator's value, for one its input refuses the failure
 // the server reads it with; and the value of the expression named, or its failure, as
 // expressionText gives a text's.
-const payloadSource = (name: string): string => `
-func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${name}Value {
+const payloadSource = (name: string): string => {
+  const held = payloadValueNames[name] ?? name
+  return `
+func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${held}Value {
 	if !valid {
-		return checkruntime.${name}Null()
+		return checkruntime.${held}Null()
 	}
 	return ${
-    // Interval input refuses no interval.
-    name === 'Interval'
-      ? 'pgsid.WrapInterval(value)'
-      : `checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)`
+    refusedPayloads.has(name)
+      ? `checkruntime.Make${name}Value(pgsid.Wrap${name}(value).Value)`
+      : `pgsid.Wrap${name}(value)`
   }
 }
-func expression${name}(name string, value checkruntime.${name}Value, requirement func() int, absent func() []string) (*pgsid.${name}, pgsid.ExpressionFailure) {
-	if value.Kind == checkruntime.${name}ValueValue {
+func expression${name}(name string, value checkruntime.${held}Value, requirement func() int, absent func() []string) (*pgsid.${name}, pgsid.ExpressionFailure) {
+	if value.Kind == checkruntime.${held}ValueValue {
 		payload := pgsid.Unwrap${name}(value.Value)
 		return &payload, nil
 	}
 	_, err := expressionText(name, checkruntime.TextValue{Kind: checkruntime.TextValueKind(value.Kind), Error: value.Error}, requirement, absent)
 	return nil, err
 }`
+}
 
 // The value package types the support source names.
 const supportValues = ['ExpressionFailure', 'NewConversionError', 'NewSQLError', 'UnansweredError']

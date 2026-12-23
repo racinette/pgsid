@@ -1827,21 +1827,9 @@ const renderWrapper = (
                 ? ['encodedPathRefusal', '22P02', []]
                 : reading.kind === 'polygon'
                   ? ['encodedPolygonRefusal', '22P02', []]
-                  : reading.kind === 'json'
-                    ? reading.binary
-                      ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
-                      : ['encodedJsonRefusal', '22P02', []]
-                    : reading.kind === 'network'
-                      ? [
-                          'encodedNetworkRefusal',
-                          '22P02',
-                          [reading.cidr ? factory.createTrue() : factory.createFalse()],
-                        ]
-                      : [
-                          'encodedMacaddrRefusal',
-                          '22P02',
-                          [reading.eight ? factory.createTrue() : factory.createFalse()],
-                        ]
+                  : reading.binary
+                    ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
+                    : ['encodedJsonRefusal', '22P02', []]
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [

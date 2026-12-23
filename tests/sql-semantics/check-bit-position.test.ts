@@ -194,7 +194,11 @@ describe('Rust CHECK bit position', () => {
     for (const column of ['a', 'b']) {
       record('fixed', { ...known, [column]: unknown }, { kind: 'Unknown' })
       record('fixed', { ...known, [column]: error }, error as Outcome)
-      record('fixed', { ...known, [column]: input('b101') }, { kind: 'Unimplemented' })
+      record(
+        'fixed',
+        { ...known, [column]: input('2') },
+        { kind: 'Error', value: { state: parseInt('22P02', 36) } },
+      )
     }
     record('fixed', { ...known, a: error, b: other }, error as Outcome)
     for (const value of [unknown, input(null)]) {
