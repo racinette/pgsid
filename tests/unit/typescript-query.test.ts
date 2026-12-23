@@ -191,10 +191,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       'export type GetEventParams = { "id": _PgsidPg.Int8 | _PgsidPg.Typed<"int8", _PgsidPg.Int8>; };',
     )
     expect(types).toContain(
-      'import type { PgsidJson as _PgsidJson } from "@pgsid/runtime/queryable";',
-    )
-    expect(types).toContain(
-      'export type GetEventRow = { "id": _PgsidPg.Int8; "actor": _PgsidJson<number> | null; };',
+      'export type GetEventRow = { "id": _PgsidPg.Int8; "actor": _PgsidPg.Jsonb<number> | null; };',
     )
     expect(runtime).toContain('export function isGetEventActor(value: unknown): value is ')
     expect(runtime).toContain('export function validateGetEventActor(value: unknown)')
@@ -208,15 +205,15 @@ describe('renderTypescriptQueryArtifacts', () => {
       'pgsid.queryRows<readonly [ string | null, string | null ]>(db, getEventSql, [_pgsidCodecs.encodeInt8(_pgsidCodecs.plainValue(params["id"]), "id")], 2)',
     )
     expect(runtime).toContain(
-      'const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "actor": _pgsidCodecs.decodeJson(values[1]) };',
+      'const row = { "id": _pgsidCodecs.decodeInt8(values[0]), "actor": _pgsidJsonCodec.decodeJsonb(values[1], db.settings) };',
     )
     // The schema is checked when the column's value is read, not when the row is.
     expect(runtime).toContain(
-      'row["actor"] = _pgsidCodecs.checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));',
+      '_pgsidJsonSchema.bindJsonSchema("GetEvent", "actor", row["actor"], {',
     )
     expect(runtime).not.toContain('if (!isGetEventActor(')
     // The codecs are the runtime package's, which the module declares none of.
-    expect(runtime).not.toContain('function checkedJson(')
+    expect(runtime).not.toContain('function bindJsonSchema(')
 
     for (const source of [rendered.types!, rendered.runtime!]) {
       expect(

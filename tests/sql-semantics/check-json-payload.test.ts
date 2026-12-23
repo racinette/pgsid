@@ -71,11 +71,11 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
-    // A public json value is a JSON container, sent as its JSON text: one built from a JavaScript
-    // value, or one holding JSON text as written (duplicate keys, escapes, spacing, number
+    // A public json value is sent as its JSON text: one built from a JavaScript value, or one
+    // holding JSON text as written (duplicate keys, escapes, spacing, number
     // spellings), which the stored-value evaluator entry also takes directly.
     const constructors = await publicValueConstructors()
-    // A JSON value to send, as a container; undefined and SQL NULL pass as themselves.
+    // A JSON value to send; undefined and SQL NULL pass as themselves.
     const publicJson = (value: unknown) =>
       value === undefined || value === null ? value : constructors.json(value)
     const outcomes = (results: Record<string, unknown>) =>
@@ -161,7 +161,7 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     expect(
       comparableOutcomes(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)),
     ).toEqual(outcomes(await serverExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)))
-    // A container of JSON text as written reaches the public API with the same text.
+    // A value of JSON text as written reaches the public API with the same text.
     for (const [source, ...row] of [
       ['{"a":1,"a":2}', 'a', null, '2', '2', null],
       ['{"a":"\\u0061"}', 'a', null, '"\\u0061"', 'a', null],
@@ -254,6 +254,10 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
         waits: ['clientEncoding', 'serverEncoding'],
       }),
     }
+    const sentBeyond = {
+      ok: false,
+      error: expect.objectContaining({ kind: 'database', waits: ['clientEncoding'] }),
+    }
     expect(jsonInputForms.some(beyond)).toBe(true)
     for (const source of jsonInputForms)
       expect(evaluateText(source), source).toEqual(
@@ -290,7 +294,7 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    // The generated API given the document as is, and given its JSON value as a container.
+    // The generated API given the document as is, and given its json value.
     const evaluateAsIs = (
       document: unknown,
       expected_kind: unknown = 'object',
@@ -383,13 +387,14 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     ]) {
       const text = JSON.stringify(document)
       const oracle = await oracleOf(text)
-      // Every check reads the document, whose text beyond ASCII the undeclared encodings decide.
+      // Every check reads the document, whose text beyond ASCII the undeclared client encoding
+      // decides; the value carries the server's.
       if (beyond(text)) {
         for (const expected_kind of [oracle.kind, 'wrong'])
           expect(evaluate(document, expected_kind, oracle.source), text).toEqual({
-            shape: converted,
-            source: converted,
-            present: converted,
+            shape: sentBeyond,
+            source: sentBeyond,
+            present: sentBeyond,
           })
         continue
       }
@@ -411,10 +416,10 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     expect(evaluate({ a: 1 }, 'object', '{"a":1}')).toEqual(allTrue)
     expect(evaluate({}).source).toEqual({ ok: true, value: true })
     expect(evaluate('{}').shape).toEqual({ ok: true, value: false })
-    // No JSON text: a value JSON cannot represent has no container, and a value that is not a
-    // container is malformed, even one JSON could write.
+    // No JSON text: a value JSON cannot represent makes no json value, and a value that is none is
+    // malformed, even one JSON could write.
     for (const document of [1n, Symbol('json'), () => 1])
-      expect(() => constructors.json(document)).toThrow(TypeError)
+      expect(() => constructors.json(document)).toThrow(expect.objectContaining({ code: '22023' }))
     for (const document of [1n, Symbol('json'), () => 1, {}, '{}', 0, false, { text: '{}' }])
       expect(() => evaluateAsIs(document)).toThrow(TypeError)
     // Stored text the JSON input rejects is no value, or one the evaluator leaves undecided.

@@ -15,11 +15,11 @@ type GetNestedFunctionParams struct {
 	Id pgsid.Null[int64] `db:"id"`
 }
 type GetNestedFunctionRow struct {
-	Nested pgsid.Null[pgsid.JSON[jsonschemas.DocumentNested]] `db:"nested"`
+	Nested pgsid.Null[pgsid.JSONB[jsonschemas.DocumentNested]] `db:"nested"`
 }
 
 func (q *Queries) GetNestedFunction(ctx context.Context, params GetNestedFunctionParams) (GetNestedFunctionRow, error) {
 	var row GetNestedFunctionRow
-	err := q.db.QueryRow(ctx, GetNestedFunctionSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsidpgx.Nullable(&row.Nested)))
+	err := q.db.QueryRow(ctx, GetNestedFunctionSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.Nullable(&row.Nested)))
 	return row, err
 }

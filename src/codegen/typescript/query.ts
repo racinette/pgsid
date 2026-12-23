@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
-import type { JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
+import type { JsonSchemaAlternative, JsonSchemaLineage } from '../shared/json-schema-lineage.js'
 import { createTypescriptJsonSchemaGraphs } from './jsonschemas.js'
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
@@ -35,11 +35,13 @@ import type { OutputLiterals } from '../../query/check-cases.js'
 import {
   parameterInputReading,
   typescriptDomainBase,
+  typescriptJsonContainer,
+  typescriptJsonContainerClass,
   typescriptPublicCheckInput,
   typescriptArrayDimensions,
   typescriptCodec,
   typescriptTypedParameter,
-  withTypescriptJsonValue,
+  withTypescriptValueTypes,
   type TypescriptCodec,
 } from './sql/codecs.js'
 import {
@@ -59,6 +61,7 @@ import {
   printUsedFile,
   propertyName,
   unionType,
+  synthesizedStatements,
 } from './ast.js'
 import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
@@ -105,9 +108,13 @@ export interface RenderTypescriptQueryArtifactsOptions {
   jsonSchemasModuleSpecifier?: string
   jsonSchemaRuntimeModuleSpecifier?: string
   jsonSchemaValidator?: (alternative: JsonSchemaAlternative) => string | undefined
-  jsonSchemaValidation?: (alternative: JsonSchemaAlternative) => string | undefined
   jsonSchemaPredicate?: GenerateTypescriptJsonSchemaValidatorOptions['schemaPredicate']
   jsonSchemaDiagnostic?: GenerateTypescriptJsonSchemaValidatorOptions['schemaValidation']
+  // The object holding a schema's guard and its diagnostic validator, where a module has it.
+  jsonSchemaChecks?: (
+    schema: JsonSchemaDocument,
+    document: JsonSchemaDocument,
+  ) => ts.Expression | undefined
   // The module of the project's evaluations, which the checks the runtime holds call.
   checkRustModuleSpecifier?: string
   // The evaluations are translated by the caller, with other queries'.
@@ -262,25 +269,20 @@ interface RenderedValidator {
   column: string
   value?: ts.Expression
   parameter?: number
-  // A JSON container: the validator checks its value when the value is read.
-  container?: boolean
+  // The checks a json or jsonb value is given: those its document passes when it is read from a
+  // column, or before it is sent.
+  checks?: ts.Expression
 }
 
-// Whether a type is a JSON container.
-const isJsonContainer = (type: ts.TypeNode): boolean =>
-  ts.isTypeReferenceNode(type) &&
-  ts.isIdentifier(type.typeName) &&
-  type.typeName.text === '_PgsidJson' &&
-  type.typeArguments?.length === 1
-
-// The value a field's JSON container holds, read off the field's own type: `Row["payload"]`
+// The document a field's json or jsonb value holds, read off the field's own type: `Row["payload"]`
 // unwrapped, so the validator names no type the runtime module does not export.
-const containedJson = (field: ts.TypeNode): ts.TypeNode =>
+const containedJson = (container: 'Json' | 'Jsonb', field: ts.TypeNode): ts.TypeNode =>
   factory.createConditionalTypeNode(
     globalType('NonNullable', [field]),
-    factory.createTypeReferenceNode('_PgsidJson', [
+    typescriptJsonContainer(
+      container,
       factory.createInferTypeNode(factory.createTypeParameterDeclaration(undefined, 'T')),
-    ]),
+    ),
     factory.createTypeReferenceNode('T'),
     factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
   )
@@ -383,7 +385,7 @@ export function renderTypescriptQueryArtifacts(
     return { types: null, runtime: null, checkRust: null, diagnostics }
   }
 
-  const types = withTypescriptJsonValue(
+  const types = withTypescriptValueTypes(
     printFile([
       ...importDeclarations(rendered.flatMap((query) => query.imports)).map((declaration) =>
         factory.updateImportDeclaration(
@@ -447,7 +449,7 @@ export function renderTypescriptQueryArtifacts(
         ),
       ]
     : []
-  const runtime = withTypescriptJsonValue(
+  const runtime = withTypescriptValueTypes(
     printUsedFile([
       ...zodImport,
       ...(typeNames.length
@@ -539,17 +541,6 @@ export function renderTypescriptQueryArtifacts(
     checkModule: options.emitRuntime === false || !sharedChecks ? null : checkModule,
     diagnostics,
   }
-}
-
-export const synthesizedStatements = (source: string): ts.Statement[] => {
-  if (!source) return []
-  const parsed = ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
-  const synthesize = (node: ts.Node): void => {
-    ts.forEachChild(node, synthesize)
-    ts.setTextRange(node, { pos: -1, end: -1 })
-  }
-  for (const statement of parsed.statements) synthesize(statement)
-  return [...parsed.statements]
 }
 
 const renderQuery = (
@@ -669,6 +660,34 @@ const renderQuery = (
   const imports: TypeImport[] = []
   const validators: RenderedValidator[] = []
   let usesJsonSchemaRuntime = false
+  // The checks of a value's schema: the generated schema's own object where the value has one schema,
+  // which every query then shares, so that a value one of them checked is not checked again. Of
+  // several schemas they are the query's.
+  const schemaChecks = (
+    lineage: JsonSchemaLineage,
+    predicate: string,
+    validation: string,
+  ): ts.Expression => {
+    const [schema, ...others] = lineage.alternatives
+    const own =
+      schema?.representation === 'json' &&
+      others.every(
+        (other) =>
+          other.representation === 'json' &&
+          other.schema === schema.schema &&
+          other.document === schema.document,
+      )
+        ? options.jsonSchemaChecks?.(schema.schema, schema.document)
+        : undefined
+    if (own) usesJsonSchemaRuntime = true
+    return (
+      own ??
+      factory.createObjectLiteralExpression([
+        factory.createPropertyAssignment('is', factory.createIdentifier(predicate)),
+        factory.createPropertyAssignment('validate', factory.createIdentifier(validation)),
+      ])
+    )
+  }
   // Each column's non-NULL type, narrowed to its CHECK literals.
   const baseTypes: ts.TypeNode[] = []
   const rowTypes = outputNames.map((name, index) => {
@@ -725,7 +744,8 @@ const renderQuery = (
           factory.createTypeReferenceNode(`${queryName}Row`),
           factory.createLiteralTypeNode(factory.createStringLiteral(name)),
         )
-        const contained = isJsonContainer(resolved.type) ? containedJson(field) : null
+        const container = typescriptJsonContainerClass(resolved.type)
+        const contained = container ? containedJson(container, field) : null
         const statement = typescriptJsonSchemaLineageValidatorDeclaration(
           validatorName,
           contained ?? field,
@@ -784,22 +804,6 @@ const renderQuery = (
                     return result
                   }
                 : undefined,
-              validation:
-                options.jsonSchemaRuntimeModuleSpecifier && options.jsonSchemaValidation
-                  ? (alternative, value) => {
-                      const name = options.jsonSchemaValidation!(alternative)
-                      if (!name) return undefined
-                      usesJsonSchemaRuntime = true
-                      return factory.createCallExpression(
-                        factory.createPropertyAccessExpression(
-                          factory.createIdentifier('_jsonSchemas'),
-                          name,
-                        ),
-                        undefined,
-                        [value],
-                      )
-                    }
-                  : undefined,
             },
           )!
           runtimeNames.add(validatorName)
@@ -809,7 +813,9 @@ const renderQuery = (
             name: validatorName,
             validationName,
             column: name,
-            ...(contained ? { container: true } : {}),
+            ...(contained
+              ? { checks: schemaChecks(resolved.lineage, validatorName, validationName) }
+              : {}),
           })
           if (options.jsonSchemaRuntimeModuleSpecifier) usesJsonSchemaRuntime = true
         }
@@ -825,7 +831,7 @@ const renderQuery = (
     }
     return type
   })
-  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings)
+  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings, parameterTypes)
   const arrayInputs = planArrayDimensionInputs(
     analysis.writeLineage ?? [],
     config.sql.codegen?.typescript?.mappings.column ?? {},
@@ -972,22 +978,6 @@ const renderQuery = (
                   )
                 }
               : undefined,
-          validation:
-            options.jsonSchemaRuntimeModuleSpecifier && options.jsonSchemaValidation
-              ? (alternative: JsonSchemaAlternative, value: ts.Expression) => {
-                  const name = options.jsonSchemaValidation!(alternative)
-                  if (!name) return undefined
-                  usesJsonSchemaRuntime = true
-                  return factory.createCallExpression(
-                    factory.createPropertyAccessExpression(
-                      factory.createIdentifier('_jsonSchemas'),
-                      name,
-                    ),
-                    undefined,
-                    [value],
-                  )
-                }
-              : undefined,
         }
         const parameterType = factory.createIndexedAccessTypeNode(
           factory.createTypeReferenceNode(`${queryName}Params`),
@@ -997,8 +987,9 @@ const renderQuery = (
               : factory.createNumericLiteral(number - 1),
           ),
         )
-        // A JSON container's schema checks the value it sends.
-        const contained = isJsonContainer(resolved.type) ? containedJson(parameterType) : null
+        // A json or jsonb value's schema checks the document it sends.
+        const container = typescriptJsonContainerClass(resolved.type)
+        const contained = container ? containedJson(container, parameterType) : null
         const statement = typescriptJsonSchemaLineageValidatorDeclaration(
           name,
           contained ?? parameterType,
@@ -1020,6 +1011,7 @@ const renderQuery = (
           column: parameterName ?? `$${number}`,
           value,
           parameter: number,
+          checks: schemaChecks(resolved.lineage!, name, validationName),
           statements: [statement, validation],
         })
         if (options.jsonSchemaRuntimeModuleSpecifier) usesJsonSchemaRuntime = true
@@ -1094,7 +1086,6 @@ const renderQuery = (
     sqlName,
     validators,
     inputValidators,
-    [...inputPlan.parameters.keys()],
     checkInputs,
     parameterCodecs,
     outputCodecs,
@@ -1280,7 +1271,6 @@ const renderWrapper = (
   sqlName: string,
   validators: readonly RenderedValidator[],
   inputValidators: readonly RenderedValidator[],
-  jsonParameters: readonly number[],
   checkInputs: readonly CheckInputPlan[],
   parameterCodecs: readonly TypescriptCodec[],
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
@@ -1341,9 +1331,6 @@ const renderWrapper = (
       ),
     )
   }
-  const inputStatements: ts.Statement[] = []
-  const jsonValue = (number: number) => factory.createIdentifier(`jsonInput${number}Value`)
-  const jsonEncoded = (number: number) => factory.createIdentifier(`jsonInput${number}`)
   const constant = (name: ts.Identifier, expression: ts.Expression) =>
     factory.createVariableStatement(
       undefined,
@@ -1352,6 +1339,7 @@ const renderWrapper = (
         ts.NodeFlags.Const,
       ),
     )
+  const inputStatements: ts.Statement[] = []
   // A value its type allows that no driver sends fails the query before anything is sent.
   const refusal = (encoded: ts.Identifier): ts.Statement =>
     factory.createIfStatement(
@@ -1368,62 +1356,6 @@ const renderWrapper = (
         ]),
       ),
     )
-  for (const number of jsonParameters) {
-    const parameter = analysis.contract.params[number - 1]!
-    const parameterName = named.find((item) => item.index === number)?.name
-    const value = factory.createElementAccessExpression(
-      factory.createIdentifier('params'),
-      parameterName
-        ? factory.createStringLiteral(parameterName)
-        : factory.createNumericLiteral(number - 1),
-    )
-    // The container's text, exactly; a plain value is a type error.
-    const encoded = factory.createCallExpression(
-      factory.createIdentifier('encodeJson'),
-      undefined,
-      [value, factory.createStringLiteral(parameterName ?? `$${number}`)],
-    )
-    inputStatements.push(
-      constant(
-        jsonEncoded(number),
-        parameter.notNull
-          ? encoded
-          : factory.createConditionalExpression(
-              factory.createBinaryExpression(
-                value,
-                factory.createToken(ts.SyntaxKind.EqualsEqualsEqualsToken),
-                factory.createNull(),
-              ),
-              factory.createToken(ts.SyntaxKind.QuestionToken),
-              factory.createNull(),
-              factory.createToken(ts.SyntaxKind.ColonToken),
-              encoded,
-            ),
-      ),
-      refusal(jsonEncoded(number)),
-    )
-    if (!inputValidators.some((validator) => validator.parameter === number)) continue
-    inputStatements.push(
-      constant(
-        jsonValue(number),
-        factory.createConditionalExpression(
-          factory.createBinaryExpression(
-            jsonEncoded(number),
-            factory.createToken(ts.SyntaxKind.EqualsEqualsEqualsToken),
-            factory.createNull(),
-          ),
-          factory.createToken(ts.SyntaxKind.QuestionToken),
-          factory.createNull(),
-          factory.createToken(ts.SyntaxKind.ColonToken),
-          factory.createCallExpression(
-            factory.createPropertyAccessExpression(factory.createIdentifier('JSON'), 'parse'),
-            undefined,
-            [jsonEncoded(number)],
-          ),
-        ),
-      ),
-    )
-  }
   const raw = (parameter: number) => {
     const parameterName = named.find((item) => item.index === parameter)?.name
     const access = factory.createElementAccessExpression(
@@ -1739,7 +1671,6 @@ const renderWrapper = (
   const values = factory.createArrayLiteralExpression(
     analysis.contract.params.map((_, index) => {
       const value = raw(index + 1)
-      if (jsonParameters.includes(index + 1)) return jsonEncoded(index + 1)
       const encoded = encodeExpression(
         parameterCodecs[index]!,
         value,
@@ -1755,8 +1686,6 @@ const renderWrapper = (
       return input
     }),
   )
-  for (const number of jsonParameters)
-    if (number <= lastChecked) encodedTexts.set(number, jsonEncoded(number))
   // The server reads every parameter, in order, before the statement runs: it converts the text
   // from the client's encoding, which refuses a NUL byte, then its type's input reads it, a
   // domain's checking the value. Reading a parameter the way a table's checks read it finds what
@@ -1815,8 +1744,7 @@ const renderWrapper = (
   // driver sends: by the type's own rules where the generated code ports them, otherwise any value
   // but NULL leaves the reading undecided.
   const typeReading = (parameter: number): ts.Statement[] => {
-    const text = encodedTexts.get(parameter)
-    if (!text) return []
+    if (!encodedTexts.has(parameter)) return []
     const reading = parameterInputReading(
       analysis.description?.parameterTypeOids?.[parameter - 1],
       analysis.description?.types,
@@ -1824,26 +1752,18 @@ const renderWrapper = (
     )
     if (reading.kind === 'accepts' || reading.kind === 'label' || reading.kind === 'undecided')
       return []
-    const [reader, code, args]: readonly [string, string | null, readonly ts.Expression[]] =
+    const [reader, code] =
       reading.kind === 'date'
-        ? ['dateRefusal', '22008', []]
+        ? ['dateRefusal', '22008']
         : reading.kind === 'timestamp'
-          ? [`${reading.type}Refusal`, '22008', []]
-          : reading.kind === 'circle'
-            ? ['circleRefusal', '22P02', []]
-            : reading.binary
-              ? ['encodedJsonbRefusal', null, [connectionReaders.argument('server_utf8')]]
-              : ['encodedJsonRefusal', '22P02', []]
+          ? [`${reading.type}Refusal`, '22008']
+          : ['circleRefusal', '22P02']
     readers.add(reader)
     const refused = factory.createIdentifier(`input${parameter}Refused`)
     return [
       constant(
         refused,
-        factory.createCallExpression(factory.createIdentifier(reader), undefined, [
-          // Only a JSON value is read as the text sent; the others as they are.
-          reading.kind === 'json' ? text : raw(parameter),
-          ...args,
-        ]),
+        factory.createCallExpression(factory.createIdentifier(reader), undefined, [raw(parameter)]),
       ),
       factory.createIfStatement(
         factory.createLogicalAnd(
@@ -1852,16 +1772,10 @@ const renderWrapper = (
         ),
         readingFailure(
           parameterName(parameter),
-          factory.createNewExpression(
-            runtime('SqlError'),
-            undefined,
-            code === null
-              ? [
-                  factory.createPropertyAccessExpression(refused, 'code'),
-                  factory.createPropertyAccessExpression(refused, 'message'),
-                ]
-              : [factory.createStringLiteral(code), refused],
-          ),
+          factory.createNewExpression(runtime('SqlError'), undefined, [
+            factory.createStringLiteral(code),
+            refused,
+          ]),
         ),
       ),
     ]
@@ -2347,23 +2261,28 @@ const renderWrapper = (
     factory.createBlock(
       [
         ...inputStatements,
-        ...inputValidators.flatMap((validator) => [
-          factory.createIfStatement(
-            factory.createBinaryExpression(
-              jsonEncoded(validator.parameter!),
-              factory.createToken(ts.SyntaxKind.ExclamationEqualsEqualsToken),
-              factory.createNull(),
-            ),
-            factory.createBlock(
-              validatorStatements(
-                [{ ...validator, value: jsonValue(validator.parameter!) }],
-                analysis.query.name,
-                validationError,
+        ...inputValidators.flatMap((validator, index) => {
+          const invalid = factory.createIdentifier(`invalid${index + 1}`)
+          return [
+            constant(
+              invalid,
+              factory.createCallExpression(
+                factory.createIdentifier('jsonSchemaRefusal'),
+                undefined,
+                [
+                  factory.createStringLiteral(analysis.query.name),
+                  factory.createStringLiteral(validator.column),
+                  validator.value!,
+                  validator.checks!,
+                ],
               ),
-              true,
             ),
-          ),
-        ]),
+            factory.createIfStatement(
+              factory.createStrictInequality(invalid, factory.createNull()),
+              failure(invalid),
+            ),
+          ]
+        }),
         ...(lastChecked > 0 ? [] : refusals),
         ...statements,
       ],
@@ -2517,7 +2436,7 @@ const readsStyle = (codec: TypescriptCodec): boolean =>
 
 // Whether a value keeps a part of the settings it was read under, for its operations.
 const carriesSettings = (codec: TypescriptCodec): boolean =>
-  codec.kind === 'scalar' && ['Tsvector', 'Tsquery', 'Xml'].includes(codec.name)
+  codec.kind === 'scalar' && ['Json', 'Jsonb', 'Tsvector', 'Tsquery', 'Xml'].includes(codec.name)
 
 // A value decoded from its text, which a session with the settings wrote; without them, from text
 // written in the styles the decoders read. A value that keeps a part of its settings takes it from
@@ -2569,8 +2488,8 @@ const validatorStatements = (
   validationError: ts.Expression,
 ): ts.Statement[] =>
   validators.map((validator) =>
-    validator.container
-      ? lazyValidatorStatement(validator, queryName, validationError)
+    validator.checks
+      ? boundSchemaStatement(validator, queryName, validator.checks)
       : factory.createIfStatement(
           factory.createPrefixUnaryExpression(
             ts.SyntaxKind.ExclamationToken,
@@ -2605,62 +2524,23 @@ const validatorStatements = (
         ),
   )
 
-// A JSON column's schema is checked when its value is read: the container is replaced by one that
-// checks it then.
-const lazyValidatorStatement = (
+// The schema of a json or jsonb column is checked when its value's document is asked for.
+const boundSchemaStatement = (
   validator: RenderedValidator,
   queryName: string,
-  validationError: ts.Expression,
-): ts.Statement => {
-  const column = factory.createElementAccessExpression(
-    factory.createIdentifier('row'),
-    factory.createStringLiteral(validator.column),
+  checks: ts.Expression,
+): ts.Statement =>
+  factory.createExpressionStatement(
+    factory.createCallExpression(factory.createIdentifier('bindJsonSchema'), undefined, [
+      factory.createStringLiteral(queryName),
+      factory.createStringLiteral(validator.column),
+      factory.createElementAccessExpression(
+        factory.createIdentifier('row'),
+        factory.createStringLiteral(validator.column),
+      ),
+      checks,
+    ]),
   )
-  const value = factory.createIdentifier('value')
-  return factory.createExpressionStatement(
-    factory.createAssignment(
-      column,
-      factory.createCallExpression(factory.createIdentifier('checkedJson'), undefined, [
-        column,
-        factory.createArrowFunction(
-          undefined,
-          undefined,
-          [
-            factory.createParameterDeclaration(
-              undefined,
-              undefined,
-              value,
-              undefined,
-              factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword),
-            ),
-          ],
-          undefined,
-          factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-          factory.createConditionalExpression(
-            factory.createCallExpression(factory.createIdentifier(validator.name), undefined, [
-              value,
-            ]),
-            undefined,
-            factory.createNull(),
-            undefined,
-            factory.createNewExpression(validationError, undefined, [
-              factory.createStringLiteral(queryName),
-              factory.createStringLiteral(validator.column),
-              factory.createPropertyAccessExpression(
-                factory.createCallExpression(
-                  factory.createIdentifier(validator.validationName),
-                  undefined,
-                  [value],
-                ),
-                'issues',
-              ),
-            ]),
-          ),
-        ),
-      ]),
-    ),
-  )
-}
 
 const resultDeclaration = (query: ts.Expression): ts.VariableStatement =>
   factory.createVariableStatement(

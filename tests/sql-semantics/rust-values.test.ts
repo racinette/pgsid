@@ -32,7 +32,7 @@ CREATE TABLE task_holders (id integer PRIMARY KEY, held tasks, many tasks[]);
 // generated row, and written again to store the same.
 const main = `mod db;
 
-use db::pgsid::{Bound, Date, Interval, Json, Multirange, Range, Timestamp, Timestamptz};
+use db::pgsid::{Bound, Date, Interval, Json, Jsonb, Multirange, Range, Timestamp, Timestamptz};
 use db::public::{row_types, Mood, NestedPositive, Pair, Positive, Priority, TaskHolders, Tasks, TasksLevel, TasksStatus, Things};
 
 const COLUMNS: &str = "id, feeling, couple, amount, nested, instant, local, day, gap, span, stamps, many, doc, plain, items, words, flag";
@@ -63,7 +63,8 @@ async fn insert(client: &tokio_postgres::Client, row: &Things) {
 
 async fn read(client: &tokio_postgres::Client, id: i32) -> Things {
     let row = client.query_one(&format!("SELECT {COLUMNS} FROM things WHERE id = $1"), &[&id]).await.unwrap();
-    Things::from_row(&row).unwrap()
+    let known = db::pgsid::Client::connect(client, Default::default()).await.unwrap();
+    Things::from_row(&known, &row).unwrap()
 }
 
 #[tokio::main]
@@ -94,8 +95,8 @@ async fn main() {
                     Range::Bounds { lower: Bound::Included(1), upper: Bound::Excluded(6) },
                     Range::Empty,
                 ])),
-                doc: Some(Json::from_text("{\\"b\\": [1, 2.50], \\"a\\": null}").unwrap()),
-                plain: Some(Json::from_text("{\\"b\\":1,  \\"b\\":2}").unwrap()),
+                doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\": [1, 2.50], \\"a\\": null}").unwrap()),
+                plain: Some(Json::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"b\\":1,  \\"b\\":2}").unwrap()),
                 items: Some(vec![Some(1), None, Some(3)]),
                 words: Some(vec![Some("with space".to_owned()), Some("".to_owned()), None]),
                 flag: true,
@@ -114,7 +115,7 @@ async fn main() {
                 feeling: None, couple: Some(Pair { left_side: None, label: None }), amount: None, nested: None,
                 instant: Some(Timestamptz::INFINITY), local: Some(Timestamp::NEG_INFINITY), day: Some(Date::INFINITY),
                 gap: Some(Interval::NEG_INFINITY), span: Some(Range::Empty), stamps: None, many: Some(Multirange(vec![])),
-                doc: Some(Json::from_text("null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
+                doc: Some(Jsonb::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "null").unwrap()), plain: None, items: Some(vec![]), words: None, flag: false,
             },
             vec![
                 None, Some("(,)"), None, None, Some("infinity"), Some("-infinity"), Some("infinity"), Some("-infinity"),
@@ -149,7 +150,7 @@ async fn main() {
         eprintln!("document decodes as {:?}", back.doc);
         failures += 1;
     }
-    if read(&client, 2).await.doc.map(|doc| doc.text().to_owned()) != Some("null".to_owned()) {
+    if read(&client, 2).await.doc.map(|doc| doc.to_string()) != Some("null".to_owned()) {
         eprintln!("a JSON null document read as SQL NULL");
         failures += 1;
     }

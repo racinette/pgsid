@@ -609,7 +609,7 @@ function compositeItems(
         toSqlChecked(),
       ],
     },
-    ...encodingItems(
+    ...carryingItems(
       self,
       attributes.map((attribute) => ({ ...attribute, name: rustFieldName(attribute.name) })),
       catalog,
@@ -618,17 +618,17 @@ function compositeItems(
   ]
 }
 
-// The server's encoding given to each part that carries it or holds values that do; no
+// What the settings have given to each part that carries it or holds values that do; no
 // implementation where none does.
-function encodingItems(
+function carryingItems(
   type: RustType,
   parts: readonly { name: string; typeName: string; typeOid: number }[],
   catalog: CatalogSnapshot,
   context: RustTypeContext,
 ): RustItem[] {
-  const trait = rustValues(context, 'HoldsEncoding')
-  const encoded = parts.filter((part) => rustEncodedReached(part.typeName, catalog, part.typeOid))
-  if (!encoded.length) return []
+  const trait = rustValues(context, 'CarriesSettings')
+  const carrying = parts.filter((part) => rustEncodedReached(part.typeName, catalog, part.typeOid))
+  if (!carrying.length) return []
   return [
     {
       kind: 'impl',
@@ -637,24 +637,24 @@ function encodingItems(
       items: [
         {
           kind: 'fn',
-          name: 'set_encoding',
+          name: 'carry_settings',
           receiver: '&mut self',
           parameters: [
             {
-              pattern: rust.binding('encoding'),
-              type: rustValues(context, 'ServerEncoding'),
+              pattern: rust.binding('settings'),
+              type: rust.ref(rustValues(context, 'Settings')),
             },
           ],
-          body: encoded.map((part) =>
+          body: carrying.map((part) =>
             rust.expression(
               rust.call(
-                rust.expressionPath(...(trait as { path: string[] }).path, 'set_encoding'),
+                rust.expressionPath(...(trait as { path: string[] }).path, 'carry_settings'),
                 {
                   kind: 'unary',
                   operator: '&mut ',
                   operand: rust.field(rust.ident('self'), part.name),
                 },
-                rust.ident('encoding'),
+                rust.ident('settings'),
               ),
             ),
           ),
@@ -811,7 +811,7 @@ function domainItems(
         toSqlChecked(),
       ],
     },
-    ...encodingItems(
+    ...carryingItems(
       self,
       [{ name: '0', typeName: domain.baseTypeName, typeOid: domain.baseTypeOid }],
       catalog,
@@ -1201,7 +1201,7 @@ function tableItems(
           doc: typed.some(Boolean)
             ? "Reads a row holding these columns, by name, looking its types up through the client where the client's types lack them."
             : encoded.some(Boolean)
-              ? "Reads a row holding these columns, by name, their values with the server's encoding the client has."
+              ? "Reads a row holding these columns, by name, their values with what they carry of the client's settings."
               : 'Reads a row holding these columns, by name.',
           parameters: [
             ...(typed.some(Boolean) || encoded.some(Boolean)
@@ -1261,7 +1261,7 @@ function tableItems(
                   return {
                     name: field,
                     value: encoded[index]
-                      ? rust.method(rust.ident('client'), 'encoded', value)
+                      ? rust.method(rust.ident('client'), 'carried', value)
                       : value,
                   }
                 }),

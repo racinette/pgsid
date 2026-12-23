@@ -25,6 +25,7 @@ import { enumEqualityOperation } from '../../src/sql-semantics/expressions.js'
 import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/codegen/go/ast.js'
 import { goName } from '../../src/codegen/go/names.js'
 import { evaluating } from './check-evaluations.js'
+import { publicValueConstructors, withValues } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
@@ -143,7 +144,9 @@ describe('catalog enum CHECKs', () => {
   let pg: PGlite
   let directory: string
   let cases: GoCheckCase[]
-  let evaluate: (row: object) => (GoCheckCase['results'][number] & { owner: string })[]
+  let evaluate: (
+    row: Record<string, unknown>,
+  ) => (GoCheckCase['results'][number] & { owner: string })[]
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -269,9 +272,11 @@ describe('catalog enum CHECKs', () => {
       join(directory, 'js'),
       join(directory, 'checks.ts'),
     ])
-    evaluate = evaluating(
+    const checks = evaluating(
       await import(pathToFileURL(join(directory, 'js/checks.js')).href),
     ).evaluateEnumsASamplesChecks
+    const { date } = await publicValueConstructors()
+    evaluate = (row) => checks(withValues(row, { day: date }))
     const operations = await import(typescriptRuntimeModule('evaluator/pg_catalog/operations'))
     const runtime = await import(typescriptRuntimeModule('evaluator/checkruntime/runtime'))
     const fixtures: OperationCase[] = []
@@ -440,8 +445,7 @@ fn enum_checks() {
   for (const item of ordinary)
     it(item.name, () => {
       const test = cases.find((test) => test.name === item.name)!
-      // The row's day is already the public date text. The domain columns' checks come first,
-      // the table's own after them.
+      // The domain columns' checks come first, the table's own after them.
       const evaluated = evaluate(test.row)
       expect(
         evaluated

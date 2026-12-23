@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Types whose public TypeScript value is the server's text (JSON values as their container's text,
@@ -56,73 +56,71 @@ const columns = [
 const queries = `-- name: InsertNote :exec
 INSERT INTO notes (id, ${columns.join(', ')}) VALUES (@id, ${columns.map((column) => `@${column}`).join(', ')});
 `
-type Json = { text: string }
 // Each case sets one column; the others stay NULL, so only that column's CHECK can decide. JSON
-// values are containers, built once the generated support module is loaded.
+// values are made by their constructors, which refuse a text that is no document.
 const cases = (
-  json: (value: unknown) => Json,
-  jsonText: (text: string) => Json,
-  { money, tsvector, tsquery, xml }: Awaited<ReturnType<typeof publicValueConstructors>>,
-): Partial<Record<(typeof columns)[number], unknown>>[] => [
-  { body: tsvector('a b') },
-  { body: tsvector('a b c') },
-  { body: tsvector("'a':1 'b':2A") },
-  { query: tsquery('a & b') },
-  { query: tsquery('a & (b | c)') },
-  { cash: money(150n) },
-  { cash: money(-100n) },
-  { place: '(0,0)' },
-  { place: '(1,2)' },
-  { place: '(1,' },
-  { lsn: '0/10' },
-  { lsn: '16/B374D848' },
-  { lsn: 'x/1' },
-  { doc: json({ a: 1 }) },
-  { doc: json({ b: [1, 'two', null] }) },
-  { doc: json(['a']) },
-  { doc: json('a') },
-  // A JSON null document is a value, unlike SQL NULL, and has no key.
-  { doc: json(null) },
-  { doc: jsonText(' {"b": 1,\n "a": 2} ') },
-  { doc: jsonText('{"a": 1, "a": 2}') },
-  { doc: jsonText('{"a": ') },
-  { raw: json({ a: 1, a2: { b: true } }) },
-  { raw: json([1, 2]) },
-  { raw: json(3.5) },
-  { raw: json(null) },
-  { raw: jsonText('\t{"a": [1, 2]}  ') },
-  { raw: jsonText('{"a" 1}') },
-  // The CHECK reads json text as written: the same value is short serialized, long spaced.
-  { spaced: json([1, 2, 3]) },
-  { spaced: jsonText('[ 1, 2, 3 ]') },
-  { spaced: jsonText('"\\u00e9"') },
-  { spaced: jsonText('"\\u00e9\\u00e9"') },
-  { markup: xml('<a>1</a>') },
-  { markup: xml('text <b/>') },
-  { path: '$' },
-  { path: '$.a[*] ? (@ > 1)' },
-  { path: '$.' },
-  { ident: 10 },
-  { ident: 11 },
-  { ident: 4294967295 },
-  { tx: 3 },
-  { tx: 4 },
-  { tx8: 5n },
-  { tx8: 18446744073709551615n },
-  { flag: 'a' },
-  { flag: 'b' },
-  { flag: '\\141' },
-  { flag: '\\142' },
-  { flag: '' },
-  { snap: '1:1:' },
-  { snap: '5:9:6,7' },
-  { snap: '9:5:' },
-  { short: tsvector('a b') },
-  { short: tsvector('a b c') },
-  { positions: '1 2' },
-  { positions: '1 2 3' },
-  { positions: '1 x' },
-]
+  made: Awaited<ReturnType<typeof publicValueConstructors>>,
+): Partial<Record<(typeof columns)[number], unknown>>[] => {
+  const { json, jsonb, jsonText, jsonbText, money, tsvector, tsquery, xml } = made
+  return [
+    { body: tsvector('a b') },
+    { body: tsvector('a b c') },
+    { body: tsvector("'a':1 'b':2A") },
+    { query: tsquery('a & b') },
+    { query: tsquery('a & (b | c)') },
+    { cash: money(150n) },
+    { cash: money(-100n) },
+    { place: '(0,0)' },
+    { place: '(1,2)' },
+    { place: '(1,' },
+    { lsn: '0/10' },
+    { lsn: '16/B374D848' },
+    { lsn: 'x/1' },
+    { doc: jsonb({ a: 1 }) },
+    { doc: jsonb({ b: [1, 'two', null] }) },
+    { doc: jsonb(['a']) },
+    { doc: jsonb('a') },
+    // A JSON null document is a value, unlike SQL NULL, and has no key.
+    { doc: jsonb(null) },
+    { doc: jsonbText(' {"b": 1,\n "a": 2} ') },
+    { doc: jsonbText('{"a": 1, "a": 2}') },
+    { raw: json({ a: 1, a2: { b: true } }) },
+    { raw: json([1, 2]) },
+    { raw: json(3.5) },
+    { raw: json(null) },
+    { raw: jsonText('\t{"a": [1, 2]}  ') },
+    // The CHECK reads json text as written: the same value is short serialized, long spaced.
+    { spaced: json([1, 2, 3]) },
+    { spaced: jsonText('[ 1, 2, 3 ]') },
+    { spaced: jsonText('"\\u00e9"') },
+    { spaced: jsonText('"\\u00e9\\u00e9"') },
+    { markup: xml('<a>1</a>') },
+    { markup: xml('text <b/>') },
+    { path: '$' },
+    { path: '$.a[*] ? (@ > 1)' },
+    { path: '$.' },
+    { ident: 10 },
+    { ident: 11 },
+    { ident: 4294967295 },
+    { tx: 3 },
+    { tx: 4 },
+    { tx8: 5n },
+    { tx8: 18446744073709551615n },
+    { flag: 'a' },
+    { flag: 'b' },
+    { flag: '\\141' },
+    { flag: '\\142' },
+    { flag: '' },
+    { snap: '1:1:' },
+    { snap: '5:9:6,7' },
+    { snap: '9:5:' },
+    { short: tsvector('a b') },
+    { short: tsvector('a b c') },
+    { positions: '1 2' },
+    { positions: '1 2 3' },
+    { positions: '1 x' },
+  ]
+}
 
 let root: string
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
@@ -132,8 +130,6 @@ let support: {
   fromPglite(db: PGlite): {
     queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
   }
-  json(value: unknown): Json
-  jsonText(text: string): Json
 }
 let checks: {
   evaluatePublicNotesChecks(row: object): { constraint: string; result: unknown }[]
@@ -201,7 +197,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText, made).entries()) {
+    for (const [index, change] of cases(made).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -216,7 +212,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       await db.exec('BEGIN')
       const server = await outcome(() => insertNote(text, params))
       await db.exec('ROLLBACK')
-      // A container shows as its text.
+      // A JSON value shows as its document.
       const shown = JSON.stringify(change, (_, v: unknown) => (typeof v === 'bigint' ? `${v}n` : v))
       expect({ shown, local }).toEqual({ shown, local: server })
       if (calls === 0) decided++
@@ -226,7 +222,12 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
     expect(decided).toBeGreaterThanOrEqual(12)
   })
 
-  it('sends JSON only as containers', async () => {
+  it('refuses a text that is no document where its value is made', async () => {
+    await expectRefusedAsServer(db, 'jsonb', made.jsonbText, ['{"a": '])
+    await expectRefusedAsServer(db, 'json', made.jsonText, ['{"a" 1}'])
+  })
+
+  it('sends JSON only as values of its type', async () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let calls = 0
@@ -258,14 +259,14 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       ok: true,
       value: false,
     })
-    expect(result({ doc: support.json({ a: 1 }) }, 'has_a')).toEqual({ ok: true, value: true })
-    expect(result({ doc: support.json(null) }, 'has_a')).toEqual({ ok: true, value: false })
+    expect(result({ doc: made.jsonb({ a: 1 }) }, 'has_a')).toEqual({ ok: true, value: true })
+    expect(result({ doc: made.jsonb(null) }, 'has_a')).toEqual({ ok: true, value: false })
     expect(result({ doc: null }, 'has_a')).toEqual({ ok: true, value: null })
-    expect(result({ spaced: support.json([1, 2, 3]) }, 'short_spaced')).toEqual({
+    expect(result({ spaced: made.json([1, 2, 3]) }, 'short_spaced')).toEqual({
       ok: true,
       value: true,
     })
-    expect(result({ spaced: support.jsonText('[ 1, 2, 3 ]') }, 'short_spaced')).toEqual({
+    expect(result({ spaced: made.jsonText('[ 1, 2, 3 ]') }, 'short_spaced')).toEqual({
       ok: true,
       value: false,
     })
@@ -286,7 +287,7 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       [{ tx8: 5 }, 'past_five'],
       [{ flag: 97 }, 'not_a'],
       [{ doc: { a: 1n } }, 'has_a'],
-      // A JSON value is a container, so a plain value or a look-alike object is malformed.
+      // A JSON value is a value of its type, so a plain value or a look-alike object is malformed.
       [{ doc: { a: 1 } }, 'has_a'],
       [{ doc: 'a' }, 'has_a'],
       [{ raw: { text: '{}' } }, 'object_raw'],

@@ -21,6 +21,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { publicValueConstructors } from './public-value-constructors.js'
 import { evaluating } from './check-evaluations.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
@@ -289,7 +290,8 @@ describe('portable line value foundation', () => {
     const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    const value = { a: 1, b: -1, c: 0 }
+    const { line } = await publicValueConstructors()
+    const value = line('{1,-1,0}')
     const wire = Buffer.from('3ff0000000000000bff00000000000000000000000000000', 'hex')
     type Result = CheckResult
     const evaluate = (
@@ -315,20 +317,20 @@ describe('portable line value foundation', () => {
         error: expect.objectContaining({ kind: 'database' }),
       })),
     )
-    // line_in rejects A and B that are both within 1e-6 of zero, not only exact zeros.
-    for (const [text, axis] of [
-      ['{0.0000001,0,1}', { a: 0.0000001, b: 0, c: 1 }],
-      ['{-0.000001,0.000001,1}', { a: -0.000001, b: 0.000001, c: 1 }],
-    ] as const) {
-      await expect(pg.query('SELECT $1::line', [text])).rejects.toMatchObject({ code: '22P02' })
-      expect(evaluate(axis)['payload_present']).toMatchObject({
-        ok: false,
-        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-      })
+    // line_in rejects A and B that are both within 1e-6 of zero, not only exact zeros, and no value is
+    // made of what the server rejects.
+    for (const text of ['{0.0000001,0,1}', '{-0.000001,0.000001,1}', '{0,0,0}', '{-0,0,1}']) {
+      const refused = {
+        code: '22P02',
+        message: 'invalid line specification: A and B cannot both be zero',
+      }
+      await expect(pg.query('SELECT $1::line', [text])).rejects.toMatchObject(refused)
+      expect(() => line(text), text).toThrow(expect.objectContaining(refused))
     }
     const payload = { a: 0x3ff0000000000000n, b: -4616189618054758400n, c: 0n, wireKnown: true }
     for (const axis of [
       '{1,-1,0}',
+      { a: 1, b: -1, c: 0 },
       { a: 1n, b: -1, c: 0 },
       { a: 1, b: -1, c: '0' },
       { a: 1, b: -1 },
@@ -347,41 +349,22 @@ describe('portable line value foundation', () => {
         () => evaluate(axis),
         JSON.stringify(axis, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
-    // Coefficients that describe no line are rejected the way the server rejects their text.
-    await expect(pg.query("SELECT '{0,0,0}'::line")).rejects.toMatchObject({ code: '22P02' })
-    for (const axis of [
-      { a: 0, b: 0, c: 0 },
-      { a: -0, b: 0, c: 1 },
-    ]) {
-      const checks = generated.evaluatePublicLinePayloadsChecks({
-        axis,
-        reference: value,
-        expected: wire,
-      })
-      expect(checks).toHaveLength(4)
-      for (const check of checks)
-        expect(check).toMatchObject({
-          result: {
-            ok: false,
-            error: expect.objectContaining({
-              kind: 'sql',
-              code: '22P02',
-              message: 'invalid line specification: A and B cannot both be zero',
-            }),
-          },
-        })
-    }
     expect(evaluate(null)).toEqual({
       payload_wire: { ok: true, value: null },
       payload_equal: { ok: true, value: null },
       payload_present: { ok: true, value: false },
       payload_null: { ok: true, value: true },
     })
-    // A public NaN coefficient and a negative zero keep their meaning and their wire bits.
+    // A public NaN coefficient and a negative zero keep their meaning. JavaScript keeps no bits of a
+    // NaN, so the comparison of the bytes sent is left to the server.
     const negativeZero = Buffer.from('7ff80000000000003ff00000000000008000000000000000', 'hex')
-    expect(evaluate({ a: NaN, b: 1, c: -0 }, { a: NaN, b: 1, c: -0 }, negativeZero)).toEqual(
-      knownResults,
-    )
+    const marked = line('{NaN,1,-0}')
+    expect(evaluate(marked, line('{NaN,1,-0}'), negativeZero)).toEqual({
+      ...knownResults,
+      payload_wire: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+    })
+    const signed = Buffer.from('3ff000000000000000000000000000008000000000000000', 'hex')
+    expect(evaluate(line('{1,0,-0}'), line('{1,0,-0}'), signed)).toEqual(knownResults)
     // States no public value expresses go to the evaluator entries directly: a value whose wire
     // bits are unknown keeps every result but the wire comparison, an unknown or failed operand
     // leaves or fails every check that reads it, and a NaN with payload bits still compares by its

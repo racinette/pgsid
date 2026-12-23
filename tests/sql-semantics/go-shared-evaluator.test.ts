@@ -236,8 +236,8 @@ func number(text string) int32 {
 func instant(text string) pgsid.Timestamptz {
 	return pgsid.MustParseTimestamptz(text)
 }
-func document(text string) pgsid.JSON[any] {
-	value, err := pgsid.JSONText[any](text)
+func document(text string) pgsid.JSONB[any] {
+	value, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, text)
 	if err != nil {
 		panic(err)
 	}

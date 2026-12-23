@@ -4,7 +4,7 @@ import { join } from 'node:path'
 // ones an application names itself are the package's own subpaths; the rest lie under `internal`.
 export const typescriptRuntimePackage = '@pgsid/runtime'
 
-// Query support: the driver adapters, the result and error types, and the JSON container.
+// Query support: the driver adapters, and the result and error types.
 export const typescriptQueryableModule = `${typescriptRuntimePackage}/queryable`
 
 // The settings' types, and the object that holds those known of a server.

@@ -8,10 +8,12 @@ import {
   renderTypescriptJsonSchemaArtifacts,
   renderTypescriptJsonSchemaRuntimeArtifacts,
 } from '../../src/codegen/typescript/jsonschemas.js'
+import * as queryable from '../../packages/runtime/src/queryable.js'
 import { typescriptRuntimeDirectory } from '../support/typescript-runtime.js'
 
 type Result = { valid: boolean; issues: { path: readonly (string | number)[]; keyword: string }[] }
 type Validator = { is(value: unknown): boolean; validate(value: unknown): Result }
+type Checked = { ok: true; value: unknown } | { ok: false; error: { issues: Result['issues'] } }
 const fixture = new URL('../fixtures/codegen/validator-graph/', import.meta.url)
 const document = JSON.parse(
   await readFile(new URL('schema.json', fixture), 'utf8'),
@@ -56,24 +58,30 @@ const evaluate = (
   return module.exports
 }
 const load = (regexp?: typeof RegExp) =>
-  evaluate(source, { './pgsid/json-schema.js': evaluate(helpers, {}) }, regexp)
+  evaluate(
+    source,
+    { './pgsid/json-schema.js': evaluate(helpers, {}), '@pgsid/runtime/queryable': queryable },
+    regexp,
+  )
 
 describe('shared TypeScript JSON Schema validators', () => {
   it('validates fixture payloads and preserves diagnostic paths and keywords', () => {
     const module = load()
     const validators = module['schemaValidators'] as Record<string, Validator>
     const is = module['isGraph'] as Validator['is']
-    const validate = module['validateGraph'] as Validator['validate']
+    const validate = module['validateGraph'] as (value: unknown) => Checked
     for (const value of cases.valid) {
       expect(is(value)).toBe(true)
-      expect(validate(value)).toEqual({ valid: true, issues: [] })
+      expect(validate(value)).toEqual({ ok: true, value })
       expect(validators['']!.validate(value)).toEqual({ valid: true, issues: [] })
     }
     for (const { value, issues } of cases.invalid) {
       expect(is(value)).toBe(false)
       expect(validate(value)).toMatchObject({
-        valid: false,
-        issues: expect.arrayContaining(issues.map((issue) => expect.objectContaining(issue))),
+        ok: false,
+        error: {
+          issues: expect.arrayContaining(issues.map((issue) => expect.objectContaining(issue))),
+        },
       })
     }
     const scalar = validators['/$defs/Actor/properties/id']!
@@ -101,11 +109,11 @@ describe('shared TypeScript JSON Schema validators', () => {
     const module = load(regexp)
     expect(constructions).toBe(1)
     const is = module['isGraph'] as Validator['is']
-    const validate = module['validateGraph'] as Validator['validate']
+    const validate = module['validateGraph'] as (value: unknown) => Checked
     for (let index = 0; index < 10; index++) {
       const value = { actor: { id: 1, nickname: 'aaa' }, tags: [], token: 'aaa', sameToken: 'aaa' }
       expect(is(value)).toBe(true)
-      expect(validate(value).valid).toBe(true)
+      expect(validate(value).ok).toBe(true)
     }
     expect(constructions).toBe(1)
   })
@@ -113,7 +121,7 @@ describe('shared TypeScript JSON Schema validators', () => {
   it('isolates cycles, reentrant calls, and diagnostic results between invocations', () => {
     const module = load()
     const is = module['isGraph'] as Validator['is']
-    const validate = module['validateGraph'] as Validator['validate']
+    const validate = module['validateGraph'] as (value: unknown) => Checked
     const actor = { id: 1 }
     const repeated = { actor, backup: actor, tags: [] }
     expect(is(repeated)).toBe(true)
@@ -121,12 +129,13 @@ describe('shared TypeScript JSON Schema validators', () => {
     cyclic['next'] = cyclic
     expect(is(cyclic)).toBe(false)
     expect(validate(cyclic)).toMatchObject({
-      valid: false,
-      issues: expect.arrayContaining([expect.objectContaining({ keyword: '$ref' })]),
+      ok: false,
+      error: { issues: expect.arrayContaining([expect.objectContaining({ keyword: '$ref' })]) },
     })
     const invalid = validate({ actor: { id: 0 }, tags: [] })
-    const snapshot = structuredClone(invalid)
-    let nested: Result | undefined
+    const issues = () => (invalid.ok ? [] : invalid.error.issues)
+    const snapshot = structuredClone(issues())
+    let nested: Checked | undefined
     const reentrant = {
       get actor() {
         nested = validate({ actor: { id: 0 }, tags: [] })
@@ -134,10 +143,11 @@ describe('shared TypeScript JSON Schema validators', () => {
       },
       tags: [],
     }
-    expect(validate(reentrant)).toEqual({ valid: true, issues: [] })
-    expect(nested?.valid).toBe(false)
-    expect(invalid).toEqual(snapshot)
-    expect(validate(repeated)).toEqual({ valid: true, issues: [] })
+    expect(validate(reentrant).ok).toBe(true)
+    expect(nested?.ok).toBe(false)
+    expect(issues()).toEqual(snapshot)
+    expect(snapshot).not.toEqual([])
+    expect(validate(repeated)).toEqual({ ok: true, value: repeated })
   })
 
   it('compiles the generated modules with strict and unused-symbol checks', () => {
@@ -156,7 +166,10 @@ describe('shared TypeScript JSON Schema validators', () => {
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       types: [],
       // The modules are at paths no project encloses, so the runtime package is named to them.
-      paths: { '@pgsid/runtime/*': [join(typescriptRuntimeDirectory, 'dist/*')] },
+      paths: {
+        '@pgsid/runtime/*': [join(typescriptRuntimeDirectory, 'dist/*')],
+        '@pgsid/runtime/internal/*': [join(typescriptRuntimeDirectory, 'dist/*')],
+      },
     }
     const host = ts.createCompilerHost(options)
     const readFile = host.readFile.bind(host)
@@ -166,6 +179,7 @@ describe('shared TypeScript JSON Schema validators', () => {
     host.directoryExists = (path) =>
       path === '/runtime' ||
       path === '/runtime/pgsid' ||
+      path === '/runtime/jsonvalues' ||
       path === '/types' ||
       ts.sys.directoryExists(path)
     host.getSourceFile = (path, version) => {

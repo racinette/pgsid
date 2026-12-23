@@ -3,10 +3,8 @@
 package public
 
 import (
-	"encoding/json"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
 	evaluator "example.com/pgsid-fixture/generated/go/schema/public/internal/evaluator"
-	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "github.com/racinette/pgsid/go"
 	checkruntime "github.com/racinette/pgsid/go/checkruntime"
 	"reflect"
@@ -85,35 +83,6 @@ func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, 
 	value, note, ok := convert(field.value)
 	return checkKnownValue(value), note, ok
 }
-func checkPublicJsonText(value any, binary bool) (string, bool) {
-	if !binary {
-		if raw, ok := value.(string); ok {
-			return raw, true
-		}
-		if textValuer, ok := value.(pgtype.TextValuer); ok {
-			text, err := textValuer.TextValue()
-			if err != nil || !text.Valid {
-				return "", false
-			}
-			return text.String, true
-		}
-	} else if document, ok := value.(interface{ Text() string }); ok {
-		return document.Text(), true
-	}
-	switch raw := value.(type) {
-	case string:
-		return raw, true
-	case []byte:
-		return string(raw), true
-	case json.RawMessage:
-		return string(raw), true
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return "", false
-	}
-	return string(encoded), true
-}
 func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.TextValue, string) {
 	code, message, decided := checkTextRefusal(value, settings)
 	if !decided {
@@ -137,6 +106,14 @@ func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.T
 }
 func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
 	return checkruntime.MakeTimestamptzValue(pgsid.WrapTimestamptz(value).Value)
+}
+func checkPublicJsonb(value pgsid.AnyJSONB, settings pgsid.Settings) (checkruntime.JsonbValue, checkReadNote, bool) {
+	text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+	read := pgsid.InputJSONB(text, value)
+	if read.Kind == checkruntime.JsonbValueUnknown && message == "" {
+		message = checkServerStack
+	}
+	return read, checkReadNote{message: message}, true
 }
 func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
 	return pgsid.WrapNumeric(value)
@@ -186,9 +163,6 @@ func checkPublicAs[T any](cell any) (T, bool) {
 	return value, ok
 }
 func checkPublicString(cell any) (string, bool) {
-	if document, ok := cell.(interface{ Text() string }); ok {
-		return document.Text(), true
-	}
 	native := reflect.ValueOf(cell)
 	if native.Kind() != reflect.String {
 		return "", false
@@ -497,6 +471,9 @@ func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	}
 	if read.database && read.message == checkXMLLibrary {
 		return pgsid.NewUndecidedDatabase("Whether the server takes the value given for "+read.input+" as an xml document depends on "+read.message+".", nil)
+	}
+	if read.database && read.message == checkServerStack {
+		return pgsid.NewUndecidedDatabase("Whether the server reads the document given for "+read.input+", which is nested deeper than 500 levels, depends on "+read.message+".", nil)
 	}
 	if read.database && read.message != "" {
 		return pgsid.NewUndecidedDatabase("How the server converts the text given for "+read.input+" depends on "+read.message+".", checkEncodingWaits(read.message))
@@ -1805,6 +1782,7 @@ const (
 	checkServerEncoding = "the server encoding, which is not known to be UTF8"
 	checkBothEncodings  = "the client and server encodings, which are not known to be UTF8"
 	checkXMLOption      = "the xmloption of the session, which is not known"
+	checkServerStack    = "the stack of the server"
 	checkXMLLibrary     = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 
@@ -1969,8 +1947,8 @@ type PublicEventsCheckInput struct {
 	AccountId pgsid.CheckValue[int64]
 	State     pgsid.CheckValue[EventState]
 	States    pgsid.CheckValue[[]pgsid.Null[EventState]]
-	Payload   pgsid.CheckValue[pgsid.JSON[jsonschemas.EventPayload]]
-	Audit     pgsid.CheckValue[pgsid.JSON[jsonschemas.EventAudit]]
+	Payload   pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventPayload]]
+	Audit     pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventAudit]]
 	Metadata  pgsid.CheckValue[EventMetadata]
 	Note      pgsid.CheckValue[string]
 	CreatedAt pgsid.CheckValue[pgsid.Timestamptz]
@@ -2043,28 +2021,12 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 	if !ok {
 		return nil, checkMalformed("states")
 	}
-	field1, message1, ok := checkPublicContainer(checkFrom(input.Payload), func(value pgsid.JSON[jsonschemas.EventPayload]) (checkruntime.JsonbValue, checkReadNote, bool) {
-		raw, ok := checkPublicJsonText(value, false)
-		if !ok {
-			return checkruntime.JsonbValue{}, checkReadNote{}, false
-		}
-		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
+	field1, message1, _ := checkPublicContainer(checkFrom(input.Payload), func(value pgsid.JSONB[jsonschemas.EventPayload]) (checkruntime.JsonbValue, checkReadNote, bool) {
+		return checkPublicJsonb(value, settings)
 	})
-	if !ok {
-		return nil, checkMalformed("payload")
-	}
-	field2, message2, ok := checkPublicContainer(checkFrom(input.Audit), func(value pgsid.JSON[jsonschemas.EventAudit]) (checkruntime.JsonbValue, checkReadNote, bool) {
-		raw, ok := checkPublicJsonText(value, false)
-		if !ok {
-			return checkruntime.JsonbValue{}, checkReadNote{}, false
-		}
-		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
+	field2, message2, _ := checkPublicContainer(checkFrom(input.Audit), func(value pgsid.JSONB[jsonschemas.EventAudit]) (checkruntime.JsonbValue, checkReadNote, bool) {
+		return checkPublicJsonb(value, settings)
 	})
-	if !ok {
-		return nil, checkMalformed("audit")
-	}
 	field3, message3, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.Metadata)), func(value EventMetadata) (checkruntime.CompositeValue, checkReadNote, bool) {
 		return checkPublicComposite2(settings, value)
 	})

@@ -153,7 +153,7 @@ func TestOneDecodesValuesAndNulls(t *testing.T) {
 }
 
 // decoded reads a JSON document, failing the test when it does not decode.
-func decoded[T any](t *testing.T, document pgsid.JSON[T]) T {
+func decoded[T any](t *testing.T, document pgsid.JSONB[T]) T {
 	t.Helper()
 	value, err := document.Value()
 	if err != nil {

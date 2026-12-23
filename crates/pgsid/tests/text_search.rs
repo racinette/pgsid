@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use bytes::BytesMut;
-use pgsid::{Bound, HoldsEncoding, Range, ServerEncoding, Settings, TsWeight, Tsquery, TsqueryNode, Tsvector};
+use pgsid::{Bound, CarriesSettings, Range, ServerEncoding, Settings, TsWeight, Tsquery, TsqueryNode, Tsvector};
 use postgres_types::{FromSql, ToSql, Type};
 
 fn settings(encoding: ServerEncoding) -> Settings {
@@ -188,9 +188,9 @@ fn a_value_read_without_a_client_prints_and_waits_on_the_encoding() {
     let raw = sent(&vector("é:1A"), &Type::TS_VECTOR);
     let read = || Tsvector::from_sql(&Type::TS_VECTOR, &raw).unwrap();
     let mut held = vec![Some(Range::Bounds { lower: Bound::Included(read()), upper: Bound::Unbounded }), None];
-    held.set_encoding(ServerEncoding::Utf8);
+    held.carry_settings(&settings(ServerEncoding::Utf8));
     assert_eq!(held[0], Some(Range::Bounds { lower: Bound::Included(vector("é:1A")), upper: Bound::Unbounded }));
-    held.set_encoding(ServerEncoding::Latin1);
+    held.carry_settings(&settings(ServerEncoding::Latin1));
     assert_eq!(held[0], Some(Range::Bounds { lower: Bound::Included(vector("é:1A")), upper: Bound::Unbounded }));
     // ASCII text is held alike in every encoding.
     let raw = sent(&vector("a:1"), &Type::TS_VECTOR);

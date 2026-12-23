@@ -113,7 +113,7 @@ func TestXMLInTheBinaryFormat(t *testing.T) {
 	encoded := func(encoding pgsid.ServerEncoding, value any) (string, error) {
 		m := pgtype.NewMap()
 		pgsid.RegisterCodecs(m)
-		pgsid.RegisterServerEncoding(m, pgsid.Null[pgsid.ServerEncoding]{V: encoding, Valid: encoding.Valid()})
+		pgsid.RegisterCarriedSettings(m, pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: encoding, Valid: encoding.Valid()}})
 		sent, err := m.Encode(pgtype.XMLOID, pgtype.BinaryFormatCode, value, nil)
 		return string(sent), err
 	}

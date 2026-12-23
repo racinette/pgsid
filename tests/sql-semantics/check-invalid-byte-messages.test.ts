@@ -91,7 +91,7 @@ const want = (values: Record<string, Buffer>, read: readonly string[]): Record<s
       }),
     ),
   )
-// The columns every target reads text into; a Go JSON value holds bytes that are no UTF-8 too.
+// The columns every target reads text into. A Go JSON value is refused as it is made.
 const textColumns = ['t', 'n', 'r', 'ts', 'p']
 
 let db: PGlite
@@ -229,7 +229,7 @@ it('gives the server message for refused bytes in Go', async () => {
   await writeFile(
     join(package_, 'messages_test.go'),
     `package public
-import ("encoding/json";"os";"strings";"testing";pgsid "github.com/racinette/pgsid/go")
+import ("encoding/json";"errors";"os";"strings";"testing";pgsid "github.com/racinette/pgsid/go")
 
 func elements[T any](values []T) []pgsid.Null[T] {
 	out := make([]pgsid.Null[T], len(values))
@@ -245,13 +245,16 @@ func TestMessages(t *testing.T) {
     input := PublicRefusedCheckInput{T: pgsid.KnownCheckValue(text), N: pgsid.KnownCheckValue(text), R: pgsid.KnownCheckValue(text), Ts: pgsid.KnownCheckValue(elements([]string{"ok", text})), P: pgsid.KnownCheckValue(Pair{N: pgsid.NullFromPtr(&one), T: pgsid.NullFromPtr(&text)})}
     // A JSON string holds no NUL byte.
     if !strings.Contains(text, "\\x00") {
-      document, err := pgsid.JSONText[any]("\\"" + text + "\\"")
-      if err != nil { t.Fatal(item.name, err) }
-      input.J = pgsid.KnownCheckValue(document)
+      document, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "\\"" + text + "\\"")
+      var refused *pgsid.SQLError
+      if errors.As(err, &refused) {
+        results[item.name+" j"] = refused.SQLState() + " " + refused.Message()
+      } else if err != nil { t.Fatal(item.name, err) } else { input.J = pgsid.KnownCheckValue(document) }
     }
     checks, err := EvaluatePublicRefusedChecks(input)
     if err != nil { t.Fatal(item.name, err) }
     for _, check := range checks {
+      if _, known := results[item.name+" j"]; known && check.Constraint() == "j_check" { continue }
       result := resultKind(check) + " " + resultReason(check)
       if resultKind(check) == "sql" { result = resultCode(check) + " " + resultReason(check) }
       if resultTrue(check) { result = "stored" }

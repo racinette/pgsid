@@ -114,8 +114,8 @@ func (v Tsvector) MarshalText() ([]byte, error) { return []byte(v.String()), nil
 func (v Tsvector) appendEncoded(_ ServerEncoding, format int16, to []byte) ([]byte, error) {
 	return v.held().append(&tsvectorType, format, to)
 }
-func (v *Tsvector) receiveEncoded(encoding ServerEncoding, format int16, raw []byte) {
-	v.state = receivedTextSearch[checkruntime.TsvectorPayload](encoding, format, raw)
+func (v *Tsvector) receiveEncoded(carried carriedSettings, format int16, raw []byte) {
+	v.state = receivedTextSearch[checkruntime.TsvectorPayload](carried.encoding, format, raw)
 }
 
 // Value is the server's text.

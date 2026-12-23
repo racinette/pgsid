@@ -464,6 +464,9 @@ fn jsonb_parse_text_context(input: TextValue, admission: bool, utf8: bool) -> Js
                 if transition.action == JSON_SYNTAX_OPEN_ARRAY
                     || transition.action == JSON_SYNTAX_OPEN_OBJECT
                 {
+                    if admission && json_syntax_within_stack(depth) == false {
+                        return JsonbValue::Unknown;
+                    };
                     let mut state = JSON_SYNTAX_ARRAY_FIRST;
                     if transition.action == JSON_SYNTAX_OPEN_OBJECT {
                         state = JSON_SYNTAX_OBJECT_FIRST;
@@ -775,6 +778,12 @@ pub fn jsonb_from_text(input: TextValue) -> JsonbValue {
 
 pub fn jsonb_from_text_context(input: TextValue, utf8: bool) -> JsonbValue {
     jsonb_parse_text_context(input, true, utf8)
+}
+
+// The document of a text the server printed, which it holds at any size and depth. The server writes
+// a character beyond ASCII as itself, so an escape of one is none of its text.
+pub fn jsonb_from_output_text(input: TextValue) -> JsonbValue {
+    jsonb_parse_text_context(input, false, false)
 }
 
 fn jsonb_parse_text(input: TextValue, admission: bool) -> JsonbValue {

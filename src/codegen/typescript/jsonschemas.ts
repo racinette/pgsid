@@ -5,8 +5,11 @@ import { exportModifier, factory, printFile } from './ast.js'
 import {
   createTypescriptJsonSchemaTypes,
   assertUniqueTypescriptJsonSchemaNames,
+  type TypescriptJsonSchemaTypes,
 } from './json-schema-types.js'
 import {
+  typescriptJsonSchemaConstructor,
+  typescriptJsonSchemaConstructors,
   typescriptJsonSchemaValidatorGraph,
   typescriptJsonSchemaValidationHelpers,
 } from './json-schema-validator-graph.js'
@@ -15,6 +18,14 @@ import { importedTypescriptType } from './type-mapping.js'
 import { typeName } from './type-mapping.js'
 import { typescriptQueryableModule } from './runtime-package.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
+
+// The functions a schema's module exports, two for each type of it.
+const exportedNames = (graph: TypescriptJsonSchemaTypes): string[] =>
+  graph.declarations.flatMap(({ name }) => [`is${name}`, `validate${name}`])
+const constructorNames = (graph: TypescriptJsonSchemaTypes): string[] =>
+  (['Json', 'Jsonb'] as const).map((column) =>
+    typescriptJsonSchemaConstructor(graph.declarations[0]!.name, column),
+  )
 
 export const createTypescriptJsonSchemaGraphs = (
   config: Config,
@@ -33,6 +44,9 @@ export const createTypescriptJsonSchemaGraphs = (
     }),
   )
   assertUniqueTypescriptJsonSchemaNames([...graphs.values()].flatMap((graph) => graph.declarations))
+  assertUniqueTypescriptJsonSchemaNames(
+    [...graphs.values()].flatMap((graph) => constructorNames(graph).map((name) => ({ name }))),
+  )
   const filenames = new Set<string>()
   for (const name of graphs.keys()) {
     const file = typeName(name)
@@ -83,6 +97,7 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
 ) => {
   const graphs = createTypescriptJsonSchemaGraphs(config, schemas)
   if (!graphs.size) return []
+  const constructors = join(directory, 'jsonvalues', 'index.ts')
   return [
     {
       path: join(directory, 'pgsid', 'validation.ts'),
@@ -94,6 +109,7 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
           false,
           factory.createNamedExports([
             factory.createExportSpecifier(false, undefined, 'QueryValidationError'),
+            factory.createExportSpecifier(false, undefined, 'ValidationError'),
             factory.createExportSpecifier(true, undefined, 'ValidationIssue'),
             factory.createExportSpecifier(true, undefined, 'ValidationResult'),
           ]),
@@ -121,6 +137,25 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
       }
     }),
     {
+      path: constructors,
+      content: printFile(
+        typescriptJsonSchemaConstructors(
+          [...graphs].map(([name, graph]) => {
+            const type = graph.declarations[0]!.name
+            const typesModule = typescriptModuleSpecifier(
+              constructors,
+              join(typesDirectory, `${typeName(name)}.ts`),
+            )
+            return {
+              module: `../${typeName(name)}.js`,
+              name: type,
+              type: importedTypescriptType(typesModule, type),
+            }
+          }),
+        ),
+      ),
+    },
+    {
       path: join(directory, 'index.ts'),
       content: printFile(
         [...graphs]
@@ -144,14 +179,8 @@ export const renderTypescriptJsonSchemaRuntimeArtifacts = (
               undefined,
               false,
               factory.createNamedExports(
-                graph.declarations.flatMap((entry) =>
-                  ['is', 'validate'].map((prefix) =>
-                    factory.createExportSpecifier(
-                      false,
-                      undefined,
-                      factory.createIdentifier(`${prefix}${entry.name}`),
-                    ),
-                  ),
+                exportedNames(graph).map((name) =>
+                  factory.createExportSpecifier(false, undefined, factory.createIdentifier(name)),
                 ),
               ),
               factory.createStringLiteral(`./${typeName(name)}.js`),

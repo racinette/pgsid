@@ -275,10 +275,7 @@ sql:
   uuid = (text) => must(uuids.uuid(text))
   ;({ date, timestamp, timestamptz, interval, money, tsvector, tsquery, xml } =
     await publicValueConstructors())
-  const runtime = (await import(typescriptRuntimeModule('queryable'))) as {
-    jsonText(text: string): unknown
-  }
-  json = runtime.jsonText
+  json = (await publicValueConstructors()).jsonbText
   db = new PGlite()
   await db.exec(schema)
   settings = await pgliteSettings(db)
@@ -1119,7 +1116,7 @@ func same(a, b any) bool {
 }
 
 func TestExpressions(t *testing.T) {
-	pgsid.RegisterServerEncoding(expressionTypes, serverSettings().ServerEncoding)
+	pgsid.RegisterCarriedSettings(expressionTypes, serverSettings())
 	data, err := os.ReadFile("cases.json")
 	if err != nil {
 		t.Fatal(err)

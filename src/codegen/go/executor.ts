@@ -210,7 +210,6 @@ export function goExecutorDeclaration(
         go.string(item.jsonValidation.contract),
         go.string(item.jsonValidation.query),
         go.string(item.jsonValidation.column),
-        id(item.sqlNullable ? 'true' : 'false'),
       ])
     return item.sqlNullable ? go.call(member('pgsidpgx', 'Nullable'), [target]) : target
   }

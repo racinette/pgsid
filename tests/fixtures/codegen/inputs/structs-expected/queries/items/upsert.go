@@ -12,9 +12,9 @@ import (
 const UpsertSQL = "INSERT INTO items (id, payload) VALUES ($1, $2)\nON CONFLICT (id) DO UPDATE SET payload = $3;"
 
 type UpsertParams struct {
-	Id     int32                         `db:"id"`
-	First  pgsid.JSON[jsonschemas.Event] `db:"first"`
-	Second pgsid.JSON[jsonschemas.Event] `db:"second"`
+	Id     int32                          `db:"id"`
+	First  pgsid.JSONB[jsonschemas.Event] `db:"first"`
+	Second pgsid.JSONB[jsonschemas.Event] `db:"second"`
 }
 
 func (q *Queries) Upsert(ctx context.Context, params UpsertParams) error {

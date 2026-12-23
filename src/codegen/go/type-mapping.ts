@@ -193,7 +193,11 @@ export function resolveGoColumnType(
       )
     }
     if (typeof mapping === 'object' && 'jsonSchema' in mapping) {
-      return jsonContainer(namedType(mapping.jsonSchema, undefined, context), context)
+      return jsonContainer(
+        jsonTypeOf(column.typeName, config, catalog.domains),
+        namedType(mapping.jsonSchema, undefined, context),
+        context,
+      )
     }
     return mapped(mapping as GoTargetTypeMapping)
   }
@@ -228,9 +232,9 @@ function goMappingOf(pgType: string, config: Config) {
   return { mappings, unmodified, schema, unqualified, alias, mapping }
 }
 
-// The OIDs of the types whose values carry the encoding of the server they were read from: xml,
-// tsvector and tsquery.
-const encodedOids: ReadonlySet<number> = new Set([142, 3614, 3615])
+// The OIDs of the types whose values carry the encoding of the server they were read from: json, xml,
+// tsvector, tsquery and jsonb, which carries the database's default collation too.
+const encodedOids: ReadonlySet<number> = new Set([114, 142, 3614, 3615, 3802])
 
 /** Whether a value of a described type is or holds one that carries its server's encoding. */
 export const goEncodedReached = (
@@ -309,7 +313,7 @@ export function resolveGoPgType(
       imports: [...subtype.imports, { path: goRuntimeModule, as: 'pgsid' }],
     }
   } else if (alias === 'json' || alias === 'jsonb') {
-    resolved = jsonContainer({ type: go.ident('any'), imports: [] }, context)
+    resolved = jsonContainer(alias, { type: go.ident('any'), imports: [] }, context)
   } else if (Object.hasOwn(pgsidTypes, alias)) {
     if (!context?.nullsImportPath)
       throw new GoValuePackageError(`Go ${alias} values require an import path context`)
@@ -419,7 +423,11 @@ export function resolveGoValueType(
         alternative.schemaName === root.schemaName,
     )
   ) {
-    return jsonContainer(namedType(root.schemaName, undefined, context), context)
+    return jsonContainer(
+      jsonTypeOf(value.resolvedType, config, catalog?.domains ?? context?.baseDomains ?? []),
+      namedType(root.schemaName, undefined, context),
+      context,
+    )
   }
   if (
     lineage.complete &&
@@ -433,6 +441,7 @@ export function resolveGoValueType(
     const candidates = lineage.alternatives.map((alternative) => {
       if (alternative.representation === 'text') return go.ident('string')
       const container = jsonContainer(
+        jsonTypeOf(value.resolvedType, config, catalog?.domains ?? context?.baseDomains ?? []),
         {
           type: types.resolve(alternative.schema, (name) => {
             const resolved = namedType(name, undefined, context)
@@ -544,13 +553,39 @@ const columnKey = (column: DatabaseColumn): string =>
 export const goArrayUnionName = (dimensions: readonly number[]): string =>
   `Array${[...dimensions].sort((a, b) => a - b).join('Or')}`
 
-// A json or jsonb value is the pgsid package's container of its document, decoded as the type given.
-const jsonContainer = (resolved: ResolvedGoType, context?: GoTypeContext): ResolvedGoType => {
+// Whether a type is json or jsonb, under every domain it is declared over.
+const jsonTypeOf = (
+  pgType: string | null | undefined,
+  config: Config,
+  domains: readonly DomainInfo[],
+): 'json' | 'jsonb' => {
+  let name = pgType ?? 'jsonb'
+  const passed = new Set<DomainInfo>()
+  for (;;) {
+    const { schema, unqualified, alias } = goMappingOf(name, config)
+    const domain = domains.find(
+      (item) => item.name === unqualified && (schema === undefined || item.schema === schema),
+    )
+    if (!domain || passed.has(domain)) return alias === 'jsonb' ? 'jsonb' : 'json'
+    passed.add(domain)
+    name = domain.baseTypeName
+  }
+}
+
+// A json or jsonb value is the pgsid package's of its type, with a document decoded as the type given.
+const jsonContainer = (
+  pgType: 'json' | 'jsonb',
+  resolved: ResolvedGoType,
+  context?: GoTypeContext,
+): ResolvedGoType => {
   if (!context?.nullsImportPath)
     throw new GoValuePackageError('Go JSON values require an import path context')
   return {
     ...resolved,
-    type: go.index(go.selector(go.ident('pgsid'), 'JSON'), resolved.type),
+    type: go.index(
+      go.selector(go.ident('pgsid'), pgType === 'json' ? 'JSON' : 'JSONB'),
+      resolved.type,
+    ),
     imports: [...resolved.imports, { path: goRuntimeModule, as: 'pgsid' }],
   }
 }

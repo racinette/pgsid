@@ -31,7 +31,7 @@ import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   typescriptArrayDimensions,
   typescriptCodec,
-  withTypescriptJsonValue,
+  withTypescriptValueTypes,
   type TypescriptCodec,
 } from './sql/codecs.js'
 import {
@@ -125,7 +125,11 @@ const payloadCodecs: Readonly<Record<string, { name: string; payload: ts.TypeNod
   'pg_catalog.tsvector': objectPayload('Tsvector'),
   'pg_catalog.tsquery': objectPayload('Tsquery'),
   'pg_catalog.xml': objectPayload('Xml'),
+  'pg_catalog."json"': objectPayload('Json'),
+  'pg_catalog.jsonb': objectPayload('Jsonb'),
 }
+
+const jsonPayloadTypes: ReadonlySet<string> = new Set(['pg_catalog."json"', 'pg_catalog.jsonb'])
 
 function typescriptParameterInputFact(
   codec: TypescriptCodec,
@@ -210,6 +214,8 @@ const typescriptOutputDecodeCanFail = (codec: TypescriptCodec): boolean =>
       'Tsvector',
       'Tsquery',
       'Xml',
+      'Json',
+      'Jsonb',
     ].includes(codec.name)
   )
 
@@ -495,12 +501,20 @@ export function renderTypescriptExpressionArtifacts(
       analysis.description?.parameterTypeOids?.[Number(input.slice(1)) - 1] ?? 0,
       describedTypes,
     )
+  // A json or jsonb parameter is handed over as its document, whose text beyond ASCII the evaluator
+  // reads as a UTF8 server holds it.
+  const documentInput = (input: string): boolean =>
+    jsonPayloadTypes.has(bound.payloadInputs[input] ?? '')
+  // The settings that reading an entry's parameters takes, before the entry's own.
+  const readingSettings = (item: { inputs: readonly { name: string }[] }): SettingName[] => [
+    ...(item.inputs.some((input) => convertedInput(input.name)) ? conversion.settings : []),
+    ...(item.inputs.some((input) => documentInput(input.name)) ? ['server_utf8' as const] : []),
+  ]
   const entriesRead = [entry, ...readings]
-  const settingsRead = settingNames.filter(
-    (setting) =>
-      entriesRead.some((item) => item.settings.includes(setting)) ||
-      (conversion.settings.includes(setting) &&
-        entriesRead.some((item) => item.inputs.some((input) => convertedInput(input.name)))),
+  const settingsRead = settingNames.filter((setting) =>
+    entriesRead.some(
+      (item) => item.settings.includes(setting) || readingSettings(item).includes(setting),
+    ),
   )
   const typeNames = [`${name}Params`, `${name}Value`, ...(fallible ? [`${name}Error`] : [])]
   const paramsName = `${name}Params`
@@ -516,7 +530,7 @@ export function renderTypescriptExpressionArtifacts(
       ),
       factory.createStringLiteral(specifier),
     )
-  const types = withTypescriptJsonValue(
+  const types = withTypescriptValueTypes(
     printFile([
       ...(fallible ? [typesNamespaceImport('pgsid', typescriptQueryableModule)] : []),
       ...importDeclarations(imports),
@@ -600,7 +614,13 @@ export function renderTypescriptExpressionArtifacts(
     return factory.createCallExpression(
       factory.createIdentifier(`received${payloadCodecs[type]!.name}`),
       undefined,
-      [read, name],
+      [
+        read,
+        name,
+        ...(jsonPayloadTypes.has(type)
+          ? [factory.createIdentifier(settingConstant('server_utf8'))]
+          : []),
+      ],
     )
   }
   const argument = (input: string): ts.Expression => received.get(input)!
@@ -633,10 +653,7 @@ export function renderTypescriptExpressionArtifacts(
       ...given,
       ...called.settings.map((setting) => factory.createIdentifier(settingConstant(setting))),
     ]
-    const read = settingsWaitedOn([
-      ...called.settings,
-      ...(called.inputs.some((input) => convertedInput(input.name)) ? conversion.settings : []),
-    ])
+    const read = settingsWaitedOn([...called.settings, ...readingSettings(called)])
     const lazily = (value: ts.Expression): ts.Expression =>
       factory.createArrowFunction(
         undefined,
@@ -859,7 +876,7 @@ export function renderTypescriptExpressionArtifacts(
       ),
       factory.createStringLiteral(specifier),
     )
-  const runtime = withTypescriptJsonValue(
+  const runtime = withTypescriptValueTypes(
     printUsedFile([
       namedImport(typeNames, options.typesModuleSpecifier, true),
       factory.createExportDeclaration(

@@ -12,6 +12,32 @@ import (
 // it, and from its connection's where a row is read. A value read through a connection that does not
 // know it has the zero encoding, which only an operation that turns on it minds.
 
+// carriedSettings is what a value takes from the settings and keeps: the server's encoding, and the
+// database's default collation, which orders the strings of a jsonb.
+type carriedSettings struct {
+	encoding  ServerEncoding
+	collation Collation
+}
+
+func carriedOf(settings Settings) carriedSettings {
+	return carriedSettings{knownSetting(settings.ServerEncoding), CollationDefault().within(settings)}
+}
+
+// CarriedSettingsKey tells the settings whose carried parts differ from one another, compared with ==.
+// It is for generated code.
+func CarriedSettingsKey(settings Settings) any {
+	type key struct {
+		encoding      ServerEncoding
+		order         Null[DefaultCollation]
+		characterType Null[DefaultCtype]
+		ranges, cases string
+	}
+	carried := carriedOf(settings)
+	parts := carried.collation.parts
+	profile := parts.RegexCharacterProfile.V
+	return key{carried.encoding, parts.Order, parts.CharacterType, profile.rangesText, profile.casesText}
+}
+
 // undecidedEncoding is the panic of an operation that turns on how the server holds a value's text.
 func undecidedEncoding(function string, encoding ServerEncoding) UnansweredError {
 	reason := "The server's encoding is not known."
@@ -55,25 +81,39 @@ func ValueSettings(settings Settings, value EncodedValue) Settings {
 }
 
 // encodedCodec exchanges a value that carries the encoding of its server as the server's own form of
-// it, with the encoding of its type map's server, and any other Go type as the codec it holds does.
-// The types that hold the type keep a pointer to the codec, so the encoding given to it later is
+// it, with the settings of its type map's server, and any other Go type as the codec it holds does.
+// The types that hold the type keep a pointer to the codec, so the settings given to it later are
 // theirs too.
 type encodedCodec struct {
 	pgtype.Codec
-	encoding ServerEncoding
+	carried carriedSettings
 }
 
-// encodingHolder is an encodedCodec or a codec built on one.
-type encodingHolder interface{ setEncoding(ServerEncoding) }
+// carryingCodec is an encodedCodec or a codec built on one.
+type carryingCodec interface{ carry(carriedSettings) }
 
-func (c *encodedCodec) setEncoding(encoding ServerEncoding) { c.encoding = encoding }
+func (c *encodedCodec) carry(carried carriedSettings) { c.carried = carried }
+
+// carryingCodecOf is the codec itself, or the one generated code has wrapped, where it is one.
+func carryingCodecOf(codec pgtype.Codec) (carryingCodec, bool) {
+	for {
+		if carrying, ok := codec.(carryingCodec); ok {
+			return carrying, true
+		}
+		wrapped, ok := codec.(interface{ Unwrap() pgtype.Codec })
+		if !ok {
+			return nil, false
+		}
+		codec = wrapped.Unwrap()
+	}
+}
 
 type encodedSource interface {
 	EncodedValue
 	appendEncoded(connection ServerEncoding, format int16, to []byte) ([]byte, error)
 }
 type encodedTarget interface {
-	receiveEncoded(encoding ServerEncoding, format int16, raw []byte)
+	receiveEncoded(carried carriedSettings, format int16, raw []byte)
 }
 
 var encodedTargetType = reflect.TypeFor[encodedTarget]()
@@ -118,27 +158,29 @@ type encodedPlan struct {
 }
 
 func (p encodedPlan) Encode(value any, to []byte) ([]byte, error) {
-	return value.(encodedSource).appendEncoded(p.codec.encoding, p.format, to)
+	return value.(encodedSource).appendEncoded(p.codec.carried.encoding, p.format, to)
 }
 
 func (p encodedPlan) Scan(from []byte, target any) error {
 	if from == nil {
 		return fmt.Errorf("cannot scan NULL into %T", target)
 	}
-	target.(encodedTarget).receiveEncoded(p.codec.encoding, p.format, from)
+	target.(encodedTarget).receiveEncoded(p.codec.carried, p.format, from)
 	return nil
 }
 
-// RegisterServerEncoding gives the codecs of a type map the encoding of its connection's server,
-// which the values read through it then carry. It is for generated code; RegisterSettings gives it
-// with the settings.
-func RegisterServerEncoding(m *pgtype.Map, encoding Null[ServerEncoding]) {
+// RegisterCarriedSettings gives the codecs of a type map the settings of its connection's server that
+// the values read through it then carry: its encoding, and its database's default collation. It is for
+// generated code; RegisterSettings gives them with the others.
+func RegisterCarriedSettings(m *pgtype.Map, settings Settings) {
 	registerTextSearch(m)
 	registerXML(m)
-	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID} {
+	registerJSON(m)
+	carried := carriedOf(settings)
+	for _, oid := range []uint32{pgtype.TSVectorOID, tsqueryOID, pgtype.XMLOID, pgtype.JSONOID, pgtype.JSONBOID} {
 		if known, ok := m.TypeForOID(oid); ok {
-			if codec, ok := known.Codec.(encodingHolder); ok {
-				codec.setEncoding(knownSetting(encoding))
+			if codec, ok := carryingCodecOf(known.Codec); ok {
+				codec.carry(carried)
 			}
 		}
 	}
@@ -148,9 +190,9 @@ func RegisterServerEncoding(m *pgtype.Map, encoding Null[ServerEncoding]) {
 func scanEncoded(target encodedTarget, source any) error {
 	switch source := source.(type) {
 	case string:
-		target.receiveEncoded(0, pgtype.TextFormatCode, []byte(source))
+		target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, []byte(source))
 	case []byte:
-		target.receiveEncoded(0, pgtype.TextFormatCode, source)
+		target.receiveEncoded(carriedSettings{}, pgtype.TextFormatCode, source)
 	default:
 		return fmt.Errorf("cannot scan %T into %T", source, target)
 	}

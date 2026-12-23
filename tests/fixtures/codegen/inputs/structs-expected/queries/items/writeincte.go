@@ -12,10 +12,10 @@ import (
 const WriteInCteSQL = "WITH written AS (INSERT INTO items (payload) VALUES ($1) RETURNING payload)\nSELECT payload FROM written;"
 
 type WriteInCteParams struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 type WriteInCteRow struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 
 func (q *Queries) WriteInCte(ctx context.Context, params WriteInCteParams) (WriteInCteRow, error) {
@@ -24,6 +24,6 @@ func (q *Queries) WriteInCte(ctx context.Context, params WriteInCteParams) (Writ
 		return WriteInCteRow{}, err
 	}
 	var row WriteInCteRow
-	err = q.db.QueryRow(ctx, WriteInCteSQL, jsonInput1).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "WriteInCte", "payload", false)))
+	err = q.db.QueryRow(ctx, WriteInCteSQL, jsonInput1).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "WriteInCte", "payload")))
 	return row, err
 }

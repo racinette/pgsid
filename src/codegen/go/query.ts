@@ -227,7 +227,7 @@ const renderQuery = (
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
   )
   const bindings = goJsonSchemaBindings(config, schemas)
-  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings)
+  const inputPlan = planJsonSchemaInputs(analysis.writeLineage ?? [], bindings, parameterTypes)
   // The columns' types are the catalog's whether or not a schema package declares them.
   const arrayInputs = planArrayDimensionInputs(
     analysis.writeLineage ?? [],

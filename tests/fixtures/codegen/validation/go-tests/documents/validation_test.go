@@ -12,6 +12,8 @@ import (
 
 	support "example.com/pgsid-validation/generated/queries/pgsid/pgx"
 	"example.com/pgsid-validation/generated/schema/jsonschemas"
+	"example.com/pgsid-validation/generated/schema/jsonschemas/jsonvalues"
+	validation "example.com/pgsid-validation/generated/schema/jsonschemas/pgsid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -53,7 +55,9 @@ func (r *fakeRows) Scan(dest ...any) error {
 		return errors.New("wrong scan arity")
 	}
 	m := pgtype.NewMap()
-	m.RegisterType(&pgtype.Type{Name: "public.json_domain", OID: 90000, Codec: &pgtype.JSONBCodec{Marshal: json.Marshal, Unmarshal: json.Unmarshal}})
+	pgsid.RegisterCodecs(m)
+	base, _ := m.TypeForOID(pgtype.JSONBOID)
+	m.RegisterType(&pgtype.Type{Name: "public.json_domain", OID: 90000, Codec: base.Codec})
 	for i, target := range dest {
 		if err := m.Scan(r.oids[i], r.format, r.values[i], target); err != nil {
 			return err
@@ -313,16 +317,19 @@ func TestScannerChecksWhenReadAndConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var value pgsid.JSON[jsonschemas.Document]
-			scanner := support.ValidatedJSON(&value, "pgsid:///jsonschemas/Document.json#", "GetDocument", "payload", false).(interface{ Scan(any) error })
-			if err := scanner.Scan([]byte(`{}`)); err != nil || value.Text() != `{}` {
-				t.Errorf("an invalid document was not kept as sent: %s %v", value.Text(), err)
+			var value pgsid.JSONB[jsonschemas.Document]
+			scan := func(text string) error {
+				rows := &fakeRows{values: [][]byte{[]byte(text)}, oids: []uint32{pgtype.JSONBOID}}
+				return support.ScanTargets(support.ValidatedJSON(&value, "pgsid:///jsonschemas/Document.json#", "GetDocument", "payload")).ScanRow(rows)
+			}
+			if err := scan(`{}`); err != nil || value.String() != `{}` {
+				t.Errorf("an invalid document was not kept as sent: %s %v", value.String(), err)
 			}
 			if _, err := value.Value(); err == nil {
 				t.Error("an invalid document decoded")
 			}
-			if err := scanner.Scan([]byte(valid)); err != nil || value.Text() != valid {
-				t.Errorf("a valid document changed: %s %v", value.Text(), err)
+			if err := scan(valid); err != nil || value.String() != valid {
+				t.Errorf("a valid document changed: %s %v", value.String(), err)
 			}
 			if _, err := value.Value(); err != nil {
 				t.Error(err)
@@ -369,5 +376,43 @@ func TestJSONCodecsFormatsAndDomains(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// checkedBefore is whether a document was checked against the Document schema, failing the test where it
+// refuses it.
+func checkedBefore(t *testing.T, value any) bool {
+	t.Helper()
+	before := true
+	refused, known := pgsid.CheckJSONSchema(value, pgsid.JSONSchema{
+		Key:      validation.SchemaKey("pgsid:///jsonschemas/Document.json#"),
+		Validate: func([]byte) error { before = false; return nil },
+	})
+	if refused != nil || !known {
+		t.Fatal(refused, known)
+	}
+	return before
+}
+
+func TestADocumentIsCheckedOnce(t *testing.T) {
+	settings := pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}
+	var given jsonschemas.Document
+	if err := json.Unmarshal([]byte(valid), &given); err != nil {
+		t.Fatal(err)
+	}
+	made := jsonvalues.MustNewDocumentJSONB(settings, given)
+	if !checkedBefore(t, made) || checkedBefore(t, pgsid.MustNewJSONB(settings, given)) {
+		t.Fatal("the schema's constructor alone checks the document")
+	}
+	if _, err := jsonvalues.NewDocumentJSON(settings, jsonschemas.Document{}); err == nil {
+		t.Fatal("the constructor took a document the schema refuses")
+	}
+	// The query checks a value made without the schema, and the value keeps that it was.
+	unchecked := pgsid.MustNewJSONB(settings, given)
+	if _, err := New(pgsidtest.Connection(&fakeDB{document(valid)}, settings)).UpdateDocument(context.Background(), UpdateDocumentParams{Payload: unchecked}); err != nil {
+		t.Fatal(err)
+	}
+	if !checkedBefore(t, unchecked) {
+		t.Fatal("the document would be checked again")
 	}
 }

@@ -238,9 +238,10 @@ const source = (command: string) =>
 // A parameter as the server casts it from text, or as Rust source when the server would refuse
 // the cast, such as a domain value its CHECK rejects.
 type Parameter = string | null | { rust: string }
-// The queries whose values are, or hold, values of no equality: geometric types, tsquery and
-// xml.
+// The queries whose values are, or hold, values of no equality: geometric types, tsquery,
+// xml and json.
 const unequal: ReadonlySet<string> = new Set([
+  'Document',
   'Markup',
   'Docs',
   'Doc',
@@ -717,7 +718,7 @@ sql:
           typeof parameter === 'object' && parameter !== null
             ? parameter.rust
             : /tsvector|tsquery|xml|searchable|\bdoc\b/u.test(type)
-              ? `client.encoded(${read})`
+              ? `client.carried(${read})`
               : read
         return `${snake(field)}: ${value}`
       })
@@ -746,7 +747,7 @@ mod queries {
     pub mod values;
 }
 
-use db::pgsid::{Client, ExpressionError, HoldsEncoding, QueryError};
+use db::pgsid::{Client, ExpressionError, CarriesSettings, QueryError};
 use expressions::values as e;
 use postgres_types::{FromSqlOwned, ToSql};
 use queries::values as q;
@@ -780,14 +781,14 @@ fn unanswered(name: &str, function: &str, call: impl FnOnce(), failures: &mut Ve
     }
 }
 
-// A geometric type, a tsquery or xml has no equality, and what it shows holds every part.
+// A geometric type, a tsquery, xml or json has no equality, and what it shows holds every part.
 fn shown<V: std::fmt::Debug>(ours: &V, theirs: &V) -> bool {
     format!("{ours:?}") == format!("{theirs:?}")
 }
 
 // A value read, with the encoding of its server.
-fn alike<V: Clone + PartialEq + HoldsEncoding>(theirs: &V, ours: &V) -> bool {
-    pgsid::server_encoding::encoded(Some(pgsid::ServerEncoding::Utf8), theirs.clone()) == *ours
+fn alike<V: Clone + PartialEq + CarriesSettings>(theirs: &V, ours: &V) -> bool {
+    pgsid::server_encoding::carried(&pgsid::Settings { server_encoding: Some(pgsid::ServerEncoding::Utf8), ..Default::default() }, theirs.clone()) == *ours
 }
 
 async fn compare<V: FromSqlOwned + std::fmt::Debug>(

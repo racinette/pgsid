@@ -167,15 +167,9 @@ describe('renderTypescriptSchemaArtifacts', () => {
     expect(helpers).not.toContain('function checkInputFloat(')
     const tables = artifacts['/generated/public/tables.ts']!
     expect(tables).toContain('export type Events = helpers.TableTypes<')
-    // The JSON container is the runtime package's, imported and not exported, so the index's
-    // wholesale re-exports of the schema's types modules never export it twice.
+    // The jsonb type is the runtime package's, named within its module.
     expect(tables).toContain(
-      'import type { PgsidJson as _PgsidJson } from "@pgsid/runtime/queryable";',
-    )
-    expect(tables).not.toContain('interface _PgsidJson')
-    expect(artifacts['/generated/helpers.ts']).not.toContain('_PgsidJson')
-    expect(tables).toContain(
-      '"payload"?: _PgsidJson<import("../jsonschemas/index.js").EventPayload> | null;',
+      '"payload"?: _PgsidPg.Jsonb<import("../jsonschemas/index.js").EventPayload> | null;',
     )
     expect(tables).toContain('"label": string;')
     expect(tables.match(/"external_id": import\("\.\/domains\.js"\)\.EventId;/gu)).toHaveLength(2)
@@ -191,7 +185,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
       'export type EventLabels = helpers.TableTypes<{ "id": _PgsidPg.Int8; "label": string; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
-      'export type EventKinds = helpers.TableTypes<{ "kind": _PgsidJson<string> | null; }, never, never>;',
+      'export type EventKinds = helpers.TableTypes<{ "kind": _PgsidPg.Jsonb<string> | null; }, never, never>;',
     )
     expect(tables.replace(/\s+/gu, ' ')).toContain(
       'export type EventSnapshot = helpers.TableTypes<{ "label": string | null; }, never, never>;',

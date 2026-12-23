@@ -10,7 +10,7 @@ import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
 
 const schema = `CREATE TABLE shapes (
   id integer PRIMARY KEY, spot point, edge line, piece lseg, frame box, route path, area polygon,
@@ -26,9 +26,7 @@ INSERT INTO shapes (${columns}) VALUES (@id, @spot, @edge, @piece, @frame, @rout
 SELECT ${columns} FROM shapes WHERE id = @id;
 `
 
-type Json = { text: string; value(): unknown }
-let json: (value: unknown) => Json
-let jsonText: (text: string) => Json
+type Json = PublicJson
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
 // The columns whose values hold no field of their own, so they are compared by class and text.
 const opaque = [
@@ -60,9 +58,8 @@ const named = (row: Record<string, unknown>) => ({
   ),
 })
 // Coordinates include values a decimal rendering could lose: signed zero, the smallest subnormal,
-// NaN and infinities. Text types read back as the server's canonical text; a JSON value is a
-// container of it, built once the generated support module is loaded, and a uuid, a geometric value,
-// an address, an amount and a bit string the value its constructor makes.
+// NaN and infinities. Text types read back as the server's canonical text; a JSON value, a
+// uuid, a geometric value, an address, an amount and a bit string are values their constructors make.
 const rows = () =>
   [
     {
@@ -75,7 +72,10 @@ const rows = () =>
       area: made.polygon('((0,0),(0,1),(1,0))'),
       ring: made.circle('<(Infinity,1),2>'),
       spots: [made.point('(1,2)'), null],
-      document: json({ nested: [1, 'two', null, { deep: true }], text: 'quote " backslash \\' }),
+      document: made.jsonb({
+        nested: [1, 'two', null, { deep: true }],
+        text: 'quote " backslash \\',
+      }),
       price: made.money(123456n),
       mask: made.varbit('0101'),
       host: made.inet('192.168.0.1/24'),
@@ -96,7 +96,7 @@ const rows = () =>
       area: null,
       ring: null,
       spots: [],
-      document: json('a JSON string'),
+      document: made.jsonb('a JSON string'),
       price: made.money(-1n),
       mask: made.varbit(''),
       host: made.inet('::1'),
@@ -112,9 +112,9 @@ const rows = () =>
       ? [
           row,
           // jsonb stores its own text: keys sorted, spacing its own, the last of a repeated key.
-          { ...row, id: 3, document: jsonText(' {"b":1, "a" : [1,2], "b":"x"} ') },
-          // A JSON null document is a container whose value is null, apart from SQL NULL.
-          { ...row, id: 4, document: json(null) },
+          { ...row, id: 3, document: made.jsonbText(' {"b":1, "a" : [1,2], "b":"x"} ') },
+          // A JSON null document is a value whose document is null, apart from SQL NULL.
+          { ...row, id: 4, document: made.jsonb(null) },
           { ...row, id: 5, document: null },
         ]
       : [row],
@@ -128,8 +128,6 @@ let runtime: Record<string, (...args: unknown[]) => Promise<unknown>>
 let helpers: {
   fromPg(client: unknown): unknown
   fromPglite(db: unknown): unknown
-  json: typeof json
-  jsonText: typeof jsonText
 }
 
 beforeAll(async () => {
@@ -162,7 +160,6 @@ sql:
     Object.assign(exported, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
   runtime = succeeding(exported)
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
-  ;({ json, jsonText } = helpers)
   made = await publicValueConstructors()
   db = new PGlite()
   await db.exec(schema)
@@ -183,27 +180,28 @@ afterAll(async () => {
 })
 
 describe('TypeScript scalar codecs', () => {
-  it('types JSON as a container of a JSON value and compiles under strict settings', async () => {
+  it('types JSON as a jsonb of a JSON value and compiles under strict settings', async () => {
     await writeFile(
       join(root, 'usage.ts'),
       `import { getShape } from './generated/runtime/shapes/GetShape.js'
 import type { Shapes } from './generated/schema/public/tables.js'
-import { json, jsonText, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { settings as known } from '@pgsid/runtime'
 import * as pg from '@pgsid/runtime/pg'
 declare const db: Parameters<typeof getShape>[0]
+const utf8 = { serverEncoding: pg.must(known.serverEncoding('UTF8')) }
 export async function usage() {
   // An integer parameter takes its type's value, which its constructor makes.
   const read = await getShape(db, { id: pg.must(pg.int4(1)) })
   const row = read.ok ? read.value : undefined
-  const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
-  const text: string | undefined = row?.document?.text
+  const document: pg.Jsonb | null | undefined = row?.document
+  const text: string | undefined = row?.document?.toString()
   const parsed = row?.document?.value()
   const value: string | number | boolean | null | undefined | object = parsed?.ok
     ? parsed.value
     : undefined
-  const stored: Shapes['select']['document'] = json({ list: [1, 'two', null, { deep: true }] })
-  const written: Shapes['select']['document'] = jsonText('{"list": [1]}')
-  // @ts-expect-error a JSON value is a container, not a plain value
+  const stored: Shapes['select']['document'] = pg.must(pg.jsonb(utf8, { list: [1, 'two', null, { deep: true }] }))
+  const written: Shapes['select']['document'] = pg.must(pg.parseJsonb(utf8, '{"list": [1]}'))
+  // @ts-expect-error a jsonb is a value of its own, not a plain document
   const plain: Shapes['select']['document'] = { list: [1, 'two', null, { deep: true }] }
   // @ts-expect-error a function is not a JSON value
   const invalid: Shapes['select']['document'] = () => 0
@@ -239,7 +237,7 @@ export async function usage() {
           )
         ).rows[0]!.text
         texts.push(server)
-        expect(read && read.text).toBe(server)
+        expect(read && String(read)).toBe(server)
         expect(read && read.value()).toEqual(document && document.value())
       }
       expect(texts.slice(2)).toEqual(['{"a": [1, 2], "b": "x"}', 'null', null])
@@ -260,7 +258,7 @@ export async function usage() {
       ['area', { points: [made.point('(1,1)')] }],
       ['ring', '<(1,1),2>'],
       ['document', () => 0],
-      // A JSON value is sent only as a container.
+      // A JSON value is sent only as its type's value.
       ['document', { nested: [1] }],
       ['document', 'a JSON string'],
       ['document', { text: '{}' }],

@@ -10,6 +10,7 @@ import { connected } from '../support/connected.js'
 import { servePglite } from '../support/pglite-server.js'
 import { acceptedNumeric, succeeding } from './query-results.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
 
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
@@ -33,14 +34,15 @@ UPDATE wire SET flag = NOT flag WHERE id >= @id;
 `
 
 const tricky = 'quote " backslash \\ comma , brace { } NULL ü 𝄞'
-type Json = { text: string; value(): unknown }
+type Json = PublicJson
 let json: (value: unknown) => Json
+let jsonb: (value: unknown) => Json
 let jsonText: (text: string) => Json
 let numeric: (value: string) => { toString(): string }
 let point: (x: number, y: number) => unknown
 let box: (corner: unknown, opposite: unknown) => unknown
-// JSON values are containers, numerics and boxes values of their own classes, built once the
-// generated support modules are loaded.
+// JSON values, numerics and boxes are values of their own classes, built once the runtime package
+// is loaded.
 const values = () => [
   {
     id: 1,
@@ -54,7 +56,7 @@ const values = () => [
     label: tricky,
     bytes: Uint8Array.from([0, 1, 92, 127, 128, 255]),
     document: json({ text: tricky, list: [1, null, true], nested: { empty: {} } }),
-    binary_document: json([{ a: 1 }, 'two', 3.5]),
+    binary_document: jsonb([{ a: 1 }, 'two', 3.5]),
     seats: { empty: false, lower: { value: -5n, inclusive: true }, upper: null },
     counts: [1, null, 3],
     labels: [tricky, 'NULL', '', null, ' padded '],
@@ -101,7 +103,7 @@ const values = () => [
     label: null,
     bytes: null,
     document: null,
-    binary_document: json({ deep: [[[]]] }),
+    binary_document: jsonb({ deep: [[[]]] }),
     seats: null,
     counts: null,
     labels: [],
@@ -123,9 +125,9 @@ const values = () => [
     label: 'json text',
     bytes: null,
     // json keeps its text as written, a repeated key and all; jsonb stores its own text. A JSON
-    // null document is a container whose value is null, apart from SQL NULL.
+    // null document is a value whose document is null, apart from SQL NULL.
     document: jsonText(' {"a":1,  "a":[2, "\\u00e9"]}\n'),
-    binary_document: json(null),
+    binary_document: jsonb(null),
     seats: null,
     counts: null,
     labels: null,
@@ -153,8 +155,6 @@ let runtime: Record<string, (...args: unknown[]) => Promise<unknown>>
 let helpers: {
   fromPg(client: unknown): unknown
   fromPglite(db: unknown): unknown
-  json: typeof json
-  jsonText: typeof jsonText
 }
 
 beforeAll(async () => {
@@ -189,7 +189,7 @@ sql:
     Object.assign(exported, await import(join(root, `generated/runtime/wire/${name}.ts`)))
   runtime = succeeding(exported)
   helpers = (await import(typescriptRuntimeModule('queryable'))) as typeof helpers
-  ;({ json, jsonText } = helpers)
+  ;({ json, jsonb, jsonText } = await publicValueConstructors())
   numeric = acceptedNumeric(
     (
       (await import(typescriptRuntimeModule('pg/numeric'))) as {
@@ -231,12 +231,13 @@ describe('TypeScript wire codecs', () => {
       join(root, 'usage.ts'),
       `import pg from 'pg'
 import { PGlite } from '@electric-sql/pglite'
-import { fromPg, fromPglite, json, type PgsidJson, type PgsidJsonValue } from '@pgsid/runtime/queryable'
+import { fromPg, fromPglite } from '@pgsid/runtime/queryable'
 import { connect } from '@pgsid/runtime/connection'
 import { numeric, type Numeric } from '@pgsid/runtime/pg/numeric'
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
 import * as pgsidPg from '@pgsid/runtime/pg'
+import { settings as known } from '@pgsid/runtime'
 // An integer parameter takes its type's value, which its constructor makes.
 const id = pgsidPg.must(pgsidPg.int4(1))
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
@@ -255,10 +256,10 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
   const wide: bigint | null | undefined = row?.wide
   const again = await getWire(connection.with(fromPglite(db)), { id })
   const bytes: Uint8Array | null | undefined = again.ok ? again.value?.bytes : undefined
-  const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
+  const document: pgsidPg.Json | null | undefined = row?.document
   const parsed = row?.binary_document?.value()
-  const value: PgsidJsonValue | undefined = parsed?.ok ? parsed.value : undefined
-  const sent: PgsidJson<PgsidJsonValue> = json({ a: [1, null] })
+  const value: pgsidPg.JsonValue | undefined = parsed?.ok ? parsed.value : undefined
+  const sent: pgsidPg.Json = pgsidPg.must(pgsidPg.json({ serverEncoding: pgsidPg.must(known.serverEncoding('UTF8')) }, { a: [1, null] }))
   const exact: Numeric | null | undefined = row?.exact
   const product = row?.exact?.mul(pgsidPg.must(numeric(2n)))
   const doubled: Numeric | undefined = product?.ok ? product.value : undefined
@@ -310,12 +311,12 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
           )
         ).rows[0]!
         texts.push([server.document, server.binary_document])
-        expect(readDocument && readDocument.text).toBe(server.document)
-        expect(readBinary && readBinary.text).toBe(server.binary_document)
+        expect(readDocument && String(readDocument)).toBe(server.document)
+        expect(readBinary && String(readBinary)).toBe(server.binary_document)
         expect(readDocument && readDocument.value()).toEqual(document && document.value())
         expect(readBinary && readBinary.value()).toEqual(binary_document && binary_document.value())
         // json keeps the text sent exactly.
-        expect(readDocument && readDocument.text).toBe(document && document.text)
+        expect(readDocument && String(readDocument)).toBe(document && String(document))
       }
       expect(texts.at(-1)).toEqual([' {"a":1,  "a":[2, "\\u00e9"]}\n', 'null'])
       expect(sent.at(-1)!.document!.value()).toEqual({ ok: true, value: { a: [2, 'é'] } })

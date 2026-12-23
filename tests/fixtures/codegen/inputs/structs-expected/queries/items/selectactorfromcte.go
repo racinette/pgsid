@@ -14,11 +14,11 @@ type SelectActorFromCteParams struct {
 	Id pgsid.Null[int32] `db:"id"`
 }
 type SelectActorFromCteRow struct {
-	Actor pgsid.Null[pgsid.JSON[int64]] `db:"actor"`
+	Actor pgsid.Null[pgsid.JSONB[int64]] `db:"actor"`
 }
 
 func (q *Queries) SelectActorFromCte(ctx context.Context, params SelectActorFromCteParams) (SelectActorFromCteRow, error) {
 	var row SelectActorFromCteRow
-	err := q.db.QueryRow(ctx, SelectActorFromCteSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Actor, "pgsid:///jsonschemas/Event.json#/properties/actor", "SelectActorFromCte", "actor", true)))
+	err := q.db.QueryRow(ctx, SelectActorFromCteSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Actor, "pgsid:///jsonschemas/Event.json#/properties/actor", "SelectActorFromCte", "actor")))
 	return row, err
 }

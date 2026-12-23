@@ -270,18 +270,18 @@ function dimensionUnion(name: string): RustItem[] {
     },
     {
       kind: 'impl',
-      generics: [{ name: 'T', bounds: [rust.path(...rustRuntime, 'HoldsEncoding')] }],
-      trait: rust.path(...rustRuntime, 'HoldsEncoding'),
+      generics: [{ name: 'T', bounds: [rust.path(...rustRuntime, 'CarriesSettings')] }],
+      trait: rust.path(...rustRuntime, 'CarriesSettings'),
       type: self,
       items: [
         {
           kind: 'fn',
-          name: 'set_encoding',
+          name: 'carry_settings',
           receiver: '&mut self',
           parameters: [
             {
-              pattern: rust.binding('encoding'),
-              type: rust.path(...rustRuntime, 'ServerEncoding'),
+              pattern: rust.binding('settings'),
+              type: rust.ref(rust.path(...rustRuntime, 'Settings')),
             },
           ],
           body: [
@@ -294,7 +294,7 @@ function dimensionUnion(name: string): RustItem[] {
                   path: ['Self', `D${count}`],
                   items: [rust.binding('value')],
                 },
-                body: rust.method(rust.ident('value'), 'set_encoding', rust.ident('encoding')),
+                body: rust.method(rust.ident('value'), 'carry_settings', rust.ident('settings')),
               })),
             }),
           ],

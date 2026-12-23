@@ -65,8 +65,10 @@ The JSON Schema types and validators.
 
 Type: object. Optional.
 
-Generates `Validate<Name>` functions for the mapped JSON Schemas, and validation
-in query methods. Example: `runtime: { validate: true }`.
+Generates `Validate<Name>` functions for the mapped JSON Schemas, constructors
+that check a value as they make it, `New<Name>JSON` and `New<Name>JSONB`, in the
+`jsonvalues` package beneath, and validation in query methods. Example:
+`runtime: { validate: true }`.
 
 ### `sql.codegen.go.jsonSchemas.runtime.validate`
 

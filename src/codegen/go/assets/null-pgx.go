@@ -28,7 +28,7 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 	if conn := rows.Conn(); conn != nil {
 		RegisterNulls(conn.TypeMap())
 		if s.settings != nil {
-			pgsid.RegisterServerEncoding(conn.TypeMap(), s.settings.ServerEncoding)
+			pgsid.RegisterCarriedSettings(conn.TypeMap(), *s.settings)
 		}
 	}
 	destinations := make([]any, len(s.targets))
@@ -47,13 +47,18 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 		}
 		return false
 	}
+	targets := make([]any, len(s.targets))
 	for i, target := range s.targets {
+		if checked, ok := target.(columnTarget); ok {
+			target = checked.scanned()
+		}
+		targets[i] = target
 		if _, ok := target.(interface{ Scan(any) error }); ok {
 			destinations[i] = target
 			continue
 		}
 		if nullable, ok := target.(nullTarget); ok {
-			if isJSON(i) {
+			if isJSON(i) && !ownValue(nullable.value.SQLTarget()) {
 				destinations[i] = jsonScanTarget{nullable: nullable.value}
 				continue
 			}
@@ -71,7 +76,7 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 	if err := rows.Scan(destinations...); err != nil {
 		return err
 	}
-	for i, target := range s.targets {
+	for i, target := range targets {
 		if nullable, ok := target.(nullTarget); ok {
 			if !pointers[i].IsValid() {
 				continue
@@ -85,19 +90,61 @@ func (s scanTargets) ScanRow(rows pgx.Rows) error {
 			}
 		}
 	}
+	for _, target := range s.targets {
+		if checked, ok := target.(columnTarget); ok {
+			if err := checked.bind(); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
-func Value(value nullableValue) any     { return nullValue(value) }
-func JSONValue(value nullableValue) any { return jsonValue{value: value} }
+
+// SchemaTarget is the target of a json or jsonb column with a JSON Schema: `bind` gives the value read
+// the schema, which the value checks when it is asked for its document.
+func SchemaTarget(target any, bind func(any) error) any { return columnTarget{target, bind} }
+
+type columnTarget struct {
+	target any
+	check  func(any) error
+}
+
+func (t columnTarget) scanned() any {
+	if nullable, ok := t.target.(nullableTarget); ok {
+		return nullTarget{value: nullable}
+	}
+	return t.target
+}
+func (t columnTarget) bind() error {
+	nullable, ok := t.target.(interface {
+		nullableTarget
+		nullableValue
+	})
+	if !ok {
+		return t.check(t.target)
+	}
+	if !nullable.SQLValid() {
+		return nil
+	}
+	return t.check(nullable.SQLTarget())
+}
+
+func Value(value nullableValue) any { return nullValue(value) }
+
+// JSONValue is a wrapper of json or jsonb as pgx is to send it: a pgsid document as it is, and any
+// other value as encoding/json writes it.
+func JSONValue(value nullableValue) any {
+	if value.SQLValid() && ownValue(value.SQLValue()) {
+		return value.SQLValue()
+	}
+	return jsonValue{value: value}
+}
 
 type jsonValue struct{ value nullableValue }
 
 func (v jsonValue) Value() (driver.Value, error) {
 	if !v.value.SQLValid() {
 		return nil, nil
-	}
-	if document, ok := v.value.SQLValue().(jsonDocument); ok {
-		return []byte(document.Text()), nil
 	}
 	return json.Marshal(v.value.SQLValue())
 }

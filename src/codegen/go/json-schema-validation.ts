@@ -44,14 +44,7 @@ export const renderGoValidation = (importPath: string): string =>
     package: 'pgsidpgx',
     imports: [{ path: importPath, alias: 'validation' }],
     declarations: [],
-    source: `package pgsidpgx
-type QueryValidationError = validation.QueryValidationError
-func ValidatedJSON(target any, contract, query, column string, nullable bool) any {
-  return validation.ValidatedJSON(target, contract, query, column, nullable)
-}
-func ValidateJSONInput(value any, contract, query, column string, nullable bool) (any, error) {
-  return validation.ValidateJSONInput(value, contract, query, column, nullable)
-}`,
+    source: runtimeSource('validation-queries.go'),
   })
 
 export function goValidationSchema(

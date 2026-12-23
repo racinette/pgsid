@@ -14,11 +14,11 @@ type SelectActorChoiceParams struct {
 	Id pgsid.Null[int32] `db:"id"`
 }
 type SelectActorChoiceRow struct {
-	Actor pgsid.Null[pgsid.JSON[any]] `db:"actor"`
+	Actor pgsid.Null[pgsid.JSONB[any]] `db:"actor"`
 }
 
 func (q *Queries) SelectActorChoice(ctx context.Context, params SelectActorChoiceParams) (SelectActorChoiceRow, error) {
 	var row SelectActorChoiceRow
-	err := q.db.QueryRow(ctx, SelectActorChoiceSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Actor, "{\"anyOf\":[{\"$ref\":\"pgsid:///jsonschemas/Event.json#/properties/actor\"},{\"$ref\":\"pgsid:///jsonschemas/Audit.json#/properties/actor\"}]}", "SelectActorChoice", "actor", true)))
+	err := q.db.QueryRow(ctx, SelectActorChoiceSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Actor, "{\"anyOf\":[{\"$ref\":\"pgsid:///jsonschemas/Event.json#/properties/actor\"},{\"$ref\":\"pgsid:///jsonschemas/Audit.json#/properties/actor\"}]}", "SelectActorChoice", "actor")))
 	return row, err
 }

@@ -71,6 +71,8 @@ const typedConverters: Readonly<Record<string, { name: string; type?: string; no
     // Read as text the server converts, with its message for a refusal.
     TsvectorValue: { name: 'checkPublicTsvector', type: 'Tsvector', noted: true },
     TsqueryValue: { name: 'checkPublicTsquery', type: 'Tsquery', noted: true },
+    JsonValue: { name: 'checkPublicJson', type: 'AnyJSON', noted: true },
+    JsonbValue: { name: 'checkPublicJsonb', type: 'AnyJSONB', noted: true },
     XmlValue: { name: 'checkPublicXml', type: 'XML', noted: true },
     NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
     UuidValue: { name: 'checkPublicUuid', type: 'UUID' },
@@ -320,17 +322,6 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return wrap(read.value)
       }
       return wrap(go.call(go.ident(typed.name), [held]))
-    }
-    // JSON and JSONB values inside binary containers bypass pgtype.TextValuer in pgx and go
-    // through JSONCodec (verbatim for string/[]byte/json.RawMessage, encoding/json.Marshal else).
-    if (type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb') {
-      helpers.add('checkPublicJsonText')
-      const input = textInput(
-        type,
-        () => steps.checked(go.call(go.ident('checkPublicJsonText'), [cell, go.ident('true')])),
-        steps,
-      )
-      return input ? wrap(input) : null
     }
     // A value sent as text goes through its type's input, as array input reads each element.
     const input = textInput(type, text, steps)

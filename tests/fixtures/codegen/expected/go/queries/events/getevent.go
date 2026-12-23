@@ -16,11 +16,11 @@ type GetEventParams struct {
 	Id pgsid.Null[int64] `db:"id"`
 }
 type GetEventRow struct {
-	Id        public.EventId                                        `db:"id"`
-	Payload   pgsid.JSON[jsonschemas.EventPayload]                  `db:"payload"`
-	Actor     pgsid.Null[pgsid.JSON[jsonschemas.EventPayloadActor]] `db:"actor"`
-	State     public.EventState                                     `db:"state"`
-	CreatedAt pgsid.Timestamptz                                     `db:"created_at"`
+	Id        public.EventId                                         `db:"id"`
+	Payload   pgsid.JSONB[jsonschemas.EventPayload]                  `db:"payload"`
+	Actor     pgsid.Null[pgsid.JSONB[jsonschemas.EventPayloadActor]] `db:"actor"`
+	State     public.EventState                                      `db:"state"`
+	CreatedAt pgsid.Timestamptz                                      `db:"created_at"`
 	Accounts  GetEventAccounts
 }
 type GetEventAccounts interface {
@@ -49,7 +49,7 @@ func (q *Queries) GetEvent(ctx context.Context, params GetEventParams) (GetEvent
 	var row GetEventRow
 	var column5 pgsid.Null[int64]
 	var column6 pgsid.Null[string]
-	err := q.db.QueryRow(ctx, GetEventSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, &row.Payload, pgsidpgx.Nullable(&row.Actor), &row.State, &row.CreatedAt, pgsidpgx.Nullable(&column5), pgsidpgx.Nullable(&column6)))
+	err := q.db.QueryRow(ctx, GetEventSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, &row.Payload, pgsidpgx.Nullable(&row.Actor), &row.State, &row.CreatedAt, pgsidpgx.Nullable(&column5), pgsidpgx.Nullable(&column6)))
 	if err != nil {
 		return row, err
 	}

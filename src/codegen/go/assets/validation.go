@@ -3,10 +3,8 @@ package pgsidpgx
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql/driver"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -67,43 +65,12 @@ func ValidateValue(value any, contract string) error {
 	return ValidateJSON(data, contract)
 }
 
-func ValidateJSONInput(value any, contract, query, column string, nullable bool) (any, error) {
-	fail := func(err error) (any, error) {
-		return nil, &QueryValidationError{Query: query, Column: column, Err: err}
-	}
-	if valuer, ok := value.(driver.Valuer); ok {
-		encoded, err := valuer.Value()
-		if err != nil {
-			return fail(err)
-		}
-		value = encoded
-	}
-	rv := reflect.ValueOf(value)
-	isNull := value == nil || ((rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) && rv.IsNil())
-	if isNull && nullable {
-		return nil, nil
-	}
-	// A JSON container is checked as its text and sent as itself, so the document goes as written.
-	if document, ok := value.(interface{ Text() string }); ok && !isNull {
-		if err := ValidateJSON([]byte(document.Text()), contract); err != nil {
-			return fail(err)
-		}
-		return value, nil
-	}
-	var data []byte
-	var err error
-	if raw, ok := value.([]byte); ok {
-		data = raw
-	} else {
-		data, err = json.Marshal(value)
-	}
-	if err == nil {
-		err = ValidateJSON(data, contract)
-	}
-	if err != nil {
-		return fail(err)
-	}
-	return json.RawMessage(data), nil
+// SchemaKey tells a contract of this package's schemas from every other, compared with ==.
+func SchemaKey(contract string) any { return schemaKey{validationSchemas, contract} }
+
+type schemaKey struct {
+	registry *schemaRegistry
+	contract string
 }
 
 type ecmaRegexp regexp2.Regexp
@@ -171,90 +138,4 @@ func (r *schemaRegistry) compile(contract string) (*jsonschema.Schema, error) {
 		cached.schema, cached.err = r.compiler.Compile(url)
 	})
 	return cached.schema, cached.err
-}
-
-type validatedJSON struct {
-	target                  any
-	contract, query, column string
-	nullable                bool
-}
-
-func ValidatedJSON(target any, contract, query, column string, nullable bool) any {
-	return &validatedJSON{target: target, contract: contract, query: query, column: column, nullable: nullable}
-}
-
-func (s *validatedJSON) Scan(value any) error {
-	var nullable interface {
-		SQLTarget() any
-		SetSQLValid(bool)
-	}
-	target := s.target
-	if s.nullable {
-		var ok bool
-		nullable, ok = target.(interface {
-			SQLTarget() any
-			SetSQLValid(bool)
-		})
-		if !ok {
-			return fmt.Errorf("invalid nullable JSON destination %T", target)
-		}
-		target = nullable.SQLTarget()
-	}
-	destination := reflect.ValueOf(target)
-	if destination.Kind() != reflect.Pointer || destination.IsNil() {
-		return fmt.Errorf("JSON destination must be a non-nil pointer, got %T", target)
-	}
-	if value == nil {
-		if nullable != nil {
-			nullable.SetSQLValid(false)
-			return nil
-		}
-		value := destination.Elem()
-		switch value.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
-			value.SetZero()
-			return nil
-		default:
-			return fmt.Errorf("cannot scan SQL NULL into %T", target)
-		}
-	}
-	var data []byte
-	switch value := value.(type) {
-	case []byte:
-		data = value
-	case string:
-		data = []byte(value)
-	default:
-		return fmt.Errorf("cannot scan JSON from %T", value)
-	}
-	// A JSON container keeps the text and checks it against the contract when its value is read.
-	container := destination.Elem()
-	if container.Kind() == reflect.Pointer {
-		container.Set(reflect.New(container.Type().Elem()))
-		container = container.Elem()
-	}
-	scanner, ok := container.Addr().Interface().(interface{ ScanBytes([]byte) error })
-	if !ok || !container.MethodByName("WithCheck").IsValid() {
-		return fmt.Errorf("JSON destination must be a JSON container, got %T", target)
-	}
-	if err := scanner.ScanBytes(data); err != nil {
-		return err
-	}
-	withCheck := container.MethodByName("WithCheck")
-	query, column, contract := s.query, s.column, s.contract
-	check := func(text []byte, decode func() error) error {
-		err := ValidateJSON(text, contract)
-		if err == nil {
-			err = decode()
-		}
-		if err != nil {
-			return &QueryValidationError{Query: query, Column: column, Err: err}
-		}
-		return nil
-	}
-	container.Set(withCheck.Call([]reflect.Value{reflect.ValueOf(check)})[0])
-	if nullable != nil {
-		nullable.SetSQLValid(true)
-	}
-	return nil
 }

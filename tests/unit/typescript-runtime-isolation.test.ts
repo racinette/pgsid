@@ -472,9 +472,16 @@ describe('generated modules', () => {
   it("load for a query that evaluates nothing the query support, zod's acceptance and its columns' codecs alone", () => {
     const entry = join(project, 'runtime/queries/events/GetEvent.js')
     expect(readFileSync(entry, 'utf8')).toContain('decodeTimestamptz')
-    const codec = loaded(join(built, 'timestamptz-codec.js')).runtime
-    expect(codec).toEqual(expect.arrayContaining(['codecs.js', 'queryable.js']))
-    expect(loaded(entry).runtime).toEqual(['check-refinements.js', ...codec].sort())
+    const codecs = ['timestamptz-codec.js', 'json-codec.js'].flatMap(
+      (path) => loaded(join(built, path)).runtime,
+    )
+    expect(codecs).toEqual(expect.arrayContaining(['codecs.js', 'queryable.js']))
+    // The payload's JSON Schema is checked by a module that reads no document's text.
+    const schema = loaded(join(built, 'json-schema.js')).runtime
+    expect(schema).not.toContain('json-text.js')
+    expect(loaded(entry).runtime).toEqual(
+      [...new Set(['check-refinements.js', ...codecs, ...schema])].sort(),
+    )
   })
 
   it("load for the version module the package's root and nothing beyond it", () => {

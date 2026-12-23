@@ -15,9 +15,9 @@ const ListEventsSQL = "WITH selected AS (SELECT id, payload, note FROM public.ev
 type ListEventsParams struct {
 }
 type ListEventsRow struct {
-	Id      public.EventId                       `db:"id"`
-	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Note    pgsid.Null[string]                   `db:"note"`
+	Id      public.EventId                        `db:"id"`
+	Payload pgsid.JSONB[jsonschemas.EventPayload] `db:"payload"`
+	Note    pgsid.Null[string]                    `db:"note"`
 }
 
 func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
@@ -29,7 +29,7 @@ func (q *Queries) ListEvents(ctx context.Context) ([]ListEventsRow, error) {
 	items := make([]ListEventsRow, 0)
 	for rows.Next() {
 		var row ListEventsRow
-		if err := rows.Scan(pgsidpgx.ScanTargets(&row.Id, &row.Payload, pgsidpgx.Nullable(&row.Note))); err != nil {
+		if err := rows.Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, &row.Payload, pgsidpgx.Nullable(&row.Note))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

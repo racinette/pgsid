@@ -27,3 +27,23 @@ Runtime modules and type declarations have separate output destinations.
 Requesting JSON Schema runtime output enables automatic query validation unless
 disabled globally or for an individual column mapping. Standalone validators
 remain available when automatic checking is disabled.
+
+## Generated functions
+
+For a schema `Payload`, `validatePayload(value)` gives a result, the value typed
+or a `ValidationError` that lists each issue with its path and keyword, and
+`isPayload(value)` is a type guard. A named definition within the schema has
+both.
+
+`payloadJson(settings, value)` and `payloadJsonb(settings, value)`, in the
+module `jsonvalues/index.js` beneath, make a json or jsonb value of the schema's
+type, or give the validation error, or the server's. The module is apart because
+it brings the parser, which checking a document does without.
+
+A value keeps which schemas its document was checked against. A query checks a
+parameter bound to a schema before the statement is sent, unless the value was
+made by the schema's own constructor or was checked before. So a document is
+checked once, however often it is sent. Reading a column checks nothing until
+`value()` is called, which gives the error in place of a document the schema
+refuses. A document handed out can be changed by whoever holds it, so a check
+that comes later reads the value's own text again.

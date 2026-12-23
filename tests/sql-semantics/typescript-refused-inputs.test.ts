@@ -7,7 +7,6 @@ import { buildProject } from '../support/declared-settings.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { malformedInput } from './check-evaluations.js'
 import { typescriptSettings } from '../support/expression-settings.js'
-import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // A value its TypeScript type allows that no driver sends, such as a fractional integer, a lone
 // surrogate in text, is returned as an error, as a Go value its type
@@ -103,13 +102,9 @@ const counted = () => {
   }
 }
 
-// The JSON container a query sends, from the runtime the queries of a project share.
+// The jsonb value a query sends.
 const json = async (value: unknown): Promise<unknown> =>
-  (
-    (await import(typescriptRuntimeModule('queryable'))) as {
-      json(value: unknown): unknown
-    }
-  ).json(value)
+  (await publicValueConstructors()).jsonb(value)
 
 let root: string
 let unmapped: string
@@ -304,13 +299,7 @@ describe('generated queries', () => {
         await expect(
           db.query(
             'INSERT INTO items (id, label, amount, cells, body) VALUES ($1, $2, $3, $4, $5)',
-            [
-              1,
-              'a',
-              params.amount,
-              `{${params.cells.join(',')}}`,
-              (params.body as { text: string }).text,
-            ],
+            [1, 'a', params.amount, `{${params.cells.join(',')}}`, String(params.body)],
           ),
         ).rejects.toMatchObject({ code: '23514', constraint })
         await db.exec('ROLLBACK')

@@ -105,7 +105,7 @@ func TestSQLNullsAndCodecs(t *testing.T) {
 	if payloadErr != nil || maybeErr != nil || nullableErr != nil {
 		t.Fatal(payloadErr, maybeErr, nullableErr)
 	}
-	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V[1].Valid || !got.Numbers.V[2].Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.Text() != "null" {
+	if !got.UserId.Valid || got.UserId.V != 7 || !got.State.Valid || !got.Payload.Valid || payload.RequiredNullable.Valid || maybe.Valid || !got.NullableValue.Valid || nullable.Valid || !got.Numbers.Valid || got.Numbers.V[1].Valid || !got.Numbers.V[2].Valid || !got.Metadata.Valid || got.Metadata.V.Label.Valid || !got.Metadata.V.Payload.Valid || got.Metadata.V.Payload.V.String() != "null" {
 		t.Fatalf("wrong values: %+v", got)
 	}
 	encoded, err := d.rows.m.Encode(90002, pgtype.TextFormatCode, got.Metadata.V, nil)
@@ -165,22 +165,20 @@ func TestParameters(t *testing.T) {
 		t.Fatalf("zero became NULL: %v", d.args[0])
 	}
 	// The zero document is the JSON null document, which is not SQL NULL.
-	raw, err := d.args[2].(driver.Valuer).Value()
-	if err != nil || string(raw.([]byte)) != "null" {
-		t.Fatalf("the zero document was sent as %v %v", raw, err)
+	raw, err := typeMap().Encode(pgtype.JSONBOID, pgtype.TextFormatCode, d.args[2], nil)
+	if err != nil || string(raw) != "null" {
+		t.Fatalf("the zero document was sent as %s %v", raw, err)
 	}
-	if params.Payload.V, err = pgsid.JSONOf(jsonschemas.Document{}); err != nil {
-		t.Fatal(err)
-	}
+	params.Payload.V = documentOf(t, jsonschemas.Document{})
 	if err := q.SetItem(context.Background(), params); err != nil {
 		t.Fatal(err)
 	}
-	raw, err = d.args[2].(driver.Valuer).Value()
+	raw, err = typeMap().Encode(pgtype.JSONBOID, pgtype.TextFormatCode, d.args[2], nil)
 	if err != nil || raw == nil {
-		t.Fatalf("typed JSON value became SQL NULL: %v %v", raw, err)
+		t.Fatalf("typed JSON value became SQL NULL: %s %v", raw, err)
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(raw.([]byte), &payload); err != nil {
+	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload["requiredValue"] != "" {

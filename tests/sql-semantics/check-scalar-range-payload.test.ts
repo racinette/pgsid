@@ -40,15 +40,15 @@ import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { evaluating } from './check-evaluations.js'
 
-// A deep copy that keeps a JSON container as its text, which is all of its state.
+// A deep copy that keeps a value of a class of its own as its text.
 const snapshot = (value: unknown): unknown =>
   value instanceof Uint8Array
     ? new Uint8Array(value)
     : Array.isArray(value)
       ? value.map(snapshot)
       : value !== null && typeof value === 'object'
-        ? (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true
-          ? { json: (value as { text: string }).text }
+        ? Object.getPrototypeOf(value) !== Object.prototype
+          ? { text: String(value) }
           : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, snapshot(item)]))
         : value
 
@@ -276,13 +276,13 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       expect(w).not.toBeNull()
       expect(m).not.toBeNull()
       expect(items).not.toBeNull()
-      // Public bounds take the subtype's own shape, JSON as containers; a public array always
+      // Public bounds take the subtype's own shape, JSON as jsonb values; a public array always
       // starts at 1.
       const [pa, pb, pc] =
         backend.type === 'pg_catalog.money'
           ? publicScalars[backend.type]!.map((value) => constructors.money(value as bigint))
           : backend.type === 'pg_catalog.jsonb'
-            ? publicScalars[backend.type]!.map((value) => constructors.json(value))
+            ? publicScalars[backend.type]!.map((value) => constructors.jsonb(value))
             : backend.type === 'pg_catalog.uuid'
               ? publicScalars[backend.type]!.map((value) => constructors.uuid(value as string))
               : backend.type === 'pg_catalog."time"'

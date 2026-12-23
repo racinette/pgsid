@@ -52,8 +52,11 @@ func (invalidNullValue) Value() (driver.Value, error) {
 	return nil, fmt.Errorf("a valid SQL value cannot be nil")
 }
 
-// A JSON container's text is its document as written, which re-encoding would compact.
-type jsonDocument interface{ Text() string }
+// Whether a value is one the pgsid module reads and writes itself, whatever the type's codec.
+func ownValue(value any) bool {
+	_, own := value.(pgsid.EncodedValue)
+	return own
+}
 
 // Reads and writes the null wrappers and the values of the pgsid module through a type map, once.
 func registerNulls(m *pgtype.Map) {
@@ -114,16 +117,20 @@ func tryNullEncode(value any) (pgtype.WrappedEncodePlanNextSetter, any, bool) {
 	return &nullEncodePlan{}, n.SQLUnderlying(), true
 }
 
+// nullableJSONCodec exchanges a wrapper of a Go type that a mapping gives json or jsonb, which
+// encoding/json reads and writes. One of a pgsid value goes the way of any other wrapper.
 type nullableJSONCodec struct{ pgtype.Codec }
 
+func (c *nullableJSONCodec) Unwrap() pgtype.Codec { return c.Codec }
+
 func (c *nullableJSONCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, target any) pgtype.ScanPlan {
-	if _, ok := target.(nullableTarget); ok {
+	if wrapper, ok := target.(nullableTarget); ok && !ownValue(wrapper.SQLTarget()) {
 		return &jsonNullScanPlan{codec: c.Codec, m: m, oid: oid, format: format}
 	}
 	return c.Codec.PlanScan(m, oid, format, target)
 }
 func (c *nullableJSONCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
-	if _, ok := value.(nullableValue); ok {
+	if wrapper, ok := value.(nullableValue); ok && !ownValue(wrapper.SQLUnderlying()) {
 		return &jsonEncodePlan{codec: c.Codec, m: m, oid: oid, format: format}
 	}
 	return c.Codec.PlanEncode(m, oid, format, value)
@@ -141,14 +148,9 @@ func (p *jsonEncodePlan) Encode(value any, buf []byte) ([]byte, error) {
 	if !n.SQLValid() {
 		return nil, nil
 	}
-	var raw []byte
-	if document, ok := n.SQLUnderlying().(jsonDocument); ok {
-		raw = []byte(document.Text())
-	} else {
-		var err error
-		if raw, err = json.Marshal(n.SQLUnderlying()); err != nil {
-			return nil, err
-		}
+	raw, err := json.Marshal(n.SQLUnderlying())
+	if err != nil {
+		return nil, err
 	}
 	v := json.RawMessage(raw)
 	return p.codec.PlanEncode(p.m, p.oid, p.format, v).Encode(v, buf)
@@ -179,15 +181,6 @@ func (s jsonScanTarget) Scan(value any) error {
 	target := s.target
 	if s.nullable != nil {
 		target = s.nullable.SQLTarget()
-	}
-	if scanner, ok := target.(interface{ ScanBytes([]byte) error }); ok {
-		if err := scanner.ScanBytes(data); err != nil {
-			return err
-		}
-		if s.nullable != nil {
-			s.nullable.SetSQLValid(true)
-		}
-		return nil
 	}
 	next := reflect.New(reflect.TypeOf(target).Elem())
 	if err := json.Unmarshal(data, next.Interface()); err != nil {

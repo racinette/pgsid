@@ -6,6 +6,8 @@ import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildProject } from '../support/declared-settings.js'
 import { placeGoRuntimeIn } from '../support/go-module.js'
+import type * as runtimeIndex from '../../packages/runtime/src/index.js'
+import type * as runtimePg from '../../packages/runtime/src/pg/index.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 const fixture = fileURLToPath(new URL('../fixtures/codegen/inputs/project', import.meta.url))
@@ -15,14 +17,7 @@ type Executor = (
   db: { queryText: (...args: unknown[]) => Promise<unknown> },
   params: unknown,
 ) => Promise<Outcome>
-type Container = {
-  text: string
-  value(): Outcome
-}
-type Support = {
-  json(value: unknown): Container
-  jsonText(text: string): Container
-}
+type Container = { value(): Outcome }
 
 async function files(root: string): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true })
@@ -37,9 +32,11 @@ async function files(root: string): Promise<string[]> {
 
 describe('generated TypeScript JSON write validation', () => {
   let root: string
-  // json(value) and jsonText(text) from the generated runtime support module.
-  let json: Support['json']
-  let jsonText: Support['jsonText']
+  // The jsonb of a JavaScript value and of a text, as the runtime package makes them.
+  let json: (value: unknown) => Container
+  let jsonText: (text: string) => Container
+  // The value of a parameter of the type json.
+  let plainJson: (value: unknown) => Container
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), 'pgsid-json-inputs-'))
     await cp(fixture, root, { recursive: true, filter: (path) => !path.includes('/generated') })
@@ -53,7 +50,14 @@ describe('generated TypeScript JSON write validation', () => {
       })
       await writeFile(path.replace(/\.ts$/u, '.js'), output.outputText)
     }
-    ;({ json, jsonText } = (await load(typescriptRuntimeModule('queryable'))) as unknown as Support)
+    const pg = (await load(typescriptRuntimeModule('pg/index'))) as unknown as typeof runtimePg
+    const { settings } = (await load(
+      typescriptRuntimeModule('index'),
+    )) as unknown as typeof runtimeIndex
+    const utf8 = { serverEncoding: pg.must(settings.serverEncoding('UTF8')) }
+    json = (value) => pg.must(pg.jsonb(utf8, value))
+    plainJson = (value) => pg.must(pg.json(utf8, value))
+    jsonText = (text) => pg.must(pg.parseJsonb(utf8, text))
   }, 20_000)
   afterAll(async () => {
     if (root) await rm(root, { recursive: true, force: true })
@@ -85,10 +89,11 @@ describe('generated TypeScript JSON write validation', () => {
     'CastJSON',
     'MergePayload',
   ])('rejects invalid %s inputs before execution', async (name) => {
+    const make = name === 'CastJSON' ? plainJson : json
     let calls = 0
     expect(
       await rejection(
-        execute(name, { payload: json({ actor: 0 }), id: 1 }, async () => {
+        execute(name, { payload: make({ actor: 0 }), id: 1 }, async () => {
           calls++
           return { rows: [], rowCount: 0 }
         }),
@@ -129,15 +134,15 @@ describe('generated TypeScript JSON write validation', () => {
       return { rows: [], rowCount: 4 }
     })
     expect(result).toEqual({ ok: true, value: 4 })
-    expect(calls[0]?.[1]).toEqual([JSON.stringify(payload), '7'])
+    expect(calls[0]?.[1]).toEqual(['{"next": {"actor": 3}, "actor": 2}', '7'])
     expect(payload).toEqual(before)
-    // Text written by hand is sent exactly as written, after its parsed value is checked.
+    // Text written by hand is sent in jsonb's own form, after its parsed value is checked.
     const spaced = ' { "actor" : 2 , "next" : { "actor": 3 } } '
     await execute('UpdatePayload', { payload: jsonText(spaced), id: 8 }, async (...args) => {
       calls.push(args)
       return { rows: [], rowCount: 1 }
     })
-    expect(calls[1]?.[1]).toEqual([spaced, '8'])
+    expect(calls[1]?.[1]).toEqual(['{"next": {"actor": 3}, "actor": 2}', '8'])
     expect(
       await rejection(
         execute('UpdatePayload', { payload: jsonText(' { "actor" : 0 } '), id: 8 }, async () => {
@@ -157,11 +162,11 @@ describe('generated TypeScript JSON write validation', () => {
       values.push(args)
       return { rows: [] }
     }
-    // A plain null is SQL NULL; json(null) is a JSON null document.
+    // A plain null is SQL NULL; the jsonb of null is a JSON null document.
     await execute('InsertMaybe', { payload: null }, query)
-    await execute('InsertJSONNull', { payload: json(null) }, query)
+    await execute('InsertJSONNull', { payload: plainJson(null) }, query)
     await execute('InsertArray', { payload: json([1, 2]) }, query)
-    expect(values).toEqual([[null], ['null'], ['[1,2]']])
+    expect(values).toEqual([[null], ['null'], ['[1, 2]']])
     expect(await rejection(execute('InsertArray', { payload: json([0]) }, query))).toHaveProperty(
       'issues',
     )
@@ -186,10 +191,10 @@ describe('generated TypeScript JSON write validation', () => {
         return { actor: 0 }
       },
     }
-    // json(value) serializes once; the query checks the text it sends.
+    // The constructor serializes once; the query checks the text it sends.
     const container = json(payload)
     expect(encodings).toBe(1)
-    expect(container.text).toBe('{"actor":0}')
+    expect(String(container)).toBe('{"actor": 0}')
     expect(await rejection(execute('InsertPayload', { payload: container }, query))).toMatchObject({
       column: 'payload',
       issues: expect.arrayContaining([expect.objectContaining({ keyword: 'minimum' })]),
@@ -197,12 +202,11 @@ describe('generated TypeScript JSON write validation', () => {
     expect(calls).toBe(0)
     expect(encodings).toBe(1)
     // A value with no JSON representation is no JSON value at all.
-    expect(() => json(undefined)).toThrow(TypeError)
-    expect(() => json(() => 1)).toThrow(TypeError)
-    expect(() => json(Symbol('payload'))).toThrow(TypeError)
+    for (const value of [undefined, () => 1, Symbol('payload')])
+      expect(() => json(value)).toThrow(expect.objectContaining({ code: '22023' }))
     // A plain value, even a serializable one, is not a JSON parameter.
     await expect(execute('InsertPayload', { payload: { actor: 2 } }, query)).rejects.toThrow(
-      new TypeError('Parameter payload holds a malformed JSON value'),
+      new TypeError('Parameter payload holds a malformed jsonb value'),
     )
     expect(calls).toBe(0)
   })
@@ -227,13 +231,15 @@ describe('generated TypeScript JSON write validation', () => {
     )
     const isEvent = module['isEvent'] as (value: unknown) => boolean
     const validateEvent = module['validateEvent'] as (value: unknown) => {
-      valid: boolean
-      issues: unknown[]
+      ok: boolean
+      error?: { issues: unknown[] }
     }
     expect(isEvent({ actor: 1, next: { actor: 2 } })).toBe(true)
     expect(validateEvent({ actor: 1, next: { actor: 0 } })).toMatchObject({
-      valid: false,
-      issues: expect.arrayContaining([expect.objectContaining({ path: ['next', 'actor'] })]),
+      ok: false,
+      error: {
+        issues: expect.arrayContaining([expect.objectContaining({ path: ['next', 'actor'] })]),
+      },
     })
   })
   it('reuses scalar checks across direct projections, CTEs, and query choices', async () => {
@@ -254,7 +260,7 @@ describe('generated TypeScript JSON write validation', () => {
     try {
       for (const name of ['SelectActor', 'SelectActorFromCte', 'SelectActorChoice']) {
         const value = await actorOf(name, '2')
-        expect(value.text).toBe('2')
+        expect(String(value)).toBe('2')
         expect(value.value()).toEqual({ ok: true, value: 2 })
       }
       expect(guard).toHaveBeenCalledTimes(3)
@@ -263,7 +269,7 @@ describe('generated TypeScript JSON write validation', () => {
         const before = guard.mock.calls.length
         const value = await actorOf(name, '0')
         expect(guard).toHaveBeenCalledTimes(before)
-        expect(value.text).toBe('0')
+        expect(String(value)).toBe('0')
         const expected = {
           query: name,
           column: 'actor',
@@ -306,11 +312,14 @@ describe('generated TypeScript JSON write validation', () => {
 import type {InsertPayloadParams} from './generated/typescript/types/queries/items/InsertPayload.js';
 import type {MultipleSchemasParams} from './generated/typescript/types/queries/items/MultipleSchemas.js';
 import type {Event} from './generated/typescript/types/jsonschemas/Event.js';
-import {json} from '@pgsid/runtime/queryable';
+import * as pg from '@pgsid/runtime/pg';
+import {settings as known} from '@pgsid/runtime';
 import {isInsertPayloadParamsPayloadPublicItemsPayload} from './generated/typescript/runtime/queries/items/InsertPayload.js';
 import {isSelectActorActor} from './generated/typescript/runtime/queries/items/SelectActor.js';
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 declare const unknownValue: unknown;
+const utf8 = {serverEncoding: pg.must(known.serverEncoding('UTF8'))};
+const jsonb = <T>(value: T): pg.Jsonb<T> => pg.must(pg.jsonb(utf8, value));
 // Validators narrow to the value a container holds, for nullable and non-null fields alike.
 if (isInsertPayloadParamsPayloadPublicItemsPayload(unknownValue)) {
   const exact: Exact<typeof unknownValue, Event> = true;
@@ -320,16 +329,16 @@ if (isSelectActorActor(unknownValue)) {
   const exact: Exact<typeof unknownValue, number> = true;
   void exact;
 }
-const good: InsertPayloadParams = {payload: json({actor: 2, next: {actor: 3}})};
+const good: InsertPayloadParams = {payload: jsonb({actor: 2, next: {actor: 3}})};
 const read = good.payload.value();
 const value: Event | undefined = read.ok ? read.value : undefined;
 // @ts-expect-error Invalid JSON field types are rejected.
-const wrong: InsertPayloadParams = {payload: json({actor: 'bad'})};
-// @ts-expect-error A JSON parameter is a container, not a plain value.
+const wrong: InsertPayloadParams = {payload: jsonb({actor: 'bad'})};
+// @ts-expect-error A JSON parameter is a value of its type, not a plain document.
 const plain: InsertPayloadParams = {payload: {actor: 2}};
 // @ts-expect-error Shared parameters must satisfy all destination schemas.
-const missing: MultipleSchemasParams = {payload: json({actor: 2})};
-const both: MultipleSchemasParams = {payload: json({actor: 2, label: 'ok'})};
+const missing: MultipleSchemasParams = {payload: jsonb({actor: 2})};
+const both: MultipleSchemasParams = {payload: jsonb({actor: 2, label: 'ok'})};
 void [value, wrong, plain, missing, both];
 `,
     )

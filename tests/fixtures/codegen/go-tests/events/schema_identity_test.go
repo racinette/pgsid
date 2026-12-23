@@ -10,11 +10,12 @@ import (
 )
 
 func TestNamedSchemaIdentity(t *testing.T) {
-	payload, err := pgsid.JSONOf(jsonschemas.EventPayload{Flags: []string{"ok"}})
+	settings := pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}
+	payload, err := pgsid.NewJSONB(settings, jsonschemas.EventPayload{Flags: []string{"ok"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor, err := pgsid.JSONOf(jsonschemas.EventPayloadActor{Id: 7})
+	actor, err := pgsid.NewJSONB(settings, jsonschemas.EventPayloadActor{Id: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,20 +24,20 @@ func TestNamedSchemaIdentity(t *testing.T) {
 	// A member read out of the document has the type of the document's own field.
 	document := decoded(t, one.Payload)
 	document.Actor = decoded(t, one.Actor.V)
-	if one.Payload, err = pgsid.JSONOf(document); err != nil {
+	if one.Payload, err = pgsid.NewJSONB(settings, document); err != nil {
 		t.Fatal(err)
 	}
 	many := ListEventsRow{Payload: one.Payload}
 	updated := UpdateEventRow{Payload: many.Payload}
 	table.Payload = updated.Payload
-	want := reflect.TypeOf(pgsid.JSON[jsonschemas.EventPayload]{})
+	want := reflect.TypeOf(pgsid.JSONB[jsonschemas.EventPayload]{})
 	for _, value := range []any{one.Payload, many.Payload, updated.Payload} {
 		if reflect.TypeOf(value) != want {
 			t.Fatalf("schema identity lost: %T", value)
 		}
 	}
 	if decoded(t, table.Payload).Actor.Id != 7 {
-		t.Fatalf("document read as %s", table.Payload.Text())
+		t.Fatalf("document read as %s", table.Payload.String())
 	}
 }
 

@@ -48,9 +48,21 @@ const payloadTypes: ReadonlySet<string> = new Set([
   'pg_catalog.tsquery',
 ])
 
-// The type whose parameter alone is handed across: an expression of it gives the text the server
-// prints, which is not always the text of the value.
-const payloadParameterTypes: ReadonlySet<string> = new Set(['pg_catalog.xml'])
+// The types whose parameters alone are handed across: an expression of one gives the text the server
+// prints, which for xml is not always the text of the value, and which a json or jsonb value holds.
+const payloadParameterTypes: ReadonlySet<string> = new Set([
+  'pg_catalog.xml',
+  'pg_catalog."json"',
+  'pg_catalog.jsonb',
+])
+
+// Whether an expression's parameters or value differ between the text and the payload form.
+export const exchangesPayload = (types: readonly DescribedType[]): boolean => {
+  const byOid = new Map(types.map((type) => [type.oid, type]))
+  return types.some(
+    (type) => holdsPayload(type, byOid) || payloadType(type, byOid, payloadParameterTypes) !== null,
+  )
+}
 
 // An expression function as the generated code evaluates it: the value computed from the
 // parameters. Each input is named `$<number>` and is the parameter's text as the server would

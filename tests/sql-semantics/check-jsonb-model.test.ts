@@ -244,11 +244,17 @@ pub fn jsonb_test_snapshot(input: JsonbValue) -> TextValue {
               ? input
               : { kind: input.kind },
         )
-    const depth = 16384,
-      nested = '['.repeat(depth) + '0' + ']'.repeat(depth)
-    add('output', known(nested), nested, { kind: 'True' })
-    add('kind', known(nested), 'array', { kind: 'True' })
-    add('snapshot', known(nested), nested, { kind: 'True' })
+    // A server's stack decides whether it reads a document nested deeper.
+    for (const [depth, expected] of [
+      [500, { kind: 'True' }],
+      [501, { kind: 'Unknown' }],
+      [16384, { kind: 'Unknown' }],
+    ] as const) {
+      const nested = '['.repeat(depth) + '0' + ']'.repeat(depth)
+      add('output', known(nested), nested, expected)
+      add('kind', known(nested), 'array', expected)
+      add('snapshot', known(nested), nested, expected)
+    }
     add('output', known('{"a":1}'), '{"a":2}', { kind: 'False' })
     await mkdir('artifacts/jsonb-model', { recursive: true })
     await writeFile('artifacts/jsonb-model/oracle.json', JSON.stringify(oracle, null, 2) + '\n')

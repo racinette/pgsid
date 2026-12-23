@@ -11,7 +11,7 @@ use bytes::{BufMut, BytesMut};
 use postgres_types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
-use super::server_encoding::{of_settings, same, undecided, utf8, HoldsEncoding};
+use super::server_encoding::{carry, of_settings, same, undecided, utf8, CarriesSettings};
 use super::temporal::accepts_base;
 use super::{unanswered, ServerEncoding, Settings, SqlError};
 
@@ -25,16 +25,16 @@ struct Held<Payload> {
     payload: OnceLock<Payload>,
 }
 
-macro_rules! holds_encoding {
+macro_rules! carries_settings {
     ($($type:ident)*) => {
-        $(impl HoldsEncoding for $type {
-            fn set_encoding(&mut self, encoding: ServerEncoding) {
-                self.held.encoding.get_or_insert(encoding);
+        $(impl CarriesSettings for $type {
+            fn carry_settings(&mut self, settings: &Settings) {
+                carry(&mut self.held.encoding, settings);
             }
         })*
     };
 }
-holds_encoding!(Tsvector Tsquery);
+carries_settings!(Tsvector Tsquery);
 
 // What the evaluator made of the bytes the server sent.
 enum Read<Payload> {

@@ -3002,7 +3002,6 @@ export function renderGoSchemaCheckArtifacts(
       ...imports,
       ...(parameterReads
         ? [
-            { path: 'encoding/json' },
             { path: 'net' },
             { path: 'net/netip' },
             { path: 'reflect' },
@@ -3035,7 +3034,6 @@ export function renderGoSchemaCheckArtifacts(
       ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
       ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
       ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
-      ...(publicPackages.has('json') ? [{ path: 'encoding/json' }] : []),
       ...(publicPackages.has('operations')
         ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
         : []),
@@ -3604,6 +3602,7 @@ const goTextEncodingSource = `const (
   checkServerEncoding = "the server encoding, which is not known to be UTF8"
   checkBothEncodings = "the client and server encodings, which are not known to be UTF8"
   checkXMLOption = "the xmloption of the session, which is not known"
+  checkServerStack = "the stack of the server"
   checkXMLLibrary = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 func checkEncodingWaits(encodings string) []string {
@@ -3946,91 +3945,6 @@ func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
   }
   return 0, false, false
 }
-func parameterJsonRead(raw string, jsonb, serverUtf8 bool) (error, bool) {
-  depth, maxDepth, inString := 0, 0, false
-  for i := 0; i < len(raw); i++ {
-    ch := raw[i]
-    if inString {
-      if ch == '\\\\' { i++ } else if ch == '"' { inString = false }
-    } else if ch == '"' {
-      inString = true
-    } else if ch == '[' || ch == '{' {
-      depth++
-      if depth > maxDepth { maxDepth = depth }
-    } else if ch == ']' || ch == '}' {
-      depth--
-    }
-  }
-  if maxDepth > 1000 { return nil, false }
-  if !json.Valid([]byte(raw)) {
-    if jsonb && strings.Contains(strings.ToLower(raw), "\\\\u0000") { return nil, false }
-    return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-  }
-  if !jsonb { return nil, true }
-  for i := 0; i < len(raw); i++ {
-    if raw[i] == '"' {
-      for i++; i < len(raw) && raw[i] != '"'; i++ {
-        if raw[i] == '\\\\' {
-          i++
-          if i < len(raw) && raw[i] == 'u' && i+4 < len(raw) {
-            code, err := strconv.ParseInt(raw[i+1:i+5], 16, 32)
-            if err != nil { return nil, false }
-            i += 4
-            if code == 0 { return pgsid.NewSQLError("22P05", "unsupported Unicode escape sequence"), true }
-            if code >= 0xd800 && code <= 0xdbff {
-              if i+6 >= len(raw) || raw[i+1] != '\\\\' || raw[i+2] != 'u' {
-                return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-              }
-              low, err := strconv.ParseInt(raw[i+3:i+7], 16, 32)
-              if err != nil || low < 0xdc00 || low > 0xdfff {
-                return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-              }
-              i += 6
-              if !serverUtf8 { return nil, false }
-            } else if code >= 0xdc00 && code <= 0xdfff {
-              return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-            } else if code >= 0x80 && !serverUtf8 {
-              return nil, false
-            }
-          }
-        }
-      }
-    } else if raw[i] == '-' || (raw[i] >= '0' && raw[i] <= '9') {
-      start := i
-      for i < len(raw) && (raw[i] >= '0' && raw[i] <= '9' || raw[i] == '.' || raw[i] == 'e' || raw[i] == 'E' || raw[i] == '+' || raw[i] == '-') { i++ }
-      token := raw[start:i]
-      i--
-      body, expStr, hasExp := strings.Cut(strings.ToLower(token), "e")
-      if strings.HasPrefix(body, "-") { body = body[1:] }
-      whole, frac, _ := strings.Cut(body, ".")
-      sig := strings.TrimLeft(whole, "0")
-      exp := 0
-      if hasExp {
-        parsed, err := strconv.Atoi(expStr)
-        if err != nil {
-          if sig != "" || strings.TrimLeft(frac, "0") != "" {
-            if !strings.HasPrefix(expStr, "-") {
-              return pgsid.NewSQLError("22003", "value overflows numeric format"), true
-            }
-          }
-          return nil, false
-        }
-        exp = parsed
-      }
-      if exp > 16000 || exp < -16000 || len(sig) > 131072 || len(frac) > 16383 {
-        nonzero := sig != "" || strings.TrimLeft(frac, "0") != ""
-        if !nonzero && exp >= -16383 && exp <= 16383 { continue }
-        if nonzero {
-          dweight := 0
-          if sig != "" { dweight = len(sig) - 1 + exp } else { dweight = -(len(frac) - len(strings.TrimLeft(frac, "0")) + 1) + exp }
-          if dweight >= 131072 { return pgsid.NewSQLError("22003", "value overflows numeric format"), true }
-        }
-        return nil, false
-      }
-    }
-  }
-  return nil, true
-}
 func parameterUuidRefusal(text string) string {
   hex := func(at int) bool {
     if at >= len(text) { return false }
@@ -4152,36 +4066,17 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
     if refused != nil { return refused, true }
     return nil, true
   case 'J':
-    var raw string
-    got := false
-    if !inContainer {
-      if s, ok := rawVal.(string); ok { raw, got = s, true } else if tv, ok := rawVal.(pgtype.TextValuer); ok {
-        t, err := tv.TextValue()
-        if err != nil || !t.Valid { return nil, false }
-        raw, got = t.String, true
-      }
-    } else if document, ok := rawVal.(interface{ Text() string }); ok {
-      // In a container the value lies in a null wrapper, which sends a document's text as written.
-      raw, got = document.Text(), true
-    }
-    if !got {
-      switch v := rawVal.(type) {
-      case string: raw, got = v, true
-      case []byte: raw, got = string(v), true
-      case json.RawMessage: raw, got = string(v), true
-      default:
-        encoded, err := json.Marshal(rawVal)
-        if err != nil { return nil, false }
-        raw, got = string(encoded), true
-      }
-    }
+    // The document was read where the value was made, as the type's input reads it.
+    raw, read, known := pgsid.ReadDocument(rawVal, p.flag)
+    if !known { return nil, false }
+    if carried, ok := rawVal.(pgsid.EncodedValue); ok { settings = pgsid.ValueSettings(settings, carried) }
     code, message, decided := checkTextRefusal(raw, settings)
     if !decided { return nil, false }
     if message != "" {
       if code == "22021" && !binary && !parameterTextWindow(raw) { return nil, false }
       return pgsid.NewSQLError(code, message), true
     }
-    return parameterJsonRead(raw, p.flag, pgsid.ServerUTF8Argument(settings))
+    return nil, read
   case 'U':
     if _, ok := rawVal.([16]byte); ok { return nil, true }
     if valuer, ok := rawVal.(pgtype.UUIDValuer); ok {
@@ -4611,6 +4506,9 @@ func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
   }
   if read.database && read.message == checkXMLLibrary {
     return pgsid.NewUndecidedDatabase("Whether the server takes the value given for " + read.input + " as an xml document depends on " + read.message + ".", nil)
+  }
+  if read.database && read.message == checkServerStack {
+    return pgsid.NewUndecidedDatabase("Whether the server reads the document given for " + read.input + ", which is nested deeper than 500 levels, depends on " + read.message + ".", nil)
   }
   if read.database && read.message != "" {
     return pgsid.NewUndecidedDatabase("How the server converts the text given for " + read.input + " depends on " + read.message + ".", checkEncodingWaits(read.message))

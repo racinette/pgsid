@@ -1,6 +1,19 @@
 import ts from 'typescript'
 import type { JsonSchemaDocument } from '../../config/schema.js'
-import { exportModifier, factory as f, identifier as id, parseType } from './ast.js'
+import {
+  exportModifier,
+  factory as f,
+  identifier as id,
+  parseType,
+  printNode,
+  synthesizedStatements,
+} from './ast.js'
+import {
+  typescriptQueryableModule,
+  typescriptRuntimeHelpersModule,
+  typescriptSettingsModule,
+  typescriptValuesModule,
+} from './runtime-package.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import {
   deepEqualDeclaration,
@@ -13,6 +26,10 @@ export interface JsonSchemaLocation {
   pointer: string
   schema: JsonSchemaDocument
 }
+
+// The constructor of a schema's json or jsonb value.
+export const typescriptJsonSchemaConstructor = (name: string, column: 'Json' | 'Jsonb'): string =>
+  `${name[0]!.toLowerCase()}${name.slice(1)}${column}`
 
 export function typescriptJsonSchemaLocations(document: JsonSchemaDocument): JsonSchemaLocation[] {
   const locations: JsonSchemaLocation[] = []
@@ -321,6 +338,10 @@ export function typescriptJsonSchemaValidatorGraph(
       ),
       string('./pgsid/validation.js'),
     ),
+    // Not at the start of a line, where the text would pass for an import of this file.
+    ...synthesizedStatements(
+      `import { ValidationError as _ValidationError, type Result as _Result } from '${typescriptQueryableModule}'`,
+    ),
     f.createImportDeclaration(
       undefined,
       f.createImportClause(
@@ -347,29 +368,50 @@ export function typescriptJsonSchemaValidatorGraph(
       undefined,
       true,
     ),
-    ...named.flatMap(({ entry, index }) =>
-      [false, true].map((diagnostic) =>
-        fn(
-          `${diagnostic ? 'validate' : 'is'}${entry.name}`,
-          [parameter('value', unknown())],
-          diagnostic
-            ? resultType()
-            : f.createTypePredicateNode(undefined, 'value', type(entry.name)),
-          [
-            f.createReturnStatement(
-              call(member(id(`_schema${index}`), diagnostic ? 'validate' : 'is'), [id('value')]),
-            ),
-          ],
-          true,
-        ),
-      ),
-    ),
+    ...named.flatMap(({ entry, index }) => {
+      const checked = printNode(type(entry.name))
+      return synthesizedStatements(`
+        export function is${entry.name}(value: unknown): value is ${checked} {
+          return _schema${index}.is(value)
+        }
+        export function validate${entry.name}(value: unknown): _Result<${checked}, _ValidationError> {
+          const { valid, issues } = _schema${index}.validate(value)
+          return valid ? { ok: true, value: value as ${checked} } : { ok: false, error: new _ValidationError(issues) }
+        }`)
+    }),
   ]
   return [
     ...declarations.filter(ts.isImportDeclaration),
     ...[...patterns.values()].map(({ name, expression }) => constant(name, expression)),
     ...declarations.filter((declaration) => !ts.isImportDeclaration(declaration)),
   ]
+}
+
+// The constructors of each schema's json and jsonb value. They are a module of their own beneath the
+// validators', since they load the parser, which a query that checks a document does without.
+export function typescriptJsonSchemaConstructors(
+  schemas: readonly { module: string; name: string; type: ts.TypeNode }[],
+): ts.Statement[] {
+  const imports = [
+    `import type * as _PgsidPg from '${typescriptValuesModule}'`,
+    `import { schemaJson as _schemaJson, schemaJsonb as _schemaJsonb } from '${typescriptRuntimeHelpersModule('json-schema-values')}'`,
+    `import type { Result as _Result, SqlError as _SqlError, ValidationError as _ValidationError } from '${typescriptQueryableModule}'`,
+    `import type { Settings as _Settings } from '${typescriptSettingsModule}'`,
+    ...schemas.map(
+      ({ module }, index) =>
+        `import { schemaValidators as _validators${index} } from ${JSON.stringify(module)}`,
+    ),
+  ]
+  const constructors = schemas.flatMap(({ name, type }, index) => {
+    const checked = printNode(type)
+    return (['Json', 'Jsonb'] as const).map(
+      (column) => `
+        export function ${typescriptJsonSchemaConstructor(name, column)}(settings: _Settings, value: ${checked}): _Result<_PgsidPg.${column}<${checked}>, _SqlError | _ValidationError> {
+          return _schema${column}(settings, value, _validators${index}[""])
+        }`,
+    )
+  })
+  return synthesizedStatements([...imports, ...constructors].join('\n'))
 }
 
 export function typescriptJsonSchemaValidationHelpers(): ts.Statement[] {

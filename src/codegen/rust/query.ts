@@ -575,7 +575,7 @@ function queryItems(
           )
         : rust.method(rust.ident('row'), 'try_get', rust.number(index)),
     )
-    return encodedColumn(index) ? rust.method(rust.ident('client'), 'encoded', value) : value
+    return encodedColumn(index) ? rust.method(rust.ident('client'), 'carried', value) : value
   }
   // A group's field takes the place of its first column.
   const rowFields: (RustField & { value: RustExpression })[] = outputNames.flatMap((_, index) => [
@@ -627,7 +627,7 @@ function queryItems(
           doc: typed
             ? "Reads a row of the query, by position, looking its types up through the client where the client's types lack them."
             : throughClient
-              ? "Reads a row of the query, by position, its values with the server's encoding the client has."
+              ? "Reads a row of the query, by position, its values with what they carry of the client's settings."
               : 'Reads a row of the query, by position.',
           parameters: [
             ...(throughClient ? [clientParameter] : []),

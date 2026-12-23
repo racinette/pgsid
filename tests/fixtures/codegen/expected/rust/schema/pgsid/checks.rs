@@ -106,8 +106,8 @@ fn domain_rejection(rejection: Rejection) -> ::pgsid::DomainRejection {
 
 /// How a given value's reading fails every check that reads it, before any check runs: with the
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
-/// the database decides it, or as the server encoding decides its text or the session's `xmloption`
-/// whether it takes it, or with a value the evaluator does not read.
+/// the database decides it, or as the server encoding decides its text, the session's `xmloption` or
+/// the server's stack whether it takes it, or with a value the evaluator does not read.
 #[derive(Clone)]
 pub enum Fault {
     Error(SqlError),
@@ -116,6 +116,7 @@ pub enum Fault {
     Encoding,
     XmlOption,
     XmlLibrary,
+    Depth,
     Unsupported,
 }
 
@@ -256,6 +257,12 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, ::p
             waits: Vec::new(),
             reason: format!(
                 "Whether the server takes the value given for {input} as an xml document depends on the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark."
+            ),
+        },
+        Fault::Depth => ::pgsid::CheckFailure::Database {
+            waits: Vec::new(),
+            reason: format!(
+                "Whether the server reads the document given for {input}, which is nested deeper than 500 levels, depends on the stack of the server."
             ),
         },
         Fault::Unsupported => ::pgsid::CheckFailure::Unsupported {
@@ -596,10 +603,14 @@ fn row_failure(
 /// reads it, where that refuses the text or an encoding not known decides it. Text beyond ASCII
 /// under a known encoding other than UTF8 is left unsupported by the evaluator.
 fn encoding_refusal(settings: &::pgsid::Settings, value: &str) -> Option<TextValue> {
-    match ::pgsid::wrap::conversion(value, settings.server_encoding) {
+    refusal_under(settings.server_encoding, value)
+}
+
+fn refusal_under(encoding: Option<::pgsid::ServerEncoding>, value: &str) -> Option<TextValue> {
+    match ::pgsid::wrap::conversion(value, encoding) {
         TextConversion::Refused(error) => Some(TextValue::Error(error)),
         TextConversion::Unknown => Some(TextValue::Unknown),
-        TextConversion::Converted => (settings.server_encoding != Some(::pgsid::ServerEncoding::Utf8)
+        TextConversion::Converted => (encoding != Some(::pgsid::ServerEncoding::Utf8)
             && !value.is_ascii())
         .then_some(TextValue::Unimplemented),
     }
@@ -621,6 +632,39 @@ pub fn text(settings: &::pgsid::Settings, value: &str) -> TextValue {
 
 pub fn text_value(settings: &::pgsid::Settings, value: &str) -> TextValue {
     encoding_refusal(settings, value).unwrap_or_else(|| ::pgsid::wrap::text(value))
+}
+
+fn document_refusal(settings: &::pgsid::Settings, value: &impl ::pgsid::Document) -> Option<TextValue> {
+    refusal_under(settings.server_encoding.or(value.encoding()), value.document_text())
+}
+
+pub fn jsonb<T>(settings: &::pgsid::Settings, value: &::pgsid::Jsonb<T>) -> JsonbValue {
+    match document_refusal(settings, value) {
+        None => ::pgsid::wrap::sent_jsonb(value),
+        Some(TextValue::Error(error)) => JsonbValue::Error(error),
+        Some(TextValue::Unimplemented) => JsonbValue::Unimplemented,
+        Some(_) => JsonbValue::Unknown,
+    }
+}
+
+fn document_fault(settings: &::pgsid::Settings, value: &impl ::pgsid::Document) -> Fault {
+    match document_refusal(settings, value) {
+        Some(_) => Fault::Encoding,
+        None => Fault::Depth,
+    }
+}
+
+/// Why a document's reading is undecided: the server's encoding decides its text, or the server's stack
+/// whether it reads it.
+pub fn undecided_document<T, D: ::pgsid::Document>(
+    settings: &::pgsid::Settings,
+    value: &::pgsid::CheckValue<T>,
+    document: impl FnOnce(&T) -> &D,
+) -> Fault {
+    match value {
+        ::pgsid::CheckValue::Value(value) => document_fault(settings, document(value)),
+        _ => Fault::Database,
+    }
 }
 
 fn latin1_server(settings: &::pgsid::Settings) -> bool {

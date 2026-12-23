@@ -16,18 +16,18 @@ type GetItemParams struct {
 	Id pgsid.Null[int64] `db:"id"`
 }
 type GetItemRow struct {
-	Id            int64                                        `db:"id"`
-	UserId        pgsid.Null[int64]                            `db:"user_id"`
-	State         pgsid.Null[pgsiddb.State]                    `db:"state"`
-	Payload       pgsid.Null[pgsid.JSON[jsonschemas.Document]] `db:"payload"`
-	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
-	Numbers       pgsid.Null[[]pgsid.Null[int64]]              `db:"numbers"`
-	Metadata      pgsid.Null[pgsiddb.Profile]                  `db:"metadata"`
-	NullableValue pgsid.Null[pgsid.JSON[pgsid.Null[string]]]   `db:"nullable_value"`
+	Id            int64                                         `db:"id"`
+	UserId        pgsid.Null[int64]                             `db:"user_id"`
+	State         pgsid.Null[pgsiddb.State]                     `db:"state"`
+	Payload       pgsid.Null[pgsid.JSONB[jsonschemas.Document]] `db:"payload"`
+	MaybePayload  pgsid.JSONB[jsonschemas.MaybeDocument]        `db:"maybe_payload"`
+	Numbers       pgsid.Null[[]pgsid.Null[int64]]               `db:"numbers"`
+	Metadata      pgsid.Null[pgsiddb.Profile]                   `db:"metadata"`
+	NullableValue pgsid.Null[pgsid.JSONB[pgsid.Null[string]]]   `db:"nullable_value"`
 }
 
 func (q *Queries) GetItem(ctx context.Context, params GetItemParams) (GetItemRow, error) {
 	var row GetItemRow
-	err := q.db.QueryRow(ctx, GetItemSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsidpgx.Nullable(&row.Numbers), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue)))
+	err := q.db.QueryRow(ctx, GetItemSQL, pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, pgsidpgx.Nullable(&row.UserId), pgsidpgx.Nullable(&row.State), pgsidpgx.Nullable(&row.Payload), &row.MaybePayload, pgsidpgx.Nullable(&row.Numbers), pgsidpgx.Nullable(&row.Metadata), pgsidpgx.Nullable(&row.NullableValue)))
 	return row, err
 }

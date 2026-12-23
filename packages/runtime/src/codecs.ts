@@ -1,4 +1,4 @@
-import { ConversionError, type PgsidJson, type Result } from './queryable.js'
+import { ConversionError, type Result } from './queryable.js'
 import type { Settings } from './settings.js'
 import type { Cid, Float4, Int2, Int4, Int8, Oid, Xid, Xid8 } from './pg/typed.js'
 
@@ -11,102 +11,6 @@ export function encodeInvalid(name: string, type: string): never {
 // in text: nothing is sent, and the caller gets the reason.
 export function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
-}
-export function jsonNestingDepth(text: string): number {
-  let depth = 0,
-    max = 0,
-    inString = false
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!
-    if (inString) {
-      if (ch === '\\') i++
-      else if (ch === '"') inString = false
-    } else if (ch === '"') inString = true
-    else if (ch === '[' || ch === '{') {
-      if (++depth > max) max = depth
-    } else if (ch === ']' || ch === '}') depth--
-  }
-  return max
-}
-export function encodedJsonRefusal(text: string | null): string | null | undefined {
-  if (text === null) return null
-  if (jsonNestingDepth(text) > 1000) return undefined
-  try {
-    JSON.parse(text)
-    return null
-  } catch {
-    return 'invalid input syntax for type json'
-  }
-}
-export function encodedJsonbRefusal(
-  text: string | null,
-  serverUtf8: boolean,
-): { readonly code: string; readonly message: string } | null | undefined {
-  if (text === null) return null
-  if (jsonNestingDepth(text) > 1000) return undefined
-  try {
-    JSON.parse(text)
-  } catch {
-    return /\\u0000/iu.test(text)
-      ? undefined
-      : { code: '22P02', message: 'invalid input syntax for type json' }
-  }
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!
-    if (ch === '"') {
-      for (i++; i < text.length && text[i] !== '"'; i++) {
-        if (text[i] === '\\') {
-          i++
-          if (text[i] === 'u') {
-            const code = parseInt(text.slice(i + 1, i + 5), 16)
-            i += 4
-            if (code === 0) return { code: '22P05', message: 'unsupported Unicode escape sequence' }
-            if (code >= 0xd800 && code <= 0xdbff) {
-              if (text[i + 1] !== '\\' || text[i + 2] !== 'u')
-                return { code: '22P02', message: 'invalid input syntax for type json' }
-              const low = parseInt(text.slice(i + 3, i + 7), 16)
-              if (low < 0xdc00 || low > 0xdfff)
-                return { code: '22P02', message: 'invalid input syntax for type json' }
-              i += 6
-              if (!serverUtf8) return undefined
-            } else if (code >= 0xdc00 && code <= 0xdfff) {
-              return { code: '22P02', message: 'invalid input syntax for type json' }
-            } else if (code >= 0x80 && !serverUtf8) {
-              return undefined
-            }
-          }
-        }
-      }
-    } else if (ch === '-' || (ch >= '0' && ch <= '9')) {
-      const start = i
-      while (i < text.length && /[0-9eE.+-]/u.test(text[i]!)) i++
-      const token = text.slice(start, i)
-      i--
-      const parts = /^-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/u.exec(token)
-      if (!parts) return undefined
-      const intPart = parts[1]!.replace(/^0+/u, ''),
-        fracPart = parts[2] ?? ''
-      const exp = parts[3] ? Number(parts[3]) : 0
-      if (
-        !Number.isSafeInteger(exp) ||
-        Math.abs(exp) > 16000 ||
-        intPart.length > 131072 ||
-        fracPart.length > 16383
-      ) {
-        const nonzero = intPart.length > 0 || /[1-9]/u.test(fracPart)
-        if (!nonzero && Math.abs(exp) <= 16383) continue
-        if (
-          nonzero &&
-          (intPart.length > 0
-            ? intPart.length - 1 + exp
-            : -(fracPart.search(/[1-9]/u) + 1) + exp) >= 131072
-        )
-          return { code: '22003', message: 'value overflows numeric format' }
-        return undefined
-      }
-    }
-  }
-  return null
 }
 // A typed value, made by the constructor of any copy of the runtime package, is sent as the value
 // it holds, and its NULL as NULL. The encoder does not ask its type again: the parameter's type
@@ -262,58 +166,6 @@ export function encodeBytea(value: unknown, name: string): string | null {
   let text = '\\x'
   for (const byte of value) text += byte.toString(16).padStart(2, '0')
   return text
-}
-export function jsonContainer(
-  text: string,
-  validate?: (value: unknown) => Error | null,
-): PgsidJson<unknown> {
-  let read: { value: unknown } | { error: Error } | undefined
-  const parsed = () => {
-    if (!read)
-      try {
-        const value: unknown = JSON.parse(text)
-        const error = validate?.(value) ?? null
-        read = error ? { error } : { value }
-      } catch (error) {
-        read = { error: error instanceof Error ? error : new Error(String(error)) }
-      }
-    return read
-  }
-  return Object.assign(Object.create(null), {
-    [Symbol.for('pgsid.json')]: true,
-    text,
-    value() {
-      const result = parsed()
-      return 'error' in result
-        ? { ok: false, error: result.error }
-        : { ok: true, value: result.value }
-    },
-  }) as PgsidJson<unknown>
-}
-export function isJson(value: unknown): value is PgsidJson<unknown> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true &&
-    typeof (value as { text?: unknown }).text === 'string'
-  )
-}
-export function decodeJson(value: string | null): unknown {
-  return value === null ? null : jsonContainer(value)
-}
-// A JSON value is sent as its container's text; a plain null is SQL NULL.
-export function encodeJson(
-  value: unknown,
-  name: string,
-): string | null | { readonly refused: string } {
-  if (value === null || value === undefined) return null
-  if (!isJson(value)) return encodeInvalid(name, 'JSON')
-  if (/[\uD800-\uDFFF]/u.test(value.text)) return encodeRefused(name, 'JSON')
-  return value.text
-}
-// A column's JSON Schema checks its value when it is read, not when the row is.
-export function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
-  return isJson(value) ? jsonContainer(value.text, validate) : value
 }
 
 export function readRange(

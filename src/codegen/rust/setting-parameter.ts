@@ -135,6 +135,10 @@ const readingHelpers: ReadonlySet<string> = new Set([
   'text_value',
   'name_text',
   'refcursor_text',
+  'json',
+  'jsonb',
+  'undecided_document',
+  'document_part',
   'latin1_part',
   'latin1_text_fault',
 ])

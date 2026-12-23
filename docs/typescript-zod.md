@@ -20,12 +20,11 @@ without generated and always-identity columns where writes cannot set them.
 A field accepts exactly what the generated queries send. Booleans, safe
 integers, bigints and text are native zod; an enum or a column whose CHECKs
 admit only some literals is a `z.enum` or literal union. Every other shape
-(dates, timestamps, numerics, arrays, ranges, records, geometry) is a
-`z.custom` checked by the query codec's own encoder and typed as the table
-type's field. A field of a domain also takes the domain's literals and meets
-the domain's CHECKs. A JSON field is a JSON container (`json(value)` or `jsonText(text)`); its
-JSON Schema, if the column has one, is checked when the container's value is
-read, as for rows.
+(dates, timestamps, numerics, arrays, ranges, records, geometry) is a `z.custom`
+checked by the query codec's own encoder and typed as the table type's field. A
+field of a domain also takes the domain's literals and meets the domain's
+CHECKs. A field of json or jsonb is a value of that type; its JSON Schema, if
+the column has one, is checked when the value is decoded, as for rows.
 
 A schema is made before any connection, so a field's domain CHECK that turns on a
 server setting is left to the server.

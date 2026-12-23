@@ -12,7 +12,7 @@ import {
   typescriptCheckResultTypeStatements,
   renderTypescriptSchemaCheckArtifacts,
 } from './sql/catalog-checks.js'
-import { withTypescriptJsonValue } from './sql/codecs.js'
+import { withTypescriptValueTypes } from './sql/codecs.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   exportModifier,
@@ -287,9 +287,9 @@ export function renderTypescriptSchemaArtifacts(
           })
         : ''
       const files: [string, string][] = [
-        ['tables.ts', withTypescriptJsonValue(tableFile)],
+        ['tables.ts', withTypescriptValueTypes(tableFile)],
         ['enums.ts', enumFile],
-        ['domains.ts', withTypescriptJsonValue(domainFile)],
+        ['domains.ts', withTypescriptValueTypes(domainFile)],
         [
           'columns.ts',
           renderTypescriptColumns(
@@ -298,7 +298,7 @@ export function renderTypescriptSchemaArtifacts(
           ),
         ],
         ['checks.ts', checks.checks],
-        ['zod.ts', withTypescriptJsonValue(zodFile)],
+        ['zod.ts', withTypescriptValueTypes(zodFile)],
       ]
       const exported = files.filter(([, content]) => content.length > 0)
       const reexported = assertTypescriptSchemaNames(

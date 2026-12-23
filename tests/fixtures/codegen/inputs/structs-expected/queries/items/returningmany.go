@@ -12,10 +12,10 @@ import (
 const ReturningManySQL = "UPDATE items SET payload = $1 RETURNING payload;"
 
 type ReturningManyParams struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 type ReturningManyRow struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 
 func (q *Queries) ReturningMany(ctx context.Context, params ReturningManyParams) ([]ReturningManyRow, error) {
@@ -31,7 +31,7 @@ func (q *Queries) ReturningMany(ctx context.Context, params ReturningManyParams)
 	items := make([]ReturningManyRow, 0)
 	for rows.Next() {
 		var row ReturningManyRow
-		if err := rows.Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "ReturningMany", "payload", false))); err != nil {
+		if err := rows.Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "ReturningMany", "payload"))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

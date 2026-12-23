@@ -95,7 +95,7 @@ func TestNestedSchemaIdentityAndCodecs(t *testing.T) {
 }
 
 // decoded reads a column's document, failing the test when it is SQL NULL or does not decode.
-func decoded[T any](t *testing.T, column pgsid.Null[pgsid.JSON[T]]) T {
+func decoded[T any](t *testing.T, column pgsid.Null[pgsid.JSONB[T]]) T {
 	t.Helper()
 	if !column.Valid {
 		t.Fatal("the document is SQL NULL")

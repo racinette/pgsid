@@ -13,6 +13,7 @@ func RegisterCodecs(m *pgtype.Map) {
 	registerBoxArray(m)
 	registerTextSearch(m)
 	registerXML(m)
+	registerJSON(m)
 	if known, ok := m.TypeForOID(pgtype.NumericOID); ok {
 		if _, registered := known.Codec.(numericCodec); !registered {
 			m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: numericCodec{known.Codec}})
@@ -64,7 +65,10 @@ func wrapCodec(m *pgtype.Map, oid uint32, containers [][2]uint32, wrap func(pgty
 		return
 	}
 	switch known.Codec.(type) {
-	case timestampCodec, timestamptzCodec, encodingHolder:
+	case timestampCodec, timestamptzCodec:
+		return
+	}
+	if _, carrying := carryingCodecOf(known.Codec); carrying {
 		return
 	}
 	m.RegisterType(&pgtype.Type{Name: known.Name, OID: known.OID, Codec: wrap(known.Codec)})

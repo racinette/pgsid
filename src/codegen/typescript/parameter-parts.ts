@@ -27,47 +27,22 @@ const kindObject = (kind: string, extra: readonly ts.PropertyAssignment[] = []):
   object([property('kind', factory.createStringLiteral(kind)), ...extra])
 
 const scalarCallback = (
-  reader:
-    | 'dateRefusal'
-    | 'timestampRefusal'
-    | 'timestamptzRefusal'
-    | 'circleRefusal'
-    | 'encodedJsonRefusal'
-    | 'encodedJsonbRefusal',
-  code: string | null,
-  extraArgs: readonly ts.Expression[],
-  encodeFn?: string,
+  reader: 'dateRefusal' | 'timestampRefusal' | 'timestamptzRefusal' | 'circleRefusal',
+  code: string,
 ): ts.Expression => {
   const value = factory.createIdentifier('value')
   const refused = factory.createIdentifier('refused')
   const nullValue = factory.createNull()
   const undefinedValue = factory.createIdentifier('undefined')
-  const encoded = encodeFn
-    ? factory.createAsExpression(
-        factory.createCallExpression(factory.createIdentifier(encodeFn), undefined, [
-          value,
-          factory.createStringLiteral(''),
-        ]),
-        factory.createUnionTypeNode([
-          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-          factory.createLiteralTypeNode(factory.createNull()),
-        ]),
-      )
-    : reader === 'dateRefusal' || reader === 'timestampRefusal' || reader === 'timestamptzRefusal'
-      ? value
-      : factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
-  const sqlResult =
-    code === null
-      ? object([
-          property('kind', factory.createStringLiteral('sql')),
-          property('code', factory.createPropertyAccessExpression(refused, 'code')),
-          property('message', factory.createPropertyAccessExpression(refused, 'message')),
-        ])
-      : object([
-          property('kind', factory.createStringLiteral('sql')),
-          property('code', factory.createStringLiteral(code)),
-          property('message', refused),
-        ])
+  const given =
+    reader === 'circleRefusal'
+      ? factory.createCallExpression(factory.createIdentifier('String'), undefined, [value])
+      : value
+  const sqlResult = object([
+    property('kind', factory.createStringLiteral('sql')),
+    property('code', factory.createStringLiteral(code)),
+    property('message', refused),
+  ])
   const nullOrSql = factory.createConditionalExpression(
     factory.createStrictEquality(refused, nullValue),
     factory.createToken(ts.SyntaxKind.QuestionToken),
@@ -110,8 +85,7 @@ const scalarCallback = (
                     undefined,
                     undefined,
                     factory.createCallExpression(factory.createIdentifier(reader), undefined, [
-                      encoded,
-                      ...extraArgs,
+                      given,
                     ]),
                   ),
                 ],
@@ -366,25 +340,13 @@ export function typescriptParameterParts(
             return kindObject('accepts')
           case 'date':
             readers.add('dateRefusal')
-            return scalarCallback('dateRefusal', '22008', [])
+            return scalarCallback('dateRefusal', '22008')
           case 'timestamp':
             readers.add(`${reading.type}Refusal`)
-            return scalarCallback(`${reading.type}Refusal`, '22008', [])
+            return scalarCallback(`${reading.type}Refusal`, '22008')
           case 'circle':
             readers.add('circleRefusal')
-            return scalarCallback('circleRefusal', '22P02', [])
-          case 'json':
-            if (reading.binary) {
-              readers.add('encodedJsonbRefusal')
-              return scalarCallback(
-                'encodedJsonbRefusal',
-                null,
-                [settings.argument('server_utf8')],
-                'encodeJson',
-              )
-            }
-            readers.add('encodedJsonRefusal')
-            return scalarCallback('encodedJsonRefusal', '22P02', [], 'encodeJson')
+            return scalarCallback('circleRefusal', '22P02')
           case 'label':
             return kindObject('label', [
               property(

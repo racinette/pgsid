@@ -114,14 +114,16 @@ it('keeps in use only what probes call', async () => {
 // The names a template that substitutes any word matches among the items whose marking is in
 // question, and no literal holds. Each was read against the words the generator substitutes at
 // the template: none is a name it builds. The templates are those of an unresolved value
-// (`<value prefix>_unresolved`), of an output context (`<value prefix>_output_context`), and of
-// two local variables of a generated expression (`<variable>_empty`, `<variable>_cell`).
+// (`<value prefix>_unresolved`), of an output context (`<value prefix>_output_context`), of two
+// local variables of a generated expression (`<variable>_empty`, `<variable>_cell`), and of the
+// numbered variable of a TypeScript query that holds a document's refusal (`invalid<number>`).
 const reviewedTemplateNames = {
   built: [],
   coincidental: [
     'array_comparison_unresolved',
     'bit_payload_empty',
     'composite_prepare_scalar_cell',
+    'invalid_byte_sequence',
     'quote_ident_output_context',
   ],
 }

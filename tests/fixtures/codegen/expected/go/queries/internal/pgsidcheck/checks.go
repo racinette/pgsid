@@ -3,7 +3,6 @@
 package pgsidcheck
 
 import (
-	"encoding/json"
 	evaluator "example.com/pgsid-fixture/generated/go/queries/internal/pgsidcheck/evaluator"
 	billing "example.com/pgsid-fixture/generated/go/schema/billing"
 	jsonschemas "example.com/pgsid-fixture/generated/go/schema/jsonschemas"
@@ -90,35 +89,6 @@ func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, 
 	value, note, ok := convert(field.value)
 	return checkKnownValue(value), note, ok
 }
-func checkPublicJsonText(value any, binary bool) (string, bool) {
-	if !binary {
-		if raw, ok := value.(string); ok {
-			return raw, true
-		}
-		if textValuer, ok := value.(pgtype.TextValuer); ok {
-			text, err := textValuer.TextValue()
-			if err != nil || !text.Valid {
-				return "", false
-			}
-			return text.String, true
-		}
-	} else if document, ok := value.(interface{ Text() string }); ok {
-		return document.Text(), true
-	}
-	switch raw := value.(type) {
-	case string:
-		return raw, true
-	case []byte:
-		return string(raw), true
-	case json.RawMessage:
-		return string(raw), true
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return "", false
-	}
-	return string(encoded), true
-}
 func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.TextValue, string) {
 	code, message, decided := checkTextRefusal(value, settings)
 	if !decided {
@@ -142,6 +112,14 @@ func checkPublicTextValue(value string, settings pgsid.Settings) (checkruntime.T
 }
 func checkPublicTimestamptz(value pgsid.Timestamptz) checkruntime.TimestamptzValue {
 	return checkruntime.MakeTimestamptzValue(pgsid.WrapTimestamptz(value).Value)
+}
+func checkPublicJsonb(value pgsid.AnyJSONB, settings pgsid.Settings) (checkruntime.JsonbValue, checkReadNote, bool) {
+	text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+	read := pgsid.InputJSONB(text, value)
+	if read.Kind == checkruntime.JsonbValueUnknown && message == "" {
+		message = checkServerStack
+	}
+	return read, checkReadNote{message: message}, true
 }
 func checkPublicNumeric(value pgsid.Numeric) checkruntime.NumericValue {
 	return pgsid.WrapNumeric(value)
@@ -191,9 +169,6 @@ func checkPublicAs[T any](cell any) (T, bool) {
 	return value, ok
 }
 func checkPublicString(cell any) (string, bool) {
-	if document, ok := cell.(interface{ Text() string }); ok {
-		return document.Text(), true
-	}
 	native := reflect.ValueOf(cell)
 	if native.Kind() != reflect.String {
 		return "", false
@@ -591,6 +566,9 @@ func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	}
 	if read.database && read.message == checkXMLLibrary {
 		return pgsid.NewUndecidedDatabase("Whether the server takes the value given for "+read.input+" as an xml document depends on "+read.message+".", nil)
+	}
+	if read.database && read.message == checkServerStack {
+		return pgsid.NewUndecidedDatabase("Whether the server reads the document given for "+read.input+", which is nested deeper than 500 levels, depends on "+read.message+".", nil)
 	}
 	if read.database && read.message != "" {
 		return pgsid.NewUndecidedDatabase("How the server converts the text given for "+read.input+" depends on "+read.message+".", checkEncodingWaits(read.message))
@@ -1945,6 +1923,7 @@ const (
 	checkServerEncoding = "the server encoding, which is not known to be UTF8"
 	checkBothEncodings  = "the client and server encodings, which are not known to be UTF8"
 	checkXMLOption      = "the xmloption of the session, which is not known"
+	checkServerStack    = "the stack of the server"
 	checkXMLLibrary     = "the XML library of the server, which may refuse the encoding the declaration names, or a byte order mark"
 )
 
@@ -2351,121 +2330,6 @@ func parameterTimestampMicros(value any, discardZone bool) (int64, bool, bool) {
 	}
 	return 0, false, false
 }
-func parameterJsonRead(raw string, jsonb, serverUtf8 bool) (error, bool) {
-	depth, maxDepth, inString := 0, 0, false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if inString {
-			if ch == '\\' {
-				i++
-			} else if ch == '"' {
-				inString = false
-			}
-		} else if ch == '"' {
-			inString = true
-		} else if ch == '[' || ch == '{' {
-			depth++
-			if depth > maxDepth {
-				maxDepth = depth
-			}
-		} else if ch == ']' || ch == '}' {
-			depth--
-		}
-	}
-	if maxDepth > 1000 {
-		return nil, false
-	}
-	if !json.Valid([]byte(raw)) {
-		if jsonb && strings.Contains(strings.ToLower(raw), "\\u0000") {
-			return nil, false
-		}
-		return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-	}
-	if !jsonb {
-		return nil, true
-	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '"' {
-			for i++; i < len(raw) && raw[i] != '"'; i++ {
-				if raw[i] == '\\' {
-					i++
-					if i < len(raw) && raw[i] == 'u' && i+4 < len(raw) {
-						code, err := strconv.ParseInt(raw[i+1:i+5], 16, 32)
-						if err != nil {
-							return nil, false
-						}
-						i += 4
-						if code == 0 {
-							return pgsid.NewSQLError("22P05", "unsupported Unicode escape sequence"), true
-						}
-						if code >= 0xd800 && code <= 0xdbff {
-							if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
-								return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-							}
-							low, err := strconv.ParseInt(raw[i+3:i+7], 16, 32)
-							if err != nil || low < 0xdc00 || low > 0xdfff {
-								return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-							}
-							i += 6
-							if !serverUtf8 {
-								return nil, false
-							}
-						} else if code >= 0xdc00 && code <= 0xdfff {
-							return pgsid.NewSQLError("22P02", "invalid input syntax for type json"), true
-						} else if code >= 0x80 && !serverUtf8 {
-							return nil, false
-						}
-					}
-				}
-			}
-		} else if raw[i] == '-' || (raw[i] >= '0' && raw[i] <= '9') {
-			start := i
-			for i < len(raw) && (raw[i] >= '0' && raw[i] <= '9' || raw[i] == '.' || raw[i] == 'e' || raw[i] == 'E' || raw[i] == '+' || raw[i] == '-') {
-				i++
-			}
-			token := raw[start:i]
-			i--
-			body, expStr, hasExp := strings.Cut(strings.ToLower(token), "e")
-			if strings.HasPrefix(body, "-") {
-				body = body[1:]
-			}
-			whole, frac, _ := strings.Cut(body, ".")
-			sig := strings.TrimLeft(whole, "0")
-			exp := 0
-			if hasExp {
-				parsed, err := strconv.Atoi(expStr)
-				if err != nil {
-					if sig != "" || strings.TrimLeft(frac, "0") != "" {
-						if !strings.HasPrefix(expStr, "-") {
-							return pgsid.NewSQLError("22003", "value overflows numeric format"), true
-						}
-					}
-					return nil, false
-				}
-				exp = parsed
-			}
-			if exp > 16000 || exp < -16000 || len(sig) > 131072 || len(frac) > 16383 {
-				nonzero := sig != "" || strings.TrimLeft(frac, "0") != ""
-				if !nonzero && exp >= -16383 && exp <= 16383 {
-					continue
-				}
-				if nonzero {
-					dweight := 0
-					if sig != "" {
-						dweight = len(sig) - 1 + exp
-					} else {
-						dweight = -(len(frac) - len(strings.TrimLeft(frac, "0")) + 1) + exp
-					}
-					if dweight >= 131072 {
-						return pgsid.NewSQLError("22003", "value overflows numeric format"), true
-					}
-				}
-				return nil, false
-			}
-		}
-	}
-	return nil, true
-}
 func parameterUuidRefusal(text string) string {
 	hex := func(at int) bool {
 		if at >= len(text) {
@@ -2654,36 +2518,12 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 		}
 		return nil, true
 	case 'J':
-		var raw string
-		got := false
-		if !inContainer {
-			if s, ok := rawVal.(string); ok {
-				raw, got = s, true
-			} else if tv, ok := rawVal.(pgtype.TextValuer); ok {
-				t, err := tv.TextValue()
-				if err != nil || !t.Valid {
-					return nil, false
-				}
-				raw, got = t.String, true
-			}
-		} else if document, ok := rawVal.(interface{ Text() string }); ok {
-			raw, got = document.Text(), true
+		raw, read, known := pgsid.ReadDocument(rawVal, p.flag)
+		if !known {
+			return nil, false
 		}
-		if !got {
-			switch v := rawVal.(type) {
-			case string:
-				raw, got = v, true
-			case []byte:
-				raw, got = string(v), true
-			case json.RawMessage:
-				raw, got = string(v), true
-			default:
-				encoded, err := json.Marshal(rawVal)
-				if err != nil {
-					return nil, false
-				}
-				raw, got = string(encoded), true
-			}
+		if carried, ok := rawVal.(pgsid.EncodedValue); ok {
+			settings = pgsid.ValueSettings(settings, carried)
 		}
 		code, message, decided := checkTextRefusal(raw, settings)
 		if !decided {
@@ -2695,7 +2535,7 @@ func (p ParameterPart) read(value any, binary, inContainer bool, settings pgsid.
 			}
 			return pgsid.NewSQLError(code, message), true
 		}
-		return parameterJsonRead(raw, p.flag, pgsid.ServerUTF8Argument(settings))
+		return nil, read
 	case 'U':
 		if _, ok := rawVal.([16]byte); ok {
 			return nil, true
@@ -3269,8 +3109,8 @@ type PublicEventsCheckInput struct {
 	AccountId pgsid.CheckValue[int64]
 	State     pgsid.CheckValue[public.EventState]
 	States    pgsid.CheckValue[[]pgsid.Null[public.EventState]]
-	Payload   pgsid.CheckValue[pgsid.JSON[jsonschemas.EventPayload]]
-	Audit     pgsid.CheckValue[pgsid.JSON[jsonschemas.EventAudit]]
+	Payload   pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventPayload]]
+	Audit     pgsid.CheckValue[pgsid.JSONB[jsonschemas.EventAudit]]
 	Metadata  pgsid.CheckValue[public.EventMetadata]
 	Note      pgsid.CheckValue[string]
 	CreatedAt pgsid.CheckValue[pgsid.Timestamptz]
@@ -3366,28 +3206,12 @@ func evaluatePublicEventsConstraintsFrom(settings pgsid.Settings, input PublicEv
 	if !ok {
 		return nil, checkMalformed("states")
 	}
-	field1, message1, ok := checkPublicContainer(checkFrom(input.Payload), func(value pgsid.JSON[jsonschemas.EventPayload]) (checkruntime.JsonbValue, checkReadNote, bool) {
-		raw, ok := checkPublicJsonText(value, false)
-		if !ok {
-			return checkruntime.JsonbValue{}, checkReadNote{}, false
-		}
-		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
+	field1, message1, _ := checkPublicContainer(checkFrom(input.Payload), func(value pgsid.JSONB[jsonschemas.EventPayload]) (checkruntime.JsonbValue, checkReadNote, bool) {
+		return checkPublicJsonb(value, settings)
 	})
-	if !ok {
-		return nil, checkMalformed("payload")
-	}
-	field2, message2, ok := checkPublicContainer(checkFrom(input.Audit), func(value pgsid.JSON[jsonschemas.EventAudit]) (checkruntime.JsonbValue, checkReadNote, bool) {
-		raw, ok := checkPublicJsonText(value, false)
-		if !ok {
-			return checkruntime.JsonbValue{}, checkReadNote{}, false
-		}
-		text, message := checkPublicTextValue(raw, settings)
-		return checkruntime.JsonbFromTextContext(text, pgsid.ServerUTF8Argument(settings)), checkReadNote{message: message}, true
+	field2, message2, _ := checkPublicContainer(checkFrom(input.Audit), func(value pgsid.JSONB[jsonschemas.EventAudit]) (checkruntime.JsonbValue, checkReadNote, bool) {
+		return checkPublicJsonb(value, settings)
 	})
-	if !ok {
-		return nil, checkMalformed("audit")
-	}
 	field3, message3, ok := checkPublicContainer(checkPublicNilable(checkFrom(input.Metadata)), func(value public.EventMetadata) (checkruntime.CompositeValue, checkReadNote, bool) {
 		return checkPublicComposite5(settings, value)
 	})

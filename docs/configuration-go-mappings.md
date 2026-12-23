@@ -136,8 +136,9 @@ column must be an array. Example: `public.grids.cells: { dimensions: 2 }`.
 
 Type: name of a `types.jsonSchemas` entry. Required in this form.
 
-Types a `json` or `jsonb` column as `pgsid.JSON` of the schema's generated
-type. An unknown name is an error. Example: `jsonSchema: Payload`.
+Types a `json` or `jsonb` column as `pgsid.JSON` or `pgsid.JSONB` of the
+schema's generated type. An unknown name is an error. Example: `jsonSchema:
+Payload`.
 
 ### `sql.codegen.go.mappings.column.<column>.runtime`
 

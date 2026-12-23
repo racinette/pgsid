@@ -9,6 +9,8 @@ export interface JsonSchemaInputPlan {
 export function planJsonSchemaInputs(
   writes: readonly WriteValueLineage[],
   bindings: JsonSchemaBindings,
+  // The types of the statement's parameters, in order.
+  parameterTypes: readonly string[],
 ): JsonSchemaInputPlan {
   const parameters = new Map<number, ValueLineage[]>()
   const unsupported: { column: string; parameters: number[] }[] = []
@@ -30,7 +32,11 @@ export function planJsonSchemaInputs(
       if (seen.has(key)) continue
       seen.add(key)
       const values = parameters.get(number) ?? []
-      values.push({ kind: 'column', column: write.target, resolvedType: 'jsonb' })
+      values.push({
+        kind: 'column',
+        column: write.target,
+        resolvedType: parameterTypes[number - 1] ?? 'jsonb',
+      })
       parameters.set(number, values)
     }
   }

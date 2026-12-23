@@ -253,33 +253,40 @@ export function createTypescriptCodegenTarget(
             },
           ]),
         )
+        const checks = (
+          schema: JsonSchemaDocument,
+          document: JsonSchemaDocument,
+        ): ts.Expression | undefined => {
+          if (!jsonRuntime) return undefined
+          const location = locations.get(document)
+          const pointer = location?.pointers.get(schema)
+          if (!location || pointer === undefined) return undefined
+          const factory = ts.factory
+          return factory.createElementAccessExpression(
+            factory.createElementAccessExpression(
+              factory.createPropertyAccessExpression(
+                factory.createIdentifier('_jsonSchemas'),
+                'jsonSchemaValidators',
+              ),
+              factory.createStringLiteral(location.name),
+            ),
+            factory.createStringLiteral(pointer),
+          )
+        }
         const check = (
           schema: JsonSchemaDocument,
           document: JsonSchemaDocument,
           value: ts.Expression,
           diagnostic: boolean,
         ) => {
-          if (!jsonRuntime) return undefined
-          const location = locations.get(document)
-          const pointer = location?.pointers.get(schema)
-          if (!location || pointer === undefined) return undefined
-          const factory = ts.factory
-          return factory.createCallExpression(
-            factory.createPropertyAccessExpression(
-              factory.createElementAccessExpression(
-                factory.createElementAccessExpression(
-                  factory.createPropertyAccessExpression(
-                    factory.createIdentifier('_jsonSchemas'),
-                    'jsonSchemaValidators',
-                  ),
-                  factory.createStringLiteral(location.name),
-                ),
-                factory.createStringLiteral(pointer),
-              ),
-              diagnostic ? 'validate' : 'is',
-            ),
-            undefined,
-            [value],
+          const found = checks(schema, document)
+          return (
+            found &&
+            ts.factory.createCallExpression(
+              ts.factory.createPropertyAccessExpression(found, diagnostic ? 'validate' : 'is'),
+              undefined,
+              [value],
+            )
           )
         }
         const jsonSchemaName = (alternative: JsonSchemaAlternative) => {
@@ -338,10 +345,7 @@ export function createTypescriptCodegenTarget(
               const name = jsonSchemaName(alternative)
               return name ? `is${name}` : undefined
             },
-            jsonSchemaValidation(alternative) {
-              const name = jsonSchemaName(alternative)
-              return name ? `validate${name}` : undefined
-            },
+            jsonSchemaChecks: checks,
             jsonSchemaPredicate(schema, document, value) {
               return check(schema, document, value, false)
             },

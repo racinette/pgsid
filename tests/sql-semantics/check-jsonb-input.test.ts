@@ -276,8 +276,15 @@ it('matches JSONB literals, catalog text/JSON I/O casts, eager input errors and 
       add('source', row, { kind: 'Unknown' })
       add('json_output', row, { kind: 'Unknown' })
     }
-    const deep = '['.repeat(16384) + '0' + ']'.repeat(16384)
-    add('source', { ...base, source: known(deep), expected_source: known(deep) }, { kind: 'True' })
+    // A server's stack decides whether it reads a document nested deeper.
+    for (const [depth, expected] of [
+      [500, { kind: 'True' }],
+      [501, { kind: 'Unknown' }],
+      [16384, { kind: 'Unknown' }],
+    ] as const) {
+      const nested = known('['.repeat(depth) + '0' + ']'.repeat(depth))
+      add('source', { ...base, source: nested, expected_source: nested }, expected)
+    }
     await mkdir('artifacts/jsonb-input', { recursive: true })
     await writeFile(
       'artifacts/jsonb-input/oracle.json',

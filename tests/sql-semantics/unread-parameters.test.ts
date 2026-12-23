@@ -11,7 +11,7 @@ import { buildProject } from '../support/declared-settings.js'
 import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 
 // Every parameter no check reads is still read by the server before any check runs. Valid unread
 // parameters must not leave a later check undecided (the failing row is rejected unsent); invalid
@@ -226,10 +226,12 @@ func mustTimetz(us int64, offset int32) *pgsid.Timetz {
 }
 
 func mustJson(text string) *pgsid.JSON[any] {
-	v, err := pgsid.JSONText[any](text)
-	if err != nil {
-		panic(err)
-	}
+	v := pgsid.MustParseJSON[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, text)
+	return &v
+}
+
+func mustJsonb(text string) *pgsid.JSONB[any] {
+	v := pgsid.MustParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, text)
 	return &v
 }
 
@@ -292,8 +294,7 @@ func TestUnreadParameters(t *testing.T) {
 	poOk := pgsid.MustNewPolygon([]pgsid.Point{pt, pgsid.NewPoint(2, 0), pgsid.NewPoint(0, 2)})
 	poBad := pgsid.Polygon{}
 	jOk := mustJson(${JSON.stringify('{"a":1}')})
-	jbOk := mustJson(${JSON.stringify('{"a":1}')})
-	jbNul := mustJson(${JSON.stringify('{"a":"\\u0000"}')})
+	jbOk := mustJsonb(${JSON.stringify('{"a":1}')})
 	uOk := uuidPtr("550e8400-e29b-41d4-a716-446655440000")
 	ipOk := pgsid.MustParseInet("192.168.1.1/24")
 	netOk := pgsid.MustParseCidr("192.168.1.0/24")
@@ -367,8 +368,6 @@ func TestUnreadParameters(t *testing.T) {
 			func(q *Queries) error { return q.InsertJ(ctx, InsertJParams{J: pgsid.NullFromPtr(jOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"jsonb valid", "INSERT INTO items (jb, x) VALUES ($1, $2)", jbOk,
 			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jbOk), X: pgsid.NullFromPtr(&badX)}) }},
-		{"jsonb nul escape", "INSERT INTO items (jb, x) VALUES ($1, $2)", jbNul,
-			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jbNul), X: pgsid.NullFromPtr(&badX)}) }},
 		{"uuid valid", "INSERT INTO items (u, x) VALUES ($1, $2)", uOk,
 			func(q *Queries) error { return q.InsertU(ctx, InsertUParams{U: pgsid.NullFromPtr(uOk), X: pgsid.NullFromPtr(&badX)}) }},
 		{"inet valid", "INSERT INTO items (ip, x) VALUES ($1, $2)", ipOk,
@@ -482,7 +481,6 @@ it('decides unread numeric, temporal, geometric, json, network and container par
     fromPglite: (db: PGlite) => {
       queryText: (sql: string, values: readonly (string | null)[]) => Promise<unknown>
     }
-    jsonText: (text: string) => unknown
   }
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
     uuid(text: string): MadeResult<unknown, unknown>
@@ -504,6 +502,10 @@ it('decides unread numeric, temporal, geometric, json, network and container par
     if (!e) return 'stored'
     return `${e.code ?? ''} ${e.message ?? ''} [${e.constraint ?? ''}]`
   }
+
+  // A text the server refuses makes no document.
+  await expectRefusedAsServer(db, 'json', temporal.jsonText, ['{bad}'])
+  await expectRefusedAsServer(db, 'jsonb', temporal.jsonbText, ['{"a":"\\u0000"}', '1e131072'])
 
   const baseQueryable = runtime.fromPglite(db)
   const tsCases: {
@@ -662,40 +664,16 @@ it('decides unread numeric, temporal, geometric, json, network and container par
       name: 'json valid',
       fn: 'insertJ',
       sql: 'INSERT INTO items (j, x) VALUES ($1, $2)',
-      arg: runtime.jsonText('{"a":1}'),
+      arg: temporal.jsonText('{"a":1}'),
       wire: '{"a":1}',
-      key: 'j',
-    },
-    {
-      name: 'json invalid syntax',
-      fn: 'insertJ',
-      sql: 'INSERT INTO items (j, x) VALUES ($1, $2)',
-      arg: runtime.jsonText('{bad}'),
-      wire: '{bad}',
       key: 'j',
     },
     {
       name: 'jsonb valid',
       fn: 'insertJb',
       sql: 'INSERT INTO items (jb, x) VALUES ($1, $2)',
-      arg: runtime.jsonText('{"a":1}'),
+      arg: temporal.jsonbText('{"a":1}'),
       wire: '{"a":1}',
-      key: 'jb',
-    },
-    {
-      name: 'jsonb nul escape',
-      fn: 'insertJb',
-      sql: 'INSERT INTO items (jb, x) VALUES ($1, $2)',
-      arg: runtime.jsonText('{"a":"\\u0000"}'),
-      wire: '{"a":"\\u0000"}',
-      key: 'jb',
-    },
-    {
-      name: 'jsonb numeric overflow',
-      fn: 'insertJb',
-      sql: 'INSERT INTO items (jb, x) VALUES ($1, $2)',
-      arg: runtime.jsonText('1e131072'),
-      wire: '1e131072',
       key: 'jb',
     },
     {

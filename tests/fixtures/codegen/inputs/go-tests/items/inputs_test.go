@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"example.com/pgsidtest"
+	"fmt"
 	pgsid "github.com/racinette/pgsid/go"
 	"reflect"
 	"testing"
@@ -56,8 +57,8 @@ func sent(t *testing.T, value any) string {
 	switch document := value.(type) {
 	case json.RawMessage:
 		return string(document)
-	case interface{ Text() string }:
-		return document.Text()
+	case fmt.Stringer:
+		return document.String()
 	}
 	t.Fatalf("expected a JSON document, got %T", value)
 	return ""
@@ -156,7 +157,7 @@ func TestNullsArraysAndOptOut(t *testing.T) {
 	if err := q.InsertArray(context.Background(), params[InsertArrayParams](t, `{"payload":[1,2]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if sent(t, db.args[0]) != "[1,2]" {
+	if sent(t, db.args[0]) != "[1, 2]" {
 		t.Fatal(db.args)
 	}
 	inputDetail(t, q.InsertArray(context.Background(), params[InsertArrayParams](t, `{"payload":[0]}`)), "InsertArray", "payload")

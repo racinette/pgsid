@@ -94,8 +94,8 @@ describe('generated TypeScript project', () => {
         import type { InferSelect } from './schema/helpers.js'
         import type { EventActors, Events } from './schema/public/tables.js'
         import { getEvent, isGetEventPayload } from './runtime/events/GetEvent.js'
-        import { json, type PgsidJson } from '@pgsid/runtime/queryable'
         import * as pg from '@pgsid/runtime/pg'
+        import { settings as known } from '@pgsid/runtime'
         import {
           type GetEventParams,
           type GetEventRow,
@@ -112,7 +112,7 @@ describe('generated TypeScript project', () => {
         void getEvent(db, { id: pg.must(pg.int4(1)) })
         // @ts-expect-error a bare number is not an int4
         void getEvent(db, { id: 1 })
-        expectType<PgsidJson<{ actor: number }>>(row.payload)
+        expectType<pg.Jsonb<{ actor: number }>>(row.payload)
         const read = row.payload.value()
         if (read.ok) {
           expectType<{ actor: number }>(read.value)
@@ -129,19 +129,20 @@ describe('generated TypeScript project', () => {
 
         declare const view: InferSelect<EventActors>
         expectType<pg.Int4>(view.id)
-        expectType<PgsidJson<number> | null>(view.actor)
+        expectType<pg.Jsonb<number> | null>(view.actor)
         if (view.actor_id !== null) {
           expectType<string>(view.actor_name)
         } else {
           expectType<null>(view.actor_name)
         }
 
-        const event: InferSelect<Events> = { id: one, payload: json({ actor: 2 }) }
+        const utf8 = { serverEncoding: pg.must(known.serverEncoding('UTF8')) }
+        const event: InferSelect<Events> = { id: one, payload: pg.must(pg.jsonb(utf8, { actor: 2 })) }
         void event
         // @ts-expect-error JSON Schema types reject the wrong property type.
-        const invalidEvent: InferSelect<Events> = { id: one, payload: json({ actor: 'two' }) }
+        const invalidEvent: InferSelect<Events> = { id: one, payload: pg.must(pg.jsonb(utf8, { actor: 'two' })) }
         void invalidEvent
-        // @ts-expect-error A JSON column holds a container, not a plain value.
+        // @ts-expect-error A JSON column holds a value of its type, not a plain document.
         const plainEvent: InferSelect<Events> = { id: one, payload: { actor: 2 } }
         void plainEvent
       `,
@@ -300,13 +301,11 @@ describe('generated TypeScript project', () => {
       export const numbers: GetEventRow['numbers'] = [pg.must(pg.int4(1)).value, null];
       // @ts-expect-error An int4 element is its type's value, not a bare number.
       export const bareNumbers: GetEventRow['numbers'] = [1, null];
-      export const container: {
-        readonly text: string;
-        value(): {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error};
-      } = row.payload;
+      export const container: pg.Jsonb<Document> = row.payload;
+      export const decoded: {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error} = row.payload.value();
       export const read = row.payload.value();
       export const payload: Document | undefined = read.ok ? read.value : undefined;
-      // @ts-expect-error A JSON column holds a container, not a plain value.
+      // @ts-expect-error A JSON column holds a value of its type, not a plain document.
       export const plainPayload: GetEventRow['payload'] = {id: 1};
       export const valid: Document = {id: 1, next: {id: 2, next: {id: 3}}};
       // @ts-expect-error Native domains remain branded in query-only output.
@@ -422,7 +421,9 @@ describe('generated TypeScript project', () => {
         expect(queryFile).toContain('import type')
         if (automatic || override) {
           expect(queryFile).toContain('_jsonSchemas.isDocument(value)')
-          expect(queryFile).toContain('_jsonSchemas.validateDocument(value)')
+          expect(queryFile).toContain(
+            '_jsonSchemas.jsonSchemaValidators["Document"][""].validate(value)',
+          )
         }
         const runtimeFiles = [
           ...declarations,
@@ -448,9 +449,9 @@ describe('generated TypeScript project', () => {
           assert.equal(isDocument(invalid), false);
           assert.equal(isDocumentActor({id: 1}), true);
           assert.equal(isDocumentActor({id: 'bad'}), false);
-          assert.deepEqual(validateDocument(valid), {valid: true, issues: []});
-          assert.deepEqual(validateDocument(invalid).issues.map(({path, keyword, expected, received}) => ({path, keyword, expected, received})), [{path: ['next', 'next', 'actor', 'id'], keyword: 'type', expected: 'integer', received: 'string'}]);
-          assert.equal(validateDocumentActor({id: 'bad'}).valid, false);
+          assert.deepEqual(validateDocument(valid), {ok: true, value: valid});
+          assert.deepEqual(validateDocument(invalid).error.issues.map(({path, keyword, expected, received}) => ({path, keyword, expected, received})), [{path: ['next', 'next', 'actor', 'id'], keyword: 'type', expected: 'integer', received: 'string'}]);
+          assert.equal(validateDocumentActor({id: 'bad'}).ok, false);
           const check = async (payload, audit, rejectedColumn) => {
             const values = {payload, audit};
             const db = {queryText: async () => ({rows: [['1', JSON.stringify(payload), JSON.stringify(audit)]], rowCount: 1})};
@@ -461,7 +462,7 @@ describe('generated TypeScript project', () => {
               const row = many ? result.value[0] : result.value;
               assert.equal(row.id, 1);
               for (const column of ['payload', 'audit']) {
-                assert.equal(row[column].text, JSON.stringify(values[column]));
+                assert.equal(row[column].toString(), JSON.stringify(values[column]));
                 if (column !== rejectedColumn) {
                   assert.deepEqual(row[column].value(), {ok: true, value: values[column]});
                   continue;

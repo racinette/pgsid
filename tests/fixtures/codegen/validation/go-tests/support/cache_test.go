@@ -42,22 +42,6 @@ func TestConcurrentCompilationUsesOneSchema(t *testing.T) {
 	}
 }
 
-// document is the least a JSON container offers the validated scan: its text, and a copy carrying
-// the check that reading its value runs.
-type document struct {
-	text  []byte
-	check func(text []byte, decode func() error) error
-}
-
-func (d *document) ScanBytes(src []byte) error {
-	d.text = append([]byte(nil), src...)
-	return nil
-}
-func (d document) WithCheck(check func(text []byte, decode func() error) error) document {
-	d.check = check
-	return d
-}
-
 func TestStandaloneInputsAndOutputsShareSchema(t *testing.T) {
 	const contract = "pgsid:///jsonschemas/MaybeDocument.json#"
 	data := []byte(`{"value":2}`)
@@ -80,19 +64,17 @@ func TestStandaloneInputsAndOutputsShareSchema(t *testing.T) {
 		return count
 	}
 	beforeCount := cacheSize()
-	for _, query := range []string{"InsertDocument", "UpdateDocument", "OtherQuery"} {
-		for _, column := range []string{"payload", "document", "other"} {
-			if _, err := ValidateJSONInput(json.RawMessage(data), contract, query, column, false); err != nil {
-				t.Fatal(err)
-			}
-			var destination document
-			if err := ValidatedJSON(&destination, contract, query, column, false).(*validatedJSON).Scan(data); err != nil {
-				t.Fatal(err)
-			}
-			if err := destination.check(destination.text, func() error { return nil }); err != nil {
-				t.Fatal(err)
-			}
+	key := SchemaKey(contract)
+	for range 9 {
+		if err := ValidateJSON(data, contract); err != nil {
+			t.Fatal(err)
 		}
+		if SchemaKey(strings.Clone(contract)) != key {
+			t.Fatal("one contract has two keys")
+		}
+	}
+	if SchemaKey("pgsid:///jsonschemas/Document.json#") == key {
+		t.Fatal("two contracts have one key")
 	}
 	after, err := compiledJSONSchema(contract)
 	if err != nil || before != after {

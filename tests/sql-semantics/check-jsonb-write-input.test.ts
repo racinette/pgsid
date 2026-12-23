@@ -140,8 +140,9 @@ func same(sent any, param any) bool {
 }
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
-func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
-func jsonbDocument(t *testing.T,text string) values.JSON[any]{return documentText(t,text)}
+func documentText(t *testing.T,text string) values.JSONB[any]{document,err:=values.ParseJSONB[any](values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true}},text);if err!=nil{t.Fatal(err)};return document}
+func jsonDocument(t *testing.T,text string) values.JSON[any]{document,err:=values.ParseJSON[any](values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true}},text);if err!=nil{t.Fatal(err)};return document}
+func jsonbDocument(t *testing.T,text string) values.JSONB[any]{return documentText(t,text)}
 func numericText(text string) values.Numeric{value,err:=values.ParseNumeric(text);if err!=nil{panic(err)};return value}
 type recordingJSONBDB struct {pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingJSONBDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
@@ -161,7 +162,7 @@ func TestCoercedJSONBValues(t *testing.T){
  input:=pgsidcheck.PublicJsonbWritesCheckInput{Document:values.KnownCheckValue(value),DomainDocument:values.KnownCheckValue(value),ExpectedKind:values.KnownCheckValue(kind),ExpectedSource:values.KnownCheckValue(source)}
  if err:=pgsidcheck.ValidatePublicJsonbWritesChecks(input);err!=nil{t.Fatal(err)}
  kind="array";input.ExpectedKind=values.KnownCheckValue(kind);if err:=pgsidcheck.ValidatePublicJsonbWritesChecks(input);err==nil{t.Fatal("wrong JSONB kind accepted")};kind="object";input.ExpectedKind=values.KnownCheckValue(kind)
- input.Document=values.NullCheckValue[values.JSON[any]]();if err:=pgsidcheck.ValidatePublicJsonbWritesChecks(input);err==nil{t.Fatal("SQL NULL passed presence")}
+ input.Document=values.NullCheckValue[values.JSONB[any]]();if err:=pgsidcheck.ValidatePublicJsonbWritesChecks(input);err==nil{t.Fatal("SQL NULL passed presence")}
  input.Document=values.KnownCheckValue(jsonbDocument(t,"null"));kind="null";source="null";input.ExpectedKind=values.KnownCheckValue(kind);input.ExpectedSource=values.KnownCheckValue(source)
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicJsonbWritesChecks(input)){if check.Constraint()!="domain_shape"&&(!resultDecided(check)||!resultValid(check)||!resultTrue(check)){t.Fatal("JSON null became SQL NULL",check)}}
 }
@@ -203,14 +204,14 @@ func TestJSONBCustomConversionBoundary(t *testing.T){
  bypass:=false;label:=schema.ConversionLabel("plain")
  input:=pgsidcheck.PublicJsonbConversionBoundariesCheckInput{Label:values.KnownCheckValue(label),Expected:values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"custom"')})),Bypass:values.KnownCheckValue(bypass)}
  for _,check:=range checksOrNil(pgsidcheck.EvaluatePublicJsonbConversionBoundariesChecks(input)){if resultDecided(check){t.Fatal("custom conversion guessed",check)}}
- input.Label=values.NullCheckValue[schema.ConversionLabel]();input.Expected=values.NullCheckValue[values.JSON[any]]()
+ input.Label=values.NullCheckValue[schema.ConversionLabel]();input.Expected=values.NullCheckValue[values.JSONB[any]]()
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicJsonbConversionBoundariesChecks(input)){if !resultDecided(check)||!resultValid(check)||!resultTrue(check){t.Fatal("custom conversion SQL NULL lost",check)}}
  input.Label=values.KnownCheckValue(label)
  bypass=true;input.Bypass=values.KnownCheckValue(bypass);if err:=pgsidcheck.ValidatePublicJsonbConversionBoundariesChecks(input);err!=nil{t.Fatal("skipped custom conversion failed",err)}
 }
 func TestJSONBConversionWrites(t *testing.T){
  text:="[1,null]";flag:=true;integer:=int64(9223372036854775807);bypass:=false;number:=numericText("9007199254740993.12300")
- sourceJson:=jsonbDocument(t,${JSON.stringify('{"a":1,"a":2}')});sourceStored:=jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')});targetText:=jsonbDocument(t,${JSON.stringify('"[1,null]"')});targetNumber:=jsonbDocument(t,"9007199254740993.12300")
+ sourceJson:=jsonDocument(t,${JSON.stringify('{"a":1,"a":2}')});sourceStored:=jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')});targetText:=jsonbDocument(t,${JSON.stringify('"[1,null]"')});targetNumber:=jsonbDocument(t,"9007199254740993.12300")
  targetFlag:=jsonbDocument(t,"true");targetInteger:=jsonbDocument(t,"9223372036854775807");targetJson:=jsonbDocument(t,${JSON.stringify('{"a":2}')});targetStored:=jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})
  input:=pgsidcheck.PublicJsonbConversionWritesCheckInput{SourceText:values.KnownCheckValue(text),SourceNumber:values.KnownCheckValue(number),SourceFlag:values.KnownCheckValue(flag),SourceInteger:values.KnownCheckValue(integer),SourceJson:values.KnownCheckValue(sourceJson),SourceStored:values.KnownCheckValue(sourceStored),ExpectedText:values.KnownCheckValue(targetText),ExpectedNumber:values.KnownCheckValue(targetNumber),ExpectedFlag:values.KnownCheckValue(targetFlag),ExpectedInteger:values.KnownCheckValue(targetInteger),ExpectedJson:values.KnownCheckValue(targetJson),ExpectedStored:values.KnownCheckValue(targetStored),Bypass:values.KnownCheckValue(bypass)}
  // The input's fields, each a value or NULL, and the values they point to.
@@ -220,16 +221,16 @@ func TestJSONBConversionWrites(t *testing.T){
  after,_:=json.Marshal(held);if !reflect.DeepEqual(input,saved)||string(before)!=string(after){t.Fatal("conversion mutated input")}
  input.ExpectedText=values.KnownCheckValue(jsonbDocument(t,"false"))
  if err:=pgsidcheck.ValidatePublicJsonbConversionWritesChecks(input);err==nil{t.Fatal("string category lost")}
- input.SourceText=values.NullCheckValue[string]();input.ExpectedText=values.NullCheckValue[values.JSON[any]]()
+ input.SourceText=values.NullCheckValue[string]();input.ExpectedText=values.NullCheckValue[values.JSONB[any]]()
  if err:=pgsidcheck.ValidatePublicJsonbConversionWritesChecks(input);err!=nil{t.Fatal("SQL NULL lost",err)}
  input.SourceNumber=values.KnownCheckValue(numericText("NaN"));input.ExpectedNumber=values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"NaN"')}))
  if err:=pgsidcheck.ValidatePublicJsonbConversionWritesChecks(input);err!=nil{t.Fatal("NaN category lost",err)}
- input.SourceJson=values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"\\u0000"')}))
+ input.SourceJson=values.KnownCheckValue(jsonDocument(t,${JSON.stringify('"\\u0000"')}))
  for _,check:=range checksOf(pgsidcheck.EvaluatePublicJsonbConversionWritesChecks(input)){if check.Constraint()=="converted_json"&&(!resultDecided(check)||resultCode(check)!="22P05"){t.Fatal("JSON decoding error lost",check)}}
  bypass=true;input.Bypass=values.KnownCheckValue(bypass);if err:=pgsidcheck.ValidatePublicJsonbConversionWritesChecks(input);err!=nil{t.Fatal("skipped conversion failed",err)}
  db:=&recordingJSONBDB{};queries:=New(db);bypass=false
- raw:=documentText(t,${JSON.stringify('{"a":1}')});expectedText:=documentText(t,${JSON.stringify('"[1,null]"')});expectedFlag:=documentText(t,"true");expectedInteger:=documentText(t,"9223372036854775807")
- given:=func() InsertDocumentConversionParams { return InsertDocumentConversionParams{SourceText:values.NullFromPtr(&text),SourceFlag:values.NullFromPtr(&flag),SourceInteger:values.NullFromPtr(&integer),SourceJson:values.NullFromPtr(&raw),SourceStored:values.NullFromPtr(&raw),ExpectedText:values.NullFromPtr(&expectedText),ExpectedFlag:values.NullFromPtr(&expectedFlag),ExpectedInteger:values.NullFromPtr(&expectedInteger),ExpectedJson:values.NullFromPtr(&raw),ExpectedStored:values.NullFromPtr(&raw),Bypass:values.NullFromPtr(&bypass)} }
+ raw:=documentText(t,${JSON.stringify('{"a":1}')});rawJson:=jsonDocument(t,${JSON.stringify('{"a":1}')});expectedText:=documentText(t,${JSON.stringify('"[1,null]"')});expectedFlag:=documentText(t,"true");expectedInteger:=documentText(t,"9223372036854775807")
+ given:=func() InsertDocumentConversionParams { return InsertDocumentConversionParams{SourceText:values.NullFromPtr(&text),SourceFlag:values.NullFromPtr(&flag),SourceInteger:values.NullFromPtr(&integer),SourceJson:values.NullFromPtr(&rawJson),SourceStored:values.NullFromPtr(&raw),ExpectedText:values.NullFromPtr(&expectedText),ExpectedFlag:values.NullFromPtr(&expectedFlag),ExpectedInteger:values.NullFromPtr(&expectedInteger),ExpectedJson:values.NullFromPtr(&raw),ExpectedStored:values.NullFromPtr(&raw),Bypass:values.NullFromPtr(&bypass)} }
  if err:=queries.InsertDocumentConversion(context.Background(),given());err!=nil||db.calls!=1{t.Fatal("raw conversion rejected locally",err)}
  if len(db.arguments)!=11||!same(db.arguments[0], given().SourceText)||!same(db.arguments[1], given().SourceFlag)||!same(db.arguments[2], given().SourceInteger)||!same(db.arguments[3], given().SourceJson)||!same(db.arguments[4], given().SourceStored)||!same(db.arguments[5], given().ExpectedText)||!same(db.arguments[6], given().ExpectedFlag)||!same(db.arguments[7], given().ExpectedInteger)||!same(db.arguments[8], given().ExpectedJson)||!same(db.arguments[9], given().ExpectedStored)||!same(db.arguments[10], given().Bypass){t.Fatal("raw conversion parameters changed")}
 }
@@ -241,7 +242,7 @@ func TestJSONBFormatWrites(t *testing.T){
  if err:=pgsidcheck.ValidatePublicJsonbFormatWritesChecks(input);err!=nil{t.Fatal(err)}
  after,_:=json.Marshal(value);if string(before)!=string(after){t.Fatal("null stripping changed input")}
  pretty="wrong";input.ExpectedPretty=values.KnownCheckValue(pretty);if err:=pgsidcheck.ValidatePublicJsonbFormatWritesChecks(input);err==nil{t.Fatal("wrong pretty layout accepted")}
- input.StripArrays=values.NullCheckValue[bool]();input.ExpectedStrip=values.NullCheckValue[values.JSON[any]]();input.ExpectedPretty=values.NullCheckValue[string]()
+ input.StripArrays=values.NullCheckValue[bool]();input.ExpectedStrip=values.NullCheckValue[values.JSONB[any]]();input.ExpectedPretty=values.NullCheckValue[string]()
  if err:=pgsidcheck.ValidatePublicJsonbFormatWritesChecks(input);err!=nil{t.Fatal("SQL NULL flag lost",err)}
  bypass=true;input.Bypass=values.KnownCheckValue(bypass);if err:=pgsidcheck.ValidatePublicJsonbFormatWritesChecks(input);err!=nil{t.Fatal("skipped format failed",err)};bypass=false
  db:=&recordingJSONBDB{};queries:=New(db);raw:=documentText(t,${JSON.stringify('{"a":null,"b":[null,1]}')});domain:=schema.RetainedDocument(raw)
@@ -256,9 +257,9 @@ func TestJSONBEditWrites(t *testing.T){
  key:="a";index:=int32(-1);bypass:=false
  left:=jsonbDocument(t,${JSON.stringify('["a",1,"a",["a"],{"a":1}]')});right:=jsonbDocument(t,"[null]")
  input:=pgsidcheck.PublicJsonbEditWritesCheckInput{Lhs:values.KnownCheckValue(left),Rhs:values.KnownCheckValue(right),KeyName:values.KnownCheckValue(key),ElementIndex:values.KnownCheckValue(index),ExpectedConcat:values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('["a",1,"a",["a"],{"a":1},null]')})),ExpectedKey:values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('[1,["a"],{"a":1}]')})),ExpectedIndex:values.KnownCheckValue(jsonbDocument(t,${JSON.stringify('["a",1,"a",["a"]]')})),Bypass:values.KnownCheckValue(bypass)}
- before,_:=json.Marshal([]values.JSON[any]{left,right})
+ before,_:=json.Marshal([]values.JSONB[any]{left,right})
  if err:=pgsidcheck.ValidatePublicJsonbEditWritesChecks(input);err!=nil{t.Fatal(err)}
- after,_:=json.Marshal([]values.JSON[any]{left,right});if string(before)!=string(after){t.Fatal("JSONB input ownership lost")}
+ after,_:=json.Marshal([]values.JSONB[any]{left,right});if string(before)!=string(after){t.Fatal("JSONB input ownership lost")}
  input.ExpectedConcat=values.KnownCheckValue(jsonbDocument(t,"[]"));if err:=pgsidcheck.ValidatePublicJsonbEditWritesChecks(input);err==nil{t.Fatal("wrong edited value accepted")}
  bypass=true;input.Bypass=values.KnownCheckValue(bypass);if err:=pgsidcheck.ValidatePublicJsonbEditWritesChecks(input);err!=nil{t.Fatal("skipped edits failed",err)};bypass=false
  db:=&recordingJSONBDB{};queries:=New(db);raw:=documentText(t,"[1,2]");domain:=schema.RetainedDocument(raw)

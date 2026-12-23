@@ -6,6 +6,7 @@ import { createGoJsonSchemaTypes } from './json-schema-types.js'
 import { goNullWrappersImportPath, hasNullStruct } from './nulls.js'
 import { assertUniqueGoNames, goName, goSchemaDirectory } from './names.js'
 import { goJsonSchemaResourceUri, renderGoValidationRuntime } from './json-schema-validation.js'
+import { goRuntimeModule } from './runtime-source.js'
 
 export const goJsonSchemasOutDir = (schemaOutDir: string): string =>
   join(schemaOutDir, 'jsonschemas')
@@ -137,13 +138,87 @@ export function renderGoJsonSchemaArtifacts(
     },
   )
   if (options.validationNames?.length)
-    artifacts.push({
-      path: join(outDir, 'pgsid', 'validation.go'),
-      content: renderGoValidationRuntime(
-        Object.fromEntries(names.map((name) => [name, schemas[name]!])),
-      ),
-    })
+    artifacts.push(
+      ...compiled
+        .filter(({ name }) => options.validationNames!.includes(name))
+        .map(({ name, typeName, filename }) => ({
+          path: join(outDir, 'jsonvalues', filename),
+          content: printGoFile({
+            package: 'jsonvalues',
+            imports: [
+              { path: goRuntimeModule, alias: 'pgsid' },
+              { path: posix.dirname(options.validationImportPath!), alias: 'jsonschemas' },
+              { path: options.validationImportPath!, alias: 'validation' },
+            ],
+            declarations: (['JSON', 'JSONB'] as const).flatMap((column) =>
+              schemaConstructors(typeName, column, `${goJsonSchemaResourceUri(name)}#`),
+            ),
+          }),
+        })),
+      {
+        path: join(outDir, 'pgsid', 'validation.go'),
+        content: renderGoValidationRuntime(
+          Object.fromEntries(names.map((name) => [name, schemas[name]!])),
+        ),
+      },
+    )
   return artifacts
+}
+
+// The constructors of a schema's json or jsonb value, which check the document they send once. They lie
+// in a package beneath the types, which with their validators need no database driver.
+const schemaConstructors = (
+  name: string,
+  column: 'JSON' | 'JSONB',
+  contract: string,
+): GoDeclaration[] => {
+  const runtime = (member: string) => go.selector(go.ident('pgsid'), member)
+  const settings = go.ident('settings')
+  const value = go.ident('value')
+  const document = go.selector(go.ident('jsonschemas'), name)
+  const type = go.index(runtime(column), document)
+  const parameters = [
+    { names: ['settings'], type: runtime('Settings') },
+    { names: ['value'], type: document },
+  ]
+  const constructor = `New${name}${column}`
+  return [
+    go.function(
+      constructor,
+      parameters,
+      [{ type }, { type: go.ident('error') }],
+      [
+        go.return(
+          go.call(runtime(`NewSchema${column}`), [
+            settings,
+            value,
+            go.composite(runtime('JSONSchema'), [
+              go.keyValue(
+                'Key',
+                go.call(go.selector(go.ident('validation'), 'SchemaKey'), [go.string(contract)]),
+              ),
+              go.keyValue('Validate', go.selector(go.ident('jsonschemas'), `Validate${name}JSON`)),
+            ]),
+          ]),
+        ),
+      ],
+    ),
+    go.function(
+      `Must${constructor}`,
+      parameters,
+      [{ type }],
+      [
+        go.assign(
+          [go.ident('made'), go.ident('err')],
+          [go.call(go.ident(constructor), [settings, value])],
+        ),
+        go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
+          go.expression(go.call(go.ident('panic'), [go.ident('err')])),
+        ]),
+        go.return(go.ident('made')),
+      ],
+    ),
+  ]
 }
 
 const jsonMethods = (name: string, type: GoExpression): GoDeclaration[] => {

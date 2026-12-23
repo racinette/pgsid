@@ -12,7 +12,7 @@ import (
 const InsertPayloadSQL = "INSERT INTO items (payload) VALUES ($1);"
 
 type InsertPayloadParams struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 
 func (q *Queries) InsertPayload(ctx context.Context, params InsertPayloadParams) error {

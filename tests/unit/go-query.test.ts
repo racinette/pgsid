@@ -171,7 +171,7 @@ describe('renderGoQueryArtifacts', () => {
     expect(result.types).toContain('type GetEventParams struct {')
     expect(result.types).toContain('Id EventId `db:"id"`')
     expect(result.types).toContain('type GetEventRow struct {')
-    expect(result.types).toMatch(/Actor\s+pgsid\.Null\[pgsid\.JSON\[int64\]\]\s+`db:"actor"`/u)
+    expect(result.types).toMatch(/Actor\s+pgsid\.Null\[pgsid\.JSONB\[int64\]\]\s+`db:"actor"`/u)
   })
 
   it('reuses named JSON schemas through direct columns, row absence, casts, and choices', () => {
@@ -234,7 +234,7 @@ describe('renderGoQueryArtifacts', () => {
     expect(result.types).toMatch(/Casted\s+pgsid\.JSON\[jsonschemas\.Payload\]\s+`db:"casted"`/u)
     for (const name of ['Payload', 'Joined', 'Chosen']) {
       expect(result.types).toMatch(
-        new RegExp(`${name}\\s+pgsid\\.Null\\[pgsid\\.JSON\\[jsonschemas\\.Payload\\]\\]`),
+        new RegExp(`${name}\\s+pgsid\\.Null\\[pgsid\\.JSONB\\[jsonschemas\\.Payload\\]\\]`),
       )
     }
     expect(result.types).not.toContain('json:"name')
@@ -333,9 +333,9 @@ describe('renderGoQueryArtifacts', () => {
     expect(result.types).not.toContain('struct {\n\t\t')
     expect(result.types).toMatch(/TextActor\s+pgsid\.Null\[string\]/u)
     expect(result.types).toMatch(
-      /Chosen\s+pgsid\.Null\[pgsid\.JSON\[jsonschemas\.PayloadActor\]\]/u,
+      /Chosen\s+pgsid\.Null\[pgsid\.JSONB\[jsonschemas\.PayloadActor\]\]/u,
     )
-    expect(result.types).toContain('pgsid.JSON[[]jsonschemas.PayloadMembersItem]')
+    expect(result.types).toContain('pgsid.JSONB[[]jsonschemas.PayloadMembersItem]')
   })
 
   it('rejects duplicate output fields after Go name conversion', () => {

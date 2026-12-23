@@ -30,16 +30,16 @@ func Accounts_DisplayNameCollation() pgsid.Collation {
 }
 
 type Events struct {
-	Id        EventId                                        `db:"id"`
-	DefaultId DefaultEventId                                 `db:"default_id"`
-	AccountId pgsid.Null[int64]                              `db:"account_id"`
-	State     EventState                                     `db:"state"`
-	States    pgsid.Null[[]pgsid.Null[EventState]]           `db:"states"`
-	Payload   pgsid.JSON[jsonschemas.EventPayload]           `db:"payload"`
-	Audit     pgsid.Null[pgsid.JSON[jsonschemas.EventAudit]] `db:"audit"`
-	Metadata  pgsid.Null[EventMetadata]                      `db:"metadata"`
-	Note      pgsid.Null[string]                             `db:"note"`
-	CreatedAt pgsid.Timestamptz                              `db:"created_at"`
+	Id        EventId                                         `db:"id"`
+	DefaultId DefaultEventId                                  `db:"default_id"`
+	AccountId pgsid.Null[int64]                               `db:"account_id"`
+	State     EventState                                      `db:"state"`
+	States    pgsid.Null[[]pgsid.Null[EventState]]            `db:"states"`
+	Payload   pgsid.JSONB[jsonschemas.EventPayload]           `db:"payload"`
+	Audit     pgsid.Null[pgsid.JSONB[jsonschemas.EventAudit]] `db:"audit"`
+	Metadata  pgsid.Null[EventMetadata]                       `db:"metadata"`
+	Note      pgsid.Null[string]                              `db:"note"`
+	CreatedAt pgsid.Timestamptz                               `db:"created_at"`
 }
 
 // Events_NoteCollation is the collation of public.events.note.
@@ -81,10 +81,10 @@ func Labels_AliasesCollation() pgsid.Collation {
 }
 
 type EventDetails struct {
-	Id          EventId                                               `db:"id"`
-	Actor       pgsid.Null[pgsid.JSON[jsonschemas.EventPayloadActor]] `db:"actor"`
-	AccountId   pgsid.Null[int64]                                     `db:"account_id"`
-	DisplayName pgsid.Null[string]                                    `db:"display_name"`
+	Id          EventId                                                `db:"id"`
+	Actor       pgsid.Null[pgsid.JSONB[jsonschemas.EventPayloadActor]] `db:"actor"`
+	AccountId   pgsid.Null[int64]                                      `db:"account_id"`
+	DisplayName pgsid.Null[string]                                     `db:"display_name"`
 }
 
 // EventDetails_DisplayNameCollation is the collation of public.event_details.display_name.

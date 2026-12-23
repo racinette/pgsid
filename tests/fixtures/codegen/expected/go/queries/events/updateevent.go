@@ -14,15 +14,15 @@ import (
 const UpdateEventSQL = "UPDATE public.events\nSET payload = $1, note = $2\nWHERE id = $3\nRETURNING id, payload, payload ->> 'score' AS score, note;"
 
 type UpdateEventParams struct {
-	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Note    pgsid.Null[string]                   `db:"note"`
-	Id      pgsid.Null[int64]                    `db:"id"`
+	Payload pgsid.JSONB[jsonschemas.EventPayload] `db:"payload"`
+	Note    pgsid.Null[string]                    `db:"note"`
+	Id      pgsid.Null[int64]                     `db:"id"`
 }
 type UpdateEventRow struct {
-	Id      public.EventId                       `db:"id"`
-	Payload pgsid.JSON[jsonschemas.EventPayload] `db:"payload"`
-	Score   pgsid.Null[string]                   `db:"score"`
-	Note    pgsid.Null[string]                   `db:"note"`
+	Id      public.EventId                        `db:"id"`
+	Payload pgsid.JSONB[jsonschemas.EventPayload] `db:"payload"`
+	Score   pgsid.Null[string]                    `db:"score"`
+	Note    pgsid.Null[string]                    `db:"note"`
 }
 
 func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (UpdateEventRow, error) {
@@ -40,6 +40,6 @@ func (q *Queries) UpdateEvent(ctx context.Context, params UpdateEventParams) (Up
 		return UpdateEventRow{}, err
 	}
 	var row UpdateEventRow
-	err := q.db.QueryRow(ctx, UpdateEventSQL, params.Payload, pgsidpgx.Value(params.Note), pgsidpgx.Value(params.Id)).Scan(pgsidpgx.ScanTargets(&row.Id, &row.Payload, pgsidpgx.Nullable(&row.Score), pgsidpgx.Nullable(&row.Note)))
+	err := q.db.QueryRow(ctx, UpdateEventSQL, params.Payload, pgsidpgx.Value(params.Note), pgsidpgx.Value(params.Id)).Scan(pgsidpgx.EncodedTargets(q.settings, &row.Id, &row.Payload, pgsidpgx.Nullable(&row.Score), pgsidpgx.Nullable(&row.Note)))
 	return row, err
 }

@@ -49,6 +49,8 @@ const entries: readonly (readonly [string, string])[] = [
   ['tsvector and tsquery codecs', 'text-search-codec.js'],
   ['xml', 'pg/xml.js'],
   ['xml codec', 'xml-codec.js'],
+  ['json and jsonb', 'pg/json.js'],
+  ['json and jsonb codecs', 'json-codec.js'],
   ['expression conversions', 'expression.js'],
   ['every helper', 'runtime.js'],
   ['the evaluator values alone', 'evaluator/checkruntime/values.js'],

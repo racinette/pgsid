@@ -10,7 +10,7 @@ import (
 
 func TestNamedSchemaIdentity(t *testing.T) {
 	doc := jsonschemas.Document{RequiredValue: "ok"}
-	table := public.Items{Payload: pgsid.Null[pgsid.JSON[jsonschemas.Document]]{V: documentOf(t, doc), Valid: true}}
+	table := public.Items{Payload: pgsid.Null[pgsid.JSONB[jsonschemas.Document]]{V: documentOf(t, doc), Valid: true}}
 	one := GetItemRow{Payload: table.Payload, MaybePayload: table.MaybePayload}
 	many := ListItemsRow{Payload: one.Payload, MaybePayload: one.MaybePayload}
 	table.Payload = many.Payload
@@ -33,7 +33,7 @@ func TestNamedSchemaIdentity(t *testing.T) {
 }
 
 // document reads a JSON document, failing the test when it does not decode.
-func document[T any](t *testing.T, value pgsid.JSON[T]) T {
+func document[T any](t *testing.T, value pgsid.JSONB[T]) T {
 	t.Helper()
 	decoded, err := value.Value()
 	if err != nil {
@@ -43,9 +43,9 @@ func document[T any](t *testing.T, value pgsid.JSON[T]) T {
 }
 
 // documentOf writes a JSON document, failing the test when the value does not encode.
-func documentOf[T any](t *testing.T, value T) pgsid.JSON[T] {
+func documentOf[T any](t *testing.T, value T) pgsid.JSONB[T] {
 	t.Helper()
-	encoded, err := pgsid.JSONOf(value)
+	encoded, err := pgsid.NewJSONB(pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, value)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,7 +76,7 @@ CONSTRAINT json_phase CHECK(CASE WHEN bypass THEN true ELSE (to_json(v)::jsonb#>
 CONSTRAINT json_row CHECK(CASE WHEN bypass THEN true ELSE (row_to_json(v,true)::jsonb#>'{child,doc}') ? 'ok' END),
 CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score>=2));`)
     const constructors = await publicValueConstructors()
-    // Numerics and JSON containers hold their text privately and carry methods, so a row is
+    // Numerics and jsonb values hold their text privately and carry methods, so a row is
     // compared by a snapshot that records them by that text.
     const snapshot = (value: unknown): unknown =>
       Array.isArray(value)
@@ -84,20 +84,17 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
         : value && typeof value === 'object'
           ? value.constructor?.name === 'Numeric'
             ? { numeric: String(value) }
-            : (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true
-              ? { json: (value as { text: string }).text }
+            : value.constructor?.name === 'Jsonb'
+              ? { jsonb: String(value) }
               : Object.fromEntries(
                   Object.entries(value).map(([key, item]) => [key, snapshot(item)]),
                 )
           : value
-    // A copy of a public row; numerics and containers are immutable and stay shared.
+    // A copy of a public row; numerics and jsonb values are immutable and stay shared.
     const copy = <T>(value: T): T =>
       (Array.isArray(value)
         ? value.map(copy)
-        : value &&
-            typeof value === 'object' &&
-            Object.getPrototypeOf(value) === Object.prototype &&
-            (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] !== true
+        : value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
           ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]))
           : value) as T
     const leaf = async (
@@ -147,7 +144,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
       return {
         sql: `ROW(${score},${sql(label)},${sql(phase)}::stage,${sql(span)}::int4range,${sql(bag)}::numeric[],${sql(doc)}::jsonb)::leaf`,
         value,
-        // Public fields: a range of numbers, numeric values and the document as a container.
+        // Public fields: a range of numbers, numeric values and the document as a jsonb value.
         public: {
           score,
           label,
@@ -158,7 +155,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
             upper: { value: upper, inclusive: span.endsWith(']') },
           },
           bag: bag === '{}' ? [] : bag.slice(1, -1).split(',').map(constructors.numeric),
-          doc: constructors.jsonText(doc),
+          doc: constructors.jsonbText(doc),
         } as Record<string, unknown>,
       }
     }

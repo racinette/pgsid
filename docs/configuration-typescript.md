@@ -137,10 +137,10 @@ Example: `types: src/db/jsonschemas-types`.
 
 Type: path, or object of `outDir` and `validate`. Optional.
 
-Generates validators for the mapped JSON Schemas, with no runtime dependency,
-and turns on validation in query functions. A path is short for
-`{ outDir: <path>, validate: true }`. Unset, no column is validated. Example:
-`runtime: src/db/jsonschemas`.
+Generates validators for the mapped JSON Schemas, which need no schema library,
+with constructors that check a json or jsonb value as they make it, and turns on
+validation in query functions. A path is short for `{ outDir: <path>, validate:
+true }`. Unset, no column is validated. Example: `runtime: src/db/jsonschemas`.
 
 ### `sql.codegen.typescript.jsonSchemas.runtime.outDir`
 

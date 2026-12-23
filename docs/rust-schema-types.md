@@ -17,12 +17,36 @@ the lowest declared count.
 
 ## JSON documents
 
-A json or jsonb value is a container of the document's text, decoded into a
-Rust type with serde on request, so a document is read without being parsed
-and a decoding error belongs to the code that asked for the value. SQL NULL is
-the absent option around the container; the JSON null document is a container
-whose text is null. Building a document from text accepts only a single JSON
-document, and building one from a value encodes it.
+A json and a jsonb value are types of their own, `Json<T>` and `Jsonb<T>`, whose
+parameter is the Rust type the document decodes into with serde, any JSON value
+by default. A value is made of one serde writes, or parsed from text as the
+server's input reads it, both under settings that must have the server's
+encoding, or the call panics. What the server refuses is refused with its
+SQLSTATE and message, without the parser's detail. A value with no document,
+such as a number that is not finite or a map whose key is no string, is refused
+with `22023`. SQL NULL is the absent option around the value; the JSON null
+document is a value.
+
+A document only the server can decide panics: one nested deeper than 500 levels,
+whose reading its stack decides; under another encoding than `UTF8`, jsonb text
+with an escape beyond ASCII; and under `LATIN1`, a jsonb object with a key
+beyond ASCII beside another.
+
+The text of a json value is the document exactly as written, and that of jsonb
+the one form the server prints; displaying a value gives it, and serde writes a
+value as its document. A value read keeps the text it came as, which is sent
+back unread, and a decoding error belongs to the code that asks for the value.
+Text the server sent that is no document panics where an operation or a check
+needs the document.
+
+A jsonb's equality is the server's, which compares a number by its value and
+keys in any order; its hash agrees, and its key is a string equal values share.
+A json has none of these, as the server has none for it, and neither has a
+struct that holds one: a test of identity compares the texts of either type.
+There is no order, which reads the database's default collation. A value a
+generated query or a table's row reads carries the encoding of its server, and a
+jsonb the database's default collation; comparing values of two encodings
+panics.
 
 ## Enums, composite types and domains
 

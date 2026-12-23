@@ -1,42 +1,5 @@
-export type PgsidJsonValue =
-  null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue }
-export interface PgsidJson<T = PgsidJsonValue> {
-  readonly text: string
-  value(): Result<T, Error>
-}
 export type Result<T, E> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E }
-// A JSON value to send: json(value) serializes it, jsonText(text) sends the text as written. A
-// JSON null document is json(null); a plain null is SQL NULL.
-export function json<T = PgsidJsonValue>(value: T): PgsidJson<T> {
-  const text = JSON.stringify(value)
-  if (typeof text !== 'string')
-    throw new TypeError('A JSON value cannot be undefined, a function or a symbol')
-  return jsonText<T>(text)
-}
-export function jsonText<T = PgsidJsonValue>(text: string): PgsidJson<T> {
-  if (typeof text !== 'string') throw new TypeError('JSON text must be a string')
-  let read: { value: T } | { error: Error } | undefined
-  const parsed = () => {
-    if (!read)
-      try {
-        read = { value: JSON.parse(text) as T }
-      } catch (error) {
-        read = { error: error instanceof Error ? error : new Error(String(error)) }
-      }
-    return read
-  }
-  return Object.assign(Object.create(null), {
-    [Symbol.for('pgsid.json')]: true,
-    text,
-    value(): Result<T, Error> {
-      const result = parsed()
-      return 'error' in result
-        ? { ok: false, error: result.error }
-        : { ok: true, value: result.value }
-    },
-  }) as PgsidJson<T>
-}
 // What generated queries run through, which connecting to a server gives.
 export type { Connection } from './connection.js'
 // What a driver's connection is asked through.
@@ -241,25 +204,30 @@ export type ValidationIssue = {
   message: string
 }
 export type ValidationResult = { valid: boolean; issues: ValidationIssue[] }
-export class QueryValidationError extends Error {
+// A document that breaks its JSON Schema, with each thing it breaks.
+export class ValidationError extends Error {
   readonly kind = 'validation'
-  readonly query: string
-  readonly column: string
   readonly issues: readonly ValidationIssue[]
-  constructor(query: string, column: string, issues: readonly ValidationIssue[]) {
+  constructor(issues: readonly ValidationIssue[], subject = 'Invalid document') {
     super(
-      'Invalid ' +
-        query +
-        '.' +
-        column +
+      subject +
         ': ' +
         issues
           .map((issue) => (issue.path.length ? issue.path.join('.') + ': ' : '') + issue.message)
           .join('; '),
     )
+    this.name = 'ValidationError'
+    this.issues = issues
+  }
+}
+// One a query was given or read, by the parameter or the column it names.
+export class QueryValidationError extends ValidationError {
+  readonly query: string
+  readonly column: string
+  constructor(query: string, column: string, issues: readonly ValidationIssue[]) {
+    super(issues, 'Invalid ' + query + '.' + column)
     this.name = 'QueryValidationError'
     this.query = query
     this.column = column
-    this.issues = issues
   }
 }

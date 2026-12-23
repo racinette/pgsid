@@ -351,6 +351,12 @@ fn json_syntax_step(state: i32, token: i32) -> JsonSyntaxTransition {
     }
 }
 
+// Whether every server reads a document nested so deep: its parser descends once for each level, and is
+// refused where max_stack_depth ends. At the least the setting takes, 100 kB, a server reads 659.
+pub(crate) fn json_syntax_within_stack(depth: usize) -> bool {
+    depth <= 500
+}
+
 pub fn json_syntax_scan(value: &str) -> JsonSyntaxLayout {
     let source = JsonSyntaxSource {
         characters: value.chars().collect(),

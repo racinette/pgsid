@@ -111,6 +111,10 @@
       "types": "./dist/pg/money.d.ts",
       "default": "./dist/pg/money.js"
     },
+    "./pg/json": {
+      "types": "./dist/pg/json.d.ts",
+      "default": "./dist/pg/json.js"
+    },
     "./pg/text-search": {
       "types": "./dist/pg/text-search.d.ts",
       "default": "./dist/pg/text-search.js"

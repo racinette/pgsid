@@ -287,24 +287,24 @@ pub struct Events {
     pub account_id: ::core::option::Option<i64>,
     pub state: EventState,
     pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<EventState>>>,
-    pub payload: ::pgsid::Json,
-    pub audit: ::core::option::Option<::pgsid::Json>,
+    pub payload: ::pgsid::Jsonb,
+    pub audit: ::core::option::Option<::pgsid::Jsonb>,
     pub metadata: ::core::option::Option<EventMetadata>,
     pub note: ::core::option::Option<::std::string::String>,
     pub created_at: ::pgsid::Timestamptz,
 }
 
 impl Events {
-    /// Reads a row holding these columns, by name.
-    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
+    /// Reads a row holding these columns, by name, their values with what they carry of the client's settings.
+    pub fn from_row(client: &::pgsid::Client<impl ::pgsid::AsClient>, row: &tokio_postgres::Row) -> ::core::result::Result<Self, tokio_postgres::Error> {
         ::core::result::Result::Ok(Self {
             id: row.try_get("id")?,
             default_id: row.try_get("default_id")?,
             account_id: row.try_get("account_id")?,
             state: row.try_get("state")?,
             states: row.try_get("states")?,
-            payload: row.try_get("payload")?,
-            audit: row.try_get("audit")?,
+            payload: client.carried(row.try_get("payload")?),
+            audit: client.carried(row.try_get("audit")?),
             metadata: row.try_get("metadata")?,
             note: row.try_get("note")?,
             created_at: row.try_get("created_at")?,
@@ -325,8 +325,8 @@ pub struct EventsCheckInput {
     pub account_id: ::pgsid::CheckValue<i64>,
     pub state: ::pgsid::CheckValue<EventState>,
     pub states: ::pgsid::CheckValue<::std::vec::Vec<::core::option::Option<EventState>>>,
-    pub payload: ::pgsid::CheckValue<::pgsid::Json>,
-    pub audit: ::pgsid::CheckValue<::pgsid::Json>,
+    pub payload: ::pgsid::CheckValue<::pgsid::Jsonb>,
+    pub audit: ::pgsid::CheckValue<::pgsid::Jsonb>,
     pub metadata: ::pgsid::CheckValue<EventMetadata>,
     pub note: ::pgsid::CheckValue<::std::string::String>,
     pub created_at: ::pgsid::CheckValue<::pgsid::Timestamptz>,
@@ -352,18 +352,18 @@ impl EventsCheckInput {
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.payload, "public.events", "payload", || {
-            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::setting_arguments::server_utf8(settings)));
-            super::pgsid::checks::latin1_text_fault(settings, &self.payload, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
+            let value = super::pgsid::checks::read(&self.payload, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::checks::jsonb(settings, value));
+            super::pgsid::checks::latin1_text_fault(settings, &self.payload, |value| super::pgsid::checks::latin1_fault(&value.to_string()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
-                ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::undecided_document(settings, &self.payload, |value| value)),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
             })
         }), super::pgsid::checks::unread_read(&self.audit, "public.events", "audit", || {
-            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::pgsid::checks::text(settings, value.text()), ::pgsid::setting_arguments::server_utf8(settings)));
-            super::pgsid::checks::latin1_text_fault(settings, &self.audit, |value| super::pgsid::checks::latin1_fault(value.text()), match &value {
+            let value = super::pgsid::checks::read(&self.audit, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::pgsid::checks::jsonb(settings, value));
+            super::pgsid::checks::latin1_text_fault(settings, &self.audit, |value| super::pgsid::checks::latin1_fault(&value.to_string()), match &value {
                 ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::pgsid::checks::Fault::Error(error.clone())),
-                ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::Fault::Database),
+                ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::pgsid::checks::undecided_document(settings, &self.audit, |value| value)),
                 ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::pgsid::checks::Fault::Unsupported),
                 _ => ::core::option::Option::None,
             })
@@ -555,8 +555,8 @@ pub mod row_types {
         pub account_id: ::core::option::Option<i64>,
         pub state: ::core::option::Option<super::super::public::EventState>,
         pub states: ::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>>,
-        pub payload: ::core::option::Option<::pgsid::Json>,
-        pub audit: ::core::option::Option<::pgsid::Json>,
+        pub payload: ::core::option::Option<::pgsid::Jsonb>,
+        pub audit: ::core::option::Option<::pgsid::Jsonb>,
         pub metadata: ::core::option::Option<super::super::public::EventMetadata>,
         pub note: ::core::option::Option<::std::string::String>,
         pub created_at: ::core::option::Option<::pgsid::Timestamptz>,
@@ -569,8 +569,8 @@ pub mod row_types {
             let mut account_id: ::core::option::Option<i64> = ::core::option::Option::None;
             let mut state: ::core::option::Option<super::super::public::EventState> = ::core::option::Option::None;
             let mut states: ::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> = ::core::option::Option::None;
-            let mut payload: ::core::option::Option<::pgsid::Json> = ::core::option::Option::None;
-            let mut audit: ::core::option::Option<::pgsid::Json> = ::core::option::Option::None;
+            let mut payload: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
+            let mut audit: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
             let mut metadata: ::core::option::Option<super::super::public::EventMetadata> = ::core::option::Option::None;
             let mut note: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             let mut created_at: ::core::option::Option<::pgsid::Timestamptz> = ::core::option::Option::None;
@@ -581,8 +581,8 @@ pub mod row_types {
                     "account_id" => account_id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "state" => state = <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "states" => states = <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "payload" => payload = <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "audit" => audit = <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "payload" => payload = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "audit" => audit = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "metadata" => metadata = <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "note" => note = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "created_at" => created_at = <::core::option::Option<::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
@@ -612,8 +612,8 @@ pub mod row_types {
                         "account_id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "states" => <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "payload" => <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "audit" => <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "note" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "created_at" => <::core::option::Option<::pgsid::Timestamptz> as postgres_types::FromSql<'a>>::accepts(field.type_()),
@@ -661,8 +661,8 @@ pub mod row_types {
                         "account_id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
                         "state" => <::core::option::Option<super::super::public::EventState> as postgres_types::ToSql>::accepts(field.type_()),
                         "states" => <::core::option::Option<::std::vec::Vec<::core::option::Option<super::super::public::EventState>>> as postgres_types::ToSql>::accepts(field.type_()),
-                        "payload" => <::core::option::Option<::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
-                        "audit" => <::core::option::Option<::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
+                        "payload" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
+                        "audit" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
                         "metadata" => <::core::option::Option<super::super::public::EventMetadata> as postgres_types::ToSql>::accepts(field.type_()),
                         "note" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
                         "created_at" => <::core::option::Option<::pgsid::Timestamptz> as postgres_types::ToSql>::accepts(field.type_()),
@@ -680,6 +680,13 @@ pub mod row_types {
                 return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
             };
             postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    impl ::pgsid::CarriesSettings for Events {
+        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_settings(&mut self.payload, settings);
+            ::pgsid::CarriesSettings::carry_settings(&mut self.audit, settings);
         }
     }
 
@@ -788,7 +795,7 @@ pub mod row_types {
     #[derive(Debug, Clone, PartialEq)]
     pub struct EventDetails {
         pub id: ::core::option::Option<super::super::public::EventId>,
-        pub actor: ::core::option::Option<::pgsid::Json>,
+        pub actor: ::core::option::Option<::pgsid::Jsonb>,
         pub account_id: ::core::option::Option<i64>,
         pub display_name: ::core::option::Option<::std::string::String>,
     }
@@ -796,13 +803,13 @@ pub mod row_types {
     impl<'a> postgres_types::FromSql<'a> for EventDetails {
         fn from_sql(ty: &postgres_types::Type, raw: &'a [u8]) -> ::core::result::Result<EventDetails, ::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Sync + ::core::marker::Send>> {
             let mut id: ::core::option::Option<super::super::public::EventId> = ::core::option::Option::None;
-            let mut actor: ::core::option::Option<::pgsid::Json> = ::core::option::Option::None;
+            let mut actor: ::core::option::Option<::pgsid::Jsonb> = ::core::option::Option::None;
             let mut account_id: ::core::option::Option<i64> = ::core::option::Option::None;
             let mut display_name: ::core::option::Option<::std::string::String> = ::core::option::Option::None;
             for (field, raw_field) in ::pgsid::composite_fields(ty, raw)? {
                 match field.name() {
                     "id" => id = <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
-                    "actor" => actor = <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
+                    "actor" => actor = <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "account_id" => account_id = <::core::option::Option<i64> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     "display_name" => display_name = <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::from_sql_nullable(field.type_(), raw_field)?,
                     other => return ::core::result::Result::Err(format!("unexpected composite field {other} in public.event_details").into()),
@@ -821,7 +828,7 @@ pub mod row_types {
                 match ty.kind() {
                     postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
                         "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::FromSql<'a>>::accepts(field.type_()),
-                        "actor" => <::core::option::Option<::pgsid::Json> as postgres_types::FromSql<'a>>::accepts(field.type_()),
+                        "actor" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "account_id" => <::core::option::Option<i64> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         "display_name" => <::core::option::Option<::std::string::String> as postgres_types::FromSql<'a>>::accepts(field.type_()),
                         _ => false,
@@ -858,7 +865,7 @@ pub mod row_types {
                 match ty.kind() {
                     postgres_types::Kind::Composite(fields) => fields.len() == 4 && fields.iter().all(|field| match field.name() {
                         "id" => <::core::option::Option<super::super::public::EventId> as postgres_types::ToSql>::accepts(field.type_()),
-                        "actor" => <::core::option::Option<::pgsid::Json> as postgres_types::ToSql>::accepts(field.type_()),
+                        "actor" => <::core::option::Option<::pgsid::Jsonb> as postgres_types::ToSql>::accepts(field.type_()),
                         "account_id" => <::core::option::Option<i64> as postgres_types::ToSql>::accepts(field.type_()),
                         "display_name" => <::core::option::Option<::std::string::String> as postgres_types::ToSql>::accepts(field.type_()),
                         _ => false,
@@ -875,6 +882,12 @@ pub mod row_types {
                 return ::core::result::Result::Err(::std::boxed::Box::new(postgres_types::WrongType::new::<Self>(ty.clone())));
             };
             postgres_types::ToSql::to_sql(self, ty, out)
+        }
+    }
+
+    impl ::pgsid::CarriesSettings for EventDetails {
+        fn carry_settings(&mut self, settings: &::pgsid::Settings) {
+            ::pgsid::CarriesSettings::carry_settings(&mut self.actor, settings);
         }
     }
 

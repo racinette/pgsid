@@ -274,7 +274,7 @@ func TestParameterReading(t *testing.T) {
 	keyed := public.Keyed{Keys: pgsid.NullFromPtr(&unbounded), N: pgsid.NullFromPtr(&one)}
 	labelled := func(label string) public.Labelled { return public.Labelled{Label: pgsid.NullFromPtr(&label), N: pgsid.NullFromPtr(&one)} }
 	bundle := func(items []public.Labelled, note string) public.Bundle {
-		data, err := pgsid.JSONText[any]("{}")
+		data, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "{}")
 		if err != nil {
 			t.Fatal(err)
 		}

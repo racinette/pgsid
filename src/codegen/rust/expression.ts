@@ -472,7 +472,7 @@ export function renderRustExpressionModule(
       rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
       ...answer(entry, false),
     )
-    // A value that carries the server's encoding takes it from the settings, where any are given.
+    // A value that carries settings takes them from those given, where any are given.
     const encoded = rustEncodedReached(
       analysis.description?.columnTypes?.[0] ?? 'unknown',
       catalog,
@@ -485,8 +485,8 @@ export function renderRustExpressionModule(
               kind: 'closure',
               parameters: [{ pattern: rust.binding('value') }],
               body: rust.call(
-                rust.expressionPath(...rustRuntime, 'server_encoding', 'encoded'),
-                rust.field(rustSettings(), 'server_encoding'),
+                rust.expressionPath(...rustRuntime, 'server_encoding', 'carried'),
+                rustSettings(),
                 rust.ident('value'),
               ),
             })

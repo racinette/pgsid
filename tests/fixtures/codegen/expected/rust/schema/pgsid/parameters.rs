@@ -11,12 +11,12 @@ pub fn read_25(settings: &::pgsid::Settings, parameter: &'static str, value: ::p
 }
 
 /// Reads a parameter of jsonb as the server's input reads it.
-pub fn read_3802(settings: &::pgsid::Settings, parameter: &'static str, value: ::pgsid::CheckValue<&::pgsid::Json>) -> ::core::result::Result<bool, ::pgsid::QueryError> {
+pub fn read_3802(settings: &::pgsid::Settings, parameter: &'static str, value: ::pgsid::CheckValue<&::pgsid::Jsonb>) -> ::core::result::Result<bool, ::pgsid::QueryError> {
     super::super::pgsid::checks::parameter_reading(parameter, &value, || {
-        let reading = super::super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| ::pgsid::evaluator::checkruntime::jsonb_from_text_context(super::super::pgsid::checks::text(settings, value.text()), ::pgsid::setting_arguments::server_utf8(settings)));
-        super::super::pgsid::checks::latin1_text_fault(settings, &value, |value| super::super::pgsid::checks::latin1_fault(value.text()), match &reading {
+        let reading = super::super::pgsid::checks::read(&value, ::pgsid::evaluator::checkruntime::JsonbValue::Unknown, ::pgsid::evaluator::checkruntime::JsonbValue::Null, |value| super::super::pgsid::checks::jsonb(settings, value));
+        super::super::pgsid::checks::latin1_text_fault(settings, &value, |value| super::super::pgsid::checks::latin1_fault(&value.to_string()), match &reading {
             ::pgsid::evaluator::checkruntime::JsonbValue::Error(error) => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Error(error.clone())),
-            ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Database),
+            ::pgsid::evaluator::checkruntime::JsonbValue::Unknown => ::core::option::Option::Some(super::super::pgsid::checks::undecided_document(settings, &value, |value| value)),
             ::pgsid::evaluator::checkruntime::JsonbValue::Unimplemented => ::core::option::Option::Some(super::super::pgsid::checks::Fault::Unsupported),
             _ => ::core::option::Option::None,
         })

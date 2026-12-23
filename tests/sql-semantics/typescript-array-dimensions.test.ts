@@ -9,6 +9,7 @@ import { serverCheckResults } from '../support/check-server-results.js'
 import { succeeding } from './query-results.js'
 import { evaluating } from './check-evaluations.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
+import { publicValueConstructors, type PublicJson } from './public-value-constructors.js'
 
 const schema = `CREATE DOMAIN ints AS integer[];
 CREATE TABLE grids (
@@ -34,7 +35,7 @@ const span = (lower: number, upper: number) => ({
   lower: { value: lower, inclusive: true },
   upper: { value: upper, inclusive: false },
 })
-type Json = { text: string; value(): unknown }
+type Json = PublicJson
 let json: (value: unknown) => Json
 // Below its declared levels an array's element may itself be a list: a domain over an array or a
 // multirange. A JSON element is a container, even of a JSON array. Nesting never adds a dimension.
@@ -100,9 +101,8 @@ sql:
   runtime = succeeding(exported)
   const helpers = (await import(typescriptRuntimeModule('queryable'))) as {
     fromPglite(db: unknown): unknown
-    json: typeof json
   }
-  json = helpers.json
+  json = (await publicValueConstructors()).jsonb
   checks = evaluating(
     await import(join(root, 'generated/schema/public/checks.ts')),
   ) as typeof checks
@@ -121,7 +121,7 @@ describe('TypeScript array dimensions', () => {
       join(root, 'usage.ts'),
       `import type { GetGridRow } from './generated/types/grids/GetGrid.js'
 import type { GetMixedRow } from './generated/types/grids/GetMixed.js'
-import type { PgsidJson, PgsidJsonValue } from '@pgsid/runtime/queryable'
+import type * as pg from '@pgsid/runtime/pg'
 declare function expectType<T>(value: T): void
 declare const row: GetGridRow
 expectType<(number | null)[] | null>(row.plain)
@@ -131,11 +131,11 @@ type Flexible =
   | { readonly dimensions: 2; readonly elements: (number | null)[][] }
 expectType<Flexible | null>(row.flexible)
 expectType<Flexible | null>(({} as GetMixedRow).mixed)
-expectType<(PgsidJson<PgsidJsonValue> | null)[] | null>(row.docs)
+expectType<(pg.Jsonb | null)[] | null>(row.docs)
 // @ts-expect-error A declared matrix is not a vector.
 const vector: GetGridRow['matrix'] = [1, 2]
 void vector
-// @ts-expect-error A JSON element is a container, not a plain value.
+// @ts-expect-error A jsonb element is a value of its type, not a plain document.
 const docs: GetGridRow['docs'] = [[1, 2]]
 void docs
 `,
@@ -162,7 +162,7 @@ void docs
         )
       ).rows[0]!.texts
       expect(texts).toEqual(['[1, 2]', '{"a": [3]}', '"text"', 'null', null])
-      expect(docs.map((element) => element && element.text)).toEqual(texts)
+      expect(docs.map((element) => element && String(element))).toEqual(texts)
       expect(docs.map((element) => element && element.value())).toEqual([
         { ok: true, value: [1, 2] },
         { ok: true, value: { a: [3] } },

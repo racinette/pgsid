@@ -10,16 +10,17 @@ out leaves undecided what turns on it.
 
 ## Inputs
 
-Generated CHECK validators take the values queries take and read each one as
-the server reads the parameter; the evaluator's own representation of a value
-is not part of the generated API. A value sent as text, such as an OID
-alias, a log sequence number or a JSON document, goes
-through its type's own input in the evaluator under the connection's settings,
-or those given, and text whose reading depends on the database, such as a
-role or relation name, is left to the server. A shape is refused as the
+Generated CHECK validators take the values queries take and read each one as the
+server reads the parameter; the evaluator's own representation of a value is not
+part of the generated API. A value sent as text, such as an OID alias or a log
+sequence number, goes through its type's own input in the evaluator under the
+connection's settings, or those given, and text whose reading depends on the
+database, such as a role or relation name, is left to the server. A JSON
+document is not parsed again; one nested deeper than 500 levels is left to the
+server, whose stack decides whether it reads it. A shape is refused as the
 server's binary input refuses it: a circle with a negative radius, and the zero
-values of a line, a path and a polygon. A nil pointer, slice or interface is SQL NULL, and a JSON null
-document is a value.
+values of a line, a path and a polygon. A nil pointer, slice or interface is SQL
+NULL, and a JSON null document is a value.
 
 The column's type modifier applies as it does on input: a varchar longer than
 its length fails, and trailing spaces past it are dropped. Ranges, multiranges,

@@ -12,10 +12,10 @@ import (
 const ReturningPayloadSQL = "UPDATE items SET payload = $1 RETURNING payload;"
 
 type ReturningPayloadParams struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 type ReturningPayloadRow struct {
-	Payload pgsid.JSON[jsonschemas.Event] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Event] `db:"payload"`
 }
 
 func (q *Queries) ReturningPayload(ctx context.Context, params ReturningPayloadParams) (ReturningPayloadRow, error) {
@@ -24,6 +24,6 @@ func (q *Queries) ReturningPayload(ctx context.Context, params ReturningPayloadP
 		return ReturningPayloadRow{}, err
 	}
 	var row ReturningPayloadRow
-	err = q.db.QueryRow(ctx, ReturningPayloadSQL, jsonInput1).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "ReturningPayload", "payload", false)))
+	err = q.db.QueryRow(ctx, ReturningPayloadSQL, jsonInput1).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Event.json#", "ReturningPayload", "payload")))
 	return row, err
 }

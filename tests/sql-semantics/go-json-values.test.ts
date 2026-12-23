@@ -64,31 +64,28 @@ func connect(t *testing.T, ctx context.Context) *pgx.Conn {
 	return conn
 }
 
-func text[T any](t *testing.T, source string) pgsid.JSON[T] {
-	t.Helper()
-	document, err := pgsid.JSONText[T](source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return document
-}
+var utf8 = pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}
+
+func text(source string) pgsid.JSON[any]   { return pgsid.MustParseJSON[any](utf8, source) }
+func binary(source string) pgsid.JSONB[any] { return pgsid.MustParseJSONB[any](utf8, source) }
 
 func TestJSONRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
 	queries := New(conn)
-	exact := text[any](t, \` {"b": 1, "a": [1,  2], "b": 2} \`)
-	typed, err := pgsid.JSONOf(jsonschemas.Doc{Id: 5, Label: "<a&b>"})
+	written := \` {"b": 1, "a": [1,  2], "b": 2} \`
+	exact, normal := text(written), binary(written)
+	typed, err := pgsid.NewJSONB(utf8, jsonschemas.Doc{Id: 5, Label: "<a&b>"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	params := InsertDocumentParams{
 		Id:       1,
 		Exact:    pgsid.NullFromPtr(&exact),
-		Normal:   pgsid.NullFromPtr(&exact),
+		Normal:   pgsid.NullFromPtr(&normal),
 		Typed:    pgsid.NullFromPtr(&typed),
-		List:     array([]pgsid.JSON[any]{text[any](t, "[1,2]"), {}, text[any](t, \`"x"\`)}),
-		Required: pgsid.JSON[any]{},
+		List:     array([]pgsid.JSONB[any]{binary("[1,2]"), {}, binary(\`"x"\`)}),
+		Required: pgsid.JSONB[any]{},
 	}
 	if err := queries.InsertDocument(ctx, params); err != nil {
 		t.Fatal(err)
@@ -98,8 +95,8 @@ func TestJSONRoundTrip(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT exact::text, normal::text, typed::text, required::text, required IS NULL FROM documents WHERE id = 1").Scan(&stored.exact, &stored.normal, &stored.typed, &stored.required, &nullRequired); err != nil {
 		t.Fatal(err)
 	}
-	// json keeps the text as written; jsonb keeps its own normal form.
-	if stored.exact != exact.Text() || stored.normal != \`{"a": [1, 2], "b": 2}\` || stored.typed != \`{"id": 5, "label": "<a&b>"}\` {
+	// json keeps the text as written; jsonb has its own normal form before it is sent too.
+	if stored.exact != exact.String() || stored.normal != \`{"a": [1, 2], "b": 2}\` || stored.normal != normal.String() || stored.typed != typed.String() || stored.typed != \`{"id": 5, "label": "<a&b>"}\` {
 		t.Fatalf("stored %+v", stored)
 	}
 	if stored.required != "null" || nullRequired {
@@ -109,8 +106,8 @@ func TestJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Exact.V.Text() != exact.Text() || row.Normal.V.Text() != stored.normal || row.Required != (pgsid.JSON[any]{}) || row.Required.Text() != "null" {
-		t.Fatalf("read %s %s %s", row.Exact.V.Text(), row.Normal.V.Text(), row.Required.Text())
+	if row.Exact.V.String() != exact.String() || row.Normal.V.String() != stored.normal || !row.Required.Equal(pgsid.JSONB[any]{}) || row.Required.String() != "null" {
+		t.Fatalf("read %s %s %s", row.Exact.V.String(), row.Normal.V.String(), row.Required.String())
 	}
 	doc, err := row.Typed.V.Value()
 	if err != nil || doc.Id != 5 || doc.Label != "<a&b>" {
@@ -120,7 +117,7 @@ func TestJSONRoundTrip(t *testing.T) {
 	if object, ok := value.(map[string]any); err != nil || !ok || object["b"] != float64(2) {
 		t.Fatalf("exact decodes as %#v, %v", value, err)
 	}
-	if len(row.List.V) != 3 || row.List.V[0].V.Text() != "[1, 2]" || row.List.V[1].V.Text() != "null" || row.List.V[2].V.Text() != \`"x"\` {
+	if len(row.List.V) != 3 || row.List.V[0].V.String() != "[1, 2]" || row.List.V[1].V.String() != "null" || row.List.V[2].V.String() != \`"x"\` {
 		t.Fatalf("list read as %v", row.List)
 	}
 	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 2}); err != nil {
@@ -131,16 +128,16 @@ func TestJSONRoundTrip(t *testing.T) {
 		t.Fatalf("SQL NULL read as %+v, %v", row, err)
 	}
 	// In a nullable column the null document is a document, not SQL NULL.
-	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 3, Exact: pgsid.NullFromPtr(&pgsid.JSON[any]{}), Normal: pgsid.NullFromPtr(&pgsid.JSON[any]{})}); err != nil {
+	if err := queries.InsertDocument(ctx, InsertDocumentParams{Id: 3, Exact: pgsid.NullFromPtr(&pgsid.JSON[any]{}), Normal: pgsid.NullFromPtr(&pgsid.JSONB[any]{})}); err != nil {
 		t.Fatal(err)
 	}
 	row, err = queries.GetDocument(ctx, GetDocumentParams{Id: pgsid.NullFromPtr(pointer(int32(3)))})
-	if err != nil || !row.Exact.Valid || row.Exact.V.Text() != "null" || !row.Normal.Valid || row.Normal.V != (pgsid.JSON[any]{}) {
+	if err != nil || !row.Exact.Valid || row.Exact.V.String() != "null" || !row.Normal.Valid || !row.Normal.V.IsIdentical(pgsid.JSONB[any]{}) {
 		t.Fatalf("the null document read as %+v, %v", row, err)
 	}
 	// The simple protocol sends the text as written too.
 	var echoed string
-	if err := conn.QueryRow(ctx, "SELECT $1::json::text", pgx.QueryExecModeSimpleProtocol, exact).Scan(&echoed); err != nil || echoed != exact.Text() {
+	if err := conn.QueryRow(ctx, "SELECT $1::json::text", pgx.QueryExecModeSimpleProtocol, exact).Scan(&echoed); err != nil || echoed != exact.String() {
 		t.Fatalf("simple protocol stored %q, %v", echoed, err)
 	}
 }
@@ -150,19 +147,20 @@ func pointer[T any](value T) *T { return &value }
 func TestJSONReads(t *testing.T) {
 	ctx := context.Background()
 	conn := connect(t, ctx)
-	var document pgsid.JSON[any]
+	pgsid.RegisterCodecs(conn.TypeMap())
+	var document pgsid.JSONB[any]
 	if err := conn.QueryRow(ctx, "SELECT NULL::jsonb").Scan(&document); err == nil {
 		t.Fatal("SQL NULL scanned into a document")
 	}
-	// pgx alone reads the null document into a pointer as nil; the package's target keeps it.
-	var nullable *pgsid.JSON[any]
-	if err := conn.QueryRow(ctx, "SELECT NULL::jsonb").Scan(pgsid.NullableJSON(&nullable)); err != nil || nullable != nil {
+	// The null document is a value; SQL NULL is none.
+	var nullable *pgsid.JSONB[any]
+	if err := conn.QueryRow(ctx, "SELECT NULL::jsonb").Scan(&nullable); err != nil || nullable != nil {
 		t.Fatalf("SQL NULL read as %v, %v", nullable, err)
 	}
-	if err := conn.QueryRow(ctx, "SELECT 'null'::jsonb").Scan(pgsid.NullableJSON(&nullable)); err != nil || nullable == nil || *nullable != (pgsid.JSON[any]{}) {
+	if err := conn.QueryRow(ctx, "SELECT 'null'::jsonb").Scan(&nullable); err != nil || nullable == nil || !nullable.IsIdentical(pgsid.JSONB[any]{}) {
 		t.Fatalf("the null document read as %v, %v", nullable, err)
 	}
-	var typed pgsid.JSON[jsonschemas.Doc]
+	var typed pgsid.JSONB[jsonschemas.Doc]
 	if err := conn.QueryRow(ctx, \`SELECT '{"id":"x"}'::jsonb\`).Scan(&typed); err != nil {
 		t.Fatal(err)
 	}
@@ -170,12 +168,12 @@ func TestJSONReads(t *testing.T) {
 		t.Fatal("a document of another shape decoded")
 	}
 	for _, invalid := range []string{"", "{", "[1,]", "1 2"} {
-		if _, err := pgsid.JSONText[any](invalid); err == nil {
+		if _, err := pgsid.ParseJSON[any](utf8, invalid); err == nil {
 			t.Errorf("%q accepted as JSON text", invalid)
 		}
 	}
-	null, err := pgsid.JSONOf[any](nil)
-	if err != nil || null != (pgsid.JSON[any]{}) {
+	null, err := pgsid.NewJSON[any](utf8, nil)
+	if err != nil || !null.IsIdentical(pgsid.JSON[any]{}) {
 		t.Fatalf("nil written as %v, %v", null, err)
 	}
 }

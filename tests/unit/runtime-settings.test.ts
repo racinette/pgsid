@@ -511,9 +511,9 @@ describe("the packages' state", () => {
     // The Go value code's: the infinite values of four types; the patterns of the server's text of
     // a timestamp and of an interval, which nothing changes; the pgx type map that element texts are
     // written through, made on first use; the type a codec tells its targets by; what the evaluator
-    // does for each text search type; the state of the zero xml value; and the time of the last
-    // version 7 uuid, which the server keeps for a session too, so that each is greater than the one
-    // before.
+    // does for each text search type and for json and jsonb; the state of the zero xml value; and the
+    // time of the last version 7 uuid, which the server keeps for a session too, so that each is
+    // greater than the one before.
     expect(
       Object.fromEntries(
         goFiles('go').flatMap((path) => {
@@ -524,6 +524,8 @@ describe("the packages' state", () => {
     ).toEqual({
       'go/date.go': ['DateInfinity', 'DateNegInfinity'],
       'go/interval.go': ['postgresIntervalText', 'IntervalInfinity', 'IntervalNegInfinity'],
+      'go/json.go': ['jsonOnlyType'],
+      'go/jsonb.go': ['jsonbType'],
       'go/range.go': ['textMapOnce', 'textMap'],
       'go/server_encoding.go': ['encodedTargetType'],
       'go/text_search.go': ['tsvectorType', 'tsqueryType'],
@@ -600,6 +602,7 @@ describe("the packages' state", () => {
       'evaluator/langruntime/runtime.ts': ['engineLengthRefusals'],
       'inet.ts': ['payloadOf', 'made'],
       'interval.ts': ['payloadOf', 'made'],
+      'json.ts': ['heldJson', 'heldJsonb', 'makeJson', 'makeJsonb'],
       'line.ts': ['made'],
       'lseg.ts': ['made'],
       'macaddr.ts': ['payloadOf', 'made'],

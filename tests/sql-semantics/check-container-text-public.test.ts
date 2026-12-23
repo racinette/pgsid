@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../support/declared-settings.js'
 import { evaluating } from './check-evaluations.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
@@ -55,67 +55,65 @@ const span = (lower: unknown, upper: unknown, lowerInclusive = true, upperInclus
   lower: lower === null ? null : { value: lower, inclusive: lowerInclusive },
   upper: upper === null ? null : { value: upper, inclusive: upperInclusive },
 })
-type Json = { text: string }
 // Each case sets one column; the others stay NULL, so only that column's CHECK can decide. JSON
-// elements and fields are containers, built once the generated support module is loaded.
+// elements and fields are values of their types.
 const cases = (
-  json: (value: unknown) => Json,
-  jsonText: (text: string) => Json,
-  { money, tsvector, tsquery, xml }: Awaited<ReturnType<typeof publicValueConstructors>>,
-): Partial<Record<(typeof columns)[number], unknown>>[] => [
-  { docs: [tsvector('a b'), tsvector('c')] },
-  { docs: [tsvector('a b c')] },
-  { docs: [tsvector("'a':1 'b':2A"), null] },
-  { queries: [tsquery('a & b')] },
-  { queries: [tsquery('a & (b | c)')] },
-  { grants: ['postgres=r/postgres'] },
-  { grants: ['postgres=r/postgres', '=w/postgres'] },
-  { grants: ['postgres=?/postgres'] },
-  { cashes: [money(150n)] },
-  { cashes: [money(-100n), money(200n)] },
-  { infos: [json({ a: 1 })] },
-  { infos: [json({ b: 1 }), json({ a: 1 })] },
-  { infos: [json('a')] },
-  // A JSON null element is a value, unlike a NULL element, and has no key.
-  { infos: [json(null)] },
-  { infos: [null, json({ a: 1 })] },
-  { infos: [jsonText(' {"b": 1,\n "a": 2} ')] },
-  { infos: [jsonText('{"a": ')] },
-  { raws: [json({ a: [1, 2] })] },
-  { raws: [json(3.5)] },
-  { raws: [json(null)] },
-  { raws: [jsonText('\t{"a": 1, "a": 2}  ')] },
-  { raws: [jsonText('{"a" 1}')] },
-  { places: ['(1,2)'] },
-  { places: ['(0,0)'] },
-  { places: ['(1,'] },
-  { lsns: ['16/B374D848'] },
-  { lsns: ['0/10'] },
-  { lsns: ['x/1'] },
-  { marks: [xml('<a>1</a>')] },
-  { marks: [xml('text <b/>')] },
-  { snaps: ['5:9:6,7'] },
-  { snaps: ['1:1:'] },
-  { snaps: ['9:5:'] },
-  { meta: { doc: tsvector('a b'), cash: money(100n) } },
-  { meta: { doc: tsvector('a b c'), cash: money(100n) } },
-  { meta: { doc: tsvector('a'), cash: money(-100n) } },
-  { metas: [{ info: json({ a: 1 }) }] },
-  { metas: [{ info: json({ b: 1 }) }] },
-  { metas: [{ info: jsonText(' { "a" : null } ') }] },
-  { meta: { doc: tsvector('a'), cash: money(100n), info: jsonText('[1,  2]') } },
-  { metas: [{ cash: money(100n) }] },
-  { span: span('0/10', '0/20') },
-  { span: span('0/10', '2/0') },
-  { span: span('0/20', '0/10') },
-  { span: span('0/10', 'x') },
-  { paths: ['$'] },
-  { paths: [''] },
-  { paths: ['$', '$', '$'] },
-  // The project declares no collation, which like_regex patterns depend on.
-  { paths: ['$.a ? (@ like_regex "(")'] },
-  { paths: ['strict $.a ? (@ like_regex "^b" flag "i")', null] },
-]
+  made: Awaited<ReturnType<typeof publicValueConstructors>>,
+): Partial<Record<(typeof columns)[number], unknown>>[] => {
+  const { json, jsonb, jsonText, jsonbText, money, tsvector, tsquery, xml } = made
+  return [
+    { docs: [tsvector('a b'), tsvector('c')] },
+    { docs: [tsvector('a b c')] },
+    { docs: [tsvector("'a':1 'b':2A"), null] },
+    { queries: [tsquery('a & b')] },
+    { queries: [tsquery('a & (b | c)')] },
+    { grants: ['postgres=r/postgres'] },
+    { grants: ['postgres=r/postgres', '=w/postgres'] },
+    { grants: ['postgres=?/postgres'] },
+    { cashes: [money(150n)] },
+    { cashes: [money(-100n), money(200n)] },
+    { infos: [jsonb({ a: 1 })] },
+    { infos: [jsonb({ b: 1 }), jsonb({ a: 1 })] },
+    { infos: [jsonb('a')] },
+    // A JSON null element is a value, unlike a NULL element, and has no key.
+    { infos: [jsonb(null)] },
+    { infos: [null, jsonb({ a: 1 })] },
+    { infos: [jsonbText(' {"b": 1,\n "a": 2} ')] },
+    { raws: [json({ a: [1, 2] })] },
+    { raws: [json(3.5)] },
+    { raws: [json(null)] },
+    { raws: [jsonText('\t{"a": 1, "a": 2}  ')] },
+    { places: ['(1,2)'] },
+    { places: ['(0,0)'] },
+    { places: ['(1,'] },
+    { lsns: ['16/B374D848'] },
+    { lsns: ['0/10'] },
+    { lsns: ['x/1'] },
+    { marks: [xml('<a>1</a>')] },
+    { marks: [xml('text <b/>')] },
+    { snaps: ['5:9:6,7'] },
+    { snaps: ['1:1:'] },
+    { snaps: ['9:5:'] },
+    { meta: { doc: tsvector('a b'), cash: money(100n) } },
+    { meta: { doc: tsvector('a b c'), cash: money(100n) } },
+    { meta: { doc: tsvector('a'), cash: money(-100n) } },
+    { metas: [{ info: jsonb({ a: 1 }) }] },
+    { metas: [{ info: jsonb({ b: 1 }) }] },
+    { metas: [{ info: jsonbText(' { "a" : null } ') }] },
+    { meta: { doc: tsvector('a'), cash: money(100n), info: jsonbText('[1,  2]') } },
+    { metas: [{ cash: money(100n) }] },
+    { span: span('0/10', '0/20') },
+    { span: span('0/10', '2/0') },
+    { span: span('0/20', '0/10') },
+    { span: span('0/10', 'x') },
+    { paths: ['$'] },
+    { paths: [''] },
+    { paths: ['$', '$', '$'] },
+    // The project declares no collation, which like_regex patterns depend on.
+    { paths: ['$.a ? (@ like_regex "(")'] },
+    { paths: ['strict $.a ? (@ like_regex "^b" flag "i")', null] },
+  ]
+}
 
 let root: string
 let made: Awaited<ReturnType<typeof publicValueConstructors>>
@@ -125,8 +123,6 @@ let support: {
   fromPglite(db: PGlite): {
     queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
   }
-  json(value: unknown): Json
-  jsonText(text: string): Json
 }
 let checks: {
   evaluatePublicNotesChecks(row: object): { constraint: string; result: unknown }[]
@@ -193,7 +189,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let decided = 0
-    for (const [index, change] of cases(support.json, support.jsonText, made).entries()) {
+    for (const [index, change] of cases(made).entries()) {
       const params = { id: index + 1, ...empty, ...change }
       let calls = 0
       const counted = {
@@ -218,7 +214,12 @@ describe('CHECKs on text-valued elements in public containers', () => {
     expect(decided).toBeGreaterThanOrEqual(19)
   })
 
-  it('sends JSON elements and fields only as containers', async () => {
+  it('refuses a text that is no document where its value is made', async () => {
+    await expectRefusedAsServer(db, 'jsonb', made.jsonbText, ['{"a": '])
+    await expectRefusedAsServer(db, 'json', made.jsonText, ['{"a" 1}'])
+  })
+
+  it('sends JSON elements and fields only as values of its type', async () => {
     const text = support.fromPglite(db)
     const empty = Object.fromEntries(columns.map((column) => [column, null]))
     let calls = 0
@@ -230,7 +231,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
     }
     for (const change of [
       { infos: [{ a: 1 }] },
-      { infos: [support.json({ a: 1 }), 'a'] },
+      { infos: [made.jsonb({ a: 1 }), 'a'] },
       { raws: [[1, 2]] },
       { raws: [{ text: '{}' }] },
       { meta: { doc: made.tsvector('a'), cash: made.money(100n), info: { a: 1 } } },
@@ -250,16 +251,16 @@ describe('CHECKs on text-valued elements in public containers', () => {
       ok: true,
       value: false,
     })
-    expect(result({ metas: [{ info: support.json({ a: 1 }) }] }, 'metas_a')).toEqual({
+    expect(result({ metas: [{ info: made.jsonb({ a: 1 }) }] }, 'metas_a')).toEqual({
       ok: true,
       value: true,
     })
-    expect(result({ infos: [support.json(null)] }, 'has_a')).toEqual({ ok: true, value: false })
-    expect(result({ infos: [support.jsonText(' {"a": 1} ')] }, 'has_a')).toEqual({
+    expect(result({ infos: [made.jsonb(null)] }, 'has_a')).toEqual({ ok: true, value: false })
+    expect(result({ infos: [made.jsonbText(' {"a": 1} ')] }, 'has_a')).toEqual({
       ok: true,
       value: true,
     })
-    expect(result({ raws: [support.jsonText(' [ ] ')] }, 'object_raws')).toEqual({
+    expect(result({ raws: [made.jsonText(' [ ] ')] }, 'object_raws')).toEqual({
       ok: true,
       value: false,
     })
@@ -276,7 +277,7 @@ describe('CHECKs on text-valued elements in public containers', () => {
       [{ cashes: [150n] }, 'positive_cashes'],
       [{ cashes: ['1.50'] }, 'positive_cashes'],
       [{ infos: [{ a: 1n }] }, 'has_a'],
-      // A JSON element or field is a container, so a plain value or a look-alike is malformed.
+      // A JSON element or field is a value of its type, so a plain value or a look-alike is malformed.
       [{ infos: [{ a: 1 }] }, 'has_a'],
       [{ raws: [{ text: '{}' }] }, 'object_raws'],
       [{ metas: [{ info: { a: 1 } }] }, 'metas_a'],

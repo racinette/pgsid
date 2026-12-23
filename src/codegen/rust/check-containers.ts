@@ -35,7 +35,7 @@ import {
   type RustStatement,
   type RustType,
 } from './ast.js'
-import { latin1TextExpression } from './checks.js'
+import { documentTypes, latin1TextExpression } from './checks.js'
 import { rustFieldName } from './names.js'
 import {
   rustMessageName,
@@ -249,9 +249,13 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       : rust.call(rust.stdValue('Ok'), call(`array_element_from_${valueFamily}`, converted))
     if (type && base) {
       const rustType = checkRustValueTypeOrNull(type)
+      const documented =
+        rustType && documentTypes.has(rustType)
+          ? call('document_part', rustSettings(), wrapped, rust.borrow(base))
+          : wrapped
       const text = rustType && latin1TextExpression(type, rustType, base)
       if (text)
-        return call('latin1_part', rustSettings(), wrapped, {
+        return call('latin1_part', rustSettings(), documented, {
           kind: 'closure',
           parameters: [],
           body: call('latin1_fault', text),

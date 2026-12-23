@@ -227,15 +227,15 @@ it('matches JSON input grammar, lossless I/O casts, eager literals and lazy runt
     }
     for (const name of Object.keys(invalidLiterals))
       fixtures.push({ name, row: { ...base, bypass: known(true) }, expected: invalid })
-    add(
-      'source',
-      {
-        ...base,
-        source: known('['.repeat(16384) + '0' + ']'.repeat(16384)),
-        expected_source: known('['.repeat(16384) + '0' + ']'.repeat(16384)),
-      },
-      { kind: 'True' },
-    )
+    // A server's stack decides whether it reads a document nested deeper.
+    for (const [depth, expected] of [
+      [500, { kind: 'True' }],
+      [501, { kind: 'Unknown' }],
+      [16384, { kind: 'Unknown' }],
+    ] as const) {
+      const nested = known('['.repeat(depth) + '0' + ']'.repeat(depth))
+      add('source', { ...base, source: nested, expected_source: nested }, expected)
+    }
     await runCheckParity(
       directory,
       'json_input_values',

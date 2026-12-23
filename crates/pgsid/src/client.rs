@@ -15,7 +15,7 @@ use tokio_postgres::{GenericClient, Row, Statement, Transaction};
 
 use super::connection::{known, ConnectError, Known, SettingGap, COLUMNS, QUERY};
 use super::error::QueryError;
-use super::server_encoding::{encoded, HoldsEncoding};
+use super::server_encoding::{carried, CarriesSettings};
 use super::{Collation, Settings};
 
 type BoxError = Box<dyn Error + Sync + Send>;
@@ -370,10 +370,11 @@ impl<C: AsClient> Client<C> {
     }
 
     /// A value read from a row, with this client's server encoding wherever one it is or holds, such
-    /// as a [`Tsvector`](super::Tsvector), carries it. Read from the row alone it has none, and what
-    /// turns on the encoding panics.
-    pub fn encoded<T: HoldsEncoding>(&self, value: T) -> T {
-        encoded(self.settings().server_encoding, value)
+    /// as a [`Tsvector`](super::Tsvector), carries it, and the default collation a
+    /// [`Jsonb`](super::Jsonb) carries. Read from the row alone it has neither, and what turns on them
+    /// panics.
+    pub fn carried<T: CarriesSettings>(&self, value: T) -> T {
+        carried(self.settings(), value)
     }
 
     /// Reads a column of a row, by position or name, looking its type up first where the client's

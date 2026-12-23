@@ -203,10 +203,12 @@ func zoned(microseconds int64, offset int32) *pgsid.Timetz {
 }
 
 func jsonText(text string) *pgsid.JSON[any] {
-	value, err := pgsid.JSONText[any](text)
-	if err != nil {
-		panic(err)
-	}
+	value := pgsid.MustParseJSON[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, text)
+	return &value
+}
+
+func jsonbText(text string) *pgsid.JSONB[any] {
+	value := pgsid.MustParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, text)
 	return &value
 }
 
@@ -306,9 +308,13 @@ func TestColumnInputs(t *testing.T) {
 
 	jsonOk := jsonText(${JSON.stringify('  { "a" : "<>&" }  ')})
 	jsonBad := jsonText(${JSON.stringify('{"a":"other"}')})
-	jsonbOk := jsonText(${JSON.stringify('{"k":"ok"}')})
-	jsonbWrong := jsonText(${JSON.stringify('{"k":"no"}')})
-	jsonbNul := jsonText(${JSON.stringify('{"k":"\\u0000"}')})
+	jsonbOk := jsonbText(${JSON.stringify('{"k":"ok"}')})
+	jsonbWrong := jsonbText(${JSON.stringify('{"k":"no"}')})
+	// A document the server refuses makes no value.
+	var nul *pgsid.SQLError
+	if _, err := pgsid.ParseJSONB[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, ${JSON.stringify('{"k":"\\u0000"}')}); !errors.As(err, &nul) || nul.SQLState() != "22P05" {
+		t.Errorf("a jsonb of a zero character gave %v", err)
+	}
 
 	irOk := pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Exclusive(int32(5)))
 	irBad := pgsid.RangeOf(pgsid.Inclusive(int32(0)), pgsid.Exclusive(int32(5)))
@@ -429,8 +435,6 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jsonbOk)}) }},
 		{"jsonb violating", "INSERT INTO shapes (jb) VALUES ($1)", jsonbWrong,
 			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jsonbWrong)}) }},
-		{"jsonb nul escape", "INSERT INTO shapes (jb) VALUES ($1)", jsonbNul,
-			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: pgsid.NullFromPtr(jsonbNul)}) }},
 		{"int4range valid", "INSERT INTO shapes (ir) VALUES ($1)", &irOk,
 			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: pgsid.NullFromPtr(&irOk)}) }},
 		{"int4range violating", "INSERT INTO shapes (ir) VALUES ($1)", &irBad,

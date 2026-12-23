@@ -8,7 +8,7 @@ use bytes::{BufMut, BytesMut};
 use postgres_types::{to_sql_checked, Format, FromSql, IsNull, Kind, ToSql, Type};
 
 use super::evaluator::{checkruntime as runtime, pg_catalog as operations};
-use super::server_encoding::{of_settings, HoldsEncoding};
+use super::server_encoding::{carry, of_settings, CarriesSettings};
 use super::settings::XmlOption;
 use super::temporal::accepts_base;
 use super::wrap::encoding_argument;
@@ -160,9 +160,9 @@ pub(crate) fn as_text(ty: &Type) -> Option<Type> {
     }
 }
 
-impl HoldsEncoding for Xml {
-    fn set_encoding(&mut self, encoding: ServerEncoding) {
-        self.encoding.get_or_insert(encoding);
+impl CarriesSettings for Xml {
+    fn carry_settings(&mut self, settings: &Settings) {
+        carry(&mut self.encoding, settings);
     }
 }
 

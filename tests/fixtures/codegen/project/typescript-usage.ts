@@ -33,7 +33,7 @@ if (payload.ok) expectType<EventPayload>(payload.value)
 else expectType<Error>(payload.error)
 const actor = event.actor?.value()
 if (actor?.ok) expectType<EventPayloadActor>(actor.value)
-expectType<string>(event.payload.text)
+expectType<string>(event.payload.toString())
 
 // A query returns its rows or the error that stopped it, and throws only for an argument of the
 // wrong shape.

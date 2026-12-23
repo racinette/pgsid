@@ -66,13 +66,18 @@ pub fn json_from_text(input: TextValue) -> JsonValue {
         return JsonValue::Null;
     };
     if let TextValue::Value(value) = input {
-        let parsed = make_json_value(value.as_str());
-        if let JsonValue::Unknown = parsed {
-            return JsonValue::Error(make_sql_error_message(JSON_INVALID_TEXT, "invalid input syntax for type json"));
-        }; if let JsonValue::Unimplemented = parsed {
+        let syntax = json_syntax_scan(value.as_str());
+        if json_syntax_within_stack(syntax.max_depth) == false {
+            return JsonValue::Unknown;
+        };
+        if syntax.valid == false {
             return JsonValue::Error(make_sql_error_message(JSON_INVALID_TEXT, "invalid input syntax for type json"));
         };
-        return parsed;
+        return JsonValue::Value(JsonPayload {
+            source: value,
+            kind: syntax.kind,
+            depth: syntax.max_depth,
+        });
     };
     json_unresolved(unresolved_flavor)
 }

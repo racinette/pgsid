@@ -1,4 +1,5 @@
-import { typescriptQueryableModule, typescriptValuesModule } from '../runtime-package.js'
+import ts from 'typescript'
+import { typescriptValuesModule } from '../runtime-package.js'
 import { factory, printNode } from '../ast.js'
 import { generatedHeaderLine } from '../../generated-header.js'
 import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
@@ -39,6 +40,7 @@ export type TypescriptScalarCodec =
   | 'Bytea'
   | 'Uuid'
   | 'Json'
+  | 'Jsonb'
   | 'Date'
   | 'Timestamp'
   | 'Timestamptz'
@@ -78,7 +80,8 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Text: 'string',
   Bytea: 'globalThis.Uint8Array',
   Uuid: '_PgsidPg.Uuid',
-  Json: '_PgsidJson<_PgsidJsonValue>',
+  Json: '_PgsidPg.Json',
+  Jsonb: '_PgsidPg.Jsonb',
   Date: '_PgsidPg.Date',
   Timestamp: '_PgsidPg.Timestamp',
   Timestamptz: '_PgsidPg.Timestamptz',
@@ -104,60 +107,51 @@ export const typescriptScalarTypes: Readonly<Record<TypescriptScalarCodec, strin
   Xml: '_PgsidPg.Xml',
 }
 
-// The value types generated declarations name are the runtime package's, imported under names that
-// start with an underscore, which no name of a table, enum or domain does: the JSON value, the
-// JSON container, which keeps the server's text and parses it on demand, and the namespace of the
-// value types' module. They are imported for their types alone, so that they load nothing.
+// The value types generated declarations name are the runtime package's, through the namespace of their
+// module, whose name starts with an underscore, which no name of a table, enum or domain does. It is
+// imported for its types alone, so that it loads nothing.
 const valuesNamespace = '_PgsidPg'
-const helperTypes = [
-  { local: '_PgsidJsonValue', name: 'PgsidJsonValue' },
-  { local: '_PgsidJson', name: 'PgsidJson' },
-] as const
 
-// The imports of the helper types a printed module names, which go after the header the module
-// opens with, or first in source without one.
-export const withTypescriptJsonValue = (source: string): string => {
-  const names = (local: string) => new RegExp(`\\b${local}\\b`, 'u').test(source)
-  const used = helperTypes.filter(({ local }) => names(local))
-  const imported = [
-    ...(names(valuesNamespace)
-      ? [
-          {
-            module: typescriptValuesModule,
-            bindings: factory.createNamespaceImport(factory.createIdentifier(valuesNamespace)),
-          },
-        ]
-      : []),
-    ...(used.length
-      ? [
-          {
-            module: typescriptQueryableModule,
-            bindings: factory.createNamedImports(
-              used.map((type) =>
-                factory.createImportSpecifier(
-                  false,
-                  factory.createIdentifier(type.name),
-                  factory.createIdentifier(type.local),
-                ),
-              ),
-            ),
-          },
-        ]
-      : []),
-  ]
-  if (!imported.length) return source
-  const imports = imported
-    .map(
-      ({ module, bindings }) =>
-        `${printNode(
-          factory.createImportDeclaration(
-            undefined,
-            factory.createImportClause(true, undefined, bindings),
-            factory.createStringLiteral(module),
-          ),
-        )}\n`,
-    )
-    .join('')
+// The name a json or jsonb scalar's class is written by, or null for any other codec.
+export const typescriptJsonClass = (codec: TypescriptCodec | null): 'Json' | 'Jsonb' | null =>
+  codec?.kind === 'scalar' && (codec.name === 'Json' || codec.name === 'Jsonb') ? codec.name : null
+
+// The class of json or jsonb over a schema's type.
+export const typescriptJsonContainer = (
+  name: 'Json' | 'Jsonb',
+  type: ts.TypeNode,
+): ts.TypeReferenceNode =>
+  factory.createTypeReferenceNode(
+    factory.createQualifiedName(factory.createIdentifier(valuesNamespace), name),
+    [type],
+  )
+
+// Whether a type is one of the two, and the name of its class.
+export const typescriptJsonContainerClass = (type: ts.TypeNode): 'Json' | 'Jsonb' | null =>
+  ts.isTypeReferenceNode(type) &&
+  ts.isQualifiedName(type.typeName) &&
+  ts.isIdentifier(type.typeName.left) &&
+  type.typeName.left.text === valuesNamespace &&
+  (type.typeName.right.text === 'Json' || type.typeName.right.text === 'Jsonb') &&
+  type.typeArguments?.length === 1
+    ? type.typeName.right.text
+    : null
+
+// The import of the value types a printed module names, which goes after the header the module opens
+// with, or first in source without one.
+export const withTypescriptValueTypes = (source: string): string => {
+  if (!new RegExp(`\\b${valuesNamespace}\\b`, 'u').test(source)) return source
+  const imports = `${printNode(
+    factory.createImportDeclaration(
+      undefined,
+      factory.createImportClause(
+        true,
+        undefined,
+        factory.createNamespaceImport(factory.createIdentifier(valuesNamespace)),
+      ),
+      factory.createStringLiteral(typescriptValuesModule),
+    ),
+  )}\n`
   const header = `${generatedHeaderLine('typescript')}\n`
   return source.startsWith(header)
     ? `${header}${imports}${source.slice(header.length)}`
@@ -179,7 +173,7 @@ const builtinCodecs: Readonly<Record<string, TypescriptScalarCodec>> = {
   bytea: 'Bytea',
   uuid: 'Uuid',
   json: 'Json',
-  jsonb: 'Json',
+  jsonb: 'Jsonb',
   date: 'Date',
   timestamp: 'Timestamp',
   'timestamp without time zone': 'Timestamp',
@@ -275,15 +269,15 @@ const publicCheckTypes = new Set([
   'tsvector',
   'tsquery',
   'xml',
-  // Types whose public value is the server's text (JSON values as their JSON text): their CHECK
-  // inputs read that text through the type's own input function.
+  'json',
+  'jsonb',
+  // Types whose public value is the server's text: their CHECK inputs read that text through the
+  // type's own input function.
   'aclitem',
   'pg_lsn',
   'tid',
   'pg_snapshot',
   'txid_snapshot',
-  'json',
-  'jsonb',
   'jsonpath',
   'int2vector',
   'oidvector',
@@ -476,7 +470,6 @@ export type ParameterInputReading =
   | { readonly kind: 'date' }
   | { readonly kind: 'timestamp'; readonly type: 'timestamp' | 'timestamptz' }
   | { readonly kind: 'circle' }
-  | { readonly kind: 'json'; readonly binary: boolean }
   | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'undecided' }
 
@@ -524,8 +517,9 @@ const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = 
   timestamp_in: { kind: 'timestamp', type: 'timestamp' },
   timestamptz_in: { kind: 'timestamp', type: 'timestamptz' },
   circle_in: { kind: 'circle' },
-  json_in: { kind: 'json', binary: false },
-  jsonb_in: { kind: 'json', binary: true },
+  // A document is made by its constructor, or is one the server sent.
+  json_in: { kind: 'accepts' },
+  jsonb_in: { kind: 'accepts' },
 }
 
 export function parameterInputReading(

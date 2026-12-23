@@ -16,8 +16,8 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GetEventRow {
     pub id: crate::db::public::EventId,
-    pub payload: ::pgsid::Json,
-    pub actor: ::core::option::Option<::pgsid::Json>,
+    pub payload: ::pgsid::Jsonb,
+    pub actor: ::core::option::Option<::pgsid::Jsonb>,
     pub state: crate::db::public::EventState,
     pub created_at: ::pgsid::Timestamptz,
     pub accounts: GetEventAccounts,
@@ -34,14 +34,14 @@ pub enum GetEventAccounts {
 }
 
 impl GetEventRow {
-    /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
+    /// Reads a row of the query, by position, its values with what they carry of the client's settings.
+    pub fn from_row(client: &::pgsid::Client<impl ::pgsid::AsClient>, row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
         let column5: ::core::option::Option<i64> = row.try_get(5)?;
         let column6: ::core::option::Option<::std::string::String> = row.try_get(6)?;
         ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
-            payload: row.try_get(1)?,
-            actor: row.try_get(2)?,
+            payload: client.carried(row.try_get(1)?),
+            actor: client.carried(row.try_get(2)?),
             state: row.try_get(3)?,
             created_at: row.try_get(4)?,
             accounts: match (column5, column6) {
@@ -61,7 +61,7 @@ impl GetEventRow {
 
 /// Runs GetEvent and reads its first row, if it returns one.
 pub async fn get_event(client: &::pgsid::Client<impl ::pgsid::AsClient>, params: &GetEventParams) -> ::core::result::Result<::core::option::Option<GetEventRow>, ::pgsid::QueryError> {
-    client.query(GET_EVENT_SQL, &[&params.id]).await?.first().map(GetEventRow::from_row).transpose()
+    client.query(GET_EVENT_SQL, &[&params.id]).await?.first().map(|row| GetEventRow::from_row(client, row)).transpose()
 }
 
 /// The SQL of UpdateEvent.
@@ -70,7 +70,7 @@ pub const UPDATE_EVENT_SQL: &str = "UPDATE public.events\nSET payload = $1, note
 /// The parameters of UpdateEvent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpdateEventParams {
-    pub payload: ::pgsid::Json,
+    pub payload: ::pgsid::Jsonb,
     pub note: ::core::option::Option<::std::string::String>,
     pub id: ::core::option::Option<i64>,
 }
@@ -79,17 +79,17 @@ pub struct UpdateEventParams {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpdateEventRow {
     pub id: crate::db::public::EventId,
-    pub payload: ::pgsid::Json,
+    pub payload: ::pgsid::Jsonb,
     pub score: ::core::option::Option<::std::string::String>,
     pub note: ::core::option::Option<::std::string::String>,
 }
 
 impl UpdateEventRow {
-    /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
+    /// Reads a row of the query, by position, its values with what they carry of the client's settings.
+    pub fn from_row(client: &::pgsid::Client<impl ::pgsid::AsClient>, row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
         ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
-            payload: row.try_get(1)?,
+            payload: client.carried(row.try_get(1)?),
             score: row.try_get(2)?,
             note: row.try_get(3)?,
         })
@@ -106,7 +106,7 @@ pub async fn update_event(client: &::pgsid::Client<impl ::pgsid::AsClient>, para
         note: ::pgsid::CheckValue::from(params.note.clone()),
         ..::core::default::Default::default()
     }.validate_written(client.settings(), &::pgsid::filled_when(&["id", "state", "created_at"], &[]), &["id", "default_id", "account_id", "state", "states", "audit", "metadata", "created_at"]).map_err(::pgsid::QueryError::Check))?;
-    client.query(UPDATE_EVENT_SQL, &[&params.payload, &params.note, &params.id]).await?.first().map(UpdateEventRow::from_row).transpose()
+    client.query(UPDATE_EVENT_SQL, &[&params.payload, &params.note, &params.id]).await?.first().map(|row| UpdateEventRow::from_row(client, row)).transpose()
 }
 
 /// The SQL of DeleteFinishedEvents.
@@ -130,16 +130,16 @@ pub const LIST_EVENTS_SQL: &str = "WITH selected AS (SELECT id, payload, note FR
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListEventsRow {
     pub id: crate::db::public::EventId,
-    pub payload: ::pgsid::Json,
+    pub payload: ::pgsid::Jsonb,
     pub note: ::core::option::Option<::std::string::String>,
 }
 
 impl ListEventsRow {
-    /// Reads a row of the query, by position.
-    pub fn from_row(row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
+    /// Reads a row of the query, by position, its values with what they carry of the client's settings.
+    pub fn from_row(client: &::pgsid::Client<impl ::pgsid::AsClient>, row: &tokio_postgres::Row) -> ::core::result::Result<Self, ::pgsid::QueryError> {
         ::core::result::Result::Ok(Self {
             id: row.try_get(0)?,
-            payload: row.try_get(1)?,
+            payload: client.carried(row.try_get(1)?),
             note: row.try_get(2)?,
         })
     }
@@ -147,7 +147,7 @@ impl ListEventsRow {
 
 /// Runs ListEvents and reads its rows.
 pub async fn list_events(client: &::pgsid::Client<impl ::pgsid::AsClient>) -> ::core::result::Result<::std::vec::Vec<ListEventsRow>, ::pgsid::QueryError> {
-    client.query(LIST_EVENTS_SQL, &[]).await?.iter().map(ListEventsRow::from_row).collect()
+    client.query(LIST_EVENTS_SQL, &[]).await?.iter().map(|row| ListEventsRow::from_row(client, row)).collect()
 }
 
 /// The SQL of RenameEvent.

@@ -10,7 +10,7 @@ const StateReady State = "ready"
 const StateDone State = "done"
 
 type Profile struct {
-	Id      pgsid.Null[int64]           `db:"id"`
-	Label   pgsid.Null[string]          `db:"label"`
-	Payload pgsid.Null[pgsid.JSON[any]] `db:"payload"`
+	Id      pgsid.Null[int64]            `db:"id"`
+	Label   pgsid.Null[string]           `db:"label"`
+	Payload pgsid.Null[pgsid.JSONB[any]] `db:"payload"`
 }

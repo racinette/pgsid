@@ -55,7 +55,7 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
 // all is a malformed input. Converters are fixed per family; the ones a check file uses are
 // emitted with it.
-type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings' | 'json'
+type GoPublicPackage = 'time' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings'
 // `values` names the value package's types a converter's source names, which the package must
 // then declare.
 const converters: Record<
@@ -128,37 +128,6 @@ func checkPublicContainer[P, R any](field checkOptional[P], convert func(P) (R, 
   if field.null { return checkOptional[R]{set: true, null: true}, checkReadNote{}, true }
   value, note, ok := convert(field.value)
   return checkKnownValue(value), note, ok
-}`,
-  },
-  checkPublicJsonText: {
-    dependencies: [],
-    packages: ['json', 'pgtype'],
-    source: `// Top-level json/jsonb uses pgx's preferred text format, where pgtype.TextValuer (such as
-// pgsid.JSON) sends its raw text verbatim. Inside a binary container (an array, a composite) a
-// value lies in a null wrapper, which sends a document's text as written; string, []byte and
-// json.RawMessage go verbatim too, and every other value through encoding/json.Marshal.
-func checkPublicJsonText(value any, binary bool) (string, bool) {
-  if !binary {
-    if raw, ok := value.(string); ok { return raw, true }
-    if textValuer, ok := value.(pgtype.TextValuer); ok {
-      text, err := textValuer.TextValue()
-      if err != nil || !text.Valid { return "", false }
-      return text.String, true
-    }
-  } else if document, ok := value.(interface{ Text() string }); ok {
-    return document.Text(), true
-  }
-  switch raw := value.(type) {
-  case string:
-    return raw, true
-  case []byte:
-    return string(raw), true
-  case json.RawMessage:
-    return string(raw), true
-  }
-  encoded, err := json.Marshal(value)
-  if err != nil { return "", false }
-  return string(encoded), true
 }`,
   },
   checkPublicTextValue: {
@@ -287,6 +256,29 @@ func checkPublicTsquery(value pgsid.Tsquery, settings pgsid.Settings) (checkrunt
   return read, checkReadNote{message: message}, true
 }`,
   },
+  checkPublicJson: {
+    values: ['AnyJSON', 'InputJSON', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// A document is sent as its text, which is converted as a text search value's is and is not parsed
+// again. The server's stack decides whether it reads one nested deep.
+func checkPublicJson(value pgsid.AnyJSON, settings pgsid.Settings) (checkruntime.JsonValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  read := pgsid.InputJSON(text, value)
+  if read.Kind == checkruntime.JsonValueUnknown && message == "" { message = checkServerStack }
+  return read, checkReadNote{message: message}, true
+}`,
+  },
+  checkPublicJsonb: {
+    values: ['AnyJSONB', 'InputJSONB', 'ValueSettings'],
+    dependencies: ['checkPublicTextValue'],
+    source: `// As checkPublicJson reads a json value.
+func checkPublicJsonb(value pgsid.AnyJSONB, settings pgsid.Settings) (checkruntime.JsonbValue, checkReadNote, bool) {
+  text, message := checkPublicTextValue(value.String(), pgsid.ValueSettings(settings, value))
+  read := pgsid.InputJSONB(text, value)
+  if read.Kind == checkruntime.JsonbValueUnknown && message == "" { message = checkServerStack }
+  return read, checkReadNote{message: message}, true
+}`,
+  },
   checkPublicXml: {
     values: ['XML', 'InputXML', 'ValueSettings'],
     dependencies: ['checkPublicTextValue'],
@@ -405,9 +397,8 @@ func checkPublicAs[T any](cell any) (T, bool) {
   value, ok := cell.(T)
   return value, ok
 }
-// The text of a value sent as text: a string type, or a JSON document's text.
+// The text of a value sent as text.
 func checkPublicString(cell any) (string, bool) {
-  if document, ok := cell.(interface{ Text() string }); ok { return document.Text(), true }
   native := reflect.ValueOf(cell)
   if native.Kind() != reflect.String { return "", false }
   return native.String(), true
@@ -717,8 +708,6 @@ export function goCheckBaseOid(
 // The type a family's text input reads, as the shared evaluator names it; the OID alias types
 // differ only by the name their input resolves.
 const familyTypes: Readonly<Record<string, string>> = {
-  JsonValue: 'pg_catalog."json"',
-  JsonbValue: 'pg_catalog.jsonb',
   AclitemValue: 'pg_catalog.aclitem',
   PgLsnValue: 'pg_catalog.pg_lsn',
   TidValue: 'pg_catalog.tid',
@@ -779,6 +768,18 @@ const ownTypeFamilies: Readonly<
     }
   >
 > = {
+  JsonValue: {
+    type: { package: 'pgsid', name: 'JSON' },
+    input: { callable: 'json_from_text', args: [] },
+  },
+  JsonbValue: {
+    type: { package: 'pgsid', name: 'JSONB' },
+    input: {
+      callable: 'jsonb_from_text_context',
+      args: [{ setting: 'server_utf8' }],
+      module: 'runtime',
+    },
+  },
   DateValue: { type: { package: 'pgsid', name: 'Date' }, input: null },
   TimestampValue: { type: { package: 'pgsid', name: 'Timestamp' }, input: null },
   TimestamptzValue: { type: { package: 'pgsid', name: 'Timestamptz' }, input: null },
@@ -880,13 +881,15 @@ const sharedValueTypes: Readonly<Record<number, string>> = {
 
 // Whether a Go type is the one named, as pgsid writes it or a type mapping spells it.
 const isGoType = (type: GoExpression, named: { package: 'pgsid' | null; name: string }): boolean =>
-  named.package === null
-    ? (type.kind === 'parsed' && type.value.trim() === named.name) ||
-      (type.kind === 'ident' && type.name === named.name)
-    : type.kind === 'selector' &&
-      type.left.kind === 'ident' &&
-      type.left.name === named.package &&
-      type.name === named.name
+  type.kind === 'index'
+    ? isGoType(type.left, named)
+    : named.package === null
+      ? (type.kind === 'parsed' && type.value.trim() === named.name) ||
+        (type.kind === 'ident' && type.name === named.name)
+      : type.kind === 'selector' &&
+        type.left.kind === 'ident' &&
+        type.left.name === named.package &&
+        type.name === named.name
 
 // Whether the values of a family come in a Go type other than the one its converter is written
 // for, as a type mapping makes them.
@@ -1012,55 +1015,6 @@ export function goCheckPublicConversion(
     read: (value: GoExpression) => GoExpression,
     call: TextInput,
   ): GoCheckPublicConversion => goCheckTextConversion(runtimeType, goBase, read, call)
-  // JSON and JSONB values are marshaled by pgx via encoding/json.Marshal (unless string/[]byte/RawMessage),
-  // failing locally before sending if marshaling fails.
-  const jsonText = (call: TextInput): GoCheckPublicConversion => ({
-    convert: {
-      kind: 'function-literal',
-      parameters: [{ names: ['value'], type: goBase }],
-      results: [
-        { type: go.selector(go.ident('checkruntime'), runtimeType) },
-        { type: go.ident('checkReadNote') },
-        { type: go.ident('bool') },
-      ],
-      body: [
-        go.assign(
-          [go.ident('raw'), go.ident('ok')],
-          [go.call(go.ident('checkPublicJsonText'), [go.ident('value'), go.ident('false')])],
-        ),
-        go.if(go.not(go.ident('ok')), [
-          go.return(
-            go.composite(go.selector(go.ident('checkruntime'), runtimeType)),
-            go.composite(go.ident('checkReadNote')),
-            go.ident('false'),
-          ),
-        ]),
-        go.assign(
-          [go.ident('text'), go.ident('message')],
-          [go.call(go.ident('checkPublicTextValue'), [go.ident('raw'), goSettings()])],
-        ),
-        go.return(
-          go.call(
-            go.selector(
-              go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
-              goCallable(call.callable),
-            ),
-            [go.ident('text'), ...textInputArguments(call)],
-          ),
-          go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
-          go.ident('true'),
-        ),
-      ],
-    },
-    malformable: true,
-    message: true,
-    converters: ['checkPublicJsonText', 'checkPublicTextValue'],
-    packages: [
-      ...(call.module === 'operations' ? (['operations'] as const) : []),
-      'json',
-      'pgtype',
-    ],
-  })
   const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
   // A value of a mapped type is sent as pgx encodes that type. pgx sends a Go string as text, which
   // the type's input reads; how it sends any other type depends on the codecs the application
@@ -1146,8 +1100,12 @@ export function goCheckPublicConversion(
       return named('checkPublicNumeric')
     case 'TsvectorValue':
     case 'TsqueryValue':
+    case 'JsonValue':
+    case 'JsonbValue':
     case 'XmlValue': {
       const converter = {
+        JsonValue: 'checkPublicJson',
+        JsonbValue: 'checkPublicJsonb',
         TsvectorValue: 'checkPublicTsvector',
         TsqueryValue: 'checkPublicTsquery',
         XmlValue: 'checkPublicXml',
@@ -1190,9 +1148,6 @@ export function goCheckPublicConversion(
         converters: ['checkPublicInternalChar'],
         packages: [],
       }
-    case 'JsonValue':
-    case 'JsonbValue':
-      return jsonText(checkRustTextInput(baseType!)!)
     case 'JsonpathValue':
       return text(asString, checkRustJsonpathTextInput())
   }

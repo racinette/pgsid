@@ -4,7 +4,7 @@ import type { Result } from '../../packages/runtime/src/queryable.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
 
 export type PublicNumeric = { toString(): string }
-export type PublicJson = { readonly text: string; value(): unknown }
+export type PublicJson = { toString(): string; value(): unknown }
 export type PublicUuid = { toString(): string }
 export type PublicDate = { toString(): string }
 export type PublicTimestamp = { toString(): string }
@@ -43,7 +43,7 @@ export function withValues(
 // with the error the server's input raises.
 export async function expectRefusedAsServer(
   pg: { query(sql: string, parameters: unknown[]): Promise<unknown> },
-  type: 'tsvector' | 'tsquery',
+  type: 'tsvector' | 'tsquery' | 'json' | 'jsonb',
   make: (text: string) => unknown,
   texts: readonly string[],
 ): Promise<void> {
@@ -63,12 +63,15 @@ export async function expectRefusedAsServer(
 
 // The constructors of the public values that are not plain data: numerics, uuids, dates, times,
 // timestamps, intervals, network addresses, money amounts, bit strings, geometric, text search and
-// xml values and JSON containers, from the runtime package generated code imports, for suites that call the generated
-// CHECK API without building a project.
+// xml, json and jsonb values, from the runtime package generated code imports, for suites that call
+// the generated CHECK API without building a project.
 export async function publicValueConstructors(): Promise<{
   numeric(value: string | bigint): PublicNumeric
+  // Of a JavaScript value and of a text, for a server whose encoding is UTF8.
   json(value: unknown): PublicJson
+  jsonb(value: unknown): PublicJson
   jsonText(text: string): PublicJson
+  jsonbText(text: string): PublicJson
   uuid(text: string): PublicUuid
   date(text: string): PublicDate
   time(microseconds: bigint): PublicTime
@@ -109,10 +112,11 @@ export async function publicValueConstructors(): Promise<{
   const generated = (await import(typescriptRuntimeModule('pg/numeric'))) as {
     numeric(value: string | bigint): Result<PublicNumeric, unknown>
   }
-  const { json, jsonText } = (await import(typescriptRuntimeModule('queryable'))) as {
-    json(value: unknown): PublicJson
-    jsonText(text: string): PublicJson
-  }
+  type Document = (settings: object, value: unknown) => Result<PublicJson, unknown>
+  const documents = (await import(typescriptRuntimeModule('pg/json'))) as Record<
+    'json' | 'jsonb' | 'parseJson' | 'parseJsonb',
+    Document
+  >
   const { uuid } = (await import(typescriptRuntimeModule('pg/uuid'))) as {
     uuid(text: string): Result<PublicUuid, unknown>
   }
@@ -197,8 +201,10 @@ export async function publicValueConstructors(): Promise<{
   // defect of the suite rather than an outcome it asserts.
   return {
     numeric: (value) => must(generated.numeric(value)),
-    json,
-    jsonText,
+    json: (value) => must(documents.json(utf8, value)),
+    jsonb: (value) => must(documents.jsonb(utf8, value)),
+    jsonText: (text) => must(documents.parseJson(utf8, text)),
+    jsonbText: (text) => must(documents.parseJsonb(utf8, text)),
     uuid: (text) => must(uuid(text)),
     date: (text) => must(parseDate(text)),
     time: (microseconds) => must(timeFromMicroseconds(microseconds)),

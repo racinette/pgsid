@@ -12,8 +12,8 @@ import (
 const InsertManySQL = "INSERT INTO items (payload) VALUES ($1), ($2);"
 
 type InsertManyParams struct {
-	First  pgsid.JSON[jsonschemas.Event] `db:"first"`
-	Second pgsid.JSON[jsonschemas.Event] `db:"second"`
+	First  pgsid.JSONB[jsonschemas.Event] `db:"first"`
+	Second pgsid.JSONB[jsonschemas.Event] `db:"second"`
 }
 
 func (q *Queries) InsertMany(ctx context.Context, params InsertManyParams) error {

@@ -153,7 +153,8 @@ export const familyParts: readonly FamilyPart[] = [
     'json',
     ['json', 'jsonb'],
     `JsonPayload JsonbPayload JsonbNode JsonbValue JsonbKnowledge JsonValue make_json_value
-     json_from_text jsonb_from_text_context jsonb_to_text sql__pg_catalog__jsonb_eq__tfah`,
+     json_from_text json_sent_value jsonb_from_text_context jsonb_from_output_text jsonb_to_text
+     jsonb_text_context jsonb_sent_value jsonb_key_text sql__pg_catalog__jsonb_eq__tfah`,
   ),
   whole(
     'money',

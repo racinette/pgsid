@@ -22,7 +22,7 @@ import type { DepCatalog, NullabilityCatalog, SubtreeEvaluationCatalog } from '.
 import {
   bindBinaryExpressionFunction,
   bindExpressionFunction,
-  holdsPayload,
+  exchangesPayload,
   type ExpressionFunctionBindings,
 } from './query/expression-functions.js'
 import {
@@ -262,10 +262,9 @@ const analyzeQuery = async (
     const names = options.catalog as QueryAnalysisCatalog & SubtreeEvaluationCatalog
     const { stmt } = query.definition
     const text = await bindExpressionFunction(stmt, parameterTypes, description, names)
-    const types = new Map((description.types ?? []).map((type) => [type.oid, type]))
     expressionBindings = {
       text,
-      payload: [...types.values()].some((type) => holdsPayload(type, types))
+      payload: exchangesPayload(description.types ?? [])
         ? await bindExpressionFunction(stmt, parameterTypes, description, names, true)
         : text,
       binary: await bindBinaryExpressionFunction(stmt, description, names),

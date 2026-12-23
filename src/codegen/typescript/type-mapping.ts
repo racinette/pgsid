@@ -5,7 +5,12 @@ import { factory, intersectionType, parseType, nullableType, unionType } from '.
 import { typescriptTypeFromJsonSchema } from './json-schema.js'
 import type { TypescriptJsonSchemaTypes } from './json-schema-types.js'
 import { arrayDimensionsMapping, assertArrayDimensions } from '../shared/array-dimensions.js'
-import { typescriptCodec, typescriptCodecType } from './sql/codecs.js'
+import {
+  typescriptCodec,
+  typescriptCodecType,
+  typescriptJsonClass,
+  typescriptJsonContainer,
+} from './sql/codecs.js'
 import { splitQualifiedName } from '../../catalog/qualified-name.js'
 
 export interface TypescriptTypeContext {
@@ -58,15 +63,9 @@ export function resolveTypescriptColumnType(
       const type =
         context?.jsonSchemaReference?.(typeName(mapping.jsonSchema)) ??
         typescriptTypeFromJsonSchema(schemas[mapping.jsonSchema]!)
-      // A json or jsonb column is a container of its schema's type.
-      const codec = typescriptCodec(column.typeName, catalog)
-      return {
-        type:
-          codec.kind === 'scalar' && codec.name === 'Json'
-            ? factory.createTypeReferenceNode('_PgsidJson', [type])
-            : type,
-        imports: [],
-      }
+      // A json or jsonb column holds a document of its schema's type.
+      const container = typescriptJsonClass(typescriptCodec(column.typeName, catalog))
+      return { type: container ? typescriptJsonContainer(container, type) : type, imports: [] }
     }
   }
   return resolveTypescriptPgType(column.typeName, config, catalog, column.typeOid, context)

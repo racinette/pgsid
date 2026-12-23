@@ -36,6 +36,18 @@ const generatedHeaderStatement = (): ts.Statement =>
     true,
   )
 
+// The statements of a source text, without their places in it, so that they print among others.
+export const synthesizedStatements = (source: string): ts.Statement[] => {
+  if (!source) return []
+  const parsed = ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
+  const synthesize = (node: ts.Node): void => {
+    ts.forEachChild(node, synthesize)
+    ts.setTextRange(node, { pos: -1, end: -1 })
+  }
+  for (const statement of parsed.statements) synthesize(statement)
+  return [...parsed.statements]
+}
+
 export const parseType = (source: string): ts.TypeNode => {
   const file = ts.createSourceFile(
     'configured-type.ts',

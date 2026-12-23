@@ -85,6 +85,7 @@ import {
   identifier,
   printFile,
   printUsedFile,
+  synthesizedStatements,
 } from '../ast.js'
 import { renderTypescriptEvaluations } from '../evaluator.js'
 import { checksSettingReaders, withSettingsParameter } from '../setting-parameter.js'
@@ -101,7 +102,7 @@ function publicTextInput(type: string, operand: EvalExpression): EvalExpression 
 function readPublicText(
   expression: EvalBoolExpression,
   columns: ReadonlySet<string>,
-  read: Map<string, 'text' | 'json'>,
+  read: Set<string>,
 ): EvalBoolExpression {
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(visit)
@@ -118,7 +119,7 @@ function readPublicText(
     ) {
       const parsed = publicTextInput(type, { kind: 'input', type: 'pg_catalog.text', name })
       if (parsed) {
-        read.set(name, 'text')
+        read.add(name)
         return parsed
       }
     }
@@ -287,7 +288,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
   if (!groups.length) return { checks: '', rust: null, rustFiles: null, undecidedColumns: [] }
-  const publicText = new Map<(typeof groups)[number], Map<string, 'text' | 'json'>>()
+  const publicText = new Map<(typeof groups)[number], Set<string>>()
   const groupColumns = (group: (typeof groups)[number]): ReadonlySet<string> =>
     new Set(
       group.kind === 'table'
@@ -357,7 +358,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ? (plan.verdictExpression ?? plan.expression)
               : plan.expression,
             groupColumns(group),
-            publicText.get(group) ?? publicText.set(group, new Map()).get(group)!,
+            publicText.get(group) ?? publicText.set(group, new Set()).get(group)!,
           ),
         ),
         ...(hasRuntimePlanning(plan)
@@ -457,6 +458,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     CircleValue: 'checkRustCircle',
     TsvectorValue: 'checkRustTsvector',
     TsqueryValue: 'checkRustTsquery',
+    JsonValue: 'checkRustJson',
+    JsonbValue: 'checkRustJsonb',
     BitValue: 'checkRustBit',
     UuidValue: 'checkRustUuid',
     ByteaValue: 'checkRustBytea',
@@ -490,7 +493,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustName',
     'checkRustRefcursor',
     'checkRustTypeText',
-    'checkRustJsonText',
+    'checkRustJson',
+    'checkRustJsonb',
     'checkRustInternalChar',
     'checkRustEnum',
     'checkRustTsvector',
@@ -542,7 +546,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustXid8',
     'checkRustOid',
     'checkRustInternalChar',
-    'checkRustJsonText',
+    'checkRustJson',
+    'checkRustJsonb',
     'checkRustEnum',
     'checkRustBit',
     'checkRustUuid',
@@ -687,17 +692,11 @@ export function renderTypescriptSchemaCheckArtifacts(
           typescriptRuntimeName(text.callable),
           [
             steps.value(
-              type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
-                ? helperCall('checkRustJsonText', [
-                    oneFieldRow(),
-                    identifier('name'),
-                    ...textEncoding(),
-                  ])
-                : helperCall('checkRustTypeText', [
-                    oneFieldRow(),
-                    identifier('name'),
-                    ...textEncoding(),
-                  ]),
+              helperCall('checkRustTypeText', [
+                oneFieldRow(),
+                identifier('name'),
+                ...textEncoding(),
+              ]),
             ),
             ...text.args.map((arg) =>
               typeof arg === 'object'
@@ -1158,7 +1157,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         const read = (item: (typeof prepared.inputs)[number]): ts.Expression => {
           if (!checkRustReadTypes.has(item.rustType))
             throw new Error(`Unsupported TypeScript Rust CHECK input: ${item.rustType}`)
-          const textRead = item.nullness ? undefined : publicText.get(group)?.get(item.name)
+          const textRead = !item.nullness && publicText.get(group)?.has(item.name)
           const textInput =
             item.nullness ||
             textRead ||
@@ -1177,8 +1176,6 @@ export function renderTypescriptSchemaCheckArtifacts(
             [
               'XmlValue',
               'JsonpathValue',
-              'JsonbValue',
-              'JsonValue',
               'SnapshotValue',
               'PgLsnValue',
               'TidValue',
@@ -1215,9 +1212,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             ])
           }
           const helper = textRead
-            ? textRead === 'json'
-              ? 'checkRustJsonText'
-              : 'checkRustTypeText'
+            ? 'checkRustTypeText'
             : item.rustType === 'MultirangeValue'
               ? 'checkRustMultirangeColumn'
               : item.rustType === 'RangeValue'
@@ -1242,7 +1237,9 @@ export function renderTypescriptSchemaCheckArtifacts(
                                   ? 'checkRustPath'
                                   : item.rustType === 'CircleValue' ||
                                       item.rustType === 'TsvectorValue' ||
-                                      item.rustType === 'TsqueryValue'
+                                      item.rustType === 'TsqueryValue' ||
+                                      item.rustType === 'JsonValue' ||
+                                      item.rustType === 'JsonbValue'
                                     ? scalarAdapters[item.rustType]!
                                     : item.rustType === 'BoxValue'
                                       ? 'checkRustBox'
@@ -2389,6 +2386,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         '_checkRustGeometry',
         '_checkRustTextSearch',
         '_checkRustXmlCodec',
+        '_checkRustJsonCodec',
       ].includes(node.expression.text)
     )
       runtimeModules.add(node.expression.text)
@@ -2841,6 +2839,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ['_checkRustGeometry', typescriptRuntimeHelpersModule('geometry-codec')],
               ['_checkRustTextSearch', typescriptRuntimeHelpersModule('text-search-codec')],
               ['_checkRustXmlCodec', typescriptRuntimeHelpersModule('xml-codec')],
+              ['_checkRustJsonCodec', typescriptRuntimeHelpersModule('json-codec')],
             ] as const
           )
             .filter(([module]) => runtimeModules.has(module))
@@ -3575,15 +3574,30 @@ function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serve
   if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
   return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
-// A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
-function checkRustJsonText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
-  const value = Reflect.get(row, name)
-  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.textUnknown()
-  if (value === null) return _checkRust.textNull()
-  const text = typeof value === 'object' && (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true ? (value as { text?: unknown }).text : undefined
-  if (typeof text !== 'string') return checkRustInvalid(name)
-  if (text.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(text)) return checkRustMalformed(name)
-  return checkRustTextRefusal(text, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(text)
+// A json or jsonb value is sent as its text and read by the document it holds, which is read of a text
+// the server sent once. A document may be nested deeper than the server's stack lets it read.
+function checkRustJson(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.JsonValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.jsonUnknown()
+  if (value === null) return _checkRust.jsonNull()
+  if (!_checkRustJsonCodec.isJson(value)) return checkRustInvalid(name)
+  const refused = checkRustTextRefusal(value.toString(), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustJsonCodec.jsonEncoding(value)))
+  if (refused) return refused
+  const sent = _checkRustJsonCodec.sentJson(value)
+  return sent.kind === 'Unknown' ? checkRustDepthFault(name) : sent
+}
+function checkRustJsonb(row: object, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.JsonbValue | CheckReadFault {
+  const value = checkRustPlain(Reflect.get(row, name))
+  if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.jsonbUnknown()
+  if (value === null) return _checkRust.jsonbNull()
+  if (!_checkRustJsonCodec.isJsonb(value)) return checkRustInvalid(name)
+  const refused = checkRustTextRefusal(value.toString(), name, clientUtf8, checkRustCarriedEncoding(serverEncoding, _checkRustJsonCodec.jsonbEncoding(value)))
+  if (refused) return refused
+  const sent = _checkRustJsonCodec.sentJsonb(value)
+  return sent.kind === 'Unknown' ? checkRustDepthFault(name) : sent
+}
+function checkRustDepthFault(name: string): CheckReadFault {
+  return new CheckReadFault({ kind: 'database', waits: [], message: 'Whether the server reads the document given for ' + name + ', which is nested deeper than 500 levels, depends on the stack of the server.' }, name)
 }
 function checkRustBool(row: object, name: string): _checkRust.BoolValue {
   const input = checkInputBoolean(row, name)
@@ -4058,16 +4072,6 @@ const typescriptParameterDomainSource = `function checkParameterDomain(
   }
   return undefined
 }`
-
-const synthesizedStatements = (source: string): ts.Statement[] => {
-  const parsed = ts.createSourceFile('check-rust-adapter.ts', source, ts.ScriptTarget.ES2022, true)
-  const synthesize = (node: ts.Node): void => {
-    ts.forEachChild(node, synthesize)
-    ts.setTextRange(node, { pos: -1, end: -1 })
-  }
-  for (const statement of parsed.statements) synthesize(statement)
-  return [...parsed.statements]
-}
 
 const checkInputHelpers: Record<string, { dependencies: readonly string[]; source: string }> = {
   checkInputNullness: {

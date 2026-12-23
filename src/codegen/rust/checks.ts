@@ -337,6 +337,9 @@ export function rustParameterReading(
   }
 }
 
+/** The evaluator's values that hold a JSON document. */
+export const documentTypes: ReadonlySet<string> = new Set(['JsonValue', 'JsonbValue'])
+
 /**
  * The text representation of a Rust input value whose text conversion under LATIN1 can fail with
  * 22P05, or null for types whose wire form is always ASCII or binary.
@@ -351,7 +354,6 @@ export function latin1TextExpression(
       return type === 'pg_catalog.refcursor' ? rust.ref_(rust.field(base, '0')) : rust.borrow(base)
     case 'JsonValue':
     case 'JsonbValue':
-      return rust.method(base, 'text')
     case 'JsonpathValue':
     case 'XmlValue':
     case 'TsvectorValue':
@@ -475,11 +477,9 @@ export function payload(
     case 'BitValue':
       return wrap(input.type === 'pg_catalog.varbit' ? 'varbit' : 'bit', reference)
     case 'JsonValue':
+      return checks('json', rustSettings(), reference)
     case 'JsonbValue':
-      return textInput(
-        checkRustTextInput(rustType === 'JsonValue' ? 'pg_catalog."json"' : 'pg_catalog.jsonb'),
-        rust.reference(rust.method(base, 'text')),
-      )
+      return checks('jsonb', rustSettings(), reference)
     case 'JsonpathValue':
       return textInput(checkRustJsonpathTextInput(), shown)
     case 'XmlValue':
@@ -630,16 +630,30 @@ export function rustInputReadings(
         },
         {
           pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-          // A text search or xml value is undecided where the server's encoding decides its text.
+          // A text search or xml value is undecided where the server's encoding decides its text, and
+          // a json or jsonb value there or where the server's stack decides whether it reads it.
           body: rust.call(
             rust.stdValue('Some'),
-            path(
-              ...subject.checks,
-              'Fault',
-              ['TsvectorValue', 'TsqueryValue', 'XmlValue'].includes(rustType)
-                ? 'Encoding'
-                : 'Database',
-            ),
+            documentTypes.has(rustType)
+              ? rust.call(
+                  path(...subject.checks, 'undecided_document'),
+                  rustSettings(),
+                  field(input.name),
+                  {
+                    kind: 'closure',
+                    parameters: [{ pattern: rust.binding('value') }],
+                    body: rust.borrow(
+                      subject.input(input.name)!.access(rust.reference(rust.ident('value'))),
+                    ),
+                  },
+                )
+              : path(
+                  ...subject.checks,
+                  'Fault',
+                  ['TsvectorValue', 'TsqueryValue', 'XmlValue'].includes(rustType)
+                    ? 'Encoding'
+                    : 'Database',
+                ),
           ),
         },
         {

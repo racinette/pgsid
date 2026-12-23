@@ -75,12 +75,12 @@ func same(sent any, param any) bool {
 }
 func checksOf[T any](r T, e error) T {if e != nil {panic(e)};return r}
 func checksOrNil[T any](r []T, e error) []T {if e != nil {return nil};return r}
-func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
+func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.ParseJSON[any](values.Settings{ServerEncoding:values.Null[values.ServerEncoding]{V:values.ServerEncodingUTF8,Valid:true}},text);if err!=nil{t.Fatal(err)};return document}
 type recordingJSONDB struct {pgsidpgx.DBTX;arguments []any;calls int;failure error}
 func(db *recordingJSONDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawJSONReachesDatabase(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db)
- document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NestedDocument(document);kind:="object";source:=document.Text()
+ document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NestedDocument(document);kind:="object";source:=document.String()
  given:=func() InsertDocumentParams { return InsertDocumentParams{Document:document,DomainDocument:values.NullFromPtr(&domainDocument),ExpectedKind:values.NullFromPtr(&kind),ExpectedSource:values.NullFromPtr(&source)} }
  if err:=queries.InsertDocument(context.Background(),given());err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=4 || !same(db.arguments[0], given().Document) || !same(db.arguments[1], given().DomainDocument) || !same(db.arguments[2], given().ExpectedKind) || !same(db.arguments[3], given().ExpectedSource){t.Fatal("raw JSON parameters changed")}

@@ -139,10 +139,6 @@ export function checkRustTextInput(type: string): TextInput | null {
     return { module: 'operations', callable: 'tid_from_text', args: [] }
   if (isSnapshotType(type))
     return { module: 'operations', callable: 'snapshot_from_text', args: [] }
-  if (type === 'pg_catalog."json"')
-    return { module: 'operations', callable: 'json_from_text', args: [] }
-  if (type === 'pg_catalog.jsonb')
-    return { module: 'runtime', callable: 'jsonb_from_text_context', args: [utf8] }
   if (isCatalogVectorType(type))
     return {
       module: 'operations',

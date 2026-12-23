@@ -14,7 +14,7 @@ const ListDocumentsSQL = "SELECT payload FROM documents;"
 type ListDocumentsParams struct {
 }
 type ListDocumentsRow struct {
-	Payload pgsid.JSON[jsonschemas.Document] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Document] `db:"payload"`
 }
 
 func (q *Queries) ListDocuments(ctx context.Context) ([]ListDocumentsRow, error) {
@@ -26,7 +26,7 @@ func (q *Queries) ListDocuments(ctx context.Context) ([]ListDocumentsRow, error)
 	items := make([]ListDocumentsRow, 0)
 	for rows.Next() {
 		var row ListDocumentsRow
-		if err := rows.Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "ListDocuments", "payload", false))); err != nil {
+		if err := rows.Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "ListDocuments", "payload"))); err != nil {
 			return nil, err
 		}
 		items = append(items, row)

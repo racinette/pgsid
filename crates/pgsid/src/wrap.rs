@@ -6,14 +6,14 @@ use pgsid_check_evaluator::checkruntime::{
     convert_client_text, make_bool_value, make_cid_value, make_float4_bits, make_float8_bits, make_int2_value,
     make_int4_value, make_int8_value, make_name_text_value, make_oid_value, make_polygon_points,
     make_text_value, make_xid8_bits, make_xid_value, make_xml_knowledge, BitValue, BoolValue, BoxValue,
-    ByteaValue, CidValue, CircleValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PointValue, PolygonValue,
+    ByteaValue, CidValue, CircleValue, DateValue, Float4Value, Float8Value, Int2Value, Int4Value, Int8Value, IntervalValue, JsonValue, JsonbValue, LineValue, LsegValue, Macaddr8Value, MacaddrValue, MoneyValue, NetworkValue, NumericValue, OidValue, PathValue, PointValue, PolygonValue,
     TextConversion, TextValue, TimeValue, TimestampValue, TimestamptzValue, TimetzValue, TsqueryValue, TsvectorValue, UuidValue, Xid8Value, XidValue, XmlValue, TEXT_ENCODING_LATIN1,
     TEXT_ENCODING_SQL_ASCII, TEXT_ENCODING_UNKNOWN, TEXT_ENCODING_UTF8,
 };
 
 use crate::settings::XmlOption;
 use crate::text_arguments::TextArgument;
-use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Settings, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Json, Jsonb, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, ServerEncoding, Settings, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
 
 pub fn boolean(value: &bool) -> BoolValue {
     make_bool_value(*value)
@@ -146,6 +146,29 @@ pub fn sent_xml(settings: &Settings, value: &Xml) -> XmlValue {
         TextConversion::Converted => value.reading_refusal(settings).map_or_else(|| value.payload(), XmlValue::Error),
         _ => XmlValue::Unknown,
     }
+}
+/// A document as every server reads it, unknown where one may refuse a document nested so deep. Panics
+/// where the value is a text the server sent that is no document.
+#[track_caller]
+pub fn sent_json<T>(value: &Json<T>) -> JsonValue {
+    crate::json::sent_json(value)
+}
+#[track_caller]
+pub fn sent_jsonb<T>(value: &Jsonb<T>) -> JsonbValue {
+    crate::json::sent_jsonb(value)
+}
+/// Panics where the value is a text the server sent that is no document.
+#[track_caller]
+pub fn json<T>(value: &Json<T>) -> JsonValue {
+    JsonValue::Value(value.payload().clone())
+}
+#[track_caller]
+pub fn jsonb<T>(value: &Jsonb<T>) -> JsonbValue {
+    JsonbValue::Value(value.payload().clone())
+}
+/// The database's default collation as a jsonb value carries it.
+pub fn jsonb_collation<T>(value: &Jsonb<T>) -> Option<&crate::Collation> {
+    value.collation()
 }
 pub fn xml(value: &Xml) -> XmlValue {
     value.payload()

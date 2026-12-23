@@ -2,13 +2,10 @@
 import type { InsertUncheckedParams } from "../../../types/queries/items/InsertUnchecked.js";
 export type { InsertUncheckedParams } from "../../../types/queries/items/InsertUnchecked.js";
 import * as pgsid from "@pgsid/runtime/queryable";
-import * as _pgsidCodecs from "@pgsid/runtime/internal/codecs";
+import * as _pgsidJsonCodec from "@pgsid/runtime/internal/json-codec";
 export const insertUncheckedSql = "INSERT INTO items (payload, unchecked) VALUES ('{\"actor\":1}', $1);";
 export async function insertUnchecked(db: pgsid.Connection, params: InsertUncheckedParams): globalThis.Promise<pgsid.Result<void, pgsid.QueryError>> {
-    const jsonInput1 = params["payload"] === null ? null : _pgsidCodecs.encodeJson(params["payload"], "payload");
-    if (jsonInput1 !== null && typeof jsonInput1 !== "string")
-        return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
-    const result = await pgsid.queryResult(db, insertUncheckedSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, insertUncheckedSql, [_pgsidJsonCodec.encodeJsonb(params["payload"], "payload")]);
     if (!result.ok)
         return result;
     return { ok: true, value: undefined };

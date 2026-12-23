@@ -12,10 +12,10 @@ import (
 const UpdateDocumentSQL = "UPDATE documents SET payload = $1 RETURNING payload;"
 
 type UpdateDocumentParams struct {
-	Payload pgsid.JSON[jsonschemas.Document] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Document] `db:"payload"`
 }
 type UpdateDocumentRow struct {
-	Payload pgsid.JSON[jsonschemas.Document] `db:"payload"`
+	Payload pgsid.JSONB[jsonschemas.Document] `db:"payload"`
 }
 
 func (q *Queries) UpdateDocument(ctx context.Context, params UpdateDocumentParams) (UpdateDocumentRow, error) {
@@ -24,6 +24,6 @@ func (q *Queries) UpdateDocument(ctx context.Context, params UpdateDocumentParam
 		return UpdateDocumentRow{}, err
 	}
 	var row UpdateDocumentRow
-	err = q.db.QueryRow(ctx, UpdateDocumentSQL, jsonInput1).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "UpdateDocument", "payload", false)))
+	err = q.db.QueryRow(ctx, UpdateDocumentSQL, jsonInput1).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "UpdateDocument", "payload")))
 	return row, err
 }

@@ -1,4 +1,4 @@
-import { publicValueConstructors } from './public-value-constructors.js'
+import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
@@ -261,13 +261,13 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         result: resultOf(outcome as Outcome),
       }))
     }
-    // Marks a column's JSON text: its public value is the JSON container of that text, which a
-    // query sends as written; a JSON null document is a container, apart from SQL NULL.
+    // Marks a column's JSON text: its public value is the json or jsonb made of that text; a
+    // JSON null document is a value, apart from SQL NULL.
     const constructors = await publicValueConstructors()
     const jsonText = Symbol('json text')
-    // A JSON value to send, as a container; undefined and SQL NULL pass as themselves.
+    // A JSON value to send; undefined and SQL NULL pass as themselves.
     const publicJson = (value: unknown) =>
-      value === undefined || value === null ? value : constructors.json(value)
+      value === undefined || value === null ? value : constructors.jsonb(value)
     const json = (text: string | null) => ({ [jsonText]: text })
     // The public checks of a row decide as the server does on the same values sent as text; a
     // column the row leaves out is NULL on both sides.
@@ -280,9 +280,15 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
           value !== null && typeof value === 'object' && jsonText in value
             ? ((value as Record<symbol, string | null>)[jsonText] ?? null)
             : undefined
-        // A marked column is SQL NULL for a null text, else a container sent as written.
+        // A marked column is SQL NULL for a null text, else a value of its type made of the text.
         local[name] =
-          marked === undefined ? value : marked === null ? null : constructors.jsonText(marked)
+          marked === undefined
+            ? value
+            : marked === null
+              ? null
+              : name === 'source_json'
+                ? constructors.jsonText(marked)
+                : constructors.jsonbText(marked)
         sent[name] = marked !== undefined ? marked : value === null ? null : String(value)
       }
       const evaluateRow = generated[
@@ -302,7 +308,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     for (const bypass of [false, true]) {
       const result = generated.evaluatePublicJsonbConversionBoundariesChecks({
         label: 'plain',
-        expected: constructors.json('custom'),
+        expected: constructors.jsonb('custom'),
         bypass,
       })[0].result
       expect(result).toEqual(
@@ -573,10 +579,10 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       )!.result,
     ).toEqual({ ok: true, value: false })
     const publicFormat = {
-      document: constructors.json({ a: null, b: [null, 1] }),
+      document: constructors.jsonb({ a: null, b: [null, 1] }),
       strip_arrays: true,
-      expected_default: constructors.json({ b: [null, 1] }),
-      expected_strip: constructors.json({ b: [1] }),
+      expected_default: constructors.jsonb({ b: [null, 1] }),
+      expected_strip: constructors.jsonb({ b: [1] }),
       expected_pretty: 'wrong',
       bypass: false,
     }
@@ -692,7 +698,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       expect(wrong.result).toEqual({ ok: true, value: false })
     }
     const editInput = {
-      rhs: constructors.json({}),
+      rhs: constructors.jsonb({}),
       key_name: 'a',
       element_index: 0,
       delete_members: true,
@@ -855,8 +861,8 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       await import(pathToFileURL(join(root, 'js/deferred-checks.js')).href),
     )
     for (const c of deferredGenerated.evaluatePublicJsonbRelationInputsChecks({
-      lhs: constructors.json(1),
-      rhs: constructors.json(2),
+      lhs: constructors.jsonb(1),
+      rhs: constructors.jsonb(2),
       expected_lower: true,
       expected_order: -1,
       bypass: false,
@@ -869,8 +875,8 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       }
     // Only the ordering waits on the database; a branch that skips it still decides.
     for (const c of deferredGenerated.evaluatePublicJsonbRelationInputsChecks({
-      lhs: constructors.json(1),
-      rhs: constructors.json(2),
+      lhs: constructors.jsonb(1),
+      rhs: constructors.jsonb(2),
       expected_lower: true,
       expected_order: -1,
       bypass: true,
@@ -1371,6 +1377,12 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     // graphs included, and decides as the server does on its JSON text.
     for (const value of bad) {
       if (value === undefined) continue
+      // One holding a zero character or half of a surrogate pair makes no jsonb value.
+      const text = JSON.stringify(value)
+      if (/\\u0000|\\ud800/u.test(text)) {
+        await expectRefusedAsServer(pg, 'jsonb', constructors.jsonbText, [text])
+        continue
+      }
       await publicMatchesServer('jsonb_payloads', {
         document: json(JSON.stringify(value)),
         expected_kind: 'object',
@@ -1391,7 +1403,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     )
     // A value no JSON value can express: a document with a JavaScript value JSON has no text for.
     for (const value of [1n, Symbol('jsonb'), () => 1])
-      expect(() => publicEvaluate(value)).toThrow(TypeError)
+      expect(() => publicEvaluate(value)).toThrow(expect.objectContaining({ code: '22023' }))
     expect(evaluate(null).present).toEqual({ ok: true, value: false })
     expect(publicEvaluate(null).present).toEqual({ ok: true, value: false })
     expect(evaluate(runtime.makeJsonbValue('null'), 'null', 'null').present).toEqual({

@@ -36,16 +36,9 @@ text by the settings the call is given. An interval is a frozen value too, whose
 months, days and microseconds stay apart as the server keeps them. It is made
 from its parts, from those counts, or from an ISO 8601 duration, the text it
 prints. A month equals thirty days and a day 24 hours, so equal intervals can
-differ: they share a key, and a separate test tells them apart. A JSON value is
-a container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
-exactly, and `value()` parses it with `JSON.parse` on first use.
-`value()` returns the parsed value, or the error when the text does not parse
-or, for a column with a JSON Schema, when the value does not match it, as a
-`QueryValidationError` naming the query and column. A JSON null document is a
-container whose value is null, while SQL NULL is `null`. Values to send are
-built with `json(value)`, which serializes, or `jsonText(text)`, which sends the
-text as written, both exported from `@pgsid/runtime/queryable`; a parameter's
-JSON Schema is checked before it is sent.
+differ: they share a key, and a separate test tells them apart. A json or a
+jsonb value holds a document as the server's text; the JSON null document is
+such a value, while SQL NULL is `null`.
 
 ## Native numbers and typed values
 

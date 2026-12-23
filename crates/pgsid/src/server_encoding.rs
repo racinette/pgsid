@@ -1,5 +1,6 @@
-//! The server's encoding as a value whose type carries it has it: from the settings where a
-//! constructor makes it, and from the client where a row is read.
+//! What a value takes from the settings and keeps: the server's encoding, and a jsonb the database's
+//! default collation too. It comes from the settings a constructor is given, and from the client's where
+//! a row is read.
 
 use std::ops::Bound;
 
@@ -8,58 +9,61 @@ use crate::wrap::conversion;
 use crate::{unanswered, Multirange, Range, ServerEncoding, Settings, SqlError, D2, D3, D4, D5, D6};
 
 /// A value read from a row that carries the encoding of its server, such as a
-/// [`Tsvector`](crate::Tsvector), or holds values that do. A row alone does not tell the encoding, so
-/// [`Client::encoded`](crate::Client::encoded) gives it.
-pub trait HoldsEncoding {
-    /// Gives the encoding to each value that has none.
-    fn set_encoding(&mut self, encoding: ServerEncoding);
+/// [`Tsvector`](crate::Tsvector), or holds values that do. A [`Jsonb`](crate::Jsonb) carries the
+/// database's default collation as well. A row alone does not tell either, so
+/// [`Client::carried`](crate::Client::carried) gives them.
+pub trait CarriesSettings {
+    /// Gives what the settings have to each value that has none.
+    fn carry_settings(&mut self, settings: &Settings);
 }
-impl<T: HoldsEncoding> HoldsEncoding for Option<T> {
-    fn set_encoding(&mut self, encoding: ServerEncoding) {
+impl<T: CarriesSettings> CarriesSettings for Option<T> {
+    fn carry_settings(&mut self, settings: &Settings) {
         if let Some(value) = self {
-            value.set_encoding(encoding);
+            value.carry_settings(settings);
         }
     }
 }
-impl<T: HoldsEncoding> HoldsEncoding for Vec<T> {
-    fn set_encoding(&mut self, encoding: ServerEncoding) {
+impl<T: CarriesSettings> CarriesSettings for Vec<T> {
+    fn carry_settings(&mut self, settings: &Settings) {
         for item in self {
-            item.set_encoding(encoding);
+            item.carry_settings(settings);
         }
     }
 }
-impl<T: HoldsEncoding> HoldsEncoding for Bound<T> {
-    fn set_encoding(&mut self, encoding: ServerEncoding) {
+impl<T: CarriesSettings> CarriesSettings for Bound<T> {
+    fn carry_settings(&mut self, settings: &Settings) {
         if let Bound::Included(value) | Bound::Excluded(value) = self {
-            value.set_encoding(encoding);
+            value.carry_settings(settings);
         }
     }
 }
-impl<T: HoldsEncoding> HoldsEncoding for Range<T> {
-    fn set_encoding(&mut self, encoding: ServerEncoding) {
+impl<T: CarriesSettings> CarriesSettings for Range<T> {
+    fn carry_settings(&mut self, settings: &Settings) {
         if let Range::Bounds { lower, upper } = self {
-            lower.set_encoding(encoding);
-            upper.set_encoding(encoding);
+            lower.carry_settings(settings);
+            upper.carry_settings(settings);
         }
     }
 }
 macro_rules! containers {
     ($($type:ident)*) => {
-        $(impl<T: HoldsEncoding> HoldsEncoding for $type<T> {
-            fn set_encoding(&mut self, encoding: ServerEncoding) {
-                self.0.set_encoding(encoding);
+        $(impl<T: CarriesSettings> CarriesSettings for $type<T> {
+            fn carry_settings(&mut self, settings: &Settings) {
+                self.0.carry_settings(settings);
             }
         })*
     };
 }
 containers!(Multirange D2 D3 D4 D5 D6);
 
-/// A value read from a server, with the encoding of that server where it is known.
-pub fn encoded<T: HoldsEncoding>(encoding: Option<ServerEncoding>, mut value: T) -> T {
-    if let Some(encoding) = encoding {
-        value.set_encoding(encoding);
-    }
+/// A value read from a server, with what it carries of the settings of that server.
+pub fn carried<T: CarriesSettings>(settings: &Settings, mut value: T) -> T {
+    value.carry_settings(settings);
     value
+}
+/// Gives a value the server's encoding where it has none.
+pub(crate) fn carry(held: &mut Option<ServerEncoding>, settings: &Settings) {
+    *held = held.or(settings.server_encoding);
 }
 
 /// The encoding a constructor of the type gives its value, of a string the server can hold, which is

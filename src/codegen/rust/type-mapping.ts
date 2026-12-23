@@ -70,6 +70,8 @@ const values: Readonly<Record<string, string>> = {
   bit: 'Bit',
   varbit: 'Varbit',
   xml: 'Xml',
+  json: 'Json',
+  jsonb: 'Jsonb',
   jsonpath: 'Jsonpath',
   tsvector: 'Tsvector',
   tsquery: 'Tsquery',
@@ -293,7 +295,7 @@ export const rustCompositeType = (
     : rustRowType(schema, name, context)
 
 // The values without a `PartialEq`: the server has no equality of a geometric type that is the
-// values' own, it calls two queries equal that differ, and has none of xml.
+// values' own, it calls two queries equal that differ, and has none of xml or json.
 const unequalValues: ReadonlySet<string> = new Set([
   'point',
   'line',
@@ -304,6 +306,7 @@ const unequalValues: ReadonlySet<string> = new Set([
   'circle',
   'tsquery',
   'xml',
+  'json',
 ])
 
 /** The derive attribute of a generated type, without `PartialEq` where a type it holds has none. */
@@ -359,7 +362,6 @@ export function resolveRustType(
     return rustValues(context, range.kind === 'range' ? 'Range' : 'Multirange', subtype)
   }
   const alias = isBuiltin ? builtinName(name) : ''
-  if (alias === 'json' || alias === 'jsonb') return rustValues(context, 'Json')
   if (values[alias])
     return {
       ...rustValues(context, values[alias]),
@@ -440,10 +442,10 @@ export const rustDeclaredMultirangeReached = (
     typeOid,
   )
 
-// The values that carry the server's encoding, which the client gives as it reads them.
-const encodedValues: ReadonlySet<string> = new Set(['tsvector', 'tsquery', 'xml'])
+// The values that carry settings of the server, which the client gives as it reads them.
+const carryingValues: ReadonlySet<string> = new Set(['tsvector', 'tsquery', 'xml', 'json', 'jsonb'])
 
-/** Whether a value of the type is or holds one that carries the server's encoding. */
+/** Whether a value of the type is or holds one that carries settings of the server. */
 export const rustEncodedReached = (
   pgType: string,
   catalog: CatalogSnapshot,
@@ -452,7 +454,7 @@ export const rustEncodedReached = (
   typeReached(
     pgType,
     catalog,
-    ({ name, builtin }) => builtin && encodedValues.has(builtinName(name)),
+    ({ name, builtin }) => builtin && carryingValues.has(builtinName(name)),
     typeOid,
   )
 

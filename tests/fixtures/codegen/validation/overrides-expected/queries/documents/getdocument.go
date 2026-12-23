@@ -14,16 +14,16 @@ const GetDocumentSQL = "WITH selected AS (SELECT * FROM documents)\nSELECT paylo
 type GetDocumentParams struct {
 }
 type GetDocumentRow struct {
-	Payload   pgsid.JSON[jsonschemas.Document]                  `db:"payload"`
-	Node      pgsid.Null[pgsid.JSON[jsonschemas.DocumentNode]]  `db:"node"`
-	Unchecked pgsid.JSON[jsonschemas.Document]                  `db:"unchecked"`
-	Forced    pgsid.JSON[jsonschemas.Document]                  `db:"forced"`
-	Maybe     pgsid.Null[pgsid.JSON[jsonschemas.MaybeDocument]] `db:"maybe"`
-	Strict    pgsid.Null[pgsid.JSON[jsonschemas.Document]]      `db:"strict"`
+	Payload   pgsid.JSONB[jsonschemas.Document]                  `db:"payload"`
+	Node      pgsid.Null[pgsid.JSONB[jsonschemas.DocumentNode]]  `db:"node"`
+	Unchecked pgsid.JSONB[jsonschemas.Document]                  `db:"unchecked"`
+	Forced    pgsid.JSONB[jsonschemas.Document]                  `db:"forced"`
+	Maybe     pgsid.Null[pgsid.JSONB[jsonschemas.MaybeDocument]] `db:"maybe"`
+	Strict    pgsid.Null[pgsid.JSONB[jsonschemas.Document]]      `db:"strict"`
 }
 
 func (q *Queries) GetDocument(ctx context.Context) (GetDocumentRow, error) {
 	var row GetDocumentRow
-	err := q.db.QueryRow(ctx, GetDocumentSQL).Scan(pgsidpgx.ScanTargets(pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "GetDocument", "payload", false), pgsidpgx.ValidatedJSON(&row.Node, "pgsid:///jsonschemas/Document.json#/properties/node", "GetDocument", "node", true), &row.Unchecked, pgsidpgx.ValidatedJSON(&row.Forced, "pgsid:///jsonschemas/Document.json#", "GetDocument", "forced", false), pgsidpgx.ValidatedJSON(&row.Maybe, "pgsid:///jsonschemas/MaybeDocument.json#", "GetDocument", "maybe", true), pgsidpgx.ValidatedJSON(&row.Strict, "pgsid:///jsonschemas/Document.json#", "GetDocument", "strict", true)))
+	err := q.db.QueryRow(ctx, GetDocumentSQL).Scan(pgsidpgx.EncodedTargets(q.settings, pgsidpgx.ValidatedJSON(&row.Payload, "pgsid:///jsonschemas/Document.json#", "GetDocument", "payload"), pgsidpgx.ValidatedJSON(&row.Node, "pgsid:///jsonschemas/Document.json#/properties/node", "GetDocument", "node"), &row.Unchecked, pgsidpgx.ValidatedJSON(&row.Forced, "pgsid:///jsonschemas/Document.json#", "GetDocument", "forced"), pgsidpgx.ValidatedJSON(&row.Maybe, "pgsid:///jsonschemas/MaybeDocument.json#", "GetDocument", "maybe"), pgsidpgx.ValidatedJSON(&row.Strict, "pgsid:///jsonschemas/Document.json#", "GetDocument", "strict")))
 	return row, err
 }

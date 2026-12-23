@@ -10,7 +10,7 @@ import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { typescriptRuntimeModule } from '../support/typescript-runtime.js'
-import { publicValueConstructors } from './public-value-constructors.js'
+import { expectRefusedAsServer, publicValueConstructors } from './public-value-constructors.js'
 
 const schema = `CREATE DOMAIN dpos AS integer CONSTRAINT dpos_pos CHECK (VALUE > 0);
 CREATE DOMAIN nn_int AS integer NOT NULL;
@@ -269,14 +269,12 @@ type Validation = {
   }
 }
 
-const tsJson = (text: string) => ({ [Symbol.for('pgsid.json')]: true, text })
-
 it('reads unread columns and rich defaults in TypeScript validators and queries', async () => {
   const checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as Record<
     string,
     (row: object) => Validation
   >
-  const { circle } = await publicValueConstructors()
+  const { circle, jsonText } = await publicValueConstructors()
   const fmt = (res: Validation): string => {
     if (res.ok) return 'undecided'
     const e = res.error!
@@ -290,9 +288,8 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
   }
 
   expect(fmt(checks['validatePublicUnreadScalarsChecks']!({ s: 'a\0b', k: -1 }))).toBe(nulByte)
-  expect(fmt(checks['validatePublicUnreadScalarsChecks']!({ j: tsJson('{bad'), k: -1 }))).toBe(
-    badJson,
-  )
+  // A text the server refuses makes no json value.
+  await expectRefusedAsServer(db, 'json', jsonText, ['{bad'])
   expect(fmt(checks['validatePublicUnreadScalarsChecks']!({ v: 'abc', k: -1 }))).toMatch(
     new RegExp(`^${tooLongCode}:`),
   )
@@ -303,7 +300,7 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
     fmt(
       checks['validatePublicUnreadScalarsChecks']!({
         s: 'ok',
-        j: tsJson('{"a":1}'),
+        j: jsonText('{"a":1}'),
         v: 'ab',
         c: circle('<(1,2),3>'),
         k: -1,
@@ -321,7 +318,7 @@ it('reads unread columns and rich defaults in TypeScript validators and queries'
       ok: boolean
       value: { constraint: string }[]
     }
-  )({ s: 'ok', j: tsJson('{"a":1}'), v: 'ab', k: 5 })
+  )({ s: 'ok', j: jsonText('{"a":1}'), v: 'ab', k: 5 })
   expect(evaluated.ok).toBe(true)
   expect(evaluated.value.map((item) => item.constraint)).toEqual(['k_pos'])
 
@@ -460,7 +457,7 @@ func TestUnreadValidatorInputs(t *testing.T) {
 		t.Helper()
 		if got != want { t.Errorf("%s: got %q, want %q", name, got, want) }
 	}
-	okJSON, err := pgsid.JSONText[any]("{\\"a\\":1}")
+	okJSON, err := pgsid.ParseJSON[any](pgsid.Settings{ServerEncoding: pgsid.Null[pgsid.ServerEncoding]{V: pgsid.ServerEncodingUTF8, Valid: true}}, "{\\"a\\":1}")
 	if err != nil { t.Fatal(err) }
 	var held pgsid.Circle
 	if err := held.ScanCircle(pgtype.Circle{R: -1, Valid: true}); err != nil { t.Fatal(err) }
@@ -584,7 +581,7 @@ fn fmt(res: Result<(), CheckError>) -> String {
 }
 
 fn main() {
-    let ok_json = Json::from_text("{\\"a\\":1}").unwrap();
+    let ok_json = Json::parse(&::pgsid::Settings { server_encoding: Some(::pgsid::ServerEncoding::Utf8), ..Default::default() }, "{\\"a\\":1}").unwrap();
     assert_eq!(fmt(UnreadScalarsCheckInput { s: CheckValue::Value("a\\0b".to_owned()), k: CheckValue::Value(-1), ..Default::default() }.validate()), ${JSON.stringify(nulByte)});
     assert!(fmt(UnreadScalarsCheckInput { v: CheckValue::Value("abc".to_owned()), k: CheckValue::Value(-1), ..Default::default() }.validate()).starts_with("${tooLongCode}:"));
     assert!(fmt(UnreadScalarsCheckInput { c: CheckValue::Value(::pgsid::unwrap::circle(::pgsid::evaluator::checkruntime::CirclePayload { x: 0, y: 0, radius: -4616189618054758400, wire_known: true })), k: CheckValue::Value(-1), ..Default::default() }.validate()).starts_with("22P03:"));

@@ -2,10 +2,10 @@
 //! and cannot fail: the evaluator holds only values of the type.
 
 use crate::evaluator::checkruntime::{
-    BitPayload, BoxPayload, CirclePayload, IntervalPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
+    BitPayload, BoxPayload, CirclePayload, IntervalPayload, JsonPayload, JsonbPayload, LinePayload, LsegPayload, MacAddress, NetworkAddress, NumericVar, PathPayload,
     PointPayload, PolygonPayload, TimetzPayload, TsqueryPayload, TsvectorPayload, Uuid as UuidPayload,
 };
-use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
+use crate::{Bit, Box as PgBox, Cid, Cidr, Circle, Date, Inet, Interval, Json, Jsonb, Line, Lseg, Macaddr, Macaddr8, Money, Numeric, Oid, Path, Point, Polygon, Time, Timestamp, Timestamptz, Timetz, Tsquery, Tsvector, Uuid, Varbit, Xid, Xid8, Xml};
 
 pub fn boolean(payload: bool) -> bool {
     payload
@@ -117,6 +117,12 @@ pub fn tsquery(payload: TsqueryPayload) -> Tsquery {
     Tsquery::of_payload(payload)
 }
 /// The text the server stores.
+pub fn json<T>(payload: JsonPayload) -> Json<T> {
+    Json::of_payload(payload)
+}
+pub fn jsonb<T>(payload: JsonbPayload) -> Jsonb<T> {
+    Jsonb::of_payload(payload)
+}
 pub fn xml(payload: String) -> Xml {
     Xml::of_payload(payload)
 }

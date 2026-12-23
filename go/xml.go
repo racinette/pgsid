@@ -160,8 +160,8 @@ func appendBinaryXML(encoding ServerEncoding, text string, to []byte) ([]byte, e
 	}
 	return nil, errors.New("pgsid: an xml value of an invalid text cannot be sent in the binary format")
 }
-func (v *XML) receiveEncoded(encoding ServerEncoding, _ int16, raw []byte) {
-	v.state = &xmlState{encoding: encoding, text: string(raw), received: true}
+func (v *XML) receiveEncoded(carried carriedSettings, _ int16, raw []byte) {
+	v.state = &xmlState{encoding: carried.encoding, text: string(raw), received: true}
 }
 
 // Value is the text the server stores.
@@ -248,7 +248,7 @@ func (c *xmlCodec) DecodeValue(_ *pgtype.Map, _ uint32, format int16, raw []byte
 		return nil, nil
 	}
 	var value XML
-	value.receiveEncoded(c.encoding, format, raw)
+	value.receiveEncoded(c.carried, format, raw)
 	return value, nil
 }
 
@@ -257,12 +257,12 @@ type binaryXMLPlan struct{ codec *xmlCodec }
 func (p binaryXMLPlan) Encode(value any, to []byte) ([]byte, error) {
 	switch value := value.(type) {
 	case string:
-		return appendBinaryXML(p.codec.encoding, value, to)
+		return appendBinaryXML(p.codec.carried.encoding, value, to)
 	case []byte:
 		if value == nil {
 			return nil, nil
 		}
-		return appendBinaryXML(p.codec.encoding, string(value), to)
+		return appendBinaryXML(p.codec.carried.encoding, string(value), to)
 	}
 	return nil, fmt.Errorf("pgsid: %T is no xml text", value)
 }

@@ -143,8 +143,8 @@ func (v Tsquery) MarshalText() ([]byte, error) { return []byte(v.String()), nil 
 func (v Tsquery) appendEncoded(_ ServerEncoding, format int16, to []byte) ([]byte, error) {
 	return v.held().append(&tsqueryType, format, to)
 }
-func (v *Tsquery) receiveEncoded(encoding ServerEncoding, format int16, raw []byte) {
-	v.state = receivedTextSearch[checkruntime.TsqueryPayload](encoding, format, raw)
+func (v *Tsquery) receiveEncoded(carried carriedSettings, format int16, raw []byte) {
+	v.state = receivedTextSearch[checkruntime.TsqueryPayload](carried.encoding, format, raw)
 }
 
 // Value is a text the server reads as the same tree, which String's may not be: a & (b & c) prints

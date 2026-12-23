@@ -192,20 +192,42 @@ would drop the methods pgx moves the value with.
 
 ## JSON documents
 
-A json or jsonb value is a container of the document's text, generic over the Go
-type the document decodes into: the type generated from the JSON Schema the
-column or expression is bound to, or any value when none is. The text is the
-document as written or as the server sent it, so a json column reads back its
-exact spelling, and it is decoded only when its value is asked for. When runtime
+A json and a jsonb value are types of their own, `pgsid.JSON[T]` and
+`pgsid.JSONB[T]`, generic over the Go type the document decodes into: the type
+generated from the JSON Schema the column or expression is bound to, or any
+value when none is. A value is made from a Go value, as `encoding/json` writes
+it without escaping HTML characters, or from text, read as the server's input
+reads it. Both take the settings and return an error, and have a form that
+panics instead.
+
+What the server refuses is refused with its SQLSTATE and message, without the
+parser's detail. A Go value with no document, such as a number that is not
+finite, a string that is not valid UTF-8, a function or a cycle, is refused with
+`22023`. The call panics where the settings lack the server's encoding, and for
+a document only the server can decide: one nested deeper than 500 levels, whose
+reading its stack decides; under another encoding than `UTF8`, jsonb text with
+an escape beyond ASCII; and under `LATIN1`, a jsonb object with a key beyond
+ASCII beside another.
+
+The text of a json value is the document exactly as written, and that of jsonb
+the one form the server prints. A value read keeps the text it came as, which is
+sent back unread, and is decoded only when its value is asked for. When runtime
 validation is on, reading the value runs the column's schema check and the
 decoding together, reporting either failure with the query and column it came
-from. A document sent as a parameter is checked before the statement runs.
+from. A document sent as a parameter is checked before the statement runs, once
+for each schema however often it is sent.
 
-The JSON null document is the container's zero value and a value of its own; SQL
-NULL needs the null wrapper, and generated queries read a nullable document
-through a scan target of their own, which keeps the two apart. Building a
-document from a Go value encodes it without escaping HTML characters, and
-building one from text accepts only a single JSON document.
+A jsonb's equality is the server's, which compares a number by its value and
+keys in any order, and its key is a string equal values share. A json has
+neither, as the server has none for it; a test of identity compares the texts of
+either. Neither type compares with `==`, and there is no order, which reads the
+database's default collation. A value carries the encoding of its server, and a
+jsonb the database's default collation; comparing values of two encodings
+panics. Text the server sent that is no document panics where an operation or a
+check needs the document.
+
+The JSON null document is the zero value and a value of its own; SQL NULL needs
+the null wrapper. In JSON a value is its document.
 
 ## Arrays
 

@@ -249,7 +249,13 @@ const payloadNames: Readonly<Record<string, string>> = {
   'pg_catalog.tsvector': 'Tsvector',
   'pg_catalog.tsquery': 'Tsquery',
   'pg_catalog.xml': 'XML',
+  'pg_catalog."json"': 'JSON',
+  'pg_catalog.jsonb': 'JSONB',
 }
+
+// The payload types that hold a document of any type, whose text beyond ASCII the evaluator reads as a
+// UTF8 server holds it. Only a parameter of one is handed over so.
+const documentPayloads: ReadonlySet<string> = new Set(['JSON', 'JSONB'])
 
 // The evaluator's value of a payload type, where another type's is its too.
 const payloadValueNames: Readonly<Record<string, string>> = {
@@ -257,6 +263,8 @@ const payloadValueNames: Readonly<Record<string, string>> = {
   Cidr: 'Network',
   Varbit: 'Bit',
   XML: 'Xml',
+  JSON: 'Json',
+  JSONB: 'Jsonb',
 }
 
 // The payload types that hold a value their input refuses, with the call that reads one: a date and
@@ -279,6 +287,14 @@ const zeroRefusals: ReadonlySet<string> = new Set(['Line', 'Path', 'Polygon'])
 // expressionText gives a text's.
 const payloadSource = (name: string): string => {
   const held = payloadValueNames[name] ?? name
+  if (documentPayloads.has(name))
+    return `
+func expressionInput${name}(value pgsid.Any${name}, valid, serverUTF8 bool) checkruntime.${held}Value {
+	if !valid {
+		return checkruntime.${held}Null()
+	}
+	return pgsid.Input${name}(pgsid.DocumentText(value, serverUTF8), value)
+}`
   return `
 func expressionInput${name}(value pgsid.${name}, valid bool) checkruntime.${held}Value {
 	if !valid {
@@ -306,18 +322,19 @@ const moneyOid = 790
 const ownOids: ReadonlySet<number> = new Set([moneyOid, 791, 3615, 3645])
 const pgxKnows = (oid: number): boolean => PGX_DEFAULT_TYPES.has(oid) || ownOids.has(oid)
 
-// A type map whose codecs are being used is not given another encoding, so there is one for each.
+// A type map whose codecs are being used is not given other settings, so there is one for each that values carry.
 const encodedSource = `
 var expressionEncodedTypes sync.Map
 
-// expressionEncodedScan reads a value as expressionScan does, with the server's encoding of the
-// settings in the values that carry it.
+// expressionEncodedScan reads a value as expressionScan does, with what values carry of the settings
+// in those that do.
 func expressionEncodedScan(settings pgsid.Settings, oid uint32, text string, target any) pgsid.ExpressionFailure {
-	types, ok := expressionEncodedTypes.Load(settings.ServerEncoding)
+	key := pgsid.CarriedSettingsKey(settings)
+	types, ok := expressionEncodedTypes.Load(key)
 	if !ok {
 		m := expressionTypeMap()
-		pgsid.RegisterServerEncoding(m, settings.ServerEncoding)
-		types, _ = expressionEncodedTypes.LoadOrStore(settings.ServerEncoding, m)
+		pgsid.RegisterCarriedSettings(m, settings)
+		types, _ = expressionEncodedTypes.LoadOrStore(key, m)
 	}
 	if err := types.(*pgtype.Map).Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
 		return pgsid.NewConversionError(err)
@@ -695,13 +712,24 @@ export function renderGoExpressionPackage(
         payload: payloadNames[payloadInputs[input] ?? ''],
       }
     })
-    const converted = new Set(inputNames.filter((_, position) => inputs[position]!.converted))
+    // The settings that reading an entry's parameters takes, before the entry's own.
+    const readingSettings = (names: readonly { name: string }[]): SettingName[] => {
+      const read = inputs.filter((_, position) =>
+        names.some(({ name }) => name === inputNames[position]),
+      )
+      return [
+        ...(read.some((input) => input.converted) ? conversion.settings : []),
+        ...(read.some(({ payload }) => documentPayloads.has(payload ?? ''))
+          ? ['server_utf8' as const]
+          : []),
+      ]
+    }
     // The settings the evaluation reads: those of the entries and, where a parameter's text can
     // hold a character other than an ASCII one, those its conversion reads.
     const settingsRead = settingNames.filter(
       (setting) =>
         [entry, ...readings].some((item) => item.settings.includes(setting)) ||
-        (conversion.settings.includes(setting) && inputs.some((input) => input.converted)),
+        readingSettings(inputNames.map((name) => ({ name }))).includes(setting),
     )
     // Each parameter's text as the server converts it from the client's encoding before the
     // type's input reads it; a failure there stays in the value, raised where the server reads it.
@@ -739,10 +767,7 @@ export function renderGoExpressionPackage(
       },
       reader = 'expressionText',
     ): GoExpression => {
-      const read = settingsWaitedOn([
-        ...called.settings,
-        ...(called.inputs.some(({ name }) => converted.has(name)) ? conversion.settings : []),
-      ])
+      const read = settingsWaitedOn([...called.settings, ...readingSettings(called.inputs)])
       return go.call(id(reader), [
         go.string(analysis.query.name),
         entryCall(called.entryName, called),
@@ -821,12 +846,12 @@ export function renderGoExpressionPackage(
             go.assign(
               [id(received)],
               [
-                go.call(
-                  id(`expressionInput${payload}`),
-                  field.nullStruct
+                go.call(id(`expressionInput${payload}`), [
+                  ...(field.nullStruct
                     ? [go.selector(selected, 'V'), go.selector(selected, 'Valid')]
-                    : [selected, id('true')],
-                ),
+                    : [selected, id('true')]),
+                  ...(documentPayloads.has(payload) ? [id(settingConstant('server_utf8'))] : []),
+                ]),
               ],
             ),
           ]
